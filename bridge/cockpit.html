@@ -5589,6 +5589,9 @@ function pruneSplitSessions(availableNames){
   return true;
 }
 function toggleSplitSession(session,{forceFocus=false}={}){
+  if(!splitSessions.includes(session)&&isUnobservedNativeAgent(currentAgentNamed(session))){
+    showToast('Agent status unobserved · retry when live',true);return false;
+  }
   if(paneWindows.has(session)){
     focusPaneWindow(session);showToast(`IN ITS OWN WINDOW · ${session}`,true);return false;
   }
@@ -6097,6 +6100,9 @@ function detachSession(session,remember=false,{keepTab=false,preserveAction=fals
   if(restart)maybeFinishPermissionRestart(session,restart);
 }
 function requestAttach(session,priority=false,reference={}, {retrySnapshot=false}={}){
+  // A session list can outlive the roster observation. Never initiate an
+  // attachment (or evict an existing pane) from an unobserved receipt.
+  if(isUnobservedNativeAgent(currentAgentNamed(session)))return false;
   if(sessionGroups.get(session)?.snapshotPaused&&!retrySnapshot)return false;
   if(!paneSessionAllowed(session))return false;
   if(pendingAgentExits.has(session))return false;
@@ -6272,6 +6278,9 @@ function agentHasNoTerminal(name){
   return /^codex-app/.test(String(rec.cmd||''));
 }
 function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
+  if(isUnobservedNativeAgent(currentAgentNamed(name))){
+    showToast('Agent status unobserved · retry when live',true);return;
+  }
   activeRemoteSession=null;
   if(scrMachine)scrMachine.hidden=true;
   if(paneWindows.has(name)){
