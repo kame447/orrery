@@ -465,6 +465,8 @@
   .agent .crow1{position:relative;align-items:center;gap:2px;margin-inline-end:-10px}
   .agent .roster-fold{--oc-size:18px}
   .agent .name-copy{--oc-size:18px;position:absolute;right:42px;top:50%;translate:0 -50%;margin:0}
+  .agent.unobserved .agent-status{border-style:dashed;background:transparent}
+  .roster-observation{font-size:10px;color:var(--ink-dim);white-space:nowrap}
   .roster-fold{
     display:inline-flex;align-items:center;justify-content:center;flex:none;
     min-width:18px;min-height:24px;padding:0 2px;border:0;border-radius:4px;
@@ -2757,6 +2759,15 @@ function rosterNameMatches(name,query,agents){
   const hay=descriptor&&Array.isArray(descriptor.tokens)?descriptor.tokens.join(' '):name;
   return normalizeSearchText(hay).includes(needle);
 }
+// A validated unended native launch is presence, not OS liveness.
+function isUnobservedNativeAgent(agent){
+  return agent?.native_launch_unended===true&&agent.running===null&&
+    agent.category==='unknown'&&agent.retired!==true;
+}
+function isVisibleRosterAgent(a){
+  return Boolean(a&&((a.running||a.category==='agent')&&a.category!=='warmup'||
+    isUnobservedNativeAgent(a)));
+}
 function isBulkExitEligibleAgent(agent){
   if(!agent||typeof agent.name!=='string'||!agent.name)return false;
   const state=normalizeSearchText(agent.state);
@@ -2784,7 +2795,7 @@ function paletteCatalog(agentRecords,sessionRecords,readyNames=[],requestingName
   const ready=new Set(readyNames),requesting=new Set(requestingNames);
   const agents=(Array.isArray(agentRecords)?agentRecords:[]).filter(a=>a&&a.name).map(a=>({
     id:`agent:${a.name}`,kind:'agent',name:a.name,
-    state:a.running?(a.act_state||'live'):'idle',
+    state:isUnobservedNativeAgent(a)?'unobserved':a.running?(a.act_state||'live'):'idle',
     ctx:typeof a.ctx_used==='number'?a.ctx_used:null,
     searchText:`${a.name} agent ${a.act_state||''} ${a.task||''}`,
   }));
@@ -6330,6 +6341,10 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
   else if(decision.kind==='attach')requestAttach(name,true,{}, {retrySnapshot:true});
 }
 function jumpToAgent(name,event=null){
+  // Don't attach/focus a terminal on the strength of a saved launch receipt.
+  if(isUnobservedNativeAgent(currentAgentNamed(name))){
+    showToast('Agent status unobserved · retry when live',true);return;
+  }
   selectAgent(name);
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'choose',name}}));
   if(isSplitToggle(event)){
@@ -8264,7 +8279,7 @@ let rosterLayer='normal',pastPeriod='live',pastAgents=[],pastRequest=null;
 let pastConfirmName=null,pastConfirmBody=null,pastResumeBusy=null,pastStatus='',pastRenderKey='';
 
 function isBulkSelectableAgent(agent){
-  return Boolean(agent&&agent.name&&agent.lifecycle!=='persistent'&&agent.category!=='warmup'&&
+  return Boolean(agent&&agent.name&&!isUnobservedNativeAgent(agent)&&agent.lifecycle!=='persistent'&&agent.category!=='warmup'&&
     agent.category!=='gone'&&agent.category!=='retired'&&
     ![agent.surface,agent.program,agent.cmd].some(value=>/^codex-app/.test(value||''))&&
     (agent.category==='agent'||isBulkExitEligibleAgent(agent)));
@@ -10114,6 +10129,7 @@ function tileFor(a){
         <div class="crow1"><span class="cname"></span><button class="oc-btn oc-btn--quiet oc-btn--s roster-fold" type="button" aria-label="Expand agent" title="Expand agent" hidden>${window.OrreryIcons?.markup('chevron-right')||''}<span class="roster-fold-count" aria-hidden="true"></span></button><button class="oc-btn oc-btn--quiet oc-btn--s name-copy" type="button" aria-label="Copy name" title="Copy name">${window.OrreryIcons?.markup('copy')||''}</button><button class="oc-btn oc-btn--quiet oc-btn--s pin-toggle" type="button" aria-pressed="false" aria-label="Pin agent" title="Pin agent">${window.OrreryIcons?.markup('pin')||''}</button></div>
         <span class="roster-role" hidden></span>
         <span class="roster-stall" hidden>STALLED</span>
+        <span class="roster-observation" hidden>Status unobserved</span>
         <span class="roster-runtime" hidden><span class="roster-model" hidden></span>
           <span class="roster-context" role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax="100" hidden>
             <span class="agent-detail-meter" aria-hidden="true"><i></i></span><span aria-hidden="true"></span>
@@ -10153,10 +10169,14 @@ function paintTile(el,a){
   el.classList.toggle('stalled',a.running&&a.act_state==='stalled');
   el.classList.toggle('sel',a.name===selectedAgent);
   const label=action?`${action} ${OrreryDemo.mask(a.name)}…`:'';
-  const status=label||starting||(!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
+  const unobserved=isUnobservedNativeAgent(a);
+  el.classList.toggle('unobserved',unobserved);
+  const status=label||starting||(unobserved?'Status unobserved':!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
   const stall=el.querySelector('.roster-stall');
   setHidden(stall,!(a.running&&a.act_state==='stalled'));
   setTitle(stall,a.stall_reason||'Stalled');
+  const observationLabel=el.querySelector('.roster-observation');
+  setHidden(observationLabel,!unobserved);
   const dot=el.querySelector('.agent-status');
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
@@ -11089,7 +11109,10 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
     const retired=agent.retired===true||agent.state==='retired'||
       agent.category==='retired'||agent.category==='gone';
     if(agent.running===null&&!retired){
+      // A validated unended native launch has no earlier observation to keep;
+      // show it as "Status unobserved" instead of dropping it.
       if(previous)next.push(previous);
+      else if(isUnobservedNativeAgent(agent))next.push(agent);
       continue;
     }
     next.push(agent);
@@ -11169,8 +11192,7 @@ async function pollAgents(){
       // from that answer on, the list is the authority on who is still here.
       pendingLaunch:spawnLaunching&&!(spawnLaunchName&&
         d.agents.some(agent=>agent&&agent.name===spawnLaunchName))});
-    liveRosterAgents=rosterRows.filter(a=>
-      (a.running||a.category==='agent')&&a.category!=='warmup').map(prepareRosterRow);
+    liveRosterAgents=rosterRows.filter(isVisibleRosterAgent).map(prepareRosterRow);
     observeSharedSessionActions(d.session_actions);
     const liveByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
     const finishedNames=new Set(finishedExits.size
