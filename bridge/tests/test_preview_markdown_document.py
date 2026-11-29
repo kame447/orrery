@@ -95,6 +95,30 @@ def test_obsidian_comments_and_highlights_leave_literal_code_visible():
     assert 'hidden-in-line' in html(text) and 'markdown-highlight' not in html(text)
 
 
+@pytest.mark.parametrize('source', [
+    'before `a\n%%literal%%\nb` after %%hidden%%',
+    '> `a\n> %%literal%%\n> b` after %%hidden%%',
+    '- `a\n  %%literal%%\n  b` after %%hidden%%',
+])
+def test_obsidian_multiline_inline_code_keeps_comment_markers(source):
+    result = json.loads(run(
+        'console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element("div"),{obsidian:true}).html()));', source))
+    assert '<code>a\n%%literal%%\nb</code>' in result
+    assert 'after' in result and 'hidden' not in result
+
+
+@pytest.mark.parametrize('source, expected', [
+    ('`open\n%%hidden%%\n\n# end`', '<h1 class="markdown-heading">end`</h1>'),
+    ('`open\n%%hidden%%\n# end`', '<h1 class="markdown-heading">end`</h1>'),
+    ('- `open\n  %%hidden%%\n- end`', '<li>end`</li>'),
+    ('> [!tip] `open\n> %%hidden%%\n> end`', '<p>end`</p>'),
+])
+def test_obsidian_unclosed_code_does_not_protect_comments_across_blocks(source, expected):
+    result = json.loads(run(
+        'console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element("div"),{obsidian:true}).html()));', source))
+    assert 'hidden' not in result and expected in result
+
+
 def test_obsidian_callout_does_not_enable_html_or_unsafe_links():
     text = '> [!tip] <script>alert(1)</script>\n> ==[bad](javascript:void0)== ![alt](https://example.test/x.png)'
     result = json.loads(run("console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element('div'),{obsidian:true}).html()));", text))
@@ -262,11 +286,12 @@ def test_a_markdown_preview_is_a_document_with_a_source_switch(cockpit):  # noqa
 def test_obsidian_callout_fold_and_source(cockpit):
     js, wait, _, _, enable = cockpit
     enable(mode='cursor', count=2)
-    text = '# Generated note\n\n> [!tip]- Folded tip\n> ==Highlighted text==.\n\n> [!warning]+ Warning\n> Visible warning.\n\n%% Private comment %%'
+    text = '# Generated note\n\n> [!tip]- Folded tip\n> ==Highlighted text==.\n\n> [!warning]+ Warning\n> Visible warning.\n\n`a\n%% literal code %%\nb`\n\n%% Private comment %%'
     open_preview(js, wait, 'notes.md', text)
     assert js("document.querySelector('details[data-callout=tip]').open") is False
     assert js("document.querySelector('details[data-callout=warning]').open") is True
     assert not js("document.querySelector('.conversation-preview-markdown').textContent.includes('Private comment')")
+    assert js("document.querySelector('.conversation-preview-markdown code').textContent.includes('%% literal code %%')")
     js("document.querySelector('details[data-callout=tip] summary').click()")
     assert js("document.querySelector('details[data-callout=tip]').open&&document.querySelector('mark').getBoundingClientRect().height>0")
     js("document.querySelector('.conversation-preview-source').click()")
