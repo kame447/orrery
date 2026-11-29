@@ -95,6 +95,30 @@ def test_obsidian_comments_and_highlights_leave_literal_code_visible():
     assert 'hidden-in-line' in html(text) and 'markdown-highlight' not in html(text)
 
 
+@pytest.mark.parametrize('source', [
+    'before `a\n%%literal%%\nb` after %%hidden%%',
+    '> `a\n> %%literal%%\n> b` after %%hidden%%',
+    '- `a\n  %%literal%%\n  b` after %%hidden%%',
+])
+def test_obsidian_multiline_inline_code_keeps_comment_markers(source):
+    result = json.loads(run(
+        'console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element("div"),{obsidian:true}).html()));', source))
+    assert '<code>a\n%%literal%%\nb</code>' in result
+    assert 'after' in result and 'hidden' not in result
+
+
+@pytest.mark.parametrize('source, expected', [
+    ('`open\n%%hidden%%\n\n# end`', '<h1 class="markdown-heading">end`</h1>'),
+    ('`open\n%%hidden%%\n# end`', '<h1 class="markdown-heading">end`</h1>'),
+    ('- `open\n  %%hidden%%\n- end`', '<li>end`</li>'),
+    ('> [!tip] `open\n> %%hidden%%\n> end`', '<p>end`</p>'),
+])
+def test_obsidian_unclosed_code_does_not_protect_comments_across_blocks(source, expected):
+    result = json.loads(run(
+        'console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element("div"),{obsidian:true}).html()));', source))
+    assert 'hidden' not in result and expected in result
+
+
 def test_local_document_embeds_capture_dimensions_and_pdf_page():
     source = '\n'.join([
         '![[file.png|300]]', '![[figure.jpg|300x200]]', '![Alt](<../chart one.png>)',
@@ -428,7 +452,7 @@ def test_markdown_callout_folds_and_source_shows_comments(cockpit):
     js, wait, _, _, enable = cockpit
     enable(mode='cursor', count=2)
     text = ('# Generated note\n\n> [!tip]- Folded tip\n> ==Highlighted text==.\n> [[#Destination]]\n\n'
-            '> [!warning]+ Warning\n> Visible warning.\n\n## Destination\n\n%% Private comment %%')
+            '> [!warning]+ Warning\n> Visible warning.\n\n`a\n%% literal code %%\nb`\n\n## Destination\n\n%% Private comment %%')
     open_preview(js, wait, 'notes.md', text)
     state = js("""(() => {
         const tip=document.querySelector('details[data-callout=tip]');
@@ -437,6 +461,7 @@ def test_markdown_callout_folds_and_source_shows_comments(cockpit):
     })()""")
     assert state == [False, True, True]
     assert not js("document.querySelector('.conversation-preview-markdown').textContent.includes('Private comment')")
+    assert js("document.querySelector('.conversation-preview-markdown code').textContent.includes('%% literal code %%')")
     js("document.querySelector('details[data-callout=tip] summary').click()")
     assert js("document.querySelector('details[data-callout=tip]').open&&document.querySelector('mark').getBoundingClientRect().height>0")
     js("document.querySelector('.markdown-wikilink[href]').click()")
