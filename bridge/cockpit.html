@@ -6933,7 +6933,7 @@ let liveRetiredNames=new Set();
 /* The Morph Header's one open layer and the past roster it fetches on demand.
    `rosterLayer` is 'normal' | 'search' | 'select'; the 3 s poll never reads it. */
 let rosterLayer='normal',pastPeriod='live',pastAgents=[],pastRequest=null;
-let pastConfirmName=null,pastResumeBusy=null,pastStatus='',pastRenderKey='';
+let pastConfirmName=null,pastConfirmBody=null,pastResumeBusy=null,pastStatus='',pastRenderKey='';
 
 function isBulkSelectableAgent(agent){
   return Boolean(agent&&agent.name&&agent.lifecycle!=='persistent'&&agent.category!=='warmup'&&
@@ -8590,6 +8590,11 @@ function pastRowElement(agent){
   row.addEventListener('click',event=>{
     event.stopPropagation();
     if(!info.resumable)return;
+    const body=RosterHistory.jumpBody(agent);
+    if(!body||pastAgents.filter(row=>row.name===agent.name).length!==1){
+      showToast('Cannot verify the saved conversation. Review Resume again.',true);return;
+    }
+    pastConfirmBody=body;
     pastConfirmName=agent.name;pastRenderKey='';renderPastRoster();
     requestAnimationFrame(()=>{
       const resume=rosterPast.querySelector('.past-confirm .past-resume');
@@ -8681,13 +8686,19 @@ function renderPastRoster(){
   return rows.length;
 }
 async function resumePastAgent(name){
-  const agent=pastAgents.find(row=>row.name===name);
-  if(!agent||pastResumeBusy)return;
-  if(!RosterHistory.resumeInfo(agent).resumable)return;
+  if(pastResumeBusy||pastConfirmName!==name)return;
+  const body=pastConfirmBody;
+  const matches=pastAgents.filter(row=>row.name===name);
+  const agent=matches.length===1?matches[0]:null;
+  if(!agent||!body||!RosterHistory.resumeInfo(agent).resumable||
+      JSON.stringify(RosterHistory.jumpBody(agent))!==JSON.stringify(body)){
+    pastConfirmName=null;pastConfirmBody=null;pastRenderKey='';renderPastRoster();
+    showToast('The saved conversation changed. Review Resume again.',true);return;
+  }
   pastResumeBusy=name;pastRenderKey='';renderPastRoster();
   try{
     const response=await fetch('/api/jump',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(RosterHistory.jumpBody(name))});
+      body:JSON.stringify(body)});
     const result=await response.json().catch(()=>null);
     if(!response.ok||result?.ok!==true){
       const raw=result&&typeof result.error==='string'?result.error.trim():'';

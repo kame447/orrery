@@ -140,8 +140,18 @@
 
   // POST /api/jump: one detached tmux resume, no OS window. `open_terminal` is
   // deliberately absent; the dashboard's `open` is the strict boolean.
-  function jumpBody(name) {
-    return {session: String(name), open: false};
+  function jumpBody(row) {
+    if (!row || typeof row.name !== 'string' || !row.name ||
+        row.running !== false || row.history_binding !== 'bound' ||
+        typeof row.program !== 'string' || !row.program ||
+        typeof row.history_session_id !== 'string' || !row.history_session_id.trim() ||
+        row.history_session_id.length > 256 || !PAST_CATEGORIES.includes(row.category)) return null;
+    const revision = row.session_action_revision ?? null;
+    if (row.category === 'finished' ? !/^[0-9a-f]{64}$/.test(revision || '') : revision !== null) return null;
+    return {session: row.name, open: false, resume_expected: {
+      program: row.program, category: row.category,
+      history_session_id: row.history_session_id, session_action_revision: revision,
+    }};
   }
 
   return {

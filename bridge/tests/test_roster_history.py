@@ -138,8 +138,25 @@ def test_an_open_header_is_one_rounded_panel_and_hides_the_plus():
     assert "setText(rosterTitle,search?'Find':select?'Select':'Agents')" in COCKPIT
 
 
-def test_resume_posts_only_the_session_and_open_false():
-    assert call("jumpBody", "QuietKepler") == {"session": "QuietKepler", "open": False}
+@pytest.mark.parametrize("category,revision", [("finished", "a"*64), ("gone", None), ("retired", None)])
+def test_resume_posts_the_confirmed_identity(category, revision):
+    row = {"name": "QuietKepler", "running": False, "history_binding": "bound",
+           "program": "claude-code", "category": category, "history_session_id": "saved",
+           "session_action_revision": revision}
+    assert call("jumpBody", row) == {"session": "QuietKepler", "open": False,
+        "resume_expected": {"program": "claude-code", "category": category,
+                            "history_session_id": "saved", "session_action_revision": revision}}
+
+
+@pytest.mark.parametrize("change", [
+    {"running": True}, {"history_binding": "unknown"}, {"history_session_id": ""},
+    {"session_action_revision": None}, {"category": "gone"}, {"program": ""},
+])
+def test_resume_refuses_unverifiable_history(change):
+    row = {"name": "QuietKepler", "running": False, "history_binding": "bound",
+           "program": "claude-code", "category": "finished", "history_session_id": "saved",
+           "session_action_revision": "a"*64, **change}
+    assert call("jumpBody", row) is None
 
 
 # ------------------------------------------------------------ proxy (days)
@@ -204,5 +221,7 @@ def test_the_header_is_three_icons_and_a_hidden_close_button():
 
 def test_the_past_rows_post_through_the_shared_jump_body():
     assert "fetch('/api/jump',{method:'POST'" in COCKPIT
-    assert "body:JSON.stringify(RosterHistory.jumpBody(name))" in COCKPIT
+    assert "body:JSON.stringify(body)" in COCKPIT
+    assert "pastConfirmBody=body;" in COCKPIT
+    assert "JSON.stringify(RosterHistory.jumpBody(agent))!==JSON.stringify(body)" in COCKPIT
     assert "pastRequest.abort()" in COCKPIT
