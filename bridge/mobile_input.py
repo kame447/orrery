@@ -1,4 +1,4 @@
-"""Opt-in pane terminal: finite snapshots and confirmed ACK batches.
+"""Opt-in pane terminal: finite snapshots and confirmed input.
 
 Importing observes nothing. Existing cockpit manager/boundary supply targets;
 no registration DB, launch binding, provider identity or fallback transport.
@@ -17,6 +17,10 @@ import sys
 import threading
 import time
 import unicodedata
+from urllib.parse import unquote
+
+from question_screen import question_candidate, valid_choice
+from terminal_display import clean_terminal_text, mask_terminal_text
 
 CONTRACT='orrery-mobile-pane-v1'
 MAX_TEXT_BYTES=4096
@@ -44,14 +48,10 @@ def revision(value):return hashlib.sha256(encode_json(value)).hexdigest()
 def terminal_text(lines, *, max_lines=40, max_bytes=6144):
     if not isinstance(lines,list) or not all(isinstance(x,str) for x in lines):raise InputRefused('preview_unavailable')
     text='\n'.join(lines[-max_lines:]);original=text
-    # Remove complete and unterminated OSC/DCS/CSI sequences. Never interpret
-    # output as HTML, URLs, input, or instructions for the reader itself.
-    text=re.sub(r'(?:\x1b\]|\x9d).*?(?:\x07|\x1b\\|\x9c|$)','',text,flags=re.S)
-    text=re.sub(r'(?:\x1b[P^_]|[\x90\x98\x9e\x9f]).*?(?:\x1b\\|\x9c|$)','',text,flags=re.S)
-    text=re.sub(r'(?:\x1b\[|\x9b)[0-?]*[ -/]*(?:[@-~]|$)','',text)
-    text=re.sub(r'\x1b[ -/]*[0-~]?','',text)
-    text=''.join(c for c in text if c=='\n' or unicodedata.category(c) not in {'Cc','Cf','Cs','Zl','Zp'})
-    removed=text!=original;raw=text.encode('utf-8');shortened=len(lines)>max_lines or len(raw)>max_bytes
+    text=clean_terminal_text(text).replace('\t','')
+    removed=text!=original
+    text=mask_terminal_text(text)
+    raw=text.encode('utf-8');shortened=len(lines)>max_lines or len(raw)>max_bytes
     if len(raw)>max_bytes:text=raw[-max_bytes:].decode('utf-8','ignore')
     return text,shortened,removed
 
@@ -105,54 +105,11 @@ async def _held_admission(admission,deadline):
 
 @contextlib.asynccontextmanager
 async def _deadline(deadline):
-    # Cockpit supports Python3.10, which predates asyncio.timeout_at.
+    # Use the monotonic deadline shared with the admission worker.
     task=asyncio.current_task()
     timer=asyncio.get_running_loop().call_later(max(0,deadline-time.monotonic()),task.cancel)
     try: yield
     finally: timer.cancel()
-
-async def confirmed_batch(bridge,pane_id,text,*,admission,valid,claim,deadline=None):
-    """Return accepted/refused/unknown; only accepted means every tmux ACK.
-
-    Unknown never authorizes retry. A completed ACK says nothing about the TUI
-    reading its buffer or starting a model turn. The write lock covers fresh admission and every write, but not ACK waiting.
-    External tmux writers and same-pane program changes remain outside it.
-    """
-    from control_server import make_tmux_command
-    started=False; futures=[]; deadline=time.monotonic()+5 if deadline is None else deadline
-    try:
-        raw=validate_text(text)
-        if not isinstance(pane_id,str) or not re.fullmatch(r'%[0-9]+',pane_id): return 'refused'
-        if deadline<=time.monotonic() or deadline>time.monotonic()+5.01 or not valid(): return 'refused'
-        commands=[b'\x1b[200~']+[raw[i:i+64] for i in range(0,len(raw),64)]+[b'\x1b[201~\r']
-        incarnation=bridge._incarnation
-        async with _deadline(deadline):
-            async with bridge._write_lock:
-                if not valid() or bridge.master_fd is None or bridge._closed: return 'refused'
-                async with _held_admission(admission,deadline) as proof:
-                    if (not valid() or time.monotonic()>=deadline or bridge._closed
-                            or bridge.master_fd is None or bridge._incarnation!=incarnation
-                            or proof['session']!=bridge.config.session
-                            or proof['pane_id']!=pane_id or proof['incarnation']!=incarnation): return 'refused'
-                    if not claim(): return 'refused'
-                    for chunk in commands:
-                        if not valid() or time.monotonic()>=deadline: raise InputRefused('input_cancelled')
-                        future=asyncio.get_running_loop().create_future()
-                        futures.append(future); bridge._pending_blocks.append(future)
-                        args=['send-keys','-t',pane_id,'-H',*[f'{byte:02x}' for byte in chunk]]
-                        # Conservative first-possible-byte boundary. _write_master
-                        # may fail after a short write; its exception cannot prove
-                        # that no bytes reached the existing control connection.
-                        started=True
-                        await bridge._write_master((make_tmux_command(args)+'\n').encode('ascii'))
-            # Both locks have actually been released before waiting for ACKs.
-            results=await asyncio.gather(*futures)
-            return 'accepted' if all(result.ok for result in results) else 'unknown'
-    except (Exception,asyncio.CancelledError):
-        if started:
-            bridge._abort_mobile_stream()
-            return 'unknown'
-        return 'refused'
 
 def decode_json(data, *, max_bytes=MAX_JSON_BYTES):
     if not isinstance(data,bytes) or len(data)>max_bytes:
@@ -316,9 +273,12 @@ class PaneResolver:
 
 class InputCoordinator:
     """One reader/owner scoped, bounded, memory-only pane/confirmation authority."""
-    def __init__(self,resolver,get_bridge,*,enabled=False,clock=time.monotonic,image_workspace=None):
+    def __init__(self,resolver,get_bridge,*,enabled=False,clock=time.monotonic,image_workspace=None,
+                 approval_for=None, session_controls=None):
         self.resolver=resolver;self.get_bridge=get_bridge;self.enabled=enabled;self.clock=clock
         self.image_workspace=image_workspace
+        self.approval_for=approval_for
+        self.session_controls=session_controls
         self.fresh=getattr(resolver,'fresh',False)
         self.epoch=secrets.token_hex(16);self.choices={};self.intents={};self.busy=set();self.rates={};self.previews=set()
 
@@ -326,6 +286,7 @@ class InputCoordinator:
         timer=row.pop('timer',None)
         if timer is not None:timer.cancel()
         row.update(state=state,text=None,descriptor=None,finished=self.clock())
+        row.pop('question',None)
 
     def _prune(self):
         now=self.clock()
@@ -340,6 +301,7 @@ class InputCoordinator:
 
     def close(self):
         self.enabled=False;self.choices.clear()
+        if self.session_controls is not None:self.session_controls.clear()
         for row in self.intents.values():
             row['cancelled']=True
             if row['state']=='prepared':self._finish(row,'cancelled')
@@ -374,10 +336,18 @@ class InputCoordinator:
         return await asyncio.wait_for(asyncio.to_thread(self.resolver.read,row['bridge'],row['pane_id'],deadline),
                                       max(.001,deadline-time.monotonic()))
 
-    async def request(self,operation,payload, *, expanded_preview=False):
+    async def request(self,operation,payload, *, expanded_preview=False, attachment_label=None,
+                      session_capability=False, managed_send=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
                 'image':{'choice','revision','image'},'file':{'choice','revision','file'}}
+        if operation=='session' and isinstance(payload,dict):
+            from mobile_session import valid
+            session_request={key:value for key,value in payload.items()
+                             if key not in {'contract','owner','reader_epoch','epoch'}}
+            if valid(session_request):fields['session']=set(session_request)
+        if operation=='prepare' and isinstance(payload,dict) and 'question' in payload:
+            fields['prepare'].add('question')
         if self.fresh and operation=='targets' and isinstance(payload,dict) and ('mail_instance_id' in payload or 'mail_agent_id' in payload):
             fields['targets']|={'mail_instance_id','mail_agent_id'}
             if not _matches(EPOCH,payload.get('mail_instance_id')) or not _integer(payload.get('mail_agent_id')):
@@ -389,9 +359,14 @@ class InputCoordinator:
         if (not isinstance(owner,str) or not 1<=len(owner)<=254 or not owner.isascii()
                 or any(ord(c)<=32 or ord(c)>=127 for c in owner)):raise InputRefused('input_request_invalid')
         self._prune();scope=(owner,payload['reader_epoch'])
-        if operation=='capability':return self._reply(api=34 if self.fresh else 31,enabled=self.enabled,
-            supported='fresh-managed-pane' if self.fresh else 'legacy-managed-pane',ack='tmux-command-accepted')
+        if operation=='capability':
+            features={'session_controls':True} if session_capability and self.session_controls is not None else {}
+            return self._reply(api=34 if self.fresh else 31,enabled=self.enabled,
+                supported='fresh-managed-pane' if self.fresh else 'legacy-managed-pane',ack='tmux-command-accepted',**features)
         if payload['epoch']!=self.epoch:raise InputRefused('input_epoch_changed')
+        if operation=='session':
+            if self.session_controls is None:raise InputRefused('input_unavailable')
+            return self._reply(**await self.session_controls.request(session_request,scope,managed_send=managed_send))
         if operation in {'targets','preview','prepare','image','file'} and not self.enabled:raise InputRefused('input_disabled')
         if operation in {'image','file'}:
             import mobile_image
@@ -411,7 +386,8 @@ class InputCoordinator:
             if upload is None:return self._reply(target=target,enabled=root is not None)
             if root is None:raise InputRefused(operation+'_workspace_unavailable')
             save=mobile_image.save_image if operation=='image' else mobile_file.save_file
-            try:path=save(root,upload)
+            options={'label':attachment_label} if attachment_label is not None else {}
+            try:path=await asyncio.to_thread(save,root,upload,**options)
             except (ValueError,OSError) as error:raise InputRefused(str(error) if isinstance(error,ValueError) else operation+'_save_failed') from None
             return self._reply(target=target,enabled=True,path=path)
         if operation=='targets':
@@ -421,17 +397,23 @@ class InputCoordinator:
             bridge=await self.get_bridge(name,ref) if self.fresh else await self.get_bridge(name)
             if not self.enabled:raise InputRefused('input_disabled')
             if (bridge is None or bridge._closed or bridge.master_fd is None or bridge.config.session!=name):raise InputRefused('input_target_unavailable')
-            # Retire this agent's previous catalog. Other Readers in the same
-            # phone workspace are still using their own choices.
-            self.choices={k:v for k,v in self.choices.items() if (v['scope'],v['name'])!=(scope,name)}
-            available=max(0,128-len(self.choices));targets=[]
-            for pane_id,info in sorted(bridge.panes.items())[:available]:
+            # Readers sharing a relay scope may still hold the previous catalog.
+            # Keep their proofs until the existing lease expires. A repeated
+            # catalog can reuse unverified choices without filling the cache.
+            self._prune()
+            unverified={(row['pane_id'],row['target']['pane_label']):key for key,row in self.choices.items()
+                        if row['scope']==scope and row['bridge'] is bridge
+                        and row['incarnation']==bridge._incarnation and row['proof'] is None}
+            targets=[]
+            for pane_id,info in sorted(bridge.panes.items()):
                 if not re.fullmatch(r'%[0-9]+',pane_id):continue
                 if not _integer(info.height) or info.height>10000:continue
-                choice=secrets.token_hex(32)
                 label=f'Window {info.window_index} · pane {info.pane_index}'
                 # No paths, commands, process metadata or terminal content.
                 label,_,_=terminal_text([label]);label=label[:96]
+                previous=unverified.get((pane_id,label))
+                if not previous and len(self.choices)>=128:continue
+                choice=previous or secrets.token_hex(32)
                 target={'name':name,'pane_label':label,'choice':choice}
                 if self.fresh:
                     from runtime_target import FreshPaneBoundary
@@ -439,12 +421,17 @@ class InputCoordinator:
                     selected=bridge.config.tmux_bin
                     if pane_id!=selected.pane_id or ref is not None and selected.ref!=ref:raise InputRefused('input_target_changed')
                     target.update(selected.ref)
-                self.choices[choice]=dict(scope=scope,name=name,bridge=bridge,pane_id=pane_id,
-                    height=info.height,incarnation=bridge._incarnation,expires=self.clock()+30,
-                    target=target,proof=None,ref=dict(bridge.config.tmux_bin.ref) if self.fresh else None)
+                if previous and self.choices[previous]['target']!=target:
+                    previous=None;choice=target['choice']=secrets.token_hex(32)
+                if not previous and len(self.choices)>=128:continue
                 try:self._reply(targets=targets+[target],truncated=True)
-                except InputRefused:
-                    del self.choices[choice];break
+                except InputRefused:break
+                if previous:
+                    self.choices[choice]['expires']=self.clock()+30
+                else:
+                    self.choices[choice]=dict(scope=scope,name=name,bridge=bridge,pane_id=pane_id,
+                        height=info.height,incarnation=bridge._incarnation,expires=self.clock()+30,
+                        target=target,proof=None,ref=dict(bridge.config.tmux_bin.ref) if self.fresh else None)
                 targets.append(target)
             return self._reply(targets=targets,truncated=len(targets)<len(bridge.panes))
         if operation in {'preview','prepare'}:
@@ -473,6 +460,14 @@ class InputCoordinator:
                     text,truncated,controls=terminal_text(result.lines,max_lines=max_lines,max_bytes=max_bytes)
                     value=self._reply(target=target,text='',truncated=truncated,controls_removed=controls,
                         observed_at=int(time.time()),max_lines=max_lines,max_bytes=max_bytes)
+                    row['question']=None
+                    if self.approval_for and question_candidate(text):
+                        owner=row.setdefault('question_owner',object())
+                        question=await self.approval_for(row['bridge']).inspect(row['pane_id'],owner)
+                        if question.get('state')=='ready' and question.get('kind')=='question':
+                            row['question']=question
+                            value['question']={k:question[k] for k in
+                                ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
                     # Fit the complete serialized envelope, including escaped quotes.
                     budget=MAX_JSON_BYTES-len(encode_json(value))
                     size=lambda tail:len(json.dumps(tail,ensure_ascii=False).encode('utf-8'))-2
@@ -493,6 +488,29 @@ class InputCoordinator:
                     return value
                 finally:self.previews.discard(preview_key)
             validate_text(payload['text'])
+            answer=None
+            if row.get('question') is not None or 'question' in payload:
+                question=row.get('question')
+                choice=payload.get('question')
+                if (question is None or not isinstance(choice,dict) or set(choice)!={'token','choice'}
+                        or choice['token']!=question['token'] or not valid_choice(choice['choice'])):
+                    raise InputRefused('input_target_changed')
+                selected=choice['choice']
+                freeform=question['mode']=='other'
+                multiple=question.get('multiple',False) and not freeform
+                requested=selected if isinstance(selected,list) else [selected]
+                options=[item for item in question['choices'] if item['id'] in requested]
+                if (multiple!=isinstance(selected,list)
+                        or (selected!=0 if freeform else len(options)!=len(requested))
+                        or question['draft_empty'] is not True):
+                    raise InputRefused('input_target_changed')
+                if freeform or any(option.get('other') for option in options):
+                    text=payload['text']
+                else:
+                    if payload['text']!=' · '.join(option['label'] for option in options):
+                        raise InputRefused('input_request_invalid')
+                    text=None
+                answer=dict(choice,owner=row['question_owner'],text=text)
             if (row['proof'] is None or not _matches(REVISION,payload['revision'])
                     or payload['revision']!=target['revision']):raise InputRefused('input_target_changed')
             self._prune()
@@ -501,6 +519,8 @@ class InputCoordinator:
             descriptor={k:row[k] for k in ('bridge','pane_id','proof','name','incarnation','ref')}
             pending=dict(intent=intent,confirmation=confirmation,epoch=self.epoch,scope=scope,target=target,
                 descriptor=descriptor,text=payload['text'],state='prepared',expires=now+30,cancelled=False,finished=now)
+            if answer is not None:
+                pending['question']=answer
             self.intents[intent]=pending
             def expire():
                 if pending['state']=='prepared':self._finish(pending,'expired')
@@ -530,6 +550,20 @@ class InputCoordinator:
         try:
             bridge=await self._bridge(descriptor)
             if bridge is not descriptor['bridge'] or not valid():outcome='refused'
+            elif question:=row.get('question'):
+                async def check():
+                    return valid() and await self._read(descriptor,time.monotonic()+3)==descriptor['proof']
+                proof=None
+                if self.fresh:
+                    from runtime_target import FreshEffectProof
+                    proof=FreshEffectProof(bridge.config.tmux_bin,'input')
+                try:
+                    answer=await self.approval_for(bridge).answer(descriptor['pane_id'],question['owner'],
+                        question['token'],question['choice'],row['intent'],text=question['text'],
+                        check=check,claim=claim,valid=valid,**({'proof':proof} if proof else {}))
+                finally:
+                    if proof is not None:proof.close()
+                outcome={'sent':'accepted','unknown':'unknown'}.get(answer['state'],'refused')
             else:
                 outcome=await bridge.send_confirmed_input(descriptor['pane_id'],row['text'],
                     admission=lambda deadline:self.resolver.admission(descriptor,deadline),valid=valid,claim=claim,
@@ -542,7 +576,7 @@ class InputCoordinator:
 def install_routes(app,coordinator):
     """Install only the finite loopback protocol, with its own request boundary."""
     from aiohttp import web
-    operations={'capability','targets','preview','prepare','commit','cancel','status','image','file'}
+    operations={'capability','targets','preview','prepare','commit','cancel','status','image','file','session'}
     from mobile_image import MAX_IMAGE_JSON
     from mobile_file import MAX_FILE_JSON
     attachment_limits={'image':MAX_IMAGE_JSON,'file':MAX_FILE_JSON}
@@ -581,8 +615,21 @@ def install_routes(app,coordinator):
         limits=request.headers.getall('X-ORRERY-Mobile-Preview',[])
         if limits and (operation!='preview' or limits!=['120/12288']):
             return reply({'error':'input_request_denied'},403)
+        labels=request.headers.getall('X-ORRERY-Attachment-Label',[])
+        if labels and (operation not in attachment_limits or payload.get(operation) is None or len(labels)!=1
+                       or not re.fullmatch(r'(?:[A-Za-z0-9._~-]|%[A-Fa-f0-9]{2}){1,3072}',labels[0])):
+            return reply({'error':'input_request_denied'},403)
+        session_capability=request.headers.getall('X-ORRERY-Mobile-Session-Controls',[])
+        if session_capability and (operation!='capability' or session_capability!=['1']):
+            return reply({'error':'input_request_denied'},403)
+        managed_send=request.headers.getall('X-ORRERY-Mobile-Managed-Send',[])
+        if managed_send and (operation!='session' or managed_send!=['1']):
+            return reply({'error':'input_request_denied'},403)
         try:
             options={'expanded_preview':True} if limits else {}
+            if labels:options['attachment_label']=unquote(labels[0],errors='strict')[:256]
+            if session_capability:options['session_capability']=True
+            if managed_send:options['managed_send']=True
             return reply(await coordinator.request(operation,payload,**options))
         except InputRefused as error:
             reason=str(error) if operation in attachment_limits and str(error).startswith(operation+'_') else 'input_unavailable'

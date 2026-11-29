@@ -67,7 +67,7 @@ Finder から起動する desktop app と Python backend が同じ file を読�
 
 既存の設定を残し、`enable_mobile_terminal`だけを`true`にします。`scripts/start-cockpit.sh`、`get.sh`からのsetup、FinderからのORRERY.appは、いずれも新しく起動するPython backendでこの設定を読みます。独自にbackendを起動する場合は、既存の`--enable-mobile-terminal`も引き続き使えます。reader側にも別の有効化が必要です。
 
-**稼働中のbackendには設定が反映されません。** 現在の起動方法と管理元を確認し、その手順で明示的に停止・再起動してください。ORRERY.appを閉じても共有backendは残るため、appを開き直すだけでは反映されないことがあります。管理元が分からない場合は止まり、使用中のポートへの二重起動や一括killはしません。有効化後の送信を伴わない確認と、agent・本人それぞれの手順は[Telemetryのスマホガイド](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/mobile.md#スマホからpaneを確認して送る)を参照してください。
+**稼働中のbackendには設定が反映されません。** 現在の起動方法と管理元を確認し、その手順で明示的に停止・再起動してください。ORRERY.appを閉じても共有backendは残るため、appを開き直すだけでは反映されないことがあります。管理元が分からない場合は止まり、使用中のポートへの二重起動や一括killはしません。有効化後の送信を伴わない確認と、agent・本人それぞれの手順は[Telemetryのスマホガイド](mobile.md#スマホからpaneを確認して送る)を参照してください。
 
 戻すときは`false`にするか項目を除き、独自の起動引数に`--enable-mobile-terminal`があればそれも外して、同じ手順で再起動します。
 
@@ -77,7 +77,7 @@ Finder から起動する desktop app と Python backend が同じ file を読�
 
 **Send from phone**を切り替えると、このbackendのadapterがその場で切り替わり（再起動なし）、上の`enable_mobile_terminal`も同じ値に書き換えます。ほかのkeyはそのまま残します。fileがJSONとして読めないときは書き換えず、その実行中だけ切り替えます。terminalで`agentstack-mobile off`などを実行した場合は、次にSettingsを開いたときにadapterと`enable_mobile_terminal`が揃います。ただし、手で起動したreaderが8781で動いている間（節に**MANUAL**と出る）と、Settingsを一度も使っていない間は、今までどおり`enable_mobile_terminal`の値のまま変えません。手で起動したreaderでTerminalを使っている人は、更新しても何も変わりません。
 
-demo modeでは、Phoneの節はTailscaleのlogin・スマホで開くaddress・ServeのURLを画面に出しません（demo modeが隠すのはユーザー名と機械名だけです）。そのためloginとaddressはdemo modeでは設定できず、未設定のまま**Phone access**を押すと、スイッチのすぐ下にdemo modeを切って1回設定するよう出ます（**Turn off demo mode**のボタン付き）。設定した後は、demo modeのままオン・オフできます。Telemetryが無いときは、節に「agentstack-mobile was not found」と出ます。手順と制限は[Telemetryのスマホ手順](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/mobile.md#cockpitのsettingsからオンにする)を参照してください。
+demo modeでは、Phoneの節はTailscaleのlogin・スマホで開くaddress・ServeのURLを画面に出しません。そのためloginとaddressはdemo modeでは設定できず、未設定のまま**Phone access**を押すと、スイッチのすぐ下にdemo modeを切って1回設定するよう出ます（**Turn off demo mode**のボタン付き）。設定した後は、demo modeのままオン・オフできます。Telemetryが無いときは、節に「agentstack-mobile was not found」と出ます。手順と制限は[Telemetryのスマホ手順](mobile.md#cockpitのsettingsからオンにする)を参照してください。
 
 ### Desktop app の environment
 
@@ -87,13 +87,16 @@ demo modeでは、Phoneの節はTailscaleのlogin・スマホで開くaddress・
 
 | 環境変数 | 既定値 | 用途 |
 | --- | --- | --- |
-| `ORRERY_MAIL_DB` | `config.mail_db`、その後 `~/.agentstack/mail/storage.sqlite3` | ORRERY が read-only で開く ORRERY Mail SQLite。`AGENTSTACK_MAIL_DB` への fallback はありません |
+| `ORRERY_MAIL_DB` | `config.mail_db`、その後 `~/.agentstack/mail/storage.sqlite3` | backend が read-only で開く ORRERY Mail SQLite。起動 script の引き継ぎは[下の優先順位](#orrery-mail-db)を参照 |
 | `ORRERY_PROJECT_KEY` | `AGENTSTACK_PROJECT_KEY`、その後 `config.project_key`、最後は未設定 | mail query の `projects.human_key`。利用者の環境では absolute path を指定してください |
 | `AGENTSTACK_PROJECT_KEY` | `config.project_key`、その後未設定 | ORRERY project key の共通 fallback。ORRERY Telemetry と同じ値を推奨 |
 | `ORRERY_PORTRAIT_DIR` | `<repo>/assets/portraits_64` | 通常 portrait |
 | `ORRERY_PORTRAIT_DIR_HI` | `<repo>/assets/portraits` | `hi=1` portrait |
 | `ORRERY_PORTRAIT_DIR_PX` | `<repo>/assets/portraits_px` | `style=pixel` portrait |
 | `AGENTSTACK_ANNOTATIONS` | `config.annotations_path`、その後 ORRERY Telemetry runtime / legacy path | dashboard annotation API が不達のときだけ読む file fallback |
+| `ORRERY_PREFS_PATH` | `~/.orrery/prefs.json` | cockpit の共有設定の読み書き先 |
+| `ORRERY_NO_OPEN` | `0` | 共通 setup で `1` にすると、起動・再起動後のブラウザー自動表示を省きます |
+| `ORRERY_COCKPIT_TMUX_SOCKET` | `orrery-cockpit` | 共通 setup が cockpit backend を動かす専用 tmux socket 名 |
 | `ORRERY_HISTORY_DIR` | `~/.orrery/history` | terminal recorder の JSON 保存先 |
 | `AGENTSTACK_ORRERY_ROOT` | `config.orrery_root`、その後未設定 | Tauri sidecar が checkout を探す root |
 | `ORRERY_BACKEND_PYTHON` | `<root>/bridge/.venv/bin/python` | sidecar の Python |
@@ -151,9 +154,11 @@ ORRERY_E2E_V2=1 .venv/bin/python tests/e2e_bridge.py -v
 
 利用者の環境では1〜3のいずれかを absolute path で設定します。未設定時の mail API は `ok:false` と `project key not configured` を返します。ORRERY Telemetry と異なる値を設定すると、roster と mail rail が別 project を示すことがあります。
 
+installer で切り替える手順は[作業 folder を変える](install.md#作業-folder-を変える)にあります。すでに動いている agent の Mail の project は起動時のものなので、新しい project に入れるには起動し直します。
+
 ### ORRERY Mail DB
 
-ORRERY は `ORRERY_MAIL_DB`、`config.json` の `mail_db`、既定 path の順に読みます。ORRERY Telemetry の `AGENTSTACK_MAIL_DB` は自動継承されないため、default 以外では両側に同じ path を設定します。
+legacy で `scripts/start-cockpit.sh` を使う場合、`ORRERY_MAIL_DB`、shell の `AGENTSTACK_MAIL_DB`、インストール済み Telemetry の `env.sh` の `AGENTSTACK_MAIL_DB` の順で選び、値があれば backend へ `ORRERY_MAIL_DB` として渡します。backend を直接起動する場合は `ORRERY_MAIL_DB`、`config.json` の `mail_db`、既定 path の順です。fresh では保護された dashboard API から Mail を読みます。
 
 SQLite は次の形式で read-only open されます。
 
@@ -176,13 +181,7 @@ DB 不在や schema error は backend 全体を停止せず、mail route が `ok
 
 ### ORRERY Telemetry dashboard
 
-ORRERY の接続先は次に固定されています。
-
-```text
-http://127.0.0.1:8770
-```
-
-ORRERY Telemetry 側で port を変えないでください。必要 API は `/api/agents`、`/api/messages-since`、`/api/graph`、`/api/spawn`、`/api/spawn-names`、`/api/annotations`、`/api/exit` です。
+既定の接続先は `http://127.0.0.1:8770` です。`ORRERY_DASHBOARD_URL` で上書きできます。`scripts/start-cockpit.sh` は指定がなければ インストール済み Telemetry の `env.sh` の `AGENTSTACK_PORT` を使います。backend を直接起動する場合は `ORRERY_DASHBOARD_URL` を指定してください。必要 API は `/api/agents`、`/api/messages-since`、`/api/graph`、`/api/spawn`、`/api/spawn-names`、`/api/annotations`、`/api/exit` です。
 
 ### tmux
 
@@ -207,7 +206,7 @@ terminal recorder は `ORRERY_HISTORY_DIR` に pane JSON を30秒間隔で flush
 - 通常履歴は7日保持
 - 対応 session がない orphan は24時間保持
 
-prompt composer は browser `localStorage` に draft と最大50件の送信履歴を保存します。font、split layout、mini-orrery mode / depth、NEW AGENT の Advanced panel 開閉状態も `localStorage` に保存されます。`~/.orrery/config.json` は app 削除後も残る利用者設定です。
+prompt composer は browser `localStorage` に draft と最大50件の送信履歴を保存します。font、split layout、mini-orrery mode / depthも `localStorage` に保存されます。`~/.orrery/config.json` は app 削除後も残る利用者設定です。
 
 共有 Mac、画面共有、機密 session では次を検討してください。
 
@@ -221,7 +220,9 @@ prompt composer は browser `localStorage` に draft と最大50件の送信履�
 
 ほかに伏せたい語（Mail の本文に書かれた人の名前、案件の名前など）は、Settings の「Also mask these words」に `,` 区切りで足します（browser の `localStorage` に保存）。足した語もユーザー名と同じように、同じ幅の `*` で、ターミナルの中身まで伏せ、クリックとコピーは本当の値に戻ります。英数字の語は、大文字小文字を区別せず、単語として出たときだけ伏せます（`Kobo` は `kobold` の中では伏せない）。日本語など、それ以外の文字を含む語は、単語の区切りが無いので、どこに出ても伏せます（`ミラノ` を足すと `ミラノさん` の `ミラノ` も伏せる）。1 文字の語は無視します。1 ページだけなら URL の `?mask=語,語` でも渡せますが、URL は履歴や共有に残るので、Settings の欄を使ってください。
 
-更新済みのスマホreaderは、デスクトップで有効にしたDemo modeと追加の伏せる語へ自動で追従します。Settingsのスイッチを切るとスマホ側も解除します。デスクトップを閉じても最後の明示状態を保持し、通常のオフ画面を別に開いただけでは解除しません。URLの `?demo=0` は従来どおりそのページだけに効きます。共有するのは表示設定とマスクに必要な名前だけで、入力文や履歴は共有しません。スマホの文章・添付は開いたまま保持し、コピーと送信は元の値を使います。両方を更新したうえで、Demo中のデスクトップとスマホを一度再読み込みしてください。
+**Hide URLs and file paths** を選ぶと、Demo mode 中に URL を `[URL]`、`file://` や絶対パス、`~/`、Windows のパスを `[path]` と表示します。ターミナルは `<>` と `[]` を使い、リンク・選択用に元のセル位置を保ちます。設定は cockpit を開いているブラウザーに保存します。空白を含むパスを文章に書く場合は、引用符やバッククォートで囲むと範囲が明確になります。
+
+更新済みのスマホreaderは、デスクトップで有効にしたDemo modeと追加の伏せる語へ自動で追従します。URL とパスの設定は cockpit 専用です。Settingsのスイッチを切るとスマホ側も解除します。デスクトップを閉じても最後の明示状態を保持し、通常のオフ画面を別に開いただけでは解除しません。URLの `?demo=0` は従来どおりそのページだけに効きます。共有するのは表示設定とマスクに必要な名前だけで、入力文や履歴は共有しません。スマホの文章・添付は開いたまま保持し、コピーと送信は元の値を使います。両方を更新したうえで、Demo中のデスクトップとスマホを一度再読み込みしてください。
 
 保存先と削除後に残る状態は[インストールの「データの置き場所とアンインストール」](install.md#データの置き場所とアンインストール)も参照してください。
 
@@ -269,7 +270,7 @@ local は default な Harness でも札を出します。
 
 初めてDeepSeek・dsh / Hermesを使う場合は、ガイドと同じ次の順で準備します。cockpitにAPIキーを入力する画面はなく、通常の更新だけでは未設定の接続先は使えるようになりません。
 
-1. Telemetryの[初期設定ガイド](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
+1. Telemetryの[初期設定ガイド](native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
 2. DeepSeekの場合はAPIキーを取得するか既存のキーを使い、このコンピューターに未保存ならOS別の手順で保存します。Localの場合は、サーバーの接続情報と、必要ならそのサーバー用のキーを用意します。
 3. ガイドに沿って接続設定を確認・有効化し、最後のinstallコマンドを自分で1回実行してTelemetryに反映します。
 4. cockpitに戻り、`+ NEW AGENT`で設定した`Model`と`Harness`を選びます。

@@ -20,7 +20,7 @@ app は `:8791/cockpit.html` を確認し、不達なら checkout の backend �
 
 確認:
 
-1. `bridge/.venv/bin/python` が存在し実行可能か
+1. `bridge/.venv/bin/python --version` が Python 3.11 以上を示すか
 2. `bridge/orrery_backend.py` が存在するか
 3. `~/.orrery/config.json` の `orrery_root` が実際の checkout を指すか
 4. env override を使う場合は `AGENTSTACK_ORRERY_ROOT` または個別 path が app process に渡っているか
@@ -45,7 +45,7 @@ bridge/.venv/bin/python -m pip install -r bridge/requirements.txt
 bridge/.venv/bin/python -c "import aiohttp, websockets, PIL, pyte"
 ```
 
-Python 3.10 未満では union type syntax を解釈できません。
+backend は Python 3.11 以上が必要です。`bridge/.venv/bin/python --version` で確認してください。古い場合は [Python 環境を作り直します](install.md#repository-と-python-環境)。
 
 ## `pyte` が見つからない
 
@@ -110,9 +110,49 @@ catalog の fallback が見えても offline spawn はできません。spawn PO
 
 現行 build は介入待ちの node を常に最前面へ描きます。古い build で再現する場合は ORRERY Telemetry を更新してください。更新前、または NETWORK で判断しにくい場合は `DECK` に切り替えます。質問待ちは card 右上の `?`、承認待ちは赤い外枠と `APPROVAL` で確認できます。実画面は[使い方の「介入待ちの見分け方」](usage.md#介入待ちの見分け方)を参照してください。
 
+## cockpit の動きが出ない
+
+cockpit の動きが出ないときは、ブラウザーを動かしている OS の設定を確認します。ブラウザーは OS の「動きを減らす」設定を `prefers-reduced-motion` で伝えます。cockpit はこの設定に従い、agent が終了するときに消える動き、権限変更後の **Restarting** 表示の波、mini graph で作業中を示す輪の回転を止めます。
+
+たとえば、WSL の cockpit をリモート デスクトップの Windows ブラウザーで開いたとき、接続先の Windows で **アニメーション効果** がオフになっていて、これらの動きが出ないことがありました。
+
+- Windows は **設定 → アクセシビリティ → 視覚効果 → アニメーション効果** をオンにします。リモート デスクトップを使っている場合は、接続の設定でもアニメーションが有効か確認します。[Microsoft の設定ガイド](https://support.microsoft.com/ja-jp/accessibility/windows/magnifier/appendix-d-set-up-your-device-for-screen-comfort)
+- macOS は **システム設定 → アクセシビリティ → ディスプレイ** で **視差効果を減らす** をオフにします。macOS 27 では、このスイッチは **アクセシビリティ → 視差効果** にあります。[Apple の設定ガイド](https://support.apple.com/ja-jp/guide/mac-help/mchlc03f57a1/27/mac/27)
+
+設定を変えたら、ブラウザーで cockpit を読み直します。
+
+<a id="computer-use-unavailable"></a>
+## NEW AGENT の Computer use が薄くて選べない
+
+選べない理由は NEW AGENT の下部に My Chrome の案内と同じ場所で表示されます。Computer use にポインターを置いても確認できます。macOS では選択できても、最初の画面操作で Cua Driver のエラーが返ることがあります。
+
+| 表示や症状 | 対処 |
+| --- | --- |
+| `Windows Cua Driver executable was not found or is not executable.` または `Cua Driver が見つかりません。実行ファイルのパスを確認してください。` | Cua Driver が入っていない場合は、対応版を入れて署名を照合します。すでに入っている場合は、実行できるか、ORRERY からそのパスが見えるかを確認します。[Cua Driver の準備](computer-use.md#driver-setup) |
+| macOS で操作時に `permissions_pending` が返る | **システム設定 → プライバシーとセキュリティ**で、CuaDriver.app に**アクセシビリティ**と**画面収録**を許可してから試し直します。[macOS の準備](computer-use.md#driver-setup) |
+| `Windows Cua Driver did not answer. Check that its daemon is running.` または `Windows の名前付きパイプを開けません。daemon と所有者・昇格状態を確認してください。` | Windows に対話ログオンして daemon を起動します。WSL から呼ぶ側と Windows アカウント・昇格状態を合わせ、`\\.\pipe\cua-driver` と WSL interop を確認します。[Windows＋WSL の準備](computer-use.md#driver-setup) |
+| dashboard の起動直後や NEW AGENT を開いた直後で、Computer use の確認中 | 確認が通ると数秒で選べるようになります。薄いままなら NEW AGENT を開き直し、下部に出る理由を確認します。 |
+| `Install the Windows Cua Driver version supported by ORRERY.` または `Cua Driver の版が承認済みの版と一致しません。` | ORRERY が対応する版を確認し、その版の実行ファイルを指定します。[Cua Driver の準備](computer-use.md#driver-setup) |
+| `Configure the ORRERY HTTP operator for Computer use.` | dashboard の operator capability を設定します。[operator の準備](computer-use.md#driver-setup) |
+
+Windows の daemon の利用状況送信と自動更新確認を止める設定は、Cua Driver のユーザー設定に保存できます。[Cua Driver の通信設定](computer-use.md#driver-privacy)
+
+<a id="my-chrome-unavailable"></a>
+## My Chrome を選んだ agent が Chrome につながらない
+
+`list_pages` などが `DevToolsActivePort` が見つからないというエラーで失敗することがあります。NEW AGENT の下部に `Chrome's remote debugging is unavailable …` と表示される場合もあります。
+
+Claude Code 以外の My Chrome は、`chrome-devtools-mcp --autoConnect` で起動中の Chrome につなぎます。その Chrome でリモートデバッグを有効にしてください。Claude Code の My Chrome は Claude in Chrome 拡張の手順に従います。
+
+1. Chrome で `chrome://inspect/#remote-debugging` を開きます。WSL を使っている場合は Windows 側の Chrome を開きます。
+2. **Allow remote debugging for this browser instance** を有効にします。`Server running at: 127.0.0.1:9222` のような表示が出れば有効です。
+3. agent にもう一度試させます。Chrome が接続の許可を尋ねたら **Allow** を押します。
+
+Chrome は開いたままで構いません。My Chrome は Chrome の標準のユーザーデータフォルダーで `DevToolsActivePort` を探すので、`--remote-debugging-port` を指定して別プロファイルを起動する方法は避けてください。有効にしている間は、この PC のアプリがブラウザーの操作を求められます。使い終わったら同じ設定をオフにできます。[Chrome の自動接続ガイド](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)
+
 ## mail が表示されない
 
-ORRERY は `AGENTSTACK_MAIL_DB` を自動では読みません。
+`scripts/start-cockpit.sh` は legacy の Telemetry 設定から `AGENTSTACK_MAIL_DB` を引き継ぎます。backend を手動またはアプリから直接起動して別の DB を使う場合は、`ORRERY_MAIL_DB` または共有設定の `mail_db` を明示します。[DB の優先順位](configuration.md#orrery-mail-db)
 
 ```bash
 export ORRERY_MAIL_DB=/absolute/path/to/storage.sqlite3
@@ -207,15 +247,7 @@ ORRERY の Claim は tmux window size を実際に変更します。Ghostty な�
 
 ## terminal が空、または xterm が読み込まれない
 
-現行 frontend は `xterm.js 5.5.0` と `addon-fit 0.10.0` を CDN から読みます。ネットワークや Content Security Policy が jsDelivr / Google Fonts を拒否すると、font は fallback し、xterm script がなければ terminal UI は成立しません。
-
-確認:
-
-- browser / WebView の developer console
-- CDN への DNS / TLS 到達
-- proxy / firewall / CSP
-
-現行配布は完全 self-contained offline bundle ではありません。
+同梱の xterm と addon は cockpit backend から配信されます。ブラウザーの開発者ツールで `/vendor/xterm-5.5.0/xterm.js` と `/vendor/` 配下の個別の addon URL が読み込めているか確かめます。失敗する場合は、起動中の backend と checkout が同じ版か、同梱の asset がそろっているか確認します。Google Fonts に接続できない場合はフォントだけが切り替わります。
 
 ## WebSocket が切断を繰り返す
 
@@ -244,14 +276,14 @@ protocol の pane `split` / `close` は `orrery-` prefix の管理 session だ�
 
 ## prompt が送信されない
 
-composer は bracketed paste の250 ms 後に carriage return を送ります。
+composer は端末の入力を確かめてから Enter を送ります。`Not sent to` に slash command の理由が出たら、端末で入力と候補を確認してください。`Delivery unconfirmed for` が出たら、再送する前に端末に届いたかを確認します。
 
 - active pane が正しいか
 - IME composition 中ではないか
 - pane が agent TUI ではなく shell prompt になっていないか
 - WebSocket が connected か
 
-`Shift+Enter` は改行、`Esc` は interrupt です。画像 paste は file upload ではなく literal `Ctrl+V` を TUI へ転送します。
+送信の確認、中断キー、macOS と WSL での画像の貼り付けは、[Prompt composer](usage.md#prompt-composer) を参照してください。
 
 ## 履歴が残る／消えない
 

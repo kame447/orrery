@@ -6,17 +6,21 @@
 
 ## 1 行で入れる・更新する
 
-Mac のターミナル、または Windows では WSL2 の Ubuntu の中で、次の 1 行を打ちます。orrery-telemetry と cockpit の両方が入り、動作の確認（doctor と、Mail の往復を試す selftest）まで済ませてから、cockpit を**裏で**起動して URL を出し、ブラウザで開きます。実行後は同じターミナルで、選んだ接続先の準備を続けられます。すでに入っている人では、同じ 1 行が更新になります（telemetry だけ・古い版・setup.sh の無い従来の版・detached でも）。
+macOS、Ubuntu 24.04 以降、Windows の WSL2 Ubuntu では、[始める前に](#始める前に)を済ませてから共通の1行を実行します。表示された `Open:` の URL（既定は `http://127.0.0.1:8791/cockpit.html`）をブラウザーで開き、**Your first flight** が見えることを確かめます。ターミナルの `ORRERY's base is ready` は doctor と Mail の往復・予約・dashboard の selftest が通ったことを示します。警告や失敗が出たら[足りないものがあるとき](#足りないものがあるとき)で表示に対応する手順を確認します。
+
+installer は両方を導入して doctor と selftest を実行し、cockpit をバックグラウンドで起動します。同じ1行で既存の導入も更新できます。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
 ```
 
 - **何を信頼して何が動くか**: 信頼するのは GitHub の `gyroid-eth/orrery` と `gyroid-eth/orrery-telemetry` だけです（checkout の origin がこの URL と完全に一致しないときは、触らずに止まります）。動くのは `get.sh`、cockpit の `scripts/setup.sh`、orrery-telemetry の `scripts/install.sh`、必要なときだけ uv の公式 installer です
-- **何も変えずに確かめる**: `curl -fsSL …/get.sh | bash -s -- --check`（前提と計画だけ）、`… | bash -s -- --dry-run`（加えて 4 項目の変更の preview）。どちらも HOME に何も書きません（必要な取得は一時 folder で行い、終われば消します）
+- **適用する前に確認する**。 `curl -fsSL …/get.sh | bash -s -- --check`（前提と計画だけ）、`… | bash -s -- --dry-run`（加えて 4 項目の変更の preview）。利用者設定への適用は行いません。必要な取得は一時 folder で行います
 - **終了コードで判定する CI や script** では、`curl | bash` は取得の失敗を 0 と返すことがあるので、`curl -fsSL …/get.sh -o get.sh && bash get.sh --yes` のように保存してから実行します
-- 前提（git・tmux・curl・uv・Python 3.11 以上）はまとめて確かめます。git・tmux・curl が足りなければ入れる 1 行を出して、何も変えずに止まります。uv と Python は sudo なしで入れられるので計画に入れます（shell の設定 file は変えません）
-- 変更の前に計画を 1 画面にまとめ、**`yes` と打って Enter** で 1 回だけ承認します。変わるのは 4 つです: `~/.claude.json`（MCP）、`~/.claude/settings.json`（hooks と permissions）、`~/.codex/AGENTS.md`（Codex の全作業に効く global な block）、project の `CLAUDE.md`（block）。どれも先に backup を取ります（この 4 つのほかに作る folder や裏で動く service は[何が入り、どこが変わるか](#何が入りどこが変わるか)）。各変更ごとに preview を見て答えたいときは `--ask-each`、計画を読んだうえで質問を省くときは `--yes` を付けます（`… | bash -s -- --ask-each`）
+- 入口の `get.sh` は source を取得する前に、git・tmux・curl・Python 3.11 以上などの前提を確認します。`scripts/setup.sh` を直接実行した場合も前提を確認します。uv で導入済みの Python も使えます。対応する Python が見つからなければ、不足分を入れるコマンド（macOS なら `brew install python@3.12`、Ubuntu なら `sudo apt update && sudo apt install -y python3` など）を表示して止まります
+- uv 自体が無い場合や実行できない場合は、計画に追加し、承認後に sudo なしで `~/.local/bin` に入れます（shell の設定 file は変えません）
+- 計画を確認し、進むときは自分で **`yes` と入力して Enter** を押します。利用者設定の変更対象は、Claude の MCP 登録と settings、Claude の利用者指示、Codex の利用者指示の最大4項目です。共通 setup の計画に作業フォルダーの `CLAUDE.md` が表示される版でも、現行 Telemetry の指示の書き込み先は利用者単位です。個別の preview は `--ask-each`、包括承認は計画を読んで自分で `--yes` を選ぶ場合に使います。[同意と保存先](instruction-migration.md#consent)
+- `--no-start` は導入と確認まで行い、cockpit backend の起動・再起動を省きます。`ORRERY_NO_OPEN=1` は起動時のブラウザー自動表示だけを省きます。専用の tmux socket を変える場合は `ORRERY_COCKPIT_TMUX_SOCKET` を設定します（既定 `orrery-cockpit`）。[起動設定](configuration.md#runtime--build-変数)
 - agent に作業させる folder は、指定が無ければ `~/orrery-work` です（質問はしません。計画の画面に出ます）。別の folder にするときは `… | bash -s -- --project-key ~/my-project`
 - cockpit は専用の tmux server（`tmux -L orrery-cockpit`）で動きます。agent の tmux とは別なので、agent の一覧には出ません。出力を見る: `tmux -L orrery-cockpit attach`（Ctrl-b、d で戻る）。止める: `tmux -L orrery-cockpit kill-server`。もう一度起動する: 同じ 1 行。update のときは、自分が起動した cockpit なら新しい版で起動し直します（それ以外の cockpit は止めずに案内だけ）
 - 確認の selftest が作る試験用の agent 2 つは、cockpit の一覧と network には出しません（dashboard には残ります）
@@ -24,13 +28,36 @@ curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/ge
 - 最後に、4項目の適用結果、Mailの扱い、doctorとselftestの結果を出します。共通部分の確認が通ると`ORRERY's base is ready`で始まる案内が出ます。検出したClaude/Codex CLIの名前は表示しますが、ログインやAPI接続は検査していません。DeepSeek/Localを使う人は下の初回設定と実起動確認へ進みます
 - この setup が起動したのではない cockpit が別の版で動いているときは、止めずに「その窓で Ctrl-C して、同じ 1 行をもう一度」と案内します
 - **失敗したとき**: 承認の前の検査で止まったときは、setup は何も変えていません（ただし入口の `get.sh` がその前に行ったこと、つまり新しく取得した cockpit の checkout、または従来版の `.git` への取得は残り、画面にそう出ます）。承認の後に失敗したときは**巻き戻しません**。最初の試みの時点と今とで何が変わったかを表で出し、続きから進める 1 行を出します（その表の「最初」は、すべての確認が通るまで上書きされません。`~/.orrery-install/`）。前の版に戻すコマンドは用意していません
-- 新しく入れたものをアンインストールするときは、表示された `<orrery-telemetry の checkout>/scripts/uninstall.sh` を使います（Mail の DB は `--purge-data` を付けない限り残ります。2 つの checkout・uv・Python も残ります）。アンインストールの手順は README の[アンインストール](../README.md#アンインストール)です。**更新の取り消しには使わないでください**（既存の環境ごと取り除きます）
+- 新しく入れたものをアンインストールするときは、表示された `<orrery-telemetry の checkout>/scripts/uninstall.sh` を使います（Mail の DB は `--purge-data` を付けない限り残ります。2 つの checkout・uv・Python も残ります）。手順は[共通インストールのアンインストール](#共通インストールのアンインストール)を参照してください。**更新の取り消しには使わないでください**（既存の環境ごと取り除きます）
+
+### 始める前に
+
+- **macOS**（Homebrew 導入済み）。`brew install curl git tmux python@3.13`。macOS 同梱の `lsof` を使います。
+- **Ubuntu／WSL2**。Ubuntu のシェルで `sudo apt update && sudo apt install -y ca-certificates curl git tmux python3 python3-venv xz-utils`。Hermes を使う場合は `sudo apt install libatomic1` も実行します。
+
+**Python 3.11 以上**を用意します。uv で導入済みの Python も使えます。
+
+### 使う機能を追加する
+
+共通部分を入れたら、使う項目だけを設定します。CLI のログインと各 API の接続は、選んだガイドの初回起動で確認します。
+
+| 使う機能 | 準備するものと手順 |
+| --- | --- |
+| Claude Code / Codex CLI | 使う CLI を入れてログイン。[Mac](#mac) / [WSL](#windows-11) |
+| DeepSeek / Local（dsh・Hermes） | API 接続、model、必要なキーと鍵束を準備。dsh は Node.js 24.2 以上を使用。[初期設定](native-setup.md) |
+| Gemini（Antigravity） | 共通導入に連携ファイルが含まれます。Antigravity CLI（`agy`）を入れてサインインし、macOS または WSL の cockpit の NEW AGENT で **Antigravity** と model を選びます。[Gemini の導入ガイド](antigravity.md) |
+| 画面操作 | 配布元から Cua Driver 0.55.0 を別途入れ、OS の画面収録・操作を許可します。[導入と署名確認](computer-use.md#driver-setup) · [利用状況送信と更新確認の停止](computer-use.md#driver-privacy) · [選べないとき](troubleshooting.md#computer-use-unavailable) |
+| ブラウザー操作 | Chrome と利用する harness の接続設定。[ブラウザーの設定と許可](delegation.md#ブラウザと-computer-use-何が届くか人がやること) |
+| スマホ | Tailscale の設定と端末の到達範囲の確認。[スマホ閲覧](mobile.md) |
+| ChatGPT MCP | 既定ポート 8792 の読み取り専用アダプターをペアリングし、専用 Tunnel と workspace を設定。[ChatGPT MCP](chatgpt-mcp.md) |
+| Obsidian の研究セット | Obsidian と研究用の vault・skill を追加。[研究セット](research-set.md) |
+| Codex App | Codex App と対応 CLI、plugin の導入と hook の承認。[Codex App 統合](codex-app.md) |
 
 ### DeepSeek・dsh / Hermes の初回設定
 
 上の1行で更新しても、未設定のAPIキーや接続先は追加されません。cockpitにはAPIキーを入力する画面はありません。ORRERY Telemetry側で準備してから、cockpitで選びます。
 
-1. Telemetryの[初期設定ガイド](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
+1. Telemetryの[初期設定ガイド](native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
 2. DeepSeekの場合はAPIキーを取得するか既存のキーを使い、このコンピューターに未保存ならOS別の手順で保存します。Localの場合は、対応するサーバーの接続情報と専用キーを用意します。現在のORRERY経路はキーの参照が必須で、HermesではHTTPSも必要です。詳しくは同じ初期設定ガイドの対応条件を確認してください。
 3. ガイドに沿って接続設定を確認・有効化し、最後のinstallコマンドを自分で1回実行してTelemetryに反映します。
 4. cockpitに戻り、`+ NEW AGENT`で設定した`Model`と`Harness`を選びます。
@@ -79,8 +106,8 @@ cd ~/orrery-telemetry && AGENTSTACK_AUTO_OPEN_CHILD=1 ./scripts/install.sh
 | --- | --- | --- |
 | Claude Code | Claude CodeのCLIとログイン | [Mac](#mac) / [WSL](#windows-11) |
 | Codex CLI | Codex CLIとログイン | [Mac](#mac) / [WSL](#windows-11) |
-| DeepSeek | APIキーとAPI利用残高、dshまたはHermes、接続設定 | [API初期設定](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md) |
-| Local models | 対応APIのURL・model ID・サーバー専用キー、dshまたはHermes、接続設定 | [API初期設定](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md) |
+| DeepSeek | APIキーとAPI利用残高、dshまたはHermes、接続設定 | [API初期設定](native-setup.md) |
+| Local models | 対応APIのURL・model ID・サーバー専用キー、dshまたはHermes、接続設定 | [API初期設定](native-setup.md) |
 
 DeepSeek/Localだけを使う場合、ClaudeやChatGPTへのログインは不要です。dsh/Hermesはどちらか1つから始められます。Node.js 24.2以上が必要なのはdshを選ぶ場合で、Hermesだけなら`--dsh-node`の指定は不要です。API起動は現在、Mailのlegacy modeでのDeepSeek/Local × dsh/Hermesの対応組合せが対象です。任意のAPIとharnessの組合せを保証するものではありません。
 
@@ -94,11 +121,14 @@ DeepSeek/Localだけを使う場合、ClaudeやChatGPTへのログインは不�
 
 | 場所 | 中身 |
 | --- | --- |
-| `~/orrery`・`~/orrery-telemetry` | ORRERY の source |
+| `~/orrery` | cockpit の source、起動と更新の script |
+| `~/orrery-telemetry` | Telemetry・Mail・hook・installer の source。実際に動くのは `~/.agentstack` に入れた方 |
 | `~/.agentstack` | 実際に動いている本体・設定・Mail の記録 |
 | `~/.orrery`・`~/.orrery-install` | 画面の履歴と設定・install の記録 |
 | `~/orrery-work` | agent の作業 folder（`--project-key` や研究セットで別の folder にできます） |
 | `~/.local/bin` の `uv` | Python の道具（無いときだけ入れます） |
+
+既定ポートは cockpit が 8791、Telemetry が 8770、新規の Mail が 18765 です。Mail と予約は project の設定に従います。実行中の設定は `~/.agentstack/env.sh` にあります。
 
 **書き足す設定（書き換える前の内容は backup に残します）**
 
@@ -109,21 +139,12 @@ DeepSeek/Localだけを使う場合、ClaudeやChatGPTへのログインは不�
 | `~/.claude/skills`・`~/.codex/skills` | ORRERY の skill（`delegate`・`log`）へのリンク |
 | `~/.codex/AGENTS.md` | ORRERY の指示（marker で囲んだ block だけ） |
 | `~/.codex/config.toml` | Codex の plugin と、その hook の承認（[Codex の plugin を入れる](#codex-の-plugin-を入れるcodex-を使う人)をしたときだけ） |
-| 作業 folder の `CLAUDE.md` | ORRERY の指示（block。元の内容はそのまま残ります） |
-| Mac: `~/Library/LaunchAgents`／Ubuntu: `~/.config/systemd/user` | Mail と Telemetry を裏で動かす登録（cockpit はここに登録せず、専用の tmux server `tmux -L orrery-cockpit` で動きます） |
+| `$CLAUDE_CONFIG_DIR/CLAUDE.md`（既定 `~/.claude/CLAUDE.md`） | Claude の利用者単位の ORRERY 指示（marker 内の block） |
+| Mac: `~/Library/LaunchAgents`／Ubuntu: `~/.config/systemd/user` | Telemetry・Mail・Mail watcher を裏で動かす登録（cockpit はここに登録せず、専用の tmux server `tmux -L orrery-cockpit` で動きます） |
 
-**変えないもの**: `~/.zshrc` や `~/.bashrc`（ORRERY は書き換えません。Claude Code や Codex の PATH の行は、自分で足す分です）、home の外（指定した作業 folder の `CLAUDE.md` と、その隣に置く backup を除きます。研究セットで Windows 側の vault を作業 folder にしたときも同じです）、Windows の設定。Windows に入れた Codex や Claude Code にも影響しません。この手順の既定の保存先では（`CODEX_HOME`・`AGENTSTACK_CLAUDE_SETTINGS`・`AGENTSTACK_CLAUDE_JSON` で保存先を Windows 側に変えておらず、`~/.codex` や `~/.claude` を Windows 側と link などで共有していなければ）、ORRERY が書く設定は Ubuntu の home（`~/.codex`・`~/.claude`）の中だけで、Windows 側の `C:\Users\…\.codex` や `.claude` には触れません（研究セットの vault は Windows 側にあるので、Windows の Claude Code でその vault を開くと、`CLAUDE.md` の ORRERY の block も読みます）。画面と Mail は `127.0.0.1`（この PC の中だけ）で待ち受け、外からはつながりません。
+既定の保存先では Claude と Codex の利用者設定を各 OS の home に置きます。WSL2 では Ubuntu の側です。設定の保存先を変更している場合は、承認前に表示される path を確認します。ORRERY はシェルの dotfile を変更しません。画面と Mail は既定で `127.0.0.1` で待ち受けます。[指示の移行](instruction-migration.md)
 
-**アンインストール**: Codex の plugin を入れた人は、**最初に** `~/orrery-telemetry/scripts/uninstall-codex-app-integration.sh` で外します（plugin の記録は `~/.agentstack` の中にあるので、先に消すと外せなくなります）。そのあとは README の[アンインストール](../README.md#アンインストール)の手順です（`~/.agentstack/bin/agentstack-uninstall --purge-data` で `~/.agentstack`・裏で動かす登録・skill のリンクを消し、`~/.claude/settings.json` と `~/.claude.json` に書き足した分を戻します。cockpit を止めてから `rm -rf ~/orrery ~/orrery-telemetry`）。`~/.codex/AGENTS.md` と作業 folder の `CLAUDE.md` の ORRERY の block は残るので、要らなければ marker の間を手で消します。source はすべて GitHub で公開しています（[orrery](https://github.com/gyroid-eth/orrery)・[orrery-telemetry](https://github.com/gyroid-eth/orrery-telemetry)）。
-
-### 0. Obsidian（一緒に使う場合）
-
-Obsidian（ノートのアプリ）と一緒に使う人は、先に Obsidian を入れます。使わない人は飛ばして、「Mac」か「Windows 11」へ進んでください（ORRERY は Obsidian が無くても動きます）。
-
-- **Mac**: https://obsidian.md/ から Mac 版を download し、Applications に入れます
-- **Windows 11**: https://obsidian.md/ から Windows 版の installer を download して実行します。Obsidian は **Windows 側**に入れます（WSL2 の Ubuntu の中ではありません）
-
-**確かめ**: Obsidian を起動して、vault を選ぶ画面（「Create new vault」「Open folder as vault」などが並ぶ画面）が出れば準備完了です。
+削除は[共通インストールのアンインストール](#共通インストールのアンインストール)を参照してください。
 
 ### Mac
 
@@ -150,8 +171,10 @@ eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
 ```bash
-brew install tmux
+brew install curl git tmux python@3.13 xz
 ```
+
+`lsof` は macOS 同梱のものを使います。
 
 **確かめ**: 次の 2 つのコマンドが、それぞれ版を表示します（`Homebrew 4.…` と `tmux 3.…` のような 1 行）。
 
@@ -165,11 +188,7 @@ tmux -V
 
 **2. ORRERY**
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
-```
-
-計画の画面が出るので、読んで `yes` と打ち、Enter を押します。数十秒から数分で終わり、ブラウザで cockpit が開きます。足りないもの（git・tmux・curl）があると、何も変えずに止まって入れる方法を表示します。止まったときは、表示された「続け方」の 1 行を打ち直してください。
+[共通の1行](#1-行で入れる更新する)を実行し、完了表示とブラウザーの cockpit を確かめます。
 
 **3. Claude Code / Codexを使う場合：CLIを入れてログインする**
 
@@ -246,8 +265,10 @@ wsl --set-version Ubuntu 2
 **以降は全部 Ubuntu の画面**（`ユーザー名@PC名:~$`）で打ちます。必要な道具を入れます（すでに入っていれば何も起きません）。
 
 ```bash
-sudo apt update && sudo apt install -y git tmux curl
+sudo apt update && sudo apt install -y ca-certificates curl git tmux python3 python3-venv lsof xz-utils
 ```
+
+Hermes を使う場合は `sudo apt install libatomic1` も実行します。
 
 **確かめ**: 次が、git・tmux・curl の版を 3 行で表示します。
 
@@ -257,11 +278,7 @@ git --version && tmux -V && curl --version | head -n 1
 
 **2. ORRERY**
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
-```
-
-計画の画面が出るので、読んで `yes` と打ち、Enter を押します。数十秒から数分で終わり、cockpit の URL（`http://127.0.0.1:8791/cockpit.html`）が表示されます。Windows のブラウザが自動で開かなければ、その URL を Windows のブラウザに貼ります。足りないものがあると何も変えずに止まるので、表示された「続け方」の 1 行を打ち直してください。
+Ubuntu の中で[共通の1行](#1-行で入れる更新する)を実行し、報告された URL を Windows のブラウザーで開きます。
 
 **3. Claude Code / Codexを使う場合：CLIを入れてログインする**
 
@@ -315,7 +332,18 @@ claude
 
 Claude Code/Codexを選んだ人は、ここまででcockpitの`+ NEW AGENT`からそのagentを起動できます。続いて Obsidian と使う人は、「Obsidian と一緒に使う」へ進んでください。Codex を使う人は、そのあと（Obsidian を使わない人は今）「[Codex の plugin を入れる](#codex-の-plugin-を入れるcodex-を使う人)」も行います。
 
+### 0. Obsidian（一緒に使う場合）
+
+Obsidian を使う場合は、ブラウザーの cockpit を開けることを確かめてから準備します。
+
+- **Mac**: https://obsidian.md/ から Mac 版を download し、Applications に入れます
+- **Windows 11**: https://obsidian.md/ から Windows 版の installer を download して実行します。Obsidian は **Windows 側**に入れます（WSL2 の Ubuntu の中ではありません）
+
+**確かめ**: Obsidian を起動して、vault を選ぶ画面（「Create new vault」「Open folder as vault」などが並ぶ画面）が出れば準備完了です。
+
 ### Obsidian と一緒に使う
+
+Obsidian の vault で agent を動かすと、作業ログ・論文ノート・タスクを Markdown にでき、Daily Note や Kanban で確認できます。agent がターミナルに出したノートのパスは cockpit から開けます。ORRERY は Obsidian がなくても動きます。試すには[公開 demo vault](https://github.com/gyroid-eth/orrery-demo-vault)、手元の vault を使うには[作業 folder の変更](#作業-folder-を変える)を参照してください。[研究セット](research-set.md)には demo vault と [digest-paper](https://github.com/gyroid-eth/orrery-digest-paper) が入ります。読書ノートは Claude が書き、Codex が本文と図に照らして確認します。Zotero 向けの版もあります。
 
 Mac も Windows も同じです（Windows は Ubuntu の画面で打ちます）。研究セット（論文を読書ノートにする digest-paper と、練習用の Obsidian の vault）を入れます。次の 2 行の**どちらか 1 つ**を打ちます。英語の vault と頼み方の文（`--lang en`）か、日本語のもの（オプション無し）です。
 
@@ -365,7 +393,7 @@ Codex の agent に skill を頼むときは、`/delegate` ではなく `$delega
 
 #### 0. 先に orrery-telemetry を入れる
 
-ORRERY cockpit は、エージェント一覧・NEW AGENT（spawn）・Mail・利用枠を [ORRERY Telemetry](https://github.com/gyroid-eth/orrery-telemetry)（repository は orrery-telemetry。旧名 AgentStack で、環境変数 `AGENTSTACK_*` と `~/.agentstack` にその名残がある）から読みます。**orrery-telemetry の [インストール手順](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/install.md) を最後まで済ませてから**、この先に進んでください。Windows の人は、その文書の「Windows（WSL2）で入れる」節に従い、WSL2 の Ubuntu の中に入れます。
+ORRERY cockpit は、エージェント一覧・NEW AGENT（spawn）・Mail・利用枠を [ORRERY Telemetry](https://github.com/gyroid-eth/orrery-telemetry)（repository は orrery-telemetry。旧名 AgentStack で、環境変数 `AGENTSTACK_*` と `~/.agentstack` にその名残がある）から読みます。**orrery-telemetry の [インストール手順](telemetry-install.md) を最後まで済ませてから**、この先に進んでください。Windows の人は、その文書の「Windows（WSL2）で入れる」節に従い、WSL2 の Ubuntu の中に入れます。
 
 cockpit は orrery-telemetry の最新の release に合わせて作っています。**すでに入れている人も、先に orrery-telemetry を最新にしてください**（orrery-telemetry の repository で `git pull` のあと `./scripts/install.sh`。cockpit を入れた後は、手順 5 の `./scripts/update.sh` で両方をまとめて更新できます）。古い版のままだと、終了した Codex の agent の再開ができないなど、cockpit の一部が動きません。
 
@@ -379,7 +407,7 @@ cockpit は orrery-telemetry の最新の release に合わせて作っていま
 - `~/.agentstack/bin/agentstack-doctor` が問題を報告しない
 - ブラウザで `http://127.0.0.1:8770/` を開くと orrery-telemetry の dashboard が表示される
 - `curl -s http://127.0.0.1:8770/api/version` に `"api": 2` 以上がある。1 は、この仕組みより前のすべての版（`version` が [最新の release](https://github.com/gyroid-eth/orrery-telemetry/releases/latest) と同じならなおよい）
-- **選んだ接続先の準備**: Claude Code/Codexを使う場合は、以下のCLI初回設定を終えていること。DeepSeek/Localを使う場合は、[API初期設定ガイド](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md)に沿ってdsh/Hermes・キーの保存・接続設定を準備し、実起動を確認します。
+- **選んだ接続先の準備**: Claude Code/Codexを使う場合は、以下のCLI初回設定を終えていること。DeepSeek/Localを使う場合は、[API初期設定ガイド](native-setup.md)に沿ってdsh/Hermes・キーの保存・接続設定を準備し、実起動を確認します。
 
 Claude Code/Codexを使う場合の確認: Claude Code の初回設定が済んでいる（`claude` を起動し、text style・ログイン・Security notes・フォルダの信頼まで進めて、通常の入力欄が出たら `/exit`。fullscreen renderer を試すかなど、ほかに一度だけ出る質問にも自分で答えておく）。または Codex CLI にログイン済み（`codex login`）。初回設定の途中で閉じると、NEW AGENT の Claude は初回設定の画面で止まり、起動しません。ORRERY はこれらの質問に代わりに答えません。Windows では **Ubuntu の中に入れたもの**にログインします。Windows 側に入れたものは使われません
 
@@ -414,7 +442,7 @@ repository の中で:
 
 script は 1 回で次を行います。
 
-1. cockpit単体の前提を確認（Python 3.10以上・tmux・orrery-telemetryの設定・project key・dashboardの応答。共通導入とTelemetryには別途Python 3.11以上が必要。orrery-telemetryの版が古ければ警告だけ出す）
+1. cockpit 単体の前提を確認（Python 3.11 以上・tmux・orrery-telemetry の設定・project key・dashboard の応答。orrery-telemetry の版が古ければ警告だけ出す）
 2. `bridge/.venv` に Python の環境を作り、`bridge/requirements.txt` の package を入れる（初回だけ時間がかかります。2 回目からは変更が無ければ飛ばします）
 3. orrery-telemetry の設定（`~/.agentstack/env.sh` の project key・Mail DB・dashboard の port）を引き継ぐ。`~/.agentstack` や `~/.orrery` の設定 file は書き換えません
 4. backend を**この窓の中で**起動し、応答を確かめてから開く URL を表示する
@@ -435,7 +463,7 @@ script は 1 回で次を行います。
 表示された `http://127.0.0.1:8791/cockpit.html` をブラウザで開きます。
 
 - Mac: Safari や Chrome で開きます
-- Windows: **Windows 側の** Edge や Chrome で開きます。WSL2 の `127.0.0.1` は Windows 側に転送されるので、そのまま届きます
+- Windows: **Windows 側の** Edge や Chrome、または [Windows デスクトップアプリ](#windows-デスクトップアプリ)で開きます。WSL2 の `127.0.0.1` は Windows 側に転送されます
 
 左の一覧にエージェントが出ていなければ、cockpit の NEW AGENT から起動するか、別の窓で `~/.agentstack/bin/agent-start /path/to/your-project`（Codex なら `agent-start-codex`）を実行します。
 
@@ -446,6 +474,8 @@ script は 1 回で次を行います。
 - Windows では、Windows Terminal から起動した agent・dashboard・Mail は、Ubuntu の窓を閉じても裏で動き続けます。使い終わって WSL のメモリを Windows に返したいときは、PowerShell で `wsl --shutdown` を打ちます。その後や PC の再起動の後に使うときは、Ubuntu を開き、`~/.agentstack/bin/agentstack-doctor` で状態を見て、止まっていれば `~/.agentstack/dashboard/agentctl.sh start` と `~/.agentstack/bin/agentstack-mailctl start` で起動してから、もう一度 `./scripts/start-cockpit.sh` を実行します
 
 #### 5. 更新する
+
+以前の版から更新するときは既存の設定と Mail の DB を引き継ぎ、既定では動いている Mail を切り替えません（`--mail keep`）。子は既定で OS の端末窓を自動で開きません。明示した設定は引き継ぎ、必要な窓は **Open tmux** で開けます。通常更新だけでは DeepSeek や Local の API 接続先・キーは設定されません。Telemetry 側の変更は[変更履歴](https://github.com/gyroid-eth/orrery-telemetry/blob/master/CHANGELOG.md)で確認できます。
 
 DeepSeek・dsh / Hermesを初めて追加する場合は、通常の更新後に[初回設定](#deepseekdsh--hermes-の初回設定)も必要です。更新だけではAPIキーや接続先は設定されません。
 
@@ -470,7 +500,7 @@ cockpit の folder で次を実行します。orrery-telemetry と cockpit が 1
 - `./scripts/update.sh --dry-run` は、何をするかを表示するだけで、何も変えません。
 - `bridge/requirements.txt` が変わっていれば、次に起動したときに `start-cockpit.sh` が package を入れ直します。
 - dashboard が応答しないときは、`~/.agentstack/bin/agentstack-doctor` で状態を見て、`~/.agentstack/dashboard/agentctl.sh start` で起動します。
-- 手で更新するときは、orrery-telemetry で `git pull` と `./scripts/install.sh` を実行してから、cockpit で `git pull` を実行します。Codex の plugin の更新は、orrery-telemetry の [docs/codex-app.md](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/codex-app.md) にあります。
+- 手で更新するときは、orrery-telemetry で `git pull` と `./scripts/install.sh` を実行してから、cockpit で `git pull` を実行します。Codex の plugin の更新は、orrery-telemetry の [docs/codex-app.md](codex-app.md) にあります。
 
 ### 足りないものがあるとき
 
@@ -478,7 +508,7 @@ script は前提をまとめて確かめ、足りないものを `NG` の行で�
 
 | 表示（抜粋） | 意味と直し方 |
 | --- | --- |
-| `Python 3.10 or newer is required.` | Python が古いか無い。Mac は `brew install python@3.13`、Ubuntu は `sudo apt install python3`。特定の Python を使うなら `ORRERY_PYTHON=/path/to/python3 ./scripts/start-cockpit.sh` |
+| `Python 3.11 or newer is required.` | Python が古いか無い。Mac は `brew install python@3.13`、Ubuntu 24.04 では `sudo apt install python3` で 3.12 を入れられます。特定の Python 3.11 以上を使うなら `ORRERY_PYTHON=/path/to/python3 ./scripts/start-cockpit.sh` |
 | `tmux is not installed.` | Mac は `brew install tmux`、Ubuntu は `sudo apt install tmux` |
 | `orrery-telemetry is not installed` | `~/.agentstack/env.sh` が無い。手順 0 の orrery-telemetry を先に入れる |
 | `No project key is configured.` | orrery-telemetry の installer を `--project-key /absolute/path/to/your-project` 付きで入れ直す |
@@ -488,7 +518,7 @@ script は前提をまとめて確かめ、足りないものを `NG` の行で�
 | `cannot create a venv (ensurepip is missing)` | Ubuntu の Python に venv の部品が無い。表示どおり `sudo apt install python3.X-venv` を入れる（`uv` があれば script はそちらで作るので、この表示は出ません） |
 | `Installing the Python packages failed` | network を確かめて、もう一度実行する |
 
-`note`の行だけを理由に止まる必要はありません。`neither 'claude' nor 'codex' is on PATH`は、Claude Code/CodexのCLIを検出できなかった案内です。この2系統を使う人はCLIを導入してログインします。DeepSeek/Localを使う人は[API初期設定](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md)と実起動確認へ進みます。doctorやselftestの失敗が表示された場合は、その内容に従って対処してください。
+`note`の行だけを理由に止まる必要はありません。`neither 'claude' nor 'codex' is on PATH`は、Claude Code/CodexのCLIを検出できなかった案内です。この2系統を使う人はCLIを導入してログインします。DeepSeek/Localを使う人は[API初期設定](native-setup.md)と実起動確認へ進みます。doctorやselftestの失敗が表示された場合は、その内容に従って対処してください。
 
 すでに cockpit が同じ port で動いているときは、二重に起動せず、開く URL だけを表示して終わります。
 
@@ -498,36 +528,66 @@ script は前提をまとめて確かめ、足りないものを `NG` の行で�
 ./scripts/start-cockpit.sh --check
 ```
 
+### Windows デスクトップアプリ
+
+1. **先に WSL2 の Ubuntu に ORRERY を入れます。** [共通インストールの手順](#1-行で入れる更新する)
+2. Windows x64 用のインストーラーをダウンロードします。[ORRERY_0.1.0_x64-setup.exe](https://github.com/gyroid-eth/orrery-telemetry/releases/latest/download/ORRERY_0.1.0_x64-setup.exe) · [最新リリースの Assets](https://github.com/gyroid-eth/orrery-telemetry/releases/latest)
+3. ダウンロード先のフォルダーを PowerShell で開き、次のコマンドで表示される `Hash` が、同じリリースに掲載された SHA-256 と一致することを確かめます。
+
+   ```powershell
+   Get-FileHash -Algorithm SHA256 -LiteralPath .\ORRERY_0.1.0_x64-setup.exe
+   ```
+
+4. 一致したらインストーラーを実行します。インストール先は現在の Windows ユーザーです。未署名のため、初回に **Windows によって PC が保護されました** と表示された場合は、**詳細情報** → **実行** を選びます。組織のポリシーによっては、実行できない場合があります。[Microsoft の SmartScreen の説明](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+5. Windows のスタートメニューから **ORRERY** を開きます。WSL2 の cockpit が停止していれば起動し、すでに動いていれば接続します。ウィンドウの表示・非表示は通常 `Ctrl+Shift+O` です。アプリを閉じても backend は動き続けるので、開き直すと同じ cockpit に戻れます。
+
+cockpit を更新するときは、WSL2 側で共通の更新手順を実行します。Windows の `-setup.exe` を入れ直す必要はありません。
+
+アプリは既定の WSL ディストリビューションと、そのディストリビューションの既定ユーザーを使い、Linux の `~/orrery` にある checkout をポート `8791` で開きます。変更する場合は、Windows のユーザー環境変数を設定してからアプリを開き直します。
+
+| 変数 | 値 |
+| --- | --- |
+| `ORRERY_WSL_DISTRO` | `wsl.exe --list --verbose` に表示される WSL2 ディストリビューション名 |
+| `ORRERY_WSL_USER` | そのディストリビューションで ORRERY を入れた Linux ユーザー名 |
+| `ORRERY_WSL_ROOT` | ORRERY checkout の Linux 側の絶対パス |
+| `ORRERY_WSL_PORT` | cockpit のポート。既定のポートが競合する場合は Windows と WSL の両方で空いている番号を指定 |
+
+アプリが起動した backend を止めるには、同じ WSL ユーザーで `tmux -L orrery-app kill-session -t '=cockpit-8791'` を実行します。別のポートを指定した場合はコマンドの番号を変えます。共通インストールが起動した backend の停止方法は、インストール完了時の `Stop it:` に表示されます。
+
+インストーラーを自分で作る場合は、Windows 側に Node.js、C++ Build Tools、WebView2、64-bit MSVC 版の Rust を用意します。この準備は初回のみです。checkout の `app` フォルダーを PowerShell で開き、`npm.cmd ci` で依存をそろえてから `npm.cmd run build -- --target x86_64-pc-windows-msvc` を実行します。次のリリースでは、依存が変わっていなければ build のコマンドだけで作り直せます。[Windows ビルド手順](../app/README.md#windows-build)
+
 ### Windows（WSL2）で違うところ
 
-- WSL2では、Ubuntu内のbackendをWindowsのブラウザで開きます。共通導入・cockpit固有の操作・APIと鍵束では確認状況が異なります。[動作環境の表](#動作環境)を参照してください
+- WSL2 では、Linux 側の backend を Windows のアプリやブラウザーで開きます。共通導入・cockpit 固有の操作・API と鍵束では確認状況が異なります。[動作環境の表](#動作環境)を参照してください
 - cockpit の中の「窓を開く」ボタンは、Mac の Ghostty の代わりに Windows Terminal（`wt.exe`）のタブを開きます。Windows Terminal が無ければ Microsoft Store から入れます
 - ファイルや画像は、Windowsのクリップボードを読めるWSL環境で貼り付けられます。backendから`powershell.exe`と`wslpath`が使え、WindowsにログインしたデスクトップのWSLで起動していることが前提です。SSHなどからの起動ではデスクトップのクリップボードを読めない場合があります。[貼り付けの手順とエラーの見方](usage.md#wsl-でのファイル画像の貼り付け)を参照してください
 - `Cmd+K` などの shortcut は `Alt+K` などに変わります。違いの一覧は [使い方の「Windows（WSL2）での違い」](usage.md#windowswsl2での違い) を参照してください
 
 ## 動作環境
 
-`ORRERY.app` の正式な利用対象は macOS です。Python backend は Unix / tmux を前提にしており、macOS 専用 guard はありません。ブラウザで開く使い方は Windows の WSL2（Ubuntu）でも確認中です（[はじめて入れる人へ](#はじめて入れる人へブラウザで使うmac--windows-wsl2)）。それ以外の OS は製品として保証していません。
+共通導入では `curl` と `git` も使います。macOS では同梱の `lsof`、Ubuntu／WSL2 では `xz` を使い、`lsof` がなければ `/proc` でポートの使用元を確認します。Homebrew で入れた `tmux` が見つからないときは、`brew shellenv` を shell に設定して Homebrew の bin（Apple silicon では通常 `/opt/homebrew/bin`）を PATH に通します。
+
+`ORRERY.app` は macOS 用です。Windows x64 では [WSL2 と Windows デスクトップアプリ](#windows-デスクトップアプリ)を組み合わせて使えます。Python backend は Unix と tmux を使い、Windows では WSL2 内で動きます。
 
 | 環境・機能 | 提供経路と確認状況 |
 | --- | --- |
 | macOSのcockpit | `ORRERY.app`またはブラウザ。主な利用対象 |
 | Ubuntu WSL2の共通導入 | Telemetryのinstall・Mail・dashboard・既存CLI起動の確認済み経路。cockpit固有の全操作を確認した意味ではない |
-| Ubuntu WSL2のcockpit | ブラウザで利用する経路。Windows TerminalやクリップボードなどWSL固有の操作は確認を継続 |
+| WSL2 の cockpit | Windows x64 デスクトップアプリまたは Windows のブラウザー。Windows Terminal やクリップボードなど WSL 固有の操作は確認を継続 |
 | WSL2のDeepSeek/Localと鍵束 | 実装された経路があり、準備手順を案内。新規鍵束準備を含む全組合せの通し確認は未完了 |
-| Windowsネイティブ | cockpitとAPI起動は対象外。Telemetryの実験的helperはMail/dashboardの一部のみ |
+| WSL2 を使わない Windows 環境 | Telemetry の実験的 helper が Mail と dashboard の一部を扱う |
 | その他のLinux・headless | Telemetryの利用報告はあるが、cockpitや全サービスの動作を製品として保証しない |
 
 APIの組合せと確認範囲は[Telemetryの対応表](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.md)で確認できます。利用する機能の条件を確かめてから導入してください。
 
 必須:
 
-以下はcockpit単体の起動要件です。上の共通インストールとTelemetryはPython 3.11以上が必要です。共通installerは適したPythonがなければuvで3.12を用意します。単体の3.10要件だけで共通導入の前提がそろうわけではありません。
+以下は cockpit 単体の起動要件です。[共通インストール](#1-行で入れる更新する)と Telemetry 単体の導入でも、Python 3.11 以上を先に用意します。Telemetry の `scripts/install.sh` は導入済みの Python を選び、ORRERY Mail の仮想環境を作るときはその Python を uv に渡します。
 
-- Python 3.10 以上
+- Python 3.11 以上
 - `tmux`
 - `pip` と `venv`
-- runtime CDN に接続できるネットワーク
+- 導入・更新時に配布元へ接続できるネットワーク。端末の `xterm.js` と addon は同梱
 
 desktop app の開発・build 時:
 
@@ -552,7 +612,7 @@ git clone https://github.com/gyroid-eth/orrery.git
 cd orrery
 ```
 
-backend 専用 virtual environment を作ります。
+Python 3.11 以上で backend 専用 virtual environment を作ります。`python3 --version` で確認し、必要に応じて `python3` を対応する実行ファイルに置き換えてください。既存の `bridge/.venv` が古い Python を使っている場合は、backend を停止した状態でその環境を別名に移し、作り直します。
 
 ```bash
 python3 -m venv bridge/.venv
@@ -633,6 +693,10 @@ open http://127.0.0.1:8791/cockpit.html
 
 ## desktop app を build する
 
+アプリと専用 installer、global hotkey は macOS 向けです。Node.js/npm と Rust/Cargo で source からビルドします。配布用のビルドは提供していません。[開発用の設定](../app/README.md)も参照できます。
+
+ブラウザー版で agent の操作に慣れた人向けの macOS 上級手順です。`ORRERY.app` はソースからビルドします。
+
 ```bash
 cd app
 npm ci
@@ -709,6 +773,8 @@ app は次の順に登録を試み、最初に利用できる key を採用し�
 
 ## データの置き場所とアンインストール
 
+### macOS アプリを削除する
+
 `ORRERY.app` を削除するだけでは、関連する checkout、backend、履歴、ORRERY Telemetry、tmux session は削除されません。
 
 | 対象 | 既定の場所 / 状態 | app 削除後 |
@@ -736,6 +802,40 @@ app は次の順に登録を試み、最初に利用できる key を採用し�
 5. ORRERY origin の WebView / browser localStorage
 
 ORRERY Telemetry、ORRERY Mail DB、利用者の tmux session は共有基盤・利用者データです。ORRERY のアンインストール手順で削除しないでください。
+
+### 作業 folder を変える
+
+install の 1 行に `--project-key` を足します。後から変えるときも、同じ 1 行に `--project-key` を付けて実行し直します。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash -s -- --project-key ~/my-project
+```
+
+**Obsidian の vault を agent に扱わせたいとき**は、`--project-key` に vault の path を渡します（例: `--project-key ~/Documents/MyVault`）。利用者単位の指示は [指示の移行](instruction-migration.md) を参照してください。**WSL2 では、作業 folder は Ubuntu の home の中に置きます。** Windows 側の folder（`/mnt/c/…`）を `--project-key` に渡すと、1 行の installer は何も変えずに止まります。Windows 側の vault は作業 folder にせず、作業 folder を Ubuntu の home に置いたまま、agent に `/mnt/c/…` の path を渡して扱わせます（[研究セット](research-set.md)がこの形です）。
+
+- 旧版の作業フォルダーに指示の block があれば、[指示の移行](instruction-migration.md#legacy-blocks)で確認します。
+- Mail は project 単位です。変える前に起動していた agent は Telemetry に出続けますが、古い project のままで、新しい agent と Mail が通じません。EXIT して起動し直してください。
+- `+ NEW AGENT` の folder の候補は、既定では作業 folder と `~` です。変えるには `cd ~/orrery-telemetry && ./scripts/install.sh --spawn-dirs "$HOME/a:$HOME/b"`（project key は引き継がれます。指定した folder だけになるので、作業 folder も入れます）。
+- ORRERY の管理下で agent を起動するには、`+ NEW AGENT`、`~/.agentstack/bin/agent-start <作業 folder>`、または Codex 用の `agent-start-codex` を使います。
+
+### 共通インストールのアンインストール
+
+Codex の plugin を入れた場合は、先に `~/orrery-telemetry/scripts/uninstall-codex-app-integration.sh` で外します。外す処理には `~/.agentstack` の中の導入記録が必要です。[指示の取り外し](instruction-migration.md)で、記録済みの block と手動で確認する箇所が分かります。
+
+`agentstack-uninstall` が消すのは `~/.agentstack` の中（と service、settings の変更）だけです。source・作業 folder・uv は残ります。
+
+```bash
+~/.agentstack/bin/agentstack-uninstall --dry-run      # 先に確認
+~/.agentstack/bin/agentstack-uninstall --purge-data   # Mail の DB も消す（残すなら付けない）
+```
+
+次に cockpit を止めます。1 行の installer が裏で起動した cockpit は、別の tmux server で動いています。installer の最後に表示された `Stop it:` の行（既定は `tmux -L orrery-cockpit kill-session -t cockpit-8791`）を実行します。自分で `start-cockpit.sh` を動かしたなら、その窓で `Ctrl-C` です。`ORRERY.app` は終了します。`http://127.0.0.1:8791/` が開かなくなったことを確かめてから、source を消します。
+
+```bash
+rm -rf ~/orrery ~/orrery-telemetry
+```
+
+作業 folder（`~/orrery-work` など）は自分の仕事の場所なので、消すかどうかは自分で決めます。入れた `uv` は `~/.local/bin` に残ります。
 
 ## 関連文書
 

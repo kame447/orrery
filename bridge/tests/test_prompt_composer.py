@@ -1,0 +1,712 @@
+"""Composer behavior on the real cockpit with synthetic panes and CDP."""
+
+import base64
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from test_conversation_review_regressions import cockpit, stable_roster
+
+
+def terminal(cockpit):
+    js, wait, client, *_ = cockpit
+    stable_roster(js)
+    js("""window.packets=[];window.send=packet=>{packets.push(packet);
+              if(['submit-prompt','interrupt'].includes(packet.type))queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'}));
+              return true};
+        rosterAnnotationEpoch++;currentAgents=[{name:'ReviewFixture',running:true,program:'codex'}];
+        createPane('ReviewFixture',{paneId:'%901',windowId:'@901',width:80,height:20});
+        setActive('%901');packets.length=0;""")
+    return js, wait, client
+
+
+@pytest.mark.parametrize('status,reason', [
+    ('accepted', None),
+    ('completion-mismatch', 'Terminal selected a different slash command'),
+    ('completion-unverified', 'Could not confirm the slash command in the terminal'),
+])
+def test_slash_submission_keeps_an_unconfirmed_draft_and_explains_why(cockpit, status, reason):
+    js, wait, _ = terminal(cockpit)
+    js("window.receiptStatus=" + json.dumps(status) + """;
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:receiptStatus}));
+        return true;
+      };
+      promptInput.value='/status';sendPrompt();""")
+    wait("!promptBusy&&packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='submit-prompt').data") == '/status'
+    assert js('promptInput.value') == ('' if status == 'accepted' else '/status')
+    if reason:
+        assert reason in js('toastEl.textContent')
+
+
+def test_multiline_paste_refusal_explains_why_and_keeps_draft(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js(r"""window.send=packet=>{
+        if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:'paste-unavailable'}));
+        return true;
+      };
+      promptInput.value='First line\nSecond line';sendPrompt();""")
+    wait("toastEl.textContent.includes('Could not verify multiline paste support')")
+    assert js('promptInput.value') == 'First line\nSecond line'
+
+
+def test_slash_picker_space_is_only_used_while_editing(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js("""currentAgents[0].program='claude-code';
+      const base=fetch;
+      window.fetch=(url,options)=>String(url).startsWith('/telemetry/skills')
+        ? Promise.resolve(Response.json({skills:[{name:'log',kind:'skill'}],prefix:'/'}))
+        : base(url,options);
+      skillCatalogs.clear();skillRequests.clear();
+      promptInput.value='/lo';promptInput.focus();promptInput.setSelectionRange(3,3);
+      promptInput.dispatchEvent(new Event('input'));""")
+    wait("!slashMenu.hidden&&Array.from(slashMenu.querySelectorAll('.sm-name')).some(item=>item.textContent==='/log')")
+    js("Array.from(slashMenu.querySelectorAll('.sm-it')).find(item=>item.querySelector('.sm-name').textContent==='/log').dispatchEvent(new MouseEvent('mousedown'));")
+    assert js('promptInput.value') == '/log '
+    js('sendPrompt()')
+    wait("!promptBusy&&packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='submit-prompt').data") == '/log'
+    assert js('promptInput.value') == ''
+
+    js("packets.length=0;promptInput.value='/log an argument ';sendPrompt()")
+    wait("!promptBusy&&packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='submit-prompt').data") == '/log an argument '
+
+
+def test_card_fills_stage_and_resizes_the_textarea(cockpit):
+    js, wait, _ = terminal(cockpit)
+    assert js('promptInput.placeholder') == 'Message ReviewFixture'
+    assert js("""(()=>{const card=promptInput.closest('.prompt-card').getBoundingClientRect();
+        const stage=document.querySelector('.termstage').getBoundingClientRect();
+        return [card.left-stage.left,stage.right-card.right]})()""") == [18, 18]
+    js(r"promptInput.value='Several lines\n'.repeat(20);promptInput.dispatchEvent(new Event('input'))")
+    wait('promptInput.clientHeight===88 && promptInput.scrollHeight>88')
+    assert js("packets.filter(packet=>packet.type==='resize')") == []
+    js("promptInput.value='';promptInput.dispatchEvent(new Event('input'))")
+    wait('promptInput.clientHeight===32')
+
+
+@pytest.mark.parametrize('reduced', [False, True])
+def test_action_switches_to_stop_only_for_an_empty_working_draft(cockpit, reduced):
+    js, wait, client = terminal(cockpit)
+    if reduced:
+        client.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    assert js('promptSendBtn.disabled')
+    js("currentAgents[0].act_state='work';document.dispatchEvent(new Event('oc:agents'));promptSendBtn.click()")
+    assert js('promptSendBtn.title') == 'Stop agent (Esc)'
+    assert js("packets.find(packet=>packet.type==='interrupt').paneId") == '%901'
+    wait("toastEl.textContent.includes('Interrupted → ReviewFixture')")
+    square = "document.querySelector('.prompt-square').style.transform==='scale(1)'"
+    if reduced:
+        assert js(square)
+    else:
+        wait(square)
+    js(r"promptInput.value='First line\nSecond line';promptInput.dispatchEvent(new Event('input'))")
+    assert js('promptSendBtn.title') == 'Send message'
+    js("promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))")
+    assert js("packets.filter(packet=>packet.type==='interrupt').length") == 2
+    assert js('promptInput.value') == 'First line\nSecond line'
+    if reduced:
+        assert js('promptInput.clientHeight') == 56
+    js("packets.length=0;promptSendBtn.click()")
+    wait("packets.filter(packet=>packet.type==='submit-prompt').length===1")
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        'First line\nSecond line',
+    ]
+
+
+def test_light_send_keeps_paper_fill_and_marks_only_a_sendable_draft(cockpit):
+    js, wait, _ = terminal(cockpit)
+    appearance = """(()=>{const style=getComputedStyle(promptSendBtn);
+        return [style.backgroundColor,style.borderColor,style.color,promptSendBtn.title];})()"""
+    dark_idle = js(appearance)
+    js("OrreryColorTheme.setPreference('light')")
+    neutral = ['rgb(253, 252, 248)', 'rgb(131, 129, 121)', 'rgb(97, 94, 85)']
+    assert js(appearance) == [*neutral, 'Send message']
+    js("currentAgents[0].act_state='work';document.dispatchEvent(new Event('oc:agents'))")
+    assert js(appearance) == [*neutral, 'Stop agent (Esc)']
+    js("promptInput.value='Draft';promptInput.dispatchEvent(new Event('input'))")
+    assert js(appearance) == [neutral[0], 'rgb(172, 117, 0)', 'rgb(137, 92, 0)', 'Send message']
+    js("promptSendBtn.click()")
+    wait("promptInput.value===''&&!promptBusy")
+    assert js(appearance) == [*neutral, 'Stop agent (Esc)']
+    js("currentAgents[0].act_state='wait';document.dispatchEvent(new Event('oc:agents'));OrreryColorTheme.setPreference('dark')")
+    assert js(appearance) == dark_idle
+
+
+def test_idle_escape_reports_key_delivery(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js("""window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='interrupt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:'sent'}));
+        return true;
+      };
+      promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));""")
+    wait("toastEl.textContent.includes('Esc → ReviewFixture')")
+    assert js("packets.find(packet=>packet.type==='interrupt').paneId") == '%901'
+
+
+def recipients(cockpit):
+    js, wait, client = terminal(cockpit)
+    js("""currentAgents.push(
+      {name:'QuietCopernicus',running:true,program:'claude-code',category:'agent',annot:{role:'Reader motion'}},
+      {name:'EmeraldBose',running:true,program:'codex',category:'agent',annot:{role:'Build verification'}},
+      {name:'StillNewton',running:false,program:'codex',category:'agent'});
+      for(const [i,name] of ['QuietCopernicus','EmeraldBose','StillNewton'].entries()){
+        createPane(name,{paneId:'%'+(902+i),windowId:'@'+(902+i),width:80,height:20});
+      }
+      setActive('%901');promptInput.focus();""")
+    return js, wait, client
+
+
+def test_mention_matches_name_and_role_and_leaves_file_references(cockpit):
+    js, wait, _ = recipients(cockpit)
+    for query, found in [('bose', 'EmeraldBose'), ('quiet', 'QuietCopernicus'), ('motion', 'QuietCopernicus')]:
+        js(f"promptInput.value='Please ask @{query}';promptInput.setSelectionRange(promptInput.value.length,promptInput.value.length);promptInput.dispatchEvent(new Event('input'))")
+        wait(f"[...document.querySelectorAll('.prompt-mention-name')].some(node=>node.textContent==='{found}')")
+        assert js("document.querySelector('.prompt-mention-row[aria-selected=true] .prompt-mention-name').textContent") == found
+    js("promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))")
+    assert js('promptRecipients.names') == ['QuietCopernicus']
+    assert js('promptInput.value') == 'Please ask '
+    assert js("document.querySelector('.prompt-chosen').title") == 'QuietCopernicus'
+    for token in ('@/tmp/sample.md', '@~/sample.md', '@.agents/skills', '@docs/sample.md', '@summary.md'):
+        js(f"promptInput.value='{token}';promptInput.setSelectionRange(promptInput.value.length,promptInput.value.length);promptInput.dispatchEvent(new Event('input'))")
+        assert js("promptInput.getAttribute('aria-expanded')") == 'false'
+        assert js('promptInput.value') == token
+    assert js("OrreryPromptRecipients.queryAt('@docs/sample.md',5,5)") is None
+    js("promptInput.setSelectionRange(0,0);promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))")
+    assert js('promptRecipients.names') == []
+    assert js("packets.filter(packet=>['input','submit-prompt'].includes(packet.type))") == []
+
+
+@pytest.mark.parametrize('status', ['accepted', 'refused', 'unknown'])
+def test_roster_selection_sends_each_agent_once_and_keeps_only_failed_targets(cockpit, status):
+    rejected = status != 'accepted'
+    js, wait, _ = recipients(cockpit)
+    js("""currentAgents[0].category='agent';liveRosterAgents=currentAgents;renderRoster();setRosterSelectMode(true);
+      for(const name of ['ReviewFixture','QuietCopernicus','EmeraldBose'])bulkSelectedAgents.add(name);
+      updateRosterBulkUI();rosterBulkMessage.click();packets.length=0;
+      window.receipts=[];
+      document.addEventListener('oc:prompt-submitted',event=>receipts.push(event.detail));
+      promptInput.value='Shared draft';promptInput.dispatchEvent(new Event('input'));""")
+    assert js('promptRecipients.names') == ['ReviewFixture', 'QuietCopernicus', 'EmeraldBose']
+    js("""window.send=packet=>{
+      packets.push(packet);
+      if(packet.inputAck)queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,
+        status:packet.paneId==='%902'?"""+repr(status)+""":'accepted'}));
+      return true;
+    };promptSendBtn.click()""")
+    wait("!promptBusy")
+    assert js('activeId') == '%901'
+    expected = ['%901', '%903'] if rejected else ['%901', '%902', '%903']
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.paneId)") == ['%901','%902','%903']
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        'Also sent to QuietCopernicus, EmeraldBose. You can contact each other via ORRERY Mail.\n\nShared draft',
+        'Also sent to ReviewFixture, EmeraldBose. You can contact each other via ORRERY Mail.\n\nShared draft',
+        'Also sent to ReviewFixture, QuietCopernicus. You can contact each other via ORRERY Mail.\n\nShared draft',
+    ]
+    assert js("receipts.map(receipt=>receipt.name)") == [
+        {'%901':'ReviewFixture','%902':'QuietCopernicus','%903':'EmeraldBose'}[pane] for pane in expected
+    ]
+    assert js("receipts.map(receipt=>receipt.broadcastCount)") == [len(expected)] * len(expected)
+    assert js('promptRecipients.names') == (['QuietCopernicus'] if rejected else [])
+    assert js('promptInput.value') == ('Shared draft' if rejected else '')
+    if status == 'refused':
+        assert js("toastEl.textContent.includes('Not sent to QuietCopernicus')")
+    if status == 'unknown':
+        assert js("toastEl.textContent.includes('Delivery unconfirmed for QuietCopernicus')")
+
+
+def test_multi_send_continues_after_a_recipient_preparation_fails(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""window.failedRouting=[];
+      const liveFetch=fetch, originalResolver=resolveComposerTarget;
+      window.fetch=(url,opts)=>{
+        if(url==='/telemetry/prompt-routing-failure'){
+          failedRouting.push(JSON.parse(opts.body));return Promise.resolve(new Response(null,{status:204}));
+        }
+        return liveFetch(url,opts);
+      };
+      resolveComposerTarget=(record,connection)=>record.name==='QuietCopernicus'?
+        Promise.reject(new Error('fixture error')):originalResolver(record,connection);
+      promptRecipients.set(['ReviewFixture','QuietCopernicus','EmeraldBose']);
+      promptInput.value='Shared draft';sendPrompt();""")
+    wait('!promptBusy')
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.session)") == [
+        'ReviewFixture', 'EmeraldBose',
+    ]
+    assert js('failedRouting') == [{'recipient': 'QuietCopernicus', 'reason': 'preparation-failed'}]
+    assert js('promptRecipients.names') == ['QuietCopernicus']
+    assert js("toastEl.textContent.includes('Not sent to QuietCopernicus')")
+
+
+@pytest.mark.parametrize('attach_status', ['reset', 'error'])
+def test_batch_opens_an_unopened_recipient_and_reports_its_attach_refusal(cockpit, attach_status):
+    js, wait, _ = terminal(cockpit)
+    js("window.attachStatus=" + repr(attach_status) + """;
+      const name='QuietCopernicus';
+      currentAgents.push({name,running:true,program:'claude-code',category:'agent'});
+      availableSessions.set(name,name);
+      const originalSend=window.send;
+      window.send=packet=>{
+        if(packet.type==='attach'&&packet.session===name)queueMicrotask(()=>{
+          if(attachStatus==='error'){
+            handle({type:'error',session:name,message:'maximum 12 attached sessions per client'});
+          }else{
+            handle({type:'reset',session:name,incarnation:'second',
+              panes:[{paneId:'%902',windowId:'@902',width:80,height:20,active:true}]});
+          }
+        });
+        return originalSend(packet);
+      };
+      promptRecipients.set([name,'ReviewFixture']);
+      promptInput.value='Shared draft';sendPrompt();""")
+    wait("!promptBusy&&packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='attach').session") == 'QuietCopernicus'
+    assert js('activeId') == '%901'
+    expected = ['QuietCopernicus', 'ReviewFixture'] if attach_status == 'reset' else ['ReviewFixture']
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.session)") == expected
+    assert js('promptInput.value') == ('' if attach_status == 'reset' else 'Shared draft')
+    if attach_status == 'error':
+        assert 'QuietCopernicus (maximum 12 attached sessions per client)' in js('toastEl.textContent')
+
+
+def test_recipient_visibility_menu_keeps_hidden_drafts_private(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""window.visibilityButton=document.querySelector('.prompt-visibility-trigger');
+      window.visibilityOptions=[...document.querySelectorAll('.prompt-visibility-option')];
+      promptRecipients.set(['ReviewFixture']);""")
+    assert js("visibilityButton.parentElement.hidden")
+    js("promptRecipients.set(['ReviewFixture','QuietCopernicus']);visibilityButton.click()")
+    assert js("visibilityButton.title") == 'Visible recipients (To/Cc)'
+    assert js("document.activeElement===visibilityOptions[0]")
+    js("""document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+      document.activeElement.click()""")
+    assert js("visibilityButton.title") == 'Hidden recipients (Bcc)'
+    assert js("visibilityOptions[1].getAttribute('aria-label')") == 'Hidden recipients (Bcc)'
+    assert js("localStorage.getItem(PROMPT_VISIBILITY_KEY)") == 'hidden'
+    assert js("visibilityButton.getAttribute('aria-expanded')") == 'false'
+    js("promptInput.value='Independent draft';sendPrompt()")
+    wait("!promptBusy")
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        'Independent draft', 'Independent draft',
+    ]
+    assert js("localStorage.getItem(PROMPT_VISIBILITY_KEY)") is None
+    js("promptRecipients.set(['ReviewFixture','QuietCopernicus'])")
+    assert js("visibilityButton.title") == 'Visible recipients (To/Cc)'
+
+
+def test_visible_recipients_do_not_prepend_a_header_to_slash_commands(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("promptRecipients.set(['ReviewFixture','QuietCopernicus']);promptInput.value='/help';sendPrompt()")
+    wait("!promptBusy")
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        '/help', '/help',
+    ]
+
+
+@pytest.mark.parametrize('claude_status', ['accepted', 'unknown'])
+def test_attachment_drop_remove_and_delivery_per_cli(cockpit, claude_status):
+    js, wait, _ = recipients(cockpit)
+    js("""window.uploads=[];
+      const base=fetch;
+      window.fetch=(url,options)=>{
+        if(!String(url).includes('/telemetry/prompt-attachment'))return base(url,options);
+        uploads.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));
+      };
+      window.dropFile=()=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File(['Fixture data'],'notes.txt',{type:'text/plain'}));
+        document.querySelector('.promptbar').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+      };
+      hostPlatform={host:'wsl',file_paste:false};
+      dropFile();""")
+    assert js("document.querySelector('.prompt-file-name').textContent") == 'notes.txt'
+    js("document.querySelector('.prompt-file-remove').click()")
+    assert js("document.querySelector('.prompt-attachments').hidden")
+
+    assert js('uploads.length') == 0
+    js("window.claudeStatus="+json.dumps(claude_status)+""";
+      dropFile();promptRecipients.set(['ReviewFixture','QuietCopernicus']);
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:packet.paneId==='%902'?claudeStatus:'accepted'}));
+        return true;
+      };
+      promptInput.value='Read this';promptInput.dispatchEvent(new Event('input'));promptSendBtn.click()""")
+    wait('!promptBusy')
+    assert js("uploads.map(upload=>[upload.session,upload.format,atob(upload.data)])") == [
+        ['ReviewFixture', 'txt', 'Fixture data'], ['QuietCopernicus', 'txt', 'Fixture data'],
+    ]
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        'Also sent to QuietCopernicus. You can contact each other via ORRERY Mail.\n\n'
+        'Read this\n\n./.orrery-input-files/' + 'a' * 32 + '.txt',
+        'Also sent to ReviewFixture. You can contact each other via ORRERY Mail.\n\n'
+        'Read this\n\n@./.orrery-input-files/' + 'a' * 32 + '.txt ',
+    ]
+    assert js("packets.filter(packet=>packet.type==='input')") == []
+    assert js("document.querySelector('.prompt-attachments').hidden") == (claude_status == 'accepted')
+    if claude_status == 'unknown':
+        assert js('promptInput.value') == 'Read this'
+        assert js('promptRecipients.names') == ['QuietCopernicus']
+        assert js("promptFiles.entries.map(entry=>entry.file.name)") == ['notes.txt']
+        assert js("toastEl.textContent.includes('Delivery unconfirmed for QuietCopernicus')")
+
+
+def test_native_attachments_send_the_workspace_copy_or_disclose_the_original_path(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""window.uploads=[];
+      const base=fetch;
+      window.fetch=(url,options)=>{
+        if(!String(url).includes('/telemetry/prompt-attachment'))return base(url,options);
+        const entry=JSON.parse(options.body);
+        uploads.push(entry);
+        return Promise.resolve(Response.json(entry.sourcePath.endsWith('.mov')?
+          {original:true,path:entry.sourcePath}:{path:'./.orrery-input-images/'+'a'.repeat(32)+'.png'}));
+      };
+      promptFiles.addPaths(['/fixture/Desktop/Screenshot.png','/fixture/Big movie.mov']);
+      promptInput.value='Compare these';
+      sendPrompt();""")
+    wait('!promptBusy')
+    assert js("uploads.map(({kind,sourcePath})=>[kind,sourcePath])") == [
+        ['path', '/fixture/Desktop/Screenshot.png'], ['path', '/fixture/Big movie.mov'],
+    ]
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        "Compare these\n\n./.orrery-input-images/" + "a" * 32 + ".png\n[file: '/fixture/Big movie.mov']",
+    ]
+    assert js("toastEl.textContent.includes('Original file path sent (over 50 MiB)')")
+
+
+@pytest.mark.parametrize('shell', ['old-mac-app', 'new-mac-app', 'wsl-browser'])
+def test_attachment_picker_uses_the_browser_file_input(cockpit, shell, tmp_path):
+    js, wait, client, _, _ = cockpit
+    if shell.endswith('-app'):
+        client.call('Page.addScriptToEvaluateOnNewDocument', source=(
+            "window.nativePickerCalls=[];window.__TAURI__={core:{invoke:async cmd=>{"
+            "if(cmd!=='pick_attachment_paths')throw Error('Fixture IPC');nativePickerCalls.push(cmd);"
+            + ("throw Error('Unknown command');" if shell=='old-mac-app' else "return ['/fixture/Desktop/Notes.txt'];")
+            + "}}};"))
+        client.call('Page.reload', ignoreCache=True)
+        wait("Boolean(window.nativePickerCalls)&&typeof conversationView!=='undefined'&&typeof createPane==='function'")
+        js("clearTimeout(reconnectTimer);scheduleReconnect=()=>{}")
+    js, wait, client = recipients(cockpit)
+    js("""window.uploads=[];window.opens=0;
+      const input=document.getElementById('promptFilePicker');
+      input.click=()=>{opens++};
+      const base=fetch;
+      window.fetch=(url,options)=>{
+        if(url!=='/telemetry/prompt-attachment')return base(url,options);
+        uploads.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));
+      };
+      hostPlatform={host:""" + json.dumps('wsl' if shell=='wsl-browser' else 'mac') + """,file_paste:false};
+      document.getElementById('promptClip').click();""")
+    assert js('opens') == 1
+    assert js('window.nativePickerCalls||[]') == []
+    source = tmp_path / 'Desktop' / 'Notes.txt'
+    source.parent.mkdir()
+    source.write_text('Browser-readable bytes')
+    document = client.call('DOM.getDocument')
+    selected = client.call('DOM.querySelector', nodeId=document['root']['nodeId'], selector='#promptFilePicker')
+    client.call('DOM.setFileInputFiles', nodeId=selected['nodeId'], files=[str(source)])
+    wait("promptFiles.entries.length===1")
+    js("sendPrompt()")
+    wait("!promptBusy&&uploads.length===1")
+    assert js("uploads.map(({kind,sourcePath,data})=>[kind,sourcePath??null,atob(data)])") == [
+        ['file', None, 'Browser-readable bytes']]
+    assert js("packets.some(packet=>packet.type==='submit-prompt'&&packet.data.includes('.orrery-input-files'))")
+
+
+def test_attachment_refusal_keeps_the_draft_and_explains_the_workspace_issue(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""const base=fetch;
+      window.fetch=(url,options)=>url==='/telemetry/prompt-attachment'?
+        Promise.resolve(Response.json({error:'attachment_workspace_unwritable'},{status:422})):
+        base(url,options);
+      promptFiles.add([new File(['Fixture data'],'notes.txt')]);
+      promptInput.value='Keep this draft';
+      sendPrompt();""")
+    wait("!promptBusy&&toastEl.textContent.includes('Check its permissions')")
+    assert js("promptInput.value==='Keep this draft'&&promptFiles.entries.length===1")
+    assert not js("packets.some(packet=>packet.type==='submit-prompt')")
+
+
+@pytest.mark.parametrize('route, program', [
+    ('browser-files', 'claude-code'), ('mac-app', 'claude-code'),
+    ('mac-http', 'claude-code'), ('mac-old-files', 'claude-code'),
+    ('mac-new-files', 'claude-code'),
+    ('browser-files', 'codex'), ('browser-files', 'dsh'),
+    ('browser-files', 'hermes'), ('browser-files', 'agy'),
+])
+def test_clipboard_attachments_are_staged_and_removable_until_send(cockpit, route, program):
+    from test_conversation_input_images import png
+
+    js, wait, client = recipients(cockpit)
+    picture = base64.b64encode(png()).decode()
+    snapshot = {'attachments': [
+        {'name': 'Clipboard image.png', 'type': 'image/png', 'data': picture},
+        {'name': '資料 1.md', 'data': base64.b64encode(b'# Clipboard note').decode()},
+    ]}
+    js('window.copyFixture='+json.dumps(snapshot)+';window.pasteRoute='+json.dumps(route)+
+       ';window.pasteProgram='+json.dumps(program)+r""";
+      window.reads=[];window.uploads=[];window.releaseClipboard=null;
+      window.clipboardReply=()=>new Promise(resolve=>{releaseClipboard=()=>resolve(copyFixture)});
+      const base=fetch;
+      window.fetch=(url,options)=>{
+        const path=new URL(url,location.href).pathname;
+        if(path==='/telemetry/clipboard/attachments'){
+          reads.push([path,options.method,options.body]);
+          return clipboardReply().then(payload=>Response.json(payload));
+        }
+        if(path!=='/telemetry/prompt-attachment')return base(url,options);
+        uploads.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({path:'./.orrery-input-images/'+'a'.repeat(32)+'.png'}));
+      };
+      if(['mac-app','mac-old-files','mac-new-files'].includes(pasteRoute))window.__TAURI__={core:{invoke:(cmd,args)=>{
+        reads.push([cmd,args.attachments]);
+        return pasteRoute==='mac-old-files'?Promise.resolve(['/fixture/Desktop/legacy.png']):clipboardReply();
+      }}};
+      hostPlatform={host:pasteRoute.startsWith('mac')?'mac':'wsl',file_paste:pasteRoute!=='browser-files'};
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.inputAck)queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'}));
+        return true;
+      };
+      window.pasteFixture=mode=>{
+        const clipboard=new DataTransfer();
+        if(mode==='text')clipboard.setData('text/plain','ordinary text');
+        else if(pasteRoute.endsWith('-files')){
+          const image=Uint8Array.from(atob(copyFixture.attachments[0].data),c=>c.charCodeAt(0));
+          clipboard.items.add(new File([image],'Clipboard image.png',{type:'image/png'}));
+          clipboard.items.add(new File(['# Clipboard note'],'資料 1.md',{type:'text/markdown'}));
+          clipboard.setData('text/plain','This file paste must not replace the draft.');
+        }
+        return promptInput.dispatchEvent(new ClipboardEvent('paste',{clipboardData:clipboard,bubbles:true,cancelable:true}));
+      };
+      currentAgents[0].program=pasteProgram;
+      promptInput.value='Compare the pasted screenshot.';
+      promptInput.dispatchEvent(new Event('input'));
+      packets.length=0;
+    """)
+    assert js("pasteFixture('text')") is True
+    assert js('reads.length') == 0
+    assert not js("pasteFixture('files')")
+    if not route.endswith('-files'):
+        wait('releaseClipboard!==null')
+        assert js('promptFiles.pending&&promptSendBtn.disabled')
+        js('void sendPrompt()')
+        assert js('uploads.length') == 0
+        assert js("packets.filter(packet=>['input','submit-prompt'].includes(packet.type))") == []
+        js('releaseClipboard()')
+    wait("document.querySelector('.prompt-file-preview')?.naturalWidth===640")
+    assert js("Array.from(document.querySelectorAll('.prompt-file-name'),node=>node.textContent)") == [
+        'Clipboard image.png', '資料 1.md']
+    expected_reads = ([['clipboard_file_paths', True]] if route == 'mac-app' else
+                      [] if route.endswith('-files') else
+                      [['/telemetry/clipboard/attachments', 'POST', '{}']])
+    assert js('reads') == expected_reads
+    assert js('promptInput.value') == 'Compare the pasted screenshot.'
+    assert js('uploads.length') == 0
+    assert js("packets.filter(packet=>['input','submit-prompt'].includes(packet.type))") == []
+
+    capture = os.environ.get('ORRERY_PASTE_CAPTURE_DIR')
+    if capture and route == 'browser-files' and program == 'claude-code':
+        js("document.querySelector('.prompt-ava').src='/cockpit-assets/anthropic.svg'")
+        wait("document.querySelector('.prompt-ava').naturalWidth>0")
+        for theme in ('dark', 'light'):
+            js('OrreryColorTheme.setPreference('+json.dumps(theme)+')')
+            js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+            result = client.call('Page.printToPDF', paperWidth=1600/96, paperHeight=1000/96,
+                                 marginTop=0, marginRight=0, marginBottom=0, marginLeft=0,
+                                 printBackground=True)
+            (Path(capture)/('paste-'+theme+'.pdf')).write_bytes(base64.b64decode(result['data']))
+
+    js("document.querySelector('.prompt-file-remove[aria-label=\"Remove 資料 1.md\"]').click()")
+    assert js('promptFiles.entries.length') == 1
+    js('void sendPrompt()')
+    wait("!promptBusy && promptFiles.entries.length===0")
+    assert js("uploads.map(upload=>[upload.kind,upload.label,upload.data])") == [
+        ['image', 'Clipboard image.png', picture]]
+    path = './.orrery-input-images/'+'a'*32+'.png'
+    reference = '@'+path+' ' if program == 'claude-code' else path
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)") == [
+        'Compare the pasted screenshot.\n\n' + reference]
+    assert js("packets.filter(packet=>packet.type==='input')") == []
+
+
+@pytest.mark.parametrize('variant', ['plain', 'quoted', 'quoted-attachments-only', 'quoted-early-record'])
+def test_reader_shows_selected_attachments_before_and_after_recording(cockpit,tmp_path,variant):
+    from test_conversation_submissions import prepare
+    from test_conversation_providers import claude,line,row
+    from test_conversation_input_images import decorate,png
+    from mobile_image import save_image
+    from mobile_file import save_file
+    js,wait,client=prepare(cockpit,'claude')
+    png_data=base64.b64encode(png()).decode()
+    paths=[save_image(tmp_path,png_data,label='Comparison.png'),
+           save_file(tmp_path,{'format':'md','data':base64.b64encode(b'# File example').decode()},label='Notes.md')]
+    paths=['./'+str(Path(path).relative_to(tmp_path)) for path in paths]
+    text='' if variant=='quoted-attachments-only' else 'Compare these two attachments.'
+    quoted=variant!='plain'
+    if quoted:
+        assert js("""readerReply.add({agent:'ReviewFixture',role:'user',eventId:'old',
+          text:'Compare against this earlier message.',isCurrent:()=>true})""")
+    body='\n\n'.join(part for part in (text,'\n'.join('@'+path for path in paths)) if part)
+    sent=js('readerReply.compose('+json.dumps(body)+')')
+    native=tmp_path/'native.jsonl'
+    native.write_bytes(line(dict(claude('user',sent,cwd=str(tmp_path)),timestamp=js('new Date(clock+1000).toISOString()'))))
+    binding=row(native,'claude-code')
+    store,events=decorate(binding)
+    picture,document=events[0]['references']
+    previews={ref['id']:store.read(ref['id'],binding) for ref in (picture,document)}
+    thumbnail=store.read(picture['id'],binding,thumbnail=True)
+    js("""window.savedFixturePaths="""+json.dumps(paths)+""";window.uploads=[];
+      const base=fetch;
+      window.fetch=(url,options)=>{
+        if(!String(url).includes('/telemetry/prompt-attachment'))return base(url,options);
+        uploads.push(JSON.parse(options.body));return Promise.resolve(Response.json({path:savedFixturePaths[uploads.length-1]}));
+      };
+      window.attachmentAttempts=[];
+      document.addEventListener('oc:prompt-sending',event=>attachmentAttempts.push(event.detail));
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')
+          window.finishAttachmentSend=()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'});
+        return true;
+      };
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob("""+json.dumps(png_data)+"""),c=>c.charCodeAt(0))],'Comparison.png',{type:'image/png'}));
+      transfer.items.add(new File(['# File example'],'Notes.md',{type:'text/markdown'}));
+      currentAgents[0].program='claude-code';
+      document.querySelector('.promptbar').dispatchEvent(new DragEvent('drop',{dataTransfer:transfer,bubbles:true,cancelable:true}));
+      promptInput.value="""+json.dumps(text)+""";void sendPrompt();""")
+    wait("typeof finishAttachmentSend==='function'&&reader.querySelector('.conversation-submission .conversation-inline-image img')?.naturalWidth===640")
+    js("window.attachmentBubble=reader.querySelector('.conversation-submission');"
+       "window.pendingThumbnail=attachmentBubble.querySelector('.conversation-inline-image img').src")
+    assert js("attachmentBubble.dataset.state")=='sending'
+    assert js("attachmentAttempts[0].origin.width>0")
+    assert js("attachmentBubble.querySelector('.conversation-submission-text').textContent")==text
+    assert js("attachmentBubble.textContent.includes('Notes.md')")
+    assert not js("attachmentBubble.textContent.includes('.orrery-input-')")
+    if quoted:
+        assert js("attachmentBubble.querySelector('.conversation-reference-quote').textContent")=='Compare against this earlier message.'
+        assert js("attachmentBubble.querySelector('.conversation-reference-body .conversation-file')!==null")
+        assert js("attachmentBubble.querySelector('.conversation-reference-body .conversation-inline-image img').naturalWidth")==640
+    else:
+        assert not js("attachmentBubble.querySelector('.conversation-reference-link')")
+    assert js("uploads.map(upload=>upload.label)")==['Comparison.png','Notes.md']
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)")==[sent+' ']
+    assert js("packets.filter(packet=>packet.type==='input')") == []
+    capture=os.environ.get('ORRERY_ATTACHMENT_CAPTURE_DIR')
+    def save_capture(name):
+        if os.environ.get('CDP_PDF_ON_TIMEOUT'):
+            result=client.call('Page.printToPDF',paperWidth=1600/96,paperHeight=1000/96,
+                               marginTop=0,marginRight=0,marginBottom=0,marginLeft=0,printBackground=True)
+            suffix='.pdf'
+        else:
+            result=client.call('Page.captureScreenshot',format='png')
+            suffix='.png'
+        (Path(capture)/(variant+'-'+name+suffix)).write_bytes(base64.b64decode(result['data']))
+    def read_record():
+        js('window.verifiedAttachments='+json.dumps(events)+';window.verifiedPreviews='+json.dumps(previews)+';window.verifiedThumb='+json.dumps(thumbnail)+';'
+           'OrreryConversationSource.Source.prototype.reference=async(ref,{thumbnail}={})=>thumbnail?verifiedThumb:verifiedPreviews[ref];'
+           'OrreryConversationSource.Source.prototype.read=async()=>({provider:"claude",mode:"cursor",events:[oldRecord,...verifiedAttachments],after:"end"});'
+           'conversationView.refresh()')
+
+    if variant=='quoted-early-record':
+        read_record()
+        wait("reader.querySelector('.conversation-event .conversation-inline-image img')?.naturalWidth===320")
+        assert js("attachmentBubble.isConnected&&attachmentBubble.dataset.state==='sending'")
+        js('finishAttachmentSend()')
+    else:
+        js('finishAttachmentSend()')
+        wait("!promptBusy&&attachmentBubble.dataset.state==='awaiting'")
+        assert js("attachmentBubble===reader.querySelector('.conversation-submission')")
+        if capture:save_capture('pending')
+        read_record()
+    wait("reader.querySelector('.conversation-event .conversation-inline-image img')?.naturalWidth===320&&!reader.querySelector('.conversation-submission')")
+    assert not js("fetch(pendingThumbnail).then(()=>true,()=>false)")
+    assert not js("reader.querySelector('.conversation-event .conversation-input-images').parentElement.textContent.includes('.orrery-input-')")
+    chips=js("Array.from(reader.querySelectorAll('.conversation-event button.conversation-file'),"+
+             "chip=>[chip.dataset.refId,chip.textContent])")
+    assert any(ref==document['id'] and 'Notes.md' in label for ref,label in chips),chips
+    if quoted:
+        assert js("reader.querySelector('.conversation-event .conversation-reference-quote').textContent")=='Compare against this earlier message.'
+        assert js("reader.querySelector('.conversation-event .conversation-reference-body .conversation-text').textContent")==text
+        assert js("reader.querySelector('.conversation-event .conversation-reference-body "
+                  "button[data-ref-id="+json.dumps(document['id'])+"]')!==null")
+    if capture:
+        for theme in ('dark','light'):
+            js('OrreryColorTheme.setPreference('+json.dumps(theme)+')')
+            js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+            save_capture(theme)
+    js("reader.querySelector('.conversation-event .conversation-inline-image').click()")
+    wait("reader.querySelector('.conversation-preview-image')?.naturalWidth===640")
+
+
+def test_skill_kind_namespace_retry_switch_and_multiline_fix(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""window.requestedSkills=[];const base=fetch;
+      window.fetch=(url,options)=>{
+        const parsed=new URL(url,location.href);
+        if(parsed.pathname!=='/telemetry/skills')return base(url,options);
+        const program=parsed.searchParams.get('program');
+        requestedSkills.push(program);
+        if(requestedSkills.filter(key=>key===program).length===1&&program==='codex')
+          return Promise.resolve(Response.json({}, {status:503}));
+        const skills=program==='codex'?[
+          {name:'status',kind:'builtin'},{name:'status',kind:'skill'},{name:'release-check',kind:'skill'},{name:'log',kind:'skill'}
+        ]:[{name:'ops:review',kind:'skill'}];
+        return Promise.resolve(Response.json({skills,prefix:program==='codex'?'$':'/'}));
+      };
+      skillCatalogs.clear();skillRequests.clear();
+      window.draft=value=>{promptInput.value=value;promptInput.focus();
+        promptInput.setSelectionRange(value.length,value.length);promptInput.dispatchEvent(new Event('input'));
+      };
+      draft('/re');""")
+    wait("requestedSkills.filter(key=>key==='codex').length===1&&!skillRequests.size")
+    js("draft('/rel')")
+    wait("slashMenu.textContent.includes('$release-check')")
+    assert js("requestedSkills.filter(key=>key==='codex').length") == 2
+    js("draft('/sta')")
+    assert js("slashMenu.querySelector('.sm-name').textContent") == '/status'
+    js("draft('/status');sendPrompt()")
+    wait(r"packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='submit-prompt').data") == '/status'
+    js(r"packets.length=0;draft('  /release-check extra\nsecond note');sendPrompt()")
+    assert js('!sendGuard.hidden')
+    assert js('guardArmed.fix') == '  $release-check extra\nsecond note'
+    js('sendGuardFix.click()')
+    wait(r"packets.some(packet=>packet.type==='submit-prompt')")
+    assert js("packets.find(packet=>packet.type==='submit-prompt').data") == '  $release-check extra\nsecond note'
+    js("draft('/log');sendPrompt()")
+    assert js('guardArmed.fix') == '$log'
+    js("setActive('%902');draft('/ops:')")
+    wait("slashMenu.textContent.includes('/ops:review')")
+    js("draft('/re');setActive('%901')")
+    assert js("!slashMenu.hidden&&slashMenu.textContent.includes('$release-check')")
+    assert js("requestedSkills.filter(key=>key==='codex').length") == 2
+
+
+def test_a_recipient_pin_survives_the_draft_and_refuses_a_reused_name(cockpit):
+    js, wait, _ = recipients(cockpit)
+    js("""currentAgentNamed('QuietCopernicus').created=1;
+      promptRecipients.set(['QuietCopernicus']);promptInput.value='Keep the intended recipient';saveDraft();""")
+    assert js("JSON.parse(localStorage.getItem(PROMPT_RECIPIENTS_KEY))") == [
+        {'name': 'QuietCopernicus', 'created': 1},
+    ]
+    js("currentAgentNamed('QuietCopernicus').created=2;packets.length=0;sendPrompt()")
+    wait("!promptBusy")
+    assert js("packets.filter(packet=>['input','submit-prompt'].includes(packet.type))") == []
+    assert js("toastEl.textContent") == 'Not sent to QuietCopernicus (Terminal or recipient changed)'
+    assert js("promptRecipients.names") == ['QuietCopernicus']
+    assert js("promptInput.value") == 'Keep the intended recipient'

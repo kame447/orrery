@@ -34,12 +34,12 @@ def project(item, index=0):
     return codex_event(line(item), index)
 
 
-def model(events, provider):
+def model(events, provider, **options):
     script = """const fs=require('fs'),m=require(process.argv[1]),data=JSON.parse(fs.readFileSync(0,'utf8'));
-const out=m.collect(data.events,data.provider);
+const out=m.collect(data.events,data.provider,data.options);
 console.log(JSON.stringify({groups:out.groups,consumed:[...out.consumed]}));"""
     result = subprocess.run(['node', '-e', script, str(JS)],
-        input=json.dumps(dict(events=events, provider=provider)), text=True,
+        input=json.dumps(dict(events=events, provider=provider, options=options)), text=True,
         capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -48,6 +48,35 @@ console.log(JSON.stringify({groups:out.groups,consumed:[...out.consumed]}));"""
 def claude_events(records):
     return [dict(event, id=str(n)+':'+str(index)) for n, record in enumerate(records)
             for index, event in normalize(record, 'claude', 'synthetic')]
+
+
+@pytest.mark.parametrize('provider,label', [('dsh','dsh'), ('hermes','Hermes'), ('antigravity','Antigravity')])
+def test_recorded_tools_group_when_agent_is_idle(provider, label):
+    if provider == 'dsh':
+        records = [
+            dict(type='tool/call', time=1000, data=dict(name='read_file', callId='read-1',
+                 arguments={'path': '/fixture/notes.md'})),
+            dict(type='tool/result', time=2000, data=dict(message=dict(toolCallId='read-1', isError=True))),
+        ]
+    elif provider == 'hermes':
+        records = [
+            dict(role='assistant', timestamp=1, tool_calls=[dict(id='read-1',
+                 function=dict(name='read_file', arguments='{"path":"/fixture/notes.md"}'))]),
+            dict(role='tool', tool_call_id='read-1', timestamp=2, content='{"error":"fixture"}'),
+        ]
+    else:
+        path = Path(__file__).parent / 'fixtures/antigravity-show-files.jsonl'
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+    events = [dict(event,id=f'{number}:{index}') for number, record in enumerate(records)
+              for index, event in normalize(record, provider, 'synthetic')]
+    grouped = model(events,label)
+    first, = [group for group in grouped['groups'] if group['steps']]
+    steps = first['steps']
+    assert steps[0]['tool'] == 'read_file'
+    assert steps[0]['detail'] == 'notes.md'
+    assert [step['status'] for step in steps] == (
+        ['observed', 'observed'] if provider == 'antigravity' else ['failed'])
+    assert set(grouped['consumed']) == {event['id'] for event in events if event['kind'].startswith('tool')}
 
 
 def segmented_records(provider, separator='assistant'):
@@ -233,10 +262,60 @@ def test_consecutive_claude_outputs_do_not_create_empty_intermediate_runs():
     assert len(grouped['groups'][0]['steps']) == 1
 
 
-@pytest.mark.parametrize('provider',['dsh','Hermes','unsupported'])
-def test_other_providers_keep_existing_tool_groups(provider):
-    out=model([dict(id='tool',kind='tool',step={'id':opaque('call'),'phase':'complete'})],provider)
+@pytest.mark.parametrize('provider,native', [
+    ('dsh',False), ('Hermes',False), ('Antigravity',False), ('unsupported',True),
+])
+def test_unbound_or_unsupported_records_keep_existing_tool_groups(provider,native):
+    out=model([dict(id='tool',kind='tool',step={'id':opaque('call'),'phase':'complete'})],provider,native=native)
     assert out == {'groups':[], 'consumed':[]}
+
+
+def test_codex_raw_request_and_native_completion_share_one_step_by_id():
+    start = project(dict(type='event_msg', payload=dict(type='task_started', turn_id='turn-one')), 0)
+    raw = project(dict(type='response_item', payload=dict(
+        type='function_call', name='exec_command', call_id='opaque-fixture', arguments='{}')), 1)
+    complete = project(native('CommandExecution', command=['pytest'], status='completed',
+                              call_id='opaque-fixture'), 2)
+    assert complete['tool_call_id'] == raw['tool_call_id'] == opaque('opaque-fixture')
+    assert 'opaque-fixture' not in json.dumps([raw, complete])
+    pending = model([start, raw], 'Codex', working=True)
+    assert pending['consumed'] == ['0', '1']
+    for working in [True, False]:
+        finished = model([start, raw, complete], 'Codex', working=working)
+        assert set(finished['consumed']) == {'0', '1', '2'}
+        assert finished['groups'][0]['anchor'] == '1'
+        [step] = finished['groups'][0]['steps']
+        assert step['id'] == pending['groups'][0]['steps'][0]['id']
+        assert step['status'] == 'done'
+
+
+def test_codex_clock_sleep_joins_adjacent_steps_without_a_duplicate_tool_row():
+    call_id = 'clock-sleep-fixture'
+    records = [
+        native('CommandExecution', ident='shell', command=['pytest'], status='completed'),
+        dict(type='response_item', payload=dict(
+            type='function_call', namespace='clock', name='sleep', call_id=call_id,
+            id='fc_fixture', status='completed', arguments='{"duration_ms": 3000}')),
+        native('Extension', ident=call_id, kind='clock.sleep', durationMs=3000),
+        dict(type='response_item', payload=dict(
+            type='function_call_output', call_id=call_id, output='PRIVATE_TOOL_OUTPUT')),
+        native('Extension', ident='search', kind='web.search', query='PRIVATE_QUERY'),
+    ]
+    projected = [project(record, index) for index, record in enumerate(records)]
+    request, completion, output = projected[1:4]
+    assert output is None
+    assert completion['step']['id'] == request['tool_call_id'] == opaque(call_id)
+    assert 'tool_call_id' not in completion  # The extension's item ID supplies the match.
+    events = [event for event in projected if event is not None]
+    result = model(events, 'Codex')
+    [group] = result['groups']
+    assert [step['tool'] for step in group['steps']] == ['Shell', 'sleep', 'web_search']
+    _, sleep, search = group['steps']
+    assert sleep['eventId'] == request['id']
+    assert (sleep['started'], sleep['ended'], sleep['status']) == (1000, 4000, 'observed')
+    assert search['status'] == 'observed'
+    assert set(result['consumed']) == {event['id'] for event in events}
+    assert 'PRIVATE_' not in json.dumps(events)
 
 
 def test_target_summaries_do_not_copy_raw_arguments_or_commands():

@@ -61,7 +61,9 @@ html[data-color-theme="light"] #spawnOverlay {
   font:inherit;font-size:17px;line-height:1.5;padding:20px 22px 6px;
 }
 #spawnTask::placeholder,.spawn-search input::placeholder {color:var(--ink-dim)}
-.spawn-status {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 22px;color:var(--theme-status-alert,#e0655f);font-size:12px;line-height:1.5}
+#spawnForm #spawnDiscardDraft {position:absolute;inset:12px 12px auto auto}
+.spawn-launcher:has(#spawnDiscardDraft:not([hidden])) #spawnTask {padding-inline-end:54px}
+.spawn-status {overflow-wrap:anywhere;margin:0 22px 12px;color:var(--theme-status-alert,#e0655f);font-size:12px;line-height:1.5}
 .spawn-row {display:flex;align-items:center;gap:8px;padding:10px 12px 12px 16px}
 #spawnForm .spawn-chip,.spawn-tools button,#spawnForm .spawn-icon-button {
   display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;
@@ -104,7 +106,21 @@ html[data-color-theme="light"] #spawnOverlay {
   color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,transparent);
   background:color-mix(in srgb,var(--amber) 9%,transparent);
 }
+#spawnForm #spawnComputerUse[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
 .spawn-tools button[aria-checked="true"] svg {animation:spawn-pop .5s var(--spawn-spring)}
+#spawnForm .spawn-tools button[data-browser-mode=personal]{color:var(--amber);background:var(--panel-2)}
+#spawnForm .spawn-tools button:is([data-computer-mode=view],[data-computer-mode=control]){color:var(--amber);background:var(--panel-2)}
+#spawnForm .spawn-tools button[data-computer-mode=view] svg{opacity:.68}
+#spawnForm .spawn-tools button[data-browser-mode=temporary]{position:relative}
+#spawnForm .spawn-tools button[data-browser-mode=temporary]::after{content:"";position:absolute;right:5px;bottom:5px;
+  width:5px;height:5px;border-radius:50%;background:var(--amber)}
+.spawn-browser-menu{position:fixed;inset:auto;margin:0;padding:4px;min-width:156px;
+  border:1px solid var(--hair);border-radius:9px;background:var(--panel);color:var(--ink);box-shadow:var(--spawn-shadow)}
+.spawn-browser-menu button{display:block;width:100%;padding:8px 10px;border:0;border-radius:5px;
+  color:inherit;background:transparent;text-align:start;font:inherit;cursor:pointer}
+.spawn-browser-menu button:is(:hover,:focus-visible,[aria-pressed=true]){background:var(--panel-2)}
+.spawn-browser-menu button[aria-pressed=true]::after{content:"✓";float:right;padding-left:12px;color:var(--amber)}
+.spawn-browser-menu button[hidden]{display:none}
 @keyframes spawn-pop {from {transform:scale(.6)}}
 #spawnForm #spawnSubmit {
   position:relative;isolation:isolate;overflow:hidden;flex:none;margin-left:auto;

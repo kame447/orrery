@@ -16,13 +16,14 @@ import stat
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
-from conversation_mail import received, sent
-from conversation_images import hermes_content
-from conversation_steps import claude_call, claude_result, mark_step_boundary
+from conversation_mail import received, received_queued, sent
+from conversation_images import hermes_content, native_image
+from conversation_steps import claude_call, claude_result, image_read_path, mark_step_boundary, tool_call, tool_result
 
-from conversation_history import (HistoryUnavailable, MAX_SCAN, MAX_TEXT, PAGE_SIZE,
-    open_bound_transcript, assert_transcript_identity, read_codex_page, recorded_model)
+from conversation_history import (AGY_PROGRAMS, HistoryUnavailable, MAX_SCAN, MAX_TEXT, PAGE_SIZE,
+    open_bound_transcript, assert_transcript_identity, conversation_binding, read_codex_page, recorded_model)
 
 try:
     import zstandard as zstd
@@ -41,6 +42,8 @@ HERMES_SYSTEM_KINDS = frozenset({'model_switch', 'personality_switch', 'async_de
 
 def provider(row):
     p = row.get('program')
+    if p in AGY_PROGRAMS:
+        return 'antigravity'
     return {'codex':'codex','codex-cli':'codex','claude':'claude','claude-code':'claude',
             'dsh':'dsh','hermes':'hermes'}.get(p)
 
@@ -49,7 +52,7 @@ def parse(raw):
     try:
         value=json.loads(raw)
         return value if isinstance(value,dict) else {}
-    except (ValueError,UnicodeError):return {}
+    except (ValueError,UnicodeError,RecursionError):return {}
 
 
 def epoch(value, divisor=1):
@@ -59,9 +62,20 @@ def epoch(value, divisor=1):
     except (ValueError,TypeError,OverflowError,OSError):return ''
 
 
-def text_event(text,role,ts):
+def text_event(text,role,ts,*,queued=False):
     if not isinstance(text,str) or not text.strip():return None
-    return received(dict(kind='text',role=role,text=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT,ts=ts))
+    event=dict(kind='text',role=role,text=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT,ts=ts)
+    return received_queued(event) if queued else received(event)
+
+
+def input_event(content, provider, ts):
+    images = sum(native_image(block,provider) for block in content[:MAX_BLOCKS]) if isinstance(content,list) else 0
+    text = blocks_text(content)
+    event = text_event(text or ('[image attachment]' if images else ''),'user',ts)
+    if event and images:
+        marker = 'prefix' if provider=='dsh' else 'none'
+        event.update(input_image_count=images, input_image_marker=marker if text else 'single')
+    return event
 
 
 def tool_event(name,ts,*,result=False,failed=False):
@@ -70,6 +84,22 @@ def tool_event(name,ts,*,result=False,failed=False):
     if name=='mcp__agentstack__show_files':name='mcp__orrery_mail__show_files'
     return dict(kind='tool_result' if result else 'tool',role='assistant',
                 text=(name[:160]+(' · failed' if failed else ' · completed')) if result else name[:160],ts=ts)
+
+
+def recorded_call(name, args, call_id, ts):
+    event = sent(tool_event(name, ts), name, args)
+    step = tool_call(call_id, name, parse(args) if isinstance(args, str) else args, ts)
+    if step:
+        event['step'] = step
+    return event
+
+
+def recorded_result(name, call_id, ts, *, failed):
+    event = tool_event(name, ts, result=True, failed=failed)
+    step = tool_result(call_id, ts, failed=failed)
+    if step:
+        event['step'] = step
+    return event
 
 
 def blocks_text(content, *, block_limit=MAX_TEXT):
@@ -86,6 +116,11 @@ def is_claude_summary(text, item):
         not human and isinstance(text, str) and text.lstrip().startswith(CLAUDE_COMPACTION_PREFIX))
 
 
+def compacted_context(ts):
+    return dict(kind='system', role='system', text='Context compacted', ts=ts,
+                system_detail='Earlier context was summarized.')
+
+
 def claude_pasted_text(text):
     """Unwrap one native paste envelope; leave mixed or nested text literal."""
     match = re.fullmatch(r'\s*<pasted_content id="([A-Za-z0-9_-]{1,128})">(.*)</pasted_content id="\1">\s*',
@@ -95,7 +130,7 @@ def claude_pasted_text(text):
     return re.sub(r'\A\r?\n|\r?\n\Z', '', match[2])
 
 
-def claude_text(text, role, ts, item):
+def claude_text(text, role, ts, item, *, queued=False):
     """Keep harness notices out of human prompts and send matching."""
     if role != 'user' or not isinstance(text, str):
         return text_event(text, role, ts)
@@ -112,7 +147,7 @@ def claude_text(text, role, ts, item):
     if origin == 'human' or not (item.get('promptSource') == 'system' or
             origin in {'task-notification', 'system'} or
             body.startswith(('<task-notification>', '<system-reminder>'))):
-        return text_event(claude_pasted_text(text), role, ts)
+        return text_event(claude_pasted_text(text), role, ts, queued=queued)
     def field(name):
         start = body.find('<' + name + '>')
         if start < 0:
@@ -139,8 +174,128 @@ def claude_text(text, role, ts, item):
                 system_detail=detail[:MAX_TEXT], truncated=len(text)>MAX_TEXT)
 
 
+def claude_queued_prompt(item):
+    if item.get('type')!='attachment':
+        return None
+    queued=item.get('attachment')
+    # Queue operations also cover ordinary turns. Only consumed human prompts
+    # belong in the timeline or in the native input-image preview.
+    if (isinstance(queued,dict) and queued.get('type')=='queued_command'
+            and queued.get('commandMode')=='prompt' and not queued.get('isMeta')
+            and isinstance(queued.get('origin'),dict) and queued['origin'].get('kind')=='human'):
+        return queued
+    return None
+
+
+AGY_REQUEST_START = '<USER_REQUEST>\n'
+AGY_REQUEST_END = '\n</USER_REQUEST>'
+AGY_LAUNCH_TRIGGER = re.compile(r'Begin the ORRERY task [a-f0-9]{12}\Z')
+AGY_UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
+AGY_TRANSCRIPTS = frozenset({'transcript.jsonl','transcript_full.jsonl'})
+AGY_TOOL_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
+AGY_RESULT_HEADER = re.compile(r'\ACreated At: [^\n]+\nCompleted At: [^\n]+(?:\n|$)')
+
+
+def agy_tool(call):
+    if not isinstance(call, dict):
+        return None, None
+    name, args = call.get('name'), call.get('args')
+    if not isinstance(name, str) or not AGY_TOOL_NAME.fullmatch(name):
+        return None, None
+    if name == 'call_mcp_tool' and isinstance(args, dict):
+        server, tool = args.get('ServerName'), args.get('ToolName')
+        if all(isinstance(value, str) and AGY_TOOL_NAME.fullmatch(value) for value in (server, tool)):
+            prefix = 'mcp__' + server.replace('-', '_') if server in ('orrery-mail', 'agentstack') else 'mcp:' + server
+            return prefix + '__' + tool, args.get('Arguments')
+    if name == 'read_file' and isinstance(args, dict):
+        return name, {'path': args.get('Path') or args.get('path')}
+    if name in {'view_file', 'view_image'} and isinstance(args, dict):
+        return name, {'path': args.get('AbsolutePath') or args.get('Path') or args.get('path')}
+    return name, args
+
+
+def agy_normalize(item):
+    """Provider log projection. Hide model-only scaffolding and tool payloads."""
+    if type(item.get('step_index')) is not int or item['step_index'] < 0:
+        return []
+    kind, source, status = (item.get(key) for key in ('type', 'source', 'status'))
+    if status != 'DONE':
+        return []  # The interactive transcript publishes confirmed steps.
+    ts = item.get('created_at')
+    if not isinstance(ts, str) or len(ts) > 128:
+        return []
+    content = item.get('content')
+    truncated = item.get('truncated_fields')
+    cut_content = isinstance(truncated, list) and 'content' in truncated
+    if kind == 'USER_INPUT' and source == 'USER_EXPLICIT':
+        if not isinstance(content, str) or not content.startswith(AGY_REQUEST_START):
+            return []
+        request, close, suffix = content[len(AGY_REQUEST_START):].rpartition(AGY_REQUEST_END)
+        if not close and cut_content:
+            return [(0, dict(kind='text', role='user', ts=ts, truncated=True,
+                             text='Input shortened by Antigravity.'))]
+        if not close or suffix and not suffix.startswith('\n<ADDITIONAL_METADATA>'):
+            return []
+        if request.strip() == '/compact':
+            return []  # The confirmed checkpoint is the visible event.
+        event = text_event(request, 'user', ts)
+        return [(0, event)] if event else []
+    if kind == 'PLANNER_RESPONSE' and source == 'MODEL':
+        event = text_event(content, 'assistant', ts)
+        events = [(0, event)] if event else []
+        model = recorded_model(item.get('model'))
+        if event and model:
+            event['model'] = model
+        if event and cut_content:
+            event['truncated'] = True
+        calls = item.get('tool_calls')
+        for slot, call in enumerate(calls[:MAX_BLOCKS-1] if isinstance(calls, list) else [], 1):
+            name, args = agy_tool(call)
+            if name:
+                event = recorded_call(name, args, f"antigravity:{item['step_index']}:{slot}", ts)
+                # The record proves the request. Generic results have no call ID.
+                if step := event.get('step'):
+                    step.update(phase='complete', status='observed')
+                events.append((slot, event))
+        return events
+    if kind == 'GENERIC' and source == 'MODEL' and isinstance(content, str) and AGY_RESULT_HEADER.match(content):
+        # agy 1.5.16 does not put a call ID or exit verdict in this record.
+        return [(0, dict(kind='tool_result', role='assistant', text='Tool result', ts=ts))]
+    if kind == 'CHECKPOINT' and source == 'SYSTEM':
+        return [(0, dict(kind='system', role='system', text='Context compacted', ts=ts,
+                         system_detail='Antigravity recorded a context checkpoint.'))]
+    return []
+
+
+def agy_first_task(records, end):
+    """Coalesce the launch trigger and the immediately injected first request."""
+    if not records or records[0][0] != 0:
+        return records, end
+    first = parse(records[0][2])
+    if (first.get('step_index') != 0 or first.get('type') != 'USER_INPUT'
+            or first.get('source') != 'USER_EXPLICIT'):
+        return records, end
+    events = agy_normalize(first)
+    if not events or not AGY_LAUNCH_TRIGGER.fullmatch(events[0][1]['text']):
+        return records, end
+    if len(records) == 1:
+        # The SDK can append the second row after a reader has polled. Keep
+        # the cursor at the trigger until its replacement (or the next row) arrives.
+        return [], 0
+    injected = parse(records[1][2])
+    if (type(injected.get('step_index')) is int and injected['step_index'] == 1
+            and injected.get('type') == 'USER_INPUT'
+            and injected.get('source') == 'SYSTEM_SDK'):
+        request = dict(injected, step_index=0, source='USER_EXPLICIT', created_at=first['created_at'])
+        if agy_normalize(request):
+            records[:2] = [(0, 0, json.dumps(request).encode(), records[1][3])]
+    return records, end
+
+
 def normalize(item,p,sid):
     """Return (block-index,event) pairs; hidden/reasoning/raw tool bodies excluded."""
+    if p == 'antigravity':
+        return agy_normalize(item)
     out=[]
     def add(index,event):
         if event:out.append((index,mark_step_boundary(event) if p=='claude' else event))
@@ -148,14 +303,9 @@ def normalize(item,p,sid):
         if (item.get('sessionId')!=sid or item.get('isSidechain') or
                 item.get('isMeta') and not (item.get('type')=='user' and item.get('isCompactSummary') is True)):return []
         role=item.get('type');message=item.get('message')
+        queued=claude_queued_prompt(item)
         if role=='attachment':
-            queued=item.get('attachment')
-            # Mid-turn human prompts are recorded as consumed attachments,
-            # not user messages. Queue operations also cover ordinary turns;
-            # rendering those would duplicate their eventual user record.
-            if (not isinstance(queued,dict) or queued.get('type')!='queued_command'
-                    or queued.get('commandMode')!='prompt' or queued.get('isMeta')
-                    or not isinstance(queued.get('origin'),dict) or queued['origin'].get('kind')!='human'):
+            if queued is None:
                 return []
             role='user';message=dict(role=role,content=queued.get('prompt'))
             item=dict(item,origin=queued['origin'],timestamp=queued.get('timestamp') or item.get('timestamp'))
@@ -164,17 +314,15 @@ def normalize(item,p,sid):
         summary=blocks_text(content,block_limit=MAX_TEXT+1) if role=='user' and isinstance(content,list) else None
         if summary is not None and is_claude_summary(summary,item):
             add(0,claude_text(summary,role,ts,item));return out
-        if isinstance(content,str):add(0,claude_text(content,role,ts,item))
+        if isinstance(content,str):add(0,claude_text(content,role,ts,item,queued=queued is not None))
         elif isinstance(content,list):
-            images=sum(isinstance(b,dict) and b.get('type')=='image' for b in content[:MAX_BLOCKS])
+            images=[]
+            first_text=None
             for i,b in enumerate(content[:MAX_BLOCKS]):
                 if not isinstance(b,dict):continue
                 if b.get('type')=='text':
-                    event=claude_text(b.get('text'),role,ts,item)
-                    # Claude exposes text and attachments as separate events.
-                    # Keep their shared native provenance for send matching;
-                    # do not duplicate the image references on the text event.
-                    if images and event and event.get('role')=='user' and event.get('kind')=='text':event['input_image_count']=images
+                    event=claude_text(b.get('text'),role,ts,item,queued=queued is not None)
+                    if first_text is None and event and event['role']=='user' and event['kind']=='text':first_text=i
                     add(i,event)
                 elif b.get('type')=='thinking' and role=='assistant' and item.get('thinkingDisplay')=='updates':
                     event=text_event(b.get('thinking'),role,ts)
@@ -191,30 +339,45 @@ def normalize(item,p,sid):
                     step=claude_result(b,ts)
                     if step:event['step']=step
                     add(i,event)
-                elif b.get('type') in {'image','document'}:add(i,text_event('[attachment]',role,ts))
+                elif b.get('type')=='image' and role=='user':images.append(i)
+                elif b.get('type') in ('image','document'):add(i,text_event('[attachment]',role,ts))
+            if images:
+                # Keep the text block's original ID. With image-only input,
+                # the first attachment already owned the visible record.
+                if first_text is None:
+                    add(images[0],text_event('[attachment]',role,ts));out.sort(key=lambda pair:pair[0])
+                owner=images[0] if first_text is None else first_text
+                event=next(event for index,event in out if index==owner)
+                event.update(input_image_count=len(images),input_image_marker='single' if first_text is None else 'prefix',
+                             input_image_blocks=[index for index in images if index!=owner])
     elif p=='dsh':
         if item.get('surfaceOp','append')!='append':return []
         kind=item.get('type');data=item.get('data');ts=epoch(item.get('time'),1000)
         if not isinstance(data,dict):return []
-        if kind=='user/message' and isinstance(data.get('source'),dict) and data['source'].get('kind')=='user':
+        if (kind=='compaction/end' and isinstance(data.get('compactionId'),str)
+                and data['compactionId'] and 'error' not in data):
+            add(0,compacted_context(ts))
+        elif kind=='user/message' and isinstance(data.get('source'),dict) and data['source'].get('kind')=='user':
             content=data.get('content')
-            images=isinstance(content,list) and any(isinstance(b,dict) and b.get('type')=='image' for b in content[:MAX_BLOCKS])
-            add(0,text_event(blocks_text(content) or ('[image attachment]' if images else ''),'user',ts))
+            add(0,input_event(content,'dsh',ts))
         elif kind=='assistant/message' and isinstance(data.get('message'),dict):
             add(0,text_event(blocks_text(data['message'].get('content')),'assistant',ts))
-        elif kind=='tool/call':add(0,sent(tool_event(data.get('name'),ts),data.get('name'),data.get('arguments')))
+        elif kind=='tool/call':
+            add(0,recorded_call(data.get('name'),data.get('arguments'),data.get('callId'),ts))
         elif kind=='tool/result' and isinstance(data.get('message'),dict):
-            add(0,tool_event('Tool result',ts,result=True,failed=bool(data['message'].get('isError'))))
+            result=data['message']
+            add(0,recorded_result('Tool result',result.get('toolCallId'),ts,failed=bool(result.get('isError'))))
     elif p=='hermes':
         ts=epoch(item.get('timestamp'));role=item.get('role')
+        if item.get('_compressed_summary')==1:
+            return [(0,compacted_context(ts))]
         if role=='user' and item.get('display_kind') in HERMES_SYSTEM_KINDS and isinstance(item.get('content'),str):
             text=item['content']
             add(0,dict(kind='system',role='system',text='System notice',ts=ts,
                        system_detail=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT))
         elif role=='user':
             content=hermes_content(item.get('content'))
-            images=isinstance(content,list) and any(isinstance(b,dict) and b.get('type')=='image_url' for b in content[:MAX_BLOCKS])
-            add(0,text_event(blocks_text(content) or ('[image attachment]' if images else ''),role,ts))
+            add(0,input_event(content,'hermes',ts))
         elif role=='assistant':add(0,text_event(item.get('content'),role,ts))
         if role=='assistant':
             calls=item.get('tool_calls')
@@ -223,10 +386,12 @@ def normalize(item,p,sid):
                 except ValueError:calls=[]
             for i,call in enumerate(calls[:MAX_BLOCKS] if isinstance(calls,list) else []):
                 if isinstance(call,dict) and isinstance(call.get('function'),dict):
-                    add(i+1,sent(tool_event(call['function'].get('name'),ts),call['function'].get('name'),call['function'].get('arguments')))
+                    function=call['function']
+                    add(i+1,recorded_call(function.get('name'),function.get('arguments'),call.get('id'),ts))
         elif role=='tool':
             result=parse(item.get('content') or '{}')
-            add(0,tool_event(item.get('tool_name') or 'Tool result',ts,result=True,failed=bool(result.get('error') or result.get('is_error') or result.get('success') is False)))
+            failed=bool(result.get('error') or result.get('is_error') or result.get('success') is False)
+            add(0,recorded_result(item.get('tool_name') or 'Tool result',item.get('tool_call_id'),ts,failed=failed))
     # Model metadata belongs to the record, even when it has many text blocks.
     assistant_text=[event for _,event in out if event.get('kind')=='text' and event.get('role')=='assistant']
     if assistant_text:
@@ -239,12 +404,16 @@ def normalize(item,p,sid):
     return out
 
 
-def artifact_item(item,p,index):
+def artifact_item(item,p,index,event=None):
     """既知の tool と入力画像の記録だけを渡す。通常の文を引数と解釈しない。"""
     name=value=None
-    if p=='claude' and item.get('type')=='user':
-        content=item.get('message',{}).get('content')
-        if isinstance(content,list):content=content[index:index+1]
+    queued=claude_queued_prompt(item) if p=='claude' else None
+    if p=='claude' and (item.get('type')=='user' or queued is not None):
+        content=queued.get('prompt') if queued is not None else item.get('message',{}).get('content')
+        if isinstance(content,list):
+            attachments=(event or {}).get('input_image_blocks')
+            if attachments:content=[content[block] for block in sorted([index,*attachments])]
+            else:content=content[index:index+1]
         return dict(type='recorded_user_input',provider=p,content=content)
     if p=='dsh' and item.get('type')=='user/message' and item.get('data',{}).get('source',{}).get('kind')=='user':
         return dict(type='recorded_user_input',provider=p,content=item['data'].get('content'))
@@ -269,6 +438,17 @@ def artifact_item(item,p,index):
         if isinstance(calls,list) and index<=len(calls) and isinstance(calls[index-1],dict):
             f=calls[index-1].get('function',{})
             if isinstance(f,dict):name,value=f.get('name'),f.get('arguments')
+    elif p=='antigravity' and index and item.get('type')=='PLANNER_RESPONSE':
+        calls=item.get('tool_calls')
+        if isinstance(calls,list) and index<=len(calls):
+            call=calls[index-1]
+            name,value=agy_tool(call)
+            if image := image_read_path(name, value):
+                return dict(type='recorded_image_read',path=image)
+            if (not isinstance(call,dict) or call.get('name')!='call_mcp_tool'
+                    or name not in ('mcp__orrery_mail__show_files','mcp__agentstack__show_files')
+                    or not isinstance(value,dict)):
+                return {}
     if not isinstance(name,str):return {}
     return dict(type='response_item',payload=dict(type='function_call',name=name,
                 arguments=value if isinstance(value,str) else json.dumps(value)))
@@ -279,8 +459,9 @@ class Reader:
         self.row,self.stream,self.path=row,stream,row['transcript_path']
         self.provider=provider(row);self.sid=row.get('history_session_id');self.cwd=None;self.db=None;self.frames={};self.data_start=(0,0,0);self.last_fingerprint=None
         st=os.fstat(stream.fileno())
+        binding=conversation_binding(row) if self.provider=='claude' else row.get('history_receipt_ts')
         self.file_id=hashlib.sha256(json.dumps([self.path,st.st_dev,st.st_ino,self.sid,
-             row.get('history_receipt_ts'),self.provider]).encode()).hexdigest()[:24]
+             binding,self.provider]).encode()).hexdigest()[:24]
         self.size=st.st_size
         if self.provider=='codex':return
         if not isinstance(self.sid,str) or not self.sid or len(self.sid)>256:raise HistoryUnavailable('invalid_binding')
@@ -362,6 +543,11 @@ class Reader:
         except zstd.ZstdError:raise HistoryUnavailable('history_format_unsupported') from None
 
     def check_header(self):
+        if self.provider=='antigravity':
+            # No UUID header. The authoritative receipt binds the UUID-named
+            # directory, and the reader pins and revalidates its regular file.
+            self.cwd=self.row.get('history_workspace')
+            return
         if self.provider=='dsh' and self.path.endswith('.zstd'):
             frame=self.frame(0)
             if frame is None:raise HistoryUnavailable('history_pending')
@@ -411,9 +597,14 @@ class Reader:
                 if self.db.execute('SELECT type FROM sqlite_master WHERE name=?',(table,)).fetchone()!=('table',):
                     raise HistoryUnavailable('history_format_unsupported')
             self.db.execute('BEGIN')
-            meta=self.db.execute('SELECT cwd FROM sessions WHERE id=? AND source=?',(self.sid,'cli')).fetchone()
+            columns={row[1] for row in self.db.execute('PRAGMA table_info(sessions)')}
+            if {'ended_at','end_reason'}<=columns:
+                meta=self.db.execute('''SELECT cwd, CASE WHEN end_reason='compression' THEN ended_at END
+                    FROM sessions WHERE id=? AND source=?''',(self.sid,'cli')).fetchone()
+            else:
+                meta=self.db.execute('SELECT cwd, NULL FROM sessions WHERE id=? AND source=?',(self.sid,'cli')).fetchone()
             if not meta:raise HistoryUnavailable('history_unconfirmed')
-            self.cwd=meta[0];self.assert_identity()
+            self.cwd=meta[0];self.compression_end=meta[1];self.assert_identity()
         except BaseException:
             self.db.close();self.db=None;raise
 
@@ -431,6 +622,8 @@ class Reader:
             nxt=pos+len(raw)
             records.append((pos,0,raw,nxt))
             pos=nxt
+        if self.provider == 'antigravity':
+            records,pos = agy_first_task(records,pos)
         return records,start,pos
 
     def zstd_records(self,start,end,forward):
@@ -550,6 +743,12 @@ class Reader:
                 if loc and (loc[1] or loc[0] and os.pread(self.fileno(),1,loc[0]-1)!=b'\n'):
                     raise HistoryUnavailable('invalid_cursor')
         entries=[]
+        def located(event,loc,next_loc):
+            row=dict(event,id=':'.join(map(str,loc)),cursor_before=self.cursor(loc),cursor_after=self.cursor(next_loc))
+            aliases=row.pop('input_image_blocks',())
+            if aliases:
+                row['input_image_aliases']=[':'.join(map(str,(*loc[:2],index))) for index in aliases]
+            return row
         if a is not None:
             records,first,last=self.zstd_records(start,end,True) if compressed else self.json_records(start,end,True)
             for n,(pos,line,raw,nxt) in enumerate(records):
@@ -560,8 +759,7 @@ class Reader:
                     elif compressed and n+1<len(records) and records[n+1][0]==pos:next_loc=(pos,records[n+1][1],0)
                     else:next_loc=(nxt,0,0)
                     if b is not None and loc>=b or loc<a:continue
-                    event=dict(event,id=':'.join(map(str,loc)),cursor_before=self.cursor(loc),cursor_after=self.cursor(next_loc))
-                    entries.append(event)
+                    entries.append(located(event,loc,next_loc))
         else:
             # Newest first, stopping at the page limit: the same page as the
             # whole window's last `limit` events, without parsing (or for
@@ -579,7 +777,7 @@ class Reader:
                     elif compressed and later is not None and later[0]==pos:next_loc=(pos,later[1],0)
                     else:next_loc=(nxt,0,0)
                     if b is not None and loc>=b:continue
-                    entries.append(dict(event,id=':'.join(map(str,loc)),cursor_before=self.cursor(loc),cursor_after=self.cursor(next_loc)))
+                    entries.append(located(event,loc,next_loc))
                 later=(pos,line)
                 if len(entries)>=limit:break
             entries.reverse()
@@ -597,21 +795,32 @@ class Reader:
 
         The one scan behind both snapshot() and session_fingerprint(): the same
         SQL, the same MAX_SCAN byte budget and 200-row cap, the same model_only
-        exclusion. Rows past the budget are never read, so a session with very
+        exclusion except for a redacted compaction marker. Rows past the
+        budget are never read, so a session with very
         large rows costs what the snapshot costs.
         """
         self.db.row_factory=sqlite3.Row
-        rows=self.db.execute('''SELECT id,role,
-            CASE WHEN substr(CAST(content AS BLOB),1,6)=X'006a736f6e3a'
+        rows=self.db.execute('''SELECT id,role,timestamp,COALESCE(_compressed_summary,0) AS _compressed_summary,
+            CASE WHEN _compressed_summary=1 THEN NULL
+                WHEN substr(CAST(content AS BLOB),1,6)=X'006a736f6e3a'
                 THEN CAST(substr(CAST(content AS BLOB),1,65537) AS TEXT)
                 ELSE substr(content,1,65537) END AS content,
-            substr(tool_calls,1,1048576) AS tool_calls,tool_call_id,tool_name,timestamp,display_kind,display_metadata
-            FROM messages WHERE session_id=? AND active=1 AND role IN ('user','assistant','tool')
-            AND COALESCE(display_kind,'')!='hidden' AND COALESCE(_compressed_summary,0)=0
-            AND CASE WHEN display_metadata IS NULL THEN 1 WHEN json_valid(display_metadata)
-                THEN COALESCE(json_extract(display_metadata,'$.model_only'),0)=0 ELSE 0 END
+            CASE WHEN _compressed_summary=1 THEN NULL ELSE substr(tool_calls,1,1048576) END AS tool_calls,
+            tool_call_id,tool_name,display_kind,
+            CASE WHEN _compressed_summary=1 THEN NULL ELSE display_metadata END AS display_metadata
+            FROM messages WHERE session_id=? AND active=1 AND (
+                _compressed_summary=1 OR (
+                    COALESCE(_compressed_summary,0)=0 AND role IN ('user','assistant','tool')
+                    AND COALESCE(display_kind,'')!='hidden'
+                    AND CASE WHEN display_metadata IS NULL THEN 1 WHEN json_valid(display_metadata)
+                        THEN COALESCE(json_extract(display_metadata,'$.model_only'),0)=0 ELSE 0 END
+                )
+            )
             ORDER BY id DESC LIMIT 201''',(self.sid,))
-        visible=[];budget=0;limited=False;boundary=None
+        # A rotated parent can still be the exact bound segment. Its own end
+        # reason is enough to show the marker without reading its successor.
+        visible=[dict(id='compaction-end',timestamp=self.compression_end,_compressed_summary=1)] if self.compression_end is not None else []
+        budget=0;limited=False;boundary=None
         for row in rows:
             item=dict(row);size=len(json.dumps(item).encode())
             if budget+size>MAX_SCAN or len(visible)>=200:limited=True;boundary=item['id'];break
@@ -657,29 +866,121 @@ class Reader:
         if self.provider!='hermes':return None
         return self.rows_digest(*self.snapshot_rows())
 
-    def record_at(self,event_id,cache=None):
+    def _located_record(self,event_id,cache):
         """`cache` (one page's decoration only) shares a record among its blocks."""
         try:pos,line,index=map(int,event_id.split(':'))
         except (ValueError,AttributeError):raise HistoryUnavailable('reference_expired') from None
         if cache is not None:
             if (pos,line) not in cache:
-                try:cache[(pos,line)]=self.record((pos,line))
+                try:cache[(pos,line)]=self.record((pos,line),include_events=True)
                 except HistoryUnavailable as exc:cache[(pos,line)]=exc
             found=cache[(pos,line)]
             if isinstance(found,HistoryUnavailable):raise HistoryUnavailable(str(found))
-            item,raw,indexes=found
-        else:item,raw,indexes=self.record((pos,line))
-        if index not in indexes:raise HistoryUnavailable('reference_expired')
-        return artifact_item(item,self.provider,index),hashlib.sha256(raw).digest()
+            item,raw,events=found
+        else:item,raw,events=self.record((pos,line),include_events=True)
+        if index not in events:raise HistoryUnavailable('reference_expired')
+        return item,raw,index,events[index]
 
-    def record(self,location):
+    def record_at(self,event_id,cache=None,*,normalized=False):
+        item,raw,index,event=self._located_record(event_id,cache)
+        projection=event if normalized else artifact_item(item,self.provider,index,event)
+        return projection,hashlib.sha256(raw).digest()
+
+    def claude_step_at(self,event_id,cache=None):
+        item,raw,index,event=self._located_record(event_id,cache)
+        if self.provider!='claude' or not event.get('step'):raise HistoryUnavailable('reference_expired')
+        blocks=item['message']['content']
+        block=blocks[index]
+        # A message-level result object is ambiguous with several tool results.
+        metadata=None
+        if block['type']=='tool_result' and sum(isinstance(value,dict) and value.get('type')=='tool_result'
+                                                for value in blocks)==1:
+            metadata=item.get('toolUseResult')
+        return block,metadata,hashlib.sha256(raw).digest()
+
+    def claude_step_calls_before(self,positions,supported):
+        """One bounded lookup for results arriving on a later page or poll."""
+        if self.provider!='claude' or not positions:return {}
+        end=max(positions.values())
+        records,_,_=self.json_records(max(0,end-MAX_SCAN),end)
+        found={}
+        for pos,_,raw,_ in reversed(records):
+            if b'"tool_use"' not in raw:
+                continue
+            for index,event in normalize(parse(raw),'claude',self.sid):
+                step=event.get('step',{})
+                key=step.get('id')
+                if (step.get('phase')=='call' and key in positions and key not in found
+                        and pos<positions[key] and supported(step.get('tool'))):
+                    found[key]=(f'{pos}:0:{index}',step['tool'])
+            if len(found)==len(positions):break
+        return found
+
+    def native_step_at(self,event_id,cache=None):
+        item,raw,index,event=self._located_record(event_id,cache)
+        if event.get('step',{}).get('phase') not in {'call','result','complete'}:
+            raise HistoryUnavailable('reference_expired')
+        return item,index,hashlib.sha256(raw).digest()
+
+    def native_step_calls_before(self,events):
+        """Find earlier calls for results that were delivered by a later poll."""
+        if not events:return {}
+        positions={event['step']['id']:tuple(map(int,event['id'].split(':'))) for event in events}
+        found={}
+        end=max(positions.values())
+        if self.provider=='hermes':
+            self.db.row_factory=sqlite3.Row
+            rows=self.db.execute("""SELECT id,role,substr(tool_calls,1,1048576) AS tool_calls
+                FROM messages WHERE session_id=? AND id<? AND active=1 AND role='assistant'
+                AND tool_calls IS NOT NULL AND COALESCE(display_kind,'')!='hidden'
+                AND COALESCE(_compressed_summary,0)=0
+                AND CASE WHEN display_metadata IS NULL THEN 1 WHEN json_valid(display_metadata)
+                    THEN COALESCE(json_extract(display_metadata,'$.model_only'),0)=0 ELSE 0 END
+                ORDER BY id DESC LIMIT 256""",(self.sid,end[0]))
+            budget=0
+            for row in rows:
+                item=dict(row);budget+=len(item['tool_calls'].encode('utf-8'))
+                if budget>MAX_SCAN:break
+                self._collect_native_calls(item,item['id'],0,positions,found)
+                if len(found)==len(positions):break
+        elif self.provider=='dsh':
+            try:
+                if self.path.endswith('.zstd'):
+                    limit=self.frame(end[0],decode=False)
+                    if limit is None:return {}
+                    records=self.zstd_backward(max(0,limit-MAX_SCAN),limit,{})
+                else:
+                    limit=end[0]
+                    records=reversed(self.json_records(max(0,limit-MAX_SCAN),limit)[0])
+                for pos,line,raw,_ in records:
+                    if b'"tool/call"' in raw:
+                        self._collect_native_calls(parse(raw),pos,line,positions,found)
+                    if len(found)==len(positions):break
+            except (OSError,ValueError):
+                pass
+        return found
+
+    def _collect_native_calls(self,item,pos,line,positions,found):
+        for index,event in normalize(item,self.provider,self.sid):
+            step=event.get('step',{})
+            key=step.get('id')
+            if (step.get('phase')=='call' and key in positions and key not in found
+                    and (pos,line,index)<positions[key]):
+                found[key]=(f'{pos}:{line}:{index}',step['tool'])
+
+    def record(self,location,*,include_events=False):
         pos,line=location
         if self.provider=='hermes':
             self.db.row_factory=sqlite3.Row
             found=self.db.execute('''SELECT id,role,
-                CASE WHEN substr(CAST(content AS BLOB),1,6)=X'006a736f6e3a'
+                CASE WHEN role='tool' AND length(CAST(content AS BLOB))>262144 THEN NULL
+                    WHEN role='tool' THEN content
+                    WHEN substr(CAST(content AS BLOB),1,6)=X'006a736f6e3a'
                     THEN CAST(substr(CAST(content AS BLOB),1,65537) AS TEXT)
                     ELSE substr(content,1,65537) END AS content,
+                role='tool' AND length(CAST(content AS BLOB))>262144 AS content_truncated,
+                CASE WHEN role='tool' AND length(CAST(content AS BLOB)) BETWEEN 262145 AND 4194304
+                    AND json_valid(content) THEN json_extract(content,'$.exit_code') END AS result_exit_code,
                 substr(tool_calls,1,1048576) AS tool_calls,tool_call_id,tool_name,timestamp,display_kind,display_metadata
                 FROM messages WHERE session_id=? AND id=? AND active=1 AND role IN ('user','assistant','tool')
                 AND COALESCE(display_kind,'')!='hidden' AND COALESCE(_compressed_summary,0)=0
@@ -687,8 +988,9 @@ class Reader:
                     THEN COALESCE(json_extract(display_metadata,'$.model_only'),0)=0 ELSE 0 END''',(self.sid,pos)).fetchone()
             if not found:raise HistoryUnavailable('reference_expired')
             item=dict(found)
+            item['content_truncated']=item['content_truncated']==1
             if parse(item.get('display_metadata') or '{}').get('model_only'):raise HistoryUnavailable('reference_expired')
-            raw=json.dumps(item,sort_keys=True).encode()
+            raw=json.dumps(item,sort_keys=True,ensure_ascii=False).encode()
         elif self.provider=='dsh' and self.path.endswith('.zstd'):
             frame=self.frames.get(pos) or self.frame(pos)
             if frame is None:raise HistoryUnavailable('reference_expired')
@@ -699,7 +1001,8 @@ class Reader:
             if line or pos and os.pread(self.fileno(),1,pos-1)!=b'\n':raise HistoryUnavailable('reference_expired')
             raw=os.pread(self.fileno(),MAX_RECORD+1,pos).split(b'\n',1)[0];item=parse(raw)
         if len(raw)>MAX_RECORD:raise HistoryUnavailable('reference_expired')
-        return item,raw,frozenset(dict(normalize(item,self.provider,self.sid)))
+        events=dict(normalize(item,self.provider,self.sid))
+        return item,raw,events if include_events else frozenset(events)
 
     def close(self):
         if self.db is not None:self.db.close()
@@ -719,6 +1022,13 @@ def open_reader(row,expect_inode=None):
     if not isinstance(path,str) or (p in {'codex','claude'} and not path.endswith('.jsonl')
         or p=='dsh' and not path.endswith(('.jsonl','.jsonl.zstd'))
         or p=='hermes' and not path.endswith('/state.db')):raise HistoryUnavailable('invalid_binding')
+    if p == 'antigravity':
+        sid = row.get('history_session_id')
+        transcript = Path(path)
+        if (not isinstance(sid, str) or not AGY_UUID.fullmatch(sid)
+                or transcript.parts[-6:-1] != ('antigravity-cli','brain',sid,'.system_generated','logs')
+                or transcript.name not in AGY_TRANSCRIPTS):
+            raise HistoryUnavailable('invalid_binding')
     reader=None
     try:
         with open_bound_transcript(path) as stream:

@@ -1,5 +1,6 @@
 """Recorder recovery for a replaced legacy default tmux server."""
 import asyncio
+import json
 import os
 from pathlib import Path
 import runpy
@@ -8,12 +9,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runtime_target import LegacyTargetBoundary, TargetRefused
 from orrery_backend import SessionBridgeManager
+from control_server import HISTORY_SCHEMA, history_file_path
 import orrery_backend as ob
 
 
@@ -49,10 +53,23 @@ def default_server(monkeypatch):
         command = [tmux, "-S", str(socket)]
 
         def run(*args, check=True):
+            old_pid = None
+            if args == ("kill-server",):
+                old_pid = run("display-message", "-p", "#{pid}", check=False).stdout.strip()
             result = subprocess.run([*command, *args], env=env, capture_output=True,
                                     text=True, check=False, timeout=8)
             if check and result.returncode:
                 raise RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
+            if old_pid and old_pid.isdecimal() and not result.returncode:
+                # The client can stop taking commands before the server exits.
+                deadline = time.monotonic() + 5
+                while True:
+                    state = subprocess.run(["ps", "-p", old_pid, "-o", "stat="],
+                                           capture_output=True, text=True, timeout=2).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    assert time.monotonic() < deadline, "old tmux server did not exit"
+                    time.sleep(0.02)
             return result
 
         run("new-session", "-d", "-s", "before", "sleep", "300")
@@ -62,20 +79,48 @@ def default_server(monkeypatch):
             run("kill-server", check=False)
 
 
-def test_replaced_socket_is_not_retried_inside_a_refused_admission(default_server):
+@pytest.mark.parametrize("reuse_inode", [False, True])
+def test_replaced_socket_is_not_retried_inside_a_refused_admission(default_server, reuse_inode):
     binary, home, env, socket, run = default_server
     boundary = LegacyTargetBoundary(binary, home=home, environ=env)
-    before = boundary.transport.identity
+    before = boundary.pin["server_pid"]
     assert boundary.admit("capture", session="before")["allowed"]
     run("kill-server")
     run("new-session", "-d", "-s", "after", "sleep", "300")
+    if reuse_inode:
+        # Model the same device/inode being assigned to the successor socket.
+        boundary.transport.identity = boundary.shared["validate_socket"](socket)
     assert boundary.socket_replaced()
     with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
         boundary.admit("capture", session="after")
-    assert boundary.transport.identity == before
+    assert boundary.pin["server_pid"] == before
     assert boundary.rebind_server()
-    assert boundary.transport.identity != before
+    assert boundary.pin["server_pid"] != before
     assert boundary.admit("capture", session="after")["allowed"]
+
+
+def test_rebind_rejects_another_restart_during_validation(default_server, monkeypatch):
+    binary, home, env, _, run = default_server
+    boundary = LegacyTargetBoundary(binary, home=home, environ=env)
+    original = boundary.history_server()
+    run("kill-server")
+    run("new-session", "-d", "-s", "second", "sleep", "300")
+    global_proofs = boundary.shared["global_proofs"]
+
+    def restart_during_check(*args):
+        run("kill-server")
+        run("new-session", "-d", "-s", "third", "sleep", "300")
+        return global_proofs(*args)
+
+    with monkeypatch.context() as changes:
+        changes.setitem(boundary.shared, "global_proofs", restart_during_check)
+        with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
+            boundary.rebind_server()
+    assert boundary.generation == 0 and boundary.history_server() == original
+    assert boundary.rebind_server()
+    boundary.observe_server_pid(original["pid"], generation=0)
+    assert not boundary.tmux_restarted
+    assert boundary.admit("capture", session="third")["allowed"]
 
 
 def test_recorder_rebuilds_bridges_and_preserves_new_session(default_server):
@@ -88,30 +133,21 @@ def test_recorder_rebuilds_bridges_and_preserves_new_session(default_server):
             assert set(manager.states) == {"before"}
             old = manager.states["before"].bridge
             old_pid = boundary.pin["server_pid"]
-            run("kill-server")
-            await asyncio.sleep(0.5)
+            await asyncio.to_thread(run, "kill-server")
             run("new-session", "-d", "-s", "after", "sleep", "300")
             assert old_pid != int(run("display-message", "-p", "#{pid}").stdout.strip())
-            ob.list_tmux_sessions(boundary)
-            assert boundary.tmux_restarted
             await manager._reconcile_sessions()
             assert set(manager.states) == {"after"}
-            assert not boundary.tmux_restarted
-            assert "tmuxRestarted" not in ob._session_list_message(boundary, [])
             assert old._closed
             assert boundary.admit("capture", session="after")["allowed"]
             assert not boundary.socket_replaced()
             await manager._reconcile_sessions()
             assert set(manager.states) == {"after"}
             former = manager.states["after"].bridge
-            run("kill-server")
-            await asyncio.sleep(0.5)
+            await asyncio.to_thread(run, "kill-server")
             run("new-session", "-d", "-s", "again", "sleep", "300")
-            ob.list_tmux_sessions(boundary)
-            assert boundary.tmux_restarted
             await manager._reconcile_sessions()
             assert set(manager.states) == {"again"}
-            assert not boundary.tmux_restarted
             assert former._closed
             assert boundary.admit("capture", session="again")["allowed"]
         finally:
@@ -147,22 +183,21 @@ def test_old_websocket_cannot_inherit_reused_pane_on_server_rollover(default_ser
             peer = Peer()
             attached = set()
             await manager.attach(peer, attached, "before")
-            assert manager._legacy_peer_epoch[peer] == 0
-            run("kill-server")
-            await asyncio.sleep(0.5)
+            assert manager._legacy_peers[peer] == 0
+            await asyncio.to_thread(run, "kill-server")
             # Reuse the session name and numeric pane ID on the replacement.
             run("new-session", "-d", "-s", "before", "sleep", "300")
             await manager._reconcile_sessions()
             current = manager.states["before"]
             assert current is not old and old.bridge._closed
             assert peer.closed
-            assert manager._legacy_peer_epoch[peer] != manager._legacy_epoch
+            assert manager._legacy_peers[peer] != manager._legacy_epoch
             # The numeric pane ID may be identical, but old peers may not
             # write to the new session without a fresh attachment.
-            await manager.handle_message(peer, attached,
-                {"type": "input", "paneId": next(iter(current.bridge.panes)), "data": "stale"})
-            assert peer.messages[-1]["type"] == "error"
-            assert "reattach" in peer.messages[-1]["message"]
+            with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
+                await manager.handle_message(peer, attached, {
+                    "type": "input", "paneId": next(iter(current.bridge.panes)), "data": "stale",
+                })
         finally:
             await manager.close()
 
@@ -207,31 +242,107 @@ def test_recovery_errors_are_rate_limited(capsys):
     assert capsys.readouterr().err.count("TMUX_SOCKET_CHANGED") == 1
 
 
+@pytest.mark.parametrize("retirement_failure", ["stop-error", "process-still-alive"])
+def test_retirement_retries_before_repinning(monkeypatch, tmp_path, retirement_failure):
+    async def scenario():
+        boundary = object.__new__(LegacyTargetBoundary)
+        boundary.generation = 0
+        events = []
+        can_stop = False
+        stopping = asyncio.Event()
+        release = asyncio.Event()
+
+        def rebind():
+            events.append("rebound")
+            boundary.generation += 1
+            return True
+
+        async def stop():
+            events.append("stop")
+            stopping.set()
+            await release.wait()
+            if retirement_failure == "stop-error" and not can_stop:
+                raise OSError("stop interrupted")
+
+        monkeypatch.setattr(boundary, "socket_replaced", lambda: True)
+        monkeypatch.setattr(boundary, "rebind_server", rebind)
+        manager = SessionBridgeManager(boundary, history_dir=tmp_path)
+        process = SimpleNamespace(poll=lambda: 0 if can_stop else None)
+        bridge = SimpleNamespace(stop=stop, process=process, clients=set())
+        manager.states["same-name"] = ob.SessionState(bridge=bridge)
+        peer = object()
+        assert manager._legacy_peer_current(peer)
+        recovery = asyncio.create_task(manager._recover_legacy_socket())
+        try:
+            await asyncio.wait_for(stopping.wait(), timeout=5)
+            assert not manager._legacy_peer_current(peer)
+            with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
+                await manager._ensure_bridge("same-name", legacy_epoch=0)
+            release.set()
+            assert not await recovery
+            assert boundary.generation == 0 and not manager.states
+            can_stop = True
+            assert await manager._recover_legacy_socket()
+            assert boundary.generation == 1
+            assert events == ["stop", "stop", "rebound"]
+            assert not manager._legacy_peer_current(peer)
+            assert manager._legacy_peer_current(object())
+        finally:
+            release.set()
+            await recovery
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("with_provenance", [False, True])
+def test_same_second_session_does_not_restore_old_server_history(default_server, with_provenance):
+    binary, home, env, _, run = default_server
+    boundary = LegacyTargetBoundary(binary, home=home, environ=env)
+    old = boundary.pinned_copy()
+    run("kill-server")
+    run("new-session", "-d", "-s", "before", "sleep", "300")
+    assert boundary.rebind_server()
+    assert boundary.history_server() != old.history_server()
+
+    bridge = ob.SessionTmuxBridge(ob.ControlConfig(
+        host=ob.DEFAULT_HOST, port=0, session="before", session_created=1,
+        tmux_bin=boundary.pinned_copy(), history_dir=home / "history",
+    ))
+    history = history_file_path(bridge._history_dir, "before", "%0")
+    history.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": HISTORY_SCHEMA, "session": "before", "pane_id": "%0",
+        "session_created": 1, "saved_ts": ob.time.time(), "lines": ["old-server"],
+    }
+    if with_provenance:
+        payload["legacy_server"] = old.history_server()
+    history.write_text(json.dumps(payload))
+    assert bridge._read_restored_history("%0") == []
+    assert not history.exists()
+
+
 @pytest.mark.parametrize("old_result", ["cached", "pending", "pending-error"])
 def test_rebound_server_replaces_shared_roster_for_all_waiters(monkeypatch, tmp_path, old_result):
-    boundary = LegacyTargetBoundary("tmux", home=tmp_path, environ={})
-    boundary.shared = {}
-    boundary.pin = {"server_pid": 41}
+    boundary = object.__new__(LegacyTargetBoundary)
+    boundary.generation = 0
     current = "before"
     calls = []
     started = threading.Event()
     release = threading.Event()
     rosters = {
-        name: [{"session": name, "created": created, "attached": False,
-                "windows": 1, "interactive": False}]
+        name: [{"session": name, "created": created}]
         for name, created in (("before", 1), ("after", 2))
     }
 
     def rebind():
         nonlocal current
-        with boundary._pin_lock:
-            current = "after"
-            boundary.pin = {"server_pid": 42}
-            boundary.tmux_restarted = False
+        current = "after"
+        boundary.generation += 1
         return True
 
-    def listing(args, **kwargs):
-        assert args[1] == "list-sessions"
+    def listing(target):
+        assert target is boundary
         observed = current
         calls.append(observed)
         if observed == "before":
@@ -240,14 +351,11 @@ def test_rebound_server_replaces_shared_roster_for_all_waiters(monkeypatch, tmp_
                 assert release.wait(10), "old roster was not released"
             if old_result == "pending-error":
                 raise OSError("retired tmux server")
-        created, pid = (1, 41) if observed == "before" else (2, 42)
-        return subprocess.CompletedProcess(args, 0,
-            f"{observed}\t0\t1\t{created}\t{pid}\n", "")
+        return rosters[observed]
 
     monkeypatch.setattr(boundary, "socket_replaced", lambda: current == "before")
     monkeypatch.setattr(boundary, "rebind_server", rebind)
-    monkeypatch.setattr(ob.subprocess, "run", listing)
-    monkeypatch.setattr(ob, "_interactive_sessions", lambda target: set())
+    monkeypatch.setattr(ob, "list_tmux_sessions", listing)
     monkeypatch.setattr(ob, "_session_list_shared", {})
     # The old entry cannot expire on its own and conceal a missing invalidation.
     monkeypatch.setattr(ob, "SESSION_LIST_SHARE_SECONDS", float("inf"))
@@ -255,54 +363,22 @@ def test_rebound_server_replaces_shared_roster_for_all_waiters(monkeypatch, tmp_
     async def scenario():
         manager = SessionBridgeManager(boundary, history_dir=tmp_path)
         first = asyncio.create_task(ob.shared_session_list(boundary))
+        second = asyncio.create_task(ob.shared_session_list(boundary))
         try:
             assert await asyncio.to_thread(started.wait, 10), "old roster did not start"
             if old_result == "cached":
                 assert await first == rosters["before"]
+                assert await second == rosters["before"]
             assert await manager._recover_legacy_socket()
             release.set()
             assert await ob.shared_session_list(boundary) == rosters["after"]
             if old_result != "cached":
                 assert await first == rosters["after"]
+                assert await second == rosters["after"]
             assert calls == ["before", "after"]
-            assert not boundary.tmux_restarted
-            assert "tmuxRestarted" not in ob._session_list_message(boundary, [])
         finally:
             release.set()
-            await asyncio.gather(first, return_exceptions=True)
+            await asyncio.gather(first, second, return_exceptions=True)
             await manager.close()
 
     asyncio.run(scenario())
-
-
-def test_stale_admission_does_not_restore_restart_warning(monkeypatch, tmp_path):
-    from concurrent.futures import ThreadPoolExecutor
-    from types import SimpleNamespace
-
-    boundary = LegacyTargetBoundary("tmux", home=tmp_path, environ={})
-    started = threading.Event()
-    release = threading.Event()
-    stale = SimpleNamespace(public=lambda: {"server_pid": 41})
-    boundary.shared = {
-        "CONTRACT": "orrery-tmux-target-v1",
-        "legacy_transport": lambda **kwargs: (started.set(), release.wait(10), stale)[2],
-        "result_schema": lambda operation: None,
-        "check_pinned_transport": lambda pin, public: (_ for _ in ()).throw(
-            TargetRefused("TMUX_SOCKET_CHANGED")),
-    }
-    boundary.validate = lambda payload, schema: None
-    boundary.transport = SimpleNamespace(identity=object())
-    boundary.pin = {"server_pid": 41}
-    monkeypatch.setattr(boundary, "_helper_failure", lambda exc: (_ for _ in ()).throw(exc))
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(boundary.admit, "capture", session="before")
-        assert started.wait(10), "admission did not enter legacy_transport"
-        with boundary._pin_lock:
-            boundary.pin = {"server_pid": 42}
-            boundary.tmux_restarted = False
-        release.set()
-        with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
-            pending.result(timeout=10)
-
-    assert not boundary.tmux_restarted

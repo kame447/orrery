@@ -51,6 +51,8 @@ def cockpit(request):
         pytest.skip("set ORRERY_CDP_URL to an existing private/shared CDP browser")
     preference = getattr(request, 'param', False)
     requests = []
+    demo_prefs = {'orrery.demo-mode.v1': '1', 'orrery.demo-mask-locations.v1': '1',
+                  'orrery.demo-mask-words.v1': json.dumps(['Fixture Person'])}
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(ROOT / "bridge"), **kwargs)
@@ -67,6 +69,11 @@ def cockpit(request):
                 status, data = (200, {"agents": [], "prefs": {}})
                 if path == '/telemetry/conversation' and callable(preference):
                     status, data = preference(parse_qs(url.query))
+                if preference == 'reply-demo':
+                    if path == '/telemetry/prefs':
+                        data = {'rev': 1, 'prefs': demo_prefs}
+                    if path == '/telemetry/identity':
+                        data = {'users': ['fixture-user'], 'hosts': ['fixture-host']}
                 raw = json.dumps(data).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -76,10 +83,15 @@ def cockpit(request):
             else:
                 super().do_GET()
         def do_PUT(self):
+            output = {'prefs': {}}
+            if preference == 'reply-demo':
+                payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                demo_prefs.update(payload.get('set', {}))
+                output = {'rev': 1, 'prefs': demo_prefs}
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"prefs":{}}')
+            self.wfile.write(json.dumps(output).encode())
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -95,7 +107,9 @@ def cockpit(request):
     bootstrap = "localStorage.clear();localStorage.setItem('oc-first-flight-v1',JSON.stringify({seen:true,open:false}));"
     if preference == 'disabled':
         bootstrap += "localStorage.setItem('oc-term-conversation-enabled','0');"
-    client.call("Page.addScriptToEvaluateOnNewDocument", source=bootstrap)
+    if preference == 'reply-demo':
+        bootstrap += f"Object.entries({json.dumps(demo_prefs)}).forEach(([k,v])=>localStorage.setItem(k,v));"
+    storage_bootstrap = client.call("Page.addScriptToEvaluateOnNewDocument", source=bootstrap)
     def js(expression):
         result = client.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
         assert not result.get("exceptionDetails"), result.get("exceptionDetails")
@@ -107,6 +121,7 @@ def cockpit(request):
                 return
             time.sleep(.03)
         raise AssertionError(expression)
+    js.storage_bootstrap = storage_bootstrap["identifier"]
     try:
         client.call("Page.navigate", url=f"http://127.0.0.1:{server.server_port}/cockpit.html")
         wait("typeof conversationView!=='undefined'&&typeof createPane==='function'")
@@ -116,7 +131,9 @@ def cockpit(request):
         def enable(*, claimed=False, mode="cursor", count=80, text_size=120):
             js("conversationEnabled.checked=true;conversationEnabled.dispatchEvent(new Event('change'))")
             wait("typeof OrreryConversationSource!=='undefined'&&typeof OrreryConversation!=='undefined'")
-            js("""window.packets=[];window.send=p=>{packets.push(p);return true};
+            js("""window.packets=[];window.send=p=>{packets.push(p);
+              if(p.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'}));
+              return true};
               currentAgents=[{name:'ReviewFixture',program:'codex',provider:'openai',history_binding:'bound',transcript_path:'/fixture/one.jsonl'}];
               createPane('ReviewFixture',{paneId:'%901',windowId:'@901',width:80,height:20,alternateOn:true,mouseTracking:false});
               setActive('%901');window.pageNumber=0;
@@ -367,7 +384,7 @@ def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
     client.call('Input.dispatchKeyEvent',type='keyDown',key='Enter',windowsVirtualKeyCode=13)
     client.call('Input.dispatchKeyEvent',type='keyUp',key='Enter',windowsVirtualKeyCode=13)
     assert not js("packets.some(p=>p.type==='input')")
-    js("promptInput.focus();promptInput.value='/logout';promptSend.click()")
+    js("promptInput.focus();promptInput.value='/logout';promptInput.dispatchEvent(new Event('input'));promptSend.click()")
     assert js("!sendGuard.hidden")
     assert not js("packets.some(p=>p.type==='input')")
     # IME confirmation must not submit; Shift+Enter remains a newline.
@@ -378,11 +395,9 @@ def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
     time.sleep(.1)
     client.call('Input.dispatchKeyEvent',type='keyDown',key='Enter',windowsVirtualKeyCode=13,modifiers=8)
     assert not js("packets.some(p=>p.type==='input')")
-    js("promptInput.value='fixture prompt';promptSend.click()")
-    wait("packets.filter(p=>p.type==='input').length===2")
-    assert js("packets.filter(p=>p.type==='input')")==[
-        dict(type='input',paneId='%901',data='\x1b[200~fixture prompt\x1b[201~'),
-        dict(type='input',paneId='%901',data='\r')]
+    js("promptInput.value='fixture prompt';promptInput.dispatchEvent(new Event('input'));promptSend.click()")
+    wait("packets.filter(p=>p.type==='submit-prompt').length===1")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])")==[['%901','fixture prompt']]
     assert js("document.querySelector('.screen').classList.contains('conversation-full')")
     assert not js("packets.some(p=>p.type==='resize')")
     assert js("promptInput.value")==''
@@ -460,7 +475,7 @@ def test_pane_status_is_noninteractive_text_separate_from_buttons(cockpit):
         assert not js('document.activeElement===scrBadge')
 
 
-def test_provider_labels_snapshot_rewrite_and_receipt_changes_clear(cockpit):
+def test_provider_labels_snapshot_rewrite_and_native_binding_changes_clear(cockpit):
     js,wait,client,requests,enable=cockpit
     enable(mode='snapshot',count=1)
     js("""OrreryConversationSource.Source.prototype.read=async()=>({ok:true,agent:'ReviewFixture',provider:'hermes',mode:'snapshot',events:[{id:'same',kind:'text',role:'assistant',text:'first'}],after:'snapshot',notice:'Active segment'});conversationView.refresh()""")
@@ -476,8 +491,41 @@ def test_provider_labels_snapshot_rewrite_and_receipt_changes_clear(cockpit):
         wait("document.querySelector('.conversation-event')!==null")
         assert js("document.querySelector('.conversation-speaker-name').textContent")=='ReviewFixture'
         assert '('+label+')' in js("document.querySelector('.conversation-role').ariaLabel")
-        js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});currentAgents[0].history_receipt_ts=String(Date.now());document.dispatchEvent(new Event('oc:agents'))")
+        js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});currentAgents[0].history_session_id=String(Date.now());document.dispatchEvent(new Event('oc:agents'))")
         assert js("document.querySelectorAll('.conversation-event').length")==0
+
+
+@pytest.mark.parametrize('changed', ['history_session_id', 'transcript_path', 'created'])
+def test_claude_work_and_record_nodes_survive_receipt_refresh(cockpit, changed):
+    from test_reader_live_text import frame, write_frame
+    js,wait,_,_,enable=cockpit
+    stable_roster(js);enable(count=1)
+    js("""conversationView.close();
+      Object.assign(currentAgents[0],{program:'claude-code',provider:'anthropic',running:true,act_state:'work',
+        history_session_id:'fixture-native',history_receipt_ts:'first',created:100});
+      window.calls=[];
+      OrreryConversationSource.Source.prototype.read=async(name,{after=null}={})=>{
+        calls.push(after);
+        return {provider:'claude',mode:'cursor',events:after?[]:[
+          {id:'earlier',role:'assistant',kind:'text',text:'Earlier reply in the record.'}],after:'tail'};
+      };
+      conversationView.open();
+    """)
+    wait("Boolean(document.querySelector('[data-event-id=earlier]'))")
+    write_frame(js,frame('claude-code','The original labels are readable.'),snapshot=True)
+    write_frame(js,frame('claude-code','The original labels are readable. The export is sharp.'))
+    js("""window.oldMessage=document.querySelector('[data-event-id=earlier]');
+      window.liveMessage=document.querySelector('.conversation-live');
+      window.receiptLiveID=readerActivity.current(panes.get('%901')).reader_live_text?.id;
+      currentAgents[0].history_receipt_ts='refreshed';document.dispatchEvent(new Event('oc:agents'));
+      conversationView.refresh();
+    """)
+    assert js("""oldMessage.isConnected&&liveMessage?.isConnected&&receiptLiveID&&
+      readerActivity.current(panes.get('%901')).reader_live_text?.id===receiptLiveID""")
+    assert js("calls[0]===null&&calls.slice(1).every(cursor=>cursor==='tail')")
+    js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});"
+       f"currentAgents[0][{json.dumps(changed)}]='changed';document.dispatchEvent(new Event('oc:agents'))")
+    assert js("!oldMessage.isConnected && !liveMessage.isConnected")
 
 
 def test_stale_removes_previous_body_and_explains_previous_conversation(cockpit):
@@ -527,9 +575,9 @@ def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit
     client.call('Input.dispatchKeyEvent',type='keyDown',key='ArrowUp',windowsVirtualKeyCode=38)
     client.call('Input.dispatchKeyEvent',type='keyUp',key='ArrowUp',windowsVirtualKeyCode=38)
     assert not js("packets.some(p=>p.type==='input')")
-    js("promptInput.focus();promptInput.value='split fixture prompt';promptSend.click()")
-    wait("packets.filter(p=>p.type==='input').length===2")
-    assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)")==['%901','%901']
+    js("promptInput.focus();promptInput.value='split fixture prompt';promptInput.dispatchEvent(new Event('input'));promptSend.click()")
+    wait("packets.filter(p=>p.type==='submit-prompt').length===1")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==['%901']
     js("document.querySelector('.split-cell .split-history-toggle').click();document.querySelectorAll('.split-cell')[1].querySelector('.conversation-file').click()")
     wait("document.querySelectorAll('.split-cell')[1].querySelector('.conversation-preview-text')!==null")
     assert js('promptTarget.textContent')==names[1]
@@ -573,7 +621,7 @@ def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
     js("document.querySelector('.conversation-scroll').scrollTop=120")
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop>45})()")
     js("promptInput.value='Generated prompt for follow regression';sendPrompt()")
-    wait("packets.some(p=>p.type==='input'&&p.data==='\\r')")
+    wait("packets.some(p=>p.type==='submit-prompt')")
     wait("pageNumber>=2")
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
@@ -588,7 +636,7 @@ def test_submitted_prompt_resumes_reader_paused_at_retention_limit(cockpit):
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
     old_page = js('pageNumber')
     js("promptInput.value='Generated prompt after reader limit';sendPrompt()")
-    wait("packets.some(p=>p.type==='input'&&p.data==='\\r')")
+    wait("packets.some(p=>p.type==='submit-prompt')")
     wait('pageNumber>'+str(old_page))
     assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
     assert js("document.querySelectorAll('.conversation-event').length>0")
@@ -614,12 +662,155 @@ def stable_roster(js):
       :originalFetch(url,...args)""")
 
 
+def open_agents_fixture(cockpit, programs, *, reader_enabled=True, unavailable=False):
+    js, wait, _, _, _ = cockpit
+    stable_roster(js)
+    roster = [dict(name=name, program=program, running=True, history_binding='bound',
+                   transcript_path='/fixture/agent.jsonl') for name, program in programs.items()]
+    # A roster request started before stable_roster can still return an empty list.
+    js("""window.packets=[];window.send=packet=>{packets.push(packet);
+              if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'}));
+              return true};
+      rosterAnnotationEpoch++;
+      liveRosterAgents=""" + json.dumps(roster) + """;
+      renderRoster();handleSessions(liveRosterAgents.map(agent=>agent.name));
+      window.finishAgentAttach=(name,number)=>{
+        handle({type:'reset',session:name,panes:[{paneId:'%'+number,windowId:'@'+number,width:90,height:30}]});
+      };
+      window.openFixtureAgent=(name,split=false)=>{
+        rosterEl.querySelector('[data-agent="'+name+'"]').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:split}));
+      };""")
+    if reader_enabled:
+        assert js('conversationView.ready().then(Boolean)')
+        js("""window.readerOpens=[];OrreryConversationSource.Source.prototype.read=async name=>{
+          readerOpens.push(name);
+          if(""" + str(unavailable).lower() + """)throw Object.assign(new Error('History requires a newer Telemetry.'),{code:'dashboard_upgrade_required'});
+          return {mode:'cursor',after:'fixture:1',events:[{id:'1',kind:'text',role:'assistant',text:'Generated Reader for '+name}]};
+        };""")
+    return js, wait
+
+
+@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+def test_default_view_setting_is_saved_and_restored(cockpit, view):
+    js, wait, client, _, _ = cockpit
+    assert js("agentDefaultView.value") == 'terminal'
+    assert js("OrreryPrefs.synced('oc-term-default-view')")
+    if view == 'terminal':
+        js("localStorage.setItem('oc-term-default-view','reader');document.dispatchEvent(new Event('oc:prefs-changed'))")
+        assert js('agentDefaultView.value') == 'reader'
+    select_default_view(js, view)
+    assert js("localStorage.getItem('oc-term-default-view')") == view
+    client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
+    js('window.beforeDefaultViewReload=true')
+    client.call('Page.reload', ignoreCache=True)
+    wait("!window.beforeDefaultViewReload&&document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
+    js("localStorage.setItem('oc-term-default-view','unknown');document.dispatchEvent(new Event('oc:prefs-changed'))")
+    assert js('agentDefaultView.value') == 'terminal'
+
+
+def select_default_view(js, view):
+    js('agentDefaultView.value=' + json.dumps(view) + ";agentDefaultView.dispatchEvent(new Event('change'))")
+
+
+@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+def test_default_view_applies_to_single_agent_and_keeps_manual_toggle(cockpit, view):
+    js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'})
+    if view != 'terminal':
+        select_default_view(js, view)
+    js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
+    panel = 'document.querySelector(".screen > .conversation-panel")'
+    wait(f'!!{panel}')
+    assert js(panel + '.hidden') == (view == 'terminal')
+    assert js('!!document.querySelector(".screen.conversation-full")') == (view == 'reader-full')
+    if view == 'terminal':
+        assert js('readerOpens') == []
+        js('conversationToggle.click()')
+    wait(f'{panel}.textContent.includes("Generated Reader for FirstFixture")')
+    expand = 'document.querySelector(".scr-head .conversation-expand")'
+    full = view == 'reader-full'
+    assert js(expand + '.getAttribute("aria-pressed")') == str(full).lower()
+    js(expand + '.click()')
+    assert js('!!document.querySelector(".screen.conversation-full")') == (not full)
+    js(expand + '.click()')
+    assert js('promptInput.getBoundingClientRect().height>0 && promptTarget.textContent==="FirstFixture"')
+    if full:
+        assert js(f'{panel}.getBoundingClientRect().bottom<=promptInput.getBoundingClientRect().top')
+    js("promptInput.value='Generated prompt from Reader';sendPrompt()")
+    wait("packets.filter(p=>p.type==='submit-prompt'&&p.paneId==='%901').length===1")
+    assert js("(()=>{const count=readerOpens.length;conversationToggle.click();renderStage();return readerOpens.length===count;})()")
+    assert js(panel + '.hidden')
+
+
+@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+def test_default_view_opens_split_cells_without_moving_the_focus(cockpit, view):
+    js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex', 'SecondFixture': 'claude-code'})
+    select_default_view(js, view)
+    js("""openFixtureAgent('FirstFixture',true);openFixtureAgent('SecondFixture',true);
+      finishAgentAttach('SecondFixture',902);promptInput.focus();finishAgentAttach('FirstFixture',901);""")
+    wait('document.querySelectorAll(".split-cell > .conversation-panel").length===2')
+    assert js('activeSession()') == 'SecondFixture'
+    assert js('document.activeElement===promptInput')
+    assert js('!document.querySelector(".screen.conversation-full")')
+    if view == 'terminal':
+        assert js('readerOpens') == []
+        assert js('document.querySelectorAll(".split-cell > .conversation-panel[hidden]").length') == 2
+        return
+    wait('document.querySelectorAll(".split-cell .conversation-panel:not([hidden]) .conversation-event").length===2')
+    assert sorted(js('readerOpens')) == ['FirstFixture', 'SecondFixture']
+    assert js('document.querySelectorAll(".split-cell.conversation-full").length') == (2 if view == 'reader-full' else 0)
+    assert js("""[...document.querySelectorAll('.split-cell > .conversation-panel')].map(panel=>
+      Math.abs(panel.offsetWidth-panel.parentElement.clientWidth)<=1)""") == [view == 'reader-full'] * 2
+    js('document.querySelector(".split-cell[data-session=FirstFixture] .split-history-toggle").click();renderStage()')
+    assert js('document.querySelector(".split-cell[data-session=FirstFixture] .conversation-panel").hidden')
+    assert not js('document.querySelector(".split-cell[data-session=SecondFixture] .conversation-panel").hidden')
+
+
+@pytest.mark.parametrize('cockpit', ['disabled'], indirect=True)
+@pytest.mark.parametrize('view', ['reader', 'reader-full'])
+def test_default_reader_respects_reader_off(cockpit, view):
+    js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'}, reader_enabled=False)
+    select_default_view(js, view)
+    js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
+    wait('activeSession()==="FirstFixture"')
+    assert js('!conversationEnabled.checked&&conversationToggle.hidden&&!document.querySelector(".conversation-panel")')
+    assert not any(route.startswith('/conversation_view.') for route in cockpit[3])
+
+
+@pytest.mark.parametrize('program,attempts', [('shell', 0), ('claude-code', 1)])
+@pytest.mark.parametrize('view', ['reader', 'reader-full'])
+def test_default_reader_falls_back_to_terminal_when_reader_is_unavailable(cockpit, program, attempts, view):
+    js, wait = open_agents_fixture(cockpit, {'FirstFixture': program}, unavailable=True)
+    select_default_view(js, view)
+    js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
+    wait('activeSession()==="FirstFixture" && document.querySelector(".screen > .conversation-panel")?.hidden')
+    assert js('!document.querySelector(".screen.conversation-open, .screen.conversation-full")')
+    assert len(js('readerOpens')) == attempts
+    js('renderStage()')
+    assert js('document.querySelector(".screen > .conversation-panel").hidden')
+    assert len(js('readerOpens')) == attempts
+
+
+def test_default_reader_full_closes_preview_when_restoring_side_panel(cockpit):
+    js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'})
+    select_default_view(js, 'reader-full')
+    js("""OrreryConversationSource.Source.prototype.read=async()=>({mode:'cursor',after:'fixture:1',events:[
+      {id:'file-event',kind:'text',role:'assistant',text:'Generated Reader',references:[{id:'A'.repeat(32),label:'notes.txt',kind:'file'}]}]});
+      OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Generated preview'});
+      openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901);""")
+    wait('!!document.querySelector(".screen.conversation-full .conversation-file")')
+    js('document.querySelector(".conversation-file").click()')
+    wait('!!document.querySelector(".conversation-preview-text")')
+    js('document.querySelector(".scr-head .conversation-expand").click()')
+    assert js('!!document.querySelector(".screen.conversation-open:not(.conversation-full)")')
+    assert js('document.querySelector(".conversation-preview").hidden')
+
+
 def test_prompt_enter_keeps_original_target_after_focus_moves(cockpit):
     js, wait, client, requests, enable = cockpit
     enable()
     js("createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');packets.length=0;promptInput.value='Generated target regression';sendPrompt();setActive('%902')")
-    wait("packets.filter(p=>p.type==='input').length===2")
-    assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)") == ['%901', '%901']
+    wait("packets.filter(p=>p.type==='submit-prompt').length===1")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)") == ['%901']
 
 
 @pytest.mark.parametrize('change', ['removed', 'replaced', 'session', 'connection'])
@@ -630,8 +821,8 @@ def test_prompt_enter_cancels_when_original_target_changes(cockpit, change):
               'session':"panes.get('%901').session='ReplacementFixture'", 'connection':"socket=null"}[change]
     js("packets.length=0;promptInput.value='Generated cancelled regression';sendPrompt();"+action)
     time.sleep(.4)
-    assert js("packets.filter(p=>p.type==='input').length") == 1
-    assert js("toastEl.textContent.includes('send cancelled')")
+    assert js("packets.filter(p=>p.type==='submit-prompt').length") == 0
+    assert js("promptInput.value") == 'Generated cancelled regression'
 
 
 @pytest.mark.parametrize('reject', [False, True])
@@ -677,7 +868,7 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
       focusSplitSession('ReviewFixture');packets.length=0;promptInput.value='Generated split send';sendPrompt();
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
-    wait("packets.filter(p=>p.type==='input').length===2")
+    wait("packets.filter(p=>p.type==='submit-prompt').length===1")
     assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)") == ['%901','%901']
     assert js("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
@@ -702,7 +893,7 @@ def test_submit_while_older_request_pending_must_not_repause(cockpit):
       document.querySelector('.conversation-older').click();
       promptInput.value='Generated send during older read';sendPrompt();
     """)
-    wait("packets.some(p=>p.type==='input'&&p.data==='\\r')")
+    wait("packets.some(p=>p.type==='submit-prompt')")
     # A slow older response arrives after submission and causes retention trim.
     # It is the record's start, so this Load earlier reads no further page.
     js("""resolveOlder({events:Array.from({length:80},(_,i)=>({id:'old-'+i,kind:'text',role:'assistant',text:'old'.repeat(300),cursor_before:'old:'+i,cursor_after:'old:'+(i+1)})),before:'older-start',after:'older-end',has_older:false});""")

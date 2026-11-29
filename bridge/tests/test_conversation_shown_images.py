@@ -89,13 +89,13 @@ def test_agentstack_alias_uses_canonical_image_event_and_preview(tmp_path, form)
 
 
 @pytest.mark.parametrize('legacy', [False, True])
-def test_agentstack_alias_never_grants_external_text(tmp_path, legacy):
+def test_agentstack_alias_grants_external_text(tmp_path, legacy):
     work = tmp_path / 'work'
     work.mkdir()
     note = tmp_path / 'note.txt'
     note.write_text('Outside the working folder')
-    _, _, event = native_delivery(work, [str(note)], 'codex_legacy' if legacy else 'codex', 'agentstack')
-    assert not event.get('references')
+    store, bound, event = native_delivery(work, [str(note)], 'codex_legacy' if legacy else 'codex', 'agentstack')
+    assert preview(store, bound, event)['text'] == 'Outside the working folder'
 
 
 @pytest.mark.parametrize('form', FORMS)
@@ -127,14 +127,20 @@ def test_other_tools_do_not_grant_external_images(tmp_path, name):
 
 
 @pytest.mark.parametrize('form', FORMS)
-def test_delivery_never_grants_external_text_or_svg(tmp_path, form):
+def test_only_show_files_grants_external_text(tmp_path, form):
     work = tmp_path / 'work'
     work.mkdir()
     text, svg = tmp_path / 'note.txt', tmp_path / 'vector.svg'
     text.write_text('Generated text')
     svg.write_text('<svg/>')
-    _, _, event = native_delivery(work, [str(text), str(svg)], form)
-    assert not event.get('references')
+    store, bound, event = native_delivery(work, [str(text), str(svg)], form)
+    if form == 'send_user_file':
+        assert not event.get('references')
+        return
+    assert [ref['label'] for ref in event['references']] == ['note.txt', 'vector.svg']
+    assert preview(store, bound, event)['text'] == 'Generated text'
+    result = preview(store, bound, event, index=1)
+    assert (result['kind'], result['mime'], result['text']) == ('text', 'text/plain', '<svg/>')
 
 
 @pytest.mark.parametrize('case', ['file_symlink', 'directory_symlink', 'traversal', 'control'])
@@ -282,8 +288,27 @@ def test_only_known_successful_mcp_call_grants_paths(change, tmp_path):
         events = reader.read_page()['events']
         assert len(events) == int(projected is not None)
         store.decorate_all(bound, reader, events)
-    assert not store.refs, 'neither workspace nor external preview grants may be issued'
-    assert all(not e.get('references') and not e.get('diff') for e in events)
+    assert all('step' in grant for grant in store.refs.values()), (
+        'neither workspace nor external file preview grants may be issued')
+    assert all(not e.get('references') and not e.get('diff') and not e.get('step', {}).get('image')
+               for e in events)
+
+
+def test_mcp_detail_reference_cannot_open_an_image_preview(tmp_path):
+    image = tmp_path / 'unshown.png'
+    Image.new('RGB', (8, 6), 'teal').save(image)
+    transcript = tmp_path / 'record.jsonl'
+    transcript.write_bytes(line(dict(type='session_meta', payload=dict(cwd=str(tmp_path)))) +
+                           line(completed_call([str(image)], server='other')))
+    bound = dict(row(transcript, 'codex'), native_session_id='fixture-session')
+    store = ReferenceStore()
+    with history.open_reader(bound) as reader:
+        events = reader.read_page()['events']
+        store.decorate_all(bound, reader, events)
+    detail_ref = events[0]['step']['detail_ref']
+    assert store.read_step_command(detail_ref, bound)['kind'] == 'tool'
+    with pytest.raises(PreviewUnavailable, match='^reference_expired$'):
+        store.read(detail_ref, bound)
 
 
 @pytest.mark.parametrize('server', ['orrery-mail', 'agentstack'])

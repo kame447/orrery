@@ -122,7 +122,7 @@ def test_clicked_path_unreadable_special_files_and_alias_swap(tmp_path, monkeypa
         if path==target.name:raise PermissionError('fixture denied')
         return original(path,*args,**kwargs)
     monkeypatch.setattr(preview.os,'open',deny)
-    with pytest.raises(preview.PreviewUnavailable,match='preview_unavailable'):preview.clicked_path(str(target))
+    with pytest.raises(preview.PreviewUnavailable,match='preview_permission_denied'):preview.clicked_path(str(target))
     monkeypatch.setattr(preview.os,'open',original)
     link=tmp_path/f'alias.{extension}';link.symlink_to(target)
     assert preview.clicked_path(str(link))==preview.clicked_path(str(target))
@@ -294,12 +294,12 @@ def test_body_path_reply_cites_the_clicked_message(cockpit, filename):
     assert js('document.querySelector(".conversation-preview").hidden')
     assert js('document.querySelector(".conversation-reply-quote").textContent') == path
     assert 'ReviewFixture · File reference' in js('document.querySelector(".conversation-reply-label").textContent')
-    assert js('packets.filter(p=>p.type==="input")') == []
+    assert js('packets.filter(p=>p.type==="submit-prompt")') == []
     js('sendPrompt()')
-    wait('packets.filter(p=>p.type==="input").length===2')
-    assert js('packets.find(p=>p.type==="input").data') == (
-        '\x1b[200~Reference: ReviewFixture · assistant · 2026-11-01T04:15:00Z\n'
-        f'Recorded message: clicked-path\n> {path}\n\nPlease check these results.\x1b[201~'
+    wait('packets.filter(p=>p.type==="submit-prompt").length===1')
+    assert js('packets.find(p=>p.type==="submit-prompt").data') == (
+        'Reference: ReviewFixture · assistant · 2026-11-01T04:15:00Z\n'
+        f'Recorded message: clicked-path\n> {path}\n\nPlease check these results.'
     )
 
 
@@ -471,9 +471,11 @@ def test_real_angle_paths_reader_and_pane_activation(cockpit, path_backend, tmp_
        'revealLocalPath=path=>angleOpened.push(path);'
        'anglePane.term.write('+json.dumps(text.replace('\n','\r\n'))+')')
     wait('anglePane.term.buffer.active.getLine(1).translateToString(true).startsWith("<")')
-    links = js('(async()=>{const provider=anglePane.term._core._linkProviderService.linkProviders.at(-1),out=[];'
-               'for(const y of [1,2]){const links=await new Promise(r=>provider.provideLinks(y,r));'
-               'for(const link of links||[]){out.push({text:link.text,range:link.range});link.activate({preventDefault(){}});}}return out;})()')
+    links = js('(async()=>{const providers=anglePane.term._core._linkProviderService.linkProviders,out=[];'
+               'for(const y of [1,2])for(const provider of providers){'
+               'const links=await new Promise(r=>provider.provideLinks(y,r));'
+               'for(const link of links||[]){out.push({text:link.text,range:link.range});'
+               'await link.activate({preventDefault(){}});}}return out;})()')
     assert [link['text'] for link in links] == [path, path]
     assert js('angleOpened') == ['https://example.com/source', path, path]
     for link, prefix in zip(links, ['[image](<', '<']):

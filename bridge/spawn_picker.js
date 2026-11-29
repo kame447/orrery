@@ -10,13 +10,38 @@
     hermes:{label:'Hermes',asset:'hermes.png'},
     dsh:{label:'dsh',asset:'dsh.svg'},
   };
+  const INSTALL_GUIDES={
+    'claude-code':{name:'Claude Code CLI',page:'install.md'},
+    codex:{name:'Codex CLI',page:'install.md'},
+    antigravity:{name:'Antigravity CLI (agy)',page:'antigravity.md'},
+    dsh:{name:'dsh',page:'native-setup.md'},
+    hermes:{name:'Hermes',page:'native-setup.md'},
+  };
   function harnessKey(id){
     const key=String(id||'').trim().toLowerCase().split('/').pop();
     return ({claude:'claude-code',claudecode:'claude-code','codex-cli':'codex','dsh-tui':'dsh'})[key]||key;
   }
   function harnessInfo(id){return HARNESS[harnessKey(id)]||{label:id,asset:null};}
+  function guideFor(harness){
+    const key=harnessKey(harness?.id);
+    const id=key==='gemini'?'antigravity':key;
+    return Object.hasOwn(INSTALL_GUIDES,id)?INSTALL_GUIDES[id]:null;
+  }
+  function setupGuide(harness){
+    const guide=guideFor(harness);
+    return guide&&{
+      label:guide.name+' setup',
+      url:'https://github.com/gyroid-eth/orrery/blob/master/docs/en/'+guide.page,
+    };
+  }
+  function needsRuntimeSetup(reason){
+    return ['runtime_not_prepared','plain_generation_required','runtime_version_mismatch',
+      'thin_config_unavailable'].includes(reason);
+  }
   function unavailableReason(harness){
     if(harness&&harness.available)return '';
+    const guide=guideFor(harness);
+    if(guide&&needsRuntimeSetup(harness.reason))return 'Install or repair '+guide.name;
     const messages={
       runtime_not_prepared:'Install or repair this harness',
       credential_reader_unavailable:'Prepare the OS key store',
@@ -42,30 +67,27 @@
   function entries(catalog){return (catalog.providers||[]).flatMap(provider=>(provider.models||[])
     .filter(model=>model&&model.id).map(model=>({provider,model,key:JSON.stringify([provider.id,model.id,
       ...(Number.isInteger(model.url_index)?[model.url_index]:[]),...(model.url_key?[model.url_key]:[])]),family:family(provider,model)})));}
-  function value(provider,model,key){return model&&Object.hasOwn(model,key)?model[key]:provider[key];}
-  // Effort-qualified catalog IDs are launch IDs, not separate model families.
-  // Keep the original ID in each visible entry so the launch path stays valid.
-  function modelLabel(provider,model){
-    const id=String(model&&model.id||'');
-    if(!(provider&&provider.capabilities&&provider.capabilities.effort_required))return id;
-    for(const effort of Array.isArray(provider.efforts)?provider.efforts:[]){
-      if(typeof effort!=='string'||!effort)continue;
-      const suffix='-'+effort;
-      if(id.length>suffix.length&&id.endsWith(suffix))return id.slice(0,-suffix.length);
+  function geminiFamily(provider,id){
+    if(provider?.id!=='gemini'||!id||!Array.isArray(provider.efforts))return '';
+    const split=id.lastIndexOf('-');
+    return split>0&&provider.efforts.includes(id.slice(split+1))?id.slice(0,split):'';
+  }
+  function displayModels(provider,models,selectedId){
+    if(provider?.id!=='gemini')return models;
+    const groups=new Map(),ids=new Set(models.map(model=>model.id));
+    for(const model of models){
+      const family=geminiFamily(provider,model.id);
+      if(!family){groups.set('id:'+model.id,model);continue;}
+      const key='family:'+family,previous=groups.get(key);
+      const keepPrevious=previous&&model.id!==selectedId&&(previous.id===selectedId||!model.default);
+      const representative=keepPrevious?previous:model;
+      // Keep the catalog ID for saved selections and for the launch request.
+      const pickerLabel=ids.has(family)?family+' (effort variants)':family;
+      groups.set(key,{...representative,pickerLabel,variantIds:[...(previous?.variantIds||[]),model.id]});
     }
-    return id;
+    return [...groups.values()];
   }
-  function displayModels(provider,models){
-    const rows=Array.isArray(models)?models:(provider&&provider.models)||[];
-    if(!(provider&&provider.capabilities&&provider.capabilities.effort_required))return rows;
-    const seen=new Set();
-    return rows.filter(model=>{
-      const label=modelLabel(provider,model);
-      if(seen.has(label))return false;
-      seen.add(label);
-      return true;
-    });
-  }
+  function value(provider,model,key){return model&&Object.hasOwn(model,key)?model[key]:provider[key];}
   function harnesses(provider,model){
     const supplied=value(provider,model,'harnesses');
     const fallback=provider.program||({claude:'claude-code',codex:'codex-cli'})[provider.id]||provider.id;
@@ -102,5 +124,5 @@
     if(!id||agent.category&&agent.category!=='agent')return null;
     return {id:key,...harnessInfo(id)};
   }
-  return {harnessKey,harnessInfo,unavailableReason,locality,family,entries,value,modelLabel,displayModels,harnesses,helperModels,metadata,recent,remember,rosterHarness};
+  return {harnessKey,harnessInfo,unavailableReason,setupGuide,needsRuntimeSetup,locality,family,entries,geminiFamily,displayModels,value,harnesses,helperModels,metadata,recent,remember,rosterHarness};
 });

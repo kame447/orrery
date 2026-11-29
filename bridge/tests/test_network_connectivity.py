@@ -29,7 +29,10 @@ let lineageParent=new Map(),communicationEdges=[],graphTopologyKey='',graphTopol
 let currentAgents=[],liveAgents=[],miniPositions=new Map(),planetPositions=new Map();
 const commPairs=new Map(),observedConnections=new Map();
 let commRefreshTimer=null,planetarium=null,planetSvg=null,planetMotion=null;
-const miniMotion={};
+const miniMotion={spawnEdges:[]};
+const keepMailLinks=true,historyPairs=new Map();
+const miniAppearance={ringGap:4};
+const MINI_PORTRAIT_CLEARANCE=17;
 const requests=[],events=[],handlers=new Map();
 let reply={spawn:[],edges:[]},responseOK=true,responseError=false;
 const OC={lineageHue:new Map(),get lineageParent(){return lineageParent;},
@@ -57,6 +60,19 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
+function rememberEdgeSubjects(){}
+function focusedEdgeKey(){return null;}
+function restoreEdgeFocus(){}
+function appendMailEdge(layer,edge){layer.appendChild(edge);}
+function commLayerOf(target){return target.querySelectorAll(".orrery-comm-layer")[0];}
+function commPathBetween(){return {d:"M0 0L1 1"};}
+function miniParallelOffsets(){return new Map();}
+function updateSurfaceGeometry(){}
+function syncMiniEdgeSubject(){}
+function drawSpawnEdges(target,layout){
+  miniMotion.spawnEdges=[];
+  layout.parentOf.forEach((parent,child)=>{const e=svgEl("path",{class:"orrery-spawn-edge","data-parent":parent,"data-child":child});target.appendChild(e);miniMotion.spawnEdges.push(e);});
+}
 function setTimeout(){return 1;}
 function clearTimeout(){}
 async function fetch(url){requests.push(url);if(responseError)throw Error('offline');
@@ -98,13 +114,14 @@ def run_js(script):
     cockpit = (BRIDGE / "cockpit.html").read_text()
     snippets = [
         "const SVG_NS='http://www.w3.org/2000/svg';",
-        section(view, "const MINI=", "const MAX_COMETS="),
+        section(view, "const MINI=", "const MINI_HEIGHT_KEY="),
+        section(view, "const PLANET=", "const MAX_QUEUED_COMETS="),
         section(view, "function svgEl(", "function stateOf("),
-        section(view, "function buildForest(", "function createMotionSurface("),
-        section(view, "function drawSpawnEdges(", "// Keep provider choice"),
-        section(view, "function recipientNames(", "function renderMailFocus("),
+        section(view, "function buildForest(", "function fitMiniTree("),
+        section(view, "function recipientNames(", "function rememberEdgeSubjects("),
+        section(view, "function recordMessages(", "function renderMailHistory("),
         section(view, "function isLineagePair(", "async function seedRecentMail("),
-        section(view, "document.addEventListener('oc:agents'", "document.addEventListener('oc:focus-agent'"),
+        section(view, "document.addEventListener('oc:agents'", "document.addEventListener('oc:agent-action'"),
         section(cockpit, "async function pollGraph(){", "function assignLineageHues("),
     ]
     program = HARNESS + "\n" + "\n".join(snippets)
@@ -161,9 +178,9 @@ class NetworkConnectivityTests(unittest.TestCase):
         result = run_js("""
           communicationEdges=[{source:'A',target:'B'},{source:'B',target:'C'},{source:'C',target:'D'}];
           roster(['A','B','C','D','Unrelated']);
-          return {layout:layout(),one:[...telemetryNetworkSubset(liveAgents,'A',1).visible].sort(),
-            two:[...telemetryNetworkSubset(liveAgents,'A',2).visible].sort(),
-            three:[...telemetryNetworkSubset(liveAgents,'A',3).visible].sort()};
+          return {layout:layout(),one:[...telemetryNetworkSubset(liveAgents,'A',1).distances.keys()].sort(),
+            two:[...telemetryNetworkSubset(liveAgents,'A',2).distances.keys()].sort(),
+            three:[...telemetryNetworkSubset(liveAgents,'A',3).distances.keys()].sort()};
         """)
         self.assertEqual(result["layout"]["components"], [["A", "B", "C", "D"], ["Unrelated"]])
         self.assertEqual(result["layout"]["singletons"], ["Unrelated"])
@@ -200,7 +217,7 @@ class NetworkConnectivityTests(unittest.TestCase):
           communicationEdges=[{source:'A',target:'Bridge'},{source:'Bridge',target:'B'}];
           roster(['A','Bridge','B']);mail('A','Bridge');
           roster(['A','B']);refreshCommEdges();
-          return {layout:layout(),lines:lines(),subset:[...telemetryNetworkSubset(liveAgents,'A',3).visible]};
+          return {layout:layout(),lines:lines(),subset:[...telemetryNetworkSubset(liveAgents,'A',3).distances.keys()]};
         """)
         self.assertEqual(result["layout"]["components"], [["A"], ["B"]])
         self.assertEqual(result["lines"], [])
@@ -314,8 +331,9 @@ class NetworkConnectivityTests(unittest.TestCase):
             }
             roster(names);
             for(const surface of ['MINI','PLANET'])cases.push({shape,surface,...layout(surface)});
-            const network=telemetryMiniLayout(liveAgents,names[0],3,MINI);
-            cases.push({shape,surface:'NETWORK',width:network.width,height:network.height,dimensions:MINI,
+            const ringDimensions={...MINI,width:1100,height:850,captionWidths:new Map(),nodeScale:1};
+            const network=telemetryMiniLayout(telemetryNetworkSubset(liveAgents,names[0],3),names[0],ringDimensions);
+            cases.push({shape,surface:'NETWORK',width:network.width,height:network.height,dimensions:ringDimensions,
               positions:[...network.positions].map(([name,p])=>({name,x:p.x,y:p.y}))});
           }
           return cases;
