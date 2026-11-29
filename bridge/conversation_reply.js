@@ -23,7 +23,7 @@
     }
     return quote.trim()&&reply.trim()?{agent,ts,id,quote,reply}:null;
   }
-  function mount({host,input,getTarget,onError=()=>{}}){
+  function mount({host,input,getTarget,onError=()=>{},onChange=()=>{}}){
     let reference=null,target=null;
     const screen=host.closest('.screen');
     const card=document.createElement('section');card.className='conversation-reply-reference';card.hidden=true;
@@ -43,11 +43,11 @@
     const observer=new ResizeObserver(size);observer.observe(card);
     function clear(){
       reference=target=null;card.hidden=true;label.textContent=quote.textContent='';
-      edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');size();
+      edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');size();onChange();
     }
     const documents=()=>root.OrreryConversationDocument;
     remove.onclick=()=>{clear();input.focus({preventScroll:true});};
-    edit.oninput=()=>{if(reference?.kind==='document')reference={...reference,text:edit.value};};
+    edit.oninput=()=>{if(reference?.kind==='document'){reference={...reference,text:edit.value};onChange();}};
     function add(value,beforeFocus){
       const selected=getTarget(value.agent);
       if(!selected||selected.session!==value.agent||!value.isCurrent()){
@@ -68,7 +68,7 @@
       quote.hidden=Boolean(quoted);quote.textContent=quoted?'':value.text;quote.title=quote.textContent;card.hidden=false;
       edit.hidden=!quoted;edit.value=quoted?.text||'';
       host.classList.add('has-conversation-reference');
-      size();input.focus({preventScroll:true});
+      size();onChange();input.focus({preventScroll:true});
       input.setSelectionRange(input.value.length,input.value.length);
       return true;
     }

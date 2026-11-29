@@ -10741,7 +10741,7 @@ let histIndex=-1,histDraft='';
 const PROMPT_DRAFT_KEY=soloSession?paneDraftKey(paneScope,soloSession):'oc-prompt-draft';
 const PROMPT_RECIPIENTS_KEY=PROMPT_DRAFT_KEY+':recipients';
 const PROMPT_VISIBILITY_KEY=PROMPT_DRAFT_KEY+':recipient-visibility';
-let promptRecipientPins=new Map();
+let promptRecipientPins=new Map(),promptDraftRevision=0;
 let savedPromptVisibility;
 try{
   const savedDraft=localStorage.getItem(PROMPT_DRAFT_KEY);
@@ -10758,6 +10758,7 @@ try{
   }
 }catch(_){/* private mode */}
 function saveDraft(){
+  promptDraftRevision++;
   promptCard.refresh();
   try{
     if(promptInput.value)localStorage.setItem(PROMPT_DRAFT_KEY,promptInput.value);
@@ -10859,7 +10860,7 @@ const COMPOSER_ACK_GRACE=60000;
 /* A submit the terminal never acknowledged may already be sitting in its
    editor. The text stays (nothing is lost), but it says so, and the identical
    text cannot leave a second time without an explicit decision. */
-let unconfirmedSend=null;
+let unconfirmedSend=null,latestPromptAttempt=0;
 
 function receiveComposerAck(message){
   const pending=composerAcks.get(message.id);
@@ -10885,28 +10886,49 @@ function hideUnconfirmedSend(){
   unconfirmedSend=null;promptUnconfirmed.hidden=true;
   promptUnconfirmed.title='';promptUnconfirmed.removeAttribute('aria-label');
 }
-function markUnconfirmedSend(text,records){
+function markUnconfirmedSend(text,records,attempt){
   for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
-  // A late answer may already have proven delivery and emptied the composer.
-  if(text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,names:records.map(record=>record.name)};
-  // The toast already names the recipient; the composer keeps one word and
-  // puts the sentence behind hover, like the refusal label next to it.
-  const detail=`The prompt may already be in the terminal of ${unconfirmedSend.names.join(', ')}. `+
+  setUnconfirmedSend(text,records.map(record=>record.name),attempt);
+}
+function setUnconfirmedSend(text,names,attempt){
+  unconfirmedSend={text,names,attempt};
+  const detail=`The prompt may already be in the terminal of ${names.join(', ')}. `+
     'Check it, then send again or dismiss.';
   promptUnconfirmedMsg.textContent='Not confirmed';
   promptUnconfirmed.title=detail;
   promptUnconfirmed.setAttribute('aria-label',detail);
   promptUnconfirmed.hidden=false;
 }
-function clearDeliveredDraft(name,text){
-  const held=promptInput.value.trim();
-  if(held!==text.trim()||!held&&!promptFiles.entries.length)return false;
-  reportPromptOutcome(name,'delivered-not-cleared');
-  hideUnconfirmedSend();
-  pushPromptHistory(promptInput.value);
-  promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();
-  return true;
+function composerDraftSnapshot(){
+  return {revision:promptDraftRevision,text:promptInput.value,files:promptFiles.entries,
+    names:promptRecipients.names,visibility:promptRecipients.visibility,target:captureComposerTarget()};
+}
+function sameComposerDraft(snapshot){
+  const current=composerDraftSnapshot(),target=snapshot.target;
+  return !promptFiles.pending&&snapshot.revision===current.revision&&snapshot.text===current.text&&
+    snapshot.files.length===current.files.length&&snapshot.files.every((entry,i)=>entry===current.files[i])&&
+    snapshot.names.length===current.names.length&&snapshot.names.every((name,i)=>name===current.names[i])&&
+    snapshot.visibility===current.visibility&&(snapshot.names.length>0||
+      target?.pane===current.target?.pane&&target?.socket===current.target?.socket&&
+      target?.session===current.target?.session&&target?.incarnation===current.target?.incarnation);
+}
+function reconcileLatePrompt(attempt){
+  // Only the send that owns the current, unedited composer may change it.
+  if(latestPromptAttempt!==attempt.id||unconfirmedSend?.attempt!==attempt||
+      !attempt.snapshot||!sameComposerDraft(attempt.snapshot))return;
+  const delivered=attempt.remaining.filter(record=>record.status==='unknown'&&attempt.late.has(record.name));
+  if(!delivered.length)return;
+  for(const record of delivered)reportPromptOutcome(record.name,'delivered-not-cleared');
+  attempt.remaining=attempt.remaining.filter(record=>!delivered.includes(record));
+  const unknown=attempt.remaining.filter(record=>record.status==='unknown');
+  if(attempt.explicit)promptRecipients.set(attempt.remaining.map(record=>record.name));
+  if(!attempt.remaining.length){
+    hideUnconfirmedSend();hideRefusalNotice();clearSentDraft(attempt.draft);
+  }else{
+    if(unknown.length)setUnconfirmedSend(attempt.draft,unknown.map(record=>record.name),attempt);
+    else hideUnconfirmedSend();
+    attempt.snapshot=composerDraftSnapshot();
+  }
 }
 /* Why the terminal refused a prompt, in the operator's words: one short label
    beside the composer, the sentence behind it on hover and in the log. */
@@ -11078,6 +11100,8 @@ function clearSentDraft(text){
 async function sendPreparedPrompt(records,draft,compose,stillValid,entries,explicit,documentQuote){
   const clip=document.getElementById('promptClip');
   const connection=socket;
+  const snapshot=composerDraftSnapshot();
+  const attempt={id:++latestPromptAttempt,draft,explicit,late:new Set(),snapshot:null,remaining:[]};
   promptBusy=true;promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();promptRecipients.close();closeSlashMenu();
   hideRefusalNotice();
   const results=[];
@@ -11139,9 +11163,10 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(formatted&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
         receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries);
         const reply=await requestComposerInput(target,{type:'submit-prompt',data:text},late=>{
-          // The terminal answered after the cockpit stopped waiting: the prompt
-          // is where the user thought it was, so the held text must go.
-          if(late.status==='accepted'||late.status==='sent')clearDeliveredDraft(record.name,draft);
+          // A late receipt proves only this recipient of this send.
+          if(late.status==='accepted'||late.status==='sent'){
+            attempt.late.add(record.name);reconcileLatePrompt(attempt);
+          }
         });
         status=reply.status;reason=reply.reason;
         if(status==='completion-mismatch'){
@@ -11180,13 +11205,23 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     ].filter(Boolean).join(' · ');
     showToast(summary,Boolean(refused.length||unknown.length),7000);
     if(summary.length>70)toastEl.classList.add('multiline');
-    if(refused.length||unknown.length){
-      if(explicit)promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
+    if(!sameComposerDraft(snapshot)){
+      // A user edit during a send is a new draft, even when the text is equal.
       if(sent.length)pushPromptHistory(draft);
-      // Delivery is not "nothing happened": keep the text, but mark it and keep
-      // the same text from going out again by reflex.
-      if(unknown.length)markUnconfirmedSend(draft,unknown);
+      for(const record of unknown)reportPromptOutcome(record.name,'delivery-unconfirmed');
+      // A changed draft is never owned by the previous send, but an identical
+      // body (including attachment-only sends) still warrants the retry warning.
+      if(unknown.length&&promptInput.value.trim()===draft.trim())
+        setUnconfirmedSend(draft,unknown.map(record=>record.name),attempt);
+    }else if(refused.length||unknown.length){
+      attempt.remaining=results.filter(record=>record.status!=='accepted');
+      if(explicit)promptRecipients.set(attempt.remaining.map(record=>record.name));
+      if(sent.length)pushPromptHistory(draft);
+      if(unknown.length)markUnconfirmedSend(draft,unknown,attempt);
+      else hideUnconfirmedSend();
       if(refused.length)showRefusalNotice(refused);
+      attempt.snapshot=composerDraftSnapshot();
+      reconcileLatePrompt(attempt);
     }else{
       hideUnconfirmedSend();hideRefusalNotice();promptRecipients.set([]);clearSentDraft(draft);
     }
@@ -11207,7 +11242,7 @@ function sendPrompt(opts={}){
   const draft=promptInput.value;
   const entries=promptFiles.entries;
   if(!draft.trim()&&!entries.length)return;
-  if(unconfirmedSend&&draft.trim()&&draft.trim()===unconfirmedSend.text.trim()){
+  if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()){
     // The last submit may already be in the terminal. Repeating it by reflex
     // would deliver the same text twice; make that a deliberate choice.
     promptUnconfirmed.hidden=false;
@@ -11285,7 +11320,7 @@ const promptRecipients=OrreryPromptRecipients.mount({
 const promptFiles=OrreryPromptAttachments.mount({
   host:promptInput.closest('.promptbar'),clip:document.getElementById('promptClip'),
   picker:document.getElementById('promptFilePicker'),list:document.getElementById('promptFiles'),
-  onChange:()=>{hideSendGuard();promptCard.refresh();},
+  onChange:()=>{promptDraftRevision++;hideSendGuard();promptCard.refresh();},
   onError:message=>showToast(message,true),mayEdit:()=>!promptBusy,
 });
 const nativePromptWebview=window.__TAURI__?.webview?.getCurrentWebview?.();
@@ -11520,13 +11555,13 @@ promptInput.addEventListener('keydown',e=>{
     e.preventDefault();
     if(histIndex===-1){histDraft=promptInput.value;histIndex=promptHistory.length-1;}
     else if(histIndex>0)histIndex--;
-    promptInput.value=promptHistory[histIndex];promptCard.refresh();closeSlashMenu();return;
+    promptInput.value=promptHistory[histIndex];promptDraftRevision++;promptCard.refresh();closeSlashMenu();return;
   }
   if(e.key==='ArrowDown'&&!imeActive&&histIndex!==-1){
     e.preventDefault();
     if(histIndex<promptHistory.length-1){histIndex++;promptInput.value=promptHistory[histIndex];}
     else{histIndex=-1;promptInput.value=histDraft;}
-    promptCard.refresh();return;
+    promptDraftRevision++;promptCard.refresh();return;
   }
   // Enter sends (chat convention); Shift+Enter inserts a newline.
   if(e.key!=='Enter'||e.shiftKey)return;
@@ -11694,7 +11729,7 @@ const conversationView=(()=>{
       await asset('script','src','conversation_reply.js');
       await asset('script','src','reader_activity.js');
       readerReply=OrreryConversationReply.mount({host:promptInput.closest('.promptbar'),input:promptInput,
-        getTarget:namedComposerTarget,onError:text=>showToast(text,true)});
+        getTarget:namedComposerTarget,onError:text=>showToast(text,true),onChange:()=>{promptDraftRevision++;}});
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,
         getBinding:pane=>OrreryConversationSource.bindingIdentity(

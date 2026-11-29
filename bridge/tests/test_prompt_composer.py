@@ -13,6 +13,9 @@ from test_conversation_review_regressions import cockpit, stable_roster
 
 def terminal(cockpit):
     js, wait, client, *_ = cockpit
+    # The page exposes createPane before the composer DOM is initialized.
+    wait("(()=>{try{return Boolean(promptCard&&promptRecipients&&promptFiles&&promptTarget)}"
+         "catch(error){if(error instanceof ReferenceError)return false;throw error}})()")
     stable_roster(js)
     js("""window.packets=[];window.send=packet=>{packets.push(packet);
               if(['submit-prompt','interrupt'].includes(packet.type))queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'}));
@@ -843,3 +846,122 @@ def test_a_recipient_pin_survives_the_draft_and_refuses_a_reused_name(cockpit):
     assert js("toastEl.textContent") == 'Not sent to QuietCopernicus (Terminal or recipient changed)'
     assert js("promptRecipients.names") == ['QuietCopernicus']
     assert js("promptInput.value") == 'Keep the intended recipient'
+
+
+def slow_prompt_receipts(js):
+    js("""window.slowTimers=[];window.slowReceipts=[];const liveTimeout=window.setTimeout;
+      window.setTimeout=(callback,delay,...rest)=>{
+        if(delay===6500){slowTimers.push(callback);return -1;}
+        return liveTimeout(callback,delay,...rest);
+      };
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt'){
+          slowReceipts.push(packet);
+          if(packet.session==='QuietCopernicus')queueMicrotask(()=>handle({type:'input-ack',
+            paneId:packet.paneId,id:packet.inputAck,status:'refused'}));
+        }
+        return true;
+      };
+      window.lateAccept=i=>{const p=slowReceipts[i];handle({type:'input-ack',paneId:p.paneId,
+        id:p.inputAck,status:'accepted'});};
+      const base=fetch;
+      window.fetch=(url,options)=>String(url).includes('/telemetry/prompt-attachment')?
+        Promise.resolve(Response.json({path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'})):
+        base(url,options);
+      window.stageFile=name=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File(['Fixture data'],name,{type:'text/plain'}));
+        document.querySelector('.promptbar').dispatchEvent(new DragEvent('drop',{
+          dataTransfer:transfer,bubbles:true,cancelable:true}));
+      };
+      hostPlatform={...hostPlatform,host:'wsl',file_paste:false};""")
+
+
+def test_late_accept_keeps_draft_for_refused_recipient(cockpit):
+    js, wait, _ = recipients(cockpit)
+    slow_prompt_receipts(js)
+    js("promptRecipients.set(['ReviewFixture','QuietCopernicus']);promptInput.value='Shared draft';void sendPrompt()")
+    wait("slowReceipts.length===1&&slowTimers.length===1")
+    js('slowTimers[0]()')
+    wait('!promptBusy&&slowReceipts.length===2')
+    js('lateAccept(0)')
+    assert js('promptInput.value') == 'Shared draft'
+    assert js('promptRecipients.names') == ['QuietCopernicus']
+    assert js('promptUnconfirmed.hidden')
+    assert not js('promptRefusal.hidden')
+
+
+@pytest.mark.parametrize('edit', ['file', 'same-text', 'recipient', 'target', 'quote', 'resend', 'dismiss'])
+def test_late_accept_does_not_clear_a_new_draft(cockpit, edit):
+    js, wait, _ = recipients(cockpit)
+    slow_prompt_receipts(js)
+    js("promptInput.value='Same draft';void sendPrompt()")
+    wait("slowReceipts.length===1&&slowTimers.length===1")
+    js('slowTimers[0]()')
+    wait('!promptBusy')
+    if edit == 'file':
+        js("stageFile('new.txt')")
+        wait("promptFiles.entries.length===1&&!promptFiles.pending")
+    elif edit == 'same-text':
+        js("promptInput.value='Changed';promptInput.dispatchEvent(new Event('input'));"
+           "promptInput.value='Same draft';promptInput.dispatchEvent(new Event('input'))")
+    elif edit == 'recipient':
+        js("promptRecipients.set(['EmeraldBose'])")
+    elif edit == 'target':
+        js("setActive('%903')")
+    elif edit == 'quote':
+        js("conversationEnabled.checked=true;conversationEnabled.dispatchEvent(new Event('change'))")
+        wait("readerReply!==null")
+        assert js("readerReply.add({agent:'ReviewFixture',kind:'message',role:'assistant',eventId:'fixture-quote',"
+                  "text:'New unsent quote',isCurrent:()=>true})")
+    elif edit == 'resend':
+        js("promptUnconfirmedAgain.click()")
+        wait("slowReceipts.length===2&&slowTimers.length===2")
+        js('slowTimers[1]()')
+        wait('!promptBusy')
+    else:
+        js("promptUnconfirmedDismiss.click()")
+    js('lateAccept(0)')
+    assert js('promptInput.value') == 'Same draft'
+    if edit == 'file':
+        assert js('promptFiles.entries.map(entry=>entry.name)') == ['new.txt']
+    if edit == 'recipient':
+        assert js('promptRecipients.names') == ['EmeraldBose']
+    if edit == 'quote':
+        assert js('readerReply.hasReference')
+
+
+def test_attachment_only_unconfirmed_send_requires_explicit_retry(cockpit):
+    js, wait, _ = terminal(cockpit)
+    slow_prompt_receipts(js)
+    js("stageFile('notes.txt')")
+    wait("promptFiles.entries.length===1&&!promptFiles.pending")
+    js("void sendPrompt()")
+    wait("slowReceipts.length===1&&slowTimers.length===1")
+    js('slowTimers[0]()')
+    wait('!promptBusy')
+    js("void sendPrompt()")
+    assert js('promptBusy') is False
+    assert js('slowReceipts.length') == 1
+    js('lateAccept(0)')
+    assert js('promptFiles.entries.length') == 0
+    assert js('promptUnconfirmed.hidden')
+
+
+def test_late_accept_clears_only_after_every_recipient_is_confirmed(cockpit):
+    js, wait, _ = recipients(cockpit)
+    slow_prompt_receipts(js)
+    js("promptRecipients.set(['ReviewFixture','EmeraldBose']);promptInput.value='Shared draft';void sendPrompt()")
+    wait("slowReceipts.length===1&&slowTimers.length===1")
+    js('slowTimers[0]()')
+    wait("slowReceipts.length===2&&slowTimers.length===2")
+    js('lateAccept(0);slowTimers[1]()')
+    wait('!promptBusy')
+    assert js('promptInput.value') == 'Shared draft'
+    assert js('promptRecipients.names') == ['EmeraldBose']
+    assert not js('promptUnconfirmed.hidden')
+    js('lateAccept(1)')
+    assert js('promptInput.value') == ''
+    assert js('promptRecipients.names') == []
+    assert js('promptUnconfirmed.hidden')
