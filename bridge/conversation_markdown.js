@@ -205,8 +205,9 @@
   const STRONG=/(\*\*|__)(?=\S)([\s\S]{0,2000}?\S)\1/y;
   const STRIKE=/~~(?=\S)([\s\S]{0,2000}?\S)~~/y;
   const EMPHASIS=/([*_])(?=\S)([\s\S]{0,2000}?\S)\1/y;
+  const HIGHLIGHT=/==(?=[^=\s])([\s\S]{0,2000}?\S)==(?!=)/y;
   function at(pattern,text,i){pattern.lastIndex=i;return pattern.exec(text);}
-  function inline(text,host,depth=0,inLink=false){
+  function inline(text,host,depth=0,inLink=false,options={}){
     let plain='';
     // Next `]`, next newline, the `]` whose target already failed, and the
     // next closing run per backtick count: each found once per position.
@@ -222,7 +223,7 @@
       return {label:text.slice(from,close),target:target[1]??target[2],end:close+target[0].length};
     }
     const flush=()=>{if(plain){host.appendChild(document.createTextNode(plain));plain='';}};
-    const wrap=(tag,inner,cls)=>{flush();const node=el(tag,cls);if(depth<MAX_DEPTH)inline(inner,node,depth+1,inLink||tag==='a');else node.textContent=inner;host.appendChild(node);return node;};
+    const wrap=(tag,inner,cls)=>{flush();const node=el(tag,cls);if(depth<MAX_DEPTH)inline(inner,node,depth+1,inLink||tag==='a',options);else node.textContent=inner;host.appendChild(node);return node;};
     const image=(alt,target)=>{const label=el('span','markdown-image');label.textContent='[image'+(alt?': '+alt:'')+']';label.title=target;return label;};
     function link(target,fill){
       flush();const href=safeUrl(target),path=!href&&barePath(target,0),node=path?.path&&path.last===target.length?pathNode(target,''):el(href?'a':'span',href?'':'markdown-link-text');
@@ -230,7 +231,7 @@
       else if(target)node.title=target;
       fill(node);host.appendChild(node);
     }
-    const label=text=>node=>{if(depth<MAX_DEPTH)inline(text,node,depth+1,true);else node.textContent=text;};
+    const label=text=>node=>{if(depth<MAX_DEPTH)inline(text,node,depth+1,true,options);else node.textContent=text;};
     for(let i=0;i<text.length;){
       const ch=text[i];let m;
       // A URL is one token before Markdown can consume its underscores or
@@ -245,7 +246,9 @@
         else{flush();host.appendChild(pathNode(m.path));plain=text.slice(m.last,m.end);}
         i=m.end;continue;
       }
-      if(ch==='\\'&&ESCAPE.test(text[i+1]||'')){plain+=text[i+1];i+=2;continue;}
+      if(ch==='\\'&&(ESCAPE.test(text[i+1]||'')||(options.obsidian&&/[=%]/.test(text[i+1]||'')))){
+        plain+=text[i+1];i+=2;continue;
+      }
       if(ch==='`'){
         let run=1;while(text[i+run]==='`')run++;
         let end=runs.get(run);
@@ -267,6 +270,9 @@
       if(ch==='<'&&!inLink&&(m=at(AUTOLINK,text,i))){link(m[1],label(m[1]));i+=m[0].length;continue;}
       if((ch==='*'||ch==='_')&&(m=at(STRONG,text,i))&&!(ch==='_'&&/\w/.test(text[i-1]||''))){wrap('strong',m[2]);i+=m[0].length;continue;}
       if(ch==='~'&&(m=at(STRIKE,text,i))){wrap('del',m[1]);i+=m[0].length;continue;}
+      if(options.obsidian&&ch==='='&&text[i-1]!=='='&&(m=at(HIGHLIGHT,text,i))){
+        wrap('mark',m[1],'markdown-highlight');i+=m[0].length;continue;
+      }
       if((ch==='*'||ch==='_')&&(m=at(EMPHASIS,text,i))&&!(ch==='_'&&(/\w/.test(text[i-1]||'')||/\w/.test(text[i+m[0].length]||'')))){wrap('em',m[2]);i+=m[0].length;continue;}
       plain+=ch;i++;
     }
@@ -281,6 +287,44 @@
     const info=m[2].trim();
     if(m[1][0]==='`'&&info.includes('`'))return null;
     return {mark:m[1],info,language:info.split(/[ \t]/)[0]};
+  }
+  function stripObsidianComments(lines){
+    if(!lines.some(line=>line.includes('%%')))return lines;
+    const token=/\\[\\%`]|(`+)|%%/g;
+    let fence=null,comment=null;
+    const visible=lines.map((line,row)=>{
+      const prefix=/^(?: {0,3}> ?)*/.exec(line)[0],body=line.slice(prefix.length);
+      if(!comment){
+        const marker=fenceOf(body);
+        if(fence){
+          if(marker&&marker.mark[0]===fence[0]&&marker.mark.length>=fence.length&&!marker.info)fence=null;
+          return line;
+        }
+        if(marker){fence=marker.mark;return line;}
+        if(/^( {4}|\t)/.test(body))return line;
+      }
+      const continued=Boolean(comment);
+      let cooked='',offset=continued?line.length:0,m;
+      token.lastIndex=0;
+      while((m=token.exec(line))){
+        if(m[0]==='%%'){
+          if(comment){comment=null;offset=token.lastIndex;}
+          else{
+            cooked+=line.slice(offset,m.index);offset=line.length;
+            comment={row,column:m.index,before:(continued?prefix:'')+cooked};
+          }
+        }else if(!comment&&m[1]){
+          const end=line.indexOf(m[1],token.lastIndex);
+          if(end>=0&&end-m.index<=SPAN&&line[end+m[1].length]!=='`')token.lastIndex=end+m[1].length;
+        }
+      }
+      return (continued?prefix:'')+cooked+(comment?'':line.slice(offset));
+    });
+    if(comment){
+      visible[comment.row]=comment.before+lines[comment.row].slice(comment.column);
+      for(let row=comment.row+1;row<lines.length;row++)visible[row]=lines[row];
+    }
+    return visible;
   }
   function headingOf(line){
     const m=HEADING.exec(line);if(!m)return null;
@@ -360,6 +404,49 @@
     }
     return true;
   }
+  const CALLOUT=/^\[!([\w-]{1,64})\]([+-])?(?:[ \t]+(.*))?$/i;
+  const CALLOUT_ALIASES=new Map(Object.entries({
+    summary:'abstract',tldr:'abstract',hint:'tip',important:'tip',check:'success',done:'success',
+    help:'question',faq:'question',caution:'warning',attention:'warning',fail:'failure',missing:'failure',
+    error:'danger',cite:'quote'
+  }));
+  const CALLOUT_STYLES=new Map(Object.entries({
+    note:['note','document'],abstract:['info','copy'],info:['info','document'],todo:['note','check'],
+    tip:['tip','effort'],success:['success','check'],question:['info','help'],warning:['warning','alert'],
+    failure:['danger','close'],danger:['danger','alert'],bug:['danger','close'],
+    example:['note','copy'],quote:['quote','reply']
+  }));
+  // The Reader document, table actions, effort, help and step glyphs.
+  const CALLOUT_GLYPHS={
+    document:[24,'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h6"/>'],
+    copy:[16,'<path d="M6 6h7v7H6z M10 6V3H3v7h3"/>'],
+    effort:[24,'<path d="m13 2-8 12h7l-1 8 8-12h-7l1-8Z"/>'],
+    help:[24,'<use href="#spawn-icon-help"/>'],
+    check:[16,'<path d="M3.5 8.5 6.5 11.5 12.5 4.5"/>'],
+    alert:[16,'<path d="M8 3v6 M8 12v.01"/>'],
+    close:[16,'<path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/>'],
+    reply:[16,'<path d="M6.5 3.5 2.5 7.5l4 4M2.5 7.5h6a5 5 0 0 1 5 5v0"/>'],
+  };
+  function callout(match,lines,depth,options){
+    const name=match[1].toLowerCase(),type=CALLOUT_ALIASES.get(name)||name,fold=match[2];
+    const [tone,glyph]=CALLOUT_STYLES.get(type)||CALLOUT_STYLES.get('note');
+    const box=el(fold?'details':'div','markdown-callout');
+    box.dataset.callout=type;box.dataset.tone=tone;
+    if(fold)box.open=fold==='+';
+    const heading=el(fold?'summary':'div','markdown-callout-title'),label=el('span','markdown-callout-label');
+    const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const [viewBox,markup]=CALLOUT_GLYPHS[glyph];
+    for(const [key,value] of Object.entries({viewBox:'0 0 '+viewBox+' '+viewBox,fill:'none',stroke:'currentColor',
+        'stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))icon.setAttribute(key,value);
+    icon.innerHTML=markup;
+    const title=el('span');
+    inline(match[3]?.trim()||name[0].toUpperCase()+name.slice(1),title,depth,false,options);
+    label.append(icon,title);heading.appendChild(label);box.appendChild(heading);
+    const body=el('div','markdown-callout-body');
+    blocks(lines,body,depth+1,false,options);
+    if(body.childElementCount)box.appendChild(body);
+    return box;
+  }
   // `tight`: a list item without blank lines; its text needs no paragraph.
   function blocks(lines,host,depth,tight=false,options={}){
     for(let i=0;i<lines.length;){
@@ -377,12 +464,15 @@
         const value=body.join('\n'),copyValue=value+(closed&&body.length?'\n':'');
         const pre=codeBlock(options.codeControls?copyValue:value,'markdown-code',options.codeControls,m.language.slice(0,40),copyValue);if(m.language)pre.dataset.language=m.language.slice(0,40);host.appendChild(pre);continue;
       }
-      if(!long&&(m=headingOf(line))){const heading=el('h'+m.level,'markdown-heading');inline(m.text,heading,depth);host.appendChild(heading);i++;continue;}
+      if(!long&&(m=headingOf(line))){const heading=el('h'+m.level,'markdown-heading');inline(m.text,heading,depth,false,options);host.appendChild(heading);i++;continue;}
       if(!long&&RULE.test(line)){host.appendChild(el('hr'));i++;continue;}
       if(!long&&QUOTE.test(line)){
         const inner=[];
         while(i<lines.length&&lines[i].trim()&&(QUOTE.test(lines[i])||inner.length&&!interrupts(lines[i],lines[i+1])))inner.push(lines[i++].replace(QUOTE,''));
-        const quote=el('blockquote');blocks(inner,quote,depth+1,false,options);host.appendChild(quote);continue;
+        const match=options.obsidian&&CALLOUT.exec(inner[0].trimEnd());
+        if(match)host.appendChild(callout(match,inner.slice(1),depth,options));
+        else{const quote=el('blockquote');blocks(inner,quote,depth+1,false,options);host.appendChild(quote);}
+        continue;
       }
       if(!long&&(m=ITEM.exec(line))){
         const ordered=/\d/.test(m[2]),list=el(ordered?'ol':'ul'),base=m[1].length,kind=ordered?m[2].slice(-1):m[2];
@@ -409,7 +499,7 @@
             const box=el('span','markdown-task-box');box.textContent=task[1]===' '?'☐ ':'☑ ';li.appendChild(box);
           }
           const loose=item.some((text,n)=>!text.trim()&&n<item.length-1);
-          if(!loose&&!item.slice(1).some(text=>interrupts(text)||ITEM.test(text)||/^( {4}|\t)/.test(text)))inline(item.join('\n'),li,depth);
+          if(!loose&&!item.slice(1).some(text=>interrupts(text)||ITEM.test(text)||/^( {4}|\t)/.test(text)))inline(item.join('\n'),li,depth,false,options);
           else blocks(item,li,depth+1,!loose,options);
           list.appendChild(li);
           // Blank lines between items keep one list.
@@ -425,7 +515,7 @@
           const row=cells(lines[i]);if(!row)break;
           rows.push(header.map((_,n)=>row[n]??''));i++;
         }
-        host.appendChild(tableNode({header,rows,align,raw:lines.slice(start,i).join('\n')+'\n'},(cell,value)=>inline(value,cell,depth)));continue;
+        host.appendChild(tableNode({header,rows,align,raw:lines.slice(start,i).join('\n')+'\n'},(cell,value)=>inline(value,cell,depth,false,options)));continue;
       }
       if(!long&&/^( {4}|\t)/.test(line)){
         const body=[];
@@ -435,8 +525,8 @@
       }
       const paragraph=[line.trim()];i++;
       while(i<lines.length&&lines[i].trim()&&!interrupts(lines[i],lines[i+1]))paragraph.push(lines[i++].trim());
-      if(tight)inline(paragraph.join('\n'),host,depth);
-      else{const p=el('p');inline(paragraph.join('\n'),p,depth);host.appendChild(p);}
+      if(tight)inline(paragraph.join('\n'),host,depth,false,options);
+      else{const p=el('p');inline(paragraph.join('\n'),p,depth,false,options);host.appendChild(p);}
     }
   }
   function renderDocument(text,host,options={}){
@@ -446,7 +536,8 @@
       const close=lines.indexOf('---',1);
       if(close>0&&close<=200){host.appendChild(codeBlock(lines.slice(0,close+1).join('\n'),'markdown-code markdown-front-matter',options.codeControls));start=close+1;}
     }
-    blocks(lines.slice(start),host,0,false,options);
+    const body=lines.slice(start);
+    blocks(options.obsidian?stripObsidianComments(body):body,host,0,false,options);
     return host;
   }
   root.OrreryConversationMarkdown=Object.freeze({parse,render,renderDocument,renderText,observePaths,renderCommand,submissionText,commandRecord});

@@ -23,6 +23,7 @@ class Element{
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(){}
   set textContent(t){this.children=[new Text(t)];}
+  get childElementCount(){return this.children.filter(child=>child instanceof Element).length;}
   get textContent(){return this.children.map(c=>c.textContent).join('');}
   html(){
     const a=[];if(this.className)a.push(`class="${esc(this.className)}"`);
@@ -31,7 +32,7 @@ class Element{
     return `<${this.tag}${a.length?' '+a.join(' '):''}>`+this.children.map(c=>c.html()).join('')+`</${this.tag}>`;
   }
 }
-globalThis.document={createElement:t=>new Element(t),createTextNode:t=>new Text(t)};
+globalThis.document={createElement:t=>new Element(t),createElementNS:(_ns,t)=>new Element(t),createTextNode:t=>new Text(t)};
 require(process.argv[1]);
 const md=globalThis.OrreryConversationMarkdown;
 const show=text=>md.renderDocument(text,new Element('div')).children.map(c=>c.html()).join('\n');
@@ -48,6 +49,59 @@ def run(body, *args):
 
 def html(text):
     return json.loads(run('console.log(JSON.stringify(show(process.argv[2])));', text))
+
+
+def test_obsidian_callouts_reuse_styles_and_keep_nested_content():
+    text = '\n'.join([
+        '> [!WARNING]+ **Attention**', '> A safety note.', '>', '> > [!tip]- Inner tip', '> > More detail.',
+        '', '> [!summary] Overview', '> Summary text.', '', '> Reference quotation.',
+    ])
+    result = json.loads(run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true});
+        const flags=[];
+        function walk(node){
+          if(node.dataset?.callout)flags.push([node.tag,node.dataset.callout,node.dataset.tone,node.open??null]);
+          for(const child of node.children||[])walk(child);
+        }
+        walk(doc);
+        console.log(JSON.stringify({flags,html:doc.html()}));
+    """, text))
+    assert result['flags'] == [
+        ['details', 'warning', 'warning', True], ['details', 'tip', 'tip', False], ['div', 'abstract', 'info', None],
+    ]
+    assert '<strong>Attention</strong>' in result['html']
+    assert '<p>More detail.</p>' in result['html']
+    assert '<blockquote><p>Reference quotation.</p></blockquote>' in result['html']
+
+
+def test_obsidian_comments_and_highlights_leave_literal_code_visible():
+    text = '\n'.join([
+        '---', 'note: %% YAML value %%', '---', '',
+        'Visible %% hidden-in-line %% and ==marked **text**== with `%% literal inline %%`.',
+        '', '%%', 'hidden-on-separate-line', '%%', '',
+        '```text', '%% literal fence %%', '```', '',
+        '    %% literal indent %%', '',
+        r'Escaped \%% literal marker and \== regular text.', '', 'Unpaired %% marker.', 'Keep this text.',
+    ])
+    result = json.loads(run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true});
+        console.log(JSON.stringify(doc.html()));
+    """, text))
+    assert 'hidden-in-line' not in result and 'hidden-on-separate-line' not in result
+    assert '<mark class="markdown-highlight">marked <strong>text</strong></mark>' in result
+    for literal in ('%% YAML value %%', '%% literal inline %%', '%% literal fence %%',
+                    '%% literal indent %%', '%% literal marker', '== regular text', 'Unpaired %% marker.', 'Keep this text.'):
+        assert literal in result
+    assert 'hidden-in-line' in html(text) and 'markdown-highlight' not in html(text)
+
+
+def test_obsidian_callout_does_not_enable_html_or_unsafe_links():
+    text = '> [!tip] <script>alert(1)</script>\n> ==[bad](javascript:void0)== ![alt](https://example.test/x.png)'
+    result = json.loads(run("console.log(JSON.stringify(md.renderDocument(process.argv[2],new Element('div'),{obsidian:true}).html()));", text))
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in result
+    assert '<a ' not in result and '<img ' not in result
+    assert '<mark class="markdown-highlight">' in result
+    assert 'markdown-image' in result
 
 
 def test_blocks_are_drawn():
@@ -167,9 +221,9 @@ SAMPLE = ('# Generated note\\n\\n| Step | State |\\n|---|---|\\n| build | **ok**
           '[bad](javascript:void0) [good](https://example.com/)\\n')
 
 
-def open_preview(js, wait, label):
+def open_preview(js, wait, label, text=None):
     js("""window.previewRequests=[];OrreryConversationSource.Source.prototype.reference=async(ref,options)=>{
-      previewRequests.push(ref);return {ok:true,kind:'text',text:'""" + SAMPLE + """'};};
+      previewRequests.push(ref);return {ok:true,kind:'text',text:""" + (json.dumps(text) if text is not None else "'" + SAMPLE + "'") + """};};
       OrreryConversationSource.Source.prototype.read=async()=>({mode:'cursor',events:[{id:'artifacts',kind:'tool',role:'assistant',text:'functions.exec',
         references:[{id:'A'.repeat(32),label:""" + json.dumps(label) + """,kind:'file'}]}],before:'file:0',after:'file:1',has_older:false});
       conversationView.close();conversationView.open();""")
@@ -203,6 +257,20 @@ def test_a_markdown_preview_is_a_document_with_a_source_switch(cockpit):  # noqa
     wait(body + ".querySelector('.conversation-preview-text')!==null")
     js(source + ".click()")
     assert js(body + ".querySelector('h1').textContent") == 'Generated note'
+
+
+def test_obsidian_callout_fold_and_source(cockpit):
+    js, wait, _, _, enable = cockpit
+    enable(mode='cursor', count=2)
+    text = '# Generated note\n\n> [!tip]- Folded tip\n> ==Highlighted text==.\n\n> [!warning]+ Warning\n> Visible warning.\n\n%% Private comment %%'
+    open_preview(js, wait, 'notes.md', text)
+    assert js("document.querySelector('details[data-callout=tip]').open") is False
+    assert js("document.querySelector('details[data-callout=warning]').open") is True
+    assert not js("document.querySelector('.conversation-preview-markdown').textContent.includes('Private comment')")
+    js("document.querySelector('details[data-callout=tip] summary').click()")
+    assert js("document.querySelector('details[data-callout=tip]').open&&document.querySelector('mark').getBoundingClientRect().height>0")
+    js("document.querySelector('.conversation-preview-source').click()")
+    assert js("document.querySelector('.conversation-preview-text').textContent.includes('%% Private comment %%')")
 
 
 @pytest.mark.parametrize('label', ['notes.txt', 'page.html', 'README.md.txt'])
