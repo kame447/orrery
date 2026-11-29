@@ -520,7 +520,11 @@ function newNodeStart(name,target,dimensions){
   };
 }
 function prepareMotion(surface,layout,viewportChanged=false){
-  const instant=viewportChanged||!surface.initialized||motionIsReduced();
+  const previous=surface.layoutDimensions;
+  // A merged communication component can shrink the Planetarium viewBox
+  // before its next animation frame. Never retain out-of-bounds coordinates.
+  const shrinks=previous&&(layout.width<previous.width||layout.height<previous.height);
+  const instant=viewportChanged||!surface.initialized||motionIsReduced()||shrinks;
   const now=performance.now();
   surface.layoutDimensions={
     ...surface.dimensions,width:layout.width,height:layout.height,
@@ -643,7 +647,9 @@ function updateSurfaceGeometry(surface){
       edge.style.setProperty('--mini-edge-core-opacity',(.64+.28*life).toFixed(3));
     }else{
       edge.setAttribute('d',curve.d);
-      edge.setAttribute('stroke-opacity',(.58*life*opacity).toFixed(3));
+      // Keep established communication edges visible when the recent Mail
+      // highlight expires; only the transient highlight fades away.
+      edge.setAttribute('stroke-opacity',((.2+.38*life)*opacity).toFixed(3));
     }
   });
   if(activeMailRoute)renderMailFocus(surface);

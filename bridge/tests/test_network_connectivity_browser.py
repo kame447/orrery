@@ -6,6 +6,7 @@ agent, tmux session, or application window is used.
 
 import base64
 import json
+import time
 
 import pytest
 
@@ -16,6 +17,13 @@ NAMES = ["Pilot", "Helper", "Misty", "Astute", "Brisk", "Jade"]
 
 
 def configure_graph(client, evaluate, variant, theme="dark"):
+    # The theme script is asynchronous; wait for its actual public API.
+    for _ in range(100):
+        if evaluate("Boolean(window.OrreryColorTheme?.setPreference)"):
+            break
+        time.sleep(.05)
+    else:
+        pytest.fail("color theme did not mount")
     client.call("Emulation.setEmulatedMedia", features=[
         {"name": "prefers-reduced-motion", "value": "reduce"}])
     evaluate("""(()=>{
@@ -79,7 +87,7 @@ READ_GRAPH = r"""selector=>{
       parent:edge.dataset.parent,child:edge.dataset.child,active:edge.classList.contains('mail-live'),
       coords:['x1','y1','x2','y2'].map(key=>edge.getAttribute(key))})).sort((a,b)=>a.child.localeCompare(b.child)),
     mail:[...svg.querySelectorAll('.orrery-comm-edge')].map(edge=>({a:edge.dataset.a,b:edge.dataset.b,
-      path:edge.getAttribute('d'),life:Number(edge.dataset.life),opacity:Number(edge.getAttribute('stroke-opacity'))}))
+      path:edge.getAttribute('d'),life:Number(edge.dataset.life),opacity:Number(getComputedStyle(edge).strokeOpacity)}))
       .sort((a,b)=>(a.a+'|'+a.b).localeCompare(b.a+'|'+b.b))};
 }"""
 
@@ -208,4 +216,12 @@ def test_component_merge_keeps_nodes_inside_shrinking_viewport_during_motion(min
         assert frame["collisions"] == []
         assert frame["selected"] == (["Helper"] if selector == "#orrery" else [])
     assert result["expanded"]["height"] == before["height"]
-    assert any(node["transform"] for node in result["expanded"]["positions"])
+    if selector == "#orrery":
+        # Upstream now deliberately snaps Mini Graph coordinates when its
+        # geometry changes. Keep that policy while verifying the new bounds.
+        assert not any(node["transform"] for node in result["expanded"]["positions"])
+        assert result["expanded"]["outside"] == []
+        assert result["expanded"]["collisions"] == []
+    else:
+        # Planetarium expansion still animates; only shrink must snap.
+        assert any(node["transform"] for node in result["expanded"]["positions"])
