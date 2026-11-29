@@ -58,7 +58,7 @@ env AGENTSTACK_RUNTIME_MODE=fresh AGENTSTACK_CLIENT_CONFIG= AGENTSTACK_GLOBAL_SE
 | `AGENTSTACK_DASHBOARD_LOG_BACKUPS` | `3` | Number of rotated logs to keep |
 | `AGENTSTACK_DASHBOARD_RESTART_DELAY` | `5` | Seconds to wait before restarting the dashboard |
 
-The installer saves and preserves these values across routine updates.
+The installer saves and preserves these values across routine updates. Under launchd, restart behavior is controlled by the plist KeepAlive / ThrottleInterval (5 seconds), not by the delay above.
 
 ## Dashboard / `server.py`
 

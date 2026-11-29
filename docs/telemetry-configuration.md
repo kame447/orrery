@@ -58,7 +58,7 @@ env AGENTSTACK_RUNTIME_MODE=fresh AGENTSTACK_CLIENT_CONFIG= AGENTSTACK_GLOBAL_SE
 | `AGENTSTACK_DASHBOARD_LOG_BACKUPS` | `3` | 保存する世代数 |
 | `AGENTSTACK_DASHBOARD_RESTART_DELAY` | `5` | dashboard の再起動までの待ち時間（秒） |
 
-installer はこれらの値を保存し、通常の更新で引き継ぎます。
+installer はこれらの値を保存し、通常の更新で引き継ぎます。launchd の再起動は plist の KeepAlive / ThrottleInterval（5秒）に従い、上記の delay で変更されません。
 
 ## Dashboard / `server.py`
 
