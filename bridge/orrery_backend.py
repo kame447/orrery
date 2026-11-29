@@ -291,9 +291,13 @@ BODY_HEAD_STRIP_RE = re.compile(r"^[#>*\-\s`]+")
 
 SPAWN_CATALOG_ROUTE = "/telemetry/spawn-catalog"
 
+# The dashboard's history windows. /api/agents?days= also accepts an integer,
+# but the cockpit only offers these three; everything else is a client bug.
+ROSTER_DAYS = ("7", "30", "all")
+
 # telemetry path -> (dashboard path, allowed query keys)
 PROXY_ROUTES = {
-    "/telemetry/agents": ("/api/agents", ("scope",)),
+    "/telemetry/agents": ("/api/agents", ("scope", "days")),
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
     "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
@@ -802,7 +806,7 @@ BACKEND_COMMIT = _checkout_commit()
 # app window and browser tabs. Drafts, histories and caches stay per window.
 # Mirrors SYNC_RE in bridge/prefs_sync.js.
 PREFS_KEY_RE = re.compile(
-    r"^(oc-(term-|mini-|split-|pinned-)|oc-mail-(view|layout-v1)$|orrery\.(color-theme|spawn-advanced)"
+    r"^(oc-(term-|mini-|split-|pinned-|settings-)|oc-mail-(view|layout-v1)$|orrery\.(color-theme|spawn-advanced)"
     r"|orrery\.demo\.shared\.v1$|agentstack\.theme-profile\.v1\.state$|agentdash\.(netparams|netctl|holdMs))"
 )
 PREFS_MAX_VALUE = 16 * 1024
@@ -1871,10 +1875,16 @@ class SessionBridgeManager:
                 except (TargetRefused, OSError, RuntimeError):
                     status = 'refused'
                     diagnostics['reason'] = 'target-unavailable'
+            reason = None
             if submit:
-                log_agent_action('submit-prompt', session, status,
-                                 None if status == 'accepted' else diagnostics.get('reason') or status)
-            await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id, status=status))
+                reason = None if status == 'accepted' else diagnostics.get('reason') or status
+                log_agent_action('submit-prompt', session, status, reason)
+            ack_payload = dict(type='input-ack', id=ack, paneId=pane_id, status=status)
+            # A refusal without its reason reads as silence in the cockpit; the
+            # operator needs the same reason the log keeps.
+            if reason and isinstance(reason, str):
+                ack_payload['reason'] = reason[:64]
+            await peer.send_json(ack_payload)
             return
         if isinstance(state.bridge.config.tmux_bin,FreshPaneBoundary):
             target=state.bridge.config.tmux_bin
@@ -2298,6 +2308,13 @@ def hide_selftest_nodes(body: bytes) -> bytes:
 
 async def proxy_dashboard(request: web.Request) -> web.Response:
     dash_path, allowed = PROXY_ROUTES[request.path]
+    if request.path == "/telemetry/agents" and "days" in request.query:
+        days = request.query.getall("days")
+        if len(days) != 1 or days[0] not in ROSTER_DAYS:
+            return web.json_response(
+                {"ok": False, "error": "days must be 7, 30 or all"},
+                status=400,
+            )
     kept = {
         key: request.query[key]
         for key in allowed
@@ -3290,9 +3307,13 @@ async def log_unrouted_prompt(request: web.Request) -> web.Response:
     reason = data.get('reason')
     if reason not in ('target-unavailable', 'target-changed', 'attachment-failed',
                       'terminal-attach-refused', 'terminal-attach-timeout', 'terminal-attach-limit',
-                      'question-with-other-recipients', 'dispatch-failed', 'preparation-failed'):
+                      'question-with-other-recipients', 'dispatch-failed', 'preparation-failed',
+                      'delivery-unconfirmed', 'delivered-not-cleared'):
         return web.json_response({'error': 'invalid prompt routing result'}, status=400)
-    log_agent_action('submit-prompt', data.get('recipient'), 'refused', reason)
+    # The sender may already have the prompt: an acknowledgment that never came
+    # back is not the same outcome as a paste that was refused.
+    status = 'unknown' if reason in ('delivery-unconfirmed', 'delivered-not-cleared') else 'refused'
+    log_agent_action('submit-prompt', data.get('recipient'), status, reason)
     return web.Response(status=204)
 
 
@@ -6036,11 +6057,13 @@ async def json_writes_only(request: web.Request, handler):
 PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
     "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "spawn_picker.css", "theme_light.css",
+    "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css",
-    "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js",
-    "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_edit.js", "demo_mask.js",
+    "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
+    "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
+    "tooltip.js",
     "conversation_source.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_motion.js",
     "conversation_steps.js", "conversation_steps.css",
