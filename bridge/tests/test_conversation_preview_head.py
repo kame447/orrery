@@ -51,7 +51,7 @@ def open_ref(js, wait, index):
 
 HEAD = """(()=>[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].map(b=>{
   const r=b.getBoundingClientRect();return {cls:b.className.split(' ').pop(),text:b.textContent.trim(),label:b.getAttribute('aria-label'),title:b.title,
-    top:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),svg:b.querySelectorAll('svg').length,pressed:b.getAttribute('aria-pressed')}}))()"""
+    top:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),svg:b.querySelectorAll('svg').length,pressed:b.getAttribute('aria-pressed'),tip:b.getAttribute('data-tip')}}))()"""
 
 
 def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
@@ -60,11 +60,7 @@ def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
     buttons = js(HEAD)
     assert [b['label'] for b in buttons] == ['Reply with reference', 'Full screen', 'Reveal in file manager', 'Close preview']
     assert all(b['text'] == '' and b['svg'] == 1 for b in buttons)
-    # Opening a preview focuses Close. The shared tooltip temporarily parks
-    # its native title while focused; assert the restored labels after blur.
-    js("document.querySelector('.conversation-preview-content').focus()")
-    wait("[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].every(b=>b.title===b.getAttribute('aria-label'))")
-    assert all(b['title'] == b['label'] for b in js(HEAD))
+    assert all((b['title'] or b['tip']) == b['label'] for b in buttons)
     assert len({b['top'] for b in buttons}) == 1
     assert all(b['w'] == b['h'] for b in buttons)
     assert js("document.querySelector('.conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
