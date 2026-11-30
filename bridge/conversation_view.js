@@ -542,6 +542,12 @@
           candidates=eligible.filter(item=>item.text.startsWith(text));
           // A shared prefix cannot distinguish two different pending prompts.
           if(candidates.some(item=>item.text!==candidates[0].text||item.length!==candidates[0].length))candidates=[];
+          // A long quotation is not evidence of the reply. Apply the same
+          // prefix-length floor to the reply itself for recorded references.
+          if(candidates.some(item=>root.OrreryConversationReply?.parse?.(item.raw))){
+            const reference=root.OrreryConversationReply.parse(event.text);
+            if(!reference||normalizePrompt(reference.reply).length<256)candidates=[];
+          }
         }
         if(!candidates.length){
           const recovery=recoverQueuedPrompt(event,eligible,ts);

@@ -6,7 +6,18 @@ import time
 import pytest
 
 from test_conversation_review_regressions import cockpit
-from test_conversation_reply import PASSAGE, ready, stage
+from test_conversation_reply import PASSAGE, ready, stage as stage_reference
+
+
+def stage(js, wait, client):
+    # The reader follows the pending send to the bottom. Move the referenced
+    # passage back into view, just as a user would before selecting it again.
+    js("""document.querySelector('.conversation-scroll').dispatchEvent(new Event('pointerdown'));
+      document.querySelector('[data-event-id=quote]').scrollIntoView({block:'center',behavior:'instant'});""")
+    wait("""(()=>{const q=document.querySelector('[data-event-id=quote] .conversation-text').getBoundingClientRect(),
+      v=document.querySelector('.conversation-scroll').getBoundingClientRect();return q.bottom>=v.top&&q.top<=v.bottom;})()""")
+    time.sleep(.15)
+    stage_reference(js, wait, client)
 
 
 @pytest.mark.parametrize(('provider','mode'), [
@@ -150,3 +161,29 @@ def test_two_pending_sends_with_a_shared_reply_prefix_are_not_consumed(cockpit):
     sent = _two_quoted_sends(js, wait, client, 'Release alpha', 'Release beta')
     _publish_truncated_quote(js, wait, sent, 'Release ', 'Release alpha')
     assert js("reader.querySelectorAll('.conversation-submission').length") == 2
+
+
+@pytest.mark.parametrize('reply_prefix', ['', 'A'])
+def test_long_quote_cannot_supply_the_truncated_reply_length_floor(cockpit, reply_prefix):
+    from test_conversation_inline_images import message, prepare
+
+    passage = 'Long recorded passage. ' * 24
+    js, wait, client = prepare(cockpit, [message('quote', passage)])
+    js("""window.reader=document.querySelector('.conversation-panel:not([hidden])');
+      window.clock=Date.now();Date.now=()=>clock;
+      window.receipts=[];document.addEventListener('oc:prompt-submitted',e=>receipts.push(e.detail));
+      window.oldRecord={id:'old',kind:'text',role:'user',text:'Generated prior user',
+        ts:new Date(clock-10000).toISOString()};
+      const range=document.createRange();range.selectNodeContents(
+        document.querySelector('[data-event-id=quote] .conversation-text'));
+      getSelection().removeAllRanges();getSelection().addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));""")
+    wait("!document.querySelector('.conversation-selection-reply').hidden")
+    js("document.querySelector('.conversation-selection-reply').click()")
+    wait("!document.querySelector('.conversation-reply-reference').hidden")
+    js("promptInput.value='Approve release';sendPrompt()")
+    wait("receipts.length===1")
+    sent = js("packets.find(p=>p.type==='submit-prompt').data")
+    assert len(sent.rsplit('Approve release',1)[0].strip()) >= 256
+    _publish_truncated_quote(js, wait, sent, reply_prefix, 'Approve release')
+    assert js("reader.querySelectorAll('.conversation-submission').length") == 1
