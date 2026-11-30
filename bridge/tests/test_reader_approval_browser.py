@@ -429,6 +429,7 @@ def test_wrapped_choice_shows_descriptions_and_typed_row(approval_browser):
 def test_cancel_only_menu_sends_escape(approval_browser):
     js, wait, _, pane, _ = approval_browser
     pane.change(fixture('reader_choice_60.txt').replace(
+        'Which fixture report should we use?', 'Let Claude use which fixture report?').replace(
         '  3. Type something.', '  5. Type something.'))
     wait("document.querySelector('.reader-approval-title').textContent==='This menu needs Terminal'")
     js("document.querySelector('.reader-approval-toggle').click()")
@@ -438,6 +439,15 @@ def test_cancel_only_menu_sends_escape(approval_browser):
     js("document.querySelector('.reader-approval-choice').click()")
     wait("document.querySelector('.reader-approval').textContent.includes('Response sent')")
     assert json.loads(pane.result.read_text())['key'] == '\x1b'
+
+
+def test_wrong_harness_framed_menu_stays_terminal_only(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    # The fixture reports Codex when no Claude marker is present.
+    pane.change(fixture('reader_choice_60.txt'))
+    wait("document.querySelector('.reader-approval-main-title').textContent==='Approval needs terminal review'")
+    assert js("document.querySelectorAll('.reader-approval-choice').length") == 0
+    assert not pane.keys.exists()
 
 
 def test_wrapped_read_menu_shows_its_explainer(approval_browser):
