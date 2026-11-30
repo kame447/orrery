@@ -588,14 +588,17 @@ def test_dom_the_next_control_gets_a_cyan_ring_and_a_here_tag(tour_browser):
     finally:
         client.call('Emulation.setEmulatedMedia', features=[])
     assert (still['ring'], still['pulse']) == (True, 'none')
-    # Search or a roster row takes the space below the button.
-    for layout in (
-        "document.getElementById('rosterSearchBtn').click();",
-        "toggleRosterSearch(false);tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});",
-    ):
-        state = evaluate(layout + "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
-        assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
-        assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
+    # Search now replaces the normal roster header, including New agent.
+    # A guide must not highlight a hidden control, and must return when it reappears.
+    hidden = evaluate("document.getElementById('rosterSearchBtn').click();"
+                      "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
+    assert evaluate("document.getElementById('newAgentBtn').hidden") is True
+    assert hidden == {'ring': False, 'here': False}
+    state = evaluate("toggleRosterSearch(false);"
+                     "tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});"
+                     "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
+    assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
+    assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
 
 
 def test_dom_the_here_arrow_always_matches_the_side_it_is_on(tour_browser):
