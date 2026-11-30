@@ -1,5 +1,6 @@
 """Antigravity quotas from Telemetry appear in the cockpit without a second probe."""
 import json
+import time
 
 import pytest
 
@@ -40,7 +41,7 @@ def test_antigravity_catalog_is_forwarded_only_when_telemetry_reports_it():
     assert [p["provider"] for p in get_usage(request)] == ["claude", "codex"]
 
 
-def test_antigravity_dials_match_other_providers_and_settings(tour_browser):
+def test_antigravity_row_matches_other_providers_and_settings(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
     payload = {"providers": [up.provider_from_quota_payload(e).to_json()
@@ -54,11 +55,13 @@ def test_antigravity_dials_match_other_providers_and_settings(tour_browser):
       stale:[...document.querySelectorAll('#usageDials .up-name.stale')].map(e=>e.textContent),
       headingTitle:document.querySelector('#usageDials .up-prov:last-of-type .up-name').title,
       accessibleName:document.querySelector('#usageDials .up-prov:last-of-type').ariaLabel,
-      names:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-subname')].map(e=>e.textContent),
-      labels:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-sub > span:first-child')].map(e=>e.textContent),
-      dials:document.querySelectorAll('#usageDials .up-prov:last-of-type .dial').length,
-      dialLabels:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .dial .lab')].map(e=>e.textContent),
-      foreign:document.querySelector('#usageDials .up-prov:last-of-type').textContent.includes('Claude / GPT'),
+      bind:document.querySelector('#usageDials .up-prov:last-of-type .up-bind').textContent,
+      when:document.querySelector('#usageDials .up-prov:last-of-type .up-when').textContent,
+      dials:document.querySelectorAll('#usageDials .up-prov:last-of-type .up-dial').length,
+      dialNumbers:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-num')].map(e=>e.textContent),
+      bars:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-bar-name')].map(e=>e.textContent),
+      barCounts:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-bar-pct')].map(e=>e.textContent),
+      foreign:document.querySelector('#usageDials .up-prov:last-of-type').textContent.includes('Claude and GPT models'),
       untouched:document.querySelector('#usageDials .up-prov:last-of-type').textContent.includes('untouched'),
       foot:document.querySelector('#usageDials .up-foot').textContent,
       source:document.querySelector('#usageDials .up-foot').title
@@ -67,27 +70,36 @@ def test_antigravity_dials_match_other_providers_and_settings(tour_browser):
     assert "Gemini 4 Argon · 7d" in result["title"]
     assert result["headings"] == ["Claude", "Codex", "Antigravity"]
     assert result["stale"] == ["Claude", "Antigravity"]
-    assert result["accessibleName"] == "Antigravity (Gemini), stale"
+    # The row names the window that owns the dial, not the whole provider.
+    assert result["accessibleName"].startswith("Antigravity, Gemini Models 7d at 82 percent left, resets in ")
+    assert result["accessibleName"].endswith("last read 12:00")
     assert result["headingTitle"] == "Antigravity (Gemini) · stale · observed 12:00\nGemini 4 Argon · 7d: 70% left, resets 12:00"
-    assert result["names"] == []
-    assert result["labels"] == []
-    assert result["dialLabels"] == ["5H", "7D"]
+    assert result["bind"] == "Gemini Models 7d"
+    assert result["when"].startswith("in ")
+    assert result["dials"] == 1 and result["dialNumbers"] == ["82%"]
+    assert result["bars"] == ["5h"] and result["barCounts"] == ["100%"]
     assert result["foreign"] is False
     assert result["untouched"] is False
-    assert result["dials"] == 2
-    assert result["foot"] == "Read-only · refreshed every minute"
+    assert result["foot"] == "Read-only, refreshed every minute."
     assert "Antigravity quotas from ORRERY Telemetry" in result["source"]
-    positions = evaluate("""(()=>{
+
+    layout = evaluate("""(()=>{
       const pop=document.getElementById('usagePopover');pop.showPopover();
-      const rects=[...document.querySelectorAll('#usageDials .up-prov:last-of-type .dial')]
-        .map(e=>e.getBoundingClientRect());
+      const box=e=>{const r=e.getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width};};
+      const rows=[...document.querySelectorAll('#usageDials .up-prov')].map(e=>({
+        ...box(e),dial:box(e.querySelector('.up-dial')),head:box(e.querySelector('.up-head'))}));
+      const inner=box(pop);
       pop.hidePopover();
-      return rects.map(r=>({x:r.left,y:r.top,width:r.width,height:r.height}));
+      return {rows,left:inner.left,right:inner.right};
     })()""")
-    assert len(positions) == 2
-    assert all(abs(rect["y"] - positions[0]["y"]) < 1 for rect in positions)
-    assert all(left["x"] + left["width"] <= right["x"]
-               for left, right in zip(positions, positions[1:]))
+    rows = layout["rows"]
+    assert len(rows) == 3
+    assert all(a["bottom"] <= b["top"] + 1 for a, b in zip(rows, rows[1:]))
+    assert all(abs(row["left"] - rows[0]["left"]) < 1 for row in rows)
+    # The dial never collides with the text column, and rows stay inside the sheet.
+    assert all(row["dial"]["right"] <= row["head"]["left"] for row in rows)
+    assert all(row["left"] >= layout["left"] and row["left"] + row["width"] <= layout["right"] for row in rows)
 
     result = evaluate("""(()=>{
       renderUsageSettings();
@@ -248,11 +260,11 @@ def test_antigravity_model_group_is_rendered_as_text(tour_browser):
         {"id": "named", "label": name + " · 7d", "remaining_percent": 42}]}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     assert evaluate("""(()=>({
-      label:document.querySelector('#usageDials .dial .lab').textContent,
-      title:document.querySelector('#usageDials .dial .lab').title,
-      markup:document.querySelector('#usageDials .dial .lab').children.length,
+      label:document.querySelector('#usageDials .up-bind').textContent,
+      title:document.querySelector('#usageDials .up-dial').title,
+      markup:document.querySelector('#usageDials .up-bind').children.length,
       executed:window.__usageInjected===true
-    }))()""") == {"label": "7D", "title": name + " · 7d", "markup": 0, "executed": False}
+    }))()""") == {"label": name + " 7d", "title": name + " · 7d: 42% left", "markup": 0, "executed": False}
 
 
 def test_antigravity_windows_are_grouped_and_argon_is_not_binding(tour_browser):
@@ -269,16 +281,18 @@ def test_antigravity_windows_are_grouped_and_argon_is_not_binding(tour_browser):
     result = evaluate("""(()=>({
         pill:document.querySelector('#usageBtn [data-provider="antigravity"] b').textContent,
         title:document.querySelector('#usageBtn [data-provider="antigravity"]').title,
-        labels:[...document.querySelectorAll('#usageDials .dial .lab')].map(e=>e.textContent),
-        mainReset:document.querySelector('#usageDials .up-reset').textContent,
-        foreign:document.querySelector('#usageDials').textContent.includes('Claude / GPT')
+        bind:document.querySelector('#usageDials .up-bind').textContent,
+        reset:document.querySelector('#usageDials .up-when').textContent,
+        bars:[...document.querySelectorAll('#usageDials .up-bar-name')].map(e=>e.textContent),
+        foreign:document.querySelector('#usageDials').textContent.includes('Claude and GPT models')
     }))()""")
     assert result["pill"] == "76%"
     assert "Gemini 4 Argon · 7d" in result["title"]
-    assert result["labels"] == ["5H", "7D"]
-    assert result["mainReset"].startswith("next reset 5h · ")
-    assert result["foreign"] is True
-
+    # The dial takes the closest window; the wider one keeps its own bar.
+    assert result["bind"] == "Gemini Models 7d"
+    assert result["reset"].startswith("in ")
+    assert result["bars"] == ["5h"]
+    assert result["foreign"] is False
 
 
 def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
@@ -289,11 +303,13 @@ def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
     ]}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     result = evaluate("""(()=>({
-        dials:[...document.querySelectorAll('#usageDials .dial .n')].map(e=>e.textContent),
+        dials:[...document.querySelectorAll('#usageDials .up-num')].map(e=>e.textContent),
+        bars:[...document.querySelectorAll('#usageDials .up-bar-pct')].map(e=>e.textContent),
         text:document.querySelector('#usageDials').textContent,
         extra:document.querySelector('#usageDials .up-name').title
     }))()""")
-    assert result["dials"] == ["100%", "100%"]
+    assert result["dials"] == ["100%"]
+    assert result["bars"] == ["100%"]
     assert "Gemini 4 Argon · 7d: 100% left" in result["extra"]
     assert "untouched" not in result["text"]
 
@@ -305,11 +321,12 @@ def test_antigravity_third_party_only_does_not_fake_gemini_quota(tour_browser):
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     result = evaluate("""(()=>({
         value:document.querySelector('#usageBtn [data-provider="antigravity"] b').textContent,
-        dials:document.querySelectorAll('#usageDials .dial').length,
-        body:document.querySelector('#usageDials').textContent,
-        groups:[...document.querySelectorAll('#usageDials .up-quota-group-name')].map(e=>e.textContent)
+        dials:document.querySelectorAll('#usageDials .up-dial').length,
+        glyphs:[...document.querySelectorAll('#usageDials .up-num')].map(e=>e.textContent),
+        missing:document.querySelectorAll('#usageDials .up-missing').length,
+        body:document.querySelector('#usageDials').textContent
     }))()""")
-    assert result["value"] == "100%"
-    assert result["dials"] == 1
-    assert "Claude / GPT" in result["body"]
-    assert result["groups"] == ["Claude / GPT"]
+    assert result["value"] == "—"
+    # Nothing is drawn as a quota: the row reads as "no reading", not as 0%.
+    assert result["dials"] == 1 and result["glyphs"] == ["?"] and result["missing"] == 1
+    assert "%" not in result["body"]
