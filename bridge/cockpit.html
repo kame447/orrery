@@ -6510,6 +6510,7 @@ function usageClock(ts){if(!ts)return'';const d=new Date(ts*1000);
 const USAGE_REASON={sign_in_required:'sign in to Claude Code',codex_not_found:'codex not on PATH',
   probe_failed:'not reachable',rate_limited:'rate limited, retrying later',no_windows_returned:'no windows returned',
   telemetry_unavailable:'telemetry is not answering',provider_not_reported:'not reported by telemetry',
+  consumer_quota_official_app_only:'not readable here · see the Antigravity app',
   balance_key_unavailable:'no balance key is configured',balance_invalid_response:'the balance reply was unreadable'};
 // Slice the decimal text: binary floats can lose cents or round balances up.
 // The always-visible pill uses whole dollars; the open ledger uses cents.
@@ -6765,7 +6766,9 @@ function renderUsagePopover(opening=false){
   const foot=document.createElement('div');foot.className='up-foot';
   foot.textContent='Read-only, refreshed every minute.';
   foot.title='Claude: OAuth usage endpoint. Codex: app server.'
-    +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
+    +(providers.some(p=>p.provider==='antigravity'&&p.reason==='consumer_quota_official_app_only')
+      ?' Antigravity quota is not collected; see the official app.'
+      :providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances from ORRERY Telemetry.':'');
   body.replaceChildren(...rows,foot);}
 

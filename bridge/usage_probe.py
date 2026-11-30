@@ -425,6 +425,12 @@ class UsageCache:
     def put(self, snapshot: ProviderUsage, now: float) -> ProviderUsage:
         with self.lock:
             previous = self.entries.get(snapshot.provider)
+            if (snapshot.provider == "antigravity" and snapshot.status == "unavailable"
+                    and snapshot.reason == "consumer_quota_official_app_only"):
+                # A deliberate end to collection is not a transient probe failure.
+                self.blocked_until.pop(snapshot.provider, None)
+                self.entries[snapshot.provider] = (now, snapshot)
+                return snapshot
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
             if snapshot.status == "stale" and snapshot.windows and snapshot.observed_at is not None and (

@@ -331,3 +331,30 @@ def test_antigravity_third_party_only_does_not_fake_gemini_quota(tour_browser):
     # The third-party pool is a real reading, but must not be labelled Gemini.
     assert result["dials"] == 1 and result["glyphs"] == ["100%"] and result["missing"] == 0
     assert "Claude and GPT models 7d" in result["body"] and "Gemini Models" not in result["body"]
+
+
+def test_official_app_only_replaces_cached_windows():
+    dashboard = Dashboard({"providers": QUOTAS + [ANTIGRAVITY]})
+    request = request_for(dashboard)
+    assert get_usage(request)[-1]["windows"]
+    dashboard.payload = {"providers": QUOTAS + [{
+        "provider": "antigravity", "status": "unavailable",
+        "reason": "consumer_quota_official_app_only", "buckets": [],
+    }]}
+    request.query = {"refresh": "1"}
+    stopped = get_usage(request)[-1]
+    assert stopped["status"] == "unavailable"
+    assert stopped["reason"] == "consumer_quota_official_app_only"
+    assert stopped["windows"] == []
+    dashboard.payload = None
+    assert get_usage(request)[-1] == stopped
+
+
+def test_official_app_only_row_explains_unavailable(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entry = {"provider": "antigravity", "status": "unavailable",
+             "reason": "consumer_quota_official_app_only", "buckets": []}
+    usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
+    assert "see the Antigravity app" in evaluate("document.querySelector('#usageDials .up-empty').textContent")
+    assert "not collected" in evaluate("document.querySelector('#usageDials .up-foot').title")
