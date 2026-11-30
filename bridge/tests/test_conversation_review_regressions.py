@@ -124,7 +124,7 @@ def cockpit(request):
     js.storage_bootstrap = storage_bootstrap["identifier"]
     try:
         client.call("Page.navigate", url=f"http://127.0.0.1:{server.server_port}/cockpit.html")
-        wait("typeof conversationView!=='undefined'&&typeof createPane==='function'")
+        wait("document.readyState==='complete'&&typeof conversationView!=='undefined'&&typeof createPane==='function'&&typeof OrreryColorTheme!=='undefined'")
         # HTTP-only fixture: keep a generated paste/Enter on the same socket.
         # Explicit connection-loss regressions still replace socket themselves.
         js("clearTimeout(reconnectTimer);scheduleReconnect=()=>{}")
