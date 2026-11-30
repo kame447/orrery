@@ -60,7 +60,11 @@ def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
     buttons = js(HEAD)
     assert [b['label'] for b in buttons] == ['Reply with reference', 'Full screen', 'Reveal in file manager', 'Close preview']
     assert all(b['text'] == '' and b['svg'] == 1 for b in buttons)
-    assert all(b['title'] == b['label'] for b in buttons)
+    # Opening a preview focuses Close. The shared tooltip temporarily parks
+    # its native title while focused; assert the restored labels after blur.
+    js("document.querySelector('.conversation-preview-content').focus()")
+    wait("[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].every(b=>b.title===b.getAttribute('aria-label'))")
+    assert all(b['title'] == b['label'] for b in js(HEAD))
     assert len({b['top'] for b in buttons}) == 1
     assert all(b['w'] == b['h'] for b in buttons)
     assert js("document.querySelector('.conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
