@@ -555,7 +555,7 @@ def test_graph_captions_fit_dense_layout_and_keep_the_full_name(mini_browser, mo
     assert result[1] == dict(expected, role='Fixture release review')
 
 
-def test_mini_mail_edges_stay_straight_and_portraits_mask_them(mini_browser):
+def test_mini_mail_edges_stay_straight_and_clear_portraits_without_masks(mini_browser):
     client, evaluate = mini_browser
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
@@ -581,23 +581,23 @@ def test_mini_mail_edges_stay_straight_and_portraits_mask_them(mini_browser):
           const p=blocked.getPointAtLength(length*i/100);
           return Math.hypot(x-p.x,y-p.y);
         }));
-        const midpoint=path=>path.getPointAtLength(path.getTotalLength()/2);
+        const samples=path=>[.1,.3,.7,.9].map(t=>path.getPointAtLength(t*path.getTotalLength()));
         return {clear:clear.includes(' L '),bent:blocked.getAttribute('d').includes(' Q '),
-          masked:blocked.closest('.orrery-comm-layer').getAttribute('mask')==='url(#mini-edge-cutouts)',
+          maskFree:!blocked.closest('[mask]'),
           selectedMatches:focus().getAttribute('d')===blocked.getAttribute('d'),
-          clearance,midpoint:midpoint(blocked),focus,midpointOf:midpoint};
+          clearance,points:samples(blocked),focus,samplePath:samples};
       });
       route('Zulu');
-      return graphs.map(({focus,midpointOf,midpoint,...rest})=>{
-        const reverse=midpointOf(focus());
-        return {...rest,reverseMatches:Math.hypot(midpoint.x-reverse.x,midpoint.y-reverse.y)<.01};
+      return graphs.map(({focus,samplePath,points,...rest})=>{
+        const reverse=samplePath(focus()).reverse();
+        return {...rest,reverseMatches:points.every((p,i)=>Math.hypot(p.x-reverse[i].x,p.y-reverse[i].y)<.05)};
       });
     })()""")
     mini, planet = result
     for graph in result:
         assert graph['clear'], graph
         assert graph['selectedMatches'] and graph['reverseMatches'], graph
-    assert mini['masked'] and not mini['bent'] and 6 < mini['clearance'] < 10, mini
+    assert mini['maskFree'] and not mini['bent'] and mini['clearance'] >= 16.9, mini
     assert planet['bent'] and planet['clearance'] >= 32, planet
 
 

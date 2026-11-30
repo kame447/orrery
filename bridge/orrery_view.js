@@ -618,8 +618,6 @@ function updateMiniEdgeGeometry(edge,d,opacity){
 }
 function updateSurfaceGeometry(surface){
   surface.states.forEach((state,name)=>{
-    const cutout=surface.edgeCutouts?.get(name);
-    if(cutout){cutout.setAttribute('cx',state.x);cutout.setAttribute('cy',state.y);}
     const node=surface.nodes.get(name);
     if(node){
       const dx=state.x-state.baseX,dy=state.y-state.baseY;
@@ -637,7 +635,7 @@ function updateSurfaceGeometry(surface){
     if(surface===miniMotion){
       const offset=surface.edgeOffsets.get(pairKey(from.name,to.name));
       const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions,offset);
-      updateMiniEdgeGeometry(edge,curve.d,opacity);
+      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions),opacity);
     }else edge.style.opacity=String(opacity);
     edge.setAttribute('x1',from.x);edge.setAttribute('y1',from.y);
     edge.setAttribute('x2',to.x);edge.setAttribute('y2',to.y);
@@ -651,7 +649,7 @@ function updateSurfaceGeometry(surface){
     const life=Number(edge.dataset.life||0);
     const opacity=Math.min(from.opacity,to.opacity);
     if(surface===miniMotion){
-      updateMiniEdgeGeometry(edge,curve.d,opacity);
+      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions),opacity);
       edge.style.setProperty('--mini-edge-core-opacity',(.64+.28*life).toFixed(3));
     }else{
       edge.setAttribute('d',curve.d);
@@ -671,8 +669,6 @@ function finishSurfaceMotion(surface){
   });
   removing.forEach(name=>{
     const node=surface.nodes.get(name);if(node)node.remove();
-    surface.edgeCutouts?.get(name)?.remove();
-    surface.edgeCutouts?.delete(name);
     surface.nodes.delete(name);surface.states.delete(name);surface.positions.delete(name);
   });
   surface.active=false;surface.settledFrames=0;
@@ -771,7 +767,6 @@ function restoreEdgeFocus(container,key){
 }
 function drawSpawnEdges(target,layout,large){
   const layer=svgEl('g',{class:'orrery-spawn-layer'});
-  if(!large)layer.setAttribute('mask','url(#mini-edge-cutouts)');
   layout.parentOf.forEach((parent,child)=>{
     const from=layout.positions.get(parent),to=layout.positions.get(child);
     if(!from||!to)return;
@@ -1347,18 +1342,7 @@ function renderMini({recenter=false}={}){
   miniMaxZoom=Math.max(MINI_MAX_ZOOM,zoom*1.25);
   miniZoom=miniViewAdjusted?Math.min(miniMaxZoom,miniZoom):zoom;
   const flights=preservedMailEffects(miniSvg);
-  // Keep the referenced SVG mask resource alive across frequent roster
-  // redraws. Do not detach a fragment target while its layers are being
-  // painted. Portrait clips are transient.
-  const defs=[...miniSvg.children].find(child=>child.localName==='defs')||svgEl('defs');
-  if(!defs.parentNode)miniSvg.appendChild(defs);
-  const mask=defs.querySelector('#mini-edge-cutouts')||svgEl('mask',{
-    id:'mini-edge-cutouts',maskUnits:'userSpaceOnUse',maskContentUnits:'userSpaceOnUse',
-    'mask-type':'luminance',
-  });
-  if(!mask.parentNode)defs.appendChild(mask);
-  for(const child of [...miniSvg.children])if(child!==defs)child.remove();
-  for(const child of [...defs.children])if(child!==mask)child.remove();
+  miniSvg.replaceChildren();
   // A rebuilt ring starts at the document's current phase so frequent
   // roster or layout updates cannot keep resetting it to the first frame.
   miniSvg.style.setProperty('--mini-working-ring-delay',`${-performance.now()}ms`);
@@ -1371,18 +1355,11 @@ function renderMini({recenter=false}={}){
   miniSvg.setAttribute('aria-label',layout.networkFocus
     ?`Telemetry network for ${layout.networkFocus}, ${miniNetworkDepth} hops`
     :'Live agent spawn and communication graph');
-  mask.setAttribute('x','0');mask.setAttribute('y','0');
-  mask.setAttribute('width',layout.width);mask.setAttribute('height',layout.height);
-  mask.replaceChildren(svgEl('rect',{width:layout.width,height:layout.height,fill:'white'}));
-  miniMotion.edgeCutouts=new Map();
-  miniMotion.states.forEach((state,name)=>{
-    const cutout=svgEl('circle',{cx:state.x,cy:state.y,r:MINI_PORTRAIT_CLEARANCE*dimensions.nodeScale,fill:'black'});
-    mask.appendChild(cutout);
-    miniMotion.edgeCutouts.set(name,cutout);
-  });
-  miniSvg.appendChild(svgEl('g',{class:'orrery-history-layer',mask:'url(#mini-edge-cutouts)'}));
+  const defs=svgEl('defs');
+  miniSvg.appendChild(defs);
+  miniSvg.appendChild(svgEl('g',{class:'orrery-history-layer'}));
   const spawnLayer=drawSpawnEdges(miniSvg,layout,false);
-  miniSvg.appendChild(svgEl('g',{class:'orrery-comm-layer',mask:'url(#mini-edge-cutouts)'}));
+  miniSvg.appendChild(svgEl('g',{class:'orrery-comm-layer'}));
   const nodes=svgEl('g',{class:'orrery-node-layer'});
   let index=0;
   miniMotion.nodes.clear();
@@ -1733,6 +1710,38 @@ function segmentNearNode(from,to,node,radius){
   const t=Math.max(0,Math.min(1,(x*dx+y*dy)/(dx*dx+dy*dy||1)));
   return (x-dx*t)**2+(y-dy*t)**2<=radius*radius;
 }
+// Mini edges are straight, including parallel offsets. Clip their geometry
+// against the portrait circles instead of masking an entire SVG layer.
+// This also preserves the visible stroke on embedded WebKit surfaces where
+// a fragment mask can suppress every link while leaving the nodes intact.
+function clipMiniSegment(from,to,positions,radius){
+  const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy);
+  if(length<1e-6)return '';
+  const ux=dx/length,uy=dy/length,hidden=[];
+  for(const node of positions.values()){
+    const x=node.x-from.x,y=node.y-from.y;
+    if(node.x<Math.min(from.x,to.x)-radius||node.x>Math.max(from.x,to.x)+radius||
+       node.y<Math.min(from.y,to.y)-radius||node.y>Math.max(from.y,to.y)+radius)continue;
+    const perpendicular=x*uy-y*ux;
+    if(Math.abs(perpendicular)>=radius)continue;
+    const center=x*ux+y*uy,half=Math.sqrt(radius*radius-perpendicular*perpendicular);
+    const start=Math.max(0,center-half),end=Math.min(length,center+half);
+    if(end>start)hidden.push([start,end]);
+  }
+  hidden.sort((a,b)=>a[0]-b[0]);
+  const point=t=>`${from.x+ux*t} ${from.y+uy*t}`;
+  const paths=[];let cursor=0;
+  for(const [start,end] of hidden){
+    if(start>cursor+1e-6)paths.push(`M ${point(cursor)} L ${point(start)}`);
+    cursor=Math.max(cursor,end);
+  }
+  if(length>cursor+1e-6)paths.push(`M ${point(cursor)} L ${point(length)}`);
+  return paths.join(' ');
+}
+function miniVisibleEdgePath(curve,positions){
+  return clipMiniSegment(curve.point(0),curve.point(1),positions,
+    MINI_PORTRAIT_CLEARANCE*miniAppearance.nodeSize/100);
+}
 function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
   const dx=to.x-from.x,dy=to.y-from.y;
   const straight={
@@ -1787,7 +1796,6 @@ function renderMailFocus(surface){
   const from=surface.states.get(activeMailRoute.sender);
   if(!layer){
     layer=svgEl('g',{class:'orrery-mail-focus','aria-hidden':'true'});
-    if(surface===miniMotion)layer.setAttribute('mask','url(#mini-edge-cutouts)');
     target.insertBefore(layer,target.querySelector('.orrery-node-layer'));
   }
   layer.replaceChildren();
@@ -1802,10 +1810,15 @@ function renderMailFocus(surface){
     const t=Math.max(.45,1-(dimensions.large?27:18*miniAppearance.nodeSize/100)/Math.max(distance,1));
     const tip=curve.point(t),base=curve.point(t-.05);
     const angle=Math.atan2(tip.y-base.y,tip.x-base.x),length=dimensions.large?9:5;
-    const wing=turn=>`${tip.x-length*Math.cos(angle+turn)} ${tip.y-length*Math.sin(angle+turn)}`;
+    const wing=turn=>({x:tip.x-length*Math.cos(angle+turn),y:tip.y-length*Math.sin(angle+turn)});
+    const left=wing(.58),right=wing(-.58);
+    const mini=surface===miniMotion;
+    const radius=MINI_PORTRAIT_CLEARANCE*miniAppearance.nodeSize/100;
     layer.append(
-      svgEl('path',{d:curve.d}),
-      svgEl('path',{d:`M ${wing(.58)} L ${tip.x} ${tip.y} L ${wing(-.58)}`})
+      svgEl('path',{d:mini?miniVisibleEdgePath(curve,surface.positions):curve.d}),
+      svgEl('path',{d:mini?
+        [clipMiniSegment(left,tip,surface.positions,radius),clipMiniSegment(tip,right,surface.positions,radius)].join(' '):
+        `M ${left.x} ${left.y} L ${tip.x} ${tip.y} L ${right.x} ${right.y}`})
     );
   }
 }

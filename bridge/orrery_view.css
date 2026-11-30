@@ -63,14 +63,14 @@
   fill:none;pointer-events:none;vector-effect:non-scaling-stroke;transition:stroke-opacity 160ms;
 }
 .orrery-mail-edge-halo{
-  stroke:var(--ink);stroke-opacity:var(--mini-edge-halo-opacity);
-  stroke-width:min(var(--mini-edge-halo-max),var(--mini-edge-volume-width,2px));
+  stroke:var(--ink,#ece5d6);stroke-opacity:var(--mini-edge-halo-opacity,.12);
+  stroke-width:2px;stroke-width:min(var(--mini-edge-halo-max,7px),var(--mini-edge-volume-width,2px));
 }
 .orrery-mail-edge > .orrery-mail-edge-core{
-  stroke:var(--ink);stroke-width:var(--mini-edge-core-width);
-  stroke-opacity:max(var(--mini-edge-opacity-floor),var(--mini-edge-core-opacity,.58));
+  stroke:var(--ink,#ece5d6);stroke-width:var(--mini-edge-core-width,1px);
+  stroke-opacity:.58;stroke-opacity:max(var(--mini-edge-opacity-floor,.5),var(--mini-edge-core-opacity,.58));
 }
-.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber)}
+.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a)}
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
 .orrery-mail-edge-hit{
   fill:none;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;
@@ -83,11 +83,11 @@
 }
 .mini-edge-subject:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 .miniorrery.has-node-edge-highlight .orrery-mail-edge:not(.is-incident,:hover,:focus-visible)>.orrery-mail-edge-core{
-  stroke-opacity:var(--mini-edge-opacity-floor);
+  stroke-opacity:var(--mini-edge-opacity-floor,.5);
 }
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{stroke-opacity:.98}
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-halo{
-  stroke-opacity:calc(var(--mini-edge-halo-opacity) * 1.3);
+  stroke-opacity:calc(var(--mini-edge-halo-opacity,.12) * 1.3);
 }
 .orrery-agent,.orrery-expand{cursor:pointer;outline:none}
 .orrery-hit{fill:transparent;stroke:none}
