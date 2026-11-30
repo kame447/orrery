@@ -145,7 +145,11 @@ class ApprovalCoordinator:
 
     @staticmethod
     def _content(parsed):
-        return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']), parsed.get('position'))
+        # Numbered dialogs can share a prompt and options but identify a
+        # different resource in their detail lines. Keep those details bound
+        # to the receipt without treating focus or redraws as new requests.
+        return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
+                parsed.get('position'), parsed.get('context'))
 
     @staticmethod
     def _ready(token, parsed):

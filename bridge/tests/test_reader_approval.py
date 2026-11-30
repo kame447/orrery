@@ -447,3 +447,28 @@ def test_numbered_choice_survives_redraw_but_not_a_changed_dialog(tmp_path):
         refused=await coordinator.answer('%1','peer',other['token'],2,'changed')
         assert refused['state'] in ('changed','refused') and b.writes==[['Enter']]
     asyncio.run(run())
+
+@pytest.mark.parametrize('change', ['detail', 'unrelated-history', 'selection'])
+def test_numbered_choice_receipt_is_bound_to_dialog_details(tmp_path, change):
+    async def run():
+        b=Bridge(tmp_path);b.screen=CHOICE2;b.command='claude'
+        c=_choice_coordinator(b)
+        first=await c.inspect('%1','peer')
+        assert first['state']=='ready'
+        result=await c.answer('%1','peer',first['token'],2,'first-detail')
+        assert result['state']=='sent'
+        if change=='detail':
+            b.screen=CHOICE2.replace('example.invalid/artifact','example.invalid/another')
+            next_=await c.inspect('%1','peer')
+            assert next_['state']=='ready', next_
+            assert next_['token']!=first['token']
+            assert next_['context']!=first['context']
+            b.screen=CHOICE2
+            refused=await c.answer('%1','peer',next_['token'],1,'old-detail')
+            assert refused['state'] in ('changed','refused')
+        else:
+            b.screen=('previous output\n'+CHOICE2 if change=='unrelated-history' else
+                      CHOICE2.replace('❯ 1.','  1.').replace('  2.','❯ 2.'))
+            assert (await c.inspect('%1','peer'))['state']=='sent'
+        assert b.writes==[['Down','Enter']]
+    asyncio.run(run())
