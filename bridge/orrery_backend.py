@@ -806,7 +806,7 @@ BACKEND_COMMIT = _checkout_commit()
 # app window and browser tabs. Drafts, histories and caches stay per window.
 # Mirrors SYNC_RE in bridge/prefs_sync.js.
 PREFS_KEY_RE = re.compile(
-    r"^(oc-(term-|mini-|split-|pinned-|settings-|button-)|oc-mail-(view|layout-v1)$|orrery\.(color-theme|spawn-advanced)"
+    r"^(oc-(term-|mini-|split-|pinned-|settings-)|oc-mail-(view|layout-v1)$|orrery\.(color-theme|spawn-advanced)"
     r"|orrery\.demo\.shared\.v1$|agentstack\.theme-profile\.v1\.state$|agentdash\.(netparams|netctl|holdMs))"
 )
 PREFS_MAX_VALUE = 16 * 1024
@@ -2370,6 +2370,11 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
 
 CONVERSATION_DASHBOARD_KEY = web.AppKey("conversation_dashboard", dict)
 CONVERSATION_UNCHANGED_KEY = web.AppKey("conversation_unchanged", UnchangedPolls)
+# Which Mail scope the dashboard reports. A successful answer is trusted for a
+# minute; a failed one is retried on the next request.
+DASHBOARD_SCOPE_KEY = web.AppKey("dashboard_scope", dict)
+DASHBOARD_SCOPE_SECONDS = 60.0
+DASHBOARD_SCOPE_TIMEOUT = 2.0
 DASHBOARD_VERSION_SECONDS = 60.0
 CONVERSATION_WAIT_SECONDS = 25
 CONVERSATION_WAIT_STEP = 0.25
@@ -5390,6 +5395,128 @@ def mail_connection() -> sqlite3.Connection:
     return connection
 
 
+SCOPE_PROJECT = "project"
+SCOPE_INSTANCE = "instance"
+
+
+@dataclass(frozen=True)
+class MailScope:
+    """How this cockpit names the one Mail project it may read.
+
+    ``project`` keeps the historical human key. ``instance`` is the single-scope
+    runtime: the key no longer exists, so the one project row is the scope.
+    """
+
+    mode: str = SCOPE_PROJECT
+    project_key: str | None = None
+    mail_instance_id: str | None = None
+
+
+class MailScopeUnavailable(RuntimeError):
+    """The configured Mail DB cannot prove the dashboard's reported scope."""
+
+
+def parse_scope_mode(payload: Any) -> str:
+    """Read scope_mode from a dashboard /api/version answer.
+
+    Older Telemetry does not send the field; that answer means the historical
+    project scope, never an error.
+    """
+    mode = payload.get("scope_mode") if isinstance(payload, dict) else None
+    return SCOPE_INSTANCE if mode == SCOPE_INSTANCE else SCOPE_PROJECT
+
+
+async def dashboard_scope_mode(request: web.Request) -> MailScope:
+    shared = request.app.get(DASHBOARD_SCOPE_KEY)
+    now = asyncio.get_running_loop().time()
+    cached = shared.get("mode") if shared is not None else None
+    if cached and now - cached[0] < DASHBOARD_SCOPE_SECONDS:
+        return cached[1]
+
+    async def fetch() -> MailScope:
+        try:
+            async with request.app[HTTP_SESSION_KEY].get(
+                DASHBOARD_URL + "/api/version",
+                timeout=ClientTimeout(total=DASHBOARD_SCOPE_TIMEOUT),
+            ) as response:
+                if response.status == 503:
+                    error = await response.json()
+                    if isinstance(error, dict) and error.get("error") == "mail_instance_scope_unavailable":
+                        raise MailScopeUnavailable("mail_instance_scope_unavailable")
+                if response.status != 200:
+                    raise ValueError("scope_unavailable")
+                payload = await response.json()
+        except (ClientError, asyncio.TimeoutError, ValueError, TypeError):
+            # No confirmed answer: answer as the historical scope and let the
+            # next mail request ask again instead of pinning the guess.
+            raise LookupError("scope_unknown") from None
+        mode = parse_scope_mode(payload)
+        if mode == SCOPE_INSTANCE:
+            identity = payload.get("mail_instance_id")
+            if not isinstance(identity, str) or not re.fullmatch(
+                r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", identity
+            ):
+                identity = None
+            return MailScope(mode=mode, mail_instance_id=identity)
+        return MailScope(mode=SCOPE_PROJECT)
+
+    try:
+        mode = await fetch()
+    except MailScopeUnavailable:
+        # Explicit instance-scope refusal is not an old dashboard response.
+        # Do not cache the refusal or fall back to a project-key read.
+        return MailScope(mode=SCOPE_INSTANCE)
+    except LookupError:
+        return MailScope(mode=SCOPE_PROJECT)
+    if shared is not None:
+        shared["mode"] = (asyncio.get_running_loop().time(), mode)
+    return mode
+
+
+async def mail_scope(request: web.Request) -> MailScope | None:
+    """The scope for this read; None means the historical key is missing."""
+    scope = await dashboard_scope_mode(request)
+    if scope.mode == SCOPE_INSTANCE:
+        return scope
+    if MAIL_PROJECT_KEY is None:
+        return None
+    return MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
+
+
+def mail_project_filter(
+    connection: sqlite3.Connection, scope: MailScope
+) -> tuple[str, tuple[Any, ...]]:
+    """The SQL condition for one scope, and its parameters.
+
+    Instance scope is resolved inside the same connection as the read. A
+    database that does not hold exactly one project is refused instead of
+    guessing one, so two projects can never be mixed into one feed.
+    """
+    if scope.mode == SCOPE_INSTANCE:
+        # Match the advertised instance and cutover marker in the same read
+        # snapshot as the message query, including after a cached version reply.
+        if scope.mail_instance_id is None:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        try:
+            connection.execute("BEGIN")
+            identity = connection.execute(
+                "SELECT instance_id FROM mail_instances WHERE id=1"
+            ).fetchone()
+            mode = connection.execute(
+                "SELECT value FROM namespace_metadata WHERE key='scope_mode'"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable") from exc
+        if (identity is None or identity[0] != scope.mail_instance_id
+                or mode is None or mode[0] != SCOPE_INSTANCE):
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        ids = [int(row[0]) for row in connection.execute("SELECT id FROM projects LIMIT 2")]
+        if len(ids) != 1:
+            raise MailScopeUnavailable("scope_not_single_project")
+        return "p.id = ?", (ids[0],)
+    return "p.human_key = ?", (scope.project_key,)
+
+
 def aggregate_mail_rows(
     rows: list[sqlite3.Row],
     *,
@@ -5424,9 +5551,12 @@ def aggregate_mail_rows(
     return list(messages.values())
 
 
-def query_mail_recent(limit: int, agent: str | None) -> list[dict[str, Any]]:
+def query_mail_recent(
+    limit: int, agent: str | None, scope: MailScope | None = None
+) -> list[dict[str, Any]]:
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
     agent_filter = ""
-    params: list[Any] = [MAIL_PROJECT_KEY]
+    extra: list[Any] = []
     if agent:
         agent_filter = """
           AND (
@@ -5440,9 +5570,11 @@ def query_mail_recent(limit: int, agent: str | None) -> list[dict[str, Any]]:
               )
           )
         """
-        params.extend((agent, agent))
-    params.append(limit)
+        extra.extend((agent, agent))
+    extra.append(limit)
     with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
+        params = [*project_params, *extra]
         rows = connection.execute(
             f"""
             WITH picked AS (
@@ -5457,7 +5589,7 @@ def query_mail_recent(limit: int, agent: str | None) -> list[dict[str, Any]]:
                 FROM messages m
                 JOIN projects p ON p.id = m.project_id
                 JOIN agents sa ON sa.id = m.sender_id
-                WHERE p.human_key = ?
+                WHERE {project_filter}
                 {agent_filter}
                 ORDER BY m.created_ts DESC, m.id DESC
                 LIMIT ?
@@ -5484,10 +5616,14 @@ def query_mail_recent(limit: int, agent: str | None) -> list[dict[str, Any]]:
     return aggregate_mail_rows(rows)
 
 
-def query_mail_message(message_id: int) -> dict[str, Any] | None:
+def query_mail_message(
+    message_id: int, scope: MailScope | None = None
+) -> dict[str, Any] | None:
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
     with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
         rows = connection.execute(
-            """
+            f"""
             SELECT m.id,
                    CAST(strftime('%s', m.created_ts) AS INTEGER) AS ts,
                    m.subject,
@@ -5502,20 +5638,24 @@ def query_mail_message(message_id: int) -> dict[str, Any] | None:
             JOIN agents sa ON sa.id = m.sender_id
             LEFT JOIN message_recipients mr ON mr.message_id = m.id
             LEFT JOIN agents ra ON ra.id = mr.agent_id
-            WHERE p.human_key = ?
+            WHERE {project_filter}
               AND m.id = ?
             ORDER BY mr.kind, ra.name
             """,
-            (MAIL_PROJECT_KEY, message_id),
+            (*project_params, message_id),
         ).fetchall()
     messages = aggregate_mail_rows(rows, include_body=True)
     return messages[0] if messages else None
 
 
-def query_mail_thread(thread_id: str, limit: int) -> list[dict[str, Any]]:
+def query_mail_thread(
+    thread_id: str, limit: int, scope: MailScope | None = None
+) -> list[dict[str, Any]]:
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
     with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
         rows = connection.execute(
-            """
+            f"""
             WITH picked AS (
                 SELECT m.id,
                        CAST(strftime('%s', m.created_ts) AS INTEGER) AS ts,
@@ -5528,7 +5668,7 @@ def query_mail_thread(thread_id: str, limit: int) -> list[dict[str, Any]]:
                 FROM messages m
                 JOIN projects p ON p.id = m.project_id
                 JOIN agents sa ON sa.id = m.sender_id
-                WHERE p.human_key = ?
+                WHERE {project_filter}
                   AND m.thread_id = ?
                 ORDER BY m.created_ts ASC, m.id ASC
                 LIMIT ?
@@ -5550,7 +5690,7 @@ def query_mail_thread(thread_id: str, limit: int) -> list[dict[str, Any]]:
                      mr.kind,
                      ra.name
             """,
-            (MAIL_PROJECT_KEY, thread_id, limit),
+            (*project_params, thread_id, limit),
         ).fetchall()
     return aggregate_mail_rows(rows)
 
@@ -5573,6 +5713,17 @@ def mail_project_not_configured(*, include_messages: bool) -> web.Response:
     if include_messages:
         payload["messages"] = []
     return web.json_response(payload)
+
+
+def mail_scope_unavailable(*, include_messages: bool, reason: str) -> web.Response:
+    """Refuse reads when the local Mail DB cannot prove instance scope."""
+    payload: dict[str, Any] = {
+        "ok": False,
+        "error": reason,
+    }
+    if include_messages:
+        payload["messages"] = []
+    return web.json_response(payload, status=409 if reason == "scope_not_single_project" else 503)
 
 
 async def fresh_mail(request: web.Request, route: str) -> web.Response:
@@ -5649,12 +5800,15 @@ async def serve_mail_recent(request: web.Request) -> web.Response:
         limit = parse_mail_limit(request, 40)
     except ValueError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
-    if MAIL_PROJECT_KEY is None:
+    scope = await mail_scope(request)
+    if scope is None:
         return mail_project_not_configured(include_messages=True)
     agent = request.query.get("agent") or None
     now = int(time.time())
     try:
-        messages = await asyncio.to_thread(query_mail_recent, limit, agent)
+        messages = await asyncio.to_thread(query_mail_recent, limit, agent, scope)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=True, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     return web.json_response({"ok": True, "now": now, "messages": messages})
@@ -5671,10 +5825,13 @@ async def serve_mail_message(request: web.Request) -> web.Response:
             {"ok": False, "error": "id must be an integer"},
             status=400,
         )
-    if MAIL_PROJECT_KEY is None:
+    scope = await mail_scope(request)
+    if scope is None:
         return mail_project_not_configured(include_messages=False)
     try:
-        message = await asyncio.to_thread(query_mail_message, message_id)
+        message = await asyncio.to_thread(query_mail_message, message_id, scope)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=False, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     if message is None:
@@ -5698,11 +5855,14 @@ async def serve_mail_thread(request: web.Request) -> web.Response:
         limit = parse_mail_limit(request, 50)
     except ValueError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
-    if MAIL_PROJECT_KEY is None:
+    scope = await mail_scope(request)
+    if scope is None:
         return mail_project_not_configured(include_messages=True)
     now = int(time.time())
     try:
-        messages = await asyncio.to_thread(query_mail_thread, thread_id, limit)
+        messages = await asyncio.to_thread(query_mail_thread, thread_id, limit, scope)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=True, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     return web.json_response({"ok": True, "now": now, "messages": messages})
@@ -6061,6 +6221,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
+    "protected_folders.js",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
@@ -6103,6 +6264,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app[PREFS_LOCK_KEY] = asyncio.Lock()
     app[PROXY_INFLIGHT_KEY] = {}
     app[CONVERSATION_DASHBOARD_KEY] = {}
+    app[DASHBOARD_SCOPE_KEY] = {}
     app[CONVERSATION_STATS_KEY] = collections.Counter()
     app[CODEX_SKILLS_KEY] = {}
     app[CODEX_SKILLS_LIMIT] = asyncio.Semaphore(2)
@@ -6113,6 +6275,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     from mobile_input import InputCoordinator, PaneResolver, install_routes
     from mobile_session import MobileSessions
     import mobile_access
+    import protected_folders
     from session_actions import ACTIONS_KEY, SessionActions, dashboard_request, desktop_action, desktop_exit
     async def mobile_bridge(name,ref=None):
         # Only a bridge already managed by the PC. No agent/session creation,
@@ -6161,6 +6324,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
         approval_for=lambda bridge: approval_coordinator(SimpleNamespace(app=app),bridge),
         session_controls=session_controls))
     mobile_access.install(app, coordinator, config_path=CONFIG_PATH)
+    protected_folders.install(app)
     app.router.add_get("/telemetry/agents", proxy_dashboard)
     app.router.add_post("/telemetry/session-action", desktop_action)
     app.router.add_get("/telemetry/conversation", serve_conversation)

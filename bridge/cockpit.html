@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-button-style="b">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -235,7 +235,7 @@
   }
   .col{min-height:0;display:flex;flex-direction:column;overflow:hidden}
   .col.roster{border-right:1px solid var(--hair)}
-  .col.mail{grid-column:3;grid-row:1;border-left:1px solid var(--hair)}
+  .col.mail{grid-column:3;grid-row:1;border-left:1px solid var(--hair);position:relative}
   .mail-divider,.mail-graph-divider{position:relative;touch-action:none;outline:none}
   .mail-divider{
     z-index:4;grid-column:3;grid-row:1;justify-self:start;translate:-50% 0;width:12px;cursor:col-resize;
@@ -419,6 +419,7 @@
   .agent.ask .agent-status,.agent.question .agent-status{
     background:var(--theme-status-alert,#ff6a5d);border-color:var(--theme-status-alert,#ff6a5d)
   }
+  .agent.stalled .agent-status{background:var(--amber);border-color:var(--amber)}
   .agent:not(.pinned):is(:hover,:focus-within) .agent-status,.agent.pinned .agent-status,
   .roster.select-mode .agent-status{opacity:0}
   .agent .crow1{align-items:center;gap:2px}
@@ -442,6 +443,9 @@
     min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
   .roster-role[hidden]{display:none}
+  .roster-stall{font:calc(var(--left-text-size,13px) * 9.5 / 13)/1.3 var(--mono);
+    color:var(--amber);letter-spacing:.08em}
+  .roster-stall[hidden]{display:none}
   .roster-runtime{
     display:flex;align-items:center;gap:7px;min-width:0;
     font:calc(var(--left-text-size,13px) * 11 / 13)/1.3 var(--rail-sans);color:var(--ink-dim);
@@ -1219,6 +1223,11 @@
     opacity:0;transform:translateY(4px);pointer-events:none;
   }
   .pane-bottom-jump.visible{opacity:1;transform:translateY(0);pointer-events:auto}
+  /* button_language.css loads after this sheet and gives every .oc-btn
+     position:relative. The jump is placed by the stage/cell, so keep it out
+     of normal flow: a relative jump becomes a grid item, adds an implicit
+     row, and pushes a split cell to the bottom of the stage. */
+  .termstage>.pane-bottom-jump,.split-cell>.pane-bottom-jump{position:absolute}
   .pane-bottom-jump:hover,.pane-bottom-jump:focus-visible{
     outline:none;color:var(--amber);border-color:rgb(var(--theme-accent-rgb) / .52);background:rgb(var(--theme-accent-rgb) / .09)}
   /* follow mode: the grid keeps the pane's real row count, which can exceed
@@ -1428,6 +1437,19 @@
     background:var(--panel-2);color:var(--ink);font:inherit;font-size:11.5px;letter-spacing:.01em;
   }
   .settings-select:focus-visible{border-color:rgb(var(--theme-accent-rgb) / .45);outline:none}
+  .settings-select:disabled{opacity:.45;cursor:not-allowed}
+  /* Settings → Protected folders: the Telemetry ledger, listed and edited.
+     A row enters like a tag (designbookmark.com/motion "Tag input"): a short
+     spring from 98.5% and 2px down, no bounce past 100%. */
+  .protected-folders{display:flex;flex-direction:column;gap:1px;margin:10px 0}
+  .protected-folder{display:flex;align-items:center;gap:8px;min-height:26px;
+    animation:protected-folder-in .18s cubic-bezier(.2,.9,.25,1.12)}
+  .protected-folder-path{flex:1 1 auto;min-width:0;direction:ltr;text-align:left;overflow-wrap:anywhere;
+    color:var(--ink-dim);font-family:var(--mono);font-size:10.5px;line-height:1.45}
+  .protected-folder .oc-btn{flex:0 0 auto}
+  .protected-folders-add{display:flex;align-items:center;gap:6px}
+  .protected-folders-add .settings-select{flex:1 1 auto;min-width:0;font-family:var(--mono);font-size:10.5px}
+  @keyframes protected-folder-in{from{opacity:0;transform:translateY(2px) scale(.985)}to{opacity:1;transform:none}}
   /* Below 640px the rail turns into a strip above the stage: one column. */
   @media(max-width:640px){
     .settings-popover{inset:auto 8px 8px 8px;width:auto;max-height:calc(100vh - 16px)}
@@ -1446,6 +1468,7 @@
   }
   @media(prefers-reduced-motion:reduce){
     .settings-rail-item,.settings-switch input,.settings-switch input::after{transition:none}
+    .protected-folder{animation:none}
   }
   /* ── Settings → Phone: the reader belongs to Telemetry; this only shows and switches it ── */
   .phone-badge{margin-left:8px;padding:1px 6px;border:1px solid var(--hair);border-radius:4px;font-size:9.5px;letter-spacing:.01em;color:var(--ink-faint)}
@@ -1817,7 +1840,6 @@
         <div class="mini-graph-scroll" role="region" aria-label="Mini graph">
           <svg class="miniorrery" viewBox="0 0 280 120" id="orrery" hidden></svg>
         </div>
-        <svg class="mini-graph-expand" viewBox="0 0 28 28"></svg>
       </div>
       <div class="mail-graph-divider" id="mailGraphDivider" role="separator" tabindex="0" aria-orientation="horizontal"
            aria-controls="orrery" aria-label="Resize mini graph"
@@ -1919,19 +1941,6 @@
         <div class="settings-help">Light uses the warm-paper palette. System follows the OS appearance without changing the dark default.</div>
       </div>
       <div class="settings-row">
-        <label class="settings-toggle-row" for="buttonStylePreference">
-          <span class="settings-toggle-copy">
-            <span class="settings-row-name">Button style</span>
-            <span class="settings-help" id="buttonStyleStatus">Tactile Instrument (B)</span>
-          </span>
-          <select class="settings-select" id="buttonStylePreference" aria-label="Button style">
-            <option value="a">Quiet Precision (A)</option>
-            <option value="b" selected>Tactile Instrument (B)</option>
-            <option value="c">Soft Editorial (C)</option>
-          </select>
-        </label>
-      </div>
-      <div class="settings-row">
         <label class="settings-toggle-row" for="demoModeToggle">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Demo mode</span>
@@ -1965,6 +1974,27 @@
       <div class="settings-section-title" id="usageSettingsTitle">Usage</div>
       <div class="settings-help">Choose which providers appear in the header and its usage details.</div>
       <div id="usageProviderRows"></div>
+    </section>
+    <section data-settings-block="protected-folders" data-settings-label="Protected folders" aria-labelledby="protectedFoldersTitle">
+      <div class="settings-block-head">
+        <div class="settings-section-title" id="protectedFoldersTitle">Protected folders</div>
+        <button class="oc-btn oc-btn--quiet oc-btn--s settings-reset" id="protectedFoldersRefresh" type="button"
+                title="Check again" aria-label="Check again" data-icon="reboot"></button>
+      </div>
+      <div class="settings-help" id="protectedFoldersState" role="status">Checking…</div>
+      <div class="settings-help" id="protectedFoldersNote"></div>
+      <div class="protected-folders" id="protectedFoldersList"></div>
+      <div class="settings-row">
+        <div class="protected-folders-add">
+          <input class="settings-select" id="protectedFoldersPath" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="/absolute/folder" aria-label="Folder path" aria-describedby="protectedFoldersResult">
+          <button class="oc-btn oc-btn--standard oc-btn--s" id="protectedFoldersCheck" type="button"
+                  title="Check a folder" aria-label="Check a folder" data-icon="search"></button>
+          <button class="oc-btn oc-btn--standard oc-btn--s" id="protectedFoldersAdd" type="button"
+                  title="Add a folder" aria-label="Add a folder" data-icon="plus"></button>
+        </div>
+        <div class="settings-help" id="protectedFoldersResult" role="status" hidden></div>
+      </div>
     </section>
     <section data-settings-block="terminal" data-settings-label="Terminal" aria-labelledby="terminalSettingsTitle">
       <div class="settings-block-head">
@@ -6464,7 +6494,7 @@ function usageBalanceStaleness(prov){
   const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
   return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
 }
-function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
+function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
@@ -6472,15 +6502,13 @@ function providerLogoSrc(asset){
 const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'cockpit-assets/google.svg',
   'opencode-go':OPENCODE_LOGO,dsh:'cockpit-assets/deepseek.svg'};
 function usageVisibleWindows(prov){
-  return prov.provider==='antigravity'
-    ?prov.windows.filter(w=>w.limit!=='Claude and GPT models')
-    :prov.windows;
+  return prov.windows;
 }
 function usageMainWindows(prov){
-  return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
+  return usageVisibleWindows(prov).filter(w=>!w.extra);
 }
 function usageBinding(prov){
-  const windows=prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov);
+  const windows=usageMainWindows(prov);
   return windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
@@ -6608,9 +6636,8 @@ function usageAsOfEl(prov){
 function usageProviderRow(prov){
   const sec=document.createElement('section');sec.className='up-prov';
   const providerName=usageProviderName(prov.provider);
-  const shown=prov.provider==='antigravity'?'Antigravity':providerName;
   const stale=prov.status==='stale';
-  const name=document.createElement('span');name.className='up-name';name.textContent=shown;
+  const name=document.createElement('span');name.className='up-name';name.textContent=providerName;
   name.classList.toggle('stale',stale);
   name.title=providerName+(stale?' · stale'+(prov.observed_at?' · observed '+usageClock(prov.observed_at):''):'');
   const logo=USAGE_LOGO[prov.provider];
@@ -6636,7 +6663,7 @@ function usageProviderRow(prov){
     note.textContent=(balance?(balance.is_available?'Account available':'Account unavailable'):'Balance unavailable')+'.';
     body.appendChild(note);
     sec.append(mark,body);
-    sec.setAttribute('aria-label',`${shown}, balance ${amountText}${warn?', account unavailable':''}`);
+    sec.setAttribute('aria-label',`${providerName}, balance ${amountText}${warn?', account unavailable':''}`);
     return sec;}
 
   const main=usageMainWindows(prov),visible=usageVisibleWindows(prov);
@@ -6652,7 +6679,7 @@ function usageProviderRow(prov){
     note.textContent=reason+'.'+(prov.observed_at&&!stale?' Last read at '+usageClock(prov.observed_at)+'.':'');
     body.appendChild(note);
     sec.append(dial,body);
-    sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
+    sec.setAttribute('aria-label',`${providerName}, not reported. ${reason}.`);
     return sec;}
 
   const bind=windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0];
@@ -6661,7 +6688,7 @@ function usageProviderRow(prov){
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
   sec.classList.add('tier-'+tier);
-  sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
+  sec.setAttribute('aria-label',`${providerName}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
     +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')
     +(stale?', last read '+usageClock(prov.observed_at):''));
   usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
@@ -6676,7 +6703,7 @@ function usageProviderRow(prov){
      countdown would be when nothing has drawn on them. */
   const groups=new Map();
   for(const w of prov.windows){
-    if(prov.provider==='antigravity'||!w.extra||windows.includes(w))continue;
+    if(!w.extra||windows.includes(w))continue;
     const label=w.limit||w.label;
     if(!groups.has(label))groups.set(label,[]);
     groups.get(label).push(w);}
@@ -6693,8 +6720,6 @@ function usageProviderRow(prov){
       bars.appendChild(row);continue;}
     for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false));}
   if(bars.childElementCount)body.appendChild(bars);
-  if(prov.provider==='antigravity')
-    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w);
   sec.append(dial,body);
   return sec;}
 function renderUsagePopover(opening=false){
@@ -6708,9 +6733,6 @@ function renderUsagePopover(opening=false){
   kicker.textContent=observed?'Read at '+usageClock(observed)+'.':'Not read yet.';
   /* The prose that used to sit under the rows is a tooltip now. */
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
-    +(providers.some(p=>p.provider==='antigravity'&&p.reason==='consumer_quota_official_app_only')
-      ?' Antigravity quota is not collected; see the official app.'
-      :providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
   const rows=providers.map(prov=>usageProviderRow(prov));
   body.replaceChildren(...rows);}
@@ -6866,7 +6888,7 @@ function paintPaneHeading(heading,session,status,active=false){
   const working=Boolean(active&&agent&&agent.running===true&&agent.act_state==='work');
   logo.classList.toggle('is-working',working);
   const state=agent&&agent.running===true?agent.act_state:null;
-  const activity=state==='work'?'Working':state==='ask'||state==='question'?'Waiting for you':state==='wait'?'Waiting':'';
+  const activity=state==='work'?'Working':state==='ask'||state==='question'?'Waiting for you':state==='wait'?'Waiting':state==='stalled'?(agent.stall_reason||'Stalled'):'';
   logo.title=logo.ariaLabel=[provider?provider.label:'Agent',local?'Local':'',activity,status].filter(Boolean).join(' · ');
   const label=paneHeadingModel(agent);model.hidden=!label.text;model.textContent=label.text;model.title=label.title;
 }
@@ -7337,7 +7359,7 @@ function renderCrewCounts(live){
   const need=running.filter(agentNeedsYou).length;
   setText(document.getElementById('needCount'),need);
   setText(document.getElementById('crewWork'),running.filter(a=>a.act_state==='work').length);
-  setText(document.getElementById('crewWait'),running.filter(a=>a.act_state==='wait').length);
+  setText(document.getElementById('crewWait'),running.filter(a=>a.act_state==='wait'||a.act_state==='stalled').length);
   const chip=document.getElementById('needChip');
   setHidden(chip,need===0);
   if(!need&&needOnly){needOnly=false;chip.setAttribute('aria-pressed','false');}
@@ -7591,7 +7613,7 @@ function agentDetailPermissions(detail,mini=false){
       ${[...new Set([setting.observation,setting.reason])].filter(value=>!shared.includes(value)).map(note).join('')}</span>`,
     null,icon==='computer'?computerMark:browserMark);
   const choices=(field,label,modes,current,available=null,unavailable=null)=>`<span class="agent-detail-modes">${[...modes].map(([value,text])=>{
-    const disabled=available&&!available.includes(value);
+    const disabled=(available&&!available.includes(value))||Boolean(unavailable?.[value]);
     const title=esc(`${label}: ${text}${disabled?` (${unavailable?.[value]?.reason||'unavailable for this agent'})`:''}`);
     const compact=field==='browser'?(AGENT_DETAIL_BROWSER_SHORT.get(value)||text):text;
     return `<button type="button" data-${field}="${value}" aria-pressed="${value===current}"
@@ -7604,7 +7626,7 @@ function agentDetailPermissions(detail,mini=false){
   return `<div class="agent-detail-permissions${readOnly?' agent-detail-observed':''}" role="group"
     aria-label="${readOnly?'Read-only permissions':'Permissions'}">
     ${computer.action?agentDetailItem('computer',description('Computer use',computerValue,computer.observation),
-      choices('computer','Computer use',AGENT_DETAIL_COMPUTER,computer.value),null,computerMark):mark('computer','Computer use',computerValue,computer)}
+      choices('computer','Computer use',AGENT_DETAIL_COMPUTER,computer.value,null,computer.unavailable),null,computerMark):mark('computer','Computer use',computerValue,computer)}
     ${browser.action?(browser.options.length?agentDetailItem('browser',description('Browser use',browserValue,browser.observation),
       choices('browser','Browser use',AGENT_DETAIL_BROWSER,browser.mode,browser.options,browser.unavailable),null,browserMark):`<div class="agent-detail-item" title="${browserTitle}">
       ${browserMark}<button class="agent-detail-browser-toggle" type="button" data-browser
@@ -7612,6 +7634,7 @@ function agentDetailPermissions(detail,mini=false){
         aria-label="${browser.value===null||browser.observation?browserTitle:'Browser use'}" title="${browserTitle}">
         <span class="agent-detail-switch${switchState}" aria-hidden="true"></span></button></div>`):
       mark('browser','Browser use',browserValue,browser)}
+    ${(()=>{const entries=Object.entries(computer.unavailable||{}).filter(([,detail])=>detail?.reason||typeof detail==='string');if(!entries.length)return'';const reasons=[...new Set(entries.map(([,detail])=>detail?.reason||detail))];if(reasons.length===1)return `<small class="agent-detail-observed-reason">${entries.map(([mode])=>AGENT_DETAIL_COMPUTER.get(mode)||mode).join(' / ')}: ${esc(reasons[0])}</small>`;return entries.map(([mode,detail])=>`<small class="agent-detail-observed-reason">${esc(AGENT_DETAIL_COMPUTER.get(mode)||mode)}: ${esc(detail?.reason||detail)}</small>`).join('')})()}
     ${shared.map(value=>`<small class="agent-detail-observed-reason">${esc(value)}</small>`).join('')}
     ${temporary?.reason?`<small class="agent-detail-observed-reason">${esc(temporary.reason)}
       ${temporary.instruction?esc(temporary.instruction):''}
@@ -7832,13 +7855,28 @@ const permissionApply=permissionConfirm.querySelector('[value="apply"]');
 let pendingPermissionChange=null;
 function selectedPermissionChanges(change){
   const changes={};
-  if(permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
-  if(permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
+  if(!permissionComputer.disabled&&permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
+  if(!permissionBrowser.disabled&&permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
   return changes;
 }
 function syncPermissionSubmit(){
   const change=pendingPermissionChange;
-  permissionApply.disabled=Boolean(change?.combined&&!Object.keys(selectedPermissionChanges(change)).length);
+  if(!change)return;
+  const {agent:a,combined,key,modes,currentComputer,currentBrowser,currentBrowserValue}=change;
+  const restart=a.running===true;
+  const unchanged=combined?!Object.keys(selectedPermissionChanges(change)).length:
+    key==='computer_use'?Boolean(permissionComputer.value)&&permissionComputer.value===currentComputer:
+    Boolean(permissionBrowser.value)&&(modes?permissionBrowser.value===currentBrowser:(permissionBrowser.value==='on')===currentBrowserValue);
+  const unavailable=[permissionComputer,permissionBrowser].some(field=>!field.disabled&&field.selectedOptions[0]?.disabled);
+  permissionApply.disabled=unavailable||Boolean(combined&&unchanged&&!restart);
+  const name=OrreryDemo.mask(a.name);
+  const permissions=combined?'the selected permissions':'this permission change';
+  const description=restart?
+    (unchanged?`Restart ${name} in the same conversation with its current permissions? Any work in progress will be interrupted.`
+      :`Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`):
+    `Resume ${name} in the same conversation with ${permissions}?`;
+  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
+  setText(permissionConfirm.querySelector('p'),description+managed);
 }
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
 permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
@@ -7850,7 +7888,7 @@ agentDetail.addEventListener('click',event=>{
   const browserMode=button.dataset.browser;
   const key=computer?'computer_use':'browser_use';
   const setting=agentPermissionSetting(a,key,permissionApi);
-  if(!setting.action||computer&&computer===setting.value
+  if(!setting.action
     ||browserMode&&(browserMode===setting.mode||!setting.options.includes(browserMode)))return;
   const computerSetting=agentPermissionSetting(a,'computer_use',permissionApi);
   const browserSetting=agentPermissionSetting(a,'browser_use',permissionApi);
@@ -7861,6 +7899,7 @@ agentDetail.addEventListener('click',event=>{
   permissionBrowser.required=!combined;
   for(const field of [permissionComputer,permissionBrowser])field.parentElement.querySelector('label').hidden=!combined;
   permissionComputer.options[0].textContent=combined?'No change':'Choose a level';
+  for(const option of permissionComputer.options)option.disabled=Boolean(computerSetting.unavailable?.[option.value]);
   permissionComputer.value=computer||(combined?computerSetting.value||'':'');
   const modes=(combined||key==='browser_use')&&browserSetting.options.length>0;
   if(!permissionBrowser.disabled){
@@ -7870,19 +7909,13 @@ agentDetail.addEventListener('click',event=>{
       [['off','Off'],['on','On']];
     permissionBrowser.replaceChildren(new Option(combined?'No change':'Choose a setting',''),
       ...options.map(([value,label])=>new Option(label,value)));
+    for(const option of permissionBrowser.options)option.disabled=Boolean(browserSetting.unavailable?.[option.value]);
     permissionBrowser.value=modes?(browserMode||(combined?browserSetting.mode||'':'')):
       typeof setting.value==='boolean'?(setting.value?'off':'on'):'';
   }
-  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode};
-  syncPermissionSubmit();
-  const name=OrreryDemo.mask(a.name);
+  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode,currentBrowserValue:browserSetting.value};
   setText(permissionApply,a.running?'Restart':'Resume');
-  const permissions=combined?'the selected permissions':'this permission change';
-  const description=a.running?
-    `Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`:
-    `Resume ${name} in the same conversation with ${permissions}?`;
-  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
-  setText(permissionConfirm.querySelector('p'),description+managed);
+  syncPermissionSubmit();
   permissionConfirm.showModal();
 });
 permissionConfirm.addEventListener('cancel',()=>{pendingPermissionChange=null;});
@@ -7892,7 +7925,7 @@ permissionConfirm.addEventListener('submit',event=>{
   pendingPermissionChange=null;
   permissionConfirm.close();
   if(change&&event.submitter===permissionApply){
-    const {agent,key,modes,combined}=change;
+    const {agent,key,modes,combined,currentComputer,currentBrowser}=change;
     if(combined){
       const changes=selectedPermissionChanges(change);
       const entries=Object.entries(changes);
@@ -7900,11 +7933,15 @@ permissionConfirm.addEventListener('submit',event=>{
       else if(entries.length===1){
         const [action,value]=entries[0];
         changeAgentPermission(agent,action==='browser_mode'?'browser_use':action,value);
+      }else if(agent.running===true&&currentComputer){
+        changeAgentPermission(agent,'computer_use',currentComputer,true);
+      }else if(agent.running===true&&currentBrowser){
+        changeAgentPermission(agent,'browser_use',currentBrowser,true);
       }
       return;
     }
     const value=key==='computer_use'?permissionComputer.value:modes?permissionBrowser.value:permissionBrowser.value==='on';
-    changeAgentPermission(agent,key,value);
+    changeAgentPermission(agent,key,value,agent.running===true&&value===(key==='computer_use'?currentComputer:currentBrowser));
   }
 });
 function samePermissionConversation(a,b){
@@ -8009,11 +8046,11 @@ function reconnectPermissionRestartTab(session,restart){
   };
   retry();
 }
-async function changeAgentPermission(original,key,value){
+async function changeAgentPermission(original,key,value,sameValue=false){
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(name))return;
-  if(key!=='permissions'){
+  if(key!=='permissions'&&!sameValue){
     const setting=agentPermissionSetting(original,key,permissionApi);
     if(value===(browserMode?setting.mode:setting.value))return;
   }
@@ -8042,7 +8079,8 @@ async function changeAgentPermission(original,key,value){
     });
     if(tab){tab.accepted=true;reconnectPermissionRestartTab(name,tab);}
     const warning=typeof result.warning==='string'?OrreryDemo.mask(result.warning):'';
-    showToast(`Resume accepted for ${label} with updated permissions.${warning?' · '+warning:''}`,false,warning?12000:undefined);
+    showToast(sameValue?`Restart accepted for ${label} with its current permissions.${warning?' · '+warning:''}`
+      :`Resume accepted for ${label} with updated permissions.${warning?' · '+warning:''}`,false,warning?12000:undefined);
     if(warning)toastEl.classList.add('multiline');
   }catch(error){
     if(tab)finishPermissionRestart(name,{failed:true});
@@ -8090,6 +8128,7 @@ function tileFor(a){
       <div class="cbody">
         <div class="crow1"><span class="cname"></span><button class="oc-btn oc-btn--quiet oc-btn--s roster-fold" type="button" aria-label="Expand agent" title="Expand agent" hidden>${window.OrreryIcons?.markup('chevron-right')||''}<span class="roster-fold-count" aria-hidden="true"></span></button><button class="oc-btn oc-btn--quiet oc-btn--s name-copy" type="button" aria-label="Copy name" title="Copy name">${window.OrreryIcons?.markup('copy')||''}</button></div>
         <span class="roster-role" hidden></span>
+        <span class="roster-stall" hidden>STALLED</span>
         <span class="roster-runtime" hidden><span class="roster-model" hidden></span>
           <span class="roster-context" role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax="100" hidden>
             <span class="agent-detail-meter" aria-hidden="true"><i></i></span><span aria-hidden="true"></span>
@@ -8127,9 +8166,13 @@ function paintTile(el,a){
   el.classList.toggle('working',a.running&&a.act_state==='work');
   el.classList.toggle('ask',a.running&&a.act_state==='ask');
   el.classList.toggle('question',a.running&&a.act_state==='question');
+  el.classList.toggle('stalled',a.running&&a.act_state==='stalled');
   el.classList.toggle('sel',a.name===selectedAgent);
   const label=action?`${action} ${OrreryDemo.mask(a.name)}…`:'';
-  const status=label||starting||(!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':'Waiting');
+  const status=label||starting||(!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
+  const stall=el.querySelector('.roster-stall');
+  setHidden(stall,!(a.running&&a.act_state==='stalled'));
+  setTitle(stall,a.stall_reason||'Stalled');
   const dot=el.querySelector('.agent-status');
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
@@ -11747,6 +11790,7 @@ const openMailFilePreview=(()=>{
 <script src="cockpit_tour.js"></script>
 <script src="cockpit_full_tour.js"></script>
 <script src="phone_settings.js"></script>
+<script src="protected_folders.js"></script>
 <script src="tooltip.js"></script>
 <script src="settings_rail.js"></script>
 <script>

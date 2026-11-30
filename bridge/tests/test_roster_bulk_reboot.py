@@ -1085,3 +1085,43 @@ def test_phone_restart_progress_keeps_the_desktop_row_and_tab_while_the_roster_i
     """)
     wait("!permissionRestarts.has('CopperFixture')&&activeId==='%143'")
     assert js("tiles.get('CopperFixture')===originalTile && sessionGroups.get('CopperFixture').el===originalGroup")
+
+
+@pytest.mark.parametrize('roster', [55], indirect=True)
+def test_off_choice_opens_an_enabled_restart_without_a_change(roster):
+    js, wait, state = roster
+    js("Object.assign(currentAgentNamed('CopperFixture'),{permission_controls:"
+       "{computer_use:{value:'off',can_change:true,action:'restart'}}});"
+       "showAgentDetail(tiles.get('CopperFixture'));"
+       "agentDetail.querySelector('[data-computer=off]').click()")
+    assert js("permissionConfirm.open && !permissionApply.disabled")
+    assert js("permissionConfirm.textContent").find('its current permissions') >= 0
+
+
+@pytest.mark.parametrize('roster', [55], indirect=True)
+def test_restart_confirmation_tracks_changed_and_restored_permissions(roster):
+    js, wait, state = roster
+    js("Object.assign(currentAgentNamed('CopperFixture'),{permission_controls:"
+       "{computer_use:{value:'off',can_change:true,action:'restart'}}});"
+       "showAgentDetail(tiles.get('CopperFixture'));"
+       "agentDetail.querySelector('[data-computer=off]').click()")
+    assert 'its current permissions' in js('permissionConfirm.textContent')
+    js("permissionComputer.value='control';permissionComputer.dispatchEvent(new Event('change',{bubbles:true}))")
+    assert 'its current permissions' not in js('permissionConfirm.textContent')
+    assert 'this permission change' in js('permissionConfirm.textContent')
+    js("permissionComputer.value='off';permissionComputer.dispatchEvent(new Event('change',{bubbles:true}))")
+    assert 'its current permissions' in js('permissionConfirm.textContent')
+    assert js('!permissionApply.disabled')
+
+
+@pytest.mark.parametrize('roster', [55], indirect=True)
+def test_restart_dialog_disables_unavailable_computer_modes(roster):
+    js, wait, state = roster
+    js("Object.assign(currentAgentNamed('CopperFixture'),{permission_controls:"
+       "{computer_use:{value:'off',can_change:true,action:'restart',unavailable:"
+       "{view:{reason:'Cua missing'},control:{reason:'Cua missing'}}}}});"
+       "showAgentDetail(tiles.get('CopperFixture'));"
+       "agentDetail.querySelector('[data-computer=off]').click()")
+    assert js("permissionComputer.querySelector('option[value=view]').disabled")
+    assert js("permissionComputer.querySelector('option[value=control]').disabled")
+    assert js("!permissionComputer.querySelector('option[value=off]').disabled && !permissionApply.disabled")

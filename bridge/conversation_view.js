@@ -294,9 +294,9 @@
       if(process.hidden===compacting)process.hidden=!compacting;
       const phaseTime=compacting&&typeof current.reader_phase_elapsed==='string'?current.reader_phase_elapsed:'';
       if(processTime.textContent!==phaseTime)processTime.textContent=phaseTime;
-      const state=opened&&presented&&current.running===true&&['work','wait','ask','question'].includes(current.act_state)?
+      const state=opened&&presented&&current.running===true&&['work','wait','ask','question','stalled'].includes(current.act_state)?
         (current.act_state==='ask'?'question':current.act_state):'';
-      const label=state==='work'?'Working':state==='wait'?'Idle':state?'Waiting for you':'';
+      const label=state==='work'?'Working':state==='wait'?'Idle':state==='stalled'?'Stalled':state?'Waiting for you':'';
       const elapsed=state==='work'&&typeof current.work_disp==='string'?current.work_disp.trim():'';
       activityEl.classList.toggle('activity-paused',document.hidden||!presented||!opened);
       panel.classList.toggle('conversation-inactive',document.hidden||!presented||!opened);
@@ -304,12 +304,13 @@
       const speaking=state==='work'&&!hidden;
       workingByline.hidden=!speaking;
       if(speaking)root.OrreryConversationSpeaker?.paint(workingSpeaker,{name:agent,model:'',harness:providerLabel,context:current,renderAvatar,configureAgentButton});
+      const title=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
+      if(activityEl.title!==title)activityEl.title=title;
       if(activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:''))return;
       const atBottom=nearBottom();
       activityEl.hidden=hidden;activityEl.dataset.state=state;
       if(activityLabel.textContent!==label)activityLabel.textContent=label;
       activityTime.textContent=elapsed?'· '+elapsed:'';
-      activityEl.title=label+(elapsed?' · '+elapsed:'');
       if(maintainPosition&&opened&&presented){
         if(atBottom)scroll.scrollTop=scroll.scrollHeight;
         position();if(atBottom)remember(true);
@@ -530,10 +531,24 @@
         let candidates=event.kind==='text'?eligible.filter(item=>item.matchable&&!event.truncated&&item.text===text):[];
         // Prefer a literal exact match before trying a known attachment wrapper.
         if(!candidates.length&&event.kind==='text'&&imageText!==text)candidates=eligible.filter(item=>item.matchable&&!event.truncated&&item.text===imageText);
+        // A quoted send is compared as a reference: the header timestamp is
+        // not part of the send's identity (Antigravity rewrites it).  Only a
+        // complete record can use this structural comparison; a truncated
+        // reply keeps the existing length and ambiguity guards below.
+        if(!candidates.length&&event.kind==='text'&&!event.truncated){
+          candidates=eligible.filter(item=>item.matchable&&item.raw&&
+            root.OrreryConversationReply?.matches?.(item.raw,event.text));
+        }
         if(!candidates.length&&event.truncated&&text.length>=256){
           candidates=eligible.filter(item=>item.text.startsWith(text));
           // A shared prefix cannot distinguish two different pending prompts.
           if(candidates.some(item=>item.text!==candidates[0].text||item.length!==candidates[0].length))candidates=[];
+          // A long quotation is not evidence of the reply. Apply the same
+          // prefix-length floor to the reply itself for recorded references.
+          if(candidates.some(item=>root.OrreryConversationReply?.parse?.(item.raw))){
+            const reference=root.OrreryConversationReply.parse(event.text);
+            if(!reference||normalizePrompt(reference.reply).length<256)candidates=[];
+          }
         }
         if(!candidates.length){
           const recovery=recoverQueuedPrompt(event,eligible,ts);
