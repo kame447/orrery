@@ -156,8 +156,7 @@ def test_live_parent_and_visible_edges_survive_graph_and_roster_redraw(mini_brow
     assert result == {"count": 3, "spawn": 2, "visibleGeometry": True, "maskFree": True}
 
 
-@pytest.mark.parametrize("mode", ["orrery", "network"])
-def test_independent_auditors_share_root_rank_without_mail_reparenting(mini_browser, mode):
+def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
     client, evaluate = mini_browser
     configure_graph(client, evaluate, "restored-lineage")
     result = evaluate("""(()=>{
@@ -172,31 +171,57 @@ def test_independent_auditors_share_root_rank_without_mail_reparenting(mini_brow
       communicationEdges=[{source:'DialogueAudit',target:'DialogueOpus'},
         {source:'SturdyLovelace',target:'DialogueOpus'},
         {source:'DialogueInput',target:'DialogueMemory'}];
-      setMiniViewMode(MODE);
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
       document.dispatchEvent(new CustomEvent('oc:stage-agent',{detail:{name:'DialogueOpus'}}));
       const svg=document.querySelector('#orrery');
       const inspect=()=>({
+        mode:OC.miniView().mode,saved:localStorage.getItem('oc-mini-view'),
         nodes:[...svg.querySelectorAll('.mini-agent')].map(node=>({
-          name:node.dataset.agent,rank:Number(node.dataset.rank),
+          name:node.dataset.agent,rank:node.dataset.rank,
+          x:Number(node.querySelector('.orrery-hit').getAttribute('cx')),
           y:Number(node.querySelector('.orrery-hit').getAttribute('cy'))})),
         spawn:[...svg.querySelectorAll('.orrery-spawn-edge')].map(e=>({
-          parent:e.dataset.parent,child:e.dataset.child,dash:getComputedStyle(e).strokeDasharray})),
+          parent:e.dataset.parent,child:e.dataset.child,dash:getComputedStyle(e).strokeDasharray,
+          visible:e.getTotalLength()>0&&!e.closest('[mask]')})),
         mail:[...svg.querySelectorAll('.orrery-comm-edge')].map(e=>({
-          a:e.dataset.a,b:e.dataset.b,dash:getComputedStyle(e).strokeDasharray}))
+          a:e.dataset.a,b:e.dataset.b,dash:getComputedStyle(e).strokeDasharray,
+          visible:e.getTotalLength()>0&&!e.closest('[mask]')})),
+        focus:svg.querySelector('.is-network-focus')?.dataset.agent,
+        width:svg.viewBox.baseVal.width,height:svg.viewBox.baseVal.height,
+        checked:document.querySelector('input[name=miniView]:checked').value
       });
-      return inspect();
-    })()""".replace("MODE", json.dumps(mode)))
-    ranks = {node["name"]: (node["rank"], node["y"]) for node in result["nodes"]}
-    assert len(ranks) == 6
+      const modes=['orrery','network','hierarchy'].map(mode=>{
+        document.querySelector('input[name=miniView][value='+mode+']').click();
+        return inspect();
+      });
+      const before=modes[2];
+      document.dispatchEvent(new CustomEvent('oc:stage-agent',{detail:{name:'DialogueAudit'}}));
+      const after=inspect();
+      OrreryRail.openPlanetarium();
+      const planet=document.querySelector('.planetarium-svg');
+      const planetRanks=[...planet.querySelectorAll('.planet-agent')].map(node=>[node.dataset.agent,node.dataset.rank]);
+      return {modes,after,planetRanks};
+    })()""")
+    for surface, mode in zip(result["modes"], ["orrery", "network", "hierarchy"]):
+        assert surface["mode"] == surface["saved"] == surface["checked"] == mode
+        assert len(surface["nodes"]) == 6
+        assert len(surface["spawn"]) == len(surface["mail"]) == 3
+        assert all(e["visible"] for e in surface["spawn"] + surface["mail"])
+        assert all(e["parent"] == "DialogueOpus" and e["dash"] == "none" for e in surface["spawn"])
+        assert all((e["dash"] != "none") == (mode == "hierarchy") for e in surface["mail"])
+    radial = result["modes"][1]
+    focus = next(node for node in radial["nodes"] if node["name"] == "DialogueOpus")
+    assert radial["focus"] == "DialogueOpus"
+    assert abs(focus["x"] - radial["width"]/2) < .01
+    assert abs(focus["y"] - radial["height"]/2) < .01
+    hierarchy = result["modes"][2]
+    ranks = {node["name"]: (node["rank"], node["y"]) for node in hierarchy["nodes"]}
     assert ranks["DialogueAudit"] == ranks["DialogueOpus"] == ranks["SturdyLovelace"]
     assert ranks["DialogueFlow"] == ranks["DialogueInput"] == ranks["DialogueMemory"]
-    assert ranks["DialogueOpus"][0] == 0
-    assert ranks["DialogueInput"][0] == 1
+    assert ranks["DialogueOpus"][0] == "0" and ranks["DialogueInput"][0] == "1"
     assert ranks["DialogueOpus"][1] < ranks["DialogueInput"][1]
-    assert len(result["spawn"]) == len(result["mail"]) == 3
-    assert all(edge["parent"] == "DialogueOpus" and edge["dash"] == "none" for edge in result["spawn"])
-    assert all(edge["dash"] != "none" for edge in result["mail"])
+    assert result["after"]["nodes"] == hierarchy["nodes"]
+    assert dict(result["planetRanks"]) == {name: rank for name, (rank, _) in ranks.items()}
 
 
 def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
@@ -233,6 +258,68 @@ def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
 
 
 @pytest.mark.parametrize("selector,tree_count", [("#orrery", 3), (".planetarium-svg", 12)])
+def test_component_merge_keeps_nodes_inside_shrinking_viewport_during_motion(mini_browser, selector, tree_count):
+    client, evaluate = mini_browser
+    pairs = [[f"A{i:02}Root", f"A{i:02}Child"] for i in range(tree_count - 1)]
+    pairs.append(["Pilot", "Helper"])
+    client.call("Emulation.setEmulatedMedia", features=[
+        {"name": "prefers-reduced-motion", "value": "reduce"}])
+    before = evaluate("""(()=>{
+      const pairs=PAIRS,names=pairs.flat();
+      currentAgents=names.map(name=>({name,category:'agent',running:true,
+        act_state:'work',provider:'openai',model:'Fixture model'}));
+      OC.lineageParent.clear();
+      pairs.forEach(([parent,child])=>OC.lineageParent.set(child,parent));
+      communicationEdges=[];
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      focusSession('Helper');
+      if(SELECTOR!== '#orrery')OrreryRail.openPlanetarium();
+      const view=document.querySelector(SELECTOR).viewBox.baseVal;
+      return {width:view.width,height:view.height};
+    })()""".replace("PAIRS", json.dumps(pairs)).replace("SELECTOR", json.dumps(selector)))
+    client.call("Emulation.setEmulatedMedia", features=[
+        {"name": "prefers-reduced-motion", "value": "no-preference"}])
+    result = evaluate("""(async()=>{
+      const read=READ_GRAPH,pairs=PAIRS,selector=SELECTOR;
+      const capture=()=>{
+        const view=document.querySelector(selector).viewBox.baseVal;
+        return {...read(selector),width:view.width,height:view.height};
+      };
+      communicationEdges=pairs.slice(1).map((pair,index)=>({
+        source:pairs[index][1],target:pair[1]}));
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      const frames=[capture()];
+      for(let i=0;i<2;i++){
+        await new Promise(requestAnimationFrame);
+        frames.push(capture());
+      }
+      communicationEdges=[];
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      return {frames,expanded:capture(),active:OC.activeAgent(),
+        reduced:matchMedia('(prefers-reduced-motion: reduce)').matches};
+    })()""".replace("READ_GRAPH", READ_GRAPH).replace("PAIRS", json.dumps(pairs))
+             .replace("SELECTOR", json.dumps(selector)))
+    assert not result["reduced"]
+    assert result["active"] == "Helper"
+    for frame in result["frames"]:
+        assert frame["height"] < before["height"]
+        assert frame["count"] == tree_count * 2
+        assert frame["outside"] == []
+        assert frame["collisions"] == []
+        assert frame["selected"] == (["Helper"] if selector == "#orrery" else [])
+    assert result["expanded"]["height"] == before["height"]
+    if selector == "#orrery":
+        # Upstream now deliberately snaps Mini Graph coordinates when its
+        # geometry changes. Keep that policy while verifying the new bounds.
+        assert not any(node["transform"] for node in result["expanded"]["positions"])
+        assert result["expanded"]["outside"] == []
+        assert result["expanded"]["collisions"] == []
+    else:
+        # Planetarium expansion still animates; only shrink must snap.
+        assert any(node["transform"] for node in result["expanded"]["positions"])
+
+
+@pytest.mark.parametrize("selector,tree_count", [("#orrery", 3), (".planetarium-svg", 12)])
 def test_component_merge_does_not_reposition_hierarchy(mini_browser, selector, tree_count):
     client, evaluate = mini_browser
     pairs = [[f"A{i:02}Root", f"A{i:02}Child"] for i in range(tree_count - 1)]
@@ -240,6 +327,7 @@ def test_component_merge_does_not_reposition_hierarchy(mini_browser, selector, t
     client.call("Emulation.setEmulatedMedia", features=[
         {"name": "prefers-reduced-motion", "value": "reduce"}])
     before = evaluate("""(()=>{
+      setMiniViewMode('hierarchy');
       const pairs=PAIRS,names=pairs.flat();
       currentAgents=names.map(name=>({name,category:'agent',running:true,
         act_state:'work',provider:'openai',model:'Fixture model'}));

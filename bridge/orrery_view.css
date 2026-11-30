@@ -50,12 +50,12 @@
   stroke:rgb(var(--theme-accent-rgb) / .92);stroke-width:1.7;
 }
 .orrery-comm-edge{
-  /* Mail alone never implies parentage: use dashes for peer links. */
-  stroke:var(--amber,#f2b65a);stroke-width:.8;stroke-dasharray:4 3;
+  /* solid hairline — recency is told by opacity fade, not dashes */
+  stroke:var(--ink);stroke-width:.8;
   vector-effect:non-scaling-stroke;pointer-events:none;
 }
 .orrery-history-edge{
-  fill:none;stroke:var(--amber,#f2b65a);stroke-dasharray:4 3;
+  fill:none;stroke:var(--ink-dim);
   vector-effect:non-scaling-stroke;pointer-events:none;
 }
 .orrery-mail-edge{cursor:pointer;outline:none}
@@ -71,7 +71,8 @@
   stroke-opacity:.58;stroke-opacity:max(var(--mini-edge-opacity-floor,.5),var(--mini-edge-core-opacity,.58));
 }
 .orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a)}
-.orrery-mail-edge:has(>.orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge))>.orrery-mail-edge-halo{stroke-dasharray:4 3}
+.hierarchy-view :is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a);stroke-dasharray:4 3}
+.hierarchy-view .orrery-mail-edge:has(>.orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge))>.orrery-mail-edge-halo{stroke-dasharray:4 3}
 .orrery-rank-bands{pointer-events:none}
 .orrery-rank-bands line{stroke:var(--ink-dim);stroke-opacity:.22;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
 .orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}

@@ -177,13 +177,13 @@ class NetworkConnectivityTests(unittest.TestCase):
         result = run_js("""
           lineageParent=new Map([['Flow','Opus'],['Input','Opus'],['Memory','Opus'],['Grandchild','Input']]);
           roster(['Audit','Opus','Reviewer','Flow','Input','Memory','Grandchild']);
-          const coords=()=>Object.fromEntries(layout().positions.map(({name,x,y})=>[name,[x,y]]));
+          const coords=()=>Object.fromEntries([...layoutHierarchyAgents(liveAgents,MINI).positions].map(([name,{x,y}])=>[name,[x,y]]));
           const before=coords();
           communicationEdges=[{source:'Audit',target:'Opus'},{source:'Reviewer',target:'Opus'},
             {source:'Input',target:'Memory'}];
           const after=coords();
           const d={...MINI,width:400,height:300,captionWidths:new Map(),nodeScale:1};
-          const focused=telemetryMiniLayout(telemetryNetworkSubset(liveAgents,'Opus',2),'Opus',d);
+          const focused=rankedMiniLayout(liveAgents,d);
           return {before,after,ranks:Object.fromEntries([...focused.positions].map(([name,p])=>[name,p.rank]))};
         """)
         self.assertEqual(result["before"], result["after"])

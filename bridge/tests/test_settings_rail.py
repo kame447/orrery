@@ -379,7 +379,7 @@ def test_every_static_control_is_untouched(cockpit):
            "conversationEnabled", "agentDefaultView", "colorThemePreference",
            "demoModeToggle", "demoMaskLocations", "demoMaskWords",
            "claimToggle", "ghosttyAction", "terminalAutoShrink", "terminalSettingsReset",
-           "miniViewOrrery", "miniViewNetwork", "miniNetworkDepth", "miniMailLinks",
+           "miniViewOrrery", "miniViewNetwork", "miniViewHierarchy", "miniNetworkDepth", "miniMailLinks",
            "usageProviderRows", "phoneSettings", "phoneBadge"]
     assert js("(() => {const ids=%s;return ids.filter(id=>!document.getElementById(id));})()"
               % json.dumps(ids)) == []

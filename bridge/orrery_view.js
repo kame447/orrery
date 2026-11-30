@@ -87,7 +87,8 @@ let keepMailLinks=OC.miniView?.().mailLinks!=='recent';
 let commRefreshTimer=null;
 let motionFrameId=null;
 let motionLastTime=null;
-let miniMode=OC.miniView?.().mode==='orrery'?'orrery':'network';
+function normalizeViewMode(mode){return ['orrery','network','hierarchy'].includes(mode)?mode:'network';}
+let miniMode=normalizeViewMode(OC.miniView?.().mode);
 let miniNetworkDepth=Number(OC.miniView&&OC.miniView().depth)||2;
 let miniFocusName=OC.activeAgent&&OC.activeAgent()||'';
 let miniWidth=MINI.width,miniHeight=MINI.height;
@@ -240,11 +241,94 @@ function captionClearance(dimensions){
   return [dimensions.captionWidth+Math.max(4,miniAppearance.ringGap),
     dimensions.nodeAbove+dimensions.captionTop+dimensions.captionHeight+Math.max(2,miniAppearance.ringGap/2)];
 }
+function packLayoutBlocks(blocks,maxWidth,gapX=0,gapY=0){
+  let x=0,y=0,rowHeight=0,width=0,height=0;
+  const positions=new Map();
+  blocks.forEach(block=>{
+    if(x&&x+block.width>maxWidth){y+=rowHeight+gapY;x=0;rowHeight=0;}
+    block.positions.forEach((position,name)=>positions.set(name,{
+      ...position,x:x+position.x,y:y+position.y,
+    }));
+    width=Math.max(width,x+block.width);
+    height=Math.max(height,y+block.height);
+    rowHeight=Math.max(rowHeight,block.height);
+    x+=block.width+gapX;
+  });
+  return {width,height,positions};
+}
+
+/* Pack real spawn trees inside their communication component. A communication
+   link joins blocks, never invents a parent. Portrait/caption cells stay intact. */
+function layoutAgents(live,dimensions){
+  const forest=buildForest(live),components=connectedComponents(forest);
+  const innerWidth=dimensions.width-dimensions.xPadding*2;
+  const spanCache=new Map();
+  function treeSpan(name){
+    if(!spanCache.has(name)){
+      const children=forest.children.get(name);
+      spanCache.set(name,children.length
+        ?children.reduce((sum,child)=>sum+treeSpan(child),0):1);
+    }
+    return spanCache.get(name);
+  }
+  function treeBlock(root,component){
+    const positions=new Map();let maxDepth=0;
+    function place(name,depth,start){
+      maxDepth=Math.max(maxDepth,depth);
+      const children=forest.children.get(name),childXs=[];
+      let cursor=start;
+      children.forEach(child=>{
+        place(child,depth+1,cursor);
+        childXs.push(positions.get(child).x);
+        cursor+=treeSpan(child);
+      });
+      const x=children.length?(childXs[0]+childXs[childXs.length-1])/2:
+        (start+.5)*dimensions.treePitchX;
+      positions.set(name,{x,y:depth*dimensions.treePitchY,component});
+    }
+    place(root,0,0);
+    return {width:treeSpan(root)*dimensions.treePitchX,
+      height:(maxDepth+1)*dimensions.treePitchY,positions};
+  }
+  const connected=[],isolated=[];
+  components.forEach(component=>{
+    if(component.length===1){isolated.push(component[0]);return;}
+    const roots=component.filter(name=>!forest.parentOf.has(name)).sort((a,b)=>
+      Number(!forest.children.get(a).length)-Number(!forest.children.get(b).length)||a.localeCompare(b));
+    const blocks=roots.map(root=>treeBlock(root,component[0]));
+    connected.push(packLayoutBlocks(blocks,Math.max(innerWidth,...blocks.map(block=>block.width))));
+  });
+  const blocks=connected.slice();
+  if(isolated.length){
+    blocks.push(packLayoutBlocks(isolated.map(name=>treeBlock(name,name)),
+      Math.min(isolated.length,dimensions.singleColumns)*dimensions.treePitchX));
+  }
+  const packed=packLayoutBlocks(blocks,Math.max(innerWidth,...blocks.map(block=>block.width)),
+    dimensions.treePitchX*dimensions.treeGapUnits,dimensions.sectionGap);
+  const raw=[...packed.positions.values()];
+  const minX=raw.length?Math.min(...raw.map(p=>p.x)):0;
+  const maxX=raw.length?Math.max(...raw.map(p=>p.x)):0;
+  const minY=raw.length?Math.min(...raw.map(p=>p.y)):0;
+  const maxY=raw.length?Math.max(...raw.map(p=>p.y)):0;
+  const width=Math.max(dimensions.width,maxX-minX+dimensions.xPadding*2);
+  const height=Math.max(dimensions.height,maxY-minY+dimensions.topPadding+dimensions.bottomPadding);
+  const left=(width-(maxX-minX))/2;
+  const top=dimensions.topPadding+(height-dimensions.topPadding-dimensions.bottomPadding-(maxY-minY))/2;
+  const positions=new Map();
+  packed.positions.forEach((position,name)=>{
+    const agent=forest.byName.get(name);
+    positions.set(name,{...position,x:left+position.x-minX,y:top+position.y-minY,
+      agent,hue:OC.lineageHue.get(name)||'#7a8794',working:agent.act_state==='work'});
+  });
+  return {width,height,positions,parentOf:forest.parentOf,trees:forest.trees,
+    singletons:isolated,components};
+}
+
 /* The vertical rank is determined only by the real spawn forest. Mail
    components are metadata, never a placement constraint. Lay out roots
    together, then their children in parent order. A dense rank may occupy
    several rows, but those rows stay in the same explicitly marked band. */
-function layoutAgents(live,dimensions){
+function layoutHierarchyAgents(live,dimensions){
   const forest=buildForest(live),components=connectedComponents(forest);
   const componentOf=new Map();
   components.forEach(component=>component.forEach(name=>componentOf.set(name,component[0])));
@@ -371,16 +455,6 @@ function ringNetworkOffsets(names,focus,dimensions){
   return null;
 }
 function telemetryMiniLayout(subset,focus,dimensions){
-  const visible=[...subset.distances.keys()].map(name=>subset.byName.get(name));
-  const visibleNames=new Set(subset.distances.keys());
-  // Keep the radial view for communication-only peers. As soon as a real
-  // parent/child edge is present, show the same ranks as the overview.
-  if([...subset.parentOf].some(([child,parent])=>visibleNames.has(child)&&visibleNames.has(parent))){
-    const layout=rankedMiniLayout(visible,dimensions);
-    const selected=layout.positions.get(focus);
-    if(selected)selected.networkFocus=true;
-    return {...layout,networkFocus:focus};
-  }
   const names=[...subset.distances.keys()].filter(name=>name!==focus);
   const {width,height}=dimensions;
   const mailCount=name=>historyPairs.get(pairKey(focus,name))?.count||0;
@@ -402,10 +476,37 @@ function telemetryMiniLayout(subset,focus,dimensions){
 }
 function rankedMiniLayout(live,dimensions){
   const [pitchX,pitchY]=captionClearance(dimensions);
-  return layoutAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY});
+  return layoutHierarchyAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY});
 }
 function fitMiniTree(live,dimensions){
-  return rankedMiniLayout(live,dimensions);
+  const [pitchX,pitchY]=captionClearance(dimensions);
+  const columns=Math.max(1,1+Math.floor((dimensions.width-2*dimensions.xPadding)/pitchX));
+  // The clipped edge must still have a hit target below the parent's caption.
+  const edgeGap=16;
+  const layout=layoutAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY+edgeGap,
+    singlePitchX:pitchX,singlePitchY:pitchY,singleColumns:columns});
+  if(layout.width===dimensions.width&&layout.height===dimensions.height)return layout;
+  const unpromoted=layout;
+  const levels=new Map();
+  const ordered=[...unpromoted.positions.values()].sort((a,b)=>a.y-b.y||a.x-b.x);
+  for(const node of ordered){
+    if(!levels.has(node.y))levels.set(node.y,[]);
+    levels.get(node.y).push(node);
+  }
+  const rows=[...levels.values()].flatMap((level,rank)=>{
+    const count=Math.ceil(level.length/columns),length=Math.ceil(level.length/count);
+    return Array.from({length:count},(_,i)=>({nodes:level.slice(i*length,(i+1)*length),rank}));
+  });
+  const rankGap=unpromoted.parentOf.size?edgeGap:0;
+  const required=dimensions.topPadding+Math.max(0,rows.length-1)*pitchY+
+    Math.max(0,levels.size-1)*rankGap+dimensions.bottomPadding;
+  if(required>dimensions.height)return null;
+  const top=dimensions.topPadding+(dimensions.height-required)/2;
+  rows.forEach(({nodes,rank},i)=>nodes.forEach((node,j)=>{
+    node.x=dimensions.width/2+(j-(nodes.length-1)/2)*pitchX;
+    node.y=top+i*pitchY+rank*rankGap;
+  }));
+  return {...unpromoted,width:dimensions.width,height:dimensions.height};
 }
 function measureMiniCaptions(agents,includeRoles,font,fontScale){
   const widths=new Map();
@@ -436,7 +537,7 @@ function fitMiniScene(live,width,height,visibleActions){
   const style=getComputedStyle(miniSvg);
   const font=style.getPropertyValue('--rail-sans').trim()||'sans-serif';
   const fontScale=(parseFloat(style.getPropertyValue('--right-text-size'))||12)/12;
-  const captions=measureMiniCaptions(agents,subset&&miniAppearance.showRoles,font,fontScale);
+  const captions=measureMiniCaptions(agents,(subset||miniMode==='hierarchy')&&miniAppearance.showRoles,font,fontScale);
   const captionWidth=Math.max(MINI.captionWidth,...captions.values()),xPadding=Math.max(MINI.xPadding,captionWidth/2+3);
   const nodeScale=miniAppearance.nodeSize/100,nameSize=miniAppearance.nameSize;
   const captionTop=Math.ceil(MINI.captionTop*nodeScale),nodeAbove=Math.ceil(MINI.nodeAbove*nodeScale);
@@ -449,7 +550,8 @@ function fitMiniScene(live,width,height,visibleActions){
   for(;;){
     const dimensions={...MINI,captionWidth,captionWidths:subset?captions:null,captionTop,captionHeight,nodeAbove,nodeScale,nameSize,
       xPadding,topPadding,bottomPadding,showRoles:miniAppearance.showRoles,width:width/scale*zoom,height:height/scale*zoom};
-    const layout=subset?telemetryMiniLayout(subset,miniFocusName,dimensions):fitMiniTree(live,dimensions);
+    const layout=miniMode==='hierarchy'?rankedMiniLayout(live,dimensions):
+      subset?telemetryMiniLayout(subset,miniFocusName,dimensions):fitMiniTree(live,dimensions);
     if(layout&&layout.width<=dimensions.width+.01&&layout.height<=dimensions.height+.01)return {layout,dimensions,zoom};
     if(scale>MINI_MIN_FIT_SCALE)scale=Math.max(MINI_MIN_FIT_SCALE,scale/1.12);
     else zoom*=1.12;
@@ -986,7 +1088,7 @@ function preservedMailEffects(target){
 }
 function syncMiniSelection(){
   miniSvg.querySelectorAll('.mini-selection-ring').forEach(ring=>ring.remove());
-  if(miniMode!=='orrery')return;
+  if(miniMode==='network')return;
   // The roster can point to a separate window or a terminal-less agent.
   // Only the pane actually displayed in the center owns this marker.
   const name=OC.activeAgent&&OC.activeAgent();
@@ -1304,7 +1406,7 @@ function installMiniPan(){
 function renderMini({recenter=false}={}){
   const focusedEdge=focusedEdgeKey(miniSvg);
   const focusedAgent=miniAgentName(document.activeElement);
-  miniViewport.classList.toggle('orrery-mode',miniMode==='orrery');
+  miniViewport.classList.toggle('orrery-mode',miniMode!=='network');
   const width=miniViewport.clientWidth||miniWidth,height=miniViewport.clientHeight||miniHeight;
   const resized=width!==miniWidth||height!==miniHeight;
   miniWidth=width;miniHeight=height;
@@ -1333,6 +1435,7 @@ function renderMini({recenter=false}={}){
   miniSvg.setAttribute('viewBox',`0 0 ${layout.width} ${layout.height}`);
   paintMiniZoom();
   miniSvg.classList.toggle('telemetry-network',Boolean(layout.networkFocus));
+  miniSvg.classList.toggle('hierarchy-view',miniMode==='hierarchy');
   miniSvg.setAttribute('aria-label',layout.networkFocus
     ?`Telemetry network for ${layout.networkFocus}, ${miniNetworkDepth} hops`
     :'Live agent hierarchy and communication graph');
@@ -1370,10 +1473,11 @@ function renderPlanetarium(){
   const flights=preservedMailEffects(planetSvg);
   planetSvg.replaceChildren();
   // Keep the complete spawn forest; communication groups it without changing ancestry.
-  const layout=layoutAgents(liveAgents,PLANET);
+  const layout=miniMode==='hierarchy'?layoutHierarchyAgents(liveAgents,PLANET):layoutAgents(liveAgents,PLANET);
   prepareMotion(planetMotion,layout);
   planetSvg.setAttribute('viewBox',`0 0 ${layout.width} ${layout.height}`);
-  planetSvg.classList.toggle('telemetry-network',Boolean(layout.networkFocus));
+  planetSvg.classList.toggle('telemetry-network',false);
+  planetSvg.classList.toggle('hierarchy-view',miniMode==='hierarchy');
   const defs=svgEl('defs');
   planetSvg.appendChild(defs);
   drawRankBands(planetSvg,layout,PLANET);
@@ -2062,10 +2166,11 @@ document.addEventListener('oc:right-text-size',()=>renderMini());
 document.addEventListener('oc:mini-view',event=>{
   const detail=event.detail||{};
   const oldMode=miniMode;
-  miniMode=detail.mode==='orrery'?'orrery':'network';
+  miniMode=normalizeViewMode(detail.mode);
   miniNetworkDepth=[1,2,3].includes(Number(detail.depth))?Number(detail.depth):2;
   keepMailLinks=detail.mailLinks!=='recent';
   renderMini({recenter:miniMode!==oldMode});
+  if(miniMode!==oldMode)renderPlanetarium();
   syncMailHistory();
 });
 window.addEventListener('keydown',event=>{
