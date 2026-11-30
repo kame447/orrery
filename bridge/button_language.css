@@ -68,7 +68,7 @@
 .oc-btn--text{font-size:11px;letter-spacing:.02em;text-transform:none;white-space:nowrap}
 .usage-pill{min-height:var(--oc-btn-m);height:var(--oc-btn-m);padding:0 5px;gap:13px}
 .oc-btn:hover{color:var(--ink)}
-.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))}
+.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))!important}
 .oc-btn:disabled{opacity:.42;cursor:default}
 
 .oc-btn .oc-icon{
@@ -238,9 +238,6 @@
 }
 :root[data-button-style="c"] .oc-btn--primary:hover{filter:brightness(1.05)}
 :root[data-button-style="c"] .oc-tray{gap:6px;padding:0;border-color:transparent}
-
-/* Focus always outranks a tray's flat key surface. */
-.oc-tray > .oc-btn:focus-visible{box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))!important}
 
 @media(max-width:900px){.usage-pill{height:auto;min-height:var(--oc-btn-m)}}
 
