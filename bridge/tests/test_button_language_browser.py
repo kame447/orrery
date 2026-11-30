@@ -287,3 +287,29 @@ def test_independent_toggles_share_the_selected_look_without_one_marker(page):
     assert state['one']['shadow'] not in ('none', '')
     assert state['one']['bar'] not in ('rgba(0, 0, 0, 0)', 'transparent')
     assert state['one']['shown'] == ['b:duotone']
+
+@pytest.mark.parametrize('theme', ['dark', 'light'])
+@pytest.mark.parametrize('pressed', [False, True])
+def test_standalone_reader_key_retains_keyboard_focus_ring(page, theme, pressed):
+    client, evaluate = page
+    state = evaluate("""(() => {
+      const root=document.documentElement;
+      root.dataset.colorTheme=%s;
+      root.style.setProperty('--theme-focus-ring','#ff00ff');
+      OrreryButtonLanguage.setStyle('b');
+      const button=document.getElementById('conversationToggle').cloneNode(true);
+      button.id='standaloneExpand';button.setAttribute('aria-pressed',%s);
+      document.body.append(button);
+      button.style.transition='none';
+      return {ringBefore:getComputedStyle(button).boxShadow};
+    })()""" % (json.dumps(theme), json.dumps(str(pressed).lower())))
+    client.call('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+    state = evaluate("""(() => {
+      const button=document.getElementById('standaloneExpand');
+      button.focus();
+      const s=getComputedStyle(button);
+      return {focus:button.matches(':focus-visible'),shadow:s.boxShadow,outline:s.outlineStyle};
+    })()""")
+    assert state['focus'], state
+    assert 'rgb(255, 0, 255)' in state['shadow'], state

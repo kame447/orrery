@@ -64,7 +64,7 @@
 .oc-btn--m{--oc-size:var(--oc-btn-m);--oc-radius:var(--oc-r-m);--oc-icon:var(--oc-icon-m)}
 .oc-btn--l{--oc-size:var(--oc-btn-l);--oc-radius:var(--oc-r-l);--oc-icon:var(--oc-icon-l)}
 .oc-btn:hover{color:var(--ink)}
-.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))}
+.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))!important}
 .oc-btn:disabled{opacity:.42;cursor:default}
 
 .oc-btn .oc-icon{
@@ -225,9 +225,6 @@
 }
 :root[data-button-style="c"] .oc-btn--primary:hover{filter:brightness(1.05)}
 :root[data-button-style="c"] .oc-tray{gap:6px;padding:0;border-color:transparent}
-
-/* Focus always outranks a tray's flat key surface. */
-.oc-tray > .oc-btn:focus-visible{box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))!important}
 
 /* ── warm-paper light theme ────────────────────────────────────────────── */
 html[data-color-theme="light"] .oc-btn{color:var(--ink-dim)}
