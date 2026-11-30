@@ -1152,48 +1152,41 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
         assert kind in evaluate('dragState().clicks')
 
 
-def test_dense_network_centers_focus_and_puts_frequent_mail_on_the_inner_ring(mini_browser):
+def test_dense_network_keeps_children_in_one_rank_and_preserves_zoom(mini_browser):
     client, evaluate = mini_browser
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
-    result = evaluate("""(async()=>{
+    result = evaluate("""(()=>{
       setMailPaneWidth(380,mailPaneBounds());
       localStorage.setItem('oc-mini-graph-height','352');
       document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-graph-height']}}));
-      const settings=document.getElementById('miniMailLinks');
-      settings.value='recent';settings.dispatchEvent(new Event('change'));
       const peers=Array.from({length:15},(_,i)=>'Peer'+String(i).padStart(2,'0'));
       currentAgents=['Pilot',...peers].map(name=>({name,provider:'openai'}));
       OC.lineageParent.clear();
       peers.forEach(name=>OC.lineageParent.set(name,'Pilot'));
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
-      const originalFetch=window.fetch;
-      window.fetch=(url,...args)=>url==='/telemetry/graph?days=1'?
-        Promise.resolve(new Response(JSON.stringify({edges:[{source:'Pilot',target:'Peer14',count:50}]}))):
-        originalFetch(url,...args);
       setMiniViewMode('network');
-      settings.value='keep';settings.dispatchEvent(new Event('change'));
       const svg=document.getElementById('orrery');
-      const hit=name=>svg.querySelector(`[data-agent="${name}"] .orrery-hit`);
-      const center=name=>{
-        const el=hit(name);
-        return [Number(el.getAttribute('cx')),Number(el.getAttribute('cy'))];
-      };
-      const radius=name=>{
-        const [x,y]=center('Pilot');
-        const [px,py]=center(name);
-        return Math.hypot(px-x,py-y);
-      };
-      for(let i=0;i<60&&radius('Peer14')>=radius('Peer10');i++)await new Promise(r=>setTimeout(r,20));
-      const [x,y]=center('Pilot'),box=svg.viewBox.baseVal;
+      const nodes=()=>[...svg.querySelectorAll('.mini-agent')].map(node=>({
+        name:node.dataset.agent,rank:Number(node.dataset.rank),
+        x:Number(node.querySelector('.orrery-hit').getAttribute('cx')),
+        y:Number(node.querySelector('.orrery-hit').getAttribute('cy'))}));
+      const before=nodes();
+      communicationEdges=[{source:'Pilot',target:'Peer14'},{source:'Peer01',target:'Peer14'}];
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      const after=nodes();
       const [out,into]=document.querySelectorAll('.mini-graph-zoom button');
-      const scale=()=>hit('Pilot').getScreenCTM().a;
+      const scale=()=>svg.querySelector('[data-agent="Pilot"] .orrery-hit').getScreenCTM().a;
       const normal=scale();into.click();const enlarged=scale();out.click();
-      return {centered:Math.abs(x-box.width/2)<.01&&Math.abs(y-box.height/2)<.01,
-        normal,enlarged,restored:scale(),inner:radius('Peer14'),outer:radius('Peer10')};
+      return {before,after,normal,enlarged,restored:scale(),
+        bands:svg.querySelectorAll('.orrery-rank-bands text').length};
     })()""")
-    assert result['centered'], result
-    assert result['inner'] < result['outer'], result
+    assert result['before'] == result['after']
+    root = next(node for node in result['after'] if node['name'] == 'Pilot')
+    children = [node for node in result['after'] if node['name'] != 'Pilot']
+    assert root['rank'] == 0 and len(children) == 15
+    assert all(node['rank'] == 1 and node['y'] > root['y'] for node in children)
+    assert result['bands'] == 2
     assert result['enlarged'] > result['normal'] == result['restored'], result
 
 

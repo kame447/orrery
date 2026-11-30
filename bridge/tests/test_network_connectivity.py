@@ -173,6 +173,30 @@ class NetworkConnectivityTests(unittest.TestCase):
         self.assertEqual(len(result["lines"]), 3)
         self.assertEqual(len(result["spawn"]), 2)
 
+    def test_roots_and_children_keep_distinct_ranks_when_mail_changes(self):
+        result = run_js("""
+          lineageParent=new Map([['Flow','Opus'],['Input','Opus'],['Memory','Opus'],['Grandchild','Input']]);
+          roster(['Audit','Opus','Reviewer','Flow','Input','Memory','Grandchild']);
+          const coords=()=>Object.fromEntries(layout().positions.map(({name,x,y})=>[name,[x,y]]));
+          const before=coords();
+          communicationEdges=[{source:'Audit',target:'Opus'},{source:'Reviewer',target:'Opus'},
+            {source:'Input',target:'Memory'}];
+          const after=coords();
+          const d={...MINI,width:400,height:300,captionWidths:new Map(),nodeScale:1};
+          const focused=telemetryMiniLayout(telemetryNetworkSubset(liveAgents,'Opus',2),'Opus',d);
+          return {before,after,ranks:Object.fromEntries([...focused.positions].map(([name,p])=>[name,p.rank]))};
+        """)
+        self.assertEqual(result["before"], result["after"])
+        xy = result["after"]
+        self.assertEqual(xy["Audit"][1], xy["Opus"][1])
+        self.assertEqual(xy["Reviewer"][1], xy["Opus"][1])
+        self.assertEqual(xy["Flow"][1], xy["Input"][1])
+        self.assertEqual(xy["Memory"][1], xy["Input"][1])
+        self.assertLess(xy["Opus"][1], xy["Input"][1])
+        self.assertLess(xy["Input"][1], xy["Grandchild"][1])
+        self.assertEqual(result["ranks"], dict(Audit=0, Opus=0, Reviewer=0, Flow=1,
+                                               Input=1, Memory=1, Grandchild=2))
+
     def test_activity_expiry_keeps_connection_line_component_and_position(self):
         result = run_js("""
           roster(['Parent','Child','Peer']);lineageParent.set('Child','Parent');

@@ -1998,13 +1998,13 @@
           <label class="settings-choice"><input id="miniViewOrrery" type="radio" name="miniView" value="orrery">Orrery</label>
           <label class="settings-choice"><input id="miniViewNetwork" type="radio" name="miniView" value="network">Telemetry network</label>
         </div>
-        <div class="settings-help">Telemetry network centers the active tab and follows lineage and Mail links.</div>
+        <div class="settings-help">Telemetry network follows lineage and Mail links from the active tab. Parent-child groups use hierarchy; mail-only peers use rings.</div>
       </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="miniNetworkDepth">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Network depth</span>
-            <span class="settings-help">Hops from the active tab. Internal lineage and mail edges remain visible.</span>
+            <span class="settings-help">Hops from the active tab. Solid lineage and dashed Mail-only edges remain visible.</span>
           </span>
           <select class="settings-select" id="miniNetworkDepth" aria-label="Telemetry network depth">
             <option value="1">1 hop</option>
