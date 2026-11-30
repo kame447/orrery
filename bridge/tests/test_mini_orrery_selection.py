@@ -47,6 +47,26 @@ def mini_browser(tour_browser):
     yield client, evaluate
 
 
+@pytest.mark.parametrize("view", ["mini", "planet"])
+@pytest.mark.parametrize("activation", ["click", "Enter", " "])
+def test_graph_agent_activation_filters_mail_once(mini_browser, view, activation):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      if(VIEW==='planet')OrreryRail.openPlanetarium();
+      const target=document.querySelector((VIEW==='planet'?'.planet-agent':'.mini-agent')+'[data-agent="Helper"]');
+      if(!target)throw Error('agent not rendered');
+      const filters=[];
+      const record=e=>filters.push(e.detail.agent);
+      document.addEventListener('oc:filter-agent',record);
+      try{
+        if(ACT==='click')target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+        else target.dispatchEvent(new KeyboardEvent('keydown',{key:ACT,bubbles:true,cancelable:true}));
+        return {filters,selected:selectedAgent,planetOpen:OrreryRail.planetariumOpen()};
+      }finally{document.removeEventListener('oc:filter-agent',record);}
+    })()""".replace('VIEW',json.dumps(view)).replace('ACT',json.dumps(activation)))
+    assert result == {'filters':['Helper'],'selected':'Helper','planetOpen':False}
+
+
 def test_selection_moves_synchronously_without_rebuilding_working_nodes(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(()=>{

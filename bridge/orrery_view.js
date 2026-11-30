@@ -140,8 +140,7 @@ function initialLetter(name){
   return String(name).trim().slice(0,1).toUpperCase()||'?';
 }
 function activateAgent(agent){
-  document.dispatchEvent(new CustomEvent(
-    'oc:filter-agent',{detail:{agent:agent.name}}));
+  // jumpToAgent selects the roster entry and emits the mail filter once.
   // The jump switches the stage BEHIND the overlay — close it so the
   // pane is actually revealed (2026-07-30 product decision).
   if(planetarium&&planetarium.classList.contains('on'))closePlanetarium();
