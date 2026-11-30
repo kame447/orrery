@@ -451,6 +451,23 @@ def parse_agy_question(text):
                 selected=selected, position=int(position) - 1, count=int(count), multiple=multiple,
                 draft=draft, control=control)
 
+def ask_user_frame_candidate(text):
+    """A framed Claude menu must not fall through to the plain numbered parser."""
+    if not isinstance(text, str) or len(text.encode('utf-8')) > 65536:
+        return False
+    rows = [line.rstrip() for line in SGR.sub('', text).splitlines()[-96:]]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    if not rows:
+        return False
+    join_wrapped_hint(rows)
+    footer = rows[-1].strip().lower()
+    if 'enter to select' not in footer or 'esc to cancel' not in footer:
+        return False
+    return any(NUMBERED_RULE.fullmatch(row) and CHECKBOX.match(rows[i + 1].strip())
+               for i, row in enumerate(rows[:-1]))
+
+
 def parse_ask_user_question(text, harness):
     """Read only the framed Claude AskUserQuestion panel.
 
@@ -459,7 +476,7 @@ def parse_ask_user_question(text, harness):
     chat rows present, and no permission wording above the frame. Long labels
     and their descriptions may wrap inside that frame.
     """
-    if harness not in ('hermes', 'codex', 'dsh', 'agy', 'claude'):
+    if harness != 'claude':
         return None
     if not isinstance(text, str) or len(text.encode('utf-8')) > 65536:
         return None
@@ -523,12 +540,12 @@ def parse_ask_user_question(text, harness):
         elif NUMBERED_RULE.fullmatch(row):
             if not blocks or separator:
                 return None
-            separator = 1
+            separator = len(blocks)
         elif not blocks or len(row) - len(row.lstrip(' ')) < blocks[-1]['match'].start(3):
             return None
         else:
             blocks[-1]['extras'].append(row.strip())
-    if len(blocks) != count:
+    if len(blocks) != count or separator != count - 1:
         return None
     widths = set()
     for block in blocks:
@@ -574,6 +591,13 @@ def parse_ask_user_question(text, harness):
         if label in ('Type something.', 'Type something'):
             item['input'] = True
         choices.append(item)
+    # These are structural controls, not words that may occur in the prompt.
+    if (choices[-2]['label'] != 'Type something.' or choices[-1]['label'] != 'Chat about this'
+            or choices[-2].get('description') or choices[-1].get('description')
+            or any(c.get('input') or c['label'] == 'Chat about this' for c in choices[:-2])):
+        return None
+    if _checkbox_before(rows, first) != frame + 1:
+        return None
     # The prompt sits above the rows, past the dialog's indented detail lines
     # and any blank or rule line. A checkbox title can cover a statement prompt
     # that wraps across several rows.

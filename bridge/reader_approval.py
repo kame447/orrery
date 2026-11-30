@@ -9,7 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
-from question_screen import (SGR, command_matches, join_wrapped_hint, panel_candidate,
+from question_screen import (NUMBERED_HINT, NUMBERED_ROW, SGR, ask_user_frame_candidate, command_matches, join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
                              parse_numbered_choice, parse_question, question_candidate,
                              same_question, valid_choice)
@@ -44,18 +44,23 @@ PERMISSION_HEADING = re.compile(
     r'|Plan approval|Plan|Do you trust the files in this folder\?)\s*$')
 
 
-OPTION_START = re.compile(r'^\s*(?:[›❯>] )?[1-9]\. \S')
-
-
 def _tool_permission(text, harness):
-    """A Claude permission heading sits just above the first numbered row."""
+    """Check the heading above the same bottom menu that the parser accepted."""
     if harness != 'claude':
         return False
-    lines = SGR.sub('', text).splitlines()
-    first = next((i for i, line in enumerate(lines) if OPTION_START.match(line)), None)
-    if first is None:
+    rows = [line.rstrip() for line in SGR.sub('', text).splitlines()[-96:]]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    end = len(rows)
+    for _ in range(2):
+        if end and NUMBERED_HINT.fullmatch(rows[end - 1]):
+            end -= 1
+    first = end
+    while first and NUMBERED_ROW.fullmatch(rows[first - 1]):
+        first -= 1
+    if first == end:
         return False
-    window = [line.strip() for line in lines[max(0, first - 12):first] if line.strip()]
+    window = [line.strip() for line in rows[max(0, first - 12):first] if line.strip()]
     return any(PERMISSION_HEADING.match(line) for line in window)
 
 
@@ -128,9 +133,13 @@ def parse_screen(text, command, harness=None):
         return None
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
-    numbered = parse_ask_user_question(text, harness)
-    if numbered:
-        numbered.update(default=numbered['selected'], summary=numbered['body'])
+    if ask_user_frame_candidate(text):
+        if harness != "claude" or not command_matches(command, harness):
+            return None
+        numbered = parse_ask_user_question(text, harness)
+        if not numbered:
+            return _cancel_only(text, harness, command)
+        numbered.update(default=numbered["selected"], summary=numbered["body"])
         return numbered
     numbered = parse_numbered_choice(text, harness)
     if numbered:
@@ -262,8 +271,10 @@ class ApprovalCoordinator:
         # Numbered dialogs can share a prompt and options but identify a
         # different resource in their detail lines. Keep those details bound
         # to the receipt without treating focus or redraws as new requests.
-        return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
-                parsed.get('position'), parsed.get('context'))
+        descriptions = (tuple(c.get("description") for c in parsed["choices"])
+                        if parsed["kind"] == "question" and parsed.get("harness") == "claude" else ())
+        return (parsed["kind"], parsed["body"], tuple(c["label"] for c in parsed["choices"]),
+                parsed.get("position"), parsed.get("context"), descriptions)
 
     @staticmethod
     def _ready(token, parsed):
