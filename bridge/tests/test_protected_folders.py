@@ -207,3 +207,38 @@ def test_the_real_ledger_command_from_the_telemetry_checkout(monkeypatch, tmp_pa
     assert again["changed"] is False
     assert removed["changed"] is True and removed["roots"] == []
     assert (home / "protected-roots.json").is_file()
+
+
+def test_protected_folder_changes_respect_cockpit_origin_and_json_guards(monkeypatch, tmp_path):
+    import orrery_backend as ob
+    log = helper(tmp_path, monkeypatch)
+
+    async def exercise():
+        app = web.Application(middlewares=[ob.own_page_only, ob.json_writes_only])
+        pf.install(app)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        base = "http://127.0.0.1:" + str(site._server.sockets[0].getsockname()[1])
+        url = base + "/telemetry/protected-roots/remove"
+        try:
+            async with ClientSession() as browser:
+                async with browser.post(url, json={"path": "/tmp/protected"},
+                                        headers={"Origin": "https://example.invalid"}) as response:
+                    assert response.status == 403
+                async with browser.post(url, json={"path": "/tmp/protected"},
+                                        headers={"Host": "example.invalid"}) as response:
+                    assert response.status == 403
+                async with browser.post(url, data='{"path":"/tmp/protected"}',
+                                        headers={"Content-Type": "text/plain"}) as response:
+                    assert response.status == 415
+                assert not log.exists()
+                async with browser.post(url, json={"path": "/tmp/protected"},
+                                        headers={"Origin": base}) as response:
+                    assert response.status == 200
+                assert json.loads(log.read_text()) == ["remove", "/tmp/protected", "--json"]
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(exercise())
