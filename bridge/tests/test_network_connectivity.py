@@ -134,6 +134,29 @@ def run_js(script):
 
 
 class NetworkConnectivityTests(unittest.TestCase):
+    def test_live_roster_lineage_recovers_missing_graph_and_overrides_stale_parent(self):
+        result = run_js("""
+          lineageParent=new Map([['Child','Old'],['Root','Old'],['Legacy','Root']]);
+          const agents=[
+            {name:'Root',parent_state:'top'},
+            {name:'Child',parent_state:'child',parent_agent:'Root'},
+            {name:'Legacy'},
+            {name:'Old',parent_state:'top'},
+          ];
+          currentAgents=agents;
+          document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents}}));
+          const subset=()=>[...telemetryNetworkSubset(liveAgents,'Root',2).distances.keys()].sort();
+          const before={spawn:spawnLines(),subset:subset()};
+          reply={spawn:[],edges:[]};await pollGraph();
+          return {before,after:{spawn:spawnLines(),subset:subset()}};
+        """)
+        assert {(x["parent"], x["child"]) for x in result["before"]["spawn"]} == {
+            ("Root", "Child"), ("Root", "Legacy")}
+        assert result["before"]["subset"] == ["Child", "Legacy", "Root"]
+        assert [(x["parent"], x["child"]) for x in result["after"]["spawn"]] == [
+            ("Root", "Child")]
+        assert result["after"]["subset"] == ["Child", "Root"]
+
     def test_live_six_agents_share_a_component_without_inventing_parents(self):
         result = run_js("""
           lineageParent=new Map([['LivelyCurie','PlumEdison'],['MistyPauling','PlumEdison']]);

@@ -171,8 +171,16 @@ function buildForest(live){
   });
   const names=[...byName.keys()].sort((a,b)=>a.localeCompare(b));
   const parentOf=new Map();
-  names.forEach(child=>{
-    const parent=OC.lineageParent.get(child);
+  // The live roster has authoritative parent_state/parent_agent for the
+  // current session. The Mail graph may lag behind a launch or a restart.
+  // Prefer confirmed live relationships, including an explicit top-level
+  // state, and consult the Mail snapshot only when the roster is unknown.
+  const confirmed=child=>byName.get(child).parent_state==='child'&&
+    typeof byName.get(child).parent_agent==='string'&&byName.get(child).parent_agent.trim();
+  const ordered=[...names.filter(confirmed),...names.filter(child=>!confirmed(child))];
+  ordered.forEach(child=>{
+    const agent=byName.get(child);
+    const parent=agent.parent_state==='top'?'':confirmed(child)?agent.parent_agent:OC.lineageParent.get(child);
     if(!parent||parent===child||!byName.has(parent))return;
     let cursor=parent;
     const seen=new Set([child]);
@@ -318,11 +326,10 @@ function layoutAgents(live,dimensions){
    one lineage or visible Mail edge; once selected, every internal edge is
    retained by the normal spawn/mail layers below. */
 function telemetryNetworkSubset(live,focus,depth,now=Date.now()){
-  const byName=new Map((live||[]).filter(agent=>agent&&agent.name)
-    .map(agent=>[agent.name,agent]));
+  const {byName,parentOf}=buildForest(live);
   if(!focus||!byName.has(focus))return null;
   const adjacent=new Map([...byName.keys()].map(name=>[name,new Set()]));
-  OC.lineageParent.forEach((parent,child)=>{
+  parentOf.forEach((parent,child)=>{
     if(!adjacent.has(parent)||!adjacent.has(child))return;
     adjacent.get(parent).add(child);adjacent.get(child).add(parent);
   });
@@ -345,7 +352,7 @@ function telemetryNetworkSubset(live,focus,depth,now=Date.now()){
     frontier=next;
     if(!frontier.length)break;
   }
-  return {byName,distances};
+  return {byName,distances,parentOf};
 }
 function ringNetworkOffsets(names,focus,dimensions){
   const rx=dimensions.width/2-dimensions.xPadding;
@@ -411,7 +418,7 @@ function telemetryMiniLayout(subset,focus,dimensions){
       hue:OC.lineageHue.get(name)||'#7a8794',working:agent.act_state==='work',networkFocus:name===focus});
   });
   const parentOf=new Map();
-  OC.lineageParent.forEach((parent,child)=>{
+  subset.parentOf.forEach((parent,child)=>{
     if(positions.has(parent)&&positions.has(child))parentOf.set(child,parent);
   });
   return {width,height,positions,parentOf,networkFocus:focus};
@@ -529,6 +536,7 @@ function prepareMotion(surface,layout,viewportChanged=false){
   surface.layoutDimensions={
     ...surface.dimensions,width:layout.width,height:layout.height,
   };
+  surface.parentOf=layout.parentOf;
   const seen=new Set();
   layout.positions.forEach((target,name)=>{
     seen.add(name);
@@ -767,8 +775,11 @@ function drawSpawnEdges(target,layout,large){
   layout.parentOf.forEach((parent,child)=>{
     const from=layout.positions.get(parent),to=layout.positions.get(child);
     if(!from||!to)return;
+    const geometry=large?{}:{d:commPathBetween(
+      miniMotion.positions.get(parent)||from,miniMotion.positions.get(child)||to,
+      miniMotion.positions,miniMotion.layoutDimensions||MINI).d};
     appendMailEdge(layer,svgEl(large?'line':'path',{
-      class:'orrery-spawn-edge'+(large?' planet-edge':''),
+      ...geometry,class:'orrery-spawn-edge'+(large?' planet-edge':''),
       x1:from.x,y1:from.y,x2:to.x,y2:to.y,
       'data-parent':parent,'data-child':child,
     }),parent,child,!large);
@@ -1336,7 +1347,18 @@ function renderMini({recenter=false}={}){
   miniMaxZoom=Math.max(MINI_MAX_ZOOM,zoom*1.25);
   miniZoom=miniViewAdjusted?Math.min(miniMaxZoom,miniZoom):zoom;
   const flights=preservedMailEffects(miniSvg);
-  miniSvg.replaceChildren();
+  // Keep the referenced SVG mask resource alive across frequent roster
+  // redraws. Do not detach a fragment target while its layers are being
+  // painted. Portrait clips are transient.
+  const defs=[...miniSvg.children].find(child=>child.localName==='defs')||svgEl('defs');
+  if(!defs.parentNode)miniSvg.appendChild(defs);
+  const mask=defs.querySelector('#mini-edge-cutouts')||svgEl('mask',{
+    id:'mini-edge-cutouts',maskUnits:'userSpaceOnUse',maskContentUnits:'userSpaceOnUse',
+    'mask-type':'luminance',
+  });
+  if(!mask.parentNode)defs.appendChild(mask);
+  for(const child of [...miniSvg.children])if(child!==defs)child.remove();
+  for(const child of [...defs.children])if(child!==mask)child.remove();
   // A rebuilt ring starts at the document's current phase so frequent
   // roster or layout updates cannot keep resetting it to the first frame.
   miniSvg.style.setProperty('--mini-working-ring-delay',`${-performance.now()}ms`);
@@ -1349,18 +1371,15 @@ function renderMini({recenter=false}={}){
   miniSvg.setAttribute('aria-label',layout.networkFocus
     ?`Telemetry network for ${layout.networkFocus}, ${miniNetworkDepth} hops`
     :'Live agent spawn and communication graph');
-  const defs=svgEl('defs');
-  miniSvg.appendChild(defs);
-  const mask=svgEl('mask',{id:'mini-edge-cutouts',maskUnits:'userSpaceOnUse',
-    x:0,y:0,width:layout.width,height:layout.height});
-  mask.appendChild(svgEl('rect',{width:layout.width,height:layout.height,fill:'white'}));
+  mask.setAttribute('x','0');mask.setAttribute('y','0');
+  mask.setAttribute('width',layout.width);mask.setAttribute('height',layout.height);
+  mask.replaceChildren(svgEl('rect',{width:layout.width,height:layout.height,fill:'white'}));
   miniMotion.edgeCutouts=new Map();
   miniMotion.states.forEach((state,name)=>{
     const cutout=svgEl('circle',{cx:state.x,cy:state.y,r:MINI_PORTRAIT_CLEARANCE*dimensions.nodeScale,fill:'black'});
     mask.appendChild(cutout);
     miniMotion.edgeCutouts.set(name,cutout);
   });
-  defs.appendChild(mask);
   miniSvg.appendChild(svgEl('g',{class:'orrery-history-layer',mask:'url(#mini-edge-cutouts)'}));
   const spawnLayer=drawSpawnEdges(miniSvg,layout,false);
   miniSvg.appendChild(svgEl('g',{class:'orrery-comm-layer',mask:'url(#mini-edge-cutouts)'}));
@@ -1658,8 +1677,10 @@ function renderMailHistory(){
       setMiniEdgeVolume(existing.parentElement,count);
       return;
     }
+    const d=commPathBetween(miniPositions.get(a),miniPositions.get(b),
+      miniPositions,miniMotion.layoutDimensions||MINI).d;
     appendMailEdge(layer,svgEl('path',{
-      class:'orrery-history-edge','data-a':a,'data-b':b,
+      class:'orrery-history-edge',d,'data-a':a,'data-b':b,
     }),a,b,true,count);
   });
   restoreEdgeFocus(layer,focused);
@@ -1798,10 +1819,8 @@ document.addEventListener('oc:mail-route',event=>{
    them puts two lines where there is one relationship. Hand the mail to the
    line that is already there — brighten it — and draw separate Mail edges
    for pairs the lineage does not connect. */
-function isLineagePair(a,b){
-  const parent=(window.OC&&OC.lineageParent)||null;
-  if(!parent)return false;
-  return parent.get(a)===b||parent.get(b)===a;
+function isLineagePair(a,b,parents=planetMotion?.parentOf||buildForest(liveAgents).parentOf){
+  return parents.get(a)===b||parents.get(b)===a;
 }
 function markLiveSpawnEdges(target,liveSet){
   if(!target)return;
@@ -1821,6 +1840,7 @@ function renderCommLayer(target,positions,dimensions){
   const retained=new Map(mini?[...target.querySelectorAll('.orrery-history-edge')].map(edge=>
     [pairKey(edge.dataset.a,edge.dataset.b),edge]):[]);
   const lineage=mini?new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child))):null;
+  const parents=mini?null:planetMotion?.parentOf||buildForest(liveAgents).parentOf;
   const activeHistory=new Set();
   const visiblePairs=mini&&!keepMailLinks?commPairs:communicationPairs();
   visiblePairs.forEach((pair,key)=>{
@@ -1829,7 +1849,7 @@ function renderCommLayer(target,positions,dimensions){
     const recent=commPairs.get(key);
     const life=recent?Math.max(0,Math.min(1,1-(now-recent.ts)/MAIL_EDGE_LIFETIME)):0;
     if(mini&&!keepMailLinks&&life<=0)return;
-    if(mini?lineage.has(key):isLineagePair(pair.a,pair.b)){
+    if(mini?lineage.has(key):isLineagePair(pair.a,pair.b,parents)){
       if(life>0)liveLineage.add(key);
       return;
     }

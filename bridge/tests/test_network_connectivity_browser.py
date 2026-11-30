@@ -132,6 +132,33 @@ def test_six_connected_agents_keep_correct_links_and_clear_geometry(mini_browser
     assert planet["selected"] == []
 
 
+def test_live_parent_and_mask_survive_graph_and_roster_redraw(mini_browser):
+    client, evaluate = mini_browser
+    configure_graph(client, evaluate, "restored-lineage")
+    result = evaluate("""(()=>{
+      const svg=document.querySelector('#orrery');
+      const mask=svg.querySelector('#mini-edge-cutouts');
+      const names=['Pilot','Helper','Misty'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,
+        parent_state:name==='Pilot'?'top':'child',
+        parent_agent:name==='Pilot'?null:'Pilot',
+        act_state:'work',provider:'openai',model:'Fixture model'}));
+      OC.lineageParent.clear();
+      communicationEdges=[{source:'Helper',target:'Misty'}];
+      setMiniViewMode('network');
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      document.dispatchEvent(new CustomEvent('oc:stage-agent',{detail:{name:'Pilot'}}));
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      const edges=[...svg.querySelectorAll('.orrery-mail-edge-core')];
+      return {sameMask:mask===svg.querySelector('#mini-edge-cutouts'),
+        count:edges.length,spawn:svg.querySelectorAll('.orrery-spawn-edge').length,
+        visibleGeometry:edges.every(e=>e.getTotalLength()>0&&Number(getComputedStyle(e).strokeOpacity)>0),
+        uniqueMask:document.querySelectorAll('#mini-edge-cutouts').length===1};
+    })()""")
+    assert result == {"sameMask": True, "count": 3, "spawn": 2,
+                      "visibleGeometry": True, "uniqueMask": True}
+
+
 def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
     client, evaluate = mini_browser
     configure_graph(client, evaluate, "spawn-and-mail")
