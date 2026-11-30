@@ -5439,6 +5439,10 @@ async def dashboard_scope_mode(request: web.Request) -> MailScope:
                 DASHBOARD_URL + "/api/version",
                 timeout=ClientTimeout(total=DASHBOARD_SCOPE_TIMEOUT),
             ) as response:
+                if response.status == 503:
+                    error = await response.json()
+                    if isinstance(error, dict) and error.get("error") == "mail_instance_scope_unavailable":
+                        raise MailScopeUnavailable("mail_instance_scope_unavailable")
                 if response.status != 200:
                     raise ValueError("scope_unavailable")
                 payload = await response.json()
@@ -5458,6 +5462,10 @@ async def dashboard_scope_mode(request: web.Request) -> MailScope:
 
     try:
         mode = await fetch()
+    except MailScopeUnavailable:
+        # Explicit instance-scope refusal is not an old dashboard response.
+        # Do not cache the refusal or fall back to a project-key read.
+        return MailScope(mode=SCOPE_INSTANCE)
     except LookupError:
         return MailScope(mode=SCOPE_PROJECT)
     if shared is not None:
