@@ -7855,14 +7855,28 @@ const permissionApply=permissionConfirm.querySelector('[value="apply"]');
 let pendingPermissionChange=null;
 function selectedPermissionChanges(change){
   const changes={};
-  if(permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
-  if(permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
+  if(!permissionComputer.disabled&&permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
+  if(!permissionBrowser.disabled&&permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
   return changes;
 }
 function syncPermissionSubmit(){
   const change=pendingPermissionChange;
-  const restart=change?.agent?.running===true;
-  permissionApply.disabled=Boolean(change?.combined&&!Object.keys(selectedPermissionChanges(change)).length&&!restart);
+  if(!change)return;
+  const {agent:a,combined,key,modes,currentComputer,currentBrowser,currentBrowserValue}=change;
+  const restart=a.running===true;
+  const unchanged=combined?!Object.keys(selectedPermissionChanges(change)).length:
+    key==='computer_use'?Boolean(permissionComputer.value)&&permissionComputer.value===currentComputer:
+    Boolean(permissionBrowser.value)&&(modes?permissionBrowser.value===currentBrowser:(permissionBrowser.value==='on')===currentBrowserValue);
+  const unavailable=[permissionComputer,permissionBrowser].some(field=>!field.disabled&&field.selectedOptions[0]?.disabled);
+  permissionApply.disabled=unavailable||Boolean(combined&&unchanged&&!restart);
+  const name=OrreryDemo.mask(a.name);
+  const permissions=combined?'the selected permissions':'this permission change';
+  const description=restart?
+    (unchanged?`Restart ${name} in the same conversation with its current permissions? Any work in progress will be interrupted.`
+      :`Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`):
+    `Resume ${name} in the same conversation with ${permissions}?`;
+  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
+  setText(permissionConfirm.querySelector('p'),description+managed);
 }
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
 permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
@@ -7885,6 +7899,7 @@ agentDetail.addEventListener('click',event=>{
   permissionBrowser.required=!combined;
   for(const field of [permissionComputer,permissionBrowser])field.parentElement.querySelector('label').hidden=!combined;
   permissionComputer.options[0].textContent=combined?'No change':'Choose a level';
+  for(const option of permissionComputer.options)option.disabled=Boolean(computerSetting.unavailable?.[option.value]);
   permissionComputer.value=computer||(combined?computerSetting.value||'':'');
   const modes=(combined||key==='browser_use')&&browserSetting.options.length>0;
   if(!permissionBrowser.disabled){
@@ -7894,21 +7909,13 @@ agentDetail.addEventListener('click',event=>{
       [['off','Off'],['on','On']];
     permissionBrowser.replaceChildren(new Option(combined?'No change':'Choose a setting',''),
       ...options.map(([value,label])=>new Option(label,value)));
+    for(const option of permissionBrowser.options)option.disabled=Boolean(browserSetting.unavailable?.[option.value]);
     permissionBrowser.value=modes?(browserMode||(combined?browserSetting.mode||'':'')):
       typeof setting.value==='boolean'?(setting.value?'off':'on'):'';
   }
-  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode};
-  syncPermissionSubmit();
-  const name=OrreryDemo.mask(a.name);
+  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode,currentBrowserValue:browserSetting.value};
   setText(permissionApply,a.running?'Restart':'Resume');
-  const unchanged=!Object.keys(selectedPermissionChanges(pendingPermissionChange)).length;
-  const permissions=combined?'the selected permissions':'this permission change';
-  const description=a.running?
-    (unchanged?`Restart ${name} in the same conversation with its current permissions? Any work in progress will be interrupted.`
-      :`Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`):
-    `Resume ${name} in the same conversation with ${permissions}?`;
-  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
-  setText(permissionConfirm.querySelector('p'),description+managed);
+  syncPermissionSubmit();
   permissionConfirm.showModal();
 });
 permissionConfirm.addEventListener('cancel',()=>{pendingPermissionChange=null;});
