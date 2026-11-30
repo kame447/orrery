@@ -512,14 +512,15 @@ They are distributed under the same terms as the repository (see `LICENSE`).
 ## Provider logos
 
 The usage pill names Claude and Codex (OpenAI) by their logos, taken from Iconify.
-The same files ship in orrery-telemetry as `dashboard/assets/`.
+It names OpenCode Go by the official mark. The same files ship in orrery-telemetry as `dashboard/assets/`.
 
 | File | Mark | Source | License |
 | --- | --- | --- | --- |
 | `bridge/assets/anthropic.svg` | Claude | Simple Icons (Iconify `simple-icons:claude`) | CC0 1.0 |
 | `bridge/assets/openai.svg` | OpenAI | SVG Logos by Gil Barbara (Iconify `logos:openai-icon`) | CC0 1.0 |
+| `bridge/assets/opencode-go-dark.svg`, `bridge/assets/opencode-go-light.svg` | OpenCode Go | [OpenCode official brand assets](https://opencode.ai/brand) | The two official marks are reused unchanged. Brand and trademark rights remain with the owner; no trademark license is claimed. |
 
-Changes: fill colour set to `#ece2cc`.
+Changes: fill colour set to `#ece2cc` for the Claude and OpenAI marks. The OpenCode Go files are used as published.
 Each logo is a trademark of its company and is used only to identify the provider.
 
 ## Harness logos
@@ -535,6 +536,17 @@ with these official marks. Files are reused unchanged from the official sources.
 Claude Code and Codex reuse the provider marks credited above. Marks identify
 software and do not imply endorsement.
 
+
+## 同梱するアイコン
+
+`bridge/icons.js` の `<symbol>` 束は、以下の固定版 npm 配布物から取り出した正規のパスです。実行時に外部 CDN から取得しません。取得元の tarball・integrity・SHA-256 と、各パッケージのライセンス全文は [`bridge/vendor/icons/manifest.json`](bridge/vendor/icons/manifest.json) と `bridge/vendor/icons/` に記録しています。
+
+| パッケージ / 版 | ライセンス | 出典 | 使う場所 |
+| --- | --- | --- | --- |
+| `@phosphor-icons/core@2.1.1` | MIT | [Phosphor Icons](https://github.com/phosphor-icons/core) | ボタン様式 B（`regular` / `duotone`）と C（`light` / `regular`） |
+| `lucide-static@1.84.0` | ISC | [Lucide](https://github.com/lucide-icons/lucide) | ボタン様式 A（24×24、stroke 1.65、round） |
+
+ORRERY 固有の Planetarium・Mini graph・Timeline の 3 種は、上の 2 族それぞれの格子・線幅に合わせて本リポジトリで描いたものです。ほかのパスは各パッケージの形を変えずに収録しています。
 
 ## 同梱する端末ライブラリ
 
