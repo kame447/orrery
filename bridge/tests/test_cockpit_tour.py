@@ -170,7 +170,7 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 f"const promptInput={{value:{json.dumps(text)},"
                 "getBoundingClientRect(){return {top:0,right:120,width:120};}};"
                 f"const panes=new Map({json.dumps([['pane', {'session': 'Test', 'meta': {}}]] if pane else [])});"
-                "const sessionGroups=new Map(),promptRecipientPins=new Map();"
+                "const sessionGroups=new Map(),promptRecipientPins=new Map();let promptDraftRevision=0;"
                 f"const permissionRestarts=new Map({json.dumps([['Test', {}]] if restarting else [])});"
                 "const pendingAgentExits=new Map(),OrreryDemo={mask:text=>text};"
                 "const promptFiles={entries:[],clear(){}};"
@@ -315,7 +315,7 @@ def tour_browser(request):
             return result.get('result', {}).get('value')
 
         for _ in range(100):
-            if evaluate('Boolean(window.OrreryTour && OrreryTour.state)'):
+            if evaluate("(()=>{try{return Boolean(window.OrreryTour && OrreryTour.state && typeof usageData !== 'undefined');}catch(e){return false;}})()"):
                 break
             time.sleep(.1)
         else:

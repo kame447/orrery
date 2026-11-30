@@ -66,19 +66,20 @@ def test_antigravity_row_matches_other_providers_and_settings(tour_browser):
       foot:document.querySelector('#usageDials .up-foot').textContent,
       source:document.querySelector('#usageDials .up-foot').title
     }))()""")
-    assert result["pill"] == "70%"
-    assert "Gemini 4 Argon · 7d" in result["title"]
+    assert result["pill"] == "82%"
+    assert "Gemini Models · 7d" in result["title"]
     assert result["headings"] == ["Claude", "Codex", "Antigravity"]
     assert result["stale"] == ["Claude", "Antigravity"]
     # The row names the window that owns the dial, not the whole provider.
     assert result["accessibleName"].startswith("Antigravity, Gemini Models 7d at 82 percent left, resets in ")
     assert result["accessibleName"].endswith("last read 12:00")
-    assert result["headingTitle"] == "Antigravity (Gemini) · stale · observed 12:00\nGemini 4 Argon · 7d: 70% left, resets 12:00"
+    assert result["headingTitle"] == "Antigravity (Gemini) · stale · observed 12:00"
     assert result["bind"] == "Gemini Models 7d"
     assert result["when"].startswith("in ")
     assert result["dials"] == 1 and result["dialNumbers"] == ["82%"]
-    assert result["bars"] == ["5h"] and result["barCounts"] == ["100%"]
-    assert result["foreign"] is False
+    assert result["bars"] == ["5h", "Claude and GPT models 5h", "Claude and GPT models 7d"]
+    assert result["barCounts"] == ["100%", "100%", "100%"]
+    assert result["foreign"] is True
     assert result["untouched"] is False
     assert result["foot"] == "Read-only, refreshed every minute."
     assert "Antigravity quotas from ORRERY Telemetry" in result["source"]
@@ -286,13 +287,13 @@ def test_antigravity_windows_are_grouped_and_argon_is_not_binding(tour_browser):
         bars:[...document.querySelectorAll('#usageDials .up-bar-name')].map(e=>e.textContent),
         foreign:document.querySelector('#usageDials').textContent.includes('Claude and GPT models')
     }))()""")
-    assert result["pill"] == "76%"
-    assert "Gemini 4 Argon · 7d" in result["title"]
-    # The dial takes the closest window; the wider one keeps its own bar.
-    assert result["bind"] == "Gemini Models 7d"
+    assert result["pill"] == "1%"
+    assert "Claude and GPT models · 7d" in result["title"]
+    # The lowest displayed pool owns the dial; both quota groups remain visible.
+    assert result["bind"] == "Claude and GPT models 7d"
     assert result["reset"].startswith("in ")
-    assert result["bars"] == ["5h"]
-    assert result["foreign"] is False
+    assert set(result["bars"]) == {"Gemini Models 5h", "5h", "Gemini Models 7d"}
+    assert result["foreign"] is True
 
 
 def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
@@ -309,8 +310,8 @@ def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
         extra:document.querySelector('#usageDials .up-name').title
     }))()""")
     assert result["dials"] == ["100%"]
-    assert result["bars"] == ["100%"]
-    assert "Gemini 4 Argon · 7d: 100% left" in result["extra"]
+    assert result["bars"] == ["100%", "100%", "100%"]
+    assert "Gemini 4 Argon" not in result["extra"]
     assert "untouched" not in result["text"]
 
 
@@ -326,7 +327,7 @@ def test_antigravity_third_party_only_does_not_fake_gemini_quota(tour_browser):
         missing:document.querySelectorAll('#usageDials .up-missing').length,
         body:document.querySelector('#usageDials').textContent
     }))()""")
-    assert result["value"] == "—"
-    # Nothing is drawn as a quota: the row reads as "no reading", not as 0%.
-    assert result["dials"] == 1 and result["glyphs"] == ["?"] and result["missing"] == 1
-    assert "%" not in result["body"]
+    assert result["value"] == "100%"
+    # The third-party pool is a real reading, but must not be labelled Gemini.
+    assert result["dials"] == 1 and result["glyphs"] == ["100%"] and result["missing"] == 0
+    assert "Claude and GPT models 7d" in result["body"] and "Gemini Models" not in result["body"]
