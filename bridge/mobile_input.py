@@ -116,7 +116,7 @@ async def _deadline(deadline):
 async def confirmed_key(bridge,pane_id,key,*,admission,valid,claim,deadline=None):
     """Send one whitelisted tmux key; return accepted/refused/unknown."""
     from control_server import make_tmux_command
-    name=KEYS.get(key)
+    name=KEYS.get(key) if isinstance(key,str) else None
     if name is None:return 'refused'
     started=False;deadline=time.monotonic()+5 if deadline is None else deadline
     try:
@@ -473,12 +473,12 @@ class InputCoordinator:
             return self._reply(targets=targets,truncated=len(targets)<len(bridge.panes))
         if operation=='keys':
             key=payload['key']
-            if key not in KEYS:raise InputRefused('input_key_invalid')
+            if not isinstance(key,str) or key not in KEYS:raise InputRefused('input_key_invalid')
             row=await self._choice(payload['choice'],scope)
             deadline=time.monotonic()+3
             proof=await self._read(row,deadline)
             if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(payload['choice']) is not row
-                    or row['proof'] is None or payload['revision']!=revision(proof)):
+                    or row['proof'] is None or proof!=row['proof'] or payload['revision']!=revision(proof)):
                 raise InputRefused('input_target_changed')
             target=dict(row['target'],revision=revision(proof))
             busy=(id(row['bridge']),row['incarnation'],row['pane_id'])

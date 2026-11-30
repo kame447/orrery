@@ -95,3 +95,37 @@ def test_key_names_match_the_telemetry_contract():
     match = re.search(r'^KEYS=(\{[^}]*\})', source, re.MULTILINE)
     assert match, 'telemetry KEYS declaration is missing'
     assert set(ast.literal_eval(match[1])) == set(mobile.KEYS)
+
+
+@pytest.mark.parametrize("bad_key", [None, [], {}, 1])
+def test_malformed_key_is_refused(tmp_path, bad_key):
+    async def scenario():
+        mobile, _, writes, c = coordinator(tmp_path)
+        scope = {'contract': mobile.CONTRACT, 'owner': 'fixture@example.invalid', 'reader_epoch': 'b' * 32}
+        scope['epoch'] = (await c.request('capability', scope))['epoch']
+        choice = (await c.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]['choice']
+        preview = await c.request('preview', dict(scope, choice=choice))
+        with pytest.raises(mobile.InputRefused):
+            await c.request('keys', dict(scope, choice=choice, revision=preview['target']['revision'], key=bad_key))
+        assert not writes
+        c.close()
+    asyncio.run(scenario())
+
+
+def test_key_requires_original_preview_proof_even_with_current_revision(tmp_path):
+    async def scenario():
+        mobile, _, writes, c = coordinator(tmp_path)
+        scope = {'contract': mobile.CONTRACT, 'owner': 'fixture@example.invalid', 'reader_epoch': 'b' * 32}
+        scope['epoch'] = (await c.request('capability', scope))['epoch']
+        choice = (await c.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]['choice']
+        await c.request('preview', dict(scope, choice=choice))
+        original_read = c.resolver.read
+        def changed(*args):
+            return dict(original_read(*args), height=25)
+        c.resolver.read = changed
+        fresh_revision = mobile.revision(changed(c.choices[choice]['bridge'], '%3', time.monotonic()+3))
+        with pytest.raises(mobile.InputRefused):
+            await c.request('keys', dict(scope, choice=choice, revision=fresh_revision, key='enter'))
+        assert not writes
+        c.close()
+    asyncio.run(scenario())
