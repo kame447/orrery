@@ -14,8 +14,6 @@ ANTIGRAVITY = {
          "window_seconds": 18000, "resets_at": 1792388000},
         {"id": "gemini-weekly", "label": "Gemini Models · 7d", "remaining_percent": 82.2,
          "window_seconds": 604800, "resets_at": 1792832964},
-        {"id": "third-party-5h", "label": "Claude and GPT models · 5h", "remaining_percent": 100,
-         "window_seconds": 18000, "resets_at": 1792388000},
         {"id": "third-party-weekly", "label": "Claude and GPT models · 7d", "remaining_percent": 100,
          "window_seconds": 604800, "resets_at": 1793296417},
         {"id": "gemini-argon-weekly", "label": "Gemini 4 Argon · 7d", "remaining_percent": 69.9,
@@ -30,7 +28,7 @@ def test_antigravity_catalog_is_forwarded_only_when_telemetry_reports_it():
     providers = get_usage(request)
     assert [p["provider"] for p in providers] == ["claude", "codex", "antigravity"]
     assert [w["limit"] for w in providers[-1]["windows"]] == [
-        "Gemini Models", "Gemini Models", "Claude and GPT models", "Claude and GPT models", "Gemini 4 Argon"
+        "Gemini Models", "Gemini Models", "Claude and GPT models", "Gemini 4 Argon"
     ]
     assert all(w["extra"] for w in providers[-1]["windows"])
     assert get_usage(request) == providers
@@ -55,33 +53,33 @@ def test_antigravity_row_matches_other_providers_and_settings(tour_browser):
       stale:[...document.querySelectorAll('#usageDials .up-name.stale')].map(e=>e.textContent),
       headingTitle:document.querySelector('#usageDials .up-prov:last-of-type .up-name').title,
       accessibleName:document.querySelector('#usageDials .up-prov:last-of-type').ariaLabel,
-      bind:document.querySelector('#usageDials .up-prov:last-of-type .up-bind').textContent,
-      when:document.querySelector('#usageDials .up-prov:last-of-type .up-when').textContent,
+      asof:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-asof')].map(e=>e.textContent),
       dials:document.querySelectorAll('#usageDials .up-prov:last-of-type .up-dial').length,
       dialNumbers:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-num')].map(e=>e.textContent),
       bars:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-bar-name')].map(e=>e.textContent),
       barCounts:[...document.querySelectorAll('#usageDials .up-prov:last-of-type .up-bar-pct')].map(e=>e.textContent),
       foreign:document.querySelector('#usageDials .up-prov:last-of-type').textContent.includes('Claude and GPT models'),
-      untouched:document.querySelector('#usageDials .up-prov:last-of-type').textContent.includes('untouched'),
-      foot:document.querySelector('#usageDials .up-foot').textContent,
-      source:document.querySelector('#usageDials .up-foot').title
+      untouched:!!document.querySelector('#usageDials .up-prov:last-of-type .up-bar-when[title="untouched"]'),
+      kicker:document.querySelector('#usageKicker').textContent,
+      source:document.querySelector('#usageKicker').title
     }))()""")
-    assert result["pill"] == "82%"
-    assert "Gemini Models · 7d" in result["title"]
+    assert result["pill"] == "70%"
+    assert "Gemini 4 Argon · 7d" in result["title"]
     assert result["headings"] == ["Claude", "Codex", "Antigravity"]
     assert result["stale"] == ["Claude", "Antigravity"]
-    # The row names the window that owns the dial, not the whole provider.
+    # The row names the window that owns the dial, not the whole provider; the
+    # stale reading says when it was read instead of drawing a bare mark.
     assert result["accessibleName"].startswith("Antigravity, Gemini Models 7d at 82 percent left, resets in ")
     assert result["accessibleName"].endswith("last read 12:00")
-    assert result["headingTitle"] == "Antigravity (Gemini) · stale · observed 12:00"
-    assert result["bind"] == "Gemini Models 7d"
-    assert result["when"].startswith("in ")
+    assert result["headingTitle"] == "Antigravity (Gemini) · stale · observed 12:00\nGemini 4 Argon · 7d: 70% left, resets 12:00"
+    assert result["asof"] == ["as of 12:00"]
     assert result["dials"] == 1 and result["dialNumbers"] == ["82%"]
-    assert result["bars"] == ["5h", "Claude and GPT models 5h", "Claude and GPT models 7d"]
-    assert result["barCounts"] == ["100%", "100%", "100%"]
-    assert result["foreign"] is True
+    # The dial's own 7d window is a bar too, beside the 5h one.
+    assert result["bars"] == ["5h", "7d"] and result["barCounts"] == ["100%", "82%"]
+    assert result["foreign"] is False
     assert result["untouched"] is False
-    assert result["foot"] == "Read-only, refreshed every minute."
+    assert result["kicker"] == "Read at 12:00."
+    assert "Read-only, refreshed every minute." in result["source"]
     assert "Antigravity quotas from ORRERY Telemetry" in result["source"]
 
     layout = evaluate("""(()=>{
@@ -230,13 +228,13 @@ def test_antigravity_and_balance_slots_are_independent(tour_browser):
     usage_dom(evaluate, {"providers": providers})
     assert evaluate("""[...document.querySelectorAll('#usageBtn .up-p')]
       .map(e=>[e.dataset.provider,e.querySelector('b').textContent])""") == [
-        ["claude", "64%"], ["codex", "47%"], ["antigravity", "82%"], ["dsh", "$12"]]
+        ["claude", "64%"], ["codex", "47%"], ["antigravity", "70%"], ["dsh", "$12"]]
     usage_dom(evaluate, {"providers": [p for p in providers if p["provider"] != "antigravity"]})
     assert evaluate("""!document.querySelector('#usageBtn [data-provider="antigravity"]')
       && document.querySelector('#usageBtn [data-provider="dsh"] b').textContent==='$12'""")
 
 
-def test_named_pool_binding_uses_displayed_quota_and_not_argon(tour_browser):
+def test_named_pool_binding_does_not_change_other_providers(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
     windows = up.provider_from_quota_payload(ANTIGRAVITY).to_json()["windows"]
@@ -250,7 +248,7 @@ def test_named_pool_binding_uses_displayed_quota_and_not_argon(tour_browser):
         {id:'main',remaining_percent:90,extra:false},...windows]});
       return {ag:ag.id,codex:codex.id,unchanged:JSON.stringify(windows)===before};
     })()""".replace('WINDOWS', json.dumps(windows))
-    assert evaluate(expression) == {"ag": "third-party-5h", "codex": "main", "unchanged": True}
+    assert evaluate(expression) == {"ag": "gemini-argon-weekly", "codex": "main", "unchanged": True}
 
 
 def test_antigravity_model_group_is_rendered_as_text(tour_browser):
@@ -261,39 +259,34 @@ def test_antigravity_model_group_is_rendered_as_text(tour_browser):
         {"id": "named", "label": name + " · 7d", "remaining_percent": 42}]}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     assert evaluate("""(()=>({
-      label:document.querySelector('#usageDials .up-bind').textContent,
       title:document.querySelector('#usageDials .up-dial').title,
-      markup:document.querySelector('#usageDials .up-bind').children.length,
+      images:[...document.querySelectorAll('#usageDials img')].map(e=>e.getAttribute('src')),
       executed:window.__usageInjected===true
-    }))()""") == {"label": name + " 7d", "title": name + " · 7d: 42% left", "markup": 0, "executed": False}
+    }))()""") == {"title": name + " · 7d: 42% left", "images": ["cockpit-assets/google.svg"],
+                   "executed": False}
 
 
-def test_antigravity_windows_are_grouped_and_argon_is_not_binding(tour_browser):
+def test_antigravity_main_windows_are_ordered_and_third_party_is_not_binding(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
     entry = {**ANTIGRAVITY, "buckets": [
         {**ANTIGRAVITY["buckets"][1], "remaining_percent": 95},
-        {**ANTIGRAVITY["buckets"][3], "remaining_percent": 1},
+        {**ANTIGRAVITY["buckets"][2], "remaining_percent": 1},
         {**ANTIGRAVITY["buckets"][0], "remaining_percent": 100},
-        {**ANTIGRAVITY["buckets"][2], "remaining_percent": 88},
-        {**ANTIGRAVITY["buckets"][4], "remaining_percent": 76},
+        {**ANTIGRAVITY["buckets"][3], "remaining_percent": 76},
     ]}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     result = evaluate("""(()=>({
         pill:document.querySelector('#usageBtn [data-provider="antigravity"] b').textContent,
         title:document.querySelector('#usageBtn [data-provider="antigravity"]').title,
-        bind:document.querySelector('#usageDials .up-bind').textContent,
-        reset:document.querySelector('#usageDials .up-when').textContent,
         bars:[...document.querySelectorAll('#usageDials .up-bar-name')].map(e=>e.textContent),
         foreign:document.querySelector('#usageDials').textContent.includes('Claude and GPT models')
     }))()""")
-    assert result["pill"] == "1%"
-    assert "Claude and GPT models · 7d" in result["title"]
-    # The lowest displayed pool owns the dial; both quota groups remain visible.
-    assert result["bind"] == "Claude and GPT models 7d"
-    assert result["reset"].startswith("in ")
-    assert set(result["bars"]) == {"Gemini Models 5h", "5h", "Gemini Models 7d"}
-    assert result["foreign"] is True
+    assert result["pill"] == "76%"
+    assert "Gemini 4 Argon · 7d" in result["title"]
+    # The dial takes the closest window, and both main windows keep a bar.
+    assert result["bars"] == ["5h", "7d"]
+    assert result["foreign"] is False
 
 
 def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
@@ -310,15 +303,15 @@ def test_antigravity_zero_use_still_displays_numeric_dials(tour_browser):
         extra:document.querySelector('#usageDials .up-name').title
     }))()""")
     assert result["dials"] == ["100%"]
-    assert result["bars"] == ["100%", "100%", "100%"]
-    assert "Gemini 4 Argon" not in result["extra"]
+    assert result["bars"] == ["100%", "100%"]
+    assert "Gemini 4 Argon · 7d: 100% left" in result["extra"]
     assert "untouched" not in result["text"]
 
 
-def test_antigravity_third_party_only_does_not_fake_gemini_quota(tour_browser):
+def test_antigravity_only_third_party_buckets_cannot_fake_gemini_quota(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
-    entry = {**ANTIGRAVITY, "buckets": [ANTIGRAVITY["buckets"][3]]}
+    entry = {**ANTIGRAVITY, "buckets": [ANTIGRAVITY["buckets"][2]]}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
     result = evaluate("""(()=>({
         value:document.querySelector('#usageBtn [data-provider="antigravity"] b').textContent,
@@ -327,11 +320,10 @@ def test_antigravity_third_party_only_does_not_fake_gemini_quota(tour_browser):
         missing:document.querySelectorAll('#usageDials .up-missing').length,
         body:document.querySelector('#usageDials').textContent
     }))()""")
-    assert result["value"] == "100%"
-    # The third-party pool is a real reading, but must not be labelled Gemini.
-    assert result["dials"] == 1 and result["glyphs"] == ["100%"] and result["missing"] == 0
-    assert "Claude and GPT models 7d" in result["body"] and "Gemini Models" not in result["body"]
-
+    assert result["value"] == "—"
+    # Nothing is drawn as a quota: the row reads as "no reading", not as 0%.
+    assert result["dials"] == 1 and result["glyphs"] == ["?"] and result["missing"] == 1
+    assert "%" not in result["body"]
 
 def test_official_app_only_replaces_cached_windows():
     dashboard = Dashboard({"providers": QUOTAS + [ANTIGRAVITY]})
@@ -356,5 +348,5 @@ def test_official_app_only_row_explains_unavailable(tour_browser):
     entry = {"provider": "antigravity", "status": "unavailable",
              "reason": "consumer_quota_official_app_only", "buckets": []}
     usage_dom(evaluate, {"providers": [up.provider_from_quota_payload(entry).to_json()]})
-    assert "see the Antigravity app" in evaluate("document.querySelector('#usageDials .up-empty').textContent")
-    assert "not collected" in evaluate("document.querySelector('#usageDials .up-foot').title")
+    assert "shown only in the Antigravity app" in evaluate("document.querySelector('#usageDials .up-empty').textContent")
+    assert "not collected" in evaluate("document.querySelector('#usageKicker').title")
