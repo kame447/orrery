@@ -805,3 +805,46 @@ def test_all_displayed_git_advice_preserves_literal_shell_arguments(stack, name,
         assert probe.stdout.decode().split("\0")[:-1] == argv
     assert [checkout_contents(getattr(stack, n)) for n in ("telemetry", "cockpit")] == before
     assert stack.calls() == []
+
+# Existing installation tier is an authorization boundary, not a new choice.
+@pytest.mark.parametrize("tier,new,flag", [
+    ("tier0", True, "--dashboard-only"),
+    ("tier2", True, "--scoped"),
+    ("tier1", True, ""),
+    ("tier0", False, "--dashboard-only"),
+    ("tier2", False, "--scoped"),
+])
+def test_update_preserves_recorded_install_tier(stack, dashboard, tier, new, flag):
+    use_mail_installer(stack, new)
+    state = stack.agentstack / "install-state.json"
+    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
+    result = stack.update(ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = " ".join(x for x in (flag, "--mail keep" if new else "") if x)
+    assert stack.install_env() == f"args={expected} env={'unset' if new else 'keep'}"
+
+
+@pytest.mark.parametrize("tier,flag", [("tier0", "--dashboard-only"), ("tier2", "--scoped")])
+def test_update_dry_run_reports_recorded_install_tier(stack, tier, flag):
+    state = stack.agentstack / "install-state.json"
+    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    result = stack.update("--dry-run")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"./scripts/install.sh {flag} --mail keep" in result.stdout
+    assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
+
+
+@pytest.mark.parametrize("tier", ["tier3", "", None, True, ["tier2"]])
+def test_update_rejects_unknown_recorded_install_tier_before_changes(stack, dashboard, tier):
+    state = stack.agentstack / "install-state.json"
+    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
+    before = [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
+    stack.publish("telemetry")
+    stack.publish("cockpit")
+    result = stack.update(ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "installation tier" in result.stdout
+    assert before == [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
