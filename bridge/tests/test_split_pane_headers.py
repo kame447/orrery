@@ -8,7 +8,10 @@ from test_conversation_review_regressions import cockpit,stable_roster
 
 def setup(cockpit,count=4):
     js,wait,client,requests,enable=cockpit
-    stable_roster(js);enable(count=1);js('conversationView.close()')
+    # This fixture tests manual per-pane history toggles, not the upstream
+    # reader-full default that automatically opens newly created panes.
+    stable_roster(js);js("localStorage.setItem('oc-term-default-view','terminal')")
+    enable(count=1);js('conversationView.close()')
     names=['ReviewFixture','OtherFixture','ThirdFixture','FourthFixture'][:count]
     for n,name in enumerate(names[1:],902):
         js('currentAgents.push({name:'+json.dumps(name)+',program:"codex",history_binding:"bound"});createPane('+json.dumps(name)+',{paneId:'+json.dumps('%'+str(n))+',windowId:'+json.dumps('@'+str(n))+',width:80,height:20,active:true});')
