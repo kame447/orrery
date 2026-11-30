@@ -238,7 +238,7 @@ def test_quiet_keys_stay_flat_and_selected_keys_get_the_amber_wash_in_both_theme
 @pytest.mark.parametrize('theme', ['dark', 'light'])
 @pytest.mark.parametrize('pressed', [False, True])
 def test_standalone_reader_key_retains_keyboard_focus_ring(page, theme, pressed):
-    client, evaluate = page
+    client, evaluate, _ = page
     state = evaluate("""(() => {
       const root=document.documentElement;
       root.dataset.colorTheme=%s;
