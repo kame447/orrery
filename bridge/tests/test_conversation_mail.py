@@ -121,7 +121,10 @@ def test_bound_proxy_aliases_inside_static_exec_preserve_tool_projection(tool):
 @pytest.mark.parametrize('raw_id,expected', [
     ('1', 1),
     ('44060', 44060),
-    ('9'*18, 999999999999999999),
+    ('9007199254740991', 9007199254740991),
+    ('9007199254740992', None),
+    ('9007199254740993', None),
+    ('9'*18, None),
     ('9'*19, None),
     ('0', None),
     ('00044060', None),

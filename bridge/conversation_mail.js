@@ -19,16 +19,25 @@
       .map(recipient=>typeof recipient==='string'?recipient:(recipient&&recipient.name))
       .filter(Boolean);
   }
+  const validMessageId=id=>Number.isSafeInteger(id)&&id>0;
   function matchesCard(item,message,readerName){
-    if(!message||message.id!==item.message_id||message.sender!==item.sender)return false;
+    if(!validMessageId(item.message_id)||!message||message.id!==item.message_id||message.sender!==item.sender)return false;
     // The signal carries at most 80 subject characters; the Mail subject may
     // be longer, so the recorded prefix must match the canonical start.
     const subject=typeof message.subject==='string'?message.subject:'';
-    if(!item.subject||!subject.startsWith(item.subject))return false;
+    if(!item.subject)return false;
+    if(!subject.startsWith(item.subject)){
+      // A narrow Claude composer can emit an inbox-only notice with an
+      // explicitly shortened subject. Reproduce only its fixed cuts; do
+      // not strip arbitrary ellipses or accept an absent subject.
+      const chars=Array.from(subject);
+      if(item.coverage!=='unavailable'||![80,60,40,30,20,12,8,4].some(cut=>
+        cut<chars.length&&chars.slice(0,cut).join('').trimEnd()+'…'===item.subject))return false;
+    }
     return item.direction==='received'&&!!readerName&&recipientNames(message).includes(readerName);
   }
   function loadBody(details,text,notice,item,readerName){
-    if(!item.message_id||item.coverage==='complete'||details.dataset.mailBody)return;
+    if(!validMessageId(item.message_id)||item.coverage==='complete'||details.dataset.mailBody)return;
     details.dataset.mailBody='1';
     fetch('/telemetry/mail/message?id='+encodeURIComponent(item.message_id),{credentials:'same-origin'})
       .then(response=>response.ok?response.json():null)
