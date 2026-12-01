@@ -1,0 +1,92 @@
+from xml.etree import ElementTree
+
+import pytest
+
+from scripts.ci_shadow_report import FULL, report
+
+
+def results(directory, step, seconds, cases):
+    suite = ElementTree.Element("testsuite", time=str(seconds))
+    for name, *outcomes in cases:
+        case = ElementTree.SubElement(suite, "testcase", classname="synthetic", name=name)
+        for outcome in outcomes:
+            if outcome:
+                ElementTree.SubElement(case, outcome)
+    ElementTree.ElementTree(suite).write(directory / f"{step}.xml")
+
+
+def test_shadow_report_detects_skipped_and_outside_failures(tmp_path):
+    results(tmp_path, "mini-graph", 2, [("shared", None), ("skip-in-candidate", "skipped")])
+    results(tmp_path, "bridge", 8, [
+        ("outside", "error"), ("shared", "failure"), ("skip-in-candidate", "failure"),
+    ])
+    results(tmp_path, "bridge-e2e", 5, [("healthy", None)])
+    results(tmp_path, "tools", 2, [("docs", None)])
+    results(tmp_path, "hygiene", 1, [("docs", None)])
+
+    summary = report(tmp_path, "mini-graph", "failure", "a" * 40)
+    assert "| Candidate | 2 | 0 | 3.00 |" in summary
+    assert "| Full suite | 5 | 3 | 17.00 |" in summary
+    assert "pytest failures outside the candidate: **2**" in summary
+    assert "cases with different outcomes: **1**" in summary
+    assert "descriptor failures outside the candidate: **1**" in summary
+    assert "Full minus candidate pytest step time: **14.00 s**" in summary
+
+
+def test_teardown_error_counts_even_when_the_test_was_skipped(tmp_path):
+    for step in FULL:
+        cases = [("skipped-then-errored", "skipped", "error")] if step == "bridge" else [(step, None)]
+        results(tmp_path, step, 1, cases)
+    results(tmp_path, "hygiene", 1, [("skipped-then-errored", "skipped")])
+
+    summary = report(tmp_path, "docs", "success", "a" * 40)
+    assert "| Candidate | 0 | 0 | 1.00 |" in summary
+    assert "| Full suite | 4 | 1 | 4.00 |" in summary
+    assert "pytest failures outside the candidate: **1**" in summary
+
+
+@pytest.mark.parametrize("failed_step", ["mini-graph", "bridge"])
+def test_shadow_report_compares_each_source_in_both_directions(tmp_path, failed_step):
+    for step in ("mini-graph", "bridge"):
+        results(tmp_path, step, 1, [("shared", "failure" if step == failed_step else None)])
+    for step in ("hygiene", "bridge-e2e", "tools"):
+        results(tmp_path, step, 1, [(step, None)])
+
+    summary = report(tmp_path, "mini-graph", "success", "a" * 40)
+    assert "cases with different outcomes: **1**" in summary
+    full = report(tmp_path, "all", "success", "a" * 40)
+    assert "cases with different outcomes: **0**" in full
+
+
+def test_full_candidate_reuses_full_results(tmp_path):
+    for step in FULL:
+        results(tmp_path, step, 1, [(step, "failure")])
+    summary = report(tmp_path, "all", "failure", "b" * 40)
+    assert "| Candidate | 4 | 4 | 4.00 |" in summary
+    assert "pytest failures outside the candidate: **0**" in summary
+    assert "descriptor failures outside the candidate: **0**" in summary
+
+
+@pytest.mark.parametrize("scope", ["backend", "transport", "startup"])
+def test_fork_focused_scopes_compare_with_the_full_suite(tmp_path, scope):
+    for step in FULL:
+        cases = [("shared", "failure")] if step == "bridge" else [(step, None)]
+        results(tmp_path, step, 1, cases)
+    results(tmp_path, "hygiene", 1, [("docs", None)])
+    results(tmp_path, "focused", 2, [("shared", None)])
+
+    summary = report(tmp_path, scope, "success", "a" * 40)
+    assert "| Candidate | 2 | 0 | 3.00 |" in summary
+    assert "pytest failures outside the candidate: **0**" in summary
+    assert "cases with different outcomes: **1**" in summary
+
+
+def test_missing_report_cannot_count_as_a_success(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        report(tmp_path, "docs", "success", "a" * 40)
+
+
+def test_empty_report_cannot_count_as_a_success(tmp_path):
+    results(tmp_path, "mini-graph", 0, [])
+    with pytest.raises(ValueError, match="No pytest cases"):
+        report(tmp_path, "all", "success", "a" * 40)
