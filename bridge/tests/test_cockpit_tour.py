@@ -292,7 +292,13 @@ def tour_browser(request):
                 return
             super().do_GET()
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    class FixtureServer(ThreadingHTTPServer):
+        # Chromium opens several concurrent connections while loading the
+        # static cockpit. The default listen backlog is too small on loaded
+        # hosts and can leave individual vendor scripts missing.
+        request_queue_size = 64
+
+    server = FixtureServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     new_tab = urllib.request.Request(endpoint + '/json/new?about:blank', method='PUT')
     tab = json.load(urllib.request.urlopen(new_tab, timeout=5))
@@ -315,12 +321,23 @@ def tour_browser(request):
             assert 'exceptionDetails' not in result, result
             return result.get('result', {}).get('value')
 
+        readiness = """(()=>({
+          document:document.readyState==='complete',
+          tour:Boolean(window.OrreryTour&&OrreryTour.state),
+          usage:typeof usageData!=='undefined',
+          terminal:typeof Terminal==='function',
+          fit:Boolean(window.FitAddon?.FitAddon),
+          theme:Boolean(window.OrreryColorTheme?.setPreference),
+          graph:Boolean(window.OrreryRail),
+          viewport:innerWidth>0&&innerHeight>0
+        }))()"""
         for _ in range(100):
-            if evaluate("(()=>{try{return Boolean(window.OrreryTour && OrreryTour.state && typeof usageData !== 'undefined');}catch(e){return false;}})()"):
+            state = evaluate(readiness)
+            if all(state.values()):
                 break
             time.sleep(.1)
         else:
-            pytest.fail('tour did not mount')
+            pytest.fail(f'cockpit dependencies did not mount: {state}')
         # Tests that open another page or window need the served address and the browser.
         evaluate.base = f'http://127.0.0.1:{server.server_port}'
         evaluate.endpoint = endpoint
