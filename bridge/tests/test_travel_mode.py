@@ -1,0 +1,142 @@
+"""Cockpit's local Travel Mode proxy and browser state, with fake Telemetry."""
+
+import asyncio
+import base64
+import os
+from pathlib import Path
+
+from aiohttp import ClientSession, web
+
+from test_cockpit_tour import tour_browser  # noqa: F401
+from test_static_assets import private_app
+
+
+def test_travel_proxy_requires_own_page_and_local_dashboard(monkeypatch, tmp_path):
+    async def scenario():
+        calls = []
+
+        async def dashboard(request):
+            calls.append((request.method, request.headers.get('Origin')))
+            if request.method == 'GET':
+                return web.json_response({'mode': 'off', 'assertion_active': False})
+            body = await request.json()
+            if body == {'mode': 'off'}:
+                raise web.HTTPTemporaryRedirect('/redirect')
+            assert body == {'mode': 'idle', 'minutes': 60}
+            return web.json_response({'mode': 'off', 'reason': 'low_battery'}, status=409)
+
+        upstream = web.Application()
+        upstream.router.add_route('*', '/{tail:.*}', dashboard)
+        runner = web.AppRunner(upstream)
+        await runner.setup()
+        try:
+            site = web.TCPSite(runner, '127.0.0.1', 0)
+            await site.start()
+            local = f'http://127.0.0.1:{runner.addresses[0][1]}'
+            async with ClientSession() as bridge_session:
+                def configure(backend):
+                    monkeypatch.setattr(backend, 'DASHBOARD_URL', local)
+                    create_app = backend.create_app
+
+                    def app_with_session(*args, **kwargs):
+                        app = create_app(*args, **kwargs)
+                        app[backend.HTTP_SESSION_KEY] = bridge_session
+                        return app
+
+                    monkeypatch.setattr(backend, 'create_app', app_with_session)
+
+                async with private_app(monkeypatch, tmp_path, configure) as (backend, client, base):
+                    path = base + '/telemetry/travel-mode'
+                    data = {'mode': 'idle', 'minutes': 60}
+                    cases = [
+                        (client.post(path, json=data), 403),
+                        (client.post(path, json=data, headers={'Origin': 'https://foreign.example'}), 403),
+                        (client.get(path, headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate'}), 403),
+                        (client.get(path + '?extra=1'), 400),
+                        (client.post(base + '/api/travel-mode', json=data, headers={'Origin': base}), 404),
+                        (client.get(base + '/network/api/travel-mode'), 404),
+                    ]
+                    for action, status in cases:
+                        async with action as response:
+                            assert response.status == status
+                    assert not calls
+                    async with client.get(path) as response:
+                        assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
+                        assert (await response.json())['assertion_active'] is False
+                    async with client.post(path, json=data, headers={'Origin': base}) as response:
+                        assert response.status == 409 and (await response.json())['reason'] == 'low_battery'
+                    async with client.post(path, json={'mode': 'off'}, headers={'Origin': base}) as response:
+                        assert response.status == 503
+                    assert calls == [('GET', local), ('POST', local), ('POST', local)]
+                    monkeypatch.setattr(backend, 'DASHBOARD_URL', 'https://foreign.example:8770')
+                    async with client.get(path) as response:
+                        assert response.status == 503
+                    assert len(calls) == 3
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser):
+    cdp, js = tour_browser
+
+    def wait(expression):
+        assert js(f"""new Promise(resolve => {{
+          const limit=performance.now()+6000;
+          function check() {{
+            if ({expression}) resolve(true);
+            else if (performance.now()>=limit) resolve(false);
+            else setTimeout(check,50);
+          }}
+          check();
+        }})""")
+
+    js("""window.travelCalls=[];
+      window.travelFixture={mode:'off',assertion_active:false,available:true,
+        power_source:'battery',battery_percent:74,reason:'off',closed_display_supported:false};
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (window.travelDisconnected) return new Response(null,{status:503});
+        if (init?.method === 'POST') {
+          const payload=JSON.parse(init.body);
+          travelCalls.push(payload);
+          if(payload.mode==='idle') Object.assign(travelFixture,{mode:'idle',assertion_active:true,
+            remaining_seconds:2771,reason:null});
+          if(payload.mode==='off') Object.assign(travelFixture,{mode:'off',assertion_active:false,
+            remaining_seconds:null,reason:'stopped'});
+        }
+        return Response.json(travelFixture);
+      };
+      document.getElementById('settingsPopover').showPopover();
+      document.querySelector('.settings-rail-item[data-block="power"]').click();""")
+    wait("travelModeState.textContent === 'Off'")
+    assert js('travelModeMinutes.valueAsNumber') == 60
+    assert js('travelModeMinutes.max') == '120'
+    assert js('travelCalls') == []
+    assert js("travelModePower.textContent") == 'Battery power, battery 74%'
+    assert js("document.querySelector('[data-settings-block=power]').textContent.includes('Unavailable.')")
+    js("travelModeMinutes.value='121';travelModeMinutes.dispatchEvent(new Event('input'))")
+    assert js('travelModeStart.disabled')
+    js("travelModeMinutes.value='60';travelModeMinutes.dispatchEvent(new Event('input'));travelModeStart.click()")
+    wait("travelModeState.textContent === 'Idle sleep prevented'")
+    assert js('travelModeRemaining.textContent').startswith('Time remaining 46:')
+    assert js('travelModeStart.disabled && !travelModeStop.disabled')
+
+    if screenshot := os.environ.get('ORRERY_TRAVEL_SCREENSHOT'):
+        clip = js("""(() => {
+          const r=document.getElementById('settingsPopover').getBoundingClientRect();
+          return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
+        })()""")
+        result = cdp.call('Page.captureScreenshot', format='png', clip=clip)
+        Path(screenshot).write_bytes(base64.b64decode(result['data']))
+
+    js('window.travelDisconnected=true')
+    wait("travelModeState.textContent === 'State unverified'")
+    assert not js('travelModeRemaining.textContent')
+    assert js('travelModeStart.disabled && !travelModeStop.disabled')
+    js('window.travelDisconnected=false;travelModeStop.click()')
+    wait("travelModeState.textContent === 'Off'")
+    assert js('travelModeReason.textContent') == 'Stopped manually.'
+    assert js('travelCalls') == [{'mode': 'idle', 'minutes': 60}, {'mode': 'off'}]
