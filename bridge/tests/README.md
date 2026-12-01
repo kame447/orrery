@@ -81,15 +81,16 @@ release candidate. Use the exact commit intended for publication. For example,
 from a checkout of that commit:
 
 ```sh
-release_ref=master  # Set this to the candidate branch or tag on upstream.
+release_repo=kame447/orrery
+release_ref=master  # Set this to the candidate branch or tag in this repository.
 release_sha=$(git rev-parse HEAD)
-gh workflow run tests.yml -R gyroid-eth/orrery --ref "$release_ref"
-gh run list -R gyroid-eth/orrery --workflow tests.yml \
+gh workflow run tests.yml -R "$release_repo" --ref "$release_ref"
+gh run list -R "$release_repo" --workflow tests.yml \
   --event workflow_dispatch --commit "$release_sha"
 ```
 
 Use the run ID from the matching dispatch with `gh run watch RUN_ID -R
-gyroid-eth/orrery --exit-status`. Publish only after the full run succeeds for
+"$release_repo" --exit-status`. Publish only after the full run succeeds for
 that SHA. If the branch advances before dispatch, dispatch the correct ref and
 check the resulting run against the intended SHA again.
 
