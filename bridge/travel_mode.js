@@ -3,6 +3,8 @@
   'use strict';
 
   const endpoint = '/telemetry/travel-mode';
+  const pollInterval = 3000;
+  const observationLifetime = 6000;
   const settings = document.getElementById('settingsPopover');
   const panel = document.querySelector('[data-settings-block="power"]');
   const stateLine = document.getElementById('travelModeState');
@@ -34,10 +36,11 @@
 
   let state = null;
   let expiry = 0;
-  let reachable = false;
-  let pending = false;
-  let polling = false;
-  let revision = 0;
+  let verifiedUntil = 0;
+  let pending = null;
+  let polling = null;
+  let visible = false;
+  let visibilityRevision = 0;
   let nextPoll = 0;
 
   function setLine(element, value) {
@@ -45,23 +48,25 @@
   }
 
   function render() {
-    const seconds = Math.ceil((expiry - performance.now()) / 1000);
-    const active = reachable && state?.mode === 'idle' && state.assertion_active === true && seconds > 0;
-    const off = reachable && state?.mode === 'off' && state.assertion_active === false;
-    setLine(stateLine, pending ? 'Checking macOS…' :
-      active ? 'Idle sleep prevented' : off ? 'Off' : 'State unverified');
+    const now = performance.now();
+    const fresh = visible && !pending && now < verifiedUntil;
+    const seconds = Math.ceil((expiry - now) / 1000);
+    const active = fresh && state?.mode === 'idle' && state.assertion_active === true && seconds > 0;
+    const off = fresh && state?.mode === 'off' && state.assertion_active === false;
+    setLine(stateLine, active ? 'Idle sleep prevented' : off ? 'Off' : 'State unverified');
     const source = state?.power_source === 'ac' ? 'AC power' :
       state?.power_source === 'battery' ? 'Battery power' : 'Power source unknown';
     const battery = state?.battery_percent;
     const capacity = Number.isInteger(battery) && battery >= 0 && battery <= 100
       ? `battery ${battery}%` : 'battery level unknown';
-    setLine(powerLine, reachable ? `${source}, ${capacity}` : 'Power source and battery level unknown');
+    setLine(powerLine, fresh ? `${source}, ${capacity}` : 'Power source and battery level unknown');
     setLine(remaining, active ? `Time remaining ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '');
-    const code = !reachable ? 'telemetry_unavailable' : state?.error || state?.reason;
-    setLine(reason, Object.hasOwn(explanations, code) ? explanations[code] : '');
-    minutes.disabled = pending || !off || state?.available !== true;
+    const code = fresh ? state?.error || state?.reason : 'telemetry_unavailable';
+    const explanation = Object.hasOwn(explanations, code) ? explanations[code] : '';
+    setLine(reason, pending ? 'Checking macOS…' : explanation);
+    minutes.disabled = !off || state?.available !== true;
     start.disabled = minutes.disabled || !minutes.validity.valid || minutes.value === '';
-    stop.disabled = pending || off || state?.available !== true;
+    stop.disabled = pending?.mode === 'off' || (pending?.mode !== 'idle' && (off || state?.available !== true));
   }
 
   async function request(body) {
@@ -81,40 +86,70 @@
   }
 
   function receive(value) {
-    reachable = Boolean(value && ['off', 'idle', 'unknown'].includes(value.mode));
-    if (reachable) {
+    const now = performance.now();
+    verifiedUntil = 0;
+    if (value && ['off', 'idle', 'unknown'].includes(value.mode)) {
       state = value;
+      verifiedUntil = now + observationLifetime;
       const seconds = value.remaining_seconds;
       expiry = Number.isInteger(seconds) && seconds > 0 && seconds <= 7200
-        ? performance.now() + seconds * 1000 : 0;
+        ? now + seconds * 1000 : 0;
     }
-    nextPoll = performance.now() + 3000;
+    nextPoll = now + pollInterval;
     render();
   }
 
   async function refresh() {
-    const checked = revision;
-    polling = true;
+    const read = {};
+    polling = read;
     const value = await request();
-    polling = false;
-    if (checked === revision) receive(value);
+    if (polling !== read) return;
+    polling = null;
+    receive(value);
   }
 
   async function change(body) {
-    revision += 1;
-    pending = true;
+    const action = {mode: body.mode, visibilityRevision};
+    pending = action;
+    polling = null;
+    verifiedUntil = 0;
     render();
     const value = await request(body);
-    pending = false;
-    receive(value);
+    if (pending !== action) return;
+    pending = null;
+    if (visible && action.visibilityRevision === visibilityRevision) receive(value);
+    else if (visible) refresh();
+  }
+
+  function setVisible(shown) {
+    if (visible === shown) return;
+    visible = shown;
+    visibilityRevision += 1;
+    polling = null;
+    verifiedUntil = 0;
+    render();
+    if (visible && !pending) refresh();
+  }
+
+  function syncVisibility() {
+    setVisible(!document.hidden && settings.matches(':popover-open') && panel.getClientRects().length > 0);
   }
 
   minutes.addEventListener('input', render);
   start.addEventListener('click', () => change({mode: 'idle', minutes: minutes.valueAsNumber}));
   stop.addEventListener('click', () => change({mode: 'off'}));
+  settings.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') setVisible(false);
+  });
+  settings.addEventListener('toggle', syncVisibility);
+  document.addEventListener('visibilitychange', syncVisibility);
+  const visibilityObserver = new MutationObserver(syncVisibility);
+  visibilityObserver.observe(settings, {attributes: true, attributeFilter: ['data-find']});
+  visibilityObserver.observe(panel, {attributes: true, attributeFilter: ['data-active', 'data-match']});
   window.setInterval(() => {
-    if (document.hidden || !panel.getClientRects().length) return;
+    syncVisibility();
+    if (!visible) return;
     if (!pending && !polling && performance.now() >= nextPoll) refresh();
-    if (state) render();
+    render();
   }, 500);
 })();

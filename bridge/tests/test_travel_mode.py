@@ -78,11 +78,8 @@ def test_travel_proxy_requires_own_page_and_local_dashboard(monkeypatch, tmp_pat
     asyncio.run(scenario())
 
 
-def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser):
-    cdp, js = tour_browser
-
-    def wait(expression):
-        assert js(f"""new Promise(resolve => {{
+def wait(js, expression):
+    assert js(f"""new Promise(resolve => {{
           const limit=performance.now()+6000;
           function check() {{
             if ({expression}) resolve(true);
@@ -90,7 +87,16 @@ def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser
             else setTimeout(check,50);
           }}
           check();
-        }})""")
+        }})"""), expression
+
+
+def show_power(js):
+    js("""document.getElementById('settingsPopover').showPopover();
+      document.querySelector('.settings-rail-item[data-block="power"]').click();""")
+
+
+def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser):
+    cdp, js = tour_browser
 
     js("""window.travelCalls=[];
       window.travelFixture={mode:'off',assertion_active:false,available:true,
@@ -108,10 +114,9 @@ def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser
             remaining_seconds:null,reason:'stopped'});
         }
         return Response.json(travelFixture);
-      };
-      document.getElementById('settingsPopover').showPopover();
-      document.querySelector('.settings-rail-item[data-block="power"]').click();""")
-    wait("travelModeState.textContent === 'Off'")
+      };""")
+    show_power(js)
+    wait(js, "travelModeState.textContent === 'Off'")
     assert js('travelModeMinutes.valueAsNumber') == 60
     assert js('travelModeMinutes.max') == '120'
     assert js('travelCalls') == []
@@ -120,7 +125,7 @@ def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser
     js("travelModeMinutes.value='121';travelModeMinutes.dispatchEvent(new Event('input'))")
     assert js('travelModeStart.disabled')
     js("travelModeMinutes.value='60';travelModeMinutes.dispatchEvent(new Event('input'));travelModeStart.click()")
-    wait("travelModeState.textContent === 'Idle sleep prevented'")
+    wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
     assert js('travelModeRemaining.textContent').startswith('Time remaining 46:')
     assert js('travelModeStart.disabled && !travelModeStop.disabled')
 
@@ -133,10 +138,73 @@ def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser
         Path(screenshot).write_bytes(base64.b64decode(result['data']))
 
     js('window.travelDisconnected=true')
-    wait("travelModeState.textContent === 'State unverified'")
+    wait(js, "travelModeState.textContent === 'State unverified'")
     assert not js('travelModeRemaining.textContent')
     assert js('travelModeStart.disabled && !travelModeStop.disabled')
     js('window.travelDisconnected=false;travelModeStop.click()')
-    wait("travelModeState.textContent === 'Off'")
+    wait(js, "travelModeState.textContent === 'Off'")
     assert js('travelModeReason.textContent') == 'Stopped manually.'
     assert js('travelCalls') == [{'mode': 'idle', 'minutes': 60}, {'mode': 'off'}]
+
+
+def test_stop_bypasses_a_pending_start_and_ignores_the_late_response(tour_browser):
+    _, js = tour_browser
+    js("""window.travelActions=[];
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        const off={mode:'off',assertion_active:false,available:true,reason:'stopped'};
+        if (!init.body) return Response.json(off);
+        const body=JSON.parse(init.body);
+        travelActions.push(body.mode);
+        if (body.mode==='off') return Response.json(off);
+        return new Promise(resolve=>{
+          window.resolveStart=()=>resolve(Response.json({mode:'idle',assertion_active:true,
+            available:true,remaining_seconds:3600}));
+        });
+      };""")
+    show_power(js)
+    wait(js, "!travelModeStart.disabled")
+    js('travelModeStart.click()')
+    assert js("travelActions.length === 1 && !travelModeStop.disabled")
+    js('travelModeStop.click()')
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('travelActions') == ['idle', 'off']
+    js('resolveStart();new Promise(resolve=>setTimeout(resolve,50))')
+    assert js("travelModeState.textContent") == 'Off'
+    assert js('travelModeRemaining.textContent') == ''
+
+
+def test_reopening_requires_a_fresh_observation_and_hung_polls_expire(tour_browser):
+    _, js = tour_browser
+    js("""window.travelReads=[];
+      window.travelClockOffset=0;
+      const browserNow=performance.now.bind(performance);
+      performance.now=()=>browserNow()+travelClockOffset;
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        return new Promise(resolve=>{
+          travelReads.push(()=>resolve(Response.json({mode:'idle',assertion_active:true,
+            available:true,remaining_seconds:3600})));
+        });
+      };""")
+    show_power(js)
+    wait(js, 'travelReads.length === 1')
+    js('travelReads[0]()')
+    wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
+    js('travelClockOffset+=3100')
+    wait(js, 'travelReads.length === 2')
+    js("document.getElementById('settingsPopover').hidePopover()")
+    show_power(js)
+    wait(js, 'travelReads.length === 3')
+    js('travelReads[1]();new Promise(resolve=>setTimeout(resolve,50))')
+    assert js("travelModeState.textContent") == 'State unverified'
+    assert js('travelModeRemaining.textContent') == ''
+    js('travelReads[2]()')
+    wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
+    js('travelClockOffset+=6100')
+    wait(js, "travelReads.length === 4 && travelModeState.textContent === 'State unverified'")
+    assert js('travelModeRemaining.textContent') == ''
+    js('travelReads[3]()')
+    wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
