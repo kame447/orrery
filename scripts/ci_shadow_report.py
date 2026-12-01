@@ -11,6 +11,9 @@ FULL = ("mini-graph", "bridge", "bridge-e2e", "tools")
 CANDIDATES = {
     "docs": ("hygiene",),
     "mini-graph": ("hygiene", "mini-graph"),
+    "backend": ("hygiene", "focused"),
+    "transport": ("hygiene", "focused"),
+    "startup": ("hygiene", "focused"),
     "all": FULL,
 }
 

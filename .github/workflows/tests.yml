@@ -131,7 +131,7 @@ jobs:
           [[ -n "$paths" ]]
           tests=()
           while IFS= read -r path; do tests+=("$path"); done <<< "$paths"
-          python -m pytest -q -rs "${tests[@]}"
+          python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/focused.xml" "${tests[@]}"
 
       - name: bridge tests
         id: bridge

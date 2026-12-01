@@ -67,6 +67,20 @@ def test_full_candidate_reuses_full_results(tmp_path):
     assert "descriptor failures outside the candidate: **0**" in summary
 
 
+@pytest.mark.parametrize("scope", ["backend", "transport", "startup"])
+def test_fork_focused_scopes_compare_with_the_full_suite(tmp_path, scope):
+    for step in FULL:
+        cases = [("shared", "failure")] if step == "bridge" else [(step, None)]
+        results(tmp_path, step, 1, cases)
+    results(tmp_path, "hygiene", 1, [("docs", None)])
+    results(tmp_path, "focused", 2, [("shared", None)])
+
+    summary = report(tmp_path, scope, "success", "a" * 40)
+    assert "| Candidate | 2 | 0 | 3.00 |" in summary
+    assert "pytest failures outside the candidate: **0**" in summary
+    assert "cases with different outcomes: **1**" in summary
+
+
 def test_missing_report_cannot_count_as_a_success(tmp_path):
     with pytest.raises(FileNotFoundError):
         report(tmp_path, "docs", "success", "a" * 40)
