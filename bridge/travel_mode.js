@@ -56,7 +56,7 @@
     const fresh = visible && !pending && now < verifiedUntil;
     const seconds = Math.ceil((expiry - now) / 1000);
     const preview = state?.closed_display_preview === true;
-    const real = state?.closed_display_supported === true;
+    const real = fresh && state?.closed_display_supported === true;
     const active = fresh && (state?.mode === 'idle' || (preview || real) && state?.mode === 'closed') &&
       state.assertion_active === true && seconds > 0;
     const off = fresh && state?.mode === 'off' && state.assertion_active === false;

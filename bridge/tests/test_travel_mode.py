@@ -281,3 +281,27 @@ def test_signed_broker_readiness_enables_real_closed_display_controls(tour_brows
     js('closedReady=false;travelModeStop.click()')
     wait(js, "travelModeState.textContent === 'Off' && travelModeClosed.hidden")
     assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')
+
+
+def test_real_closed_controls_hide_after_telemetry_disconnects(tour_browser):
+    _, js = tour_browser
+    js("""window.closedReads=0;window.closedClockOffset=0;
+      const browserNow=performance.now.bind(performance);
+      performance.now=()=>browserNow()+closedClockOffset;
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (++closedReads === 1) return Response.json({available:true,mode:'off',
+          assertion_active:false,closed_display_supported:true});
+        if (closedReads === 2) return new Response(null,{status:503});
+        return new Promise(()=>{});
+      };""")
+    show_power(js)
+    wait(js, '!travelModeClosed.hidden && !travelModeClosed.disabled')
+    js('closedClockOffset+=3100')
+    wait(js, "closedReads === 2 && travelModeState.textContent === 'State unverified'")
+    assert js('travelModeClosed.hidden && travelModeClosed.disabled')
+    js('closedClockOffset+=3100')
+    wait(js, 'closedReads === 3')
+    assert js('travelModeClosed.hidden && !travelModeStop.disabled')
+    assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')
