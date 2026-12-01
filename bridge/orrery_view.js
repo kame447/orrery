@@ -680,6 +680,7 @@ function updateMiniEdgeGeometry(edge,d,opacity){
 }
 function updateSurfaceGeometry(surface){
   const miniGeometry=surface===miniMotion?makeMiniGeometryResolver(surface):null;
+  const planetGeometry=surface===miniMotion?null:makePlanetGeometryResolver(surface);
   surface.states.forEach((state,name)=>{
     const node=surface.nodes.get(name);
     if(node){
@@ -713,8 +714,7 @@ function updateSurfaceGeometry(surface){
       updateMiniEdgeGeometry(edge,miniGeometry(from,to,offset),opacity);
       edge.style.setProperty('--mini-edge-core-opacity',(.64+.28*life).toFixed(3));
     }else{
-      const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions||surface.dimensions,offset);
-      edge.setAttribute('d',curve.d);
+      edge.setAttribute('d',planetGeometry(from,to,offset));
       // Keep established communication edges visible when the recent Mail
       // highlight expires; only the transient highlight fades away.
       edge.setAttribute('stroke-opacity',((.2+.38*life)*opacity).toFixed(3));
@@ -1917,6 +1917,33 @@ function makeMiniGeometryResolver(surface){
     return d;
   };
 }
+function makePlanetGeometryResolver(surface){
+  const dimensions=surface.layoutDimensions||surface.dimensions;
+  const positions=surface.positions;
+  const parents=surface.parentOf||buildForest(liveAgents).parentOf;
+  // The obstacle geometry, canvas size and lineage classification all affect
+  // the selected route. Cache only the path string, not a closure over mutable
+  // motion coordinates.
+  const signature=JSON.stringify([dimensions.width,dimensions.height,dimensions.large,
+    [...positions].map(([name,node])=>[name,node.x,node.y])]);
+  const previous=surface.planetGeometryCache;
+  const unchanged=previous?.signature===signature;
+  const paths=new Map();
+  let spatial;
+  surface.planetGeometryCache={signature,paths};
+  return (from,to,offset={x:0,y:0})=>{
+    const key=JSON.stringify([from.name,to.name,offset.x,offset.y,isLineagePair(from.name,to.name,parents)]);
+    if(paths.has(key))return paths.get(key);
+    let d;
+    if(unchanged&&previous.paths.has(key))d=previous.paths.get(key);
+    else{
+      if(spatial===undefined)spatial=buildMiniSpatialIndex(positions);
+      d=commPathBetween(from,to,positions,dimensions,offset,spatial,parents).d;
+    }
+    paths.set(key,d);
+    return d;
+  };
+}
 function clipMiniSegment(from,to,positions,radius,spatial=null){
   const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy);
   if(length<1e-6)return '';
@@ -1949,18 +1976,26 @@ function miniEdgeRadius(dimensions){
 function miniVisibleEdgePath(curve,positions,dimensions,spatial=null){
   return clipMiniSegment(curve.point(0),curve.point(1),positions,miniEdgeRadius(dimensions),spatial);
 }
-function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
+function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0},spatial=null,parents){
   const dx=to.x-from.x,dy=to.y-from.y;
   const straight={
     d:`M ${from.x+offset.x} ${from.y+offset.y} L ${to.x+offset.x} ${to.y+offset.y}`,
     point:t=>({x:from.x+offset.x+dx*t,y:from.y+offset.y+dy*t}),
   };
   const distance=Math.hypot(dx,dy);
-  if(!dimensions.large||!distance||isLineagePair(from.name,to.name))return straight;
+  if(!dimensions.large||!distance||isLineagePair(from.name,to.name,parents))return straight;
   // Clear the portrait's outer ring, with room for the edge stroke.
   const radius=32;
-  const nodes=[...positions.values()].filter(node=>node!==from&&node!==to);
-  if(!nodes.some(node=>segmentNearNode(from,to,node,radius)))return straight;
+  // A node outside the bounding rectangle expanded by the clearance cannot
+  // hit a segment or any of the sampled chords of a quadratic detour.
+  const allNodes=spatial?null:[...positions.values()].filter(node=>node!==from&&node!==to);
+  const candidates=(points,clearance)=>{
+    if(!spatial)return allNodes;
+    const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+    return spatial.query(Math.min(...xs)-clearance,Math.max(...xs)+clearance,
+      Math.min(...ys)-clearance,Math.max(...ys)+clearance).filter(node=>node!==from&&node!==to);
+  };
+  if(!candidates([from,to],radius).some(node=>segmentNearNode(from,to,node,radius)))return straight;
 
   // Start with a shallow detour on either side of the line. Use the same
   // side in both directions, so a highlighted reply retraces its Mail edge.
@@ -1984,7 +2019,7 @@ function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
       // extra unit of clearance cover the small gap between each chord and
       // the quadratic at these depths.
       const points=Array.from({length:13},(_,index)=>point(index/12));
-      const hits=nodes.filter(node=>points.some((end,index)=>index>0&&
+      const hits=candidates(points,radius+1).filter(node=>points.some((end,index)=>index>0&&
         segmentNearNode(points[index-1],end,node,radius+1))).length;
       if(!hits)return curve;
       if(hits<fewest){best=curve;fewest=hits;}
@@ -2062,6 +2097,7 @@ function renderCommLayer(target,positions,dimensions){
     [pairKey(edge.dataset.a,edge.dataset.b),edge]):[]);
   const lineage=mini?new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child))):null;
   const parents=mini?null:planetMotion?.parentOf||buildForest(liveAgents).parentOf;
+  const planetGeometry=mini?null:makePlanetGeometryResolver(planetMotion);
   const activeHistory=new Set();
   const visiblePairs=mini&&!keepMailLinks?commPairs:communicationPairs();
   visiblePairs.forEach((pair,key)=>{
@@ -2079,10 +2115,10 @@ function renderCommLayer(target,positions,dimensions){
       if(life>0){activeHistory.add(history);history.dataset.life=life.toFixed(5);history.classList.add('mail-live');}
       return;
     }
-    const curve=commPathBetween(from,to,positions,dimensions);
+    const d=mini?commPathBetween(from,to,positions,dimensions).d:planetGeometry(from,to);
     appendMailEdge(layer,svgEl('path',{
       class:'orrery-comm-edge',
-      d:curve.d,fill:'none',
+      d,fill:'none',
       'stroke-opacity':(.2+.38*life).toFixed(3),
       'data-a':pair.a,'data-b':pair.b,'data-life':life.toFixed(5),
     }),pair.a,pair.b,mini);
