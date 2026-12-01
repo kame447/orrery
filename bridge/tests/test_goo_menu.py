@@ -456,13 +456,28 @@ def test_disabled_opacity_updates_while_the_menu_stays_open(tour_browser):
 
 def test_fan_stays_within_130px_of_the_origin(tour_browser):
     _, evaluate = tour_browser
-    open_goo(evaluate)
-    distances = evaluate("""(()=>{const a=document.getElementById('gooAnchor')
-      .getBoundingClientRect(),ox=(a.left+a.right)/2,oy=(a.top+a.bottom)/2;
-      return [...document.querySelectorAll('.goo-bubble')].map(b=>{
-        const r=b.getBoundingClientRect();
-        return Math.hypot((r.left+r.right)/2-ox,(r.top+r.bottom)/2-oy);
-      });})()""")
+    # The out-spring advances in capped simulation time, not wall time.
+    # Wait for visible droplets to remain still in that clock; a fixed sleep
+    # can sample the intentional overshoot when rendering is slow.
+    distances = evaluate("""new Promise(resolve=>{
+      const a=document.getElementById('gooAnchor'),bs=[...document.querySelectorAll('.goo-bubble')];
+      const start=performance.now();let last=start,reference=null,stable=0;
+      a.click();
+      function sample(now){
+        const ar=a.getBoundingClientRect(),ox=(ar.left+ar.right)/2,oy=(ar.top+ar.bottom)/2;
+        const points=bs.map(b=>{const r=b.getBoundingClientRect();
+          return [(r.left+r.right)/2-ox,(r.top+r.bottom)/2-oy];});
+        const ready=bs.every(b=>parseFloat(getComputedStyle(b).opacity)>
+          (b.getAttribute('aria-disabled')==='true'?.3:.95));
+        if(!ready||!reference||points.some((p,i)=>Math.hypot(p[0]-reference[i][0],p[1]-reference[i][1])>.1)){
+          reference=points;stable=0;
+        }else stable+=Math.min((now-last)/1000,1/30);
+        last=now;
+        if(ready&&stable>=.2)resolve(points.map(p=>Math.hypot(...p)));
+        else if(now-start>=6000)resolve(null);
+        else requestAnimationFrame(sample);
+      }requestAnimationFrame(sample);
+    })""")
     assert distances and max(distances) <= 130, distances
     for distance in distances:
         assert min(abs(distance - 55), abs(distance - 116)) <= 1, distances
