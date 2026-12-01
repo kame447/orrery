@@ -48,7 +48,8 @@ INVENTORY = {
     "appearance": ["Reader", "Open agents in", "Color theme", "Demo mode",
                    "Hide URLs and file paths", "Also mask these words"],
     "phone": ["Phone access", "Send from phone", "Setup", "Status"],
-    "power": ["Keep awake", "Duration (minutes)", "Prevent idle sleep", "Stop now", "Closed-display on battery"],
+    "power": ["Keep awake", "Duration (minutes)", "Prevent idle sleep", "Stop now",
+              "Closed-display on battery", "Start closed-display simulation"],
     "usage": ["Usage providers"],
     "protected-folders": ["Protected folders", "Folder path", "Check a folder", "Add a folder"],
     "terminal": ["Selected pane actions", "Auto shrink in split"],
@@ -192,7 +193,7 @@ def test_every_settings_item_is_still_here():
             source = blocks[block]
         for item in items:
             assert item in source, (block, item)
-    assert sum(len(items) for items in INVENTORY.values()) == 32
+    assert sum(len(items) for items in INVENTORY.values()) == 33
 
 
 def test_every_row_is_still_on_the_settings_stage():

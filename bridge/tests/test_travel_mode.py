@@ -95,6 +95,15 @@ def show_power(js):
       document.querySelector('.settings-rail-item[data-block="power"]').click();""")
 
 
+def capture_power(cdp, js, screenshot):
+    clip = js("""(() => {
+      const r=document.getElementById('settingsPopover').getBoundingClientRect();
+      return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
+    })()""")
+    result = cdp.call('Page.captureScreenshot', format='png', clip=clip)
+    Path(screenshot).write_bytes(base64.b64decode(result['data']))
+
+
 def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser):
     cdp, js = tour_browser
 
@@ -130,12 +139,7 @@ def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser
     assert js('travelModeStart.disabled && !travelModeStop.disabled')
 
     if screenshot := os.environ.get('ORRERY_TRAVEL_SCREENSHOT'):
-        clip = js("""(() => {
-          const r=document.getElementById('settingsPopover').getBoundingClientRect();
-          return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
-        })()""")
-        result = cdp.call('Page.captureScreenshot', format='png', clip=clip)
-        Path(screenshot).write_bytes(base64.b64decode(result['data']))
+        capture_power(cdp, js, screenshot)
 
     js('window.travelDisconnected=true')
     wait(js, "travelModeState.textContent === 'State unverified'")
@@ -208,3 +212,39 @@ def test_reopening_requires_a_fresh_observation_and_hung_polls_expire(tour_brows
     assert js('travelModeRemaining.textContent') == ''
     js('travelReads[3]()')
     wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
+
+
+def test_closed_display_stays_unavailable_outside_the_simulator(tour_browser):
+    cdp, js = tour_browser
+    js("""window.previewOn=false;
+      window.previewMode='off';
+      window.previewCalls=[];
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (init.body) {
+          const body=JSON.parse(init.body);
+          previewCalls.push(body);
+          previewMode=body.mode;
+        }
+        return Response.json({available:true,mode:previewMode,closed_display_preview:previewOn,
+          closed_display_supported:false,assertion_active:previewMode==='closed',
+          remaining_seconds:previewMode==='closed'?3600:null,power_source:'battery',battery_percent:74});
+      };""")
+    show_power(js)
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('travelModeClosed.hidden && travelModeClosed.disabled && !travelModeStart.disabled')
+    js("document.getElementById('settingsPopover').hidePopover();previewOn=true")
+    show_power(js)
+    wait(js, '!travelModeClosed.disabled')
+    assert js('!travelModeClosed.hidden && travelModeStart.disabled')
+    js('travelModeClosed.click()')
+    wait(js, "travelModeState.textContent === 'Closed-display simulation active'")
+    assert js('travelModeClosedInfo.textContent').startswith('Simulation only.')
+    assert js('travelModeRemaining.textContent').startswith('Time remaining ')
+    assert js('!travelModeStop.disabled')
+    if screenshot := os.environ.get('ORRERY_CLOSED_PREVIEW_SCREENSHOT'):
+        capture_power(cdp, js, screenshot)
+    js('travelModeStop.click()')
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('previewCalls') == [{'mode': 'closed', 'minutes': 60}, {'mode': 'off'}]
