@@ -70,6 +70,39 @@ the other restarts the isolated tmux server with the same session name and
 pane ID but a newer `#{session_created}`, and requires the stale marker to be
 absent.
 
+## CI and release verification
+
+During the shadow rollout, the `tests` job runs the full suite for each pull
+request and logs the proposed selection. A push to `master` also runs the full
+suite.
+
+On the fork, weekly full-suite runs and manual dispatches require the version of
+`tests.yml` with `schedule` and `workflow_dispatch` on the default branch
+(`master`). After a merge to `sync/full-upstream-align-20261129`, the weekly
+schedule stays pending until that workflow reaches `master`.
+
+Before publishing, set `--ref` to the fork branch or tag that points to the exact
+SHA you plan to publish and has `workflow_dispatch` in `tests.yml`. From a
+checkout of that commit:
+
+```sh
+release_repo=kame447/orrery
+release_ref=master  # Set this to the candidate branch or tag in this repository.
+release_sha=$(git rev-parse HEAD)
+gh workflow run tests.yml -R "$release_repo" --ref "$release_ref"
+gh run list -R "$release_repo" --workflow tests.yml \
+  --event workflow_dispatch --commit "$release_sha"
+```
+
+Use the run ID from the matching dispatch with `gh run watch RUN_ID -R
+"$release_repo" --exit-status`. Publish only after the full run succeeds for
+that SHA. If the branch advances before dispatch, dispatch the correct ref and
+check the resulting run against the intended SHA again.
+
+**Proposed merge rule, pending maintainer confirmation.** Require the aggregate
+`tests` check from GitHub Actions on `master`. Require a successful check for
+the PR's current commit before merging.
+
 ## Browser tests (CDP)
 
 `test_cockpit_tour.py`, `test_button_language_browser.py`, and
