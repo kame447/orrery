@@ -151,9 +151,16 @@ def test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient(cockpi
     ])
     js("sendFixtureComet(142,'First delivery')")
     wait('cometFlights().length===2')
-    # The fork's Mail topology can reposition this unselected group. Its
-    # visible paths need to settle before we sample the manually driven flights.
-    wait("!document.querySelector('#orrery .mini-agent[transform]')")
+    # Mail can reposition this group. A settled node may still have a small
+    # translation, so wait for the same distance tolerance as the layout.
+    wait("""['Sender','FirstRecipient','SecondRecipient'].every(name=>{
+      const node=document.querySelector('#orrery .mini-agent[data-agent='+name+']');
+      if(!node)return false;
+      const transform=node.transform.baseVal;
+      if(!transform.numberOfItems)return true;
+      const {e,f}=transform.getItem(0).matrix;
+      return Math.hypot(e,f)<.1;
+    })""")
     assert js("""(()=>{
       const graph=document.getElementById('orrery');
       const graphSpace=graph.getScreenCTM().inverse();
