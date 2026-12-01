@@ -338,8 +338,7 @@ function layoutHierarchyAgents(live,dimensions,rowWidth=dimensions.width){
   // Leave a clear, clickable stretch of each lineage edge below the parent caption.
   const rankGap=dimensions.large?0:16;
   const blockGap=Math.max(rankGap*2,pitchY/2);
-  // Preserve the small-team width and wrap dense ranks to the pane width.
-  const columns=Math.max(3,1+Math.floor((rowWidth-2*dimensions.xPadding)/pitchX));
+  const columns=Math.max(1,1+Math.floor((rowWidth-2*dimensions.xPadding)/pitchX));
   const bands=[];
   let nextY=0,maxRow=1;
   for(const roots of blocks){
@@ -347,7 +346,9 @@ function layoutHierarchyAgents(live,dimensions,rowWidth=dimensions.width){
     let rank=0;
     for(let level=roots;level.length;level=level.flatMap(name=>forest.children.get(name))){
       if(rank)nextY+=rankGap;
-      const count=Math.ceil(level.length/columns),length=Math.ceil(level.length/count);
+      // Keep small ranks on one row. Dense ranks wrap at the actual pane width.
+      const count=level.length<=3?1:Math.ceil(level.length/columns);
+      const length=Math.ceil(level.length/count);
       const rows=Array.from({length:count},(_,i)=>level.slice(i*length,(i+1)*length));
       bands.push({rank,offset:nextY,rows});
       maxRow=Math.max(maxRow,length);

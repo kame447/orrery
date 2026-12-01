@@ -284,6 +284,34 @@ def test_hierarchy_blocks_stay_separate_through_mail_and_resize(mini_browser):
                 assert y["Aster8"] > max(y[name] for name in first[1:-1])
 
 
+def test_dense_hierarchy_captions_fit_the_scroll_viewport(mini_browser):
+    client, evaluate = mini_browser
+    configure_graph(client, evaluate, "restored-lineage")
+    result = evaluate("""(async()=>{
+      const root='Aster';
+      const children=Array.from({length:8},(_,i)=>'AsterConversationArchivist'+(i+1));
+      currentAgents=[root,...children].map(name=>({name,category:'agent',running:true,provider:'openai'}));
+      OC.lineageParent.clear();
+      children.forEach(name=>OC.lineageParent.set(name,root));
+      communicationEdges=[];
+      setMailPaneWidth(240,mailPaneBounds());
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('hierarchy');
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const svg=document.querySelector('#orrery');
+      const rect=svg.closest('.mini-graph-scroll').getBoundingClientRect();
+      const captions=[...svg.querySelectorAll('.mini-agent[data-rank="1"] .orrery-caption-name')];
+      return {count:captions.length,width:rect.width,clipped:captions.flatMap(caption=>{
+        const box=caption.getBoundingClientRect();
+        return box.left<rect.left-0.5||box.right>rect.right+0.5
+          ?[{name:caption.textContent,left:box.left-rect.left,right:rect.right-box.right}]:[];
+      })};
+    })()""")
+    assert result["count"] == 8 and result["width"] < 270, result
+    assert result["clipped"] == [], result
+
+
 def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
     client, evaluate = mini_browser
     configure_graph(client, evaluate, "spawn-and-mail")
