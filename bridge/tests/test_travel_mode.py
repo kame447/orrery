@@ -261,3 +261,23 @@ def test_preview_names_the_simulated_lease_when_release_is_unconfirmed(tour_brow
     show_power(js)
     wait(js, "travelModeReason.textContent === 'Could not confirm restoration of the simulated lease.'")
     assert js('travelModeState.textContent') == 'State unverified'
+
+
+def test_signed_broker_readiness_enables_real_closed_display_controls(tour_browser):
+    _, js = tour_browser
+    js("""window.closedReady=true;window.closedMode='off';
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (init.body) closedMode=JSON.parse(init.body).mode;
+        return Response.json({available:true,mode:closedMode,closed_display_supported:closedReady,
+          assertion_active:closedMode==='closed',remaining_seconds:closedMode==='closed'?120:null});
+      };""")
+    show_power(js)
+    wait(js, '!travelModeClosed.hidden && !travelModeClosed.disabled')
+    assert js('travelModeClosed.textContent') == 'Start closed-display Travel Mode'
+    js('travelModeClosed.click()')
+    wait(js, "travelModeState.textContent === 'Closed-display Travel Mode active'")
+    js('closedReady=false;travelModeStop.click()')
+    wait(js, "travelModeState.textContent === 'Off' && travelModeClosed.hidden")
+    assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')

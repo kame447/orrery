@@ -33,6 +33,8 @@
     invalid_duration: 'Choose a duration from 1 to 120 minutes.',
     lease_exists: 'A session already exists. Stop it before starting again.',
     start_cancelled: 'The start request was cancelled.',
+    awaiting_closed_consent: 'Approve the closed-display request on this Mac.',
+    closed_display_unavailable: 'The signed closed-display service is unavailable.',
     telemetry_unavailable: 'Telemetry could not confirm the current state.',
   };
 
@@ -54,10 +56,12 @@
     const fresh = visible && !pending && now < verifiedUntil;
     const seconds = Math.ceil((expiry - now) / 1000);
     const preview = state?.closed_display_preview === true;
-    const active = fresh && state?.mode === (preview ? 'closed' : 'idle') &&
+    const real = state?.closed_display_supported === true;
+    const active = fresh && (state?.mode === 'idle' || (preview || real) && state?.mode === 'closed') &&
       state.assertion_active === true && seconds > 0;
     const off = fresh && state?.mode === 'off' && state.assertion_active === false;
-    setLine(stateLine, active ? (preview ? 'Closed-display simulation active' : 'Idle sleep prevented') :
+    setLine(stateLine, active ? (preview ? 'Closed-display simulation active' :
+      state.mode === 'closed' ? 'Closed-display Travel Mode active' : 'Idle sleep prevented') :
       off ? 'Off' : 'State unverified');
     const source = state?.power_source === 'ac' ? 'AC power' :
       state?.power_source === 'battery' ? 'Battery power' : 'Power source unknown';
@@ -71,13 +75,15 @@
       ? 'Could not confirm restoration of the simulated lease.'
       : Object.hasOwn(explanations, code) ? explanations[code] : '';
     setLine(reason, pending ? (preview ? 'Checking simulation…' : 'Checking macOS…') : explanation);
-    setLine(closedInfo, preview ? 'Simulation only. This does not change Mac power settings.' :
+    setLine(closedInfo, preview ? 'Simulation only. This does not change Mac power settings.' : real ?
+      'Starting requires approval on this Mac. Keep the Mac ventilated.' :
       'Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.');
-    closed.hidden = !preview;
+    setLine(closed, preview ? 'Start closed-display simulation' : 'Start closed-display Travel Mode');
+    closed.hidden = !preview && !real;
     minutes.disabled = !off || state?.available !== true;
     const ready = !minutes.disabled && minutes.validity.valid && minutes.value !== '';
     start.disabled = !ready || preview;
-    closed.disabled = !ready || !preview;
+    closed.disabled = !ready || (!preview && !real);
     stop.disabled = pending ? pending.mode === 'off' : off || state?.available !== true;
   }
 
@@ -101,7 +107,7 @@
     const now = performance.now();
     verifiedUntil = 0;
     if (value && (['off', 'idle', 'unknown'].includes(value.mode) ||
-        value.mode === 'closed' && value.closed_display_preview === true)) {
+        value.mode === 'closed' && (value.closed_display_preview === true || value.closed_display_supported === true))) {
       state = value;
       verifiedUntil = now + observationLifetime;
       const seconds = value.remaining_seconds;
