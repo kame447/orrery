@@ -151,6 +151,9 @@ def test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient(cockpi
     ])
     js("sendFixtureComet(142,'First delivery')")
     wait('cometFlights().length===2')
+    # The fork's Mail topology can reposition this unselected group. Its
+    # visible paths need to settle before we sample the manually driven flights.
+    wait("!document.querySelector('#orrery .mini-agent[transform]')")
     assert js("""(()=>{
       const graph=document.getElementById('orrery');
       const graphSpace=graph.getScreenCTM().inverse();
