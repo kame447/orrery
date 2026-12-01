@@ -395,7 +395,8 @@ class ApprovalCoordinator:
             # The folded screen may not change while another pending call
             # becomes the one a fresh inspect would use.
             fields = [snapshot['identity'], parsed['body'], parsed.get('record_digest'),
-                      parsed['selected'], tuple(c['label'] for c in parsed['choices'])]
+                      parsed['selected'], tuple(c['label'] for c in parsed['choices']),
+                      parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
     async def _capture(self, pane):
@@ -444,7 +445,8 @@ class ApprovalCoordinator:
                 record = None
         state = record.get('state') if isinstance(record, dict) else None
         if state == 'ready':
-            if permission_matches(partial, record):
+            if (isinstance(record.get('digest'), str) and record['digest']
+                    and permission_matches(partial, record)):
                 return dict(partial, body=record['body'], reason=partial['hook'],
                             record_digest=record.get('digest'),
                             summary=record.get('summary') or partial['summary']), None

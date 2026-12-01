@@ -356,3 +356,22 @@ def test_real_permission_answer_sends_tell_choice_keys(tmp_path):
         assert result['state'] == 'sent'
         assert bridge.writes == [['Down', 'Down', 'Enter']]
     asyncio.run(run())
+
+
+def test_changed_hook_reason_requires_fresh_review(tmp_path):
+    async def run():
+        bridge = Bridge(record=ready_record(), history_dir=tmp_path)
+        coordinator = ApprovalCoordinator(bridge, record_resolver=bridge.resolver)
+        view = await coordinator.inspect('%1', 'peer')
+        assert view['state'] == 'ready'
+        bridge.screen = bridge.screen.replace('Update the generated fixture.', 'Different hook policy.')
+        result = await coordinator.answer('%1', 'peer', view['token'], 1, 'changed-hook')
+        assert result['state'] == 'changed' and not bridge.writes
+    asyncio.run(run())
+
+
+def test_missing_record_digest_requires_terminal_review():
+    record = ready_record()
+    del record['digest']
+    bridge, view = inspect(record)
+    assert view['state'] == 'terminal' and not view.get('token') and not bridge.writes
