@@ -1167,3 +1167,19 @@ def test_claude_scrolled_draft_with_a_named_border():
     assert view.scrolled and not view.empty
     assert submission.ready(view, 'ORRERY Mail notification: hidden start, then the middle of '
                             'a long notification that wraps and ends here. Fetch inbox to read the rest.')
+
+@pytest.mark.parametrize('draft,text', [
+    ('echo ab', '! echo a b'),
+    ('echo "ab"', '! echo "a b"'),
+    ('echo test', '! echo test '),
+    ('echo test', '! echo\ttest'),
+    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
+])
+def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
+    assert not submission.ready(claude_bash_screen(draft), text)
+
+
+def test_claude_shell_confirmation_rejects_scrolled_suffix():
+    observed = replace(claude_bash_screen('echo exact visible suffix'),
+                       bash_mode=False, scrolled=True)
+    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')

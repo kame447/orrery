@@ -845,13 +845,21 @@ def ready(observed, text, *, operator=False):
     if command is not None or observed.selected:
         return command is not None and command!='/' and command==observed.draft==observed.selected_command
     if observed.bash_mode:
-        # The shell-mode marker is not part of Claude's editor draft.
+        # Shell whitespace changes the command. Never use the normal prompt's
+        # whitespace folding, suffix matching or collapsed-paste proof here.
         if not text.startswith('!') or not text[1:].strip():
             return False
         if observed.foreground_command in SHELLS and not observed.wrapped_editor:
-            # A shell can show a framed "!" line without Claude in front.
             return False
-        text = text[1:]
+        if (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
+                or text[-1].isspace()):
+            return False
+        # A visible wrap contributes no command character. If capture trimmed
+        # a space at a wrap boundary, the comparison fails closed.
+        return observed.draft.replace('\n', '') == text[1:].lstrip(' ')
+    if observed.editor == 'claude' and text.startswith('!'):
+        # A hidden or unrecognized shell prompt cannot prove its full draft.
+        return False
     shown = ''.join(observed.draft.split())
     expected = ''.join(text.split())
     if observed.scrolled:
