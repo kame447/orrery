@@ -134,3 +134,12 @@ def test_local_mini_view_changes_to_network_once_and_saves_a_later_choice(cockpi
       document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-view']}}));""")
     assert js("OC.miniView().mode") == "network"
     assert js("miniViewNetwork.checked")
+
+    js("miniViewHierarchy.click();OrreryPrefs.flush()")
+    reload()
+    assert js("OC.miniView().mode") == "hierarchy"
+    assert js("miniViewHierarchy.checked")
+    js("localStorage.setItem('oc-mini-view','orrery');"
+       "document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-view']}}));")
+    assert js("OC.miniView().mode") == "orrery"
+    assert js("miniViewOrrery.checked")

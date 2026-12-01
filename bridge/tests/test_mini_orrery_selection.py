@@ -525,7 +525,7 @@ def test_orrery_model_labels_keep_the_raw_id_instead_of_shortening_it(mini_brows
     assert 'Friendly display' not in str(result)
 
 
-@pytest.mark.parametrize('mode', ['orrery', 'network'])
+@pytest.mark.parametrize('mode', ['orrery', 'network', 'hierarchy'])
 def test_graph_captions_fit_dense_layout_and_keep_the_full_name(mini_browser, mode):
     client, evaluate = mini_browser
     client.call('Emulation.setEmulatedMedia', features=[
@@ -1047,7 +1047,7 @@ def test_mini_graph_returns_to_fit_after_agent_selection_changes(mini_browser):
     assert overview['scale'] == 1 and overview['pan'] == [0, 0], overview
 
 
-@pytest.mark.parametrize('mode,count', [('network', 16), ('orrery', 24)])
+@pytest.mark.parametrize('mode,count', [('network', 16), ('orrery', 24), ('hierarchy', 24)])
 def test_mini_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(mini_browser, mode, count):
     client, evaluate = mini_browser
     client.call('Emulation.setFocusEmulationEnabled', enabled=True)
@@ -1249,6 +1249,45 @@ def test_dense_network_centers_focus_and_puts_frequent_mail_on_the_inner_ring(mi
     })()""")
     assert result['centered'], result
     assert result['inner'] < result['outer'], result
+    assert result['enlarged'] > result['normal'] == result['restored'], result
+
+
+
+def test_dense_hierarchy_keeps_children_in_one_rank_and_preserves_zoom(mini_browser):
+    client, evaluate = mini_browser
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    result = evaluate("""(()=>{
+      setMailPaneWidth(380,mailPaneBounds());
+      localStorage.setItem('oc-mini-graph-height','352');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-graph-height']}}));
+      const peers=Array.from({length:15},(_,i)=>'Peer'+String(i).padStart(2,'0'));
+      currentAgents=['Pilot',...peers].map(name=>({name,provider:'openai'}));
+      OC.lineageParent.clear();
+      peers.forEach(name=>OC.lineageParent.set(name,'Pilot'));
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('hierarchy');
+      const svg=document.getElementById('orrery');
+      const nodes=()=>[...svg.querySelectorAll('.mini-agent')].map(node=>({
+        name:node.dataset.agent,rank:Number(node.dataset.rank),
+        x:Number(node.querySelector('.orrery-hit').getAttribute('cx')),
+        y:Number(node.querySelector('.orrery-hit').getAttribute('cy'))}));
+      const before=nodes();
+      communicationEdges=[{source:'Pilot',target:'Peer14'},{source:'Peer01',target:'Peer14'}];
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      const after=nodes();
+      const [out,into]=document.querySelectorAll('.mini-graph-zoom button');
+      const scale=()=>svg.querySelector('[data-agent="Pilot"] .orrery-hit').getScreenCTM().a;
+      const normal=scale();into.click();const enlarged=scale();out.click();
+      return {before,after,normal,enlarged,restored:scale(),
+        bands:svg.querySelectorAll('.orrery-rank-bands text').length};
+    })()""")
+    assert result['before'] == result['after']
+    root = next(node for node in result['after'] if node['name'] == 'Pilot')
+    children = [node for node in result['after'] if node['name'] != 'Pilot']
+    assert root['rank'] == 0 and len(children) == 15
+    assert all(node['rank'] == 1 and node['y'] > root['y'] for node in children)
+    assert result['bands'] == 2
     assert result['enlarged'] > result['normal'] == result['restored'], result
 
 
