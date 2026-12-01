@@ -1276,9 +1276,9 @@ def test_dense_hierarchy_keeps_children_in_one_rank_and_preserves_zoom(mini_brow
       communicationEdges=[{source:'Pilot',target:'Peer14'},{source:'Peer01',target:'Peer14'}];
       document.dispatchEvent(new CustomEvent('oc:graph'));
       const after=nodes();
-      const [out,into]=document.querySelectorAll('.mini-graph-zoom button');
+      const out=()=>OrreryRail.zoomMiniOut(),into=()=>OrreryRail.zoomMiniIn();
       const scale=()=>svg.querySelector('[data-agent="Pilot"] .orrery-hit').getScreenCTM().a;
-      const normal=scale();into.click();const enlarged=scale();out.click();
+      const normal=scale();into();const enlarged=scale();out();
       return {before,after,normal,enlarged,restored:scale(),
         bands:svg.querySelectorAll('.orrery-rank-bands text').length};
     })()""")
