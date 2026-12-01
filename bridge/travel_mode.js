@@ -67,7 +67,9 @@
     setLine(powerLine, fresh ? `${source}, ${capacity}` : 'Power source and battery level unknown');
     setLine(remaining, active ? `Time remaining ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '');
     const code = fresh ? state?.error || state?.reason : 'telemetry_unavailable';
-    const explanation = Object.hasOwn(explanations, code) ? explanations[code] : '';
+    const explanation = preview && code === 'release_unconfirmed'
+      ? 'Could not confirm restoration of the simulated lease.'
+      : Object.hasOwn(explanations, code) ? explanations[code] : '';
     setLine(reason, pending ? (preview ? 'Checking simulation…' : 'Checking macOS…') : explanation);
     setLine(closedInfo, preview ? 'Simulation only. This does not change Mac power settings.' :
       'Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.');

@@ -248,3 +248,16 @@ def test_closed_display_stays_unavailable_outside_the_simulator(tour_browser):
     js('travelModeStop.click()')
     wait(js, "travelModeState.textContent === 'Off'")
     assert js('previewCalls') == [{'mode': 'closed', 'minutes': 60}, {'mode': 'off'}]
+
+
+def test_preview_names_the_simulated_lease_when_release_is_unconfirmed(tour_browser):
+    _, js = tour_browser
+    js("""const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        return Response.json({available:true,mode:'unknown',closed_display_preview:true,
+          assertion_active:null,reason:'release_unconfirmed'});
+      };""")
+    show_power(js)
+    wait(js, "travelModeReason.textContent === 'Could not confirm restoration of the simulated lease.'")
+    assert js('travelModeState.textContent') == 'State unverified'
