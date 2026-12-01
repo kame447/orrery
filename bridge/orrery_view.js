@@ -587,12 +587,24 @@ function newNodeStart(name,target,dimensions){
     y:target.y+dy/distance*offset,
   };
 }
+function networkSeatsChanged(surface,layout){
+  if(!layout.networkFocus)return false;
+  if(surface.states.size!==layout.positions.size)return true;
+  for(const [name,target] of layout.positions){
+    const state=surface.states.get(name);
+    if(!state||state.tx!==target.x||state.ty!==target.y)return true;
+  }
+  return false;
+}
 function prepareMotion(surface,layout,viewportChanged=false,dimensions=surface.dimensions){
   const previous=surface.layoutDimensions;
   // A merged communication component can shrink the Planetarium viewBox
   // before its next animation frame. Never retain out-of-bounds coordinates.
   const shrinks=previous&&(layout.width<previous.width||layout.height<previous.height);
-  const instant=viewportChanged||!surface.initialized||!surface.states.size||motionIsReduced()||shrinks;
+  // A Network update can reassign several ring seats at once. Apply those
+  // positions together so nodes and captions cannot cross during the update.
+  const instant=viewportChanged||!surface.initialized||!surface.states.size||motionIsReduced()||
+    shrinks||networkSeatsChanged(surface,layout);
   const now=performance.now();
   surface.layoutDimensions={
     ...dimensions,width:layout.width,height:layout.height,
