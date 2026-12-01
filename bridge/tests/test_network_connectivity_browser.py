@@ -216,12 +216,72 @@ def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
     assert abs(focus["y"] - radial["height"]/2) < .01
     hierarchy = result["modes"][2]
     ranks = {node["name"]: (node["rank"], node["y"]) for node in hierarchy["nodes"]}
-    assert ranks["DialogueAudit"] == ranks["DialogueOpus"] == ranks["SturdyLovelace"]
+    assert ranks["DialogueAudit"] == ranks["SturdyLovelace"]
     assert ranks["DialogueFlow"] == ranks["DialogueInput"] == ranks["DialogueMemory"]
-    assert ranks["DialogueOpus"][0] == "0" and ranks["DialogueInput"][0] == "1"
-    assert ranks["DialogueOpus"][1] < ranks["DialogueInput"][1]
+    assert ranks["DialogueOpus"][0] == ranks["DialogueAudit"][0] == "0"
+    assert ranks["DialogueInput"][0] == "1"
+    assert ranks["DialogueOpus"][1] < ranks["DialogueInput"][1] < ranks["DialogueAudit"][1]
     assert result["after"]["nodes"] == hierarchy["nodes"]
     assert dict(result["planetRanks"]) == {name: rank for name, (rank, _) in ranks.items()}
+
+
+def test_hierarchy_blocks_stay_separate_through_mail_and_resize(mini_browser):
+    client, evaluate = mini_browser
+    configure_graph(client, evaluate, "restored-lineage")
+    groups = evaluate("""(()=>{
+      const family=(root,count)=>[root,...Array.from({length:count},(_,i)=>root+(i+1))];
+      const first=family('Aster',8),second=family('Birch',9);
+      currentAgents=[...first,...second,'Solo'].map(name=>({name,category:'agent',running:true,
+        provider:'openai',project_key:'/fixture/shared',cwd:'/fixture/shared'}));
+      OC.lineageParent.clear();
+      for(const [root,...children] of [first,second]){
+        children.forEach(name=>OC.lineageParent.set(name,root));
+      }
+      communicationEdges=[];
+      setMailPaneWidth(620,mailPaneBounds());
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('hierarchy');
+      OrreryRail.openPlanetarium();
+      return [first,second];
+    })()""")
+    first, second = groups
+    selectors = ("#orrery", ".planetarium-svg")
+    before = [read_graph(evaluate, selector) for selector in selectors]
+    evaluate("""document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+      {sender:'Aster1',recipient:'Birch1',subject:'Fixture mail'},
+    ]}}))""")
+    for selector, prior in zip(selectors, before):
+        mailed = read_graph(evaluate, selector)
+        assert mailed["positions"] == prior["positions"]
+        assert any((edge["a"], edge["b"]) == ("Aster1", "Birch1") for edge in mailed["mail"])
+
+    evaluate("""(async()=>{
+      setMailPaneWidth(240,mailPaneBounds());
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    })()""")
+    narrow = read_graph(evaluate, "#orrery")
+    wide_y = {node["y"] for node in before[0]["positions"] if node["name"] in first[1:]}
+    narrow_y = {node["y"] for node in narrow["positions"] if node["name"] in first[1:]}
+    assert len(narrow_y) > len(wide_y)
+
+    evaluate("""OC.lineageParent.set('Aster8','Aster1');
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}))""")
+    deeper = [read_graph(evaluate, selector) for selector in selectors]
+    pairs = {(root, child) for root, *children in groups for child in children}
+    deeper_pairs = pairs - {("Aster", "Aster8")} | {("Aster1", "Aster8")}
+    for states, expected in (([*before, narrow], pairs), (deeper, deeper_pairs)):
+        for state in states:
+            assert state["count"] == 20
+            assert state["collisions"] == state["outside"] == []
+            y = {node["name"]: node["y"] for node in state["positions"]}
+            assert y[first[0]] < min(y[name] for name in first[1:])
+            assert y[second[0]] < min(y[name] for name in second[1:])
+            assert max(y[name] for name in first) < y[second[0]]
+            assert max(y[name] for name in second) < y["Solo"]
+            assert {(edge["parent"], edge["child"]) for edge in state["spawn"]} == expected
+            if expected == deeper_pairs:
+                assert y["Aster8"] > max(y[name] for name in first[1:-1])
 
 
 def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
