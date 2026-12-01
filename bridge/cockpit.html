@@ -6508,7 +6508,7 @@ function usageBalanceStaleness(prov){
   const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
   return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
 }
-function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
+function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
@@ -6516,13 +6516,15 @@ function providerLogoSrc(asset){
 const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'cockpit-assets/google.svg',
   'opencode-go':OPENCODE_LOGO,dsh:'cockpit-assets/deepseek.svg'};
 function usageVisibleWindows(prov){
-  return prov.windows;
+  return prov.provider==='antigravity'
+    ?prov.windows.filter(w=>w.limit!=='Claude and GPT models')
+    :prov.windows;
 }
 function usageMainWindows(prov){
-  return usageVisibleWindows(prov).filter(w=>!w.extra);
+  return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
 }
 function usageBinding(prov){
-  const windows=usageMainWindows(prov);
+  const windows=prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov);
   return windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
@@ -6650,8 +6652,9 @@ function usageAsOfEl(prov){
 function usageProviderRow(prov){
   const sec=document.createElement('section');sec.className='up-prov';
   const providerName=usageProviderName(prov.provider);
+  const shown=prov.provider==='antigravity'?'Antigravity':providerName;
   const stale=prov.status==='stale';
-  const name=document.createElement('span');name.className='up-name';name.textContent=providerName;
+  const name=document.createElement('span');name.className='up-name';name.textContent=shown;
   name.classList.toggle('stale',stale);
   name.title=providerName+(stale?' · stale'+(prov.observed_at?' · observed '+usageClock(prov.observed_at):''):'');
   const logo=USAGE_LOGO[prov.provider];
@@ -6677,7 +6680,7 @@ function usageProviderRow(prov){
     note.textContent=(balance?(balance.is_available?'Account available':'Account unavailable'):'Balance unavailable')+'.';
     body.appendChild(note);
     sec.append(mark,body);
-    sec.setAttribute('aria-label',`${providerName}, balance ${amountText}${warn?', account unavailable':''}`);
+    sec.setAttribute('aria-label',`${shown}, balance ${amountText}${warn?', account unavailable':''}`);
     return sec;}
 
   const main=usageMainWindows(prov),visible=usageVisibleWindows(prov);
@@ -6693,7 +6696,7 @@ function usageProviderRow(prov){
     note.textContent=reason+'.'+(prov.observed_at&&!stale?' Last read at '+usageClock(prov.observed_at)+'.':'');
     body.appendChild(note);
     sec.append(dial,body);
-    sec.setAttribute('aria-label',`${providerName}, not reported. ${reason}.`);
+    sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
     return sec;}
 
   const bind=windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0];
@@ -6702,7 +6705,7 @@ function usageProviderRow(prov){
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
   sec.classList.add('tier-'+tier);
-  sec.setAttribute('aria-label',`${providerName}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
+  sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
     +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')
     +(stale?', last read '+usageClock(prov.observed_at):''));
   usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
@@ -6734,6 +6737,8 @@ function usageProviderRow(prov){
       bars.appendChild(row);continue;}
     for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false));}
   if(bars.childElementCount)body.appendChild(bars);
+  if(prov.provider==='antigravity')
+    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w);
   sec.append(dial,body);
   return sec;}
 function renderUsagePopover(opening=false){
@@ -6747,6 +6752,7 @@ function renderUsagePopover(opening=false){
   kicker.textContent=observed?'Read at '+usageClock(observed)+'.':'Not read yet.';
   /* The prose that used to sit under the rows is a tooltip now. */
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
+    +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
   const rows=providers.map(prov=>usageProviderRow(prov));
   body.replaceChildren(...rows);}
