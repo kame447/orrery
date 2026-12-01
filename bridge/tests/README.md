@@ -73,12 +73,17 @@ absent.
 ## CI and release verification
 
 During the shadow rollout, the `tests` job runs the full suite for each pull
-request and logs the proposed selection. A push to `master`, a weekly run,
-or a manual dispatch also runs the full suite.
+request and logs the proposed selection. A push to `master` also runs the full
+suite.
 
-Before publishing, dispatch `tests.yml` for the branch or tag containing the
-release candidate. Use the exact commit intended for publication. For example,
-from a checkout of that commit:
+On the fork, weekly full-suite runs and manual dispatches require the version of
+`tests.yml` with `schedule` and `workflow_dispatch` on the default branch
+(`master`). After a merge to `sync/full-upstream-align-20261129`, the weekly
+schedule stays pending until that workflow reaches `master`.
+
+Before publishing, set `--ref` to the fork branch or tag that points to the exact
+SHA you plan to publish and has `workflow_dispatch` in `tests.yml`. From a
+checkout of that commit:
 
 ```sh
 release_repo=kame447/orrery
