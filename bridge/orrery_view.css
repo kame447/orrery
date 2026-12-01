@@ -13,15 +13,11 @@
 .mini-graph-scroll.can-pan{cursor:grab;user-select:none}
 .mini-graph-scroll.is-panning,.mini-graph-scroll.is-panning :is(.orrery-agent,.orrery-mail-edge){cursor:grabbing}
 .mini-graph-scroll:focus-visible{outline:1px solid var(--ink-dim);outline-offset:-1px}
-.mini-graph .mini-graph-tools{position:absolute;top:0;right:var(--oc-pane-pad);z-index:6}
-.mini-graph-zoom{display:flex;align-items:center;gap:2px}
-.mini-graph-expand{flex:none}
 .mini-graph.is-expanded{position:absolute;top:var(--head-h);left:0;right:0;bottom:0;z-index:5;
   width:auto!important;height:auto!important;margin:0;overflow:hidden;background:var(--panel);
   transform-origin:100% 0;animation:mini-graph-in 190ms var(--oc-ease)}
 .mail:has(.mini-graph.is-expanded) .mail-graph-divider,
 .mail:has(.mini-graph.is-expanded) #mail{display:none}
-.mini-graph.is-expanded .mini-graph-tools{top:var(--oc-pane-pad);right:var(--oc-pane-pad)}
 #mailRail:has(.mini-graph.is-expanded) .agent-detail[data-mini-dock]{
   position:absolute;left:0;right:0;bottom:0;z-index:6;margin:0 12px 10px;
   max-height:min(45vh,380px);overflow:auto;border:1px solid var(--hair);border-radius:10px;
@@ -29,7 +25,6 @@
 }
 @keyframes mini-graph-in{from{opacity:0;scale:.97}to{opacity:1;scale:1}}
 @media(prefers-reduced-motion:reduce){.mini-graph.is-expanded{animation:none}}
-.mini-graph-appearance-trigger{flex:none}
 .mini-graph-appearance{
   position:fixed;inset:auto;margin:0;overflow:auto;overscroll-behavior:contain;
   padding:12px 14px;border:1px solid var(--hair);border-radius:10px;
@@ -75,14 +70,20 @@
   fill:none;pointer-events:none;vector-effect:non-scaling-stroke;transition:stroke-opacity 160ms;
 }
 .orrery-mail-edge-halo{
-  stroke:var(--ink);stroke-opacity:var(--mini-edge-halo-opacity);
-  stroke-width:min(var(--mini-edge-halo-max),var(--mini-edge-volume-width,2px));
+  stroke:var(--ink,#ece5d6);stroke-opacity:var(--mini-edge-halo-opacity,.12);
+  stroke-width:2px;stroke-width:min(var(--mini-edge-halo-max,7px),var(--mini-edge-volume-width,2px));
 }
 .orrery-mail-edge > .orrery-mail-edge-core{
-  stroke:var(--ink);stroke-width:var(--mini-edge-core-width);
-  stroke-opacity:max(var(--mini-edge-opacity-floor),var(--mini-edge-core-opacity,.58));
+  stroke:var(--ink,#ece5d6);stroke-width:var(--mini-edge-core-width,1px);
+  stroke-opacity:.58;stroke-opacity:max(var(--mini-edge-opacity-floor,.5),var(--mini-edge-core-opacity,.58));
 }
-.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber)}
+.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a)}
+.hierarchy-view :is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a);stroke-dasharray:4 3}
+.hierarchy-view .orrery-mail-edge:has(>.orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge))>.orrery-mail-edge-halo{stroke-dasharray:4 3}
+.orrery-rank-bands{pointer-events:none}
+.orrery-rank-bands line{stroke:var(--ink-dim);stroke-opacity:.22;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
+.orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}
+.planetarium-svg .orrery-rank-bands text{font-size:10px}
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
 .orrery-mail-edge-hit{
   fill:none;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;
@@ -95,11 +96,11 @@
 }
 .mini-edge-subject:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 .miniorrery.has-node-edge-highlight .orrery-mail-edge:not(.is-incident,:hover,:focus-visible)>.orrery-mail-edge-core{
-  stroke-opacity:var(--mini-edge-opacity-floor);
+  stroke-opacity:var(--mini-edge-opacity-floor,.5);
 }
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{stroke-opacity:.98}
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-halo{
-  stroke-opacity:calc(var(--mini-edge-halo-opacity) * 1.3);
+  stroke-opacity:calc(var(--mini-edge-halo-opacity,.12) * 1.3);
 }
 .orrery-agent,.orrery-expand{cursor:pointer;outline:none}
 .orrery-hit{fill:transparent;stroke:none}

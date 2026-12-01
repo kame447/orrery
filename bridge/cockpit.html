@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="orrery_view.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
+<link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
 <script src="spawn_picker.js"></script>
@@ -457,6 +458,12 @@
     font-variant-numeric:tabular-nums;white-space:nowrap;
   }
   .roster-context .agent-detail-meter{min-width:16px}
+  .effort-control.is-disabled{opacity:.55;cursor:default}
+  .agent-detail-effort .effort-orbit{height:20px;margin-inline:8px;min-width:96px}
+  .agent-detail-effort .effort-range{position:absolute;inset:0;width:100%;height:20px;margin:0;opacity:0;cursor:ew-resize}
+  .agent-detail-effort .effort-value{display:none}
+  .agent-detail-effort .effort-compact-word{color:var(--ink);font:12px var(--rail-sans);min-width:38px}
+  .agent-detail-effort .effort-reset{width:20px;height:20px}
   .pin-toggle{
     position:absolute;right:0;top:50%;translate:0 -50%;width:24px;height:24px;display:grid;place-items:center;
     padding:0;border:0;border-radius:5px;background:transparent;color:var(--ink-faint);
@@ -1382,6 +1389,14 @@
   .settings-reset svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .settings-reset:hover,.settings-reset:focus-visible{color:var(--amber);border-color:var(--hair);outline:none}
   .settings-empty{padding:18px 2px;color:var(--ink-faint);font-size:12px}
+  .connections-editor{display:grid;gap:14px;margin-top:8px}
+  .connections-row{display:grid;gap:6px;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--panel-2)}
+  .connections-json{width:100%;min-height:118px;resize:vertical;padding:8px;border:1px solid var(--hair);border-radius:6px;
+    background:var(--panel);color:var(--ink);font:12px/1.5 var(--mono);tab-size:2}
+  .connections-json:focus-visible{outline:1px solid var(--amber)}
+  .connections-actions{display:flex;align-items:center;gap:10px}
+  .connections-status{font-size:11px;color:var(--ink-dim)}
+  .connections-status.bad{color:var(--theme-status-alert,#ff6a5d)}
   .settings-section-title{
     display:flex;align-items:center;margin-bottom:4px;color:var(--ink);
     font-family:var(--serif);font-size:16px;font-weight:500;letter-spacing:.005em;
@@ -1648,6 +1663,14 @@
 <link rel="stylesheet" href="cockpit_tour.css">
 </head>
 <body>
+<!-- The goo filter: one SVG filter shared by every droplet. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="goo-filter" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+    <feGaussianBlur id="gooBlur" in="SourceGraphic" stdDeviation="10" result="b"/>
+    <feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10" result="g"/>
+    <feComposite in="SourceGraphic" in2="g" operator="atop"/>
+  </filter>
+</svg>
 <div class="app">
   <header class="cockpit-header">
     <div class="brand">
@@ -1687,8 +1710,6 @@
         <button class="oc-btn oc-btn--standard oc-btn--m" id="settingsBtn" type="button"
                 popovertarget="settingsPopover" aria-haspopup="dialog"
                 aria-label="Open cockpit settings" title="Settings" data-icon="settings"></button>
-        <button class="oc-btn oc-btn--standard oc-btn--m" id="planetariumBtn" type="button"
-                aria-label="Open the planetarium" title="Planetarium" data-icon="planetarium"></button>
         <button class="oc-btn oc-btn--standard oc-btn--m" id="networkBtn" type="button"
                 aria-label="Open telemetry dashboard" title="Telemetry" data-icon="network"></button>
       </span>
@@ -1830,11 +1851,18 @@
         <span>ORRERY Mail</span>
         <span class="tag" id="mailTag" role="status" hidden></span>
         <span class="tag" id="mailStuckTag" role="status" hidden></span>
-        <span class="oc-tray oc-tray--m" data-tray-select="independent">
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailViewBtn" type="button" aria-label="Group by recipient" title="Group by recipient"></button>
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailGraphBtn" type="button" aria-label="Show mini graph" title="Show mini graph" aria-expanded="false" aria-controls="orrery" data-icon="network"></button>
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailFilterBtn" type="button" aria-label="Filter agent mail" title="Filter agent mail" aria-expanded="false" aria-controls="mailFilters" data-icon="filter"></button>
-        </span>
+        <div class="goo-wrap" id="gooWrap">
+          <div class="goo" id="gooMenu">
+            <div class="goo-layer" id="gooLayer" aria-hidden="true"></div>
+            <div class="goo-ui" id="gooUI" role="menu" aria-label="Graph and mail tools" aria-hidden="true" inert></div>
+          </div>
+          <button class="oc-btn oc-btn--standard goo-anchor" id="gooAnchor" type="button"
+                  aria-haspopup="menu" aria-expanded="false" aria-controls="gooUI"
+                  aria-label="Graph and mail tools" title="Graph and mail tools" data-icon="more">
+            <span class="goo-toast" aria-hidden="true"></span>
+          </button>
+          <span class="goo-count" id="gooCount" hidden aria-hidden="true"></span>
+        </div>
       </div>
       <div class="mini-graph" id="miniGraphViewport">
         <div class="mini-graph-scroll" role="region" aria-label="Mini graph">
@@ -2027,14 +2055,15 @@
         <div class="settings-choice-row" role="radiogroup" aria-label="Mini orrery view mode">
           <label class="settings-choice"><input id="miniViewOrrery" type="radio" name="miniView" value="orrery">Orrery</label>
           <label class="settings-choice"><input id="miniViewNetwork" type="radio" name="miniView" value="network">Telemetry network</label>
+          <label class="settings-choice"><input id="miniViewHierarchy" type="radio" name="miniView" value="hierarchy">Hierarchy</label>
         </div>
-        <div class="settings-help">Telemetry network centers the active tab and follows lineage and Mail links.</div>
+        <div class="settings-help">Orrery shows the full spawn forest. Telemetry network centers the active tab. Hierarchy keeps independent agents on the root level and groups children by depth.</div>
       </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="miniNetworkDepth">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Network depth</span>
-            <span class="settings-help">Hops from the active tab. Internal lineage and mail edges remain visible.</span>
+            <span class="settings-help">Hops from the active tab in Telemetry network.</span>
           </span>
           <select class="settings-select" id="miniNetworkDepth" aria-label="Telemetry network depth">
             <option value="1">1 hop</option>
@@ -2047,7 +2076,7 @@
         <label class="settings-toggle-row" for="miniMailLinks">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Mail links</span>
-            <span class="settings-help">Recent Mail is highlighted for 90 seconds in both modes.</span>
+            <span class="settings-help">Recent Mail is highlighted for 90 seconds in all modes. Hierarchy distinguishes lineage (solid) and Mail-only links (dashed).</span>
           </span>
           <select class="settings-select" id="miniMailLinks">
             <option value="keep" selected>Keep visible</option>
@@ -2055,6 +2084,11 @@
           </select>
         </label>
       </div>
+    </section>
+    <section data-settings-block="connections" data-settings-label="Connections" aria-labelledby="connectionsTitle">
+      <div class="settings-section-title" id="connectionsTitle">Connections</div>
+      <div class="settings-help">Effort levels for local and OpenCode Go models. Edit the JSON and save; only these four keys of the connection change. Models that are not listed send no effort and show no slider.</div>
+      <div id="connectionsEditor" class="connections-editor"><div class="settings-help">Loading connections…</div></div>
     </section>
       </div>
       <div class="settings-empty" id="settingsFindEmpty" hidden>No setting matches that search.</div>
@@ -2131,10 +2165,20 @@
           <button class="oc-btn oc-btn--standard oc-btn--s" type="button" role="switch" id="spawnBrowserUse" aria-label="Browser" title="Browser" aria-checked="false" data-icon="browser"></button>
         </div>
         <div id="spawnComputerMenu" class="spawn-browser-menu" popover aria-label="Computer use" role="group"></div>
-        <div id="spawnBrowserMenu" class="spawn-browser-menu" popover aria-label="Browser" role="group"></div>
+        <div id="spawnBrowserMenu" class="spawn-browser-menu" popover aria-label="Browser" role="group">
+          <div class="spawn-ego-auth" id="spawnEgoAuth" hidden>
+            <div class="spawn-ego-title">SIGN-IN</div>
+            <button type="button" data-ego-auth="public"><b>No sign-in</b><small>public profile · no logins</small></button>
+            <button type="button" data-ego-auth="login"><b>Sign in</b><small>login profile · acts as you</small></button>
+            <label class="spawn-ego-profile" id="spawnEgoProfileRow" hidden>Profile
+              <select id="spawnEgoProfile" aria-label="Login profile"></select>
+            </label>
+          </div>
+        </div>
         <button class="oc-btn oc-btn--primary oc-btn--l oc-btn--auto oc-btn--text spawn-submit" id="spawnSubmit" type="submit" title="Launch (⌘↵)" disabled>Launch<span id="spawnLaunchFill" aria-hidden="true"></span></button>
       </div>
       <div class="spawn-status" id="spawnStatus" role="alert" hidden></div>
+      <div class="spawn-status spawn-ego-notice" id="spawnEgoNotice" role="status" hidden></div>
     </div>
     <section class="spawn-sheet" id="spawnNameSheet" aria-label="Agent name" hidden>
       <div class="spawn-sheet-in">
@@ -2911,6 +2955,7 @@ const terminalAutoShrinkToggle=document.getElementById('terminalAutoShrink');
 const terminalSettingsReset=document.getElementById('terminalSettingsReset');
 const miniViewOrrery=document.getElementById('miniViewOrrery');
 const miniViewNetwork=document.getElementById('miniViewNetwork');
+const miniViewHierarchy=document.getElementById('miniViewHierarchy');
 const miniNetworkDepthSelect=document.getElementById('miniNetworkDepth');
 const miniMailLinksSelect=document.getElementById('miniMailLinks');
 const tabsEmpty=document.createElement('span');
@@ -3047,7 +3092,7 @@ try{
   if(storedAutoShrink==='true'||storedAutoShrink==='false'){
     terminalAutoShrink=storedAutoShrink==='true';
   }
-  if(localStorage.getItem(MINI_VIEW_STORAGE_KEY)==='orrery')miniViewMode='orrery';
+  miniViewMode=normalizeMiniViewMode(localStorage.getItem(MINI_VIEW_STORAGE_KEY));
   if(localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent')miniMailLinks='recent';
   const storedNetworkDepth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
   if([1,2,3].includes(storedNetworkDepth))miniNetworkDepth=storedNetworkDepth;
@@ -3543,9 +3588,11 @@ function persistTerminalSettings(){
     localStorage.setItem(TERM_FONT_AUTOSHRINK_STORAGE_KEY,String(terminalAutoShrink));
   }catch(_){/* keep the live setting even if persistence is unavailable */}
 }
+function normalizeMiniViewMode(mode){return ['orrery','network','hierarchy'].includes(mode)?mode:'network';}
 function paintMiniViewSettings(){
   miniViewOrrery.checked=miniViewMode==='orrery';
   miniViewNetwork.checked=miniViewMode==='network';
+  miniViewHierarchy.checked=miniViewMode==='hierarchy';
   miniNetworkDepthSelect.value=String(miniNetworkDepth);
   miniMailLinksSelect.value=miniMailLinks;
 }
@@ -3556,7 +3603,7 @@ function announceMiniView(){
   }}));
 }
 function setMiniViewMode(mode){
-  miniViewMode=mode==='orrery'?'orrery':'network';
+  miniViewMode=normalizeMiniViewMode(mode);
   try{localStorage.setItem(MINI_VIEW_STORAGE_KEY,miniViewMode);}catch(_){/* live-only preference */}
   announceMiniView();
 }
@@ -3650,6 +3697,7 @@ terminalAutoShrinkToggle.addEventListener('change',()=>{
 });
 miniViewOrrery.addEventListener('change',()=>{if(miniViewOrrery.checked)setMiniViewMode('orrery');});
 miniViewNetwork.addEventListener('change',()=>{if(miniViewNetwork.checked)setMiniViewMode('network');});
+miniViewHierarchy.addEventListener('change',()=>{if(miniViewHierarchy.checked)setMiniViewMode('hierarchy');});
 miniNetworkDepthSelect.addEventListener('change',()=>setMiniNetworkDepth(miniNetworkDepthSelect.value));
 miniMailLinksSelect.addEventListener('change',()=>{
   miniMailLinks=miniMailLinksSelect.value==='recent'?'recent':'keep';
@@ -3671,7 +3719,7 @@ function noteBackendBoot(id){
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=new Set(event.detail&&event.detail.keys||[]);
   if(keys.has(MINI_VIEW_STORAGE_KEY)||keys.has(MINI_NETWORK_DEPTH_STORAGE_KEY)||keys.has(MINI_MAIL_LINKS_STORAGE_KEY)){
-    const mode=localStorage.getItem(MINI_VIEW_STORAGE_KEY)==='orrery'?'orrery':'network';
+    const mode=normalizeMiniViewMode(localStorage.getItem(MINI_VIEW_STORAGE_KEY));
     const depth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
     miniViewMode=mode;miniNetworkDepth=[1,2,3].includes(depth)?depth:2;
     miniMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent'?'recent':'keep';
@@ -6494,21 +6542,23 @@ function usageBalanceStaleness(prov){
   const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
   return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
 }
-function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
+function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
 }
-const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'cockpit-assets/google.svg',
+const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'assets/google.svg',
   'opencode-go':OPENCODE_LOGO,dsh:'cockpit-assets/deepseek.svg'};
 function usageVisibleWindows(prov){
-  return prov.windows;
+  return prov.provider==='antigravity'
+    ?prov.windows.filter(w=>w.limit!=='Claude and GPT models')
+    :prov.windows;
 }
 function usageMainWindows(prov){
-  return usageVisibleWindows(prov).filter(w=>!w.extra);
+  return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
 }
 function usageBinding(prov){
-  const windows=usageMainWindows(prov);
+  const windows=prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov);
   return windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
@@ -6636,8 +6686,9 @@ function usageAsOfEl(prov){
 function usageProviderRow(prov){
   const sec=document.createElement('section');sec.className='up-prov';
   const providerName=usageProviderName(prov.provider);
+  const shown=prov.provider==='antigravity'?'Antigravity':providerName;
   const stale=prov.status==='stale';
-  const name=document.createElement('span');name.className='up-name';name.textContent=providerName;
+  const name=document.createElement('span');name.className='up-name';name.textContent=shown;
   name.classList.toggle('stale',stale);
   name.title=providerName+(stale?' · stale'+(prov.observed_at?' · observed '+usageClock(prov.observed_at):''):'');
   const logo=USAGE_LOGO[prov.provider];
@@ -6663,7 +6714,7 @@ function usageProviderRow(prov){
     note.textContent=(balance?(balance.is_available?'Account available':'Account unavailable'):'Balance unavailable')+'.';
     body.appendChild(note);
     sec.append(mark,body);
-    sec.setAttribute('aria-label',`${providerName}, balance ${amountText}${warn?', account unavailable':''}`);
+    sec.setAttribute('aria-label',`${shown}, balance ${amountText}${warn?', account unavailable':''}`);
     return sec;}
 
   const main=usageMainWindows(prov),visible=usageVisibleWindows(prov);
@@ -6679,7 +6730,7 @@ function usageProviderRow(prov){
     note.textContent=reason+'.'+(prov.observed_at&&!stale?' Last read at '+usageClock(prov.observed_at)+'.':'');
     body.appendChild(note);
     sec.append(dial,body);
-    sec.setAttribute('aria-label',`${providerName}, not reported. ${reason}.`);
+    sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
     return sec;}
 
   const bind=windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0];
@@ -6688,7 +6739,7 @@ function usageProviderRow(prov){
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
   sec.classList.add('tier-'+tier);
-  sec.setAttribute('aria-label',`${providerName}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
+  sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
     +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')
     +(stale?', last read '+usageClock(prov.observed_at):''));
   usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
@@ -6702,8 +6753,8 @@ function usageProviderRow(prov){
      the same bar column, under their own name, and show a dash where the
      countdown would be when nothing has drawn on them. */
   const groups=new Map();
-  for(const w of prov.windows){
-    if(!w.extra||windows.includes(w))continue;
+  for(const w of visible){
+    if(prov.provider==='antigravity'||!w.extra||windows.includes(w))continue;
     const label=w.limit||w.label;
     if(!groups.has(label))groups.set(label,[]);
     groups.get(label).push(w);}
@@ -6720,6 +6771,8 @@ function usageProviderRow(prov){
       bars.appendChild(row);continue;}
     for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false));}
   if(bars.childElementCount)body.appendChild(bars);
+  if(prov.provider==='antigravity')
+    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w);
   sec.append(dial,body);
   return sec;}
 function renderUsagePopover(opening=false){
@@ -6733,6 +6786,7 @@ function renderUsagePopover(opening=false){
   kicker.textContent=observed?'Read at '+usageClock(observed)+'.':'Not read yet.';
   /* The prose that used to sit under the rows is a tooltip now. */
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
+    +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
   const rows=providers.map(prov=>usageProviderRow(prov));
   body.replaceChildren(...rows);}
@@ -6756,6 +6810,79 @@ async function pollUsage(force){
 }
 document.getElementById('settingsPopover').addEventListener('toggle',e=>{
   if(e.newState==='open')renderUsageSettings();
+});
+/* Connections: one JSON block per local / OpenCode Go connection. This is the
+   deliberately small editor; the picker still reads the same manifest. */
+const connectionsEditor=document.getElementById('connectionsEditor');
+let connectionsLoaded=false;
+function setConnectionStatus(row,text,bad=false){
+  const status=row.querySelector('.connections-status');
+  if(!status)return;
+  status.textContent=text;
+  status.classList.toggle('bad',Boolean(bad));
+}
+function renderConnections(rows){
+  connectionsEditor.replaceChildren();
+  if(!Array.isArray(rows)||!rows.length){
+    const empty=document.createElement('div');empty.className='settings-help';
+    empty.textContent='No local or OpenCode Go connection is configured.';
+    connectionsEditor.append(empty);return;
+  }
+  for(const entry of rows){
+    const block=document.createElement('div');block.className='connections-row';
+    const head=document.createElement('div');head.className='settings-row-name';
+    head.textContent=(entry.label||entry.id)+' · '+entry.id;
+    const models=document.createElement('div');models.className='settings-help';
+    models.textContent='models: '+((entry.models||[]).join(', ')||'discovered');
+    const area=document.createElement('textarea');area.className='connections-json';
+    area.spellcheck=false;area.setAttribute('aria-label','Effort levels for '+entry.id);
+    area.value=JSON.stringify({efforts:entry.efforts||[],default_effort:entry.default_effort??null,
+      model_efforts:entry.model_efforts||{},model_effort_defaults:entry.model_effort_defaults||{}},null,2);
+    const actions=document.createElement('div');actions.className='connections-actions';
+    const save=document.createElement('button');save.type='button';
+    save.className='oc-btn oc-btn--quiet oc-btn--s';save.textContent='Save';
+    const status=document.createElement('span');status.className='connections-status';
+    save.onclick=async()=>{
+      let value;
+      try{value=JSON.parse(area.value);}catch(_){setConnectionStatus(block,'Not valid JSON',true);return;}
+      if(!value||typeof value!=='object'||Array.isArray(value)){setConnectionStatus(block,'Expected a JSON object',true);return;}
+      save.disabled=true;setConnectionStatus(block,'Saving…');
+      try{
+        const response=await fetch('/telemetry/connection-efforts',{method:'POST',
+          headers:{'Content-Type':'application/json'},cache:'no-store',
+          body:JSON.stringify({connection:entry.id,efforts:value.efforts??[],
+            default_effort:value.default_effort??null,model_efforts:value.model_efforts??{},
+            model_effort_defaults:value.model_effort_defaults??{}})});
+        const result=await response.json().catch(()=>null);
+        if(!response.ok||!result?.ok)throw new Error(result?.error||('HTTP '+response.status));
+        Object.assign(entry,result.connection||{},value);
+        setConnectionStatus(block,'Saved · previous file kept as a backup');
+      }catch(error){
+        setConnectionStatus(block,String(error.message||error),true);
+      }finally{save.disabled=false;}
+    };
+    actions.append(save,status);
+    block.append(head,models,area,actions);
+    connectionsEditor.append(block);
+  }
+}
+async function loadConnections(force=false){
+  if(connectionsLoaded&&!force)return;
+  try{
+    const response=await fetch('/telemetry/connections',{cache:'no-store'});
+    const result=await response.json().catch(()=>null);
+    connectionsLoaded=response.ok;
+    renderConnections(result?.connections||[]);
+    if(!response.ok)connectionsEditor.firstChild?.append?.(' ('+(result?.error||response.status)+')');
+  }catch(_){
+    connectionsEditor.replaceChildren();
+    const failed=document.createElement('div');failed.className='settings-help';
+    failed.textContent='Telemetry is offline; connections cannot be read.';
+    connectionsEditor.append(failed);
+  }
+}
+document.getElementById('settingsPopover').addEventListener('toggle',e=>{
+  if(e.newState==='open')loadConnections();
 });
 document.getElementById('usagePopover').addEventListener('toggle',e=>{
   // Read what is left checks off once the numbers were open and are closed again.
@@ -7577,6 +7704,9 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     permissions:Boolean(a.harness_kind||a.lifecycle==='persistent'||a.surface==='codex-app'||permissionConversationOnly(a)||
       a.computer_use||typeof a.browser_use==='boolean'||a.permission_controls),
     model:text(a.model_id),harness:AGENT_DETAIL_HARNESSES.get(a.harness_kind)??null,effort:text(a.effort),
+    efforts:Array.isArray(a.efforts)&&a.efforts.length?a.efforts:null,
+    effort_default:text(a.effort_default),effort_live:a.effort_live===true,
+    effort_source:text(a.effort_source),
     tokens:Number.isSafeInteger(a.ctx_window_tokens)&&a.ctx_window_tokens>0?a.ctx_window_tokens:null,
     used:agentContextUsed(a),
     directory,cwd,hiddenChildren
@@ -7674,12 +7804,20 @@ function agentDetailHTML(detail,mini=false){
       ${detail.tokens===null?'':`<span>${AGENT_DETAIL_TOKENS.format(detail.tokens)}</span>`}
       ${detail.used===null?'':`<span class="agent-detail-meter${detail.used>CONTEXT_HOT_PERCENT?' hot':''}" aria-hidden="true"><i style="width:${detail.used}%"></i></span><strong>${detail.used}%</strong>`}
     </span>`):'';
-  const runtime=harness+text('effort','Effort',detail.effort);
+  const effortSource=detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:'';
+  const effortRow=detail.efforts?`<div class="agent-detail-item agent-detail-effort" role="group"
+    title="${esc('Effort'+(detail.effort?': '+detail.effort:'')+effortSource)}">
+    ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`:'';
+  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow;
   return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
-  if(isMiniDetailAnchor(el))return;
+  if(isMiniDetailAnchor(el)){
+    agentDetail.style.removeProperty('left');
+    agentDetail.style.removeProperty('top');
+    return;
+  }
   const gap=10,edge=12,anchor=el.getBoundingClientRect();
   const card=agentDetail.getBoundingClientRect();
   let left=anchor.right+gap,top=anchor.top;
@@ -7705,14 +7843,17 @@ function showAgentDetail(el){
   detailAnchor=el;
   const row=rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
-  const html=agentDetailHTML(agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
-    bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name)),mini);
+  const detailModel=agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
+    bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
   const mount=mini?detailGraphDivider:el;
   agentDetail.toggleAttribute('data-mini-dock',mini);
   if(mount.nextElementSibling!==agentDetail)mount.after(agentDetail);
   if(detailRendered!==html){
     agentDetail.innerHTML=html;detailRendered=html;
+    const effortHost=agentDetail.querySelector('.effort-detail-host');
+    if(effortHost)mountEffort(effortHost,detailModel,true);
     const replacement=focused?.matches('[data-browser]')?agentDetail.querySelector(`[data-browser="${focused.dataset.browser}"]`):
       focused?.matches('[data-computer]')?agentDetail.querySelector(`[data-computer="${focused.dataset.computer}"]`):null;
     if(focused&&focused!==agentDetail&&(!replacement||replacement.disabled))el.focus({preventScroll:true});
@@ -8190,6 +8331,102 @@ function paintTile(el,a){
   paintRosterRuntime(el,a,action==='Restarting'?`${action}…`:starting);
   paintPinnedTileState(el,a.name);
   paintBulkTileState(el,a);
+}
+/* ── per-agent effort: one value, two cards ───────────────────────────
+   The left card and the detail card mount the same control. A drag updates
+   both immediately; only the release (onCommit) sends one request. */
+const effortControllers=new Map();
+const effortBusy=new Set();
+let effortChangeSupported=null;
+async function effortChangeAvailable(){
+  if(effortChangeSupported!==null)return effortChangeSupported;
+  try{
+    const response=await fetch('/api/version',{cache:'no-store'});
+    const value=await response.json();
+    effortChangeSupported=response.ok&&value?.effort_change===true
+      &&value?.session_action_revision===true;
+  }catch(_){effortChangeSupported=false;}
+  return effortChangeSupported;
+}
+function effortInfoOf(agent){
+  const levels=Array.isArray(agent?.efforts)&&agent.efforts.length?agent.efforts:null;
+  return {levels,value:typeof agent?.effort==='string'?agent.effort:null,
+    fallback:typeof agent?.effort_default==='string'?agent.effort_default:null,
+    live:agent?.effort_live===true,source:typeof agent?.effort_source==='string'?agent.effort_source:'unknown'};
+}
+function effortController(agent){
+  const info=effortInfoOf(agent);
+  let state=effortControllers.get(agent.name);
+  if(!state){state={name:agent.name,views:new Set(),saved:info.value};effortControllers.set(agent.name,state);}
+  state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
+  if(!effortBusy.has(agent.name)&&performance.now()>(state.editingUntil||0)){
+    state.value=info.value;
+    // A pending write is not a committed value yet; keep the last confirmed
+    // one so choosing it again still sends a request.
+    if(info.source!=='pending')state.saved=info.value;
+  }
+  return state;
+}
+function effortReason(state){
+  if(state.live)return '';
+  return 'This harness uses its launch effort only.';
+}
+function syncEffortViews(name){
+  const state=effortControllers.get(name);if(!state)return;
+  for(const view of state.views){
+    if(!view.host.isConnected){state.views.delete(view);continue;}
+    view.setValue(state.value);
+    view.setDisabled(!state.live,effortReason(state));
+  }
+}
+function mountEffort(host,agent,compact){
+  const state=effortController(agent);
+  const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
+    compact,disabled:!state.live,reason:effortReason(state),
+    onChange:value=>{state.value=value;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
+    onCommit:value=>commitEffort(state.name,value)});
+  if(!view)return null;
+  view.host=host;state.views.add(view);
+  return view;
+}
+function effortExpected(agent){
+  const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
+    'created','running','category','program','session_action_revision'];
+  return Object.fromEntries(fields.filter(field=>agent[field]!==undefined).map(field=>[field,agent[field]]));
+}
+async function commitEffort(name,value){
+  const state=effortControllers.get(name);
+  const agent=currentAgentNamed(name);
+  if(!state||!agent||!state.live||effortBusy.has(name))return;
+  // Compare with what the slider currently shows: during pending, the confirmed
+  // value is older and choosing it again must send a real change.
+  if(value===state.value)return;
+  const previous=state.saved;
+  effortBusy.add(name);
+  try{
+    const api=permissionApi??await loadPermissionApi(true);
+    if(!(api>=45)||!(await effortChangeAvailable()))
+      throw new Error('Update Telemetry to change effort from the card');
+    const result=await postBulkAgentAction('session-action',{
+      session:name,action:'effort',value,api,expected:effortExpected(agent)});
+    state.value=result.value??value;
+    if(result.pending===true){
+      // Keep the chosen value on the slider until the plugin acknowledges it.
+      state.source='pending';
+    }else{
+      state.saved=state.value;
+    }
+    syncEffortViews(name);
+    const label=OrreryDemo.mask(name);
+    const pending=result.pending===true?' (pending — applied from the next request)':'';
+    const effective=result.value??null;
+    showToast(effective!==null?`${label} will use ${effective} from the next request.${pending}`
+      :`${label} will use the adapter default from the next request.${pending}`,false);
+  }catch(error){
+    state.value=previous;
+    syncEffortViews(name);
+    showToast(OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim()),true);
+  }finally{effortBusy.delete(name);}
 }
 function paintRosterRuntime(el,agent,starting){
   const runtime=el.querySelector('.roster-runtime'),model=runtime.firstElementChild,context=runtime.lastElementChild;
@@ -9029,6 +9266,7 @@ window.OC=Object.freeze({
   agents:()=>currentAgents,
   activeAgent:()=>activeSession(),
   miniView:()=>({mode:miniViewMode,depth:miniNetworkDepth,mailLinks:miniMailLinks}),
+  setMiniView:mode=>setMiniViewMode(mode),
   mailBacklog:()=>mailBacklog.slice(),  // live-window messages seen so far (≤100)
 });
 
@@ -9125,6 +9363,7 @@ const spawnDiscardDraft=document.getElementById('spawnDiscardDraft');
 const spawnRole=document.getElementById('spawnRole');
 const spawnSubmit=document.getElementById('spawnSubmit');
 const spawnStatus=document.getElementById('spawnStatus');
+const spawnEgoNotice=document.getElementById('spawnEgoNotice');
 const toastEl=document.getElementById('toast');
 const spawnLauncher=document.getElementById('spawnLauncher');
 const spawnNameButton=document.getElementById('spawnNameButton');
@@ -9353,11 +9592,13 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome'};
+const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome',ego:'ego lite'};
 let spawnComputerMode='off';
 let spawnComputerChosen=false;
 let spawnBrowserMode='off';
 let spawnBrowserChosen=false;
+let spawnBrowserAuth='';
+let spawnBrowserProfile='';
 function spawnModeChoices(menu,control,labels,select){
   return Object.entries(labels).map(([mode,label])=>{
     const button=document.createElement('button');
@@ -9375,8 +9616,48 @@ function spawnModeChoices(menu,control,labels,select){
 const spawnComputerChoices=spawnModeChoices(spawnComputerMenu,spawnComputerUse,spawnComputerLabels,mode=>{
   spawnComputerMode=mode;spawnComputerChosen=true;paintSpawnComputer(spawnComputerModes());
 });
-const spawnBrowserChoices=spawnModeChoices(spawnBrowserMenu,spawnBrowserUse,spawnBrowserLabels,mode=>{
-  spawnBrowserMode=mode;spawnBrowserChosen=true;paintSpawnBrowser(spawnBrowserModes());
+const spawnBrowserChoices=Object.entries(spawnBrowserLabels).map(([mode,label])=>{
+  const button=document.createElement('button');
+  button.type='button';button.textContent=label;
+  button.onclick=()=>{
+    if(spawnFormIsBusy())++spawnFormRevision;
+    spawnBrowserMode=mode;spawnBrowserChosen=true;spawnProblem='';
+    if(mode==='ego'){
+      if(!spawnBrowserAuth&&selProvider==='opencode-go')spawnBrowserAuth='public';
+      spawnBrowserProfile='';
+      paintSpawnBrowser(spawnBrowserModes());
+      requestAnimationFrame(()=>{
+        placeSpawnBrowserMenu();
+        spawnEgoAuth.querySelector('[data-ego-auth][aria-pressed="true"]')?.focus({preventScroll:true});
+      });
+      updateSpawnAvailability();saveSpawnDraft();
+      return;
+    }
+    spawnBrowserAuth='';spawnBrowserProfile='';
+    spawnBrowserMenu.hidePopover();spawnBrowserUse.focus({preventScroll:true});
+    paintSpawnBrowser(spawnBrowserModes());
+    updateSpawnAvailability();saveSpawnDraft();
+  };
+  spawnBrowserMenu.append(button);
+  return [mode,button];
+});
+const spawnEgoAuth=document.getElementById('spawnEgoAuth');
+spawnBrowserMenu.append(spawnEgoAuth);
+const spawnEgoProfileRow=document.getElementById('spawnEgoProfileRow');
+const spawnEgoProfile=document.getElementById('spawnEgoProfile');
+for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
+  button.addEventListener('click',()=>{
+    if(spawnFormIsBusy())++spawnFormRevision;
+    spawnBrowserAuth=button.dataset.egoAuth;
+    spawnBrowserProfile='';
+    paintSpawnEgoAuth();
+    updateSpawnAvailability();saveSpawnDraft();
+    placeSpawnBrowserMenu();
+  });
+}
+spawnEgoProfile.addEventListener('change',()=>{
+  spawnBrowserProfile=spawnEgoProfile.value;
+  updateSpawnAvailability();saveSpawnDraft();
 });
 const spawnToolSwitches=[spawnComputerUse,spawnBrowserUse];
 const CODEX_BROWSER_REQUIREMENT='Codex Browser requires [mcp_servers.chrome-devtools] or a chrome-devtools-mcp server in config.toml.';
@@ -9660,7 +9941,63 @@ function paintSpawnBrowser(modes){
     button.setAttribute('aria-pressed',String(mode===spawnBrowserMode));
   }
   if(!modes.length&&spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
+  paintSpawnEgoAuth();
 }
+function spawnEgoCatalog(){
+  const browser=(spawnCatalog&&spawnCatalog.browser)||{};
+  return {...(browser.ego||{}),public_profile:browser.public_profile||null,
+    login_profiles:Array.isArray(browser.login_profiles)?browser.login_profiles:[]};
+}
+function spawnLoginProfiles(){
+  const list=spawnEgoCatalog().login_profiles;
+  return Array.isArray(list)?list.filter(entry=>entry&&entry.id):[];
+}
+function paintSpawnEgoAuth(){
+  const ego=spawnBrowserMode==='ego';
+  spawnEgoAuth.hidden=!ego;
+  for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
+    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===spawnBrowserAuth));
+  }
+  const profiles=spawnLoginProfiles();
+  const show=ego&&spawnBrowserAuth==='login'&&profiles.length>=2;
+  spawnEgoProfileRow.hidden=!show;
+  if(!show)return;
+  const ids=profiles.map(entry=>entry.id).join('\u0000');
+  if(spawnEgoProfile.dataset.ids!==ids){
+    spawnEgoProfile.replaceChildren(...profiles.map(entry=>{
+      const option=document.createElement('option');option.value=entry.id;
+      option.textContent=entry.name||entry.id;return option;
+    }));
+    spawnEgoProfile.dataset.ids=ids;
+  }
+  if(!profiles.some(entry=>entry.id===spawnBrowserProfile))spawnBrowserProfile=profiles[0].id;
+  spawnEgoProfile.value=spawnBrowserProfile;
+}
+function placeSpawnBrowserMenu(){
+  if(!spawnBrowserMenu.matches(':popover-open'))return;
+  if(innerWidth<=620){
+    spawnBrowserMenu.classList.add('ego-sheet');
+    Object.assign(spawnBrowserMenu.style,{left:'8px',right:'8px',top:'auto',bottom:'8px',
+      width:'auto',minWidth:'0',maxHeight:'min(62vh,540px)',overflow:'auto'});
+    return;
+  }
+  spawnBrowserMenu.classList.remove('ego-sheet');
+  const anchor=spawnBrowserUse.getBoundingClientRect(),box=spawnBrowserMenu.getBoundingClientRect();
+  const submit=spawnSubmit.getBoundingClientRect();
+  let left=Math.max(12,Math.min(anchor.left,innerWidth-box.width-12));
+  let top=anchor.bottom+box.height+18<innerHeight?anchor.bottom+6:Math.max(12,anchor.top-box.height-6);
+  if(left+box.width>submit.left-8){
+    const shifted=submit.left-box.width-8;
+    if(shifted>=12)left=shifted;
+    else top=Math.max(12,anchor.top-box.height-6);
+  }
+  Object.assign(spawnBrowserMenu.style,{left:left+'px',top:top+'px',right:'auto',bottom:'auto',
+    width:'',minWidth:'',maxHeight:'',overflow:''});
+}
+spawnBrowserMenu.addEventListener('toggle',()=>{
+  if(spawnBrowserMenu.matches(':popover-open'))requestAnimationFrame(placeSpawnBrowserMenu);
+});
+window.addEventListener('resize',()=>{if(spawnBrowserMenu.matches(':popover-open'))placeSpawnBrowserMenu();});
 function renderSpawnTools(){
   const harness=SpawnPicker.harnessKey(selHarness);
   const modes=spawnBrowserModes(),computerModes=spawnComputerModes();
@@ -9680,6 +10017,7 @@ function renderSpawnTools(){
     spawnComputerMode=computerOn?'control':'off';
     spawnComputerChosen=false;
     spawnBrowserChosen=false;
+    spawnBrowserAuth='';spawnBrowserProfile='';
     spawnBrowserMode=route&&!modes&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
   }
   spawnToolsRoute=route;
@@ -9713,7 +10051,10 @@ function spawnToolOptions(){
   const relayed=providerById(selProvider)?.relayed===true;
   if(relayed&&!computer&&!screen.screen)screen={screen_off:true};
   if(modes||selProvider==='gemini')return {tools:{...screen,...(computer&&!managedScreen?{mcp:['cua-driver']}:{}),
-    ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{})}};
+    ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{}),
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth?{browser_auth:spawnBrowserAuth}:{}),
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth==='login'&&spawnLoginProfiles().length>=2&&spawnBrowserProfile
+      ?{browser_profile:spawnBrowserProfile}:{})}};
   const browser=spawnBrowserUse.getAttribute('aria-checked')==='true';
   const supportsBrowserOff=spawnCatalog?.supports_browser_off===true;
   const mcp=[];
@@ -9851,14 +10192,24 @@ function updateSpawnAvailability(){
     SpawnPicker.harnessKey(selHarness)==='codex'&&spawnBrowserUse.getAttribute('aria-checked')==='true'?CODEX_BROWSER_REQUIREMENT:'';
   const computerReason=!spawnTools.hidden&&!spawnComputerUse.hidden&&spawnComputerReason();
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
+  const egoCatalog=spawnEgoCatalog();
+  const ego=!spawnTools.hidden&&spawnBrowserMode==='ego';
+  const egoMissing=ego&&(!spawnBrowserAuth
+    ||(spawnBrowserAuth==='public'&&!egoCatalog.public_profile)
+    ||(spawnBrowserAuth==='login'&&!(egoCatalog.login_profiles||[]).length));
+  const egoNotice=egoMissing?(spawnBrowserAuth==='login'
+    ?'Set a login profile in Settings.':'Set the public profile in Settings, or choose Sign in.'):'';
   const workspaceDenied=spawnWorkspaceDenied(provider);
   const workspaceNotice=workspaceDenied?'This connection cannot launch in that folder. Choose an allowed workspace.':'';
-  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice].filter(Boolean).join(' ');
+  const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
+  const egoBlocked=spawnEgoNotice;
+  egoBlocked.hidden=!egoState.reason;egoBlocked.textContent=egoState.reason||'';
+  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
   const busy=spawnFormIsBusy();
   if(busy)spawnForm.setAttribute('aria-busy','true');
   else spawnForm.removeAttribute('aria-busy');
   spawnTask.readOnly=busy;
-  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied
+  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
@@ -9993,9 +10344,14 @@ function renderModels(){
 function effortsForModel(provider,model){
   const selected=provider&&(provider.models||[]).find(m=>m.id===model&&(!Number.isInteger(m.url_index)||m.url_index===selUrlIndex)&&(!m.url_key||m.url_key===selUrlKey));
   const harness=provider&&selected&&SpawnPicker.harnesses(provider,selected).find(h=>h.id===selHarness);
-  if(harness&&Object.hasOwn(harness,'efforts'))return {
-    efforts:Array.isArray(harness.efforts)&&harness.efforts.length?harness.efforts:null,
-    fallback:harness.default_effort||null,source:harness.effort_source||'unknown'};
+  if(harness&&Object.hasOwn(harness,'efforts')){
+    if(harness.efforts!==null)return {
+      efforts:Array.isArray(harness.efforts)&&harness.efforts.length?harness.efforts:null,
+      fallback:harness.default_effort||null,source:harness.effort_source||'unknown'};
+    // An unreported harness falls to the model's declared list only; a model
+    // with no list must not inherit the provider-level guess.
+    if(!Object.hasOwn(selected,'efforts'))return {efforts:null,fallback:null,source:'unknown'};
+  }
   const levels=value=>Array.isArray(value)&&value.length?value:null;
   const providerDefault=provider&&provider.effort_default||null;
   const ownDefault=selected&&Object.hasOwn(selected,'effort_default');
@@ -10293,6 +10649,8 @@ function saveSpawnDraft(){
     ...(providerById(selProvider)?.relayed&&spawnComputerChosen?{computerChosen:true}:{}),
     browserMode:spawnTools.hidden?null:spawnBrowserMode,
     browserChosen:!spawnTools.hidden&&spawnBrowserChosen,
+    browserAuth:spawnTools.hidden?null:spawnBrowserAuth,
+    browserProfile:spawnTools.hidden?null:spawnBrowserProfile,
     ...(spawnUsesManagedScreen()?{computerTransport:'orrery-screen'}:{}),
   };
   // Keep only editable draft fields in this viewer's storage.
@@ -10321,6 +10679,8 @@ function restoreSpawnSelection(){
     if(saved.browserChosen){
       spawnBrowserMode=saved.browserMode||(saved.tools[1]?'personal':'off');
       spawnBrowserChosen=true;
+      spawnBrowserAuth=saved.browserAuth||'';
+      spawnBrowserProfile=saved.browserProfile||'';
     }
     renderSpawnTools();
     updateSpawnAvailability();
@@ -10341,6 +10701,8 @@ function prepareSpawnForm(raw,task=''){
     computerChosen:saved.computerChosen===true,
     browserMode:Object.hasOwn(spawnBrowserLabels,saved.browserMode)?saved.browserMode:null,
     browserChosen:saved.browserChosen!==false,
+    browserAuth:saved.browserAuth==='public'||saved.browserAuth==='login'?saved.browserAuth:null,
+    browserProfile:opt(saved.browserProfile),
     computerTransport:saved.computerTransport==='orrery-screen'?'orrery-screen':null,
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
@@ -10357,6 +10719,7 @@ function prepareSpawnForm(raw,task=''){
   spawnBrowserChosen=false;
   spawnComputerChosen=false;
   spawnBrowserMode='off';
+  spawnBrowserAuth='';spawnBrowserProfile='';
   spawnModelSearch.value='';
   renderSpawnTools();renderSpawnModelChip();updateNameCard();
 }
@@ -10689,10 +11052,6 @@ function closeNetwork(){
    here", and once panes are open that corner is the last place they look.
    Same view, said by name. orrery_view.js loads after this file, so resolve
    it at click time rather than at wire-up. */
-document.getElementById('planetariumBtn').addEventListener('click',()=>{
-  const rail=window.OrreryRail;
-  if(rail&&rail.openPlanetarium){rail.openPlanetarium();document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'planetarium'}}));}
-});
 document.getElementById('networkBtn').addEventListener('click',openNetwork);
 document.addEventListener('oc:open-telemetry',event=>openNetwork(event.detail||{}));
 document.getElementById('networkClose').addEventListener('click',closeNetwork);
@@ -11787,6 +12146,7 @@ const openMailFilePreview=(()=>{
 <script src="mail_graph_effects.js"></script>
 <script src="orrery_view.js"></script>
 <script src="mail_view.js"></script>
+<script src="goo_menu.js"></script>
 <script src="cockpit_tour.js"></script>
 <script src="cockpit_full_tour.js"></script>
 <script src="phone_settings.js"></script>

@@ -1791,20 +1791,37 @@ class TmuxControlBridge:
                     return outcome('refused', 'pane-changed')
                 if before.mcp_preparing:
                     return outcome('refused', 'antigravity-mcp-preparing')
+                if text is not None and before.bash_mode:
+                    # A paste into an empty shell editor would run as a command
+                    # on the terminal's next Enter. Refuse before loading one.
+                    return outcome('refused', 'editor-shell-mode')
                 if text is None:
-                    keys = escape
-                    if before.hermes:
-                        # An idle Ctrl+C can exit Hermes. A second Ctrl+C within
-                        # two seconds can force an exit even during a running turn.
-                        now = time.monotonic()
-                        last = self._last_hermes_interrupt
-                        if (not before.running or not before.empty or
-                                (last is not None and last[0] == before.identity and now - last[1] < 2)):
-                            return 'refused'
-                        self._last_hermes_interrupt = before.identity, now
-                        keys = ['send-keys', '-t', pane_id, 'C-c']
-                    wrote = True
-                    result = await command(keys)
+                    # Phone stop is only for a verified running turn. Keep
+                    # target admission held through the key write, not its ACK.
+                    async with (authorized() if mobile_admission is not None
+                                else contextlib.nullcontext()):
+                        if mobile_admission is not None:
+                            current = await capture()
+                            if (not observed.running or not before.running or current is None
+                                    or current.identity != before.identity
+                                    or current.editor != before.editor or not current.running
+                                    or current.waiting or current.selected or current.mcp_preparing):
+                                return outcome('refused', 'turn-not-running')
+                            before = current
+                        keys = escape
+                        if before.hermes:
+                            # An idle Ctrl+C can exit Hermes. A second Ctrl+C within
+                            # two seconds can force an exit even during a running turn.
+                            now = time.monotonic()
+                            last = self._last_hermes_interrupt
+                            if (not before.running or not before.empty or
+                                    (last is not None and last[0] == before.identity and now - last[1] < 2)):
+                                return 'refused'
+                            self._last_hermes_interrupt = before.identity, now
+                            keys = ['send-keys', '-t', pane_id, 'C-c']
+                        wrote = True
+                        await begin_command(keys)
+                    result = await complete_command()
                     if not result.ok or result.overflow:
                         return 'unknown'
                     if not before.running:
@@ -1990,6 +2007,52 @@ class TmuxControlBridge:
         except (InputRefused, asyncio.CancelledError):
             return 'refused'
         return 'refused' if outcome == 'paste-unavailable' else outcome
+
+    async def send_confirmed_interrupt(self, pane_id: str, *, admission,
+                                       valid, claim, deadline=None) -> str:
+        """Interrupt a phone-selected turn through the shared pane composer.
+
+        The same held admission and revision proof that guard a reviewed phone
+        input guard this one Escape, and the composer decides whether the
+        editor is actually running before it writes a key.
+        """
+        from mobile_input import InputRefused, _deadline, _held_admission
+
+        now = time.monotonic()
+        deadline = now + 5 if deadline is None else deadline
+        incarnation = self._incarnation
+        claimed = False
+
+        def current():
+            return self._incarnation == incarnation and valid()
+
+        @contextlib.asynccontextmanager
+        async def authorize():
+            nonlocal claimed
+            try:
+                async with _held_admission(admission, deadline) as observed:
+                    if (not isinstance(observed, dict) or observed.get('session') != self.config.session
+                            or observed.get('pane_id') != pane_id or observed.get('incarnation') != incarnation):
+                        raise InputRefused('input_target_changed')
+                    # An interrupt has no paste to claim against, so the one
+                    # operator press takes its rate slot at the first proof.
+                    if not claimed:
+                        if not claim():
+                            raise InputRefused('input_busy')
+                        claimed = True
+                    yield
+            except InputRefused as exc:
+                raise TargetRefused('input_target_changed') from exc
+
+        try:
+            if not now < deadline <= now + 5.01 or not current():
+                return 'refused'
+            async with _deadline(deadline):
+                outcome = await self._composer_effect(pane_id, None, proof=None, deadline=deadline,
+                    mobile_admission=authorize, valid=current, claim=claim)
+        except (InputRefused, asyncio.CancelledError):
+            return 'refused'
+        return 'accepted' if outcome == 'sent' else outcome
 
     def _abort_mobile_stream(self) -> None:
         """Quarantine unknown ACK synchronization; no replay or agent exit."""

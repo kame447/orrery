@@ -301,6 +301,7 @@ PROXY_ROUTES = {
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
     "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
+    "/telemetry/connections": ("/api/connections", ()),
     "/telemetry/spawn-workspace": ("/api/spawn-workspace", ("provider", "dir")),
     "/telemetry/suggest-name": ("/api/suggest-name", ("scientist", "choices")),
     "/telemetry/spawn-status": ("/api/spawn-status", ("name", "attempt_id", "mail_instance_id", "mail_agent_id")),
@@ -2368,6 +2369,27 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         )
 
 
+async def connection_efforts(request: web.Request) -> web.Response:
+    """Save only the declared effort keys of one connection."""
+    try:
+        if request.content_length is None or not 0 < request.content_length <= 65536:
+            raise ValueError
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+    except (ValueError, TypeError):
+        return web.json_response({"ok": False, "error": "Invalid connection settings"}, status=400)
+    http_session = request.app[HTTP_SESSION_KEY]
+    try:
+        async with http_session.post(DASHBOARD_URL + "/api/connection-efforts", json=body,
+                                     headers={"Cache-Control": "no-store"}) as response:
+            payload = await response.read()
+            return web.Response(body=payload, status=response.status,
+                                content_type="application/json")
+    except (ClientError, TimeoutError, OSError):
+        return web.json_response({"ok": False, "error": "dashboard offline"}, status=502)
+
+
 CONVERSATION_DASHBOARD_KEY = web.AppKey("conversation_dashboard", dict)
 CONVERSATION_UNCHANGED_KEY = web.AppKey("conversation_unchanged", UnchangedPolls)
 # Which Mail scope the dashboard reports. A successful answer is trusted for a
@@ -2552,8 +2574,73 @@ def approval_coordinator(request, bridge):
     if coordinator is None:
         async def harness(pane):
             return await approval_harness(request, bridge, pane)
-        coordinator = bridge._approval_coordinator = ApprovalCoordinator(bridge, harness_resolver=harness)
+        coordinator = bridge._approval_coordinator = ApprovalCoordinator(
+            bridge, harness_resolver=harness,
+            record_resolver=lambda pane, partial: approval_record(request, bridge, pane))
     return coordinator
+
+
+async def approval_record(request, bridge, pane):
+    """The sole pending tool call behind a folded Claude Bash dialog.
+
+    It reads the same bound transcript as the History reader. A non-primary
+    pane, a stale binding, a hidden argument or more than one pending call
+    yields no body, so the dialog stays on the terminal path.
+    """
+    if request is None or pane not in bridge.panes:
+        return None
+    primary = min(bridge.panes.values(), key=lambda item: (item.window_index, item.pane_index))
+    if pane != primary.pane_id:
+        return None
+    try:
+        async with asyncio.timeout(3):
+            row = await conversation_bound_row(request, bridge.config.session)
+            manager = await asyncio.to_thread(open_reader, row)
+            reader = await asyncio.to_thread(manager.__enter__)
+            try:
+                events = (await asyncio.to_thread(reader.read_page, limit=200)).get('events', [])
+                pending, results = [], set()
+                for event in reversed(events):
+                    step = event.get('step') if isinstance(event, dict) else None
+                    if not isinstance(step, dict):
+                        if event.get('kind') == 'text' and event.get('role') in ('user', 'assistant'):
+                            break
+                        continue
+                    if step.get('phase') == 'result':
+                        results.add(step.get('id'))
+                    elif step.get('phase') == 'call' and event.get('kind') == 'tool' and step.get('id') not in results:
+                        pending.append(event)
+                if len(pending) != 1:
+                    return {'state': 'multiple' if pending else 'none'}
+                artifact, raw_digest = await asyncio.to_thread(reader.record_at, pending[0]['id'])
+                payload = artifact.get('payload') if isinstance(artifact, dict) else None
+                if not isinstance(payload, dict) or payload.get('type') != 'function_call':
+                    return None
+                tool, arguments = payload.get('name'), payload.get('arguments')
+                if isinstance(arguments, str):
+                    arguments = json.loads(arguments)
+                command = arguments.get('command') if isinstance(arguments, dict) else None
+                if not isinstance(tool, str) or not isinstance(arguments, dict):
+                    return None
+                body = command if tool == 'Bash' and isinstance(command, str) and command.strip() else \
+                    json.dumps(arguments, ensure_ascii=False, indent=2)
+                if not body.strip() or len(body.encode('utf-8')) > 65536:
+                    return None
+                first = next((line.strip() for line in body.splitlines() if line.strip()), '')
+                record = dict(state='ready', name=tool, body=body, digest=raw_digest.hex(),
+                              summary=tool + (' · ' + first[:120] if first else ''))
+                description = arguments.get('description') if tool == 'Bash' else None
+                if isinstance(description, str) and description.strip():
+                    description = description.strip()
+                    if (len(description.encode('utf-8')) <= 4096
+                            and '\x00' not in description and '\ufffd' not in description):
+                        record['description'] = description
+                return record
+            finally:
+                await asyncio.to_thread(manager.__exit__, None, None, None)
+    except (HistoryUnavailable, OSError, sqlite3.Error, ClientError, asyncio.TimeoutError,
+            ValueError, TypeError, KeyError):
+        return None
 
 
 async def conversation_bound_row(request: web.Request, name: str, not_before: float | None = None) -> dict:
@@ -3447,10 +3534,22 @@ def inject_telemetry_light(payload: bytes, content_type: str) -> bytes:
 SKILL_SOURCES = {
     "claude": {"dir": os.path.expanduser("~/.claude/skills"), "prefix": "/"},
     "codex": {"dir": os.path.expanduser("~/.codex/skills"), "prefix": "$"},
+    # dsh links the product skills and, when available, the Claude personal
+    # skills into its native profile. The personal name wins.
+    "dsh": {"dir": os.path.expanduser("~/.agentstack/skills"),
+            "extra": [os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude") + "/skills"],
+            "prefix": "/"},
+    # Hermes projects only the product skills into its private profile.
+    "hermes": {"dir": os.path.expanduser("~/.agentstack/skills"), "prefix": "/"},
     # Gemini CLI keeps Agent Skills as ~/.gemini/skills/<name>/SKILL.md and
     # runs them with the same slash as Claude.
     "gemini": {"dir": os.path.expanduser("~/.gemini/skills"), "prefix": "/"},
-    "agy": {"dir": os.path.expanduser("~/.gemini/antigravity-cli/skills"), "prefix": "/"},
+    # https://antigravity.google/docs/skills/ and /docs/customization-discovery/
+    # App-wide config first; the two CLI-only roots win on a duplicate name.
+    "agy": {"dir": os.path.expanduser("~/.gemini/config/skills"),
+            "extra": [os.path.expanduser("~/.gemini/skills"),
+                      os.path.expanduser("~/.gemini/antigravity-cli/skills")],
+            "prefix": "/"},
 }
 SKILLS_DIR = SKILL_SOURCES["claude"]["dir"]  # kept: older callers import this
 # Composer autocomplete: REPL builtins each TUI understands besides skills.
@@ -3911,6 +4010,41 @@ CODEX_SKILLS_KEY = web.AppKey('codex_skill_catalog', dict)
 CODEX_SKILLS_LIMIT = web.AppKey('codex_skill_limit', asyncio.Semaphore)
 
 
+async def codex_user_skills(request, name):
+    """Read CODEX_HOME/skills without trusting a browser-supplied path.
+
+    The verified transcript supplies the home when it is available. An
+    unknown transcript falls back to the configured CODEX_HOME or ~/.codex.
+    Only user-level skills are returned; repo-level skills still need the
+    exact workspace match from the native catalog.
+    """
+    from codex_skill_catalog import codex_home
+    home = None
+    if name:
+        try:
+            row = await conversation_bound_row(request, name)
+            path = row.get('transcript_path')
+            if row.get('program') in {'codex', 'codex-cli'} and isinstance(path, str):
+                home = codex_home(path)
+        except (ClientError, HistoryUnavailable, OSError, KeyError, ValueError,
+                TypeError, asyncio.TimeoutError):
+            home = None
+    if home is None:
+        configured = os.environ.get('CODEX_HOME')
+        home = Path(configured).expanduser() if configured else Path.home() / '.codex'
+    found = _collect_skills(str(Path(home) / 'skills'))
+    return [dict(item, kind='skill') for item in found if item.get('kind') == 'skill']
+
+
+def _collect_skill_dirs(roots):
+    found = {}
+    for root in roots:
+        for item in _collect_skills(root):
+            if item.get('kind') == 'skill':
+                found[item['name']] = item
+    return list(found.values())
+
+
 async def serve_skills(request: web.Request) -> web.Response:
     """A scoped native catalog for Codex. Other programs keep their own catalog."""
     from codex_skill_catalog import list_skills
@@ -3924,10 +4058,11 @@ async def serve_skills(request: web.Request) -> web.Response:
     if source is None:
         return web.json_response({"program": program, "prefix": "/", "skills": []})
 
-    items = [dict(entry) for entry in _BUILTIN_SLASH[program]]
+    items = [dict(entry) for entry in _BUILTIN_SLASH.get(program, ())]
     if program == "codex":
         name, pane, instance = (request.query.get(key, '') for key in ('agent', 'paneId', 'incarnation'))
         if not name and not pane and not instance:
+            items.extend(await codex_user_skills(request, None))
             return web.json_response(dict(program=program, prefix='$', skills=items))
         if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,95}', name)
                 or not re.fullmatch(r'(?:%[0-9]+|fresh-[a-f0-9]{64}-[0-9]+)', pane)
@@ -3954,9 +4089,11 @@ async def serve_skills(request: web.Request) -> web.Response:
                         cache[key] = (time.monotonic(), context, skills)
                     items.extend(skills)
         except (ClientError, HistoryUnavailable, OSError, KeyError, ValueError, RuntimeError, asyncio.TimeoutError):
-            # Keep builtins available but allow the browser to retry the native
-            # catalog on the next request.
-            return web.json_response(dict(program=program, prefix='$', skills=items), status=503,
+            # The exact workspace match failed. User-level skills do not depend
+            # on cwd, so keep them available; repo-level skills still wait for
+            # the exact native catalog.
+            items.extend(await codex_user_skills(request, name))
+            return web.json_response(dict(program=program, prefix='$', skills=items),
                                      headers={'Cache-Control': 'no-store'})
     else:
         now = time.monotonic()
@@ -3964,7 +4101,7 @@ async def serve_skills(request: web.Request) -> web.Response:
         if cached and now - cached[0] < _SKILLS_CACHE_SECONDS:
             items = cached[1]
         else:
-            items.extend(await asyncio.to_thread(_collect_skills, source["dir"]))
+            items.extend(await asyncio.to_thread(_collect_skill_dirs, [source["dir"], *source.get("extra", [])]))
             _skills_cache[program] = (now, items)
     return web.json_response(dict(program=program, prefix=source["prefix"], skills=items),
                              headers={'Cache-Control': 'no-store'})
@@ -6216,14 +6353,14 @@ async def json_writes_only(request: web.Request, handler):
 
 PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
-    "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "spawn_picker.css", "theme_light.css", "fonts.css",
+    "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
     "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
     "protected_folders.js",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
-    "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "cockpit_tour.js",
+    "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
@@ -6360,6 +6497,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/portrait", serve_portrait)
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
+    app.router.add_get("/telemetry/connections", proxy_dashboard)
+    app.router.add_post("/telemetry/connection-efforts", connection_efforts)
     app.router.add_get("/telemetry/spawn-workspace", proxy_dashboard)
     app.router.add_get("/telemetry/suggest-name", proxy_dashboard)
     app.router.add_get("/telemetry/spawn-status", proxy_dashboard)

@@ -24,6 +24,7 @@ from terminal_display import clean_terminal_text, mask_terminal_text
 
 CONTRACT='orrery-mobile-pane-v1'
 MAX_TEXT_BYTES=4096
+KEYS={'up':'Up','down':'Down','left':'Left','right':'Right','enter':'Enter','esc':'Escape'}
 MAX_JSON_BYTES=16384
 MAX_CAPTURE_BYTES=65536
 MAX_PREVIEW_BYTES=12288
@@ -110,6 +111,39 @@ async def _deadline(deadline):
     timer=asyncio.get_running_loop().call_later(max(0,deadline-time.monotonic()),task.cancel)
     try: yield
     finally: timer.cancel()
+
+
+async def confirmed_key(bridge,pane_id,key,*,admission,valid,claim,deadline=None):
+    """Send one whitelisted tmux key; return accepted/refused/unknown."""
+    from control_server import make_tmux_command
+    name=KEYS.get(key) if isinstance(key,str) else None
+    if name is None:return 'refused'
+    started=False;deadline=time.monotonic()+5 if deadline is None else deadline
+    try:
+        if not isinstance(pane_id,str) or not re.fullmatch(r'%[0-9]+',pane_id):return 'refused'
+        if deadline<=time.monotonic() or deadline>time.monotonic()+5.01 or not valid():return 'refused'
+        command=['send-keys','-t',pane_id,name]
+        incarnation=bridge._incarnation
+        async with _deadline(deadline):
+            async with bridge._write_lock:
+                if not valid() or bridge.master_fd is None or bridge._closed:return 'refused'
+                async with _held_admission(admission,deadline) as proof:
+                    if (not valid() or time.monotonic()>=deadline or bridge._closed
+                            or bridge.master_fd is None or bridge._incarnation!=incarnation
+                            or proof['session']!=bridge.config.session
+                            or proof['pane_id']!=pane_id or proof['incarnation']!=incarnation
+                            or not claim()):return 'refused'
+                    future=asyncio.get_running_loop().create_future()
+                    bridge._pending_blocks.append(future)
+                    started=True
+                    await bridge._write_master((make_tmux_command(command)+'\n').encode('ascii'))
+            result=await asyncio.wait_for(future,3)
+            return 'accepted' if result.ok else 'unknown'
+    except (Exception,asyncio.CancelledError):
+        if started:
+            bridge._abort_mobile_stream()
+            return 'unknown'
+        return 'refused'
 
 def decode_json(data, *, max_bytes=MAX_JSON_BYTES):
     if not isinstance(data,bytes) or len(data)>max_bytes:
@@ -340,7 +374,8 @@ class InputCoordinator:
                       session_capability=False, session_resume_capability=False, managed_send=False, permission_batch=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
-                'image':{'choice','revision','image'},'file':{'choice','revision','file'}}
+                'image':{'choice','revision','image'},'file':{'choice','revision','file'},
+                'keys':{'choice','revision','key'},'interrupt':{'choice','revision'}}
         if operation=='session' and isinstance(payload,dict):
             from mobile_session import valid
             session_request={key:value for key,value in payload.items()
@@ -369,7 +404,7 @@ class InputCoordinator:
             if self.session_controls is None:raise InputRefused('input_unavailable')
             return self._reply(**await self.session_controls.request(session_request,scope,managed_send=managed_send,
                                                                     permission_batch=permission_batch))
-        if operation in {'targets','preview','prepare','image','file'} and not self.enabled:raise InputRefused('input_disabled')
+        if operation in {'targets','preview','prepare','image','file','keys','interrupt'} and not self.enabled:raise InputRefused('input_disabled')
         if operation in {'image','file'}:
             import mobile_image
             import mobile_file
@@ -436,6 +471,64 @@ class InputCoordinator:
                         target=target,proof=None,ref=dict(bridge.config.tmux_bin.ref) if self.fresh else None)
                 targets.append(target)
             return self._reply(targets=targets,truncated=len(targets)<len(bridge.panes))
+        if operation=='keys':
+            key=payload['key']
+            if not isinstance(key,str) or key not in KEYS:raise InputRefused('input_key_invalid')
+            row=await self._choice(payload['choice'],scope)
+            deadline=time.monotonic()+3
+            proof=await self._read(row,deadline)
+            if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(payload['choice']) is not row
+                    or row['proof'] is None or proof!=row['proof'] or payload['revision']!=revision(proof)):
+                raise InputRefused('input_target_changed')
+            target=dict(row['target'],revision=revision(proof))
+            busy=(id(row['bridge']),row['incarnation'],row['pane_id'])
+            if busy in self.busy:raise InputRefused('input_busy')
+            descriptor={k:row[k] for k in ('bridge','pane_id','name','incarnation','ref')}
+            descriptor['proof']=proof
+            self.busy.add(busy);claimed=False
+            def valid():return self.enabled and self.clock()<row['expires'] and self.choices.get(payload['choice']) is row
+            def claim():
+                nonlocal claimed
+                if claimed or not valid():return False
+                times=[t for t in self.rates.get(busy,[]) if self.clock()-t<60]
+                if len(times)>=30:return False
+                claimed=True;self.rates[busy]=times+[self.clock()];return True
+            try:
+                outcome=await confirmed_key(row['bridge'],row['pane_id'],key,
+                    admission=lambda deadline:self.resolver.admission(descriptor,deadline),
+                    valid=valid,claim=claim,
+                    deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())))
+            finally:self.busy.discard(busy)
+            return self._reply(target=target,state=outcome,key=key)
+        if operation=='interrupt':
+            row=await self._choice(payload['choice'],scope)
+            deadline=time.monotonic()+3
+            proof=await self._read(row,deadline)
+            if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(payload['choice']) is not row
+                    or row['proof'] is None or payload['revision']!=revision(proof)):
+                raise InputRefused('input_target_changed')
+            target=dict(row['target'],revision=revision(proof))
+            busy=(id(row['bridge']),row['incarnation'],row['pane_id'])
+            if busy in self.busy:raise InputRefused('input_busy')
+            descriptor={k:row[k] for k in ('bridge','pane_id','name','incarnation','ref')}
+            descriptor['proof']=proof
+            self.busy.add(busy);claimed=False
+            def valid():return self.enabled and self.clock()<row['expires'] and self.choices.get(payload['choice']) is row
+            def claim():
+                nonlocal claimed
+                if claimed or not valid():return False
+                times=[t for t in self.rates.get(busy,[]) if self.clock()-t<60]
+                # A stop is a one-off operator intent; it never retries by itself.
+                if len(times)>=6:return False
+                claimed=True;self.rates[busy]=times+[self.clock()];return True
+            try:
+                outcome=await row['bridge'].send_confirmed_interrupt(row['pane_id'],
+                    admission=lambda deadline:self.resolver.admission(descriptor,deadline),
+                    valid=valid,claim=claim,
+                    deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())))
+            finally:self.busy.discard(busy)
+            return self._reply(target=target,
+                state={'accepted':'accepted','sent':'accepted','refused':'refused','unknown':'unknown'}.get(outcome,'unknown'))
         if operation in {'preview','prepare'}:
             key=payload['choice'];row=await self._choice(key,scope)
             preview_key=(id(row['bridge']),row['incarnation'],row['pane_id'])
@@ -470,6 +563,19 @@ class InputCoordinator:
                             row['question']=question
                             value['question']={k:question[k] for k in
                                 ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
+                        elif question.get('kind')=='permission':
+                            if question.get('state')=='ready' and len(question.get('body','').encode('utf-8'))<=8192:
+                                row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
+                                value['approval']=dict(state='ready',token=question['token'],
+                                    title=question.get('title'),body=question['body'],
+                                    reason=(question.get('reason') or '')[:4096],
+                                    choices=question['choices'],selected=question.get('selected'),
+                                    default=question.get('default'))
+                            elif question.get('state')=='terminal' or question.get('state')=='ready':
+                                value['approval']=dict(state='terminal',title=question.get('title'),
+                                    reason=(question.get('reason') or '')[:4096],
+                                    message=(question.get('message') or 'Approval needs terminal review — the command is too long to review here')[:512],
+                                    body='')
                     # Fit the complete serialized envelope, including escaped quotes.
                     budget=MAX_JSON_BYTES-len(encode_json(value))
                     size=lambda tail:len(json.dumps(tail,ensure_ascii=False).encode('utf-8'))-2
@@ -512,7 +618,8 @@ class InputCoordinator:
                     if payload['text']!=' · '.join(option['label'] for option in options):
                         raise InputRefused('input_request_invalid')
                     text=None
-                answer=dict(choice,owner=row['question_owner'],text=text)
+                answer=dict(choice,owner=row['question_owner'],text=text,
+                            permission=question.get('kind')=='permission')
             if (row['proof'] is None or not _matches(REVISION,payload['revision'])
                     or payload['revision']!=target['revision']):raise InputRefused('input_target_changed')
             self._prune()
@@ -561,7 +668,8 @@ class InputCoordinator:
                     proof=FreshEffectProof(bridge.config.tmux_bin,'input')
                 try:
                     answer=await self.approval_for(bridge).answer(descriptor['pane_id'],question['owner'],
-                        question['token'],question['choice'],row['intent'],text=question['text'],
+                        question['token'],question['choice'],row['intent'],
+                        text=None if question.get('permission') else question['text'],
                         check=check,claim=claim,valid=valid,**({'proof':proof} if proof else {}))
                 finally:
                     if proof is not None:proof.close()
@@ -578,7 +686,7 @@ class InputCoordinator:
 def install_routes(app,coordinator):
     """Install only the finite loopback protocol, with its own request boundary."""
     from aiohttp import web
-    operations={'capability','targets','preview','prepare','commit','cancel','status','image','file','session'}
+    operations={'capability','targets','preview','prepare','commit','cancel','status','image','file','session','keys','interrupt'}
     from mobile_image import MAX_IMAGE_JSON
     from mobile_file import MAX_FILE_JSON
     attachment_limits={'image':MAX_IMAGE_JSON,'file':MAX_FILE_JSON}

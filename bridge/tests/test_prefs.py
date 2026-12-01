@@ -103,7 +103,7 @@ def test_mail_links_default_to_keep_when_upgrading_saved_preferences(tour_browse
     _, evaluate = tour_browser
     assert evaluate("OC.miniView()") == {'mode': 'network', 'depth': 3, 'mailLinks': 'keep'}
     assert evaluate("document.getElementById('miniMailLinks').value") == 'keep'
-    assert evaluate("document.getElementById('mailGraphBtn').getAttribute('aria-expanded')") == 'true'
+    assert evaluate("!document.getElementById('orrery').hasAttribute('hidden')") is True
     assert evaluate("localStorage.getItem('oc-mini-mail-links')") is None
 
 
@@ -134,3 +134,12 @@ def test_local_mini_view_changes_to_network_once_and_saves_a_later_choice(cockpi
       document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-view']}}));""")
     assert js("OC.miniView().mode") == "network"
     assert js("miniViewNetwork.checked")
+
+    js("miniViewHierarchy.click();OrreryPrefs.flush()")
+    reload()
+    assert js("OC.miniView().mode") == "hierarchy"
+    assert js("miniViewHierarchy.checked")
+    js("localStorage.setItem('oc-mini-view','orrery');"
+       "document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-view']}}));")
+    assert js("OC.miniView().mode") == "orrery"
+    assert js("miniViewOrrery.checked")
