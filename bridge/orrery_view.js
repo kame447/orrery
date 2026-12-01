@@ -679,6 +679,7 @@ function updateMiniEdgeGeometry(edge,d,opacity){
   edge.parentElement.style.opacity=String(opacity);
 }
 function updateSurfaceGeometry(surface){
+  const miniGeometry=surface===miniMotion?makeMiniGeometryResolver(surface):null;
   surface.states.forEach((state,name)=>{
     const node=surface.nodes.get(name);
     if(node){
@@ -696,8 +697,7 @@ function updateSurfaceGeometry(surface){
     const opacity=Math.min(from.opacity,to.opacity);
     if(surface===miniMotion){
       const offset=surface.edgeOffsets.get(pairKey(from.name,to.name));
-      const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions,offset);
-      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions,surface.layoutDimensions),opacity);
+      updateMiniEdgeGeometry(edge,miniGeometry(from,to,offset),opacity);
     }else edge.style.opacity=String(opacity);
     edge.setAttribute('x1',from.x);edge.setAttribute('y1',from.y);
     edge.setAttribute('x2',to.x);edge.setAttribute('y2',to.y);
@@ -707,13 +707,13 @@ function updateSurfaceGeometry(surface){
     const to=surface.states.get(edge.dataset.b);
     if(!from||!to)return;
     const offset=surface.edgeOffsets?.get(pairKey(from.name,to.name));
-    const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions||surface.dimensions,offset);
     const life=Number(edge.dataset.life||0);
     const opacity=Math.min(from.opacity,to.opacity);
     if(surface===miniMotion){
-      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions,surface.layoutDimensions),opacity);
+      updateMiniEdgeGeometry(edge,miniGeometry(from,to,offset),opacity);
       edge.style.setProperty('--mini-edge-core-opacity',(.64+.28*life).toFixed(3));
     }else{
+      const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions||surface.dimensions,offset);
       edge.setAttribute('d',curve.d);
       // Keep established communication edges visible when the recent Mail
       // highlight expires; only the transient highlight fades away.
@@ -1874,13 +1874,56 @@ function segmentNearNode(from,to,node,radius){
 // Subtract the union of the circle/segment intersection intervals. All mini
 // paths (including parallel offsets) remain straight, without a shared SVG
 // mask that WebKit can fail to repaint. Planetarium curves are not clipped.
-function clipMiniSegment(from,to,positions,radius){
+function buildMiniSpatialIndex(positions){
+  const nodes=[...positions.values()];
+  if(nodes.length<24||nodes.some(node=>!Number.isFinite(node.x)||!Number.isFinite(node.y)))return null;
+  nodes.sort((a,b)=>a.x-b.x);
+  return {query(left,right,top,bottom){
+    let lo=0,hi=nodes.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(nodes[mid].x<left)lo=mid+1;else hi=mid;
+    }
+    const found=[];
+    for(let i=lo;i<nodes.length&&nodes[i].x<=right;i++){
+      const node=nodes[i];
+      if(node.y>=top&&node.y<=bottom)found.push(node);
+    }
+    return found;
+  }};
+}
+function makeMiniGeometryResolver(surface){
+  const dimensions=surface.layoutDimensions||surface.dimensions;
+  const positions=surface.positions;
+  // A moving third node can occlude an unchanged edge. Include every
+  // obstacle, not just the endpoints, in the exact invalidation signature.
+  const signature=JSON.stringify([dimensions.nodeScale,
+    [...positions].map(([name,node])=>[name,node.x,node.y])]);
+  const previous=surface.miniGeometryCache;
+  const unchanged=previous?.signature===signature;
+  const paths=new Map();
+  const spatial=unchanged?previous.spatial:buildMiniSpatialIndex(positions);
+  surface.miniGeometryCache={signature,paths,spatial};
+  return (from,to,offset={x:0,y:0})=>{
+    const key=JSON.stringify([from.name,to.name,offset.x,offset.y]);
+    if(paths.has(key))return paths.get(key);
+    let d;
+    if(unchanged&&previous.paths.has(key))d=previous.paths.get(key);
+    else{
+      const curve=commPathBetween(from,to,positions,dimensions,offset);
+      d=miniVisibleEdgePath(curve,positions,dimensions,spatial);
+    }
+    paths.set(key,d);
+    return d;
+  };
+}
+function clipMiniSegment(from,to,positions,radius,spatial=null){
   const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy);
   if(length<1e-6)return '';
   const ux=dx/length,uy=dy/length,hidden=[];
   const left=Math.min(from.x,to.x)-radius,right=Math.max(from.x,to.x)+radius;
   const top=Math.min(from.y,to.y)-radius,bottom=Math.max(from.y,to.y)+radius;
-  for(const node of positions.values()){
+  for(const node of spatial?spatial.query(left,right,top,bottom):positions.values()){
     if(node.x<left||node.x>right||node.y<top||node.y>bottom)continue;
     const x=node.x-from.x,y=node.y-from.y;
     const perpendicular=x*uy-y*ux;
@@ -1903,8 +1946,8 @@ function clipMiniSegment(from,to,positions,radius){
 function miniEdgeRadius(dimensions){
   return MINI_PORTRAIT_CLEARANCE*dimensions.nodeScale;
 }
-function miniVisibleEdgePath(curve,positions,dimensions){
-  return clipMiniSegment(curve.point(0),curve.point(1),positions,miniEdgeRadius(dimensions));
+function miniVisibleEdgePath(curve,positions,dimensions,spatial=null){
+  return clipMiniSegment(curve.point(0),curve.point(1),positions,miniEdgeRadius(dimensions),spatial);
 }
 function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
   const dx=to.x-from.x,dy=to.y-from.y;

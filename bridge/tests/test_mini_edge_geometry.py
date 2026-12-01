@@ -68,3 +68,42 @@ def test_visible_path_uses_layout_node_scale(scale):
     actual, = run_cases([{'from':(0,0), 'to':(100,0), 'centers':[(0,0),(100,0)], 'scale':scale}])
     assert len(actual) == 1
     assert actual[0] == pytest.approx([17*scale,0,100-17*scale,0])
+
+
+def test_indexed_geometry_and_cache_match_full_scan():
+    if not NODE:
+        pytest.skip('node not installed')
+    helpers = VIEW[VIEW.index('function buildMiniSpatialIndex('):VIEW.index('function renderMailFocus(')]
+    script = 'const MINI_PORTRAIT_CLEARANCE=17;\n' + helpers + """
+const assert=require('node:assert/strict');
+let seed=13579;
+const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+for(let trial=0;trial<150;trial++){
+  const positions=new Map(Array.from({length:100},(_,i)=>[i,{x:random()*1000-500,y:random()*1000-500}]));
+  const index=buildMiniSpatialIndex(positions);
+  const from={x:random()*500,y:random()*500},to={x:random()*500,y:random()*500};
+  assert.equal(clipMiniSegment(from,to,positions,17,index),clipMiniSegment(from,to,positions,17));
+}
+const a={name:'A',x:0,y:0},b={name:'B',x:100,y:0},obstacle={name:'C',x:50,y:100};
+const positions=new Map([[a.name,a],[b.name,b],[obstacle.name,obstacle]]);
+for(let i=0;i<30;i++)positions.set(String(i),{x:1000+i,y:1000});
+const surface={positions,layoutDimensions:{nodeScale:1,large:false}};
+const original=commPathBetween;
+let calls=0;
+commPathBetween=(...args)=>{calls++;return original(...args);};
+const first=makeMiniGeometryResolver(surface)(a,b);
+assert.equal(makeMiniGeometryResolver(surface)(a,b),first);
+assert.equal(calls,1);
+obstacle.y=0;
+const blocked=makeMiniGeometryResolver(surface)(a,b);
+assert.notEqual(blocked,first);
+assert.equal(calls,2);
+assert.equal(makeMiniGeometryResolver(surface)(a,b),blocked);
+assert.equal(calls,2);
+surface.layoutDimensions.nodeScale=.8;
+assert.notEqual(makeMiniGeometryResolver(surface)(a,b),blocked);
+assert.equal(calls,3);
+assert.notEqual(makeMiniGeometryResolver(surface)(a,b,{x:0,y:5}),blocked);
+assert.equal(calls,4);
+"""
+    subprocess.run([NODE,'-e',script],text=True,capture_output=True,check=True,timeout=10)
