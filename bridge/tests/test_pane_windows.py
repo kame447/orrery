@@ -255,7 +255,8 @@ def test_a_session_that_is_out_is_never_attached_again_by_the_cockpit():
     assert attach.index("if(!paneSessionAllowed(session))return false;") < attach.index("manualDetached.delete(session);")
     jump = _function_body("jumpToSessionTarget")
     assert "if(paneWindows.has(name))" in jump and jump.index("if(paneWindows.has(name))") < jump.index("resolveJump(")
-    assert "paneWindows.has(session)" in _function_body("toggleSplitSession").splitlines()[0]
+    split = _function_body("toggleSplitSession")
+    assert split.index("if(paneWindows.has(session))") < split.index("toggleSplitMembership(")
     allowed = _function_body("paneSessionAllowed")
     assert "soloSession?session===soloSession:!paneWindows.has(session)" in allowed
 
@@ -341,6 +342,7 @@ def test_the_apps_closed_event_is_matched_to_this_backend():
 @pytest.mark.parametrize('reader', [False, True])
 def test_selecting_an_outside_session_clears_the_previous_central_terminal(reader):
     body = _function_body("jumpToSessionTarget")
+    observation = _function_body("isUnobservedNativeAgent")
     script = r"""
 let activeId='main-pane',pendingJump='old-jump',pendingJumpReader=false,splitVisible=true;
 let terminalLessAgent=null,paneWindowSelection=null,pendingStageSession=null,activeRemoteSession=null;
@@ -360,11 +362,12 @@ function setPromptAvatar(){promptAva.hidden=true;}
 function focusPaneWindow(name){focused.push(name);}
 function postPaneMessage(message){messages.push(message);}
 function resolveJump(){throw Error('must not attach a session in another window');}
+function currentAgentNamed(name){return {name,running:true};}
 FUNCTION
 jumpToSessionTarget('WindowAgent',{reader:READER});
 console.log(JSON.stringify({activeId,pendingJump,splitVisible,visible,blurred,focused,
   prompt:promptTarget.textContent,avatarHidden:promptAva.hidden,messages}));
-""".replace("FUNCTION", "function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){\n" + body + "\n}")
+""".replace("FUNCTION", f"function isUnobservedNativeAgent(agent){{\n{observation}\n}}\nfunction jumpToSessionTarget(name,{{forceFocus=false,reader=false}}={{}}){{\n{body}\n}}")
     script = script.replace("READER", json.dumps(reader))
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
