@@ -235,7 +235,7 @@ def test_the_rail_lists_ten_blocks_and_switches_the_stage(cockpit):
     js("document.getElementById('settingsPopover').showPopover()")
     assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.textContent.trim())") == [
         "Text size", "Getting started", "Appearance", "Phone", "Power", "Usage",
-        "Protected folders", "Terminal", "Orrery", "Connections"]
+        "Protected folders", "Connections", "Terminal", "Orrery"]
     js("document.querySelector('.settings-rail-item[data-block=\"phone\"]').click()")
     assert js("[...document.querySelectorAll('#settingsBody > section')]"
               ".filter(s=>s.dataset.active==='true').map(s=>s.dataset.settingsBlock)") == ["phone"]
@@ -265,8 +265,7 @@ def test_alt_arrow_reorders_saves_focuses_and_survives_a_reload(cockpit):
     js("window.beforeReload=true")
     client.call("Page.navigate", url=address)
     wait("!window.beforeReload&&document.querySelectorAll('.settings-rail-item').length===10")
-    assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.dataset.block)")[:2] == [
-        "getting-started", "text-size"]
+    assert order_now(js) == saved
 
 
 def drag(js, src_block, dst_block, where):
@@ -363,7 +362,8 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
       .filter(row=>!row.dataset.searchHidden)
       .map(row=>row.querySelector('.settings-row-name').textContent)""") == [
         "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split"]
-    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 7
+    assert js("[...document.querySelectorAll('.settings-rail-item.searching')].map(b=>b.dataset.block)") == [
+        "getting-started", "phone", "power", "usage", "protected-folders", "connections", "orrery"]
 
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='zzzz';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")
