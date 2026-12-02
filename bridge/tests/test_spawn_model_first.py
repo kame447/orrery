@@ -1187,3 +1187,38 @@ def test_long_folder_only_compresses_the_folder_chip(tour_browser, width):
     assert result['long']['folderShortened'] and result['long']['modelFits'] and result['long']['modelOnscreen']
     assert result['long']['pips']==5 and result['generic']=='Qwen3.8-Flas…XXS'
     assert result['home']==dict(label='~',title=home,modelWidth=result['long']['modelWidth'])
+
+def test_explicit_brave_selection_requires_verified_readiness(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      openSpawnModal();
+      spawnCatalog={browser_modes:{'claude-code':['off','temporary','personal','brave']},
+        personal_browser_status:{'claude-code':{unavailable:true,reason:'Chrome is missing'}},
+        temporary_browser_name:'Brave',
+        providers:[{id:'claude',program:'claude-code',models:[{id:'fixture',default:true}]}]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      const button=spawnBrowserChoices.find(([mode])=>mode==='brave')[1];
+      const temp=spawnBrowserChoices.find(([mode])=>mode==='temporary')[1];
+      const unknown={disabled:button.disabled,hidden:button.hidden,temporary:temp.textContent,
+        mode:spawnToolOptions().tools.browser_mode};
+      spawnCatalog.brave_browser_status={unavailable:false};renderSpawnTools();
+      spawnBrowserUse.click();button.click();
+      const ready={disabled:button.disabled,mode:spawnToolOptions().tools.browser_mode,
+        blocked:spawnBrowserBlocked(),caption:spawnBrowserUse.title};
+      spawnCatalog.brave_browser_status={unavailable:true,reason:'Brave not ready'};
+      renderSpawnTools();updateSpawnAvailability();
+      const revoked={disabled:button.disabled,blocked:spawnBrowserBlocked(),submit:spawnSubmit.disabled,
+        notice:spawnStatus.textContent};
+      spawnCatalog.browser_modes['claude-code']=['off','temporary','personal'];
+      renderSpawnTools();
+      return {unknown,ready,revoked,unsupported:{hidden:button.hidden,
+        mode:spawnToolOptions().tools.browser_mode}};
+    })()''')
+    assert result['unknown'] == {'disabled': True, 'hidden': False,
+                                 'temporary': 'Temporary Brave', 'mode': 'temporary'}
+    assert result['ready']['mode'] == 'brave'
+    assert not result['ready']['disabled'] and not result['ready']['blocked']
+    assert result['ready']['caption'].startswith('Browser: My Brave')
+    assert result['revoked']['disabled'] and result['revoked']['blocked'] and result['revoked']['submit']
+    assert 'My Brave: Brave not ready' in result['revoked']['notice']
+    assert result['unsupported'] == {'hidden': True, 'mode': 'off'}
