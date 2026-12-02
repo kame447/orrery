@@ -7618,8 +7618,8 @@ rosterBulkReboot.addEventListener('click',runBulkReboot);
 
 const AGENT_DETAIL_HARNESSES=new Map([['claude','Claude Code'],['codex','Codex CLI'],['dsh','dsh'],['hermes','Hermes'],['antigravity','Antigravity']]);
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
-const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Chrome']]);
-const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
+const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Chrome'],['brave','My Brave']]);
+const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp'],['brave','Brave']]);
 const STANDALONE_PERMISSION_API=46;
 const PERMISSION_CONTROLS_API=54;
 const AGENT_DETAIL_TOKENS=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1});
@@ -7764,7 +7764,7 @@ function agentDetailPermissions(detail,mini=false){
     ${computer.action?agentDetailItem('computer',description('Computer use',computerValue,computer.observation),
       choices('computer','Computer use',AGENT_DETAIL_COMPUTER,computer.value,null,computer.unavailable),null,computerMark):mark('computer','Computer use',computerValue,computer)}
     ${browser.action?(browser.options.length?agentDetailItem('browser',description('Browser use',browserValue,browser.observation),
-      choices('browser','Browser use',AGENT_DETAIL_BROWSER,browser.mode,browser.options,browser.unavailable),null,browserMark):`<div class="agent-detail-item" title="${browserTitle}">
+      choices('browser','Browser use',new Map([...AGENT_DETAIL_BROWSER].filter(([mode])=>mode!=='brave'||browser.options.includes(mode)||browser.mode===mode||browser.unavailable?.brave)),browser.mode,browser.options,browser.unavailable),null,browserMark):`<div class="agent-detail-item" title="${browserTitle}">
       ${browserMark}<button class="agent-detail-browser-toggle" type="button" data-browser
         ${browser.value===null?'':`role="switch" aria-checked="${browser.value}"`}
         aria-label="${browser.value===null||browser.observation?browserTitle:'Browser use'}" title="${browserTitle}">
@@ -9639,7 +9639,7 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome',ego:'ego lite'};
+const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome',brave:'My Brave',ego:'ego lite'};
 let spawnComputerMode='off';
 let spawnComputerChosen=false;
 let spawnBrowserMode='off';
@@ -9960,12 +9960,19 @@ function defaultSpawnBrowserMode(modes,status){
   if(status?.reason||status?.unavailable===true)return modes.includes('temporary')?'temporary':'off';
   return modes.includes('personal')?'personal':'off';
 }
+function spawnBraveBrowserStatus(){
+  return spawnCatalog?.brave_browser_status;
+}
+function spawnBrowserLabel(mode){
+  return mode==='temporary'&&spawnCatalog?.temporary_browser_name==='Brave'?'Temporary Brave':spawnBrowserLabels[mode];
+}
 function spawnBrowserBlocked(){
-  return !spawnTools.hidden&&spawnBrowserMode==='personal'&&spawnPersonalBrowserStatus()?.unavailable===true;
+  return !spawnTools.hidden&&((spawnBrowserMode==='personal'&&spawnPersonalBrowserStatus()?.unavailable===true)
+    ||(spawnBrowserMode==='brave'&&spawnBraveBrowserStatus()?.unavailable!==false));
 }
 function paintSpawnBrowser(modes){
   if(!modes)return;
-  const status=spawnPersonalBrowserStatus();
+  const status=spawnPersonalBrowserStatus(),brave=spawnBraveBrowserStatus();
   if(!spawnBrowserChosen)spawnBrowserMode=defaultSpawnBrowserMode(modes,status);
   if(!modes.includes(spawnBrowserMode))spawnBrowserMode='off';
   spawnBrowserUse.dataset.browserMode=spawnBrowserMode;
@@ -9979,12 +9986,13 @@ function paintSpawnBrowser(modes){
       'Install Node.js and npx to use Temporary Chrome.'):
     spawnUsesManagedScreen()?'My Chrome needs Windows Node.js with npm and Chrome remote debugging.':
     'My Chrome is unavailable for this launch.';
-  spawnBrowserUse.title='Browser: '+spawnBrowserLabels[spawnBrowserMode]+(modes.length<spawnBrowserChoices.length?'. '+limited:'');
+  spawnBrowserUse.title='Browser: '+spawnBrowserLabel(spawnBrowserMode)+(modes.length<spawnBrowserChoices.length?'. '+limited:'');
   spawnBrowserUse.setAttribute('aria-label',spawnBrowserUse.title);
   for(const [mode,button] of spawnBrowserChoices){
     button.hidden=!modes.includes(mode);
-    button.disabled=mode==='personal'&&status?.unavailable===true;
-    button.title=mode==='personal'?status?.reason||'':'';
+    button.textContent=spawnBrowserLabel(mode);
+    button.disabled=mode==='personal'?status?.unavailable===true:mode==='brave'&&brave?.unavailable!==false;
+    button.title=mode==='personal'?status?.reason||'':mode==='brave'?brave?.reason||'':'';
     button.setAttribute('aria-pressed',String(mode===spawnBrowserMode));
   }
   if(!modes.length&&spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
@@ -10235,8 +10243,12 @@ function updateSpawnAvailability(){
     !model&&Number.isInteger(selUrlIndex)?'Model unavailable. Choose another model.':
     missingEffort?'Choose an effort in the model sheet.':'';
   const personal=spawnBrowserModes()?.includes('personal')?spawnPersonalBrowserStatus():null;
-  const browserNotice=spawnTools.hidden?'':personal?.reason?('My Chrome: '+personal.reason):
-    SpawnPicker.harnessKey(selHarness)==='codex'&&spawnBrowserUse.getAttribute('aria-checked')==='true'?CODEX_BROWSER_REQUIREMENT:'';
+  const brave=spawnBrowserModes()?.includes('brave')?spawnBraveBrowserStatus():null;
+  const browserNotice=spawnTools.hidden?'':[
+    personal?.reason?'My Chrome: '+personal.reason:
+      SpawnPicker.harnessKey(selHarness)==='codex'&&spawnBrowserUse.getAttribute('aria-checked')==='true'?CODEX_BROWSER_REQUIREMENT:'',
+    brave?.reason?'My Brave: '+brave.reason:'',
+  ].filter(Boolean).join(' ');
   const computerReason=!spawnTools.hidden&&!spawnComputerUse.hidden&&spawnComputerReason();
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
   const egoCatalog=spawnEgoCatalog();

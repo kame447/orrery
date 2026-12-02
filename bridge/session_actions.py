@@ -9,7 +9,7 @@ import time
 from aiohttp import ClientError, ClientTimeout, web
 
 COMPUTER = ("off", "view", "control")
-BROWSER = ("off", "temporary", "personal")
+BROWSER = ("off", "temporary", "personal", "brave")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
 REVISION = re.compile(r"[0-9a-f]{64}\Z")
 INSTANCE = re.compile(r"[0-9a-f]{32}\Z")
