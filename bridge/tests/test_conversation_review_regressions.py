@@ -373,8 +373,9 @@ def test_preview_request_cancels_and_cannot_restore_after_close(cockpit):
 @pytest.mark.parametrize('cockpit',[False,True],indirect=True,ids=['desktop','phone'])
 def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
     js,wait,client,requests,enable=cockpit
+    select_default_view(js, 'reader')
     enable(claimed=True,count=6)
-    js("document.querySelector('.conversation-expand').click();packets.length=0")
+    js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};packets.length=0")
     hit=js("""(()=>{const input=document.getElementById('promptInput'),r=input.getBoundingClientRect();
       const panel=document.querySelector('.conversation-panel').getBoundingClientRect();
       return {visible:r.width>50&&r.left>=0&&r.right<=(visualViewport?.width||innerWidth)&&r.bottom<=(visualViewport?.height||innerHeight),
@@ -546,7 +547,9 @@ def test_stale_removes_previous_body_and_explains_previous_conversation(cockpit)
 def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit,count):
     js,wait,client,requests,enable=cockpit
     client.call('Emulation.setFocusEmulationEnabled',enabled=True)
-    enable(claimed=True,count=3);js("document.querySelector('.conversation-expand').click();conversationView.close()")
+    select_default_view(js, 'terminal')
+    stable_roster(js)
+    enable(claimed=True,count=3);js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};conversationView.close()")
     assert not js("document.querySelector('.screen').classList.contains('conversation-full')")
     names=['ReviewFixture']+[f'ReviewCell{i}' for i in range(1,count)]
     js("""window.splitNames="""+json.dumps(names)+""";
@@ -698,7 +701,9 @@ def open_agents_fixture(cockpit, programs, *, reader_enabled=True, unavailable=F
 @pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
 def test_default_view_setting_is_saved_and_restored(cockpit, view):
     js, wait, client, _, _ = cockpit
-    assert js("agentDefaultView.value") == 'terminal'
+    # A window without a saved choice defaults to full-width Reader.
+    assert js("localStorage.getItem('oc-term-default-view')") is None
+    assert js("agentDefaultView.value") == 'reader-full'
     assert js("OrreryPrefs.synced('oc-term-default-view')")
     if view == 'terminal':
         js("localStorage.setItem('oc-term-default-view','reader');document.dispatchEvent(new Event('oc:prefs-changed'))")
@@ -710,7 +715,7 @@ def test_default_view_setting_is_saved_and_restored(cockpit, view):
     client.call('Page.reload', ignoreCache=True)
     wait("!window.beforeDefaultViewReload&&document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
     js("localStorage.setItem('oc-term-default-view','unknown');document.dispatchEvent(new Event('oc:prefs-changed'))")
-    assert js('agentDefaultView.value') == 'terminal'
+    assert js('agentDefaultView.value') == 'reader-full'
 
 
 def select_default_view(js, view):
@@ -720,8 +725,7 @@ def select_default_view(js, view):
 @pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
 def test_default_view_applies_to_single_agent_and_keeps_manual_toggle(cockpit, view):
     js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'})
-    if view != 'terminal':
-        select_default_view(js, view)
+    select_default_view(js, view)
     js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
     panel = 'document.querySelector(".screen > .conversation-panel")'
     wait(f'!!{panel}')
@@ -860,6 +864,7 @@ def test_submitted_prompt_returns_from_preview_to_history(cockpit):
 def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
+    select_default_view(js, 'terminal')
     enable(count=80,text_size=400)
     js("""conversationView.close();currentAgents.push({name:'OtherFixture',program:'codex',history_binding:'bound'});
       createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
@@ -874,8 +879,9 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
-    assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)") == ['%901','%901']
-    assert js("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [['%901','Generated split send']]
+    assert js("packets.filter(p=>p.type==='input')") == []
+    wait("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
 
 
