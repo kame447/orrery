@@ -907,6 +907,12 @@ class TmuxControlBridge:
             self._approval_layout_revision += 1
             return
 
+        if line.startswith(("%window-renamed ", "%unlinked-window-renamed ")):
+            # Window labels can change while the same approval is redrawn.
+            # Refresh the labels without invalidating the pane's layout proof.
+            self.request_refresh()
+            return
+
         if line.startswith(
             (
                 "%layout-change",
@@ -916,10 +922,8 @@ class TmuxControlBridge:
                 "%window-add",
                 "%window-close",
                 "%window-pane-changed",
-                "%window-renamed",
                 "%unlinked-window-add",
                 "%unlinked-window-close",
-                "%unlinked-window-renamed",
             )
         ):
             self._approval_layout_revision += 1
