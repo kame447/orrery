@@ -249,9 +249,12 @@ def _function_body(name: str) -> str:
 
 
 def test_a_session_that_is_out_is_never_attached_again_by_the_cockpit():
-    assert _function_body("requestAttach").lstrip().startswith("if(!paneSessionAllowed(session))return false;")
-    assert "paneWindows.has(name)" in _function_body("jumpToSessionTarget").splitlines()[0]
-    assert "paneWindows.has(session)" in _function_body("toggleSplitSession").splitlines()[0]
+    attach = _function_body("requestAttach")
+    assert attach.index("if(!paneSessionAllowed(session))return false;") < attach.index("manualDetached.delete(session)")
+    jump = _function_body("jumpToSessionTarget")
+    assert jump.index("if(paneWindows.has(name))") < jump.index("resolveJump(")
+    split = _function_body("toggleSplitSession")
+    assert split.index("if(paneWindows.has(session))") < split.index("toggleSplitMembership(")
     allowed = _function_body("paneSessionAllowed")
     assert "soloSession?session===soloSession:!paneWindows.has(session)" in allowed
 
@@ -336,6 +339,7 @@ def test_the_apps_closed_event_is_matched_to_this_backend():
 
 def test_selecting_an_outside_session_clears_the_previous_central_terminal():
     body = _function_body("jumpToSessionTarget")
+    observation = _function_body("isUnobservedNativeAgent")
     script = r"""
 let activeId='main-pane',pendingJump='old-jump',splitVisible=true;
 let terminalLessAgent=null,paneWindowSelection=null;
@@ -352,11 +356,13 @@ function refreshHeaderStats(){}
 function refreshComposerVocabulary(){}
 function focusPaneWindow(name){focused.push(name);}
 function resolveJump(){throw Error('must not attach a session in another window');}
+function currentAgentNamed(name){return {name,running:true};}
 FUNCTION
 jumpToSessionTarget('WindowAgent');
 console.log(JSON.stringify({activeId,pendingJump,splitVisible,visible,blurred,focused,
   prompt:promptTarget.textContent,avatarHidden:promptAva.hidden}));
-""".replace("FUNCTION", "function jumpToSessionTarget(name,{forceFocus=false}={}){\n" + body + "\n}")
+""".replace("FUNCTION", f"function isUnobservedNativeAgent(agent){{\n{observation}\n}}\n"
+                       f"function jumpToSessionTarget(name,{{forceFocus=false}}={{}}){{\n{body}\n}}")
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
