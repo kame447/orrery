@@ -1,3 +1,4 @@
+import os
 import subprocess
 
 import pytest
@@ -10,17 +11,13 @@ def git(*args):
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    git("init", "-b", "base")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci-test@example.com")
-    (tmp_path / "docs" / "en").mkdir(parents=True)
+def repo(isolated_git_repo):
+    (isolated_git_repo / "docs" / "en").mkdir(parents=True)
     for index in ("docs/README.md", "docs/en/README.md"):
-        (tmp_path / index).write_text("# Index\n")
+        (isolated_git_repo / index).write_text("# Index\n")
     git("add", ".")
     git("commit", "-m", "Add indexes")
-    return tmp_path, git("rev-parse", "HEAD")
+    return isolated_git_repo, git("rev-parse", "HEAD")
 
 
 def pr_checkout(base, head, *, tree_from=None):
@@ -62,6 +59,62 @@ def index_pr(repo):
 def test_only_adopted_index_pr_gets_selected(index_pr):
     assert choose_plan(index_pr) == SELECTED
     assert choose_plan({**index_pr, "REQUESTED_TEST_MODE": ""}) == Plan("shadow", "docs")
+
+
+def test_index_pr_fixture_preserves_callers_git_repository(tmp_path, monkeypatch, request):
+    caller = tmp_path / "caller"
+    caller_home = tmp_path / "caller-home"
+    caller_config = tmp_path / "caller-config"
+    for directory in (caller, caller_home, caller_config):
+        directory.mkdir()
+    caller_env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(caller_home),
+        "XDG_CONFIG_HOME": str(caller_config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+    def caller_git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(caller), *args], env=caller_env, text=True,
+        ).strip()
+
+    caller_git("init", "-b", "sentinel")
+    caller_git("config", "--local", "user.name", "Caller")
+    caller_git("config", "--local", "user.email", "caller@example.com")
+    caller_git("commit", "--allow-empty", "-m", "Parent commit")
+    (caller / "untracked.txt").write_text("Leave this file untracked.\n")
+    git_dir = caller / ".git"
+
+    def snapshot():
+        return {
+            "head": caller_git("rev-parse", "HEAD"),
+            "refs": caller_git("show-ref"),
+            "index": caller_git("ls-files", "--stage"),
+            "config": (git_dir / "config").read_text(),
+        }
+
+    before = snapshot()
+    monkeypatch.setenv("HOME", str(caller_home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(caller_config))
+    caller_git_paths = {
+        "GIT_DIR": git_dir,
+        "GIT_WORK_TREE": caller,
+        "GIT_INDEX_FILE": git_dir / "index",
+        "GIT_COMMON_DIR": git_dir,
+        "GIT_OBJECT_DIRECTORY": git_dir / "objects",
+        "GIT_CONFIG_GLOBAL": caller_home / ".gitconfig",
+    }
+    for name, path in caller_git_paths.items():
+        monkeypatch.setenv(name, str(path))
+
+    try:
+        assert choose_plan(request.getfixturevalue("index_pr")) == SELECTED
+        assert caller_git_paths.keys().isdisjoint(os.environ)
+        assert os.environ["HOME"] != str(caller_home)
+        assert os.environ["XDG_CONFIG_HOME"] != str(caller_config)
+    finally:
+        assert snapshot() == before
 
 
 @pytest.mark.parametrize("path", [
