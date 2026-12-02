@@ -112,19 +112,33 @@ def test_rebuild_keeps_the_decode_ring_animating(decode_browser):
     after = evaluate("""(async()=>{
       const ring=document.querySelector('#orrery [data-agent="Fast"] .mini-motion-ring');
       const animation=ring.getAnimations()[0];
-      const start=animation&&animation.currentTime;
       const now=performance.now();
       const cs=getComputedStyle(ring);
-      const beforeTransform=cs.transform;
       const delay=parseFloat(cs.animationDelay)*1000;
-      await new Promise(resolve=>setTimeout(resolve,80));
+      // A new CSSAnimation can be pending until the browser commits its
+      // first frame. Wait for that handshake, not a fixed wall-clock delay.
+      const ready=animation&&await new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(false),2000);
+        animation.ready.then(()=>{clearTimeout(timer);resolve(true);},
+          ()=>{clearTimeout(timer);resolve(false);});
+      });
+      const start=animation&&animation.currentTime;
+      const beforeTransform=getComputedStyle(ring).transform;
+      const deadline=performance.now()+2000;
+      let afterTransform=beforeTransform;
+      while(ready&&ring.isConnected&&performance.now()<deadline){
+        await new Promise(resolve=>setTimeout(resolve,20));
+        afterTransform=getComputedStyle(ring).transform;
+        if(animation.currentTime>start&&afterTransform!==beforeTransform)break;
+      }
       return {duration:parseFloat(cs.animationDuration),start,now,delay,
         end:animation&&animation.currentTime,transform:beforeTransform,
-        afterTransform:getComputedStyle(ring).transform,
+        afterTransform,ready:Boolean(ready),connected:ring.isConnected,
         spinning:Boolean(animation)&&animation.playState==='running'};
     })()""")
 
     assert after['duration'] != before['duration']
+    assert after['ready'] and after['connected'], after
     assert after['spinning']
     assert after['start'] is not None and after['end'] > after['start']
     # renderMini rebuilds the SVG and supplies a negative animation-delay, so
