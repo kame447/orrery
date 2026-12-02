@@ -442,13 +442,14 @@ class UsageCache:
             kept = replace(kept, status="stale", reason="telemetry_unavailable")
         return kept.with_window_freshness(time.time())
 
-    def put(self, snapshot: ProviderUsage, now: float) -> ProviderUsage:
+    def put(self, snapshot: ProviderUsage, now: float, *, from_dashboard: bool = False) -> ProviderUsage:
         snapshot = snapshot.with_window_freshness(now)
         with self.lock:
             previous = self.entries.get(snapshot.provider)
-            if (snapshot.provider == "antigravity" and snapshot.status == "unavailable"
-                    and snapshot.reason == "consumer_quota_official_app_only"):
-                # A deliberate end to collection is not a transient probe failure.
+            if snapshot.status == "unavailable" and (from_dashboard or (
+                snapshot.provider == "antigravity" and snapshot.reason == "consumer_quota_official_app_only"
+            )):
+                # Telemetry has already decided what it can retain.
                 self.blocked_until.pop(snapshot.provider, None)
                 self.entries[snapshot.provider] = (now, snapshot)
                 return snapshot
@@ -544,7 +545,7 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     windows = windows_from_quota_buckets(buckets)
     status = str(entry.get("status") or "unavailable")
     observed_at = entry.get("observed_at")
-    if not windows:
+    if status == "unavailable" or not windows:
         return ProviderUsage(provider, "unavailable",
                              observed_at if isinstance(observed_at, int) else None,
                              reason=str(entry.get("reason") or "no_windows_returned"))

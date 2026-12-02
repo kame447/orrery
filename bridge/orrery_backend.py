@@ -1012,13 +1012,17 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             snapshot = provider_from_quota_payload(entry)
             if provider == "dsh" and snapshot.balance is None:
                 USAGE_LOG.warning("Telemetry /api/quotas reported no DeepSeek balance")
-            snapshots.append(cache.put(snapshot, time.time()))
+            snapshots.append(cache.put(snapshot, time.time(), from_dashboard=True))
             continue
         last = cache.last(provider, balance_reason=reason)
-        snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
-        # Replace old observations so an ordinary request cannot revive them
-        # as current. With nothing observed yet, let the next request retry.
-        snapshots.append(cache.put(snapshot, time.time()) if last is not None else snapshot)
+        if last is None:
+            # With nothing observed yet, let the next request retry.
+            snapshots.append(ProviderUsage(provider, "unavailable", None, reason=reason))
+        elif isinstance(entries, list) and provider != "dsh":
+            missing = ProviderUsage(provider, "unavailable", None, reason=reason)
+            snapshots.append(cache.put(missing, time.time(), from_dashboard=True))
+        else:
+            snapshots.append(cache.put(last, time.time()))
     return snapshots
 
 
