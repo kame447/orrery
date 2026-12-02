@@ -173,7 +173,7 @@ class NetworkConnectivityTests(unittest.TestCase):
         self.assertEqual(len(result["lines"]), 3)
         self.assertEqual(len(result["spawn"]), 2)
 
-    def test_roots_and_children_keep_distinct_ranks_when_mail_changes(self):
+    def test_hierarchy_keeps_lineage_ranks_and_isolated_roots_when_mail_changes(self):
         result = run_js("""
           lineageParent=new Map([['Flow','Opus'],['Input','Opus'],['Memory','Opus'],['Grandchild','Input']]);
           roster(['Audit','Opus','Reviewer','Flow','Input','Memory','Grandchild']);
@@ -188,12 +188,12 @@ class NetworkConnectivityTests(unittest.TestCase):
         """)
         self.assertEqual(result["before"], result["after"])
         xy = result["after"]
-        self.assertEqual(xy["Audit"][1], xy["Opus"][1])
-        self.assertEqual(xy["Reviewer"][1], xy["Opus"][1])
         self.assertEqual(xy["Flow"][1], xy["Input"][1])
         self.assertEqual(xy["Memory"][1], xy["Input"][1])
         self.assertLess(xy["Opus"][1], xy["Input"][1])
         self.assertLess(xy["Input"][1], xy["Grandchild"][1])
+        self.assertLess(xy["Grandchild"][1], xy["Audit"][1])
+        self.assertEqual(xy["Audit"][1], xy["Reviewer"][1])
         self.assertEqual(result["ranks"], dict(Audit=0, Opus=0, Reviewer=0, Flow=1,
                                                Input=1, Memory=1, Grandchild=2))
 
