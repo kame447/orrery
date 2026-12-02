@@ -9,6 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
+from pane_submission import SHELLS
 from question_screen import (NUMBERED_HINT, NUMBERED_ROW, SGR, ask_user_frame_candidate, command_matches, join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
                              parse_numbered_choice, parse_question, question_candidate,
@@ -311,6 +312,14 @@ def permission_matches(partial, record):
 class ApprovalNotSent(RuntimeError):
     """Admission failed before the first possible key byte."""
 
+    @property
+    def reason(self):
+        code = str(self)
+        if code in {'target_unavailable', 'admission_refused', 'foreground_metadata_unavailable',
+                    'foreground_changed', 'screen_revision_changed'}:
+            return code
+        return None
+
 
 def _cancel_only(text, harness, command):
     value = parse_cancel_only(text, harness, command)
@@ -465,6 +474,11 @@ class ApprovalCoordinator:
             snapshot = await self.bridge.approval_capture_locked(pane)
             if harness in ('codex', 'dsh', 'agy', 'claude') and panel_candidate(snapshot['text']):
                 snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
+        if (harness == 'claude' and snapshot['command'] in SHELLS
+                and parse_permission_screen(snapshot['text'], harness, harness)):
+            # The screen selects the proof to request; only a live foreground
+            # process can authorize using the Claude parser for this shell.
+            snapshot = await self.bridge.approval_capture_locked(pane, wrapped_claude=True)
         return dict(snapshot, harness=harness)
 
     @staticmethod
@@ -485,7 +499,8 @@ class ApprovalCoordinator:
 
     @staticmethod
     def _ready(token, parsed):
-        result = dict(state='ready', token=token, **{k: v for k, v in parsed.items() if k != 'draft'})
+        result = dict(state='ready', token=token, **{k: v for k, v in parsed.items()
+                                                   if k not in {'draft', '_record_current'}})
         if parsed['kind'] == 'question':
             result['draft_empty'] = not parsed['draft']
         return result
@@ -507,6 +522,7 @@ class ApprovalCoordinator:
                     and permission_matches(partial, record)):
                 return dict(partial, body=record['body'], reason=partial['hook'],
                             record_digest=record.get('digest'),
+                            _record_current=record.get('still_current'),
                             summary=record.get('summary') or partial['summary']), None
             message = 'the recorded command does not match this screen'
         else:
@@ -563,7 +579,7 @@ class ApprovalCoordinator:
         except (Exception, asyncio.CancelledError):
             return dict(state='unavailable', message='Pane unavailable')
 
-    def _log(self, pane, operation, choice, keys, state, record_digest=None):
+    def _log(self, pane, operation, choice, keys, state, record_digest=None, *, refusal_reason=None):
         try:
             folder = self.bridge.config.history_dir
             if folder is None:
@@ -574,6 +590,8 @@ class ApprovalCoordinator:
                        operation=operation, choice=choice, keys=keys, state=state)
             if record_digest:
                 row['record_digest'] = record_digest
+            if refusal_reason:
+                row['refusal_reason'] = refusal_reason
             with (folder / 'approval-actions.jsonl').open('a', encoding='utf-8') as out:
                 out.write(json.dumps(row) + '\n')
             return False
@@ -680,6 +698,26 @@ class ApprovalCoordinator:
                 raise
             raise RuntimeError('question input already started') from None
 
+    async def _redrawn_permission_keys(self, pane, keys, snapshot, row, *, proof, check, current):
+        if self.harness_resolver and await self.harness_resolver(pane) != snapshot['harness']:
+            raise ApprovalNotSent('admission_refused')
+        if check is not None and not await check():
+            raise ApprovalNotSent('admission_refused')
+        refreshed, _ = await self._permission(pane, snapshot)
+        if (not refreshed or not refreshed['record_digest'] or not callable(refreshed['_record_current'])
+                or self._digest(snapshot, refreshed) != row['digest']):
+            raise ApprovalNotSent('screen_revision_changed')
+        expected = parse_permission_screen(snapshot['text'], snapshot['harness'], snapshot['command'])
+
+        def screen_matches(text):
+            return parse_permission_screen(text, snapshot['harness'], snapshot['command']) == expected
+
+        def still_current():
+            return current() and refreshed['_record_current']()
+
+        await self.bridge.approval_keys_locked(
+            pane, keys, proof=proof, redraw=(snapshot['identity'], screen_matches, still_current))
+
     async def answer(self, pane, owner, token, choice, operation, *, proof=None, text=None,
                      check=None, claim=None, valid=None):
         if (not isinstance(operation, str) or not re.fullmatch(r'[\w-]{1,96}', operation)
@@ -687,6 +725,7 @@ class ApprovalCoordinator:
             return dict(state='refused', message='Response not sent — invalid request')
         receipt_key = (owner, operation)
         started = False;row = None;keys = [];record_digest = None
+        refusal_reason = None
         try:
             async with asyncio.timeout(5):
                 async with self.bridge._write_lock:
@@ -753,19 +792,39 @@ class ApprovalCoordinator:
                     if is_question:
                         await self._question_keys(pane, snapshot, parsed, choice, keys, raw, proof, valid)
                     else:
-                        await self.bridge.approval_keys_locked(pane, keys, proof=proof)
+                        def current():
+                            return (self._valid(pane) and self.screens.get(pane) is row
+                                    and self.tokens.get(token) is item and row['used']
+                                    and self.bridge._incarnation == item['incarnation']
+                                    and (valid is None or valid()))
+
+                        record_current = parsed.get('_record_current')
+                        guard = ({'authorize': lambda: current() and record_current()}
+                                 if callable(record_current) else {})
+                        try:
+                            await self.bridge.approval_keys_locked(pane, keys, proof=proof, **guard)
+                        except ApprovalNotSent as exc:
+                            if (exc.reason != 'screen_revision_changed' or parsed['kind'] != 'permission'
+                                    or not isinstance(snapshot['identity'][-1], tuple)):
+                                raise
+
+                            await self._redrawn_permission_keys(
+                                pane, keys, snapshot, row, proof=proof, check=check, current=current)
                     result = dict(state='sent', message='Response sent · Waiting for terminal', logWarning=warning)
-        except ApprovalNotSent:
+        except ApprovalNotSent as exc:
             # Admission/revision checks failed before any possible key byte.
             # A fresh inspect may offer this unchanged approval again.
             if row is not None:
                 row['used'] = False
+            refusal_reason = exc.reason
             result = dict(state='refused', message='Response not sent — terminal changed or input refused', retryable=True)
         except (Exception, asyncio.CancelledError):
             result = dict(state='unknown' if started else 'refused',
                           message='Outcome unknown — check terminal' if started else 'Response not sent', retryable=not started)
         if row is not None and started:
-            result['logWarning'] = self._log(pane, operation, choice, keys, result['state'], record_digest) or result.get('logWarning', False)
+            log_warning = self._log(pane, operation, choice, keys, result['state'], record_digest,
+                                    refusal_reason=refusal_reason)
+            result['logWarning'] = log_warning or result.get('logWarning', False)
         if row is not None and row['used']:
             row['result'] = result
             parsed = row.get('parsed')

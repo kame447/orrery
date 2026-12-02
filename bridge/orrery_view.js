@@ -325,43 +325,46 @@ function layoutAgents(live,dimensions){
     singletons:isolated,components};
 }
 
-/* The vertical rank is determined only by the real spawn forest. Mail
-   components are metadata, never a placement constraint. Lay out roots
-   together, then their children in parent order. A dense rank may occupy
-   several rows, but those rows stay in the same explicitly marked band. */
-function layoutHierarchyAgents(live,dimensions){
+/* Each spawn tree gets a block of depth bands. Mail components remain
+   metadata, and isolated roots share a grid below the trees. */
+function layoutHierarchyAgents(live,dimensions,rowWidth=dimensions.width){
   const forest=buildForest(live),components=connectedComponents(forest);
   const componentOf=new Map();
   components.forEach(component=>component.forEach(name=>componentOf.set(name,component[0])));
-  const roots=[...forest.trees,...forest.singletons].sort((a,b)=>a.localeCompare(b));
-  const levels=[];
-  for(let level=roots;level.length;level=level.flatMap(name=>forest.children.get(name))){
-    levels.push(level);
-  }
+  const blocks=forest.trees.map(root=>[root]);
+  if(forest.singletons.length)blocks.push(forest.singletons);
   const pitchX=Math.max(dimensions.treePitchX,dimensions.captionWidth+4);
   const pitchY=Math.max(dimensions.treePitchY,dimensions.nodeAbove+dimensions.captionTop+dimensions.captionHeight+2);
   // Leave a clear, clickable stretch of each lineage edge below the parent caption.
   const rankGap=dimensions.large?0:16;
-  const widest=Math.max(0,...levels.map(level=>level.length));
-  // Keep a small team in one row per rank even in a narrow rail. Dense
-  // ranks may wrap, rather than shrinking their names to unreadable sizes.
-  const columns=Math.max(1,Math.min(3,widest),1+Math.floor((dimensions.width-2*dimensions.xPadding)/pitchX));
-  const rowsByRank=levels.map(level=>{
-    const count=Math.ceil(level.length/columns),length=Math.ceil(level.length/count);
-    return Array.from({length:count},(_,i)=>level.slice(i*length,(i+1)*length));
-  });
-  const rows=rowsByRank.flat();
-  const maxRow=Math.max(1,...rows.map(row=>row.length));
+  const blockGap=Math.max(rankGap*2,pitchY/2);
+  const columns=Math.max(1,1+Math.floor((rowWidth-2*dimensions.xPadding)/pitchX));
+  const bands=[];
+  let nextY=0,maxRow=1;
+  for(const roots of blocks){
+    if(bands.length)nextY+=blockGap;
+    let rank=0;
+    for(let level=roots;level.length;level=level.flatMap(name=>forest.children.get(name))){
+      if(rank)nextY+=rankGap;
+      // Keep small ranks on one row. Dense ranks wrap at the actual pane width.
+      const count=level.length<=3?1:Math.ceil(level.length/columns);
+      const length=Math.ceil(level.length/count);
+      const rows=Array.from({length:count},(_,i)=>level.slice(i*length,(i+1)*length));
+      bands.push({rank,offset:nextY,rows});
+      maxRow=Math.max(maxRow,length);
+      nextY+=rows.length*pitchY;
+      rank++;
+    }
+  }
   const width=Math.max(dimensions.width,2*dimensions.xPadding+(maxRow-1)*pitchX);
-  const spanY=Math.max(0,rows.length-1)*pitchY+Math.max(0,levels.length-1)*rankGap;
+  const spanY=Math.max(0,nextY-pitchY);
   const height=Math.max(dimensions.height,dimensions.topPadding+dimensions.bottomPadding+spanY);
   const top=dimensions.topPadding+(height-dimensions.topPadding-dimensions.bottomPadding-spanY)/2;
   const positions=new Map(),rankBands=[];
-  let rowIndex=0;
-  rowsByRank.forEach((rankRows,rank)=>{
-    const firstY=top+rowIndex*pitchY+rank*rankGap;
-    rankRows.forEach(row=>{
-      const y=top+rowIndex++*pitchY+rank*rankGap;
+  bands.forEach(({rank,offset,rows})=>{
+    const firstY=top+offset;
+    rows.forEach((row,rowIndex)=>{
+      const y=firstY+rowIndex*pitchY;
       row.forEach((name,i)=>{
         const agent=forest.byName.get(name);
         positions.set(name,{x:width/2+(i-(row.length-1)/2)*pitchX,y,rank,
@@ -369,7 +372,7 @@ function layoutHierarchyAgents(live,dimensions){
           working:agent.act_state==='work'});
       });
     });
-    rankBands.push({rank,firstY,lastY:top+(rowIndex-1)*pitchY+rank*rankGap,rows:rankRows.length});
+    rankBands.push({rank,firstY,lastY:firstY+(rows.length-1)*pitchY,rows:rows.length});
   });
   return {width,height,positions,rankBands,parentOf:forest.parentOf,trees:forest.trees,
     singletons:components.filter(component=>component.length===1).map(component=>component[0]),components};
@@ -475,9 +478,9 @@ function telemetryMiniLayout(subset,focus,dimensions){
   });
   return {width,height,positions,parentOf,networkFocus:focus};
 }
-function rankedMiniLayout(live,dimensions){
+function rankedMiniLayout(live,dimensions,rowWidth){
   const [pitchX,pitchY]=captionClearance(dimensions);
-  return layoutHierarchyAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY});
+  return layoutHierarchyAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY},rowWidth);
 }
 function fitMiniTree(live,dimensions){
   const [pitchX,pitchY]=captionClearance(dimensions);
@@ -551,7 +554,7 @@ function fitMiniScene(live,width,height,visibleActions){
   for(;;){
     const dimensions={...MINI,captionWidth,captionWidths:subset?captions:null,captionTop,captionHeight,nodeAbove,nodeScale,nameSize,
       xPadding,topPadding,bottomPadding,showRoles:miniAppearance.showRoles,width:width/scale*zoom,height:height/scale*zoom};
-    const layout=miniMode==='hierarchy'?rankedMiniLayout(live,dimensions):
+    const layout=miniMode==='hierarchy'?rankedMiniLayout(live,dimensions,width/scale):
       subset?telemetryMiniLayout(subset,miniFocusName,dimensions):fitMiniTree(live,dimensions);
     if(layout&&layout.width<=dimensions.width+.01&&layout.height<=dimensions.height+.01)return {layout,dimensions,zoom};
     if(scale>MINI_MIN_FIT_SCALE)scale=Math.max(MINI_MIN_FIT_SCALE,scale/1.12);
@@ -942,6 +945,23 @@ function drawAgentCaption(group,{agent,x,y},dimensions,provider,showTitle=true,a
   caption.appendChild(text);
   group.appendChild(caption);
 }
+function paintDecodeRing(group,agent){
+  const tps=agent&&agent.decode_active===true&&Number.isFinite(agent.decode_tps)&&agent.decode_tps>0
+    ?agent.decode_tps:null;
+  if(tps===null){
+    group.removeAttribute('data-decode-active');
+    group.style.removeProperty('--decode-spin');
+    group.style.removeProperty('--decode-ring-weight');
+    group.style.removeProperty('--decode-glow');
+    return;
+  }
+  const clamp=(value,lo,hi)=>Math.min(hi,Math.max(lo,value));
+  const log2=Math.log2;
+  group.style.setProperty('--decode-spin',clamp(6.0-1.2*log2(tps/4),0.8,6.0).toFixed(2)+'s');
+  group.style.setProperty('--decode-ring-weight',clamp(1.0+1.4*log2(tps/10),0.9,2.8).toFixed(2)+'px');
+  group.style.setProperty('--decode-glow',clamp(0.06+0.10*log2(tps/10),0.04,0.30).toFixed(3));
+  group.setAttribute('data-decode-active','');
+}
 function drawMiniAgent(target,defs,position,index,dimensions){
   const {agent,x,y,hue,working}=position;
   const action=OC.pendingAgentAction(agent.name);
@@ -958,6 +978,7 @@ function drawMiniAgent(target,defs,position,index,dimensions){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent,action||stateOf(agent));
+  paintDecodeRing(group,agent);
   OC.bindMiniAgentDetail?.(group);
   const scale=dimensions.nodeScale;
   const face=scale===1?group:svgEl('g',{transform:`translate(${x} ${y}) scale(${scale}) translate(${-x} ${-y})`});
@@ -1019,6 +1040,7 @@ function drawPlanetAgent(target,defs,position,index){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent);
+  paintDecodeRing(group,agent);
   group.appendChild(svgEl('circle',{class:'orrery-hit',cx:x,cy:y,r:radius+8}));
   group.appendChild(svgEl('circle',{
     class:'planet-portrait-fallback',cx:x,cy:y,r:portraitRadius,
