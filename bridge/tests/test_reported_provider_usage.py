@@ -58,6 +58,59 @@ def test_a_reported_provider_keeps_last_windows_as_stale_when_dashboard_fails():
     assert all(url.endswith("/api/quotas") for url in dashboard.urls)
 
 
+def test_quota_window_freshness_survives_conversion_cache_and_refresh(monkeypatch):
+    import orrery_backend as ob
+
+    clock = [1000.0]
+    monkeypatch.setattr(ob.time, "time", lambda: clock[0])
+    current = dict(id="five_hour", label="5h", remaining_percent=86, value_status="current",
+                   observed_at=1000, resets_at=1100)
+    previous = dict(id="model-fable", label="Fable", remaining_percent=8, value_status="previous",
+                    observed_at=900, resets_at=1020)
+    unknown = dict(id="model-haiku", label="Haiku", remaining_percent=99, value_status="unknown",
+                   observed_at=800)
+    entry = dict(provider="claude", status="ok", observed_at=1000, buckets=[current, previous, unknown])
+    dashboard = Dashboard({"providers": [entry, QUOTAS[1]]})
+    request = request_for(dashboard)
+
+    def read():
+        claude = get_usage(request)[0]
+        return claude["status"], {
+            window["id"]: (window["value_status"], window["observed_at"],
+                           window.get("remaining_percent"))
+            for window in claude["windows"]
+        }
+
+    assert read() == ("ok", {
+        "five_hour": ("current", 1000, 86),
+        "model-fable": ("previous", 900, 8),
+        "model-haiku": ("unknown", 800, None),
+    })
+    clock[0] = 1020  # reset crosses while the provider snapshot is still cached
+    assert read() == ("ok", {
+        "five_hour": ("current", 1000, 86),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+    assert len(dashboard.urls) == 1
+
+    dashboard.payload = None
+    request.query = {"refresh": "1"}
+    assert read() == ("stale", {
+        "five_hour": ("previous", 1000, 86),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+    # Telemetry can invalidate a value without a newer observation timestamp.
+    dashboard.payload = {"providers": [{**entry, "status": "stale",
+        "buckets": [{**window, "value_status": "unknown"} for window in entry["buckets"]]}, QUOTAS[1]]}
+    assert read() == ("stale", {
+        "five_hour": ("unknown", 1000, None),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+
+
 @pytest.mark.parametrize("provider", ["claude", "codex", "opencode-go"])
 @pytest.mark.parametrize("recovery", ["refresh", "ttl"])
 def test_failed_refresh_stays_stale_until_a_successful_read(monkeypatch, provider, recovery):
