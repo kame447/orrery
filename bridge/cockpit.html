@@ -9984,9 +9984,10 @@ function paintSpawnBrowser(modes){
     !modes.includes('temporary')?(spawnUsesManagedScreen()?
       'Install Google Chrome or Chromium and Node.js inside WSL to use Temporary Chrome.':
       'Install Node.js and npx to use Temporary Chrome.'):
-    spawnUsesManagedScreen()?'My Chrome needs Windows Node.js with npm and Chrome remote debugging.':
-    'My Chrome is unavailable for this launch.';
-  spawnBrowserUse.title='Browser: '+spawnBrowserLabel(spawnBrowserMode)+(modes.length<spawnBrowserChoices.length?'. '+limited:'');
+    !modes.includes('personal')?(spawnUsesManagedScreen()?
+      'My Chrome needs Windows Node.js with npm and Chrome remote debugging.':
+      'My Chrome is unavailable for this launch.'):'';
+  spawnBrowserUse.title='Browser: '+spawnBrowserLabel(spawnBrowserMode)+(limited?'. '+limited:'');
   spawnBrowserUse.setAttribute('aria-label',spawnBrowserUse.title);
   for(const [mode,button] of spawnBrowserChoices){
     button.hidden=!modes.includes(mode);
