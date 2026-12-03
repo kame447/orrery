@@ -3599,7 +3599,7 @@
       }
     }
   },
-  "inventory_digest": "dfebc859ded5ff17f9d00f1baaff39ff109136d18a8eec582173e2453b617306",
+  "inventory_digest": "e92a2c5c44aaa92017cb402422547f3c007bfc4d9a6d4dc221b033c034c839f0",
   "rules": {
     "dynamic": "immutable pre-apply eligible-element snapshot",
     "glow": "classified selector/property declaration surfaces; mutate mode=scale components",
@@ -3611,9 +3611,9 @@
     "visibility": "pre-apply rendered nonzero box intersecting viewport"
   },
   "rules_digest": "6c99e073c50d75792d183cd0daa1a345398f7e51e2032df7f377746fb98b7125",
-  "source_digest": "6d4c9a8d851f28533eef3435776ec7ae49101d75c975a477817f238c71fe2bb1",
+  "source_digest": "429cea6a3bafd5f296cfc8b96c10cc4dabf2a418a032a0869ee5aef2ccd98907",
   "source_files": {
-    "bridge/cockpit.html": "6cf75b7cce71bf6b51c27fa73161bb12dd3d9df5b7ff36f39235cfcbaef85e74",
+    "bridge/cockpit.html": "645b13982113203cd882c5717992af7366d153e3d62b90f4b554b6613ac9c65a",
     "bridge/mail_view.css": "2290150b6e944c57194f5ec3200fda98d3c1f94d057a78a32395ab028c7be924",
     "bridge/orrery_view.css": "1ed647e68a0e856403545f04dbfb5d331fb7c4e1b8fef3ccc94d18cfc76d6775"
   },
