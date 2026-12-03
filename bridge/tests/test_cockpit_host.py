@@ -271,7 +271,7 @@ def test_the_shortcuts_are_wired_to_the_page_and_the_terminal():
 
 def test_fresh_output_gap_uses_actual_caller_to_stop_only_affected_session_and_reattach():
     html = COCKPIT.read_text(encoding="utf-8")
-    names = ('setGroupState', 'forgetSession', 'freshOutputIncomplete',
+    names = ('setGroupState', 'forgetSession', 'freshOutputIncomplete', 'isUnobservedNativeAgent',
              'requestAttach', 'resetSession', 'handle', 'connect')
     functions = []
     for name in names:
@@ -298,6 +298,7 @@ function removeSplitSessionState(){} function removeSessionGroup(s){groups.delet
 function renderStage(){} function refreshHeaderStats(){} function refreshSessionGroup(){}
 function showToast(message,isError){toasts.push({message,isError});}
 function paneSessionAllowed(){return true;} function occupiedSessions(){return new Set([...attachedSessions,...requestedSessions]);}
+function currentAgentNamed(name){return availableSessions.has(name)?{name,running:true}:null;}
 function activeSession(){return null;} function send(payload){sent.push(payload);return true;}
 function createPane(session,meta){panes.set(meta.paneId,{session});}
 function focusSession(){} function focusSplitSession(){} function applyAutoClaims(){}
