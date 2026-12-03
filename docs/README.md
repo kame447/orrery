@@ -1,4 +1,4 @@
-# ドキュメント索引
+# ドキュメントの索引
 
 [English](en/README.md) · [README](../README.md)
 
