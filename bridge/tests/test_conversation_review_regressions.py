@@ -242,6 +242,7 @@ def test_follow_grid_is_not_resized_by_open_close_or_disable(cockpit):
 
 def test_same_name_provider_and_binding_changes_clear_previous_records(cockpit):
     js, wait, client, requests, enable = cockpit
+    stable_roster(js)
     enable()
     js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});currentAgents[0].transcript_path='/fixture/two.jsonl';document.dispatchEvent(new Event('oc:agents'))")
     assert js("document.querySelectorAll('.conversation-event').length") == 0
@@ -263,6 +264,7 @@ def retry_backend(query):
 def test_retry_reads_latest_http_page_without_the_failed_cursor(cockpit):
     js, wait, _, _, enable = cockpit
     stable_roster(js)
+    select_default_view(js, 'terminal')
     wait("typeof OrreryConversationSource!=='undefined'")
     js('window.originalRead=OrreryConversationSource.Source.prototype.read')
     enable(count=1)
@@ -483,6 +485,7 @@ def test_pane_status_is_noninteractive_text_separate_from_buttons(cockpit):
 
 def test_provider_labels_snapshot_rewrite_and_native_binding_changes_clear(cockpit):
     js,wait,client,requests,enable=cockpit
+    stable_roster(js)
     enable(mode='snapshot',count=1)
     js("""OrreryConversationSource.Source.prototype.read=async()=>({ok:true,agent:'ReviewFixture',provider:'hermes',mode:'snapshot',events:[{id:'same',kind:'text',role:'assistant',text:'first'}],after:'snapshot',notice:'Active segment'});conversationView.refresh()""")
     wait("document.querySelector('.conversation-text').textContent==='first'")
