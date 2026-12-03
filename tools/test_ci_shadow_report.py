@@ -5,10 +5,10 @@ import pytest
 from scripts.ci_shadow_report import FULL, report
 
 
-def results(directory, step, seconds, cases):
+def results(directory, step, seconds, cases, *, classname="synthetic"):
     suite = ElementTree.Element("testsuite", time=str(seconds))
     for name, *outcomes in cases:
-        case = ElementTree.SubElement(suite, "testcase", classname="synthetic", name=name)
+        case = ElementTree.SubElement(suite, "testcase", classname=classname, name=name)
         for outcome in outcomes:
             if outcome:
                 ElementTree.SubElement(case, outcome)
@@ -31,6 +31,22 @@ def test_shadow_report_detects_skipped_and_outside_failures(tmp_path):
     assert "cases with different outcomes: **1**" in summary
     assert "descriptor failures outside the candidate: **1**" in summary
     assert "Full minus candidate pytest step time: **14.00 s**" in summary
+
+
+def test_decode_ring_failure_counts_on_both_sides_when_bridge_skips_it(tmp_path):
+    name = "test_decode_throughput_shapes_the_mini_motion_ring"
+    classname = "tests.test_mini_decode_ring"
+    results(tmp_path, "mini-graph", 2, [(name, "failure")], classname=classname)
+    results(tmp_path, "bridge", 3, [(name, "skipped")], classname=classname)
+    results(tmp_path, "bridge-e2e", 5, [("transport", None)])
+    results(tmp_path, "tools", 2, [("docs", None)])
+    results(tmp_path, "hygiene", 1, [("docs", None)])
+
+    summary = report(tmp_path, "mini-graph", "success", "a" * 40)
+    assert "| Candidate | 2 | 1 | 3.00 |" in summary
+    assert "| Full suite | 3 | 1 | 12.00 |" in summary
+    assert "pytest failures outside the candidate: **0**" in summary
+    assert "cases with different outcomes: **0**" in summary
 
 
 def test_teardown_error_counts_even_when_the_test_was_skipped(tmp_path):
@@ -68,17 +84,35 @@ def test_full_candidate_reuses_full_results(tmp_path):
 
 
 @pytest.mark.parametrize("scope", ["backend", "transport", "startup"])
-def test_fork_focused_scopes_compare_with_the_full_suite(tmp_path, scope):
-    for step in FULL:
-        cases = [("shared", "failure")] if step == "bridge" else [(step, None)]
-        results(tmp_path, step, 1, cases)
+def test_focused_candidate_compares_hygiene_and_focused_against_full(tmp_path, scope):
     results(tmp_path, "hygiene", 1, [("docs", None)])
-    results(tmp_path, "focused", 2, [("shared", None)])
+    results(tmp_path, "focused", 2, [
+        ("ordinary", "failure"), ("e2e", None), ("candidate-only", None), ("outside", "skipped"),
+    ])
+    results(tmp_path, "mini-graph", 4, [("graph", None)])
+    results(tmp_path, "bridge", 8, [("ordinary", None), ("outside", "failure")])
+    results(tmp_path, "bridge-e2e", 5, [("e2e", "failure")])
+    results(tmp_path, "tools", 2, [("docs", None)])
 
     summary = report(tmp_path, scope, "success", "a" * 40)
-    assert "| Candidate | 2 | 0 | 3.00 |" in summary
-    assert "pytest failures outside the candidate: **0**" in summary
-    assert "cases with different outcomes: **1**" in summary
+    assert f"candidate `{scope}`" in summary
+    assert "| Candidate | 4 | 1 | 3.00 |" in summary
+    assert "| Full suite | 5 | 2 | 19.00 |" in summary
+    assert "pytest failures outside the candidate: **1**" in summary
+    assert "cases with different outcomes: **2**" in summary
+    assert "Full minus candidate pytest step time: **16.00 s**" in summary
+
+
+def test_unknown_scope_is_rejected_before_loading_reports(tmp_path):
+    with pytest.raises(ValueError, match="Unknown test scope: 'future'"):
+        report(tmp_path, "future", "success", "a" * 40)
+
+
+def test_focused_candidate_requires_the_focused_report(tmp_path):
+    for step in (*FULL, "hygiene"):
+        results(tmp_path, step, 1, [(step, None)])
+    with pytest.raises(FileNotFoundError, match=r"focused\.xml"):
+        report(tmp_path, "backend", "success", "a" * 40)
 
 
 def test_missing_report_cannot_count_as_a_success(tmp_path):

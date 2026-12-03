@@ -89,9 +89,9 @@ jobs:
           MODE: ${{ steps.scope.outputs.mode }}
         run: |
           if [[ "$MODE" == selected ]]; then
-            python -m pip install pytest
+            python -m pip install pytest PyYAML
           else
-            python -m pip install -r bridge/requirements.txt pytest pytest-asyncio -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+            python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
           fi
 
       - name: Prepare test reports
@@ -115,7 +115,7 @@ jobs:
           export "$browser"
           export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
           python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/mini-graph.xml" \
-            tests/test_mini_edge_geometry.py tests/test_mini_graph_expand.py \
+            tests/test_mini_decode_ring.py tests/test_mini_edge_geometry.py tests/test_mini_graph_expand.py \
             tests/test_mini_orrery_selection.py tests/test_local_provider_badge.py \
             tests/test_network_connectivity_browser.py \
             tests/test_button_language.py tests/test_button_language_browser.py \
@@ -146,6 +146,8 @@ jobs:
         id: bridge
         if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         working-directory: bridge
+        env:
+          ORRERY_TEST_CDP_TIMEOUT: "60"
         run: python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/bridge.xml" tests
 
       # Not named test_*, so the step above does not collect it. Its v2

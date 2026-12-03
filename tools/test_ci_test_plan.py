@@ -61,6 +61,20 @@ def test_only_adopted_index_pr_gets_selected(index_pr):
     assert choose_plan({**index_pr, "REQUESTED_TEST_MODE": ""}) == Plan("shadow", "docs")
 
 
+def test_adopted_master_index_pr_is_selected_only_when_explicitly_enabled(index_pr):
+    master_pr = {**index_pr, "PR_BASE_REF": "master"}
+    assert choose_plan(master_pr) == SELECTED
+    assert choose_plan({**master_pr, "REQUESTED_TEST_MODE": "shadow"}) == FULL
+    assert choose_plan({**master_pr, "REQUESTED_TEST_MODE": ""}) == FULL
+
+
+def test_master_code_change_remains_full_even_when_selected_is_requested(repo):
+    root, base = repo
+    write(root, "bridge/backend.py", "# Changed implementation\n")
+    env = pr_checkout(base, commit_changes())
+    assert choose_plan({**env, "PR_BASE_REF": "master"}) == FULL
+
+
 def test_index_pr_fixture_preserves_callers_git_repository(tmp_path, monkeypatch, request):
     caller = tmp_path / "caller"
     caller_home = tmp_path / "caller-home"
@@ -171,7 +185,6 @@ def test_index_change_type_must_be_regular_modification(repo, change):
     ("GITHUB_EVENT_NAME", "schedule"),
     ("GITHUB_EVENT_NAME", "workflow_dispatch"),
     ("GITHUB_EVENT_NAME", "pull_request_target"),
-    ("PR_BASE_REF", "master"),
     ("PR_BASE_REF", "other"),
     ("PR_HEAD_REPOSITORY", "other/orrery"),
     ("GITHUB_REPOSITORY", "gyroid-eth/orrery"),
@@ -255,7 +268,7 @@ def test_shadow_aggregate_rejects_missing_comparison(index_pr):
 
 @pytest.mark.parametrize("override", [
     {"GITHUB_EVENT_NAME": "workflow_dispatch"},
-    {"PR_BASE_REF": "master"},
+    {"PR_BASE_REF": "master", "REQUESTED_TEST_MODE": "shadow"},
     {"REQUESTED_TEST_MODE": "shadow"},
 ])
 def test_aggregate_rejects_selected_outputs_from_an_ineligible_run(index_pr, override):

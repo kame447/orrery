@@ -11,6 +11,7 @@ from scripts.ci_test_scope import FOCUSED, MODIFIED, pull_request_scope, raw_dif
 
 FORK = "kame447/orrery"
 SYNC = "sync/full-upstream-align-20261129"
+SELECTED_BASES = {SYNC, "master"}
 DOCUMENT_INDEXES = {b"docs/README.md", b"docs/en/README.md"}
 SCOPES = {"all", "docs", "mini-graph", *FOCUSED}
 
@@ -54,7 +55,14 @@ def is_index_only_merge(base: str, head: str, checkout: str) -> bool:
 
 
 def choose_plan(env: Mapping[str, str]) -> Plan:
-    if env.get("GITHUB_EVENT_NAME") != "pull_request" or env.get("PR_BASE_REF") == "master":
+    if env.get("GITHUB_EVENT_NAME") != "pull_request":
+        return FULL
+
+    base_ref = env.get("PR_BASE_REF")
+    requested = env.get("REQUESTED_TEST_MODE")
+    # Master PRs stay full by default. Only the explicitly enabled, verified
+    # index-only plan may select tests after the rollout is present on master.
+    if base_ref == "master" and requested != "selected":
         return FULL
 
     base, head = env.get("PR_BASE", ""), env.get("PR_HEAD", "")
@@ -62,12 +70,12 @@ def choose_plan(env: Mapping[str, str]) -> Plan:
     print(f"Test scope {scope}: {reason}", file=sys.stderr)
     if scope not in SCOPES:
         return FULL
-    if env.get("REQUESTED_TEST_MODE") != "selected":
+    if requested != "selected":
         return Plan("shadow", scope)
     if (
         scope == "docs"
         and env.get("GITHUB_REPOSITORY") == env.get("PR_HEAD_REPOSITORY") == FORK
-        and env.get("PR_BASE_REF") == SYNC
+        and base_ref in SELECTED_BASES
         and is_index_only_merge(base, head, env.get("GITHUB_SHA", ""))
     ):
         return SELECTED

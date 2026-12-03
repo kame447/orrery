@@ -15,6 +15,7 @@ DOC_SUFFIXES = (b".md", b".png", b".jpg", b".jpeg", b".gif", b".webp", b".svg")
 BRIDGE_TEST_DOCUMENTS = {b"CREDITS.md", b"docs/install.md", b"docs/en/install.md"}
 GRAPH_SOURCES = {b"bridge/orrery_view.js", b"bridge/orrery_view.css"}
 GRAPH_TESTS = {
+    b"bridge/tests/test_mini_decode_ring.py",
     b"bridge/tests/test_mini_edge_geometry.py",
     b"bridge/tests/test_mini_graph_expand.py",
     b"bridge/tests/test_mini_orrery_selection.py",

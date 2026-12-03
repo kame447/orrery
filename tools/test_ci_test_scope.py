@@ -1,9 +1,13 @@
-import subprocess
+from itertools import combinations
 from pathlib import Path
+import shlex
+import subprocess
+import sys
 
 import pytest
+import yaml
 
-from scripts.ci_test_scope import FOCUSED, classify, pull_request_scope
+from scripts.ci_test_scope import FOCUSED, GRAPH_TESTS, classify, pull_request_scope
 
 
 OLD = b"1" * 40
@@ -12,6 +16,11 @@ ZERO = b"0" * 40
 MODIFIED = b":100644 100644 " + OLD + b" " + NEW + b" M"
 ADDED = b":000000 100644 " + ZERO + b" " + NEW + b" A"
 DELETED = b":100644 000000 " + OLD + b" " + ZERO + b" D"
+FOCUSED_CHANGES = {
+    "backend": (b"bridge/tests/test_mobile_file.py", MODIFIED),
+    "transport": (b"bridge/tests/test_control_client_lifecycle.py", MODIFIED),
+    "startup": (b"scripts/start-cockpit.sh", MODIFIED.replace(b"100644", b"100755")),
+}
 
 
 def record(path, change=MODIFIED):
@@ -22,12 +31,10 @@ def record(path, change=MODIFIED):
     (record(b"README.en.md") + record(b"docs/screens/diagram.svg", ADDED), "docs"),
     (record(b"bridge/orrery_view.js") + record(b"bridge/tests/test_mini_edge_geometry.py", ADDED), "mini-graph"),
     (record(b"changelog.d/000001-example.md", ADDED) + record(b"bridge/orrery_view.css"), "mini-graph"),
+    (record(b"bridge/tests/test_mini_decode_ring.py"), "mini-graph"),
     (record(b"bridge/orrery_view.js") + record(b"bridge/cockpit.html"), "all"),
     (record(b"bridge/orrery_view.js") + record(b"docs/install.md"), "all"),
-    (record(b"bridge/tests/test_mobile_file.py"), "backend"),
     (record(b"bridge/mobile_file.py") + record(b"bridge/tests/test_mobile_file.py"), "all"),
-    (record(b"bridge/tests/test_control_client_lifecycle.py"), "transport"),
-    (record(b"scripts/start-cockpit.sh", MODIFIED.replace(b"100644", b"100755")), "startup"),
     (record(b"scripts/start-cockpit.sh", MODIFIED.replace(b"100644", b"100755", 1)), "all"),
     (record(b"bridge/mobile_file.py") + record(b"bridge/control_client_guard.py"), "all"),
     (record(b"README.md", DELETED), "all"),
@@ -52,10 +59,39 @@ def test_unknown_or_shared_path_runs_everything(path):
     assert classify(record(path))[0] == "all"
 
 
+def test_mini_graph_ci_runs_all_mapped_graph_tests():
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["tests"]["steps"]
+    step = next(step for step in steps if step.get("id") == "mini_graph")
+    commands = step["run"].replace("\\\n", " ").splitlines()
+    pytest_args = next(shlex.split(command) for command in commands if command.startswith("python -m pytest "))
+    assert step["working-directory"] == "bridge"
+    assert {path.decode().removeprefix("bridge/") for path in GRAPH_TESTS} <= set(pytest_args)
+
+
+@pytest.mark.parametrize("scope", FOCUSED_CHANGES)
+def test_focused_change_with_documentation(scope):
+    diff = record(*FOCUSED_CHANGES[scope])
+    assert classify(diff)[0] == scope
+    assert classify(diff + record(b"README.md"))[0] == scope
+    assert classify(diff + record(b"bridge/orrery_view.js"))[0] == "all"
+
+
+@pytest.mark.parametrize(("left", "right"), list(combinations(FOCUSED_CHANGES.values(), 2)))
+def test_mixed_focused_changes_run_everything(left, right):
+    assert classify(record(*left) + record(*right))[0] == "all"
+
+
 @pytest.mark.parametrize("scope", FOCUSED)
-def test_mapped_tests_exist(scope):
-    bridge = Path(__file__).resolve().parents[1] / "bridge"
-    assert all((bridge / target.split("::", 1)[0]).is_file() for target in FOCUSED[scope][1])
+def test_focused_cli_lists_tests_relative_to_bridge(scope):
+    root = Path(__file__).resolve().parents[1]
+    bridge = root / "bridge"
+    output = subprocess.check_output(
+        [sys.executable, "../scripts/ci_test_scope.py", "--tests", scope], cwd=bridge, text=True,
+    )
+    targets = output.splitlines()
+    assert targets == list(FOCUSED[scope][1])
+    assert all((bridge / target.split("::", 1)[0]).is_file() for target in targets)
 
 
 def test_uses_the_git_merge_base(isolated_git_repo):
