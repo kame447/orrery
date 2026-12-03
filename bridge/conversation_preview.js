@@ -301,7 +301,7 @@
             const show=()=>{
               if(!sourceView&&!doc){
                 // A drawing failure shows the file's own text, never an error in its place.
-                try{doc=markdown.renderDocument(data.text,create('div','conversation-preview-markdown'));}
+                try{doc=markdown.renderDocument(data.text,create('div','conversation-preview-markdown'),{obsidian:true});}
                 catch(_){doc=raw;toggle.disabled=true;toggle.title='Markdown view unavailable for this file';}
               }
               body.replaceChildren(sourceView?raw:doc);body.scrollTop=0;
