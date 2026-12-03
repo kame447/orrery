@@ -18,6 +18,7 @@ from aiohttp import ClientSession, WSMsgType, web
 
 import backend_lifecycle as lifecycle
 import orrery_backend as backend
+from control_server import PaneRecorder, history_file_path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = {"runtime_mode": "legacy"}
@@ -268,6 +269,60 @@ def test_shutdown_finishes_retiring_all_stale_fresh_recorders(monkeypatch):
             await asyncio.wait_for(closing if closing is not None else manager.close(), 3)
         assert calls == {name: ["restore", "stop", "flush"] for name in states}
         assert all(state.bridge._closed and not state.claimed_windows for state in states.values())
+
+    asyncio.run(run())
+
+
+def test_shutdown_flushes_a_legacy_recorder_already_retiring(tmp_path, monkeypatch):
+    async def run():
+        manager = backend.SessionBridgeManager("tmux", history_dir=tmp_path)
+        bridge = backend.SessionTmuxBridge(backend.ControlConfig(
+            "127.0.0.1", 0, "stale", "tmux", session_created=1, history_dir=tmp_path,
+        ))
+        recorder = PaneRecorder.create(80, 1)
+        recorder.feed("first history line\r\nlast history line\r\ncurrent line")
+        bridge._pane_recorders["%1"] = recorder
+        manager.states["stale"] = backend.SessionState(bridge=bridge)
+
+        async def empty_roster(_target):
+            return []
+
+        monkeypatch.setattr(backend, "shared_session_list", empty_roster)
+        # Keep the child process alive after TERM until close has
+        # cancelled the roster task that started retiring it.
+        program = (
+            "import signal, sys\n"
+            "signal.signal(signal.SIGTERM, lambda *_: print('terminating', flush=True))\n"
+            "print('ready', flush=True)\n"
+            "sys.stdin.read()\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", program],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True,
+        ) as child:
+            try:
+                assert await asyncio.wait_for(asyncio.to_thread(child.stdout.readline), 3) == "ready\n"
+                bridge.process = child
+                roster = manager._roster_task = asyncio.create_task(manager._reconcile_sessions())
+                assert await asyncio.wait_for(asyncio.to_thread(child.stdout.readline), 3) == "terminating\n"
+                assert not manager.states
+
+                closing = asyncio.create_task(manager.close())
+                try:
+                    await asyncio.wait_for(asyncio.gather(roster, return_exceptions=True), 3)
+                    assert roster.cancelled()
+                    closed_before_exit = closing.done()
+                finally:
+                    child.stdin.close()
+                await asyncio.wait_for(closing, 3)
+
+                history = history_file_path(tmp_path, "stale", "%1")
+                assert json.loads(history.read_text())["lines"] == ["first history line", "last history line"]
+                assert not closed_before_exit
+                assert child.returncode == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
 
     asyncio.run(run())
 

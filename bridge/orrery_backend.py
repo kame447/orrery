@@ -1359,7 +1359,7 @@ class SessionBridgeManager:
         self._lock = asyncio.Lock()
         self._closed = False
         self._roster_task: asyncio.Task[None] | None = None
-        self._fresh_retirements: set[asyncio.Task[None]] = set()
+        self._retirements: set[asyncio.Future[Any]] = set()
         self._legacy_epoch = 0
         self._legacy_peers: dict[WebSocketPeer, int] = {}
         self._legacy_retiring: list[tuple[SessionState, subprocess.Popen | None]] | None = None
@@ -1488,6 +1488,7 @@ class SessionBridgeManager:
             for item in sessions
         }
 
+        retirement = None
         async with self._lock:
             if self._closed:
                 return
@@ -1500,12 +1501,16 @@ class SessionBridgeManager:
                 or state.bridge.process is None
                 or state.bridge.process.poll() is not None
             ]
-
-        if stale_states:
-            await asyncio.gather(
-                *(self._stop_bridge(state) for state in stale_states),
-                return_exceptions=True,
-            )
+            if stale_states:
+                # Keep ownership visible to close() once the states are removed.
+                retirement = asyncio.gather(
+                    *(self._stop_bridge(state) for state in stale_states),
+                    return_exceptions=True,
+                )
+                self._retirements.add(retirement)
+                retirement.add_done_callback(self._retirements.discard)
+        if retirement is not None:
+            await asyncio.shield(retirement)
 
         for session, session_created in sorted(live_sessions.items()):
             try:
@@ -1609,8 +1614,8 @@ class SessionBridgeManager:
                 invalidate_shared_session_list(self.tmux_bin)
                 # Transfer ownership before close() can snapshot the registry.
                 retirement = asyncio.create_task(self._retire_fresh_bridges(stale))
-                self._fresh_retirements.add(retirement)
-                retirement.add_done_callback(self._fresh_retirements.discard)
+                self._retirements.add(retirement)
+                retirement.add_done_callback(self._retirements.discard)
         if retirement is not None:
             await asyncio.shield(retirement)
         for target in targets.values():
@@ -2090,7 +2095,7 @@ class SessionBridgeManager:
             roster_task = self._roster_task
             self._roster_task = None
             states = list(self.states.values()) + [state for state, _ in (self._legacy_retiring or [])]
-            fresh_retirements = tuple(self._fresh_retirements)
+            retirements = tuple(self._retirements)
             self.states.clear()
             self._legacy_peers.clear()
         try:
@@ -2101,7 +2106,7 @@ class SessionBridgeManager:
         finally:
             await asyncio.gather(
                 *(self._stop_bridge(state) for state in states),
-                *(asyncio.shield(retirement) for retirement in fresh_retirements),
+                *(asyncio.shield(retirement) for retirement in retirements),
                 return_exceptions=True,
             )
 
