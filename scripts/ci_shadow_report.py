@@ -6,14 +6,17 @@ from pathlib import Path
 import sys
 from xml.etree import ElementTree
 
+if __package__:
+    from .ci_test_scope import FOCUSED
+else:
+    from ci_test_scope import FOCUSED
+
 
 FULL = ("mini-graph", "bridge", "bridge-e2e", "tools")
 CANDIDATES = {
     "docs": ("hygiene",),
     "mini-graph": ("hygiene", "mini-graph"),
-    "backend": ("hygiene", "focused"),
-    "transport": ("hygiene", "focused"),
-    "startup": ("hygiene", "focused"),
+    **dict.fromkeys(FOCUSED, ("hygiene", "focused")),
     "all": FULL,
 }
 
@@ -53,6 +56,8 @@ def combine(reports: Iterable[Results]) -> Results:
 
 
 def report(directory: Path, scope: str, descriptor: str, sha: str) -> str:
+    if scope not in CANDIDATES:
+        raise ValueError(f"Unknown test scope: {scope!r}")
     if descriptor not in {"success", "failure"}:
         raise ValueError("The full descriptor result was not recorded")
     selected_steps = CANDIDATES[scope]
