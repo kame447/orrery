@@ -22,12 +22,19 @@ from test_reader_approval_folded import claude, screen, write_reader
 from test_runtime_target import deploy, endpoint
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('change', [
-    'none', 'quiet', 'quiet-old-record', 'command', 'selection', 'same-command-new-request', 'target',
+REDRAW_CASES = (
+    'none', 'command', 'selection', 'same-command-new-request', 'target',
     'late-screen', 'late-request', 'late-process', 'late-cancel', 'late-layout', 'before-first-byte',
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('change', 'rename_other_window'), [
+    *(pytest.param(change, False, id=change) for change in ('quiet', 'quiet-old-record', *REDRAW_CASES)),
+    *(pytest.param(change, True, id=f'{change}-unrelated-window-rename') for change in REDRAW_CASES),
 ])
-async def test_private_reader_permission_rechecks_output_during_commit(endpoint, monkeypatch, change):
+async def test_private_reader_permission_rechecks_output_during_commit(
+        endpoint, monkeypatch, change, rename_other_window):
     node = shutil.which('node')
     if node is None:
         pytest.skip('node is required for the synthetic terminal')
@@ -75,19 +82,36 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
     assert boundary.shared and boundary.transport
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, session, boundary,
                                                            history_dir=home / 'history'))
+    if rename_other_window:
+        other_window = tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', session + ':').strip()
+        renamed = asyncio.Event()
+        rename_notice = f'%window-renamed {other_window} '.encode()
+        handle_line = bridge._handle_line
+
+        def observe_rename(line):
+            handle_line(line)
+            if isinstance(line, bytes) and line.startswith(rename_notice):
+                renamed.set()
+
+        monkeypatch.setattr(bridge, '_handle_line', observe_rename)
     resolver = mobile.PaneResolver(boundary)
+    coordinator = backend.approval_coordinator(object(), bridge)
     proof_lock_states = []
     pulse = None
-    original_read = resolver.read
+    original_answer = coordinator.answer
     original_keys = bridge.approval_keys_locked
     original_command = bridge._approval_command_locked
     original_write = bridge._write_master
     observations = []
     screen_matches = None
 
-    def read(target, pane_id, deadline):
-        proof_lock_states.append(bridge._write_lock.locked())
-        return original_read(target, pane_id, deadline)
+    async def observed_answer(*args, check, **kwargs):
+        # Observe only commit admissions. Preview polling can also read the pane.
+        async def observed_check():
+            proof_lock_states.append(bridge._write_lock.locked())
+            return await check()
+
+        return await original_answer(*args, check=observed_check, **kwargs)
 
     async def wait_for_redraw(revision):
         async with asyncio.timeout(1):
@@ -127,6 +151,10 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
                 transcript('fixture-call-two')
             repaint()
         await wait_for_redraw(revision)
+        if rename_other_window:
+            tmux('rename-window', '-t', other_window, 'fixture-renamed')
+            async with asyncio.timeout(1):
+                await renamed.wait()
         if change == 'target':
             bridge.panes[pane] = replace(bridge.panes[pane], height=bridge.panes[pane].height - 1)
         return await original_keys(*args, **kwargs)
@@ -160,7 +188,7 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
             bridge._handle_line('%pane-mode-changed ' + pane)
         return await original_write(payload, **kwargs)
 
-    monkeypatch.setattr(resolver, 'read', read)
+    monkeypatch.setattr(coordinator, 'answer', observed_answer)
     monkeypatch.setattr(bridge, 'approval_keys_locked', guarded_keys)
     monkeypatch.setattr(bridge, '_approval_command_locked', observed_command)
     monkeypatch.setattr(bridge, '_write_master', observed_write)
@@ -219,6 +247,7 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
         assert log.exists(), (result, proof_lock_states, observations)
         assert command not in log.read_text()
         assert proof_lock_states.count(True) == (1 if change in {'quiet', 'quiet-old-record'} else 2)
+        assert all(proof_lock_states)
         if change not in {'none', 'quiet'}:
             assert result['state'] == 'refused'
             assert not keys.exists()
