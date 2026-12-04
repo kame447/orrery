@@ -10,6 +10,18 @@ ORRERY は、terminal を操作する画面の cockpit と、dashboard と agent
 
 ![cockpit は terminal を操作する画面、Telemetry は dashboard と agent graph の画面。cockpit は Telemetry の画面を埋め込める。agent は tmux の中で動き、両方の画面から見え、Mail で話す](images/cockpit_telemetry_relation.svg)
 
+```text
+ORRERY.app / browser
+        │ HTTP + WebSocket (:8791)
+        ▼
+ORRERY Python backend
+  ├─ tmux control mode ── local agent sessions
+  ├─ read-only SQLite ─── ORRERY Mail
+  └─ HTTP proxy ───────── ORRERY Telemetry dashboard (:8770)
+```
+
+cockpit の backend は Telemetry の `server.py` を import せず、独自の tmux・Mail・portrait handler と HTTP proxy を使います。Telemetry が止まっていても手元のターミナルは使えます。連携機能は接続状況を表示して操作を制限します。端末入力、window size の claim、spawn、EXIT はそれぞれ状態を変更します。責務の内訳は [Component](ARCHITECTURE.md#component) にあります。
+
 ## tmux との取り決め
 
 agent name と tmux session name の一致が roster jump の前提です。
@@ -37,7 +49,7 @@ Codex App runtime は tmux pane を持たないため、cockpit terminal から�
 
 ## Network と offline の条件
 
-frontend は runtime に jsDelivr から `xterm.js 5.5.0` と `addon-fit 0.10.0`、Google Fonts を読みます。network がない場合、font は fallback し、xterm script が取得できなければ terminal UI は成立しません。現行配布は完全 self-contained bundle ではありません。
+端末は同梱の `xterm.js 5.5.0`、`addon-fit 0.10.0`、`addon-web-links 0.11.0` を backend から読み込みます。Google Fonts に接続できないときはローカルのフォントに切り替わります。インストールと更新には配布元への接続が必要です。
 
 backend は localhost-only ですが認証 layer を持ちません。`/api/*` proxy、terminal input、spawn、EXIT、mail body、local directory browser を remote tunnel や reverse proxy で公開しないでください。
 

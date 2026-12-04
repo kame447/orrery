@@ -4,7 +4,7 @@
   const MESSAGES={
     claude_next_phase:'Claude history is unavailable through this protected fresh projection.',
     provider_unavailable:'This provider has no supported conversation reader.',
-    dashboard_upgrade_required:'This dashboard supports Codex history only. Claude, dsh and Hermes need telemetry API 35 or later.',
+    dashboard_upgrade_required:'Update ORRERY Telemetry to read this agent\'s history.',
     history_stale:'Previous conversation · this record predates the current launch. Its contents are hidden.',
     dsh_decoder_unavailable:'dsh is unsupported on this cockpit: install the pinned zstandard dependency.',
     history_format_unsupported:'This native history format is not supported.',
@@ -18,11 +18,14 @@
     dashboard_unavailable:'The telemetry dashboard could not answer. Retry in a moment.',
     reference_expired:'This reference expired or its conversation changed. Reload Reader and select it again.',
     preview_path_denied:'This file is outside the permitted preview folders.',
+    preview_outside_home:'This file is outside your home folder.',
+    preview_permission_denied:'OS permissions do not allow reading this file.',
     preview_type_denied:'This file type cannot be previewed safely.',
     preview_too_large:'This file exceeds the preview size or pixel limit.',
     preview_text_too_large:'This file exceeds the 131,072-character preview limit.',
     preview_not_text:'This file is binary or is not UTF-8 text.',
     preview_changed:'The file changed during this read. Select it again.',
+    preview_not_found:'Not found',
     preview_unavailable:'This file could not be opened.',
   };
   const REASONS=Object.create(null);
@@ -45,6 +48,13 @@
     if(!['history_unconfirmed','history_stale'].includes(payload.error))return own(MESSAGES,payload.error)||'Reader could not be loaded.';
     return own(REASONS,payload.reason_code)||(payload.error==='history_stale'?REASONS.receipt_predates_session:
       'Reader has no verified recording for this launch; retry after startup or use a newly launched child.');
+  }
+  function bindingIdentity(current={}){
+    const nativeClaude=['claude','claude-code'].includes(current.program)&&current.history_binding==='bound'&&
+      current.history_session_id&&current.transcript_path;
+    return JSON.stringify(['name','program','provider','history_binding','transcript_path','native_session_id',
+      'history_session_id','created','mail_instance_id','mail_agent_id','terminalPaneId']
+      .map(key=>current[key]??null).concat(nativeClaude?null:(current.history_receipt_ts??null)));
   }
   class Source {
     constructor(fetcher=root.fetch.bind(root)){this.fetcher=fetcher;}
@@ -78,17 +88,44 @@
       if(!response.ok||payload.ok!==true){const error=new Error(MESSAGES[payload.error]||'Preview is unavailable.');error.code=payload.error;throw error;}
       return payload;
     }
-    async pathRequest(url,body,{signal}={}){
+    stepDiff(ref,options){return this.stepReference('diff',ref,'Diff is unavailable.',options);}
+    stepCommand(ref,options){return this.stepReference('detail',ref,'Command details are unavailable.',options);}
+    async stepReference(endpoint,ref,message,{signal}={}){
+      const response=await this.fetcher('/telemetry/conversation/'+endpoint+'?'+new URLSearchParams({ref}),
+        {cache:'no-store',signal});
+      const payload=await response.json();
+      if(!response.ok||payload.ok!==true)throw new Error(MESSAGES[payload.error]||message);
+      return payload;
+    }
+    async pathRequest(url,body,{signal,background=false}={}){
       const response=await this.fetcher(url,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(body),cache:'no-store',signal});
+        body:JSON.stringify(body),cache:'no-store',signal,...(background&&{backgroundPreview:true})});
       const payload=await response.json();
       if(!response.ok||payload.ok!==true){const error=new Error(MESSAGES[payload.error]||payload.error||'Path is unavailable.');error.code=payload.error;throw error;}
       return payload;
     }
     async probePaths(texts,options){return (await this.pathRequest('/telemetry/conversation/path-probe',{texts},options)).paths;}
     pathPreview(path,options){return this.pathRequest('/telemetry/conversation/path-image',{path},options);}
+    mailPathPreview(path,options){return this.pathRequest('/telemetry/conversation/mail-path',{path},options);}
+    async documentMedia({document,target,wiki,media},{signal,metadata=false,background=false}={}){
+      const url='/telemetry/conversation/markdown-media?'+new URLSearchParams(media?{media}:{document,target,wiki:wiki?'1':'0'});
+      const response=await this.fetcher(url,{cache:'no-store',signal,method:metadata?'HEAD':'GET',
+        ...(background&&{backgroundPreview:true})});
+      if(!response.ok){
+        const code=response.headers.get('X-Orrery-Preview-Error');
+        throw new Error(MESSAGES[code]||'Preview unavailable');
+      }
+      if(metadata)return {url,mime:response.headers.get('Content-Type')};
+      return response.json();
+    }
+    documentLinks(document,links,options){
+      return this.pathRequest('/telemetry/conversation/markdown-note',{document,links},{...options,background:true});
+    }
+    documentNote({document,target,wiki},options){
+      return this.pathRequest('/telemetry/conversation/markdown-note',wiki===false?{document,target,wiki}:{document,target},options);
+    }
     revealPath(path,options){return this.pathRequest('/telemetry/reveal-path',{path,literal:true},options);}
   }
-  root.OrreryConversationSource=Object.freeze({Source,MESSAGES,REASONS,bindingMessage});
-  if(typeof module!=='undefined')module.exports={Source,MESSAGES,REASONS,bindingMessage};
+  root.OrreryConversationSource=Object.freeze({Source,MESSAGES,REASONS,bindingMessage,bindingIdentity});
+  if(typeof module!=='undefined')module.exports={Source,MESSAGES,REASONS,bindingMessage,bindingIdentity};
 })(typeof window==='undefined'?globalThis:window);

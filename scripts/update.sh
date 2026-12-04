@@ -23,6 +23,7 @@ CODEX_INTEGRATION_DIR="${AGENTSTACK_DIR}/integrations/codex_app"
 dry_run=false
 # ORRERY Mail on this update; always passed to install.sh explicitly.
 mail_mode=keep
+mail_explicit=false
 
 usage() {
   cat <<'EOF'
@@ -54,8 +55,8 @@ while [ $# -gt 0 ]; do
     --dry-run) dry_run=true ;;
     --mail)
       [ $# -ge 2 ] || { printf 'Missing value for --mail (auto|update|keep)\n' >&2; exit 2; }
-      mail_mode="$2"; shift ;;
-    --mail=*) mail_mode="${1#*=}" ;;
+      mail_mode="$2"; mail_explicit=true; shift ;;
+    --mail=*) mail_mode="${1#*=}"; mail_explicit=true ;;
     -h | --help) usage; exit 0 ;;
     *)
       printf 'Unknown option: %s\n\n' "$1" >&2
@@ -69,6 +70,11 @@ done
 case "$mail_mode" in
   auto | update | keep) ;;
   *) printf 'Unknown --mail value: %s (auto|update|keep)\n' "$mail_mode" >&2; exit 2 ;;
+esac
+# An environment keep is a deliberate choice, not this script's default. Only
+# the dry-run preflight uses this distinction; the real run keeps its behavior.
+case "${AGENTSTACK_MAIL_UPDATE:-}" in
+  keep) mail_explicit=true ;;
 esac
 
 say() { printf '%s\n' "$*"; }
@@ -112,6 +118,20 @@ PY
 )"
 [ -n "$telemetry_root" ] || fail "${INSTALL_STATE} does not say where orrery-telemetry was installed from." \
   "Run ./scripts/install.sh once in your orrery-telemetry checkout, then run this again."
+# Preserve the installed footprint. The installer defaults to Tier1, which
+# is not the same as updating a dashboard-only or scoped installation.
+# Records predating the tier field used the original default (Tier1).
+tier_arg="$("$python_bin" - "$INSTALL_STATE" <<'PY_TIER'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    tier = json.load(stream).get("tier", "tier1")
+flags = {"tier0": "--dashboard-only", "tier1": "", "tier2": "--scoped"}
+if not isinstance(tier, str) or tier not in flags:
+    sys.exit(1)
+print(flags[tier])
+PY_TIER
+)" || fail "Unknown installation tier in ${INSTALL_STATE}; nothing was updated." \
+  "Check the install record before updating; no new installation tier is selected automatically."
 # Ask git, so a linked worktree (whose .git is a file) counts as a checkout.
 telemetry_top="$(git -C "$telemetry_root" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$telemetry_top" ] || [ ! -x "${telemetry_root}/scripts/install.sh" ] \
@@ -280,6 +300,32 @@ child_window_setting() (
 
 export AGENTSTACK_AUTO_OPEN_CHILD="$(child_window_setting "${AGENTSTACK_DIR}/env.sh")"
 
+# ---------------------------------------------------------------- preflight
+# PR5a: a dry run prints the same read-only plan the Telemetry entry point
+# reports. It changes nothing and does not gate this preview yet; PR5c wires
+# the enforcement.
+if [ "$dry_run" = true ]; then
+  scope_plan="${telemetry_root}/bin/agentstack-scope-migrate"
+  say ""
+  if [ -x "$scope_plan" ]; then
+    say "Scope migration preflight (read-only):"
+    scope_rc=0
+    scope_args=(plan --home "$AGENTSTACK_DIR" --mail-mode "$mail_mode")
+    if [ "$mail_explicit" = true ] && [ "$mail_mode" = keep ]; then
+      scope_args+=(--keep-explicit)
+    fi
+    if [ -n "${AGENTSTACK_MAIL_DB:-}" ]; then
+      scope_args+=(--mail-db "$AGENTSTACK_MAIL_DB")
+    fi
+    AGENTSTACK_HOME="$AGENTSTACK_DIR" "$scope_plan" "${scope_args[@]}" || scope_rc=$?
+    if [ "$scope_rc" -ne 0 ]; then
+      note "scope preflight exited $scope_rc; this dry run changed nothing."
+    fi
+  else
+    note "this orrery-telemetry checkout has no scope preflight; nothing was called."
+  fi
+fi
+
 # ---------------------------------------------------------------- orrery-telemetry
 say ""
 say "Updating orrery-telemetry ..."
@@ -335,19 +381,22 @@ telemetry_install() {
         eval "export ${name}=\"\${saved_${name}}\""
       done
     fi
+    # Forward only a fixed, validated tier flag; never interpolate record data.
+    set --
+    [ -z "$tier_arg" ] || set -- "$tier_arg"
     # The Mail choice, in the form this install.sh understands.
     # (Read from the file, not by running it.)
     if grep -q -- '--mail auto|update|keep' ./scripts/install.sh 2>/dev/null; then
-      exec ./scripts/install.sh --mail "$mail_mode"
+      exec ./scripts/install.sh "$@" --mail "$mail_mode"
     fi
     case "$mail_mode" in
-      update) exec ./scripts/install.sh --update-mail ;;
-      *) export AGENTSTACK_MAIL_UPDATE="$mail_mode"; exec ./scripts/install.sh ;;
+      update) exec ./scripts/install.sh "$@" --update-mail ;;
+      *) export AGENTSTACK_MAIL_UPDATE="$mail_mode"; exec ./scripts/install.sh "$@" ;;
     esac
   )
 }
-printf '  run   cd %s && ./scripts/install.sh --mail %s   (with the saved settings in %s/env.sh)\n' \
-  "$telemetry_root" "$mail_mode" "$AGENTSTACK_DIR"
+printf '  run   cd %s && ./scripts/install.sh %s--mail %s   (with the saved settings in %s/env.sh)\n' \
+  "$telemetry_root" "${tier_arg:+$tier_arg }" "$mail_mode" "$AGENTSTACK_DIR"
 if [ "$dry_run" != true ] && ! telemetry_install; then
   fail "orrery-telemetry's install.sh failed (see its output above); the cockpit was not updated." \
     "Fix what it reports, then run this again."
@@ -405,6 +454,36 @@ for _ in range(10):
 PY
 )"
 
+cockpit_head="$(git -C "$COCKPIT_ROOT" rev-parse HEAD)"
+stale_cockpit_pid="$("$python_bin" - "${PORT:-${ORRERY_WSL_PORT:-8791}}" "$COCKPIT_ROOT" "$cockpit_head" <<'PY' 2>/dev/null || true
+import http.client
+import json
+import re
+import sys
+from contextlib import closing
+from pathlib import Path
+
+port, root, installed = sys.argv[1:]
+try:
+    port = int(port)
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid cockpit port")
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=2)) as connection:
+        connection.request("GET", "/telemetry/health")
+        response = connection.getresponse()
+        health = json.loads(response.read(1 << 16)) if response.status == 200 else None
+    if (isinstance(health, dict) and health.get("backend") == "ok"
+            and Path(health["root"]).resolve() == Path(root).resolve()
+            and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", health["commit"])
+            and health["commit"] != installed):
+        boot = re.fullmatch(r"\d+-([1-9]\d*)", health["boot"])
+        if boot and int(boot[1]) > 1:
+            print(boot[1])
+except (OSError, KeyError, TypeError, ValueError, http.client.HTTPException):
+    pass
+PY
+)"
+
 say ""
 say "=============================================================="
 say "  Updated."
@@ -414,12 +493,17 @@ say ""
 say "  The installer has restarted the dashboard. If it is not"
 say "  answering, check it with ${AGENTSTACK_DIR}/bin/agentstack-doctor"
 say "  and start it with ${AGENTSTACK_DIR}/dashboard/agentctl.sh start."
-say "  Restart the cockpit: press Ctrl-C in its window, then run"
-say "  ./scripts/start-cockpit.sh again."
+if [ -n "$stale_cockpit_pid" ]; then
+  stop_cockpit="ps -p $stale_cockpit_pid -o command= | grep -q '[o]rrery_backend\.py' && kill -TERM $stale_cockpit_pid"
+  note "ORRERY's backend is still running an older version."
+  say "  Mac: Quit ORRERY, run '$stop_cockpit' in Terminal, then reopen ORRERY."
+  say "  WSL: Close the Windows ORRERY app, run '$stop_cockpit' in Ubuntu, then reopen ORRERY from Start."
+  say "  If you started the cockpit from a terminal, run ./scripts/start-cockpit.sh again."
+fi
 say "=============================================================="
 if [ "$plugin_status" -ne 0 ]; then
   say ""
   say "  NG    The Codex plugin refresh failed (see its output above);"
-  say "        everything else was updated. See orrery-telemetry's docs/codex-app.md."
+  say "        everything else was updated. See https://github.com/gyroid-eth/orrery/blob/master/docs/en/codex-app.md."
   exit 1
 fi

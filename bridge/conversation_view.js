@@ -4,6 +4,10 @@
 (function(root){
   'use strict';
   const KEY='oc-term-conversation-enabled';
+  const AGY_PROGRAMS=new Set(['agy','antigravity','antigravity-cli','antigravity-agent']);
+  const READER_PROGRAMS=new Set(['codex','codex-cli','claude','claude-code','dsh','hermes',...AGY_PROGRAMS]);
+  const READER_UNAVAILABLE=new Set(['provider_unavailable','claude_next_phase','dashboard_upgrade_required',
+    'dsh_decoder_unavailable','history_format_unsupported']);
   const MAX_EVENTS=800,MAX_BYTES=2*1024*1024;
   // One Load earlier gathers about OLDER_EVENTS events with up to OLDER_READS
   // pages of OLDER_LIMIT (the server's cap). Tool calls and results are one
@@ -69,14 +73,18 @@
   // probe, and not the dashboard frame's automatic error report (/api/jserr):
   // nobody asked for those. From the NETWORK frame: the dashboard's actions.
   const USER_POSTS=new Set(['/telemetry/open-url','/telemetry/reveal-path','/telemetry/open-ghostty',
-    '/telemetry/spawn','/api/exit','/telemetry/conversation/reveal','/telemetry/conversation/path-image']);
+    '/telemetry/spawn','/api/exit','/telemetry/session-action','/telemetry/conversation/reveal','/telemetry/conversation/path-image','/telemetry/conversation/markdown-note',
+    '/telemetry/conversation/mail-path','/telemetry/clipboard/attachments']);
   const FRAME_POSTS=new Set(['/api/jump','/api/kill','/api/exit','/api/annotate','/api/spawn','/api/reactivate']);
-  const USER_GETS=new Set(['/telemetry/clipboard/files','/telemetry/conversation/preview']);
+  const USER_GETS=new Set(['/telemetry/clipboard/files','/telemetry/conversation/preview','/telemetry/conversation/markdown-media']);
   function userRequest(input,init,{frame=false,origin=root.location?.origin}={}){
     try{
       const url=new URL(typeof input==='string'?input:input.url,root.location.href);
       const method=String(init?.method||(typeof input==='string'?'GET':input.method)||'GET').toUpperCase();
       if(url.origin!==origin)return false;
+      // Markdown images load in the background. Opening one still yields held polls.
+      if(init?.backgroundPreview===true&&['/telemetry/conversation/path-image','/telemetry/conversation/markdown-media',
+         '/telemetry/conversation/markdown-note'].includes(url.pathname))return false;
       if(method==='GET')return USER_GETS.has(url.pathname);
       return (frame?FRAME_POSTS:USER_POSTS).has(url.pathname);
     }catch(_){return false;}
@@ -103,8 +111,11 @@
   const latestIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14m-6-6 6 6 6-6M5 21h14"/></svg>';
   const warningIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v.1"/></svg>';
   const retryIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>';
+  const referenceIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 18 16.5 7.5m-9 0h9v9"/></svg>';
+  const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
-  function mount({getContext,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,onReference=null}){
+  function mount({getContext,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -115,40 +126,54 @@
     panel.setAttribute('aria-label','Reader');
     panel.innerHTML='<div class="conversation-process" hidden><span class="conversation-process-dot" aria-hidden="true"></span><span class="conversation-process-label" role="status" aria-live="polite">Compacting context…</span><span class="conversation-process-time"></span></div><div class="conversation-body"><div class="conversation-thread">'+
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
-      '<button class="cockpit-control conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>Load earlier</button>'+
+      '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
-      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="conversation-activity-label" role="status" aria-live="polite"></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
-      '<div class="conversation-bottom" hidden><button class="cockpit-control pane-icon conversation-latest" type="button" title="Latest" aria-label="Latest">'+latestIcon+'</button></div></div>'+
+      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
+      '<div class="conversation-bottom" hidden><button class="oc-btn oc-btn--standard oc-btn--m conversation-latest" type="button" title="Latest" aria-label="Latest">'+(root.OrreryIcons?.markup('latest')||latestIcon)+'</button></div></div>'+
       '<aside class="conversation-preview" aria-label="Selected file preview" hidden></aside></div>';
     screen.appendChild(panel);
     const notices=document.createElement('span');notices.className='conversation-notices';notices.hidden=true;
     notices.innerHTML='<span class="conversation-toolbar" hidden><span class="conversation-status" role="status"></span>'+
       '<span class="conversation-status-label" aria-hidden="true"></span><span class="conversation-warning" aria-hidden="true">'+warningIcon+'</span>'+
-      '<button class="cockpit-control conversation-action conversation-retry" type="button" title="Retry" aria-label="Retry" hidden><span>Retry</span>'+retryIcon+'</button>'+
-      '<button class="cockpit-control conversation-notice-toggle" type="button" aria-haspopup="dialog" aria-expanded="false">'+warningIcon+'</button></span>'+
-      '<button class="conversation-mode" type="button" hidden>i</button>';
+      '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-retry" type="button" title="Retry" aria-label="Retry" hidden><span>Retry</span>'+(root.OrreryIcons?.markup('reboot')||retryIcon)+'</button>'+
+      '<button class="oc-btn oc-btn--quiet oc-btn--s conversation-notice-toggle" type="button" aria-haspopup="dialog" aria-expanded="false">'+(root.OrreryIcons?.markup('warning')||warningIcon)+'</button></span>'+
+      '<button class="oc-btn oc-btn--quiet oc-btn--s conversation-mode" type="button" hidden>'+(root.OrreryIcons?.markup('more')||'i')+'</button>';
     const noticeMenu=document.createElement('div');noticeMenu.className='conversation-notice-menu';noticeMenu.id=panelId+'-status';noticeMenu.hidden=true;
     noticeMenu.setAttribute('role','dialog');noticeMenu.setAttribute('aria-label','Reader status');noticeMenu.tabIndex=-1;
-    noticeMenu.innerHTML='<div class="conversation-notice-copy"></div><button class="cockpit-control conversation-menu-retry" type="button">Retry</button>';
+    noticeMenu.innerHTML='<div class="conversation-notice-copy"></div><button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-menu-retry" type="button">Retry</button>';
     document.body.appendChild(noticeMenu);
     let noticeControl=toggle,noticeTimer=0,noticeTemporary=false,menuAnchor=null;
     let noticeState={text:'',label:''},noticeOverlay=null;
     const expandButton=expandControl||document.createElement('button');
-    expandButton.type='button';expandButton.className='cockpit-control pane-icon conversation-expand';expandButton.hidden=true;
-    expandButton.innerHTML=expandIcon;expandButton.setAttribute('aria-controls',panelId);
+    expandButton.type='button';expandButton.className='oc-btn oc-btn--standard oc-btn--m conversation-expand';expandButton.hidden=true;
+    expandButton.innerHTML=root.OrreryIcons?.markup('expand')||expandIcon;expandButton.setAttribute('aria-controls',panelId);
     if(!expandControl)toggle.after(expandButton);
     const el=selector=>panel.querySelector(selector);
     const scroll=el('.conversation-scroll'),eventsEl=el('.conversation-events');
-    const replyButton=document.createElement('button');replyButton.type='button';replyButton.className='cockpit-control conversation-selection-reply';
-    replyButton.textContent='Reply with reference';replyButton.hidden=true;panel.append(replyButton);
+    const motion=root.OrreryConversationMotion?.mount({
+      visible:()=>opened&&presented&&!document.hidden,
+      follow:({settled=false}={})=>{
+        if(!opened||!presented||motion?.followingReply())return;
+        scroll.scrollTop=scroll.scrollHeight;
+        if(settled){position();remember(true);}
+      },
+      followReply:word=>{
+        const cue=word.getBoundingClientRect(),viewport=scroll.getBoundingClientRect();
+        if(cue.bottom>viewport.bottom-22)scroll.scrollTop+=cue.bottom-viewport.bottom+22;
+      },
+    });
+    const replyButton=document.createElement('button');replyButton.type='button';
+    replyButton.className='oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text conversation-selection-reply';
+    replyButton.innerHTML=(root.OrreryIcons?.markup('reply')||'')+'<span>Reply with reference</span>';replyButton.hidden=true;panel.append(replyButton);
     let selectedPassage=null,selectionFrame=0;
     function hideSelection(){replyButton.hidden=true;selectedPassage=null;}
-    function reference(event,text,kind='text'){
+    function reference(event,text,kind,beforeFocus){
       const key=contextKey,signature=JSON.stringify(event),owner=agent;
       const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,
         isCurrent:()=>fingerprint(getContext()||{})===key&&(!events.has(event.id)||JSON.stringify(events.get(event.id))===signature)};
-      hideSelection();onActivate();
-      return onReference?.(value)===true;
+      return onReference?.(value,()=>{
+        hideSelection();onActivate();beforeFocus();
+      })===true;
     }
     function selection(){
       selectionFrame=0;
@@ -175,7 +200,8 @@
     listen(replyButton,'pointerdown',event=>{event.preventDefault();event.stopPropagation();});
     listen(replyButton,'click',event=>{
       event.stopPropagation();clearTimeout(jumpTimer);
-      const selected=selectedPassage;if(selected&&reference(selected.event,selected.text))root.getSelection()?.removeAllRanges();
+      const selected=selectedPassage;
+      if(selected)reference(selected.event,selected.text,'text',()=>root.getSelection()?.removeAllRanges());
     });
     let linkPress=null;
     listen(panel,'pointerdown',event=>{linkPress={x:event.clientX,y:event.clientY,selected:!root.getSelection()?.isCollapsed};});
@@ -215,11 +241,25 @@
     const sending=new Map();
     const observedIds=new Set(),matchedSubmissions=new Set(),pendingEl=el('.conversation-pending');
     const normalizePrompt=text=>(root.OrreryConversationMarkdown?.submissionText(text)??text).replace(/\s+/gu,' ').trim();
+    function splitImageMarkers(event,text=event.text){
+      let body=text;
+      const prefix=[],count=event.input_image_count;
+      if(event.truncated||!Number.isInteger(count)||count<1||count>64)return {body,prefix,suffix:''};
+      if(event.input_image_marker==='prefix'){
+        for(let slot=1;slot<=count;slot++){
+          const marker=/^\s*\[Image #\d+\]\s*/u.exec(body)?.[0];
+          if(!marker)break;
+          prefix.push(marker);body=body.slice(marker.length);
+        }
+      }
+      const suffix=event.input_image_marker==='suffix'?/\n\[image attachment\]$/u.exec(body)?.[0]:
+        event.input_image_marker==='single'&&/^\[(?:image )?attachment\]$/u.test(body)?body:'';
+      return {body:suffix?body.slice(0,-suffix.length):body,prefix,suffix:suffix||''};
+    }
     function imagePromptText(event){
+      if(event.input_image_marker)return normalizePrompt(splitImageMarkers(event).body);
       let text=event.text;
-      // Only structured native input images justify treating these labels as
-      // generated text. Claude's image event is separate from its text event.
-      // A typed image label without an attachment stays literal.
+      // Older conversation responses carried provenance without marker slots.
       const images=providerLabel==='Claude'&&Number.isInteger(event.input_image_count)&&event.input_image_count>0&&event.input_image_count<=64
         ?event.input_image_count:event.input_images===true?(event.references||[]).filter(ref=>ref.input_image===true).length:0;
       if(images&&['dsh','Claude'].includes(providerLabel)){
@@ -241,27 +281,37 @@
       if(opened&&presented&&container?.contains(document.activeElement))scroll.focus({preventScroll:true});
     }
     const activityEl=el('.conversation-activity'),activityLabel=el('.conversation-activity-label'),activityTime=el('.conversation-activity-time');
+    const workingByline=document.createElement('div'),workingSpeaker=document.createElement('span');
+    workingByline.className='conversation-byline conversation-working-byline';workingByline.hidden=true;
+    workingSpeaker.className='conversation-working-speaker';workingByline.append(workingSpeaker);activityEl.prepend(workingByline);
     const process=el('.conversation-process'),processTime=el('.conversation-process-time');
-    function paintActivity(current=getContext()||{}){
+    function paintActivity(current=getContext()||{},maintainPosition=true){
+      if(opened&&events.size&&stepView?.needsSync(current)){
+        if(maintainPosition)changeTail(()=>regroupTools());else regroupTools();
+      }
       const stepActivity=stepView?.activity(current,opened&&presented&&!document.hidden);
       const compacting=opened&&presented&&current.running===true&&current.reader_phase==='compacting';
       if(process.hidden===compacting)process.hidden=!compacting;
       const phaseTime=compacting&&typeof current.reader_phase_elapsed==='string'?current.reader_phase_elapsed:'';
       if(processTime.textContent!==phaseTime)processTime.textContent=phaseTime;
-      const state=opened&&presented&&current.running===true&&['work','wait','ask','question'].includes(current.act_state)?
+      const state=opened&&presented&&current.running===true&&['work','wait','ask','question','stalled'].includes(current.act_state)?
         (current.act_state==='ask'?'question':current.act_state):'';
-      const label=state==='work'?'Working':state==='wait'?'Waiting':state?'Waiting for you':'';
+      const label=state==='work'?'Working':state==='wait'?'Idle':state==='stalled'?'Stalled':state?'Waiting for you':'';
       const elapsed=state==='work'&&typeof current.work_disp==='string'?current.work_disp.trim():'';
       activityEl.classList.toggle('activity-paused',document.hidden||!presented||!opened);
       panel.classList.toggle('conversation-inactive',document.hidden||!presented||!opened);
-      const hidden=!state||compacting||stepActivity;
+      const hidden=!state||compacting||stepActivity||state==='work'&&Boolean(liveRow);
+      const speaking=state==='work'&&!hidden;
+      workingByline.hidden=!speaking;
+      if(speaking)root.OrreryConversationSpeaker?.paint(workingSpeaker,{name:agent,model:'',harness:providerLabel,context:current,renderAvatar,configureAgentButton});
+      const title=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
+      if(activityEl.title!==title)activityEl.title=title;
       if(activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:''))return;
       const atBottom=nearBottom();
       activityEl.hidden=hidden;activityEl.dataset.state=state;
       if(activityLabel.textContent!==label)activityLabel.textContent=label;
       activityTime.textContent=elapsed?'· '+elapsed:'';
-      activityEl.title=label+(elapsed?' · '+elapsed:'');
-      if(opened&&presented){
+      if(maintainPosition&&opened&&presented){
         if(atBottom)scroll.scrollTop=scroll.scrollHeight;
         position();if(atBottom)remember(true);
       }
@@ -272,6 +322,34 @@
       if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
       position();remember(true);
     }
+    function paintLiveText(current=getContext()||{}){
+      const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
+        fingerprint(current)===contextKey?current.reader_live_text:null;
+      if(liveSample?.id===sample?.id&&liveSample?.text===sample?.text)return;
+      const newSample=sample&&liveSample?.id!==sample.id;
+      if(!sample||sample.id===consumedLiveId||newSample&&[...events.values()].slice(-16).some(event=>liveMatches(event,sample))){
+        if(liveRow)changeTail(()=>{
+          revealedLiveText=motion?.visiblePrefix()??seenLiveText;
+          motion?.stopReply();liveRow.remove();liveRow=null;liveSample=null;
+          empty.hidden=events.size>0||submissions.length>0;paintActivity(current,false);
+        });
+        return;
+      }
+      const keepBottom=nearBottom(),seen=sample.text.startsWith(seenLiveText)?seenLiveText.length:
+        seenLiveText.startsWith(sample.text)?sample.text.length:0;
+      changeTail(()=>{
+        if(newSample){
+          liveRow?.remove();
+          liveRow=node({role:'assistant',kind:'text',text:sample.text,ts:sample.at},{live:true});
+          eventsEl.appendChild(liveRow);paintActivity(current,false);
+        }
+        const body=liveRow.querySelector('.conversation-text');
+        if(motion)motion.write(body,sample.text,{seen,keepBottom});
+        else body.textContent=sample.text;
+        if(!seenLiveText.startsWith(sample.text))seenLiveText=sample.text;
+        liveSample=sample;empty.hidden=true;
+      });
+    }
     function paintSubmissionExpansion(){
       for(const row of pendingEl.children){
         const text=row.querySelector('.conversation-submission-text'),more=row.querySelector('.conversation-submission-more');
@@ -281,20 +359,78 @@
         more.hidden=!row._expandable;more.textContent=expanded?'Show less':'Show more';more.setAttribute('aria-expanded',String(expanded));
       }
     }
+    const broadcasted=new Map();
+    function showBroadcast(container,count,after=null){
+      if(count<2||!container||container.querySelector('.conversation-broadcast'))return;
+      const badge=document.createElement(after?'div':'span');badge.className='conversation-broadcast';
+      badge.textContent='Sent to '+count+' agents';
+      if(after)after.after(badge);else container.append(badge);
+    }
+    function showRecordedBroadcast(row,count){
+      if(!row?.classList.contains('conversation-human')||count<2)return;
+      const content=row.querySelector(':scope > .conversation-reference-body')||row;
+      const text=content.querySelector(':scope > .conversation-text');
+      if(text)showBroadcast(content,count,text);
+    }
+    const submissionUrls=new WeakMap();
+    function addSubmissionAttachments(row,body,attachments){
+      const images=document.createElement('div'),files=document.createElement('div'),urls=[];
+      images.className='conversation-inline-images conversation-input-images';files.className='conversation-files';
+      for(const entry of attachments||[]){
+        if(!(entry?.file instanceof File)&&!entry?.path)continue;
+        if(entry.kind==='image'){
+          const tile=document.createElement('span'),image=document.createElement('img');
+          tile.className='conversation-inline-image';image.className='conversation-inline-thumbnail';
+          const url=URL.createObjectURL(entry.file);urls.push(url);image.src=url;
+          image.alt=entry.file.name;tile.append(image);images.append(tile);
+        }else{
+          const chip=document.createElement('span');chip.className='conversation-file';
+          chip.textContent='▤ '+(entry.name||entry.file.name);files.append(chip);
+        }
+      }
+      if(files.childElementCount)body.append(files);
+      if(images.childElementCount)body.append(images);
+      if(urls.length)submissionUrls.set(row,urls);
+    }
+    function referenceContent(wireText,displayText=wireText){
+      const parse=root.OrreryConversationReply?.parse;
+      const reference=parse?.(displayText);
+      if(reference)return {reference,body:reference.reply};
+      // A verified attachment can be the whole reply. Its display removes
+      // the attachment path, so parse the full message to keep the quote card.
+      const attachmentOnly=displayText!==wireText&&parse?.(wireText);
+      return {reference:attachmentOnly||null,body:attachmentOnly?'':displayText};
+    }
+    function submissionPreview(detail){
+      const {reference,body}=referenceContent(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
+      return {reference,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
+    }
     function renderSubmissions({preserve=true}={}){
       clearTimeout(submissionTimer);submissionTimer=0;
+      const flights=[];
       const paint=()=>{
         const existing=new Map([...pendingEl.children].map(row=>[row.dataset.receiptKey,row]));
         const items=[...submissions,...sending.values()].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
         const receiptKey=item=>JSON.stringify([item.attemptId?'attempt':'sent',item.attemptId||item.id]);
         const retained=new Set(items.map(receiptKey));
         // Remove stale siblings before ordering rows that still own focus.
-        for(const [key,row] of existing)if(!retained.has(key)){keepReaderFocus(row);row.remove();existing.delete(key);}
+        for(const [key,row] of existing)if(!retained.has(key)){
+          for(const url of submissionUrls.get(row)||[])URL.revokeObjectURL(url);
+          submissionUrls.delete(row);keepReaderFocus(row);row.remove();existing.delete(key);
+        }
         for(const item of items){
           const key=receiptKey(item);
           let row=existing.get(key);existing.delete(key);
-          if(!row){
+          const fresh=!row;
+          if(fresh){
             row=document.createElement('article');row.className='conversation-submission';row.dataset.receiptKey=key;
+            humanBubble(row);
+            let wash=row;
+            if(item.reference){
+              row.classList.add('conversation-has-reference');
+              wash=document.createElement('div');wash.className='conversation-reference-body';
+              row.append(referenceCard(item.reference),wash);
+            }
             const text=document.createElement('p');text.className='conversation-text conversation-submission-text';
             if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.preview,text);else text.textContent=item.preview;
             text.addEventListener('focusin',event=>{
@@ -302,24 +438,26 @@
               changeTail(()=>{row.classList.add('submission-expanded');paintSubmissionExpansion();},false);
               event.target.scrollIntoView({block:'nearest'});remember(true);
             });
-            const more=document.createElement('button');more.type='button';more.className='conversation-submission-more';more.hidden=true;
+            const more=document.createElement('button');more.type='button';more.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-submission-more';more.hidden=true;more.innerHTML=root.OrreryIcons?.markup('chevron-down')||'';
             more.addEventListener('click',()=>changeTail(()=>{row.classList.toggle('submission-expanded');paintSubmissionExpansion();},false));
             const label=document.createElement('div');label.className='conversation-byline';
             label.innerHTML='<span class="conversation-submission-mark" aria-hidden="true"></span><span class="conversation-submission-state"></span><span class="conversation-submission-recipient"></span>';
             const note=document.createElement('div');note.className='conversation-submission-note';
-            row.append(text,more,label,note);
+            wash.append(text,more);
+            addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
           const elapsed=Date.now()-item.at,state=item.sending?'sending':item.unmatched?'unmatched':elapsed>=60000?'late':'awaiting';
           const status=state==='sending'?'Sending…':state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
           row.dataset.state=state;row.dataset.submissionId=item.id;
           const label=row.querySelector('.conversation-byline');label.title=(item.sending?'Sending to ':'Sent → ')+item.name+' · '+status;
+          if(!item.sending)showBroadcast(label,item.broadcastCount||0);
           const copy={mark:state==='sending'?'◌':state==='unmatched'?'ⓘ':'✓',state:item.sending?status:'Sent · '+status,recipient:' → '+item.name};
           for(const [part,value] of Object.entries(copy)){
             const span=label.querySelector('.conversation-submission-'+part);if(span.textContent!==value)span.textContent=value;
           }
           let dismiss=label.querySelector('.conversation-submission-dismiss');
           if(item.unmatched&&!dismiss){
-            dismiss=document.createElement('button');dismiss.type='button';dismiss.className='cockpit-control conversation-submission-dismiss';dismiss.textContent='Dismiss';dismiss.setAttribute('aria-label','Dismiss unmatched send receipt');
+            dismiss=document.createElement('button');dismiss.type='button';dismiss.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-submission-dismiss';dismiss.textContent='Dismiss';dismiss.setAttribute('aria-label','Dismiss unmatched send receipt');
             dismiss.addEventListener('click',()=>{keepReaderFocus(row);submissions=submissions.filter(entry=>entry.id!==item.id);renderSubmissions();});label.appendChild(dismiss);
           }else if(!item.unmatched&&dismiss){keepReaderFocus(dismiss);dismiss.remove();}
           const note=row.querySelector('.conversation-submission-note');note.hidden=!item.unmatched;
@@ -327,58 +465,130 @@
           note.title=item.unmatched?'A user record arrived after this send, but it cannot be matched to this text.':'';
           const after=previous?previous.nextElementSibling:pendingEl.firstElementChild;
           if(row!==after){keepReaderFocus(row);pendingEl.insertBefore(row,after);}
+          if(fresh&&item.origin){flights.push([row,item.origin]);item.origin=null;}
           previous=row;
           if(!item.sending&&!item.unmatched&&elapsed<60000)next=Math.min(next,60000-elapsed);
         }
+        updateReferenceCards();
         paintSubmissionExpansion();
         if(Number.isFinite(next))submissionTimer=setTimeout(()=>renderSubmissions(),Math.max(1,next));
       };
       if(preserve)changeTail(paint);else paint();
+      for(const [row,origin] of flights)motion?.flyPrompt(row,origin);
     }
     function clearSubmissions(){
-      submissions=[];sending.clear();observedIds.clear();matchedSubmissions.clear();clearTimeout(submissionTimer);clearTimeout(flashTimer);
+      submissions=[];sending.clear();observedIds.clear();matchedSubmissions.clear();broadcasted.clear();clearTimeout(submissionTimer);clearTimeout(flashTimer);
       flashTimer=0;screen.classList.remove('conversation-just-submitted');renderSubmissions();
     }
+    function recoverQueuedPrompt(event,eligible,ts){
+      const candidate=event.queued_notice;
+      if(!candidate||event.truncated||!Number.isFinite(ts))return null;
+      const plausible=eligible.filter(item=>item.matchable&&item.raw&&ts>=item.at&&ts-item.at<=5000);
+      if(candidate.mail){
+        const text=candidate.prefix.trimEnd();
+        const matches=plausible.filter(item=>item.text===normalizePrompt(text));
+        if(matches.length===1){
+          return {receipt:matches[0],event:{...event,kind:'text',text,mail:[candidate.mail],queued_notice:undefined}};
+        }
+        return null;
+      }
+      const mail=event.mail?.[0];
+      if(event.kind!=='mail'||mail?.coverage!=='complete')return null;
+      const body=mail.body.replace(/\r\n?/g,'\n');
+      // A full notice has no terminator in older recordings. Match only the
+      // exact edge of a single contemporary send, never an interior substring.
+      const matches=plausible.map(receipt=>({receipt,text:receipt.raw.replace(/\r\n?/g,'\n').trim()}))
+        .filter(({text})=>text&&body.endsWith(text)&&body.slice(0,-text.length).trim());
+      if(matches.length!==1)return null;
+      const [{receipt,text}]=matches;
+      return {receipt,event:{...event,kind:'text',text,mail:[{...mail,body:body.slice(0,-text.length).trimEnd()}],queued_notice:undefined}};
+    }
     function reconcileSubmissions(incoming,direction,sequence){
-      if(!submissions.length)return;
-      for(const event of incoming){
-        if(event.role!=='user'||event.kind!=='text'||matchedSubmissions.has(event.id))continue;
+      const landings=[];
+      if(!submissions.length)return landings;
+      let repairedRows=false;
+      // A cursor page is append-only: a record it returns at a cursor is new
+      // to this reader even when the poll that carried it began before Enter.
+      // A snapshot repeats its whole window, so the same whole-second
+      // timestamp there may still name a record written before the send.
+      const appendOnly=mode==='cursor';
+      for(let event of incoming){
+        if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice||matchedSubmissions.has(event.id))continue;
         const ts=Date.parse(event.ts),text=normalizePrompt(event.text),imageText=imagePromptText(event);
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
         const secondsOnly=!fraction||!/[1-9]/.test(fraction[1]);
         for(const item of submissions){
+          const coarseSameSecond=secondsOnly&&Number.isFinite(ts)&&ts===Math.floor(item.at/1000)*1000;
           // A response begun before this send cannot later promote its old
           // user IDs just because Hermes repeats them in a newer snapshot.
           if(direction==='older')item.known.add(event.id);
           else if(sequence<item.nextRead&&!item.known.has(event.id)){
-            const ambiguous=secondsOnly&&Number.isFinite(ts)&&ts===Math.floor(item.at/1000)*1000;
-            if(ambiguous){
+            if(coarseSameSecond&&!appendOnly){
               item.uncertain.add(event.id);
               if(item.text===text||item.text===imageText||event.truncated&&text.length>=256&&item.text.startsWith(text))item.unmatched=true;
-            }else if(!(Number.isFinite(ts)&&ts>=item.at))item.known.add(event.id);
+            }else if(!(Number.isFinite(ts)&&(ts>=item.at||appendOnly&&coarseSameSecond)))item.known.add(event.id);
           }
         }
         if(direction==='older')continue;
-        const eligible=submissions.filter(item=>!item.known.has(event.id)&&!item.uncertain.has(event.id)&&
-          (Number.isFinite(ts)?ts>=item.at||ts>=(secondsOnly?Math.floor(item.at/1000)*1000:item.at)&&sequence>=item.nextRead:
-            sequence>=item.nextRead&&direction==='newer'));
-        let candidates=eligible.filter(item=>item.matchable&&!event.truncated&&item.text===text);
+        const eligible=submissions.filter(item=>{
+          if(item.known.has(event.id)||item.uncertain.has(event.id))return false;
+          if(!Number.isFinite(ts))return sequence>=item.nextRead&&direction==='newer';
+          if(ts>=item.at)return true;
+          const coarseSameSecond=secondsOnly&&ts===Math.floor(item.at/1000)*1000;
+          return coarseSameSecond&&(appendOnly||sequence>=item.nextRead);
+        });
+        let candidates=event.kind==='text'?eligible.filter(item=>item.matchable&&!event.truncated&&item.text===text):[];
         // Prefer a literal exact match before trying a known attachment wrapper.
-        if(!candidates.length&&imageText!==text)candidates=eligible.filter(item=>item.matchable&&!event.truncated&&item.text===imageText);
+        if(!candidates.length&&event.kind==='text'&&imageText!==text)candidates=eligible.filter(item=>item.matchable&&!event.truncated&&item.text===imageText);
+        // A quoted send is compared as a reference: the header timestamp is
+        // not part of the send's identity (Antigravity rewrites it).  Only a
+        // complete record can use this structural comparison; a truncated
+        // reply keeps the existing length and ambiguity guards below.
+        if(!candidates.length&&event.kind==='text'&&!event.truncated){
+          candidates=eligible.filter(item=>item.matchable&&item.raw&&
+            root.OrreryConversationReply?.matches?.(item.raw,event.text));
+        }
         if(!candidates.length&&event.truncated&&text.length>=256){
           candidates=eligible.filter(item=>item.text.startsWith(text));
           // A shared prefix cannot distinguish two different pending prompts.
           if(candidates.some(item=>item.text!==candidates[0].text||item.length!==candidates[0].length))candidates=[];
+          // A long quotation is not evidence of the reply. Apply the same
+          // prefix-length floor to the reply itself for recorded references.
+          if(candidates.some(item=>root.OrreryConversationReply?.parse?.(item.raw))){
+            const reference=root.OrreryConversationReply.parse(event.text);
+            if(!reference||normalizePrompt(reference.reply).length<256)candidates=[];
+          }
+        }
+        if(!candidates.length){
+          const recovery=recoverQueuedPrompt(event,eligible,ts);
+          if(recovery){
+            const repaired=recovery.event;
+            const row=rawRows().find(node=>node.dataset.eventId===event.id);
+            if(events.has(event.id)){retainedBytes+=byteSize(repaired)-byteSize(events.get(event.id));events.set(event.id,repaired);}
+            if(row){keepReaderFocus(row);row.replaceWith(draw(repaired));repairedRows=true;}
+            event=repaired;candidates=[recovery.receipt];
+          }
         }
         if(candidates.length){
-          submissions.splice(submissions.indexOf(candidates[0]),1);matchedSubmissions.add(event.id);
-        }else if(eligible.length){
+          const receipt=candidates[0];
+          const record=rawRows().find(row=>row.dataset.eventId===event.id);
+          const pending=[...pendingEl.children].find(row=>row.dataset.submissionId===receipt.id);
+          const flight=pending&&motion?.promptPosition(pending);
+          if(record&&flight)landings.push([record,flight]);
+          if(receipt.broadcastCount>1){
+            broadcasted.set(event.id,receipt.broadcastCount);
+            showRecordedBroadcast(record,receipt.broadcastCount);
+          }
+          submissions.splice(submissions.indexOf(receipt),1);matchedSubmissions.add(event.id);
+        }else if(eligible.length&&event.kind==='text'){
           // A new user record exists, but we cannot assert which send it is.
           // Keep the receipt without claiming that no record has arrived.
           eligible[0].unmatched=true;matchedSubmissions.add(event.id);
         }
       }
+      if(repairedRows)updateReferenceCards();
       renderSubmissions({preserve:false});
+      return landings;
     }
     function viewport(){
       if(!opened||!enabled||!presented)return;
@@ -401,26 +611,39 @@
       paintStatus();
       paintActivity();
     }
-    const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:layoutChanged,onClose:layoutChanged,onActivate:()=>expand(true),
+    const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:layoutChanged,onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+      onDocumentReference:onReference?(value,clearSelection)=>{
+        const owner=agent,key=contextKey;
+        return onReference({...value,agent:owner,kind:'document',isCurrent:()=>fingerprint(getContext()||{})===key},()=>{
+          clearSelection();onActivate();preview.close();
+        });
+      }:null,
       onReference:onReference?ref=>{
-        const event=ref.path?ref.origin:[...events.values()].find(event=>event.references?.some(value=>value.id===ref.id));
-        if(event&&reference(event,ref.path||ref.label,'file'))preview.close();
+        const event=ref.path?ref.origin:[...events.values()].find(event=>
+          event.step?.image?.id===ref.id||event.references?.some(value=>value.id===ref.id));
+        if(event)reference(event,ref.path||ref.label,'file',()=>preview.close());
       }:null});
     const stopPathLinks=root.OrreryConversationMarkdown?.observePaths?.(panel,source);
-    let enabled=false,opened=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false;
+    let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false;
     let before=null,after=null,hasOlder=false,mode='',newCount=0,events=new Map();
     let presented=true,lastPosition=null,lastWidth=0,lastHeight=0,lastFocused=null;
     let layoutTimer=0,layoutFrame=0,layoutPending=false,restoring=false,userScrolling=false,layoutStarted=0;
     panel.dataset.conversationLayout="idle";
     let contextKey='',boundContext={},paused=false,retainedBytes=0,providerLabel='Codex',followPending=false,jumpTimer=0;
+    let liveRow=null,liveSample=null,consumedLiveId=null,seenLiveText='',revealedLiveText='',lastReplyPoll=null;
+    const assistantText=event=>event.role==='assistant'&&event.kind==='text'&&event.variant!=='update';
+    const liveMatches=(event,sample)=>assistantText(event)&&
+      event.text.replace(/\s+/gu,' ').trim().startsWith(sample.text.replace(/\s+/gu,' ').trim());
     const stepView=root.OrreryConversationSteps?.mount({host:eventsEl,
-      mutate:fn=>changeTail(fn,false),onFocusLost:()=>scroll.focus({preventScroll:true})});
+      mutate:fn=>changeTail(fn,false),onFocusLost:()=>scroll.focus({preventScroll:true}),
+      previewImage:preview?ref=>preview.open(ref):null,
+      readDiff:(ref,options)=>source.stepDiff(ref,options),
+      readCommand:(ref,options)=>source.stepCommand(ref,options)});
     const byteSize=event=>new TextEncoder().encode(JSON.stringify(event)).byteLength;
-    const fingerprint=current=>JSON.stringify(['name','program','provider','history_binding','transcript_path',
-      'native_session_id','history_session_id','history_receipt_ts','created','mail_instance_id','mail_agent_id','terminalPaneId'].map(key=>current[key]??null));
+    const fingerprint=root.OrreryConversationSource.bindingIdentity;
     function nearBottom(){return scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
     function position(){
-      const atBottom=nearBottom();
+      const atBottom=nearBottom()||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
@@ -477,8 +700,9 @@
       paintMessage();
     }
     function modeMessage(text){if(!text&&document.activeElement===modeInfo&&opened)scroll.focus({preventScroll:true});modeInfo.title=text;modeInfo.setAttribute('aria-label',text);paintStatus();}
-    function stop(keepFollow=false){clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;if(pendingAction){endOp(pendingAction.op);pendingAction=null;}if(!keepFollow)followPending=false;}
-    function clear({keepSubmissions=false}={}){hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();before=after=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();}
+    function resetReplyMotion(){lastReplyPoll=null;motion?.stop();}
+    function stop(keepFollow=false){resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
+    function clear({keepSubmissions=false}={}){hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;seenLiveText=revealedLiveText='';before=after=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();}
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
       if(tableMutating)return;
@@ -493,8 +717,9 @@
       });};
       apply();tableFrame=requestAnimationFrame(()=>{tableFrame=0;apply();tableMutating=false;});
     }
-    function draw(event){
-      const article=renderEvent?renderEvent(event,node):node(event);
+    function draw(event,reuse){
+      const article=renderEvent?renderEvent(event,node):node(event,{article:reuse});
+      motion?.enhanceCopies(article);
       article.querySelectorAll('.conversation-table-scroll').forEach((table,index)=>{
         table.addEventListener('scroll',()=>{
           if(!tableMutating&&table.isConnected&&table.getClientRects().length)tablePositions.set(tableKey(article,index),table.scrollLeft);
@@ -505,7 +730,8 @@
     // Keep message nodes in place so selections and previews survive polling.
     const rawRows=()=>[...eventsEl.children].filter(child=>child.dataset.eventId!==undefined);
     const visibleRows=()=>[...eventsEl.children,...pendingEl.children,activityEl].filter(child=>!child.hidden);
-    const rowKey=child=>JSON.stringify(child.dataset.stepsGroup?['steps',child.dataset.stepsGroup]:child.dataset.inlineFor?['images',child.dataset.inlineFor]:child.dataset.toolGroup?['tools',child.dataset.toolGroup]:child.dataset.receiptKey?['receipt',child.dataset.receiptKey]:child===activityEl?['activity']:['event',child.dataset.eventId]);
+    const liveKey=JSON.stringify(['live']);
+    const rowKey=child=>child===liveRow?liveKey:JSON.stringify(child.dataset.stepsGroup?['steps',child.dataset.stepsGroup]:child.dataset.inlineFor?['images',child.dataset.inlineFor]:child.dataset.toolGroup?['tools',child.dataset.toolGroup]:child.dataset.receiptKey?['receipt',child.dataset.receiptKey]:child===activityEl?['activity']:['event',child.dataset.eventId]);
     function setGroupOpen(group,open){
       saveTables();const top=group.button.getBoundingClientRect().top;
       group.open=open;group.button.setAttribute('aria-expanded',String(open));
@@ -525,7 +751,7 @@
         if(!group){
           const button=document.createElement('button');button.type='button';button.className='conversation-tool-group';
           button.dataset.toolGroup=String(++toolSerial);
-          button.innerHTML='<span class="conversation-tool-arrow" aria-hidden="true">▸</span><span class="conversation-tool-count"></span><span class="conversation-tool-names"></span><span class="conversation-tool-times"></span>';
+          button.innerHTML='<span class="conversation-tool-arrow" aria-hidden="true">'+(root.OrreryIcons?.markup('chevron-right')||'▸')+'</span><span class="conversation-tool-count"></span><span class="conversation-tool-names"></span><span class="conversation-tool-times"></span>';
           group={button,open:false,rows:[]};
           button.addEventListener('click',()=>{clearTimeout(jumpTimer);setGroupOpen(group,!group.open);});
         }
@@ -550,9 +776,13 @@
         const event=events.get(row.dataset.eventId);
         if(event&&stepRows.has(event.id)){
           finish();row.classList.add('conversation-step-record');
-          row.hidden=!row.querySelector('.conversation-files,.conversation-diff,.conversation-mail');continue;
+          row.classList.toggle('conversation-step-files',
+            row.matches(':has(> .conversation-byline:first-child + .conversation-files:last-child)'));
+          const hidden=!row.querySelector('.conversation-files,.conversation-diff,.conversation-mail');
+          if(hidden)keepReaderFocus(row);
+          row.hidden=hidden;continue;
         }
-        row.classList.remove('conversation-step-record');
+        row.classList.remove('conversation-step-record','conversation-step-files');
         if(event&&['tool','tool_result'].includes(event.kind)&&!event.mail?.length)run.push(row);
         else{finish();row.hidden=false;}
       }
@@ -562,17 +792,31 @@
       for(const group of groups)for(const row of group.rows)toolGroupFor.set(row.dataset.eventId,group);
       // Keep native IDs and nodes as siblings for cursors and reading anchors,
       // while adjacent shell records share one visible heading and boundary.
-      let shellStart=null;
+      let shellStart=null,compactDetail=null;
       for(const row of rawRows()){
         row.classList.remove('conversation-shell-start','conversation-shell-continuation');
-        const event=events.get(row.dataset.eventId),record=event?.role==='user'&&event.kind==='text'?root.OrreryConversationMarkdown?.commandRecord(event.text):null;
+        const event=events.get(row.dataset.eventId),record=event?.role==='user'&&event.kind==='text'?
+          root.OrreryConversationMarkdown?.commandRecord(event.text):null;
+        if(providerLabel==='Claude'&&!event?.truncated&&(record?.compactArgs!==undefined||record?.compactOutput)){
+          row.hidden=true;shellStart=null;
+          if(compactDetail&&record.compactArgs?.trim()&&!compactDetail.querySelector('[data-compact-instructions]')){
+            const instructions=document.createElement('span');instructions.dataset.compactInstructions='';
+            instructions.textContent='Instructions: '+record.compactArgs+'\n\n';compactDetail.prepend(instructions);
+          }
+          continue;
+        }
+        compactDetail=event?.kind==='system'&&event.text==='Context compacted'?row.querySelector('.conversation-system-detail'):null;
         if(!record?.shell){shellStart=null;continue;}
         if(record.command!==null)shellStart=row;
         else if(shellStart){shellStart.classList.add('conversation-shell-start');row.classList.add('conversation-shell-continuation');}
       }
       if(focused&&(document.activeElement===document.body||document.activeElement===scroll))(groups.includes(focused)?focused.button:scroll).focus({preventScroll:true});
       preview?.syncInline(rawRows(),events);
-      paintActivity();
+      for(const heading of eventsEl.querySelectorAll(':scope > .conversation-steps')){
+        let next=heading.nextElementSibling;
+        while(next?.hidden)next=next.nextElementSibling;
+        heading.classList.toggle('conversation-steps-with-files',!!next?.classList.contains('conversation-step-files'));
+      }
     }
     function anchor(){
       const top=scroll.getBoundingClientRect().top;
@@ -624,6 +868,7 @@
     }
     function restoreReading(){
       if(!opened||!presented||!lastPosition||!scroll.getClientRects().length)return;
+      if(motion?.followingReply()&&motion.keepReplyInView())return;
       if(lastPosition.bottom){scroll.scrollTop=scroll.scrollHeight;return;}
       const article=visibleRows().find(child=>rowKey(child)===lastPosition.id);
       if(!article)return;
@@ -700,13 +945,85 @@
       }
       return removed;
     }
-    function node(event){
-      const article=document.createElement('article');article.className='conversation-event';
-      article.dataset.eventId=event.id;article.dataset.role=event.role;article.dataset.kind=event.kind;
+    function humanBubble(article){
+      article.classList.add('conversation-human');article.setAttribute('aria-label','You');article.title='You';
+    }
+    const referenceCards=new WeakMap();
+    let referenceJump=null,referenceFlash=null,referenceTimer=0;
+    function clearReferenceFlash(){
+      clearTimeout(referenceTimer);referenceFlash?.classList.remove('conversation-reference-target');referenceFlash=null;
+    }
+    function referenceRow(id){
+      const find=value=>eventsEl.querySelector('[data-event-id="'+CSS.escape(value)+'"]');
+      let row=find(id);
+      if(!row){
+        const owner=[...events.values()].find(event=>Array.isArray(event.input_image_aliases)&&event.input_image_aliases.includes(id));
+        if(owner)row=find(owner.id);
+      }
+      return row&&(!row.hidden||toolGroupFor.has(id))?row:null;
+    }
+    function canReadReference(ref){
+      return hasOlder&&typeof before==='string'&&before!==ref.failedCursor&&events.size<MAX_EVENTS&&retainedBytes<MAX_BYTES;
+    }
+    function updateReferenceCards(){
+      for(const button of panel.querySelectorAll('.conversation-reference-link')){
+        const ref=referenceCards.get(button);
+        if(!ref)continue;
+        const available=Boolean(referenceRow(ref.id)||canReadReference(ref));
+        button.setAttribute('aria-disabled',String(!available));
+        button.title=ref.label+'\n'+ref.quote+(available?'':'\n\n'+missingReference);
+        button.setAttribute('aria-label',available?'Jump to '+ref.label:ref.label+'. '+missingReference);
+      }
+    }
+    async function jumpReference(button,ref){
+      if(referenceJump||button.getAttribute('aria-disabled')==='true')return;
+      const token=generation,key=contextKey,cursors=new Set();
+      const current=()=>token===generation&&opened&&presented&&fingerprint(getContext()||{})===key;
+      if(!current())return;
+      referenceJump=button;button.setAttribute('aria-busy','true');
+      try{
+        let row=referenceRow(ref.id);
+        while(!row&&canReadReference(ref)&&!cursors.has(before)&&cursors.size<MAX_EVENTS){
+          cursors.add(before);
+          const loaded=await loadEarlier();
+          if(!current()||!loaded)return;
+          row=referenceRow(ref.id);
+        }
+        if(!row){ref.failedCursor=before;return;}
+        const group=toolGroupFor.get(ref.id);
+        if(group&&!group.open)setGroupOpen(group,true);
+        userScroll();userScrolling=false;
+        scroll.scrollTop+=row.getBoundingClientRect().top-scroll.getBoundingClientRect().top-22;
+        row.tabIndex=-1;row.focus({preventScroll:true});
+        position();remember(true);
+        clearReferenceFlash();referenceFlash=row;row.classList.add('conversation-reference-target');
+        referenceTimer=setTimeout(clearReferenceFlash,1550);
+      }finally{
+        if(referenceJump===button)referenceJump=null;
+        button.removeAttribute('aria-busy');if(current())updateReferenceCards();
+      }
+    }
+    function referenceCard(ref){
+      const button=document.createElement('button');button.type='button';button.className='conversation-reference-link';
+      const at=ref.ts?referenceClock.format(Date.parse(ref.ts)):'';
+      ref.label='quoted message from '+ref.agent+(at?' at '+at+' JST':'');
+      const avatar=renderAvatar?.(ref.agent,events.get(ref.id)?.model)||renderPeerAvatar?.(ref.agent);
+      if(avatar)button.append(avatar);
+      const name=document.createElement('span');name.className='conversation-reference-name';name.textContent=ref.agent;
+      const quote=document.createElement('span');quote.className='conversation-reference-quote';quote.textContent=ref.quote.trimStart().split('\n',1)[0].trimEnd();
+      const icon=document.createElement('template');icon.innerHTML=referenceIcon;
+      button.append(name,quote,icon.content);referenceCards.set(button,ref);
+      button.addEventListener('click',()=>{clearTimeout(jumpTimer);jumpReference(button,ref);});
+      return button;
+    }
+    function node(event,{article=document.createElement('article'),live=false}={}){
+      article.replaceChildren();article.className='conversation-event';
+      if(live)article.classList.add('conversation-live');else article.dataset.eventId=event.id;
+      article.dataset.role=event.role;article.dataset.kind=event.kind;
       if(event.step_turn){article.hidden=true;return article;}
       if(event.kind==='system'){
         const toggle=document.createElement('button');toggle.type='button';toggle.className='conversation-system-toggle';toggle.setAttribute('aria-expanded','false');
-        const arrow=document.createElement('span');arrow.className='conversation-tool-arrow';arrow.textContent='▸';arrow.setAttribute('aria-hidden','true');
+        const arrow=document.createElement('span');arrow.className='conversation-tool-arrow';arrow.innerHTML=root.OrreryIcons?.markup('chevron-right')||'▸';arrow.setAttribute('aria-hidden','true');
         const label=document.createElement('span');label.textContent=event.text;toggle.append(arrow,label);
         const detail=document.createElement('div');detail.className='conversation-system-detail';detail.hidden=true;
         detail.id='conversation-system-'+(++toolSerial)+'-'+Math.random().toString(36).slice(2);toggle.setAttribute('aria-controls',detail.id);
@@ -714,14 +1031,43 @@
         toggle.addEventListener('click',()=>{if(!detail.hidden)keepReaderFocus(detail);detail.hidden=!detail.hidden;toggle.setAttribute('aria-expanded',String(!detail.hidden));});
         article.append(toggle,detail);return article;
       }
-      if(event.kind==='mail'&&Array.isArray(event.mail)&&root.OrreryConversationMail)return root.OrreryConversationMail.render(event,article,{name:agent,renderPeerAvatar});
+      if(event.kind==='mail'&&Array.isArray(event.mail)&&root.OrreryConversationMail)return root.OrreryConversationMail.render(event,article,{name:agent,renderPeerAvatar,configureAgentButton});
       const byline=document.createElement('div');byline.className='conversation-byline';
       const role=document.createElement('span');role.className='conversation-role';
-      const shell=event.role==='user'&&root.OrreryConversationMarkdown?.commandRecord(event.text)?.shell;
-      role.textContent=event.kind==='tool'?'Tool':event.kind==='tool_result'?'Tool result':shell?'Shell':event.role==='user'?'You':providerLabel;
+      const shownText=event.input_display_text??event.text;
+      const command=event.role==='user'&&root.OrreryConversationMarkdown?.commandRecord(shownText);
+      if(providerLabel==='Claude'&&event.kind==='text'&&!event.truncated&&(command?.compactArgs!==undefined||command?.compactOutput)){
+        article.hidden=true;return article;
+      }
+      const shell=command?.shell;
+      const user=event.role==='user'&&event.kind==='text'&&!shell;
+      const parent=user&&root.OrreryConversationMotion?.promptAuthor(shownText,agent,(getContext()||{}).parent_agent);
+      const human=user&&!parent;
+      if(human)humanBubble(article);
+      const markers=human?splitImageMarkers(event,shownText):{body:shownText,prefix:[],suffix:''};
+      const wireBody=event.input_display_text===undefined?markers.body:splitImageMarkers(event).body;
+      const {reference:ref,body}=human&&!event.truncated
+        ?referenceContent(wireBody,markers.body):{reference:null,body:markers.body};
+      let content=article;
+      if(ref){
+        article.classList.add('conversation-has-reference');
+        content=document.createElement('div');content.className='conversation-reference-body';
+        article.append(referenceCard(ref),content);
+      }
+      role.textContent=event.kind==='tool'?'Tool':event.kind==='tool_result'?'Tool result':shell?'Shell':parent||providerLabel;
+      if(parent){
+        const avatar=renderPeerAvatar?.(parent);
+        role.classList.add('conversation-parent');
+        const identity=configureAgentButton?document.createElement('button'):role;
+        if(identity!==role){
+          identity.textContent=parent;role.replaceChildren(identity);configureAgentButton(identity,parent);
+        }
+        if(avatar)identity.prepend(avatar);
+        role.setAttribute('aria-label',parent);role.title=parent;
+      }
       if(event.kind==='text'&&event.role==='assistant'&&root.OrreryConversationSpeaker){
         role.dataset.recordedModel=typeof event.model==='string'?event.model:'';
-        root.OrreryConversationSpeaker.paint(role,{name:agent,model:role.dataset.recordedModel,harness:providerLabel,context:getContext()||{},renderAvatar});
+        root.OrreryConversationSpeaker.paint(role,{name:agent,model:role.dataset.recordedModel,harness:providerLabel,context:getContext()||{},renderAvatar,configureAgentButton});
       }
       byline.appendChild(role);
       if(['tool','tool_result'].includes(event.kind)){
@@ -730,22 +1076,40 @@
       const time=document.createElement('time');time.className='conversation-time';
       const date=new Date(event.ts);
       if(Number.isFinite(date.getTime())){time.dateTime=event.ts;time.textContent=date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});time.title=date.toLocaleString();}
-      byline.appendChild(time);article.appendChild(byline);
+      byline.appendChild(time);
+      if(human){if(time.title)article.title+=' · '+time.title;}
+      else article.appendChild(byline);
       if(!['tool','tool_result'].includes(event.kind)){
         const text=document.createElement('div');text.className='conversation-text';
-        if(event.role==='assistant'&&root.OrreryConversationMarkdown){
+        if(live)text.textContent=motion?'':event.text;
+        else if(event.role==='assistant'&&root.OrreryConversationMarkdown){
           text.className+=' conversation-markdown';root.OrreryConversationMarkdown.renderDocument(event.text,text,{codeControls:true});
           // A single paragraph needs no block wrapper in a conversation row.
           if(text.childNodes.length===1&&text.firstChild.nodeName==='P')text.replaceChildren(...text.firstChild.childNodes);
         }
-        else if(root.OrreryConversationMarkdown){if(!root.OrreryConversationMarkdown.renderCommand(event.text,text))root.OrreryConversationMarkdown.renderText(event.text,text);}
-        else text.textContent=event.text;article.appendChild(text);
+        else{
+          const marker=(copy,slot)=>{
+            const span=document.createElement('span');span.dataset.inputImageMarker=slot;
+            span.textContent=copy;text.append(span);
+          };
+          markers.prefix.forEach((copy,index)=>marker(copy,index+1));
+          if(root.OrreryConversationMarkdown){
+            if(!root.OrreryConversationMarkdown.renderCommand(body,text))root.OrreryConversationMarkdown.renderText(body,text);
+          }else text.append(body);
+          if(markers.suffix)marker(markers.suffix,'all');
+          if(!body&&(markers.prefix.length||markers.suffix))text.classList.add('conversation-image-only');
+        }
+        content.appendChild(text);
       }
+      if(live)return article;
+      if(human)showRecordedBroadcast(article,broadcasted.get(event.id)||0);
       if(event.truncated){const note=document.createElement('div');note.className='conversation-truncated';note.textContent='Long message shortened in this reader.';article.appendChild(note);}
       const target=article.querySelector('.conversation-text')||byline;
       if(jumpToEvent){
         target.classList.add('conversation-jumpable');target.tabIndex=0;target.setAttribute('role','button');
-        target.setAttribute('aria-label','Show this message in its terminal');target.title='Click to find this message in the terminal';
+        const jumpLabel='Show this message in its terminal';
+        target.setAttribute('aria-label',human?'You · '+jumpLabel:jumpLabel);
+        target.title=human?'You · '+jumpLabel:'Click to find this message in the terminal';
         let press=null;
         target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:!root.getSelection()?.isCollapsed};});
         target.addEventListener('click',e=>{
@@ -758,7 +1122,7 @@
         });
         target.addEventListener('keydown',e=>{if(e.target.closest('button,a')){clearTimeout(jumpTimer);return;}if(!['Enter',' '].includes(e.key)||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;e.preventDefault();e.stopPropagation();clearTimeout(jumpTimer);if(root.getSelection()?.isCollapsed)jump(event);});
       }
-      if(Array.isArray(event.mail)&&root.OrreryConversationMail)root.OrreryConversationMail.render(event,article,{name:agent,renderPeerAvatar});
+      if(Array.isArray(event.mail)&&root.OrreryConversationMail)root.OrreryConversationMail.render(event,article,{name:agent,renderPeerAvatar,configureAgentButton});
       return article;
     }
     function jump(event){
@@ -786,11 +1150,18 @@
     let last={...initialPoll};
     // Load earlier gives way to the end of this pane's held poll and
     // releases other panes' held polls while the request runs.
+    function cancelEarlier(){
+      if(!pendingAction)return;
+      endOp(pendingAction.op);pendingAction.resolve(false);pendingAction=null;
+    }
     function loadEarlier(){
-      if(busy&&!holding)return;
+      if(pendingAction)return pendingAction.result;
       const op=beginOp();
-      if(busy){pendingAction={direction:'older',op};controller?.abort();return;}
-      load('older',op);
+      if(!busy)return load('older',op);
+      let resolve;
+      const result=new Promise(done=>{resolve=done;});
+      pendingAction={op,resolve,result};
+      return result;
     }
     /* The one place that decides when this reader asks next.
        - nothing while it is closed, hidden, paused or already asking;
@@ -842,7 +1213,7 @@
     }
     async function load(direction='initial',op=null){
       if(!opened||!presented||!enabled||busy||!agent||paused&&direction==='newer'){endOp(op);return;}
-      const token=generation,name=agent,sequence=++readSequence;
+      const token=generation,name=agent,sequence=++readSequence,started=Date.now();
       let pollAgain=true,reloadDelay=null;
       if(document.activeElement===retry)scroll.focus({preventScroll:true});
       controller=new AbortController();busy=true;retry.hidden=true;paintStatus();
@@ -863,23 +1234,29 @@
         const page=direction==='older'?await readOlder(name,options,token):await source.read(name,options);
         waiting.delete(holder);
         if(token!==generation||!opened||!enabled)return;
+        automaticOpening=false;
         holding=false;
         if(page.hold===true)last.hold=true;
         last.slot=page.slot===true;last.refused=Boolean(options.wait)&&!last.slot;
         last.catchUp=page.has_newer===true&&direction!=='older';last.rows=0;last.failed=false;
         sessionReloadAttempted=false;
+        const replySince=lastReplyPoll===null?null:Math.max(lastReplyPoll,started-2*pollMs)-pollMs;
+        // The first visible read after a gap establishes the tail. Drain any
+        // catch-up pages before arming motion again.
+        if(direction!=='older'&&presented&&!document.hidden&&(!page.has_newer||replySince!==null))lastReplyPoll=started;
         // The server saw no change since this cursor: keep every row as is.
         if(page.unchanged===true&&direction==='newer'&&page.after===after){message('');return;}
-        const atBottom=nearBottom(),oldHeight=scroll.scrollHeight,oldTop=scroll.scrollTop,saved=anchor();
+        const atBottom=nearBottom()||motion?.followingReply(),oldHeight=scroll.scrollHeight,oldTop=scroll.scrollTop,saved=anchor();
         const incoming=page.events.filter(event=>event&&typeof event.id==='string'&&typeof event.text==='string');
         for(const event of incoming)observedIds.add(event.id);
+        const previousMode=mode;
         mode=page.mode||'cursor';
-        providerLabel=({codex:'Codex',claude:'Claude',dsh:'dsh',hermes:'Hermes'})[page.provider]||providerLabel;
+        providerLabel=({codex:'Codex',claude:'Claude',dsh:'dsh',hermes:'Hermes',antigravity:'Antigravity'})[page.provider]||providerLabel;
         const fresh=['fresh_tail','snapshot'].includes(mode);
         const additions=incoming.filter(event=>!events.has(event.id));
         if(!fresh&&direction==='newer'&&!atBottom&&
           (events.size+additions.length>MAX_EVENTS||retainedBytes+additions.reduce((n,event)=>n+byteSize(event),0)>MAX_BYTES)){
-          paused=true;message('Updates paused at reader limit. Scroll to the bottom or select Latest to resume.','Updates paused');position();return;
+          paused=true;paintLiveText();message('Updates paused at reader limit. Scroll to the bottom or select Latest to resume.','Updates paused');position();return;
         }
         // Native snapshots repeat their current window. Leave an identical
         // window attached so a poll neither clears a text selection nor lays
@@ -887,26 +1264,76 @@
         const snapshot=fresh?incoming.slice(-200):null,previousRows=fresh?[...events.values()]:null;
         const unchangedSnapshot=fresh&&snapshot.length===previousRows.length&&snapshot.every((event,index)=>
           event.id===previousRows[index].id&&JSON.stringify(event)===JSON.stringify(previousRows[index]));
-        if(!unchangedSnapshot){saveTables();tableMutating=true;}
-        const fragment=document.createDocumentFragment(),focusedGroup=toolGroups.find(group=>group.button===document.activeElement);let added=0;
-        if(fresh&&!unchangedSnapshot){
-          keepReaderFocus(eventsEl);
-          const existing=new Map(rawRows().map(child=>[child.dataset.eventId,child]));
-          const previous=events;
-          if([...previous].some(([id,event])=>JSON.stringify(event)!==JSON.stringify(incoming.find(next=>next.id===id))))preview?.close();
-          events=new Map();retainedBytes=0;
-          for(const event of snapshot){
-            if(events.has(event.id))continue;
-            events.set(event.id,event);retainedBytes+=byteSize(event);
-            fragment.appendChild(existing.has(event.id)&&JSON.stringify(previous.get(event.id))===JSON.stringify(event)?existing.get(event.id):draw(event));if(!previous.has(event.id))added++;
+        let replacement=null,reused,visiblePrefix='';
+        const previewed=liveSample||(seenLiveText?{text:seenLiveText}:null);
+        if(previewed&&direction!=='older'){
+          const recorded=(fresh?snapshot:additions).filter(event=>assistantText(event)&&
+            (!events.has(event.id)||fresh&&events.get(event.id).text!==event.text));
+          if(recorded.length){
+            const matches=recorded.filter(event=>liveMatches(event,previewed));
+            replacement=matches.length===1?matches[0]:null;
+            if(liveSample)consumedLiveId=liveSample.id;
+            visiblePrefix=liveRow?(motion?.visiblePrefix()??previewed.text):revealedLiveText;
+            motion?.stopReply();seenLiveText=revealedLiveText='';
+            if(replacement&&!renderEvent&&liveRow)reused=liveRow;else liveRow?.remove();
+            if(replacement){
+              const id=JSON.stringify(['event',replacement.id]);
+              if(saved?.id===liveKey)saved.id=id;
+              if(saved?.next?.id===liveKey)saved.next.id=id;
+            }
+            liveRow=null;liveSample=null;
           }
-          eventsEl.replaceChildren(fragment);
+        }
+        const arrivingPrompts=[],arrivingReplies=[],arrivingMail=[];
+        const tail=fresh?snapshot.findLastIndex(event=>events.has(event.id)):-1;
+        const selected=root.getSelection();
+        const followReplies=replySince!==null&&direction==='newer'&&atBottom&&mode===previousMode&&
+          (!fresh||tail>=0||!events.size)&&!(selected&&!selected.isCollapsed&&eventsEl.contains(selected.anchorNode));
+        const arrivals=followReplies?new Set((fresh?snapshot.slice(tail+1):additions)
+          .filter(event=>Date.parse(event.ts)>=replySince)):null;
+        const arrivingIds=direction==='newer'&&atBottom?new Set(additions.map(event=>event.id)):null;
+        const drawRecorded=event=>{
+          const article=draw(event,event===replacement?reused:undefined);
+          if(arrivingIds?.has(event.id)&&article.classList.contains('conversation-human'))arrivingPrompts.push(article);
+          if(arrivals?.has(event)){
+            if(assistantText(event))arrivingReplies.push({article,prefix:event===replacement?visiblePrefix:''});
+            if(event.mail?.length)arrivingMail.push(article);
+          }
+          return article;
+        };
+        if(!unchangedSnapshot){saveTables();tableMutating=true;}
+        const focusedGroup=toolGroups.find(group=>group.button===document.activeElement);let added=0;
+        if(fresh&&!unchangedSnapshot){
+          const previous=events;
+          const currentRows=rawRows(),existing=new Map(currentRows.map(row=>[row.dataset.eventId,row]));
+          const next=new Map(),ordered=[];let bytes=0,changed=false;
+          for(const event of snapshot){
+            if(next.has(event.id))continue;
+            next.set(event.id,event);bytes+=byteSize(event);
+            const same=JSON.stringify(previous.get(event.id))===JSON.stringify(event);
+            if(previous.has(event.id)){if(!same)changed=true;}else added++;
+            ordered.push(same&&existing.get(event.id)||drawRecorded(event));
+          }
+          if(changed||[...previous.keys()].some(id=>!next.has(id)))preview?.close();
+          // Stage new records first. Older elements stay connected so their
+          // selection, focus and in-progress preview loads survive a poll.
+          const keep=new Set(ordered);
+          for(const row of currentRows)if(!keep.has(row)){keepReaderFocus(row);row.remove();}
+          const present=rawRows(),placed=new Set();let cursor=0;
+          for(const row of ordered){
+            while(placed.has(present[cursor]))cursor++;
+            if(row===present[cursor])cursor++;
+            else eventsEl.insertBefore(row,present[cursor]||liveRow);
+            placed.add(row);
+          }
+          events=next;retainedBytes=bytes;
         }else if(!fresh){
-          for(const event of additions){fragment.appendChild(draw(event));added++;}
+          const fragment=document.createDocumentFragment();
+          for(const event of additions){fragment.appendChild(drawRecorded(event));added++;}
           if(direction==='older'){
             events=new Map([...additions.map(event=>[event.id,event]),...events]);eventsEl.prepend(fragment);
           }else{
-            additions.forEach(event=>events.set(event.id,event));eventsEl.appendChild(fragment);
+            additions.forEach(event=>events.set(event.id,event));eventsEl.insertBefore(fragment,liveRow);
           }
           retainedBytes+=additions.reduce((n,event)=>n+byteSize(event),0);
         }
@@ -914,13 +1341,21 @@
         if(direction!=='older')after=page.after;
         const trimmed=trim(direction!=='older');earlier.hidden=!hasOlder;
         if(!unchangedSnapshot)regroupTools(focusedGroup);
+        paintActivity(getContext()||{},false);
+        updateReferenceCards();
         for(const key of tablePositions.keys())if(!events.has(JSON.parse(key)[0]))tablePositions.delete(key);
         if(!unchangedSnapshot)restoreTables();
-        reconcileSubmissions(incoming,direction,sequence);
-        empty.hidden=events.size>0||submissions.length>0;empty.textContent='No conversation messages in this portion yet.';
-        if(direction==='initial'||direction==='newer'&&atBottom)scroll.scrollTop=scroll.scrollHeight;
+        const landings=reconcileSubmissions(incoming,direction,sequence);
+        for(const article of arrivingPrompts)if(!matchedSubmissions.has(article.dataset.eventId))motion?.prompt(article);
+        for(const {article,prefix} of arrivingReplies)motion?.revealReply(article.querySelector('.conversation-text'),prefix);
+        for(const article of arrivingMail)motion?.revealMail(article);
+        empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
+        if(direction==='initial'||direction==='newer'&&atBottom){
+          if(!motion?.keepReplyInView())scroll.scrollTop=scroll.scrollHeight;
+        }
         else if(direction==='older')restoreAnchor(saved,Math.max(0,oldTop+scroll.scrollHeight-oldHeight));
         else{restoreAnchor(saved,oldTop);newCount+=added;}
+        for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         modeMessage(mode==='snapshot'?page.notice||'Recent provider snapshot.':
           fresh?(page.limited||trimmed?'Fresh · limited recent snapshot; earlier history and tools need telemetry support.':'Fresh · recent snapshot (up to 200 messages).'):
           page.notice||'');
@@ -929,22 +1364,28 @@
           page.skipped_large_record?'A large record was skipped. Load earlier to continue.':'',
           paused?'Updates paused':trimmed&&!fresh?'Older released':page.skipped_large_record?'Record skipped':'');
         position();if(direction==='initial'||direction==='newer'&&atBottom)remember(true);
+        paintLiveText();
         if(direction!=='older')last.rows=added;
+        return true;
       }catch(error){
         waiting.delete(holder);
         if(token!==generation)return;
         holding=false;
         if(error.name==='AbortError')return;
+        if(direction!=='older')lastReplyPoll=null;
+        if(automaticOpening&&READER_UNAVAILABLE.has(error.code)){
+          close({focus:false});return;
+        }
         last.failed=true;
         if(error.code==='history_changed'){
           // One short retry for a changed binding; repeated changes use the
           // normal poll interval instead of spinning on an unsettled session.
           clear();empty.textContent='New session';message('New session','New session',true);
-          if(pendingAction){endOp(pendingAction.op);pendingAction=null;}
+          cancelEarlier();
           if(!sessionReloadAttempted){sessionReloadAttempted=true;reloadDelay=250;}
           position();
         }else{
-          pollAgain=!['record_too_large','provider_unavailable','claude_next_phase','dashboard_upgrade_required','dsh_decoder_unavailable','history_format_unsupported'].includes(error.code);
+          pollAgain=error.code!=='record_too_large'&&!READER_UNAVAILABLE.has(error.code);
           retry.hidden=false;message(error.message,'Read failed');
           if(BINDING_ERRORS.includes(error.code)){
             // Never retain content from a stale, unbound or different native session.
@@ -959,7 +1400,7 @@
         if(token===generation){
           busy=false;controller=null;earlier.disabled=false;paintStatus();
           if(followPending){followPending=false;followSubmitted();}
-          else if(pendingAction){const next=pendingAction;pendingAction=null;load(next.direction,next.op);}
+          else if(pendingAction){const next=pendingAction;pendingAction=null;next.resolve(load('older',next.op));}
           else if(pollAgain)plan(reloadDelay);
         }
         endOp(op);
@@ -968,10 +1409,11 @@
     function context(){
       const current=getContext()||{};const name=String(current.name||''),key=fingerprint(current);
       if(!opened)return;
-      root.OrreryConversationMail?.refreshPeers?.(panel,renderPeerAvatar);
+      root.OrreryConversationMail?.refreshPeers?.(panel,renderPeerAvatar,configureAgentButton);
+      for(const button of panel.querySelectorAll('.conversation-parent .reader-agent-link'))configureAgentButton?.(button,button.dataset.agentName);
       for(const heading of panel.querySelectorAll('.conversation-speaker'))root.OrreryConversationSpeaker?.paint(heading,
-        {name:agent,model:heading.dataset.recordedModel,harness:heading.dataset.harness,context:current,renderAvatar});
-      if(name===agent&&key===contextKey){paintActivity(current);return;}
+        {name:agent,model:heading.dataset.recordedModel,harness:heading.dataset.harness,context:current,renderAvatar,configureAgentButton});
+      if(name===agent&&key===contextKey){paintActivity(current);paintLiveText(current);return;}
       readContext(current);
     }
     function readContext(current,op=null){
@@ -981,7 +1423,8 @@
       paintActivity(current);
       panel.setAttribute('aria-label',agent?'Reader for '+agent:'Reader');message('');
       if(!agent){empty.textContent='Select an agent pane to read its conversation.';message('No agent selected');endOp(op);return;}
-      providerLabel=({'claude-code':'Claude',claude:'Claude',dsh:'dsh',hermes:'Hermes'})[current.program]||'Codex';
+      providerLabel=AGY_PROGRAMS.has(current.program)?'Antigravity':
+        ({'claude-code':'Claude',claude:'Claude',dsh:'dsh',hermes:'Hermes'})[current.program]||'Codex';
       load('initial',op);
     }
     function retryRead(){
@@ -991,17 +1434,22 @@
     function close({focus=true}={}){
       if(!opened)return;
       hideSelection();
-      stop();opened=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
+      stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
       screen.style.removeProperty('--conversation-viewport-height');screen.style.removeProperty('--conversation-viewport-top');
       toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true});onState();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
       if(focus&&target&&!target.hidden&&target.getClientRects().length)target.focus();
     }
-    function open(){
+    function open({automatic=false,full=fullWidth}={}){
       if(!enabled)return;
-      if(opened){onActivate();return;}
-      onActivate();opened=true;panel.hidden=false;preview?.setVisible(presented&&!document.hidden);screen.classList.add('conversation-open');screen.classList.toggle('conversation-full',fullWidth);
+      if(!automatic)onActivate();
+      if(opened)return;
+      automaticOpening=automatic;
+      fullWidth=full;
+      opened=true;panel.hidden=false;preview?.setVisible(presented&&!document.hidden);screen.classList.add('conversation-open');screen.classList.toggle('conversation-full',fullWidth);
       viewport();const rect=screen.getBoundingClientRect();lastWidth=rect.width;lastHeight=rect.height;
-      toggle.setAttribute('aria-expanded','true');paintControls();readContext(getContext()||{});scroll.focus();onState();
+      toggle.setAttribute('aria-expanded','true');paintControls();readContext(getContext()||{});
+      if(!automatic)scroll.focus();
+      onState();
     }
     function preference(){
       try{enabled=localStorage.getItem(KEY)==='1';}catch(_){enabled=false;}
@@ -1030,7 +1478,7 @@
     for(const button of [noticeToggle,modeInfo])listen(button,'click',event=>{event.stopPropagation();openNotice(button);});
     listen(menuRetry,'click',retryRead);
     listen(panel,'mousedown',event=>event.stopPropagation());
-    listen(panel,'keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(preview?.selected){preview.close();scroll.focus();}else close();}});
+    listen(panel,'keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(preview?.selected)preview.dismiss();else close();}});
     // Arrow/Page keys and wheels belong only to the browser scroll container;
     // there is no path from this module to xterm or tmux input.
     listen(earlier,'click',()=>{scroll.focus({preventScroll:true});loadEarlier();});
@@ -1042,6 +1490,7 @@
     }
     listen(latest,'click',()=>{
       if(!resumePaused()){
+        motion?.finishRecorded();
         scroll.scrollTop=scroll.scrollHeight;newCount=0;position();remember(true);
         if(!busy)plan();
       }
@@ -1056,7 +1505,9 @@
     listen(document,'oc:prompt-sending',event=>{
       const detail=event.detail;
       if(!opened||!enabled||detail?.name!==agent||typeof detail.attemptId!=='string'||typeof detail.text!=='string')return;
-      sending.set(detail.attemptId,{id:detail.attemptId,attemptId:detail.attemptId,name:agent,sending:true,at:Number.isFinite(detail.startedAt)?detail.startedAt:Date.now(),preview:detail.text.slice(0,1000)+(detail.text.length>1000?'…':'')});
+      sending.set(detail.attemptId,{id:detail.attemptId,attemptId:detail.attemptId,name:agent,sending:true,
+        known:new Set(observedIds),nextRead:readSequence+1,at:Number.isFinite(detail.startedAt)?detail.startedAt:Date.now(),
+        origin:detail.origin,attachments:detail.attachments,...submissionPreview(detail)});
       renderSubmissions();empty.hidden=true;
     });
     listen(document,'oc:prompt-send-cancelled',event=>{if(sending.delete(event.detail?.attemptId))renderSubmissions();});
@@ -1066,10 +1517,20 @@
       if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending)renderSubmissions();return;}
       if(typeof detail.text==='string'&&typeof detail.id==='string'&&!submissions.some(item=>item.id===detail.id)){
         const text=normalizePrompt(detail.text);
+        const presentation=pending?{reference:pending.reference,preview:pending.preview}:submissionPreview(detail);
         submissions.push({id:detail.id,attemptId:pending?attempt:null,name:agent,at:Number.isFinite(detail.submittedAt)?detail.submittedAt:Date.now(),
-          text:text.slice(0,65536),length:text.length,matchable:text.length<=65536,preview:detail.text.slice(0,1000)+(detail.text.length>1000?'…':''),
-          known:new Set(observedIds),uncertain:new Set(),nextRead:readSequence+1});
-        renderSubmissions();empty.hidden=true;
+          text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
+          length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
+          known:pending?pending.known:new Set(observedIds),uncertain:new Set(),
+          nextRead:pending?pending.nextRead:readSequence+1,broadcastCount:detail.broadcastCount});
+        if(pending){
+          let landings;
+          changeTail(()=>{landings=reconcileSubmissions([...events.values()],'newer',readSequence);});
+          for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
+        }else renderSubmissions();
+        empty.hidden=true;
+        const speakers=[...eventsEl.querySelectorAll('.conversation-event[data-role="assistant"][data-kind="text"]:not([hidden]) .conversation-speaker')];
+        motion?.acknowledge(speakers.at(-1));
         screen.classList.add('conversation-just-submitted');clearTimeout(flashTimer);
         flashTimer=setTimeout(()=>{flashTimer=0;screen.classList.remove('conversation-just-submitted');},1800);
       }
@@ -1082,7 +1543,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;panel.dataset.conversationLayout='settled';userScrolling=true;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;panel.dataset.conversationLayout='settled';userScrolling=true;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -1101,20 +1562,27 @@
     },{passive:true});
     listen(window,'resize',()=>{closeNotice({focus:true});paintStatus();layoutChanged();});
     const layoutObserver=new ResizeObserver(layoutChanged);
-    layoutObserver.observe(panel);layoutObserver.observe(scroll);layoutObserver.observe(eventsEl);
+    layoutObserver.observe(panel);
+    // Latest changes the scroll padding. Observe the viewport size so the
+    // button cannot schedule another scroll restoration through that padding.
+    layoutObserver.observe(scroll,{box:'border-box'});
+    layoutObserver.observe(eventsEl);
     const submissionObserver=new ResizeObserver(paintSubmissionExpansion);submissionObserver.observe(pendingEl);
     listen(document,'oc:stage-agent',context);
     listen(document,'oc:focus-agent',context);
     listen(document,'oc:agents',context);
-    listen(document,'oc:reader-activity',()=>{if(opened&&presented)paintActivity();});
+    listen(document,'oc:reader-activity',()=>{if(opened&&presented){const current=getContext()||{};paintActivity(current);paintLiveText(current);}});
     // A hidden tab keeps no held poll: end one that is waiting, so its
     // browser connection and the server's slot are returned at once.
-    listen(document,'visibilitychange',()=>{preview?.setVisible(opened&&presented&&!document.hidden);paintActivity();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
+    listen(document,'oc:reader-connection',resetReplyMotion);
+    listen(window,'offline',resetReplyMotion);
+    listen(window,'online',resetReplyMotion);
+    listen(document,'visibilitychange',()=>{if(document.hidden)resetReplyMotion();preview?.setVisible(opened&&presented&&!document.hidden);paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
     return Object.freeze({open,close,relocate,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
-      dispose(){cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
+      dispose(){cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
-  function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,...options}){
+  function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',...options}){
     const screen=document.querySelector('.screen'),toggle=document.getElementById('conversationToggle');
     // Keep one reader per live pane. A split cell is only a display destination.
     // Detached readers retain bounded DOM/cursors; inactive readers do not poll.
@@ -1130,8 +1598,8 @@
     }
     function create(name,owner){
       const park=document.createElement('div'),control=document.createElement('button'),expandControl=document.createElement('button');
-      control.type='button';control.className='cockpit-control pane-icon split-history-toggle';
-      control.innerHTML=readerIcon;
+      control.type='button';control.className='oc-btn oc-btn--standard oc-btn--s split-history-toggle';
+      control.innerHTML=root.OrreryIcons?.markup('reader')||readerIcon;
       control.title='Reader';control.setAttribute('aria-label','Reader');control.setAttribute('aria-expanded','false');
       const id='conversationPanel-'+(++sequence);control.setAttribute('aria-controls',id);park.append(control,expandControl);
       control.addEventListener('mousedown',event=>event.stopPropagation());control.addEventListener('pointerdown',event=>event.stopPropagation());
@@ -1139,7 +1607,7 @@
         focusControl:()=>control.getClientRects().length?control:toggle,
         onActivate:()=>{if((getContext()||{}).name!==name)activate(name);},onState:paint});
       view.relocate(park,{visible:false});
-      const entry={name,owner,view,park,host:park,control,expandControl,visible:false};views.set(name,entry);return entry;
+      const entry={name,owner,view,park,host:park,control,expandControl,visible:false,initialViewPending:true};views.set(name,entry);return entry;
     }
     function sync(){
       if(syncing)return;syncing=true;
@@ -1179,6 +1647,13 @@
           if(target.host===screen||!screen.classList.contains('split-pane-headers'))toggle.after(entry.expandControl);
           else entry.control.after(entry.expandControl);
           entry.view.relocate(target.host,{visible:true,focus:name===selected,noticeAnchor:target.host===screen||!screen.classList.contains('split-pane-headers')?toggle:entry.control});entry.host=target.host;entry.visible=true;
+          if(entry.initialViewPending){
+            entry.initialViewPending=false;
+            const mode=defaultView();
+            if((mode==='reader'||mode==='reader-full')&&READER_PROGRAMS.has(getContext(name)?.program)){
+              entry.view.open({automatic:true,full:mode==='reader-full'});
+            }
+          }
         }
         paint();
       }finally{syncing=false;}

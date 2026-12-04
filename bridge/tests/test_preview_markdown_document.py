@@ -23,6 +23,7 @@ class Element{
   setAttribute(k,v){this.attrs[k]=String(v);}
   addEventListener(){}
   set textContent(t){this.children=[new Text(t)];}
+  get childElementCount(){return this.children.filter(child=>child instanceof Element).length;}
   get textContent(){return this.children.map(c=>c.textContent).join('');}
   html(){
     const a=[];if(this.className)a.push(`class="${esc(this.className)}"`);
@@ -31,7 +32,7 @@ class Element{
     return `<${this.tag}${a.length?' '+a.join(' '):''}>`+this.children.map(c=>c.html()).join('')+`</${this.tag}>`;
   }
 }
-globalThis.document={createElement:t=>new Element(t),createTextNode:t=>new Text(t)};
+globalThis.document={createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),createTextNode:t=>new Text(t)};
 require(process.argv[1]);
 const md=globalThis.OrreryConversationMarkdown;
 const show=text=>md.renderDocument(text,new Element('div')).children.map(c=>c.html()).join('\n');
@@ -48,6 +49,77 @@ def run(body, *args):
 
 def html(text):
     return json.loads(run('console.log(JSON.stringify(show(process.argv[2])));', text))
+
+
+def test_obsidian_callouts_reuse_styles_and_keep_nested_content():
+    text = '\n'.join([
+        '> [!WARNING]+ **Attention**', '> A safety note.', '>', '> > [!tip]- Inner tip', '> > More detail.',
+        '', '> [!summary] Overview', '> Summary text.', '', '> Reference quotation.',
+    ])
+    result = json.loads(run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true});
+        const flags=[];
+        function walk(node){
+          if(node.dataset?.callout)flags.push([node.tag,node.dataset.callout,node.dataset.tone,node.open??null]);
+          for(const child of node.children||[])walk(child);
+        }
+        walk(doc);
+        console.log(JSON.stringify({flags,html:doc.html()}));
+    """, text))
+    assert result['flags'] == [
+        ['details', 'warning', 'warning', True], ['details', 'tip', 'tip', False], ['div', 'abstract', 'info', None],
+    ]
+    assert '<strong>Attention</strong>' in result['html']
+    assert '<p>More detail.</p>' in result['html']
+    assert '<blockquote><p>Reference quotation.</p></blockquote>' in result['html']
+
+
+def test_obsidian_comments_and_highlights_leave_literal_code_visible():
+    text = '\n'.join([
+        '---', 'note: %% YAML value %%', '---', '',
+        'Visible %% hidden-in-line %% and ==marked **text**== with `%% literal inline %%`.',
+        '', '%%', 'hidden-on-separate-line', '%%', '',
+        '```text', '%% literal fence %%', '```', '',
+        '    %% literal indent %%', '',
+        r'Escaped \%% literal marker and \== regular text.', '', 'Unpaired %% marker.', 'Keep this text.',
+    ])
+    result = json.loads(run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true});
+        console.log(JSON.stringify(doc.html()));
+    """, text))
+    assert 'hidden-in-line' not in result and 'hidden-on-separate-line' not in result
+    assert '<mark class="markdown-highlight">marked <strong>text</strong></mark>' in result
+    for literal in ('%% YAML value %%', '%% literal inline %%', '%% literal fence %%',
+                    '%% literal indent %%', '%% literal marker', '== regular text', 'Unpaired %% marker.', 'Keep this text.'):
+        assert literal in result
+    assert 'hidden-in-line' in html(text) and 'markdown-highlight' not in html(text)
+
+
+def test_local_document_embeds_capture_dimensions_and_pdf_page():
+    source = '\n'.join([
+        '![[file.png|300]]', '![[figure.jpg|300x200]]', '![Alt](<../chart one.png>)',
+        '![[a clip.mov]]', '![[paper.pdf#page=5&rect=1,2,3,4|Paper, p. 5]]', '![](paper.pdf)', '![[another note]]',
+        '![remote](https://example.invalid/image.png)', '`![[quoted.png]]`', '\\![[escaped.png]]',
+        '```md', '![[fenced.png]]', '```',
+    ])
+    entries = json.loads(run("""
+        const embeds=[];
+        md.renderDocument(process.argv[2],new Element('div'),{media:embed=>{
+          embeds.push(embed);return new Element('span');
+        }});
+        console.log(JSON.stringify(embeds));
+    """, source))
+    assert [(x['target'], x['kind'], x['width'], x['height'], x['page']) for x in entries] == [
+        ('file.png', 'image', 300, None, None),
+        ('figure.jpg', 'image', 300, 200, None),
+        ('../chart one.png', 'image', None, None, None),
+        ('a clip.mov', 'video', None, None, None),
+        ('paper.pdf', 'pdf', None, None, '5'),
+        ('paper.pdf', 'pdf', None, None, None),
+        ('another note', None, None, None, None),
+    ]
+    assert entries[4]['alt'] == 'Paper, p. 5'
+    assert [x['wiki'] for x in entries] == [True, True, False, True, True, False, True]
 
 
 def test_blocks_are_drawn():
@@ -77,13 +149,61 @@ def test_a_table_is_drawn_with_inline_marks_in_cells():
     assert '<th>Name</th><th>Value</th>' in out
     assert '<td><code>a</code></td><td><strong>1</strong></td>' in out
     assert '<td>b</td><td></td>' in out                              # a short row is padded
-    assert 'Copy Markdown' in out
+    assert 'title="Copy Markdown"><svg>' in out
 
 
 def test_front_matter_stays_text():
     out = html('---\ntitle: Note\ntags: [a]\n---\n# Body\n')
     assert out.split('\n')[0] == '<pre class="markdown-code markdown-front-matter"><code>---'
     assert '<h1 class="markdown-heading">Body</h1>' in out
+
+
+def test_obsidian_properties_render_flat_values_lists_and_wikilinks():
+    source = """---
+up: "[[Guide#Start|Read this]]"
+date: 2026-09-10
+count: 4.5
+reviewed: true
+tags:
+  - optics
+  - image/test
+aliases: ["one, two", 'reader''s note', 7] # comment
+example: '<img src="https://example.test/never">'
+---
+# Body"""
+    output = run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true,wikiLink:link=>{
+          const node=new Element('a');
+          node.dataset.target=link.target;node.dataset.heading=link.heading;node.textContent=link.label;
+          return node;
+        }});
+        console.log(doc.html());
+    """, source)
+    assert '<section class="markdown-properties">' in output
+    assert '<a data-target="Guide" data-heading="Start">Read this</a>' in output
+    assert '<dt>date</dt><dd><span>2026-09-10</span>' in output
+    assert '<dt>count</dt><dd><span>4.5</span>' in output
+    assert '<dt>reviewed</dt><dd><span>true</span>' in output
+    assert '<span class="markdown-property-tag">optics</span>' in output
+    assert '<span class="markdown-property-tag">image/test</span>' in output
+    assert '>one, two</span>' in output and ">reader's note</span>" in output
+    assert '<img ' not in output and '&lt;img ' in output
+    assert '<h1 class="markdown-heading">Body</h1>' in output
+    assert 'markdown-front-matter' not in output
+
+
+@pytest.mark.parametrize('unsupported', [
+    'value: "unclosed', 'value: [a, [b, c]]', 'value: [a, b', 'value: |\n  line',
+    'value:\n  nested: map', 'value: &anchor text', 'value: a\nvalue: b', 'value: a: b',
+])
+def test_unsupported_obsidian_properties_keep_the_entire_source(unsupported):
+    front_matter = f'---\nvalid: other\n{unsupported}\n---'
+    output = run("""
+        const doc=md.renderDocument(process.argv[2],new Element('div'),{obsidian:true});
+        console.log(doc.children[0].className);
+        console.log(doc.children[0].textContent);
+    """, front_matter + '\n# Body')
+    assert output.rstrip() == f'markdown-code markdown-front-matter\n{front_matter}'
 
 
 @pytest.mark.parametrize('source', [
@@ -111,8 +231,12 @@ def test_an_unsafe_or_relative_link_is_not_a_link(target):
     assert out == f'<p><span class="markdown-link-text" title="{target}">label</span></p>'
 
 
-def test_a_target_with_parentheses_stays_text():
-    assert html('[label](javascript:alert(1))') == '<p>[label](javascript:alert(1))</p>'
+def test_link_destinations_with_balanced_and_escaped_parentheses():
+    out=html(r'[Wiki](https://example.com/Article_(a(b))) [Escaped](https://example.com/Article_\(a\) "Title")')
+    assert 'href="https://example.com/Article_(a(b))"' in out and '>Wiki</a>' in out
+    assert 'href="https://example.com/Article_(a)"' in out and '>Escaped</a>' in out
+    assert '>Broken</a>' not in html('[Broken](https://example.com/Article_(a)')
+    assert '<a ' not in html('[label](javascript:alert(1))')
 
 
 def test_safe_links_open_in_a_new_tab_without_referrer():
@@ -122,11 +246,52 @@ def test_safe_links_open_in_a_new_tab_without_referrer():
     assert '<a href="mailto:a@example.com"' in out
 
 
-def test_an_image_is_a_label_and_is_never_fetched():
-    out = html('![chart](https://example.com/x.png) ![](local.png)')
-    assert out == ('<p><span class="markdown-image" title="https://example.com/x.png">[image: chart]</span>'
-                   ' <span class="markdown-image" title="local.png">[image]</span></p>')
-    assert '<img' not in out
+@pytest.mark.parametrize('target', [
+    'https://example.com/x.png?cache=42',
+    'https://example.com/drawing.SVG',
+    'http://example.com/resize?format=jpg',
+    'https://example.com/image',
+    'https://i.ytimg.com/vi/fixture/hqdefault.jpg',
+    'https://www.youtube.com/s/desktop/logo.png',
+])
+def test_markdown_projection_keeps_remote_images_as_inert_links(target):
+    result = json.loads(run("""
+        const [message,documentHost]=['render','renderDocument'].map(method=>{
+          const host=new Element('div');md[method]('![chart]('+process.argv[2]+')',host);return host;
+        });
+        const link=documentHost.children[0].children[0];
+        console.log(JSON.stringify({
+          message:message.html(),
+          document:documentHost.html(),
+          link:link.href,
+          remoteImageAlt:link.dataset.markdownRemoteImage
+        }));
+    """, target))
+    assert '<img' not in result['message'] and '<img' not in result['document']
+    assert result['link'] == target
+    assert result['remoteImageAlt'] == 'chart'
+
+
+def test_youtube_video_pages_stay_links():
+    for target in ('https://www.youtube.com/watch?v=1', 'https://m.youtube.com/shorts/1', 'http://youtu.be/1'):
+        out = html(f'![chart]({target})')
+        assert f'href="{target}"' in out and 'data-markdownRemoteImage' not in out
+    assert html('![](local.png)') == '<p><span class="markdown-image" title="local.png">[image]</span></p>'
+
+
+@pytest.mark.parametrize('target', ['/fixture/plot.png', '~/fixture/Plot (draft).JPEG', '/fixture/plot.gif', '/fixture/plot.webp'])
+def test_local_raster_images_start_as_preview_links(target):
+    out = html(f'![<b>chart</b>](<{target}>)')
+    assert ('href="#" title="Preview '+target+'" data-localPath="'+target+'" '
+            'data-markdownImage="&lt;b&gt;chart&lt;/b&gt;"') in out
+    assert '&lt;b&gt;chart&lt;/b&gt; · ' + target in out
+    assert '<img' not in out and '<b>' not in out
+
+
+@pytest.mark.parametrize('target', ['//example.com/x.png', 'file:///fixture/x.png', 'data:image/png,x', '/fixture/x.svg'])
+def test_unsupported_image_targets_cannot_request_a_preview(target):
+    out = html(f'![chart]({target})')
+    assert out == f'<p><span class="markdown-image" title="{target}">[image: chart]</span></p>'
 
 
 def test_deep_nesting_and_unclosed_marks_stay_bounded():
@@ -162,14 +327,14 @@ import sys  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_conversation_review_regressions import cockpit  # noqa: E402,F401
 
-SAMPLE = ('# Generated note\\n\\n| Step | State |\\n|---|---|\\n| build | **ok** |\\n\\n'
-          '<img src=https://example.test/never onerror="window.pwned=1">\\n\\n'
-          '[bad](javascript:void0) [good](https://example.com/)\\n')
+SAMPLE = ('# Generated note\n\n| Step | State |\n|---|---|\n| build | **ok** |\n\n'
+          '<img src=https://example.test/never onerror="window.pwned=1">\n\n'
+          '[bad](javascript:void0) [good](https://example.com/)\n')
 
 
-def open_preview(js, wait, label):
+def open_preview(js, wait, label, text=SAMPLE):
     js("""window.previewRequests=[];OrreryConversationSource.Source.prototype.reference=async(ref,options)=>{
-      previewRequests.push(ref);return {ok:true,kind:'text',text:'""" + SAMPLE + """'};};
+      previewRequests.push(ref);return {ok:true,kind:'text',text:""" + json.dumps(text) + """};};
       OrreryConversationSource.Source.prototype.read=async()=>({mode:'cursor',events:[{id:'artifacts',kind:'tool',role:'assistant',text:'functions.exec',
         references:[{id:'A'.repeat(32),label:""" + json.dumps(label) + """,kind:'file'}]}],before:'file:0',after:'file:1',has_older:false});
       conversationView.close();conversationView.open();""")
@@ -191,6 +356,15 @@ def test_a_markdown_preview_is_a_document_with_a_source_switch(cockpit):  # noqa
     assert js(body + ".querySelectorAll('a').length") == 2
     assert js(body + ".querySelector('a').rel") == 'noopener noreferrer'
     assert js(body + ".querySelector('a').target") == '_blank'
+    table_copy = "document.querySelector('.conversation-table-copy')"
+    assert js(table_copy + ".textContent") == ''
+    assert js(table_copy + ".title") == js(table_copy + ".getAttribute('aria-label')") == 'Copy Markdown'
+    assert js(table_copy + ".querySelector('svg').getAttribute('aria-hidden')") == 'true'
+    js("window.tableCopied=null;Object.defineProperty(navigator,'clipboard',"
+       "{value:{writeText:async text=>tableCopied=text},configurable:true});" + table_copy + ".click()")
+    wait("document.querySelector('.conversation-table [role=status]').textContent==='Markdown copied'")
+    assert js("tableCopied") == '| Step | State |\n|---|---|\n| build | **ok** |\n'
+    assert js(table_copy + ".textContent") == ''
     source = "document.querySelector('.conversation-preview-source')"
     assert js(source + ".getAttribute('aria-pressed')") == 'false'
     js(source + ".click()")
@@ -203,6 +377,74 @@ def test_a_markdown_preview_is_a_document_with_a_source_switch(cockpit):  # noqa
     wait(body + ".querySelector('.conversation-preview-text')!==null")
     js(source + ".click()")
     assert js(body + ".querySelector('h1').textContent") == 'Generated note'
+
+
+@pytest.mark.parametrize(('theme', 'label'), [('dark', 'notes.md'), ('light', 'notes.markdown')])
+def test_markdown_fills_its_pane_and_keeps_inner_scroll(cockpit, theme, label):
+    js, wait, client, _, enable = cockpit
+    enable(mode='cursor', count=2)
+    js("OrreryColorTheme.setPreference(" + json.dumps(theme) + ")")
+    table = '\n'.join('| ' + ' | '.join(row) + ' |' for row in [
+        ['Column ' + str(i) for i in range(16)], ['---'] * 16, ['Measurement'] * 16,
+    ])
+    contents = '# Generated note\n\n' + table + '\n\n- A list item\n\n```sh\npython run.py\n```\n\n'
+    contents += ('## Follow up\n\nKeep the preview open while reading.\n\n') * 40
+    open_preview(js, wait, label, contents)
+    result = js("""(() => {
+        const preview = document.querySelector('.conversation-preview');
+        const pane = preview.parentElement;
+        const box = preview.querySelector('.conversation-preview-content');
+        const scroll = preview.querySelector('.conversation-table-scroll');
+        const bounds = node => ['left','right','top','bottom'].map(key => node.getBoundingClientRect()[key]);
+        const reference = document.createElement('p');
+        reference.className = 'conversation-text';
+        const code = reference.appendChild(document.createElement('code'));
+        box.appendChild(reference);
+        const family = node => getComputedStyle(node).fontFamily;
+        const proseFont = family(reference), codeFont = family(code);
+        reference.remove();
+        scroll.scrollLeft = scroll.scrollWidth;
+        box.scrollTop = box.scrollHeight;
+        return {
+            full: bounds(pane).every((value, index) => value === bounds(preview)[index]),
+            threadHidden: getComputedStyle(pane.querySelector('.conversation-thread')).visibility === 'hidden',
+            vertical: box.scrollTop > 0,
+            horizontal: scroll.scrollLeft > 0 && box.scrollWidth === box.clientWidth,
+            blocks: !!box.querySelector('li') && box.querySelector('pre code').textContent === 'python run.py',
+            fonts: [...box.querySelectorAll('p, h1, h2, li, th, td')].every(node => family(node) === proseFont)
+                && family(box.querySelector('pre code')) === codeFont && codeFont !== proseFont,
+        };
+    })()""")
+    assert all(result.values()), result
+    js("document.querySelector('.conversation-table-copy').focus()")
+    client.call('Input.dispatchKeyEvent', type='keyDown', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='Escape', code='Escape', windowsVirtualKeyCode=27)
+    wait("document.querySelector('.conversation-preview').hidden")
+    assert js("document.activeElement.matches('.conversation-scroll')")
+    assert js("getComputedStyle(document.querySelector('.conversation-thread')).visibility") == 'visible'
+
+
+def test_markdown_callout_folds_and_source_shows_comments(cockpit):
+    js, wait, _, _, enable = cockpit
+    enable(mode='cursor', count=2)
+    text = ('# Generated note\n\n> [!tip]- Folded tip\n> ==Highlighted text==.\n> [[#Destination]]\n\n'
+            '> [!warning]+ Warning\n> Visible warning.\n\n## Destination\n\n%% Private comment %%')
+    open_preview(js, wait, 'notes.md', text)
+    state = js("""(() => {
+        const tip=document.querySelector('details[data-callout=tip]');
+        const warning=document.querySelector('details[data-callout=warning]');
+        return [tip.open,warning.open,getComputedStyle(tip).backgroundColor!==getComputedStyle(warning).backgroundColor];
+    })()""")
+    assert state == [False, True, True]
+    assert not js("document.querySelector('.conversation-preview-markdown').textContent.includes('Private comment')")
+    js("document.querySelector('details[data-callout=tip] summary').click()")
+    assert js("document.querySelector('details[data-callout=tip]').open&&document.querySelector('mark').getBoundingClientRect().height>0")
+    js("document.querySelector('.markdown-wikilink[href]').click()")
+    wait("Boolean(document.querySelector('.conversation-preview-back'))")
+    js("document.querySelector('.conversation-preview-back').click()")
+    wait("!document.querySelector('.conversation-preview-back')&&document.querySelector('details[data-callout=tip]')?.open")
+    js("document.querySelector('.conversation-preview-source').click()")
+    assert js("document.querySelector('.conversation-preview-text').textContent.includes('%% Private comment %%')")
 
 
 @pytest.mark.parametrize('label', ['notes.txt', 'page.html', 'README.md.txt'])
@@ -247,9 +489,10 @@ def test_one_long_line_renders_in_linear_time(name):
 
 
 def test_a_badge_is_a_link_labelled_with_its_image():
-    out = html('[![CI](https://img.example/x.svg)](https://example.com/repo) after')
+    out = html('[![CI](https://img.example/status) passing](https://example.com/repo) after')
     assert out == ('<p><a href="https://example.com/repo" target="_blank" rel="noopener noreferrer" title="https://example.com/repo">'
-                   '<span class="markdown-image" title="https://img.example/x.svg">[image: CI]</span></a> after</p>')
+                   '<span class="markdown-image" title="https://img.example/status" data-markdownRemoteImage="CI" '
+                   'data-markdownRemoteSrc="https://img.example/status">[image: CI]</span> passing</a> after</p>')
 
 
 def test_a_link_inside_a_link_label_stays_text():

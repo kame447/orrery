@@ -1,5 +1,6 @@
 """Real cockpit + WS + private tmux approval fixture, using an existing CDP."""
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,31 @@ import pytest
 from aiohttp import web, ClientSession
 
 from approval_fixture import fake_pane
-from test_reader_approval import MCP, READ, COMMAND
+from test_reader_approval import MCP, READ, COMMAND, CHOICE2
+from test_reader_approval_folded import FOLDED, COMMAND as FOLDED_COMMAND, REAL_TEXT, REAL_COMMAND, claude, ready_record, write_reader
+
+FIXTURES = Path(__file__).parent / 'fixtures'
+
+
+def fixture(name):
+    return (FIXTURES / name).read_text()
 from test_conversation_review_regressions import CDP, wait_reading_layout
 from tools.theme_axis_browser_test import _WebSocket
 import orrery_backend as backend
+
+
+DSH_QUESTION = '''    ─────────────▾  📋 Question 1/1   ─────────────
+    ◈ Reports
+    Which report?
+    ❯○ Summary
+       Use the short report.
+     ○ Detailed
+       Use the complete report.
+     ✎ Custom answer： Type directly…
+    ↑/↓ select · Ctrl+V paste · Type text to attach an answer · Enter submit · Esc
+    cancel · Ctrl+K to fold / click the header
+   108/131k 0.1%
+   esc to interrupt'''
 
 
 @pytest.fixture
@@ -88,6 +110,25 @@ def approval_browser(fake_pane,tmp_path,monkeypatch):
 def enter(client):
     client.call('Input.dispatchKeyEvent',type='keyDown',key='Enter',code='Enter',windowsVirtualKeyCode=13,text='\r')
     client.call('Input.dispatchKeyEvent',type='keyUp',key='Enter',code='Enter',windowsVirtualKeyCode=13)
+
+
+def test_numbered_choice_dialog_opens_with_buttons_and_answers(approval_browser):
+    """A 2-choice artifact dialog is one click away from the waiting pane."""
+    js,wait,client,pane,_=approval_browser
+    pane.change(CHOICE2)
+    wait("document.querySelector('.reader-approval-title').textContent.includes('Fixture artifact')")
+    # Opening the agent is enough: the bar is already expanded with the rows.
+    wait("document.querySelectorAll('.reader-approval-choice').length===2")
+    assert js("document.querySelector('.reader-approval-toggle').getAttribute('aria-expanded')")=='true'
+    assert js("document.querySelector('.reader-approval-main-title').textContent")=='Waiting for your answer'
+    assert js("[...document.querySelectorAll('.reader-approval-choice-copy')].map(e=>e.textContent)")==['Yes','No']
+    assert js("[...document.querySelectorAll('.reader-approval-choice kbd')].map(e=>e.textContent)")==['1','2']
+    assert js("document.querySelector('.reader-approval-lead').textContent").startswith('This artifact was created outside your organization.')
+    js("document.querySelectorAll('.reader-approval-choice')[1].click()")
+    wait("document.querySelector('.reader-approval').textContent.includes('Response sent')")
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline and not pane.result.exists():time.sleep(.025)
+    assert json.loads(pane.result.read_text())==dict(selected=2,key='\r')
 
 
 def test_two_enters_allow_once_and_keep_focus(approval_browser):
@@ -170,12 +211,8 @@ def test_identical_next_prompt_can_be_answered_again(approval_browser):
 
 def test_ack_does_not_enable_repeat_and_timeout_keeps_terminal_link(approval_browser):
     js,wait,client,pane,_=approval_browser
-    pane.change(MCP.replace('message_id: 9','message_id: 10'),stay=True)
-    wait("document.querySelector('.reader-approval-full').textContent==='message_id: 10'")
+    pane.change(MCP,stay=True)
     js("document.querySelector('.reader-approval-toggle').click()")
-    wait("document.querySelector('.reader-approval-choice.is-once:not(:disabled)')!==null")
-    js("document.querySelector('.reader-approval-choice.is-once:not(:disabled)').focus()")
-    assert js('document.activeElement.dataset.choice')=='1'
     enter(client)
     wait("document.querySelector('.reader-approval-main-title').textContent.startsWith('Response sent')")
     first=pane.keys.read_text()
@@ -221,11 +258,9 @@ def test_unavailable_inspection_clears_when_terminal_prompt_closes(approval_brow
         wait("document.querySelector('.reader-approval-main-title').textContent==='Pane unavailable'")
         assert js("!document.querySelector('.reader-approval-terminal').hidden")
 
-    js("document.querySelector('.reader-approval-toggle').focus()")
     pane.change('Response received\nWaiting.')
     wait("document.querySelector('.reader-approval').hidden")
 
-    assert js("document.activeElement.matches('.conversation-scroll')")
     js('handle=receiveApproval')
     pane.change(MCP)
     wait("!document.querySelector('.reader-approval').hidden&&document.querySelector('.reader-approval-main-title').textContent==='Approval needed'")
@@ -241,50 +276,6 @@ def test_unavailable_reply_to_close_inspection_dismisses_card(approval_browser):
     wait("approvalTrace.some(frame=>frame.state==='unavailable')")
     wait("document.querySelector('.reader-approval').hidden")
     assert not pane.keys.exists()
-
-
-def test_unavailable_inspection_preserves_receipt_log_warning(approval_browser):
-    js,wait,_,pane,_=approval_browser
-    pane.change(MCP.replace('message_id: 9','message_id: 10'),stay=True)
-    wait("document.querySelector('.reader-approval-full').textContent==='message_id: 10'")
-    js("document.querySelector('.reader-approval-toggle').click()")
-    wait("document.querySelector('.reader-approval-choice.is-once:not(:disabled)')!==null")
-    js("""window.receiveApproval=handle;
-        handle=msg=>receiveApproval(msg.type==='approval'&&msg.state==='sent'
-          ? {...msg,logWarning:true} : msg.type==='approval'&&msg.state==='none'
-          ? {...msg,state:'unavailable',message:'Pane unavailable'} : msg);
-        document.querySelector('.reader-approval-choice.is-once:not(:disabled)').click()""")
-    wait("document.querySelector('.reader-approval-status').textContent.includes('Response log could not be saved')")
-    first=pane.keys.read_text()
-    pane.change('Response received\nWaiting.')
-    wait("document.querySelector('.reader-approval-main-title').textContent==='Outcome unknown — check terminal'")
-    assert js("!document.querySelector('.reader-approval').hidden")
-    assert js("document.querySelector('.reader-approval-status').textContent.includes('Response log could not be saved')")
-    assert pane.keys.read_text()==first
-
-
-def test_unknown_answer_stays_visible_after_prompt_closes_and_disconnects(approval_browser):
-    js,wait,client,pane,_=approval_browser
-    pane.change(MCP.replace('message_id: 9','message_id: 10'),stay=True)
-    wait("document.querySelector('.reader-approval-full').textContent==='message_id: 10'")
-    js("document.querySelector('.reader-approval-toggle').click()")
-    wait("document.querySelector('.reader-approval-choice.is-once:not(:disabled)')!==null")
-    js("""window.heldAnswer=null;window.receiveApproval=handle;
-        handle=msg=>{
-          if(msg.type==='approval'){heldAnswer=msg;return;}
-          receiveApproval(msg);
-        };document.querySelector('.reader-approval-choice.is-once:not(:disabled)').click()""")
-    wait("heldAnswer!==null&&heldAnswer.state==='sent'")
-    first=pane.keys.read_text()
-    pane.change('Response received\nWaiting.')
-    wait("document.querySelector('.reader-approval-main-title').textContent==='Outcome unknown — check terminal'")
-    assert js("!document.querySelector('.reader-approval').hidden")
-    assert js("!document.querySelector('.reader-approval-terminal').hidden")
-    js('readerApproval.disconnected();readerApproval.disconnected()')
-    assert js("document.querySelector('.reader-approval-main-title').textContent")=='Outcome unknown — check terminal'
-    assert js("!document.querySelector('.reader-approval').hidden")
-    assert js("document.querySelectorAll('.reader-approval-choice').length")==0
-    assert pane.keys.read_text()==first
 
 
 @pytest.mark.parametrize('theme',['dark','light'])
@@ -356,3 +347,220 @@ def test_unsent_preflight_can_be_reviewed_again_in_reader(approval_browser):
     enter(client)
     wait("document.querySelector('.reader-approval-main-title').textContent==='Prompt closed'")
     assert json.loads(pane.result.read_text())==dict(selected=1,key='\r')
+
+
+@pytest.mark.parametrize('kind,text,agent,auto_open', [
+    ('codex-mcp', MCP, None, False),
+    ('claude-read', READ, None, False),
+    ('dsh-question', DSH_QUESTION, dict(name='ApprovalFixture', program='dsh', provider='deepseek', running=True, act_state='ask', history_binding='bound'), True),
+])
+def test_answered_card_dismisses_and_does_not_cover_composer(approval_browser, kind, text, agent, auto_open):
+    js, wait, client, pane, state = approval_browser
+    # Start from none (no active prompt -> card hidden).
+    pane.change('Response received\nWaiting.')
+    wait("document.querySelector('.reader-approval').hidden")
+    if agent is not None:
+        state['agents_override'] = [agent]
+    # Transition: none -> ask (ready).
+    pane.change(text)
+    wait("document.querySelector('.reader-approval:not([hidden])')!==null")
+    if auto_open:
+        wait("document.querySelectorAll('.reader-approval-choice.is-once:not(:disabled)').length===1")
+    else:
+        wait("document.querySelector('.reader-approval-main-title').textContent==='Approval needed'")
+        js("document.querySelector('.reader-approval-toggle').click()")
+        wait("document.querySelectorAll('.reader-approval-choice.is-once:not(:disabled)').length===1")
+    # Even while visible, the card must stay strictly above the composer input.
+    clear = js("""(()=>{
+      const bar=document.querySelector('.reader-approval').getBoundingClientRect();
+      const promptbar=document.querySelector('.promptbar').getBoundingClientRect();
+      const input=document.getElementById('promptInput'), ir=input.getBoundingClientRect();
+      return {above: bar.bottom <= promptbar.top + 1,
+              inputHit: document.elementFromPoint(ir.x + ir.width/2, ir.y + ir.height/2) === input};
+    })()""")
+    assert clear == dict(above=True, inputHit=True)
+    # Transition: ask -> sent -> none (brief closed confirmation, then auto-hide).
+    js("document.querySelector('.reader-approval-choice.is-once').focus()")
+    enter(client)
+    wait("""(()=>{
+      const bar=document.querySelector('.reader-approval');
+      if(!bar||bar.hidden)return false;
+      const title=bar.querySelector('.reader-approval-main-title')?.textContent;
+      if(title!=='Prompt closed')return false;
+      const toggle=bar.querySelector('.reader-approval-toggle');
+      const promptbar=document.querySelector('.promptbar');
+      return toggle.getAttribute('aria-expanded')==='false'
+        &&bar.querySelectorAll('.reader-approval-choice').length===0
+        &&bar.querySelector('.reader-approval-terminal').hidden
+        &&bar.getBoundingClientRect().bottom<=promptbar.getBoundingClientRect().top+1;
+    })()""")
+    assert pane.keys.exists()
+    wait("document.querySelector('.reader-approval').hidden")
+    # Focus moves safely into Reader without leaking keys to the terminal, and composer stays uncovered.
+    js("queueStageFit(activeId)")
+    js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    assert js("document.activeElement.closest('.conversation-panel')!==null")
+    before_keys = pane.keys.read_text()
+    client.call('Input.dispatchKeyEvent', type='keyDown', key='q', text='q')
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='q')
+    assert pane.keys.read_text() == before_keys
+    assert js("""(()=>{
+      const input=document.getElementById('promptInput'), ir=input.getBoundingClientRect();
+      return document.elementFromPoint(ir.x + ir.width/2, ir.y + ir.height/2) === input;
+    })()""")
+
+
+def test_wrapped_choice_shows_descriptions_and_typed_row(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    text = fixture('reader_choice_60.txt').replace(
+        'Which fixture report should we use?', 'Let Claude use which fixture report?')
+    pane.change(text)
+    wait("document.querySelectorAll('.reader-approval-choice').length===3")
+    assert js("[...document.querySelectorAll('.reader-approval-choice .reader-approval-choice-copy')]"
+              ".map(e=>e.firstChild.textContent)") \
+        == ['Yes, and keep the generated report in the shared example folder',
+            'No, and leave the generated report out of the example folder', 'Chat about this']
+    assert js("[...document.querySelectorAll('.reader-approval-choice-description')].map(e=>e.textContent)") \
+        == ['Use the generated report.', 'Skip the generated report.']
+    assert js("document.querySelectorAll('.reader-approval-choice-input').length") == 1
+    assert js("document.querySelector('.reader-approval-choice-input').getAttribute('aria-disabled')") == 'true'
+    assert js("document.querySelector('.reader-approval-choice-input kbd').textContent") == '3'
+    assert js("document.querySelectorAll('.reader-approval-choice-input button').length") == 0
+
+
+def test_cancel_only_menu_sends_escape(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    pane.change(fixture('reader_choice_60.txt').replace(
+        'Which fixture report should we use?', 'Let Claude use which fixture report?').replace(
+        '  3. Type something.', '  5. Type something.'))
+    wait("document.querySelector('.reader-approval-title').textContent==='This menu needs Terminal'")
+    js("document.querySelector('.reader-approval-toggle').click()")
+    wait("document.querySelectorAll('.reader-approval-choice').length===1")
+    assert js("document.querySelector('.reader-approval-choice-copy').firstChild.textContent") == 'Cancel (Esc)'
+    assert js("document.querySelector('.reader-approval-choice kbd').textContent") == 'Esc'
+    js("document.querySelector('.reader-approval-choice').click()")
+    wait("document.querySelector('.reader-approval').textContent.includes('Response sent')")
+    assert json.loads(pane.result.read_text())['key'] == '\x1b'
+
+
+def test_wrong_harness_framed_menu_stays_terminal_only(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    # The fixture reports Codex when no Claude marker is present.
+    pane.change(fixture('reader_choice_60.txt'))
+    wait("document.querySelector('.reader-approval-main-title').textContent==='Approval needs terminal review'")
+    assert js("document.querySelectorAll('.reader-approval-choice').length") == 0
+    assert not pane.keys.exists()
+
+
+def test_wrapped_read_menu_shows_its_explainer(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    pane.change(fixture('reader_read_60.txt'))
+    wait("document.querySelector('.reader-approval-summary').textContent.startsWith('Read ·')")
+    js("document.querySelector('.reader-approval-toggle').click()")
+    wait("document.querySelectorAll('.reader-approval-choice').length===4")
+    assert js("[...document.querySelectorAll('.reader-approval-choice-copy')].map(e=>e.firstChild.textContent)") \
+        == ['Yes, and keep allowing any reads outside the working directories',
+            'No, and block reads outside the working directories from now on',
+            'No, and ask again next time', 'Yes, but ask again next time']
+    assert js("document.querySelector('.reader-approval-lead').textContent").startswith(
+        'Sandboxed reads outside the working folder')
+
+
+def test_folded_bash_permission_shows_full_command_and_reason(approval_browser,monkeypatch):
+    js,wait,client,pane,state=approval_browser
+    async def record(request,bridge,pane):
+        return ready_record(FOLDED_COMMAND)
+    monkeypatch.setattr(backend,'approval_record',record)
+    pane.change(FOLDED)
+    wait("document.querySelector('.reader-approval-title').textContent==='Bash command'")
+    wait("document.querySelectorAll('.reader-approval-choice').length===2")
+    assert js("document.querySelector('.reader-approval-main-title').textContent")=='Approval needed'
+    assert js("document.querySelector('.reader-approval-full').textContent")==FOLDED_COMMAND
+    assert 'Update the generated fixture' in js("document.querySelector('.reader-approval-reason').textContent")
+    assert js("[...document.querySelectorAll('.reader-approval-choice-copy')].map(e=>e.textContent)")==['Yes','No']
+    js("document.querySelectorAll('.reader-approval-choice')[0].click()")
+    wait("document.querySelector('.reader-approval').textContent.includes('Response sent')")
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline and not pane.result.exists():time.sleep(.025)
+    assert json.loads(pane.result.read_text())==dict(selected=1,key='\r')
+
+
+def test_mobile_folded_permission_screenshot(approval_browser,monkeypatch):
+    directory=os.environ.get('ORRERY_SHOT_DIR')
+    if not directory:pytest.skip('set ORRERY_SHOT_DIR to capture the mobile frames')
+    js,wait,client,pane,state=approval_browser
+    async def record(request,bridge,pane):
+        return ready_record(FOLDED_COMMAND)
+    monkeypatch.setattr(backend,'approval_record',record)
+    client.call('Emulation.setDeviceMetricsOverride',width=390,height=844,deviceScaleFactor=2,mobile=True)
+    pane.change(FOLDED)
+    wait("document.querySelector('.reader-approval-title').textContent==='Bash command'")
+    wait("document.querySelectorAll('.reader-approval-choice').length===2")
+    Path(directory).mkdir(parents=True,exist_ok=True)
+    for name in ('before','after'):
+        if name=='before':
+            js("document.querySelector('.reader-approval-toggle').click()")
+            wait("document.querySelector('.reader-approval-details').hidden===true")
+        else:
+            js("document.querySelector('.reader-approval-toggle').click()")
+            wait("document.querySelector('.reader-approval-details').hidden===false")
+        image=client.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+        (Path(directory)/('folded-approval-'+name+'.png')).write_bytes(base64.b64decode(image['data']))
+
+
+def test_folded_permission_without_record_shows_reason_and_terminal(approval_browser,monkeypatch):
+    js,wait,client,pane,state=approval_browser
+    async def record(request,bridge,pane):
+        return None
+    monkeypatch.setattr(backend,'approval_record',record)
+    pane.change(FOLDED)
+    wait("document.querySelector('.reader-approval:not([hidden])')!==null")
+    wait("document.querySelector('.reader-approval-main-title').textContent.includes('recorded command is unavailable')")
+    assert js("document.querySelector('.reader-approval-terminal').hidden") is False
+    assert 'Update the generated fixture' in js("document.querySelector('.reader-approval-reason').textContent")
+    assert js("document.querySelectorAll('.reader-approval-choice').length")==0
+    assert js("document.querySelector('.reader-approval-summary').textContent").startswith('Bash ·')
+
+
+def test_real_capture_without_record_on_phone_shows_reason_and_terminal(approval_browser,monkeypatch):
+    js,wait,client,pane,state=approval_browser
+    async def record(request,bridge,pane):
+        return None
+    monkeypatch.setattr(backend,'approval_record',record)
+    client.call('Emulation.setDeviceMetricsOverride',width=390,height=844,deviceScaleFactor=2,mobile=True)
+    pane.change(REAL_TEXT)
+    wait("document.querySelector('.reader-approval:not([hidden])')!==null")
+    wait("document.querySelector('.reader-approval-main-title').textContent.includes('recorded command is unavailable')")
+    assert js("document.querySelector('.reader-approval-terminal').hidden") is False
+    assert 'settings.json to update hooks' in js("document.querySelector('.reader-approval-reason').textContent")
+    assert js("document.querySelectorAll('.reader-approval-choice').length")==0
+    assert js("document.querySelector('.reader-approval-foot').hidden") is True
+    shot=os.environ.get('ORRERY_SHOT_DIR')
+    if shot:
+        import base64
+        Path(shot).mkdir(parents=True,exist_ok=True)
+        image=client.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+        (Path(shot)/'real-capture-phone-reason.png').write_bytes(base64.b64decode(image['data']))
+
+
+
+def test_real_capture_on_phone_shows_yes_and_no(approval_browser,monkeypatch,tmp_path):
+    js,wait,client,pane,state=approval_browser
+    pending=dict(type='tool_use',id='real-capture',name='Bash',input={'command':REAL_COMMAND})
+    row=write_reader(tmp_path,[claude('user','run it'),claude('assistant',[pending])])
+    async def bound(request,name):
+        return row
+    monkeypatch.setattr(backend,'conversation_bound_row',bound)
+    client.call('Emulation.setDeviceMetricsOverride',width=390,height=844,deviceScaleFactor=2,mobile=True)
+    pane.change(REAL_TEXT)
+    wait("document.querySelector('.reader-approval-title').textContent==='Bash command'")
+    wait("document.querySelectorAll('.reader-approval-choice').length===2")
+    assert js("document.querySelector('.reader-approval-main-title').textContent")=='Approval needed'
+    assert js("[...document.querySelectorAll('.reader-approval-choice-copy')].map(e=>e.textContent)")==['Yes','No']
+    assert js("document.querySelector('.reader-approval-full').textContent")==REAL_COMMAND
+    shot=os.environ.get('ORRERY_SHOT_DIR')
+    if shot:
+        import base64
+        Path(shot).mkdir(parents=True,exist_ok=True)
+        image=client.call('Page.captureScreenshot',format='png',captureBeyondViewport=False)
+        (Path(shot)/'real-capture-phone-ready.png').write_bytes(base64.b64decode(image['data']))

@@ -20,7 +20,7 @@ The app checks `:8791/cockpit.html`. If it is unreachable, the app starts the ba
 
 Check:
 
-1. `bridge/.venv/bin/python` exists and is executable
+1. `bridge/.venv/bin/python --version` reports Python 3.11 or later
 2. `bridge/orrery_backend.py` exists
 3. `orrery_root` in `~/.orrery/config.json` points to the actual checkout
 4. If you use an env override, `AGENTSTACK_ORRERY_ROOT` or the individual paths are passed to the app process
@@ -45,7 +45,7 @@ bridge/.venv/bin/python -m pip install -r bridge/requirements.txt
 bridge/.venv/bin/python -c "import aiohttp, websockets, PIL, pyte"
 ```
 
-Python older than 3.10 cannot parse the union type syntax.
+The backend requires Python 3.11 or later. Check `bridge/.venv/bin/python --version`. If it reports an older version, [recreate the Python environment](install.md#repository-and-python-environment).
 
 ## `pyte` is not found
 
@@ -110,9 +110,49 @@ In older ORRERY Telemetry builds, depending on the NETWORK layout, the `?` for a
 
 The current build always draws nodes that need a human on top. If you can reproduce this on an older build, update ORRERY Telemetry. Before updating, or if NETWORK is hard to read, switch to `DECK`. A waiting question shows as a `?` at the top right of the card, and a waiting approval shows as a red outline and `APPROVAL`. For real screenshots, see [Usage, "Spotting agents that need you"](usage.md#spotting-agents-that-need-you).
 
+## Cockpit animations are missing
+
+If cockpit animations are missing, check the settings on the OS running your browser. The browser reports the OS setting through `prefers-reduced-motion`. Cockpit respects that setting by disabling the effect when an agent exits, the wave on the **Restarting** notice after a permission change, and the spinning ring for working agents in the mini graph.
+
+For example, these animations were missing in a Windows browser displaying the WSL cockpit over Remote Desktop. **Animation effects** was off in the remote Windows session.
+
+- On Windows, turn on **Settings → Accessibility → Visual effects → Animation effects**. If you use Remote Desktop, also check that animations are enabled in the connection settings. [Microsoft settings guide](https://support.microsoft.com/en-us/accessibility/windows/make-it-easier-to-focus-on-tasks)
+- On macOS, go to **System Settings → Accessibility → Display** and turn off **Reduce motion**. On macOS 27, the switch is under **Accessibility → Motion**. [Apple settings guide](https://support.apple.com/en-gb/guide/mac-help/mchlc03f57a1/27/mac/27)
+
+After changing the setting, reload cockpit in the browser.
+
+<a id="computer-use-unavailable"></a>
+## Computer use is grayed out in NEW AGENT
+
+The reason appears at the bottom of NEW AGENT, in the same place as the My Chrome notice. You can also hover over Computer use. On macOS, the choice can be available and the first screen operation can return a Cua Driver error.
+
+| Message or symptom | What to do |
+| --- | --- |
+| `Windows Cua Driver executable was not found or is not executable.` or `Cua Driver が見つかりません。実行ファイルのパスを確認してください。` | If Cua Driver is missing, install the supported version and verify its signature. If it is already installed, check whether it is executable and whether ORRERY can find its path. [Cua Driver setup](computer-use.md#driver-setup) |
+| macOS returns `permissions_pending` during a screen operation | In **System Settings → Privacy & Security**, grant CuaDriver.app **Accessibility** and **Screen Recording**, then try again. [macOS setup](computer-use.md#driver-setup) |
+| `Windows Cua Driver did not answer. Check that its daemon is running.` or `Windows の名前付きパイプを開けません。daemon と所有者・昇格状態を確認してください。` | Start the daemon in an interactive Windows login. Match the Windows account and elevation to the caller from WSL, and check `\\.\pipe\cua-driver` and WSL interop. [Windows and WSL setup](computer-use.md#driver-setup) |
+| Computer use is being checked just after NEW AGENT opens or the dashboard starts | When the check passes, the choice becomes available within a few seconds. If it stays grayed out, reopen NEW AGENT and check the reason at the bottom. |
+| `Install the Windows Cua Driver version supported by ORRERY.` or `Cua Driver の版が承認済みの版と一致しません。` | Check which version ORRERY supports and point it to that executable. [Cua Driver setup](computer-use.md#driver-setup) |
+| `Configure the ORRERY HTTP operator for Computer use.` | Configure the dashboard's operator capability. [Operator setup](computer-use.md#driver-setup) |
+
+To keep usage telemetry and automatic update checks disabled for the Windows daemon, save the Cua Driver preferences for the Windows user who runs it. [Cua Driver privacy settings](computer-use.md#driver-privacy)
+
+<a id="my-chrome-unavailable"></a>
+## An agent using My Chrome cannot connect to Chrome
+
+`list_pages` and other browser tools can fail when `DevToolsActivePort` is missing. The bottom of NEW AGENT may show `Chrome's remote debugging is unavailable …`.
+
+For harnesses that use Chrome DevTools MCP, My Chrome attaches to a running Chrome instance through `--autoConnect`. Enable remote debugging in that instance. For Claude Code, follow the setup for the Claude in Chrome extension.
+
+1. Open `chrome://inspect/#remote-debugging` in Chrome. If you use WSL, open the page in Windows Chrome.
+2. Turn on **Allow remote debugging for this browser instance**. A message such as `Server running at: 127.0.0.1:9222` confirms that it is on.
+3. Ask the agent to retry. If Chrome asks for permission to connect, choose **Allow**.
+
+Leave Chrome open. My Chrome checks for `DevToolsActivePort` in Chrome’s standard user data directory, so avoid starting a separate profile with `--remote-debugging-port`. While the setting is on, apps on this computer can request control of the browser. You can turn the setting off when you finish. [Chrome auto-connect guide](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)
+
 ## Mail is not shown
 
-ORRERY does not read `AGENTSTACK_MAIL_DB` automatically.
+In legacy mode, `scripts/start-cockpit.sh` inherits `AGENTSTACK_MAIL_DB` from Telemetry's settings. For a direct launch from a terminal or the app, set `ORRERY_MAIL_DB` or the shared `mail_db` setting to select a custom database. See [Mail DB precedence](configuration.md#orrery-mail-db).
 
 ```bash
 export ORRERY_MAIL_DB=/absolute/path/to/storage.sqlite3
@@ -207,15 +247,7 @@ A tracked snapshot whose restore failed is not consumed until the restore succee
 
 ## The terminal is empty, or xterm does not load
 
-The current frontend loads `xterm.js 5.5.0` and `addon-fit 0.10.0` from a CDN. If the network or the Content Security Policy rejects jsDelivr / Google Fonts, fonts fall back, and without the xterm script the terminal UI cannot work.
-
-Check:
-
-- The browser / WebView developer console
-- DNS / TLS reachability to the CDN
-- proxy / firewall / CSP
-
-The current distribution is not a fully self-contained offline bundle.
+The cockpit backend serves bundled xterm and its addons. In the browser developer tools, check that `/vendor/xterm-5.5.0/xterm.js` and the individual addon URLs under `/vendor/` load. If they fail, check that the running backend matches your checkout and that the bundled assets are present. A failure to reach Google Fonts only changes the font.
 
 ## The WebSocket keeps disconnecting
 
@@ -244,14 +276,24 @@ There is no override for a binary at another path. If an interactive client is a
 
 ## The prompt is not sent
 
-The composer sends a carriage return 250 ms after the bracketed paste.
+The composer checks the terminal input before sending Enter. When it cannot send, `Not sent to <name>` comes with the terminal's own reason in a short label (for example `no input box`). Hover that label, left of the composer, for the full sentence. If `Not sent to` gives a slash command reason, check the input and suggestions in the terminal.
+
+The reason code (`input-not-found`, for example) is kept in the cockpit backend log. Where that log is depends on how the cockpit was started.
+
+| Started by | Log |
+| --- | --- |
+| ORRERY.app on macOS | `~/Library/Logs/ORRERY/backend.log` |
+| ORRERY.app on Windows 11 + WSL2 | inside WSL2: `~/.local/state/orrery/windows-cockpit-8791.log` (`$XDG_STATE_HOME/orrery/` when that is set; 8791 is the port in use) |
+| `scripts/start-cockpit.sh` in a terminal | that terminal's own output |
+
+Look for lines starting with `[orrery action]`. A failed send looks like `{"operation": "submit-prompt", ..., "reason": "input-not-found"}`. If `Delivery unconfirmed for` appears, the text stays in the composer with `Not confirmed` beside it (hover it for the sentence). Check the terminal, then use the arrow button (send again) or the × button (dismiss). Sending the identical text again by reflex is blocked, and a late acknowledgement from the terminal clears the composer automatically.
 
 - The active pane is the right one
 - You are not in the middle of IME composition
 - The pane is not at a shell prompt instead of the agent TUI
 - The WebSocket is connected
 
-`Shift+Enter` is a newline and `Esc` is an interrupt. Pasting an image does not upload a file; it forwards a literal `Ctrl+V` to the TUI.
+See [Prompt composer](usage.md#prompt-composer) for send confirmation, interruption keys, and image paste on macOS and WSL.
 
 ## History remains / does not disappear
 

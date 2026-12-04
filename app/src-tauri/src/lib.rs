@@ -1,11 +1,8 @@
-use std::{
-    collections::HashMap,
-    fs,
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
+#[cfg(any(not(windows), test))]
+use std::{collections::HashMap, fs};
+#[cfg(not(windows))]
+use std::{io::{Read, Write}, net::{SocketAddr, TcpStream}, time::Duration};
 
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Theme, Url, WebviewUrl,
@@ -15,14 +12,28 @@ use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutEvent, ShortcutState,
 };
 
+#[cfg(windows)]
+mod windows_backend;
+#[cfg(not(windows))]
+mod backend_sidecar;
+
+#[cfg(not(windows))]
 const BACKEND_URL: &str = "http://127.0.0.1:8791/cockpit.html";
+#[cfg(not(windows))]
 const FALLBACK_URL: &str = "tauri://localhost/index.html";
+#[cfg(any(not(windows), test))]
 const CONFIG_RELATIVE_PATH: &str = ".orrery/config.json";
 
 struct HotkeyBinding(String);
 
+#[cfg(any(windows, test))]
+fn wsl_script_for_bash(script: &str) -> String {
+    script.replace('\r', "")
+}
+
 // Ordered fallbacks keep ORRERY usable when a resident macOS utility owns the
 // preferred binding. Change this list to customize the application hotkey.
+#[cfg(not(windows))]
 fn hotkey_candidates() -> [(&'static str, Shortcut); 4] {
     [
         (
@@ -44,6 +55,25 @@ fn hotkey_candidates() -> [(&'static str, Shortcut); 4] {
     ]
 }
 
+#[cfg(windows)]
+fn hotkey_candidates() -> [(&'static str, Shortcut); 3] {
+    [
+        (
+            "Ctrl+Shift+O",
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyO),
+        ),
+        (
+            "Ctrl+Alt+O",
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyO),
+        ),
+        (
+            "Ctrl+Shift+F19",
+            Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::F19),
+        ),
+    ]
+}
+
+#[cfg(not(windows))]
 fn startup_plan() -> Result<serde_json::Value, String> {
     let (python, script) = backend_sidecar_paths()?;
     let loader = script.parent().ok_or("FRESH_STARTUP_UNAVAILABLE")?.join("runtime_target.py");
@@ -79,6 +109,7 @@ fn parse_startup_plan(bytes: &[u8]) -> Result<serde_json::Value, String> {
     Ok(plan)
 }
 
+#[cfg(any(not(windows), test))]
 fn backend_response_matches(response: &[u8], plan: &serde_json::Value) -> bool {
     if plan["identity"]["runtime_mode"] != "fresh" {
         let status = String::from_utf8_lossy(response);
@@ -91,6 +122,7 @@ fn backend_response_matches(response: &[u8], plan: &serde_json::Value) -> bool {
     body["backend"] == "ok" && body["boot"].is_string() && body["runtime"] == plan["identity"]
 }
 
+#[cfg(not(windows))]
 fn backend_online() -> Result<bool, String> {
     let plan = startup_plan()?;
     let address = SocketAddr::from(([127, 0, 0, 1], 8791));
@@ -126,13 +158,140 @@ fn navigate(window: &WebviewWindow, url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn retry_backend(window: WebviewWindow) -> Result<bool, String> {
+async fn retry_backend(window: WebviewWindow) -> Result<bool, String> {
+    #[cfg(windows)]
+    return windows_backend::connect(window).await;
+
+    #[cfg(not(windows))]
+    retry_sidecar(window)
+}
+
+#[cfg(not(windows))]
+fn retry_sidecar(window: WebviewWindow) -> Result<bool, String> {
     if !backend_online()? {
         return Ok(false);
     }
 
     navigate(&window, BACKEND_URL)?;
     Ok(true)
+}
+
+fn verify_restarted_backend(status: serde_json::Value, boot: &str, commit: &str) -> Result<serde_json::Value, String> {
+    if status["state"] == "current"
+        && status["running_commit"] == commit
+        && status["boot"].as_str().is_some_and(|new_boot| new_boot != boot)
+    {
+        Ok(status)
+    } else {
+        Err("Could not confirm that the updated backend started.".to_owned())
+    }
+}
+
+fn stopped_backend_identity(result: &serde_json::Value) -> Result<(&str, &str), String> {
+    if let ("stopped", Some(boot), Some(commit)) = (
+        result["state"].as_str().unwrap_or_default(),
+        result["boot"].as_str(),
+        result["installed_commit"].as_str(),
+    ) {
+        Ok((boot, commit))
+    } else {
+        Err("The backend did not confirm it stopped.".to_owned())
+    }
+}
+
+#[cfg(not(windows))]
+fn sidecar_lifecycle(action: &str, args: &[&str]) -> Result<String, String> {
+    let (python, script) = backend_sidecar_paths()?;
+    let helper = script.with_file_name("backend_lifecycle.py");
+    let plan = startup_plan()?;
+    let mut command = std::process::Command::new(python);
+    command.arg(helper).args([action, "8791"]).arg(plan["identity"].to_string()).args(args);
+    let output = command.output().map_err(|_| "Could not run the backend lifecycle helper.")?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(detail.lines().last().unwrap_or("Backend restart failed.").to_owned());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "Invalid backend lifecycle response.".to_owned())
+}
+
+#[cfg(not(windows))]
+fn backend_status() -> Result<serde_json::Value, String> {
+    let result = sidecar_lifecycle("status", &[])?;
+    serde_json::from_str(&result).map_err(|_| "Invalid backend version response.".to_owned())
+}
+
+#[cfg(not(windows))]
+fn restart_backend(boot: &str, commit: &str, automatic: bool) -> Result<serde_json::Value, String> {
+    let intent = if automatic { "automatic" } else { "manual" };
+    let output = sidecar_lifecycle("stop", &[boot, commit, intent])?;
+    let result: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Invalid backend restart response.")?;
+    if matches!(result["state"].as_str(), Some("busy" | "spent")) {
+        return Ok(result);
+    }
+    if !automatic && result["state"] == "current" && result["restarted"] == false {
+        return Ok(result);
+    }
+    let (boot, commit) = stopped_backend_identity(&result)?;
+    if !backend_online()? {
+        spawn_backend_sidecar()?;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(35);
+    while std::time::Instant::now() < deadline {
+        if let Ok(status) = backend_status() {
+            if let Ok(current) = verify_restarted_backend(status, boot, commit) {
+                return Ok(current);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("The updated backend did not become ready. See the ORRERY backend log.".to_owned())
+}
+
+#[tauri::command]
+async fn check_backend_version(window: WebviewWindow) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("Backend version is only available in the main window.".to_owned());
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        { windows_backend::backend_status() }
+        #[cfg(not(windows))]
+        { backend_status() }
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn restart_cockpit_backend(
+    window: WebviewWindow, boot: String, commit: String, running_commit: String,
+    automatic: bool, waited: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" {
+        return Err("Backend restart is only available in the main window.".to_owned());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        static RESTART: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let Ok(_guard) = RESTART.try_lock() else {
+            return Ok(serde_json::json!({"state":"busy","operations":[]}));
+        };
+        #[cfg(windows)]
+        let result = windows_backend::restart_backend(&boot, &commit, automatic);
+        #[cfg(not(windows))]
+        let result = restart_backend(&boot, &commit, automatic);
+        if automatic && !matches!(&result, Ok(value) if matches!(value["state"].as_str(), Some("busy" | "spent"))) {
+            let entry = serde_json::json!({
+                "boot": boot, "running_commit": running_commit, "installed_commit": commit,
+                "waited": waited, "error": result.as_ref().err(),
+            }).to_string();
+            #[cfg(windows)]
+            let logged = windows_backend::record_backend_restart(&entry);
+            #[cfg(not(windows))]
+            let logged = sidecar_lifecycle("record", &[&entry]);
+            if let Err(reason) = logged {
+                eprintln!("Could not record the backend restart: {reason}");
+            }
+        }
+        result
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -152,64 +311,71 @@ fn active_hotkey(binding: State<'_, HotkeyBinding>) -> String {
 // so the read lives here and the HTTP endpoint stays only as the fallback for
 // cockpits opened in an ordinary browser.
 #[cfg(target_os = "macos")]
-const CLIPBOARD_FILES_JXA: &str = r#"
-ObjC.import("AppKit");
-const pb = $.NSPasteboard.generalPasteboard;
-const items = pb.pasteboardItems;
-const out = [];
-if (!items.isNil()) {
-  for (let i = 0; i < items.count; i++) {
-    const s = items.objectAtIndex(i).stringForType("public.file-url");
-    if (!s.isNil()) {
-      const p = $.NSURL.URLWithString(s).path;
-      if (!p.isNil()) out.push(ObjC.unwrap(p));
-    }
-  }
-}
-JSON.stringify({changeCount: Number(pb.changeCount) || 0, files: out});
-"#;
+const CLIPBOARD_FILES_JXA: &str = include_str!("../../../bridge/clipboard_mac.jxa");
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn clipboard_file_paths() -> Result<Vec<String>, String> {
-    let output = std::process::Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", CLIPBOARD_FILES_JXA])
-        .output()
-        .map_err(|error| format!("pasteboard reader could not run: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "pasteboard reader failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(raw.trim())
-        .map_err(|error| format!("pasteboard reader returned non-JSON: {error}"))?;
-    // No change count means no pasteboard connection, which is a different
-    // answer from "the clipboard holds no files" and must not be flattened
-    // into an empty list.
-    if parsed.get("changeCount").and_then(serde_json::Value::as_i64) == Some(0) {
-        return Err("pasteboard reports no change count (no window server session)"
-            .to_owned());
-    }
-    Ok(parsed
-        .get("files")
-        .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .filter(|path| !path.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default())
+async fn clipboard_file_paths(attachments: Option<bool>) -> Result<serde_json::Value, String> {
+    let snapshot = attachments.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", CLIPBOARD_FILES_JXA, "--",
+                if snapshot { "snapshot" } else { "paths" }])
+            .output()
+            .map_err(|error| format!("pasteboard reader could not run: {error}"))?;
+        if !output.status.success() {
+            return Err("pasteboard reader failed".to_owned());
+        }
+        let mut parsed: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("pasteboard reader returned non-JSON: {error}"))?;
+        if parsed["changeCount"].as_i64() == Some(0) {
+            return Err("pasteboard reports no change count (no window server session)".to_owned());
+        }
+        if snapshot {
+            Ok(parsed)
+        } else {
+            Ok(parsed.get_mut("files").map(serde_json::Value::take)
+                .unwrap_or_else(|| serde_json::json!([])))
+        }
+    }).await.map_err(|error| format!("pasteboard reader did not finish: {error}"))?
 }
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-fn clipboard_file_paths() -> Result<Vec<String>, String> {
-    Err("pasteboard file paths are only available on macOS".to_owned())
+async fn clipboard_file_paths(attachments: Option<bool>) -> Result<serde_json::Value, String> {
+    let _ = attachments;
+    Err("pasteboard files are only available on macOS".to_owned())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn pick_attachment_paths(app: AppHandle) -> Result<Vec<String>, String> {
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::MainThreadMarker;
+
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let result = MainThreadMarker::new().map(|marker| {
+            let panel = NSOpenPanel::openPanel(marker);
+            panel.setCanChooseFiles(true);
+            panel.setCanChooseDirectories(false);
+            panel.setAllowsMultipleSelection(true);
+            if panel.runModal() != NSModalResponseOK {
+                return Vec::new();
+            }
+            panel.URLs().iter().filter_map(|url| url.path().map(|path| path.to_string())).collect()
+        }).ok_or_else(|| "File picker requires the main thread".to_owned());
+        let _ = send.send(result);
+    }).map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || receive.recv())
+        .await.map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn pick_attachment_paths() -> Result<Vec<String>, String> {
+    Err("Native attachment picker is only available on macOS".to_owned())
 }
 
 // Opening links from a pane belongs to the app for the same reason as the
@@ -387,6 +553,8 @@ fn pane_window_url(origin: &Url, session: &str) -> Result<Url, String> {
 
 // Builds a cockpit window, or brings back the one already open under the
 // label. `closed` is sent to the main window when it goes away.
+// Keep the commands that call this builder asynchronous. On Windows, creating
+// a WebView2 window from a synchronous Tauri command can deadlock.
 #[allow(clippy::too_many_arguments)]
 fn open_cockpit_window(
     app: &AppHandle,
@@ -427,7 +595,7 @@ fn open_cockpit_window(
 }
 
 #[tauri::command]
-fn open_pane_window(
+async fn open_pane_window(
     app: AppHandle,
     window: WebviewWindow,
     session: String,
@@ -497,7 +665,7 @@ fn tour_window_url(origin: &Url, tour: &str) -> Result<Url, String> {
 }
 
 #[tauri::command]
-fn open_tour_window(
+async fn open_tour_window(
     app: AppHandle,
     window: WebviewWindow,
     tour: String,
@@ -617,6 +785,7 @@ fn expand_user_path(value: &str, home: Option<&Path>) -> Option<PathBuf> {
     Some(PathBuf::from(value))
 }
 
+#[cfg(any(not(windows), test))]
 fn load_orrery_config(home: Option<&Path>) -> HashMap<String, serde_json::Value> {
     let Some(home) = home else {
         return HashMap::new();
@@ -650,12 +819,14 @@ fn load_orrery_config(home: Option<&Path>) -> HashMap<String, serde_json::Value>
     }
 }
 
+#[cfg(not(windows))]
 fn env_path(name: &str, home: Option<&Path>) -> Option<PathBuf> {
     std::env::var(name)
         .ok()
         .and_then(|value| expand_user_path(&value, home))
 }
 
+#[cfg(any(not(windows), test))]
 fn config_path(
     config: &HashMap<String, serde_json::Value>,
     name: &str,
@@ -667,6 +838,7 @@ fn config_path(
         .and_then(|value| expand_user_path(value, home))
 }
 
+#[cfg(not(windows))]
 fn backend_sidecar_paths() -> Result<(PathBuf, PathBuf), String> {
     let home = home_directory();
     let config = load_orrery_config(home.as_deref());
@@ -691,6 +863,7 @@ fn backend_sidecar_paths() -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
+#[cfg(not(windows))]
 fn backend_log_stdio() -> (std::process::Stdio, std::process::Stdio) {
     let log = home_directory().map(|home| home.join("Library/Logs/ORRERY/backend.log"));
     let opened = log.and_then(|path| {
@@ -706,6 +879,7 @@ fn backend_log_stdio() -> (std::process::Stdio, std::process::Stdio) {
 // Spawn the backend as a detached sidecar. The process intentionally outlives
 // the app (browsers and other clients share the same backend); it is cheap
 // while idle and attaches tmux sessions lazily.
+#[cfg(not(windows))]
 fn spawn_backend_sidecar() -> Result<(), String> {
     let (python, script) = backend_sidecar_paths()?;
 
@@ -726,18 +900,15 @@ fn spawn_backend_sidecar() -> Result<(), String> {
     for (key,value) in plan["env"].as_object().ok_or("FRESH_STARTUP_UNAVAILABLE")? {
         command.env(key, value.as_str().ok_or("FRESH_STARTUP_UNAVAILABLE")?);
     }
-    match command.arg(&script)
+    command
+        .arg(&script)
         .stdin(std::process::Stdio::null())
         .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-    {
-        Ok(child) => {
-            println!("ORRERY backend sidecar: spawned pid {}", child.id());
-            Ok(())
-        }
-        Err(error) => Err(format!("backend sidecar spawn failed: {error}")),
-    }
+        .stderr(stderr);
+    let pid = backend_sidecar::spawn(command)
+        .map_err(|error| format!("backend sidecar spawn failed: {error}"))?;
+    println!("ORRERY backend sidecar: spawned pid {pid}");
+    Ok(())
 }
 
 fn toggle_window(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
@@ -790,31 +961,37 @@ pub fn run() {
             }
             app.manage(HotkeyBinding(active_hotkey.to_owned()));
 
-            let online = backend_online();
-            if matches!(online, Ok(true)) {
-                let window = app.get_webview_window("main").ok_or("ORRERY main window was not created")?;
-                navigate(&window, BACKEND_URL)?;
-            } else {
-                // Offline page keeps retrying every 3 s and auto-navigates to
-                // the cockpit once the sidecar is up.
-                match online {
-                    Ok(false) => if let Err(reason) = spawn_backend_sidecar() {
-                        eprintln!("ORRERY remains offline: {reason}");
-                    },
-                    Err(reason) => eprintln!("ORRERY remains offline: {reason}"),
-                    Ok(true) => {},
+            #[cfg(not(windows))]
+            {
+                let online = backend_online();
+                if matches!(online, Ok(true)) {
+                    let window = app.get_webview_window("main").ok_or("ORRERY main window was not created")?;
+                    navigate(&window, BACKEND_URL)?;
+                } else {
+                    // Offline page keeps retrying every 3 s and auto-navigates to
+                    // the cockpit once the sidecar is up.
+                    match online {
+                        Ok(false) => if let Err(reason) = spawn_backend_sidecar() {
+                            eprintln!("ORRERY remains offline: {reason}");
+                        },
+                        Err(reason) => eprintln!("ORRERY remains offline: {reason}"),
+                        Ok(true) => {},
+                    }
+                    let window = app
+                        .get_webview_window("main")
+                        .ok_or("ORRERY main window was not created")?;
+                    navigate(&window, FALLBACK_URL)?;
                 }
-                let window = app
-                    .get_webview_window("main")
-                    .ok_or("ORRERY main window was not created")?;
-                navigate(&window, FALLBACK_URL)?;
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             retry_backend,
+            check_backend_version,
+            restart_cockpit_backend,
             active_hotkey,
             clipboard_file_paths,
+            pick_attachment_paths,
             open_external_url,
             reveal_local_path,
             set_native_color_theme,
@@ -832,6 +1009,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_wsl_script_uses_lf_and_bash_input_strips_carriage_returns() {
+        let script = include_str!("wsl-backend.sh");
+        assert!(!script.contains('\r'));
+        assert_eq!(wsl_script_for_bash(&script.replace('\n', "\r\n")), script);
+    }
+
+    #[test]
+    fn backend_restart_requires_new_boot_and_requested_commit() {
+        let status = serde_json::json!({"state":"current","boot":"new","running_commit":"target"});
+        assert!(verify_restarted_backend(status.clone(), "old", "target").is_ok());
+        assert!(verify_restarted_backend(status.clone(), "new", "target").is_err());
+        assert!(verify_restarted_backend(status, "old", "other").is_err());
+    }
 
     #[test]
     fn fresh_startup_matches_exact_host_pin_and_rejects_extra_environment() {
@@ -888,6 +1080,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn reveal_opener_never_opens_a_bundle_or_a_link() {
         let dir = std::env::temp_dir().join(format!("orrery-bundle-{}", std::process::id()));
         let app = dir.join("Report.app");

@@ -39,8 +39,14 @@ def test_claude_visible_blocks_tools_results_and_recorded_edit(tmp_path):
     assert 'HIDDEN' not in json.dumps(result)
     store=ReferenceStore()
     with history.open_reader(r) as reader:
-        event=result['events'][2];store.decorate(r,reader,event)
+        event,reply=result['events'][2:];store.decorate_all(r,reader,[event,reply])
     assert '-before\n+after' in event['diff']
+    assert event['diff_status']=='Recorded edit request · outcome unconfirmed'
+    assert 'diff_ref' not in event['step']
+    assert 'diff' not in reply
+    assert reply['step']['diff_stat']=={'added':1,'removed':1,'new_file':False}
+    assert store.read_step_diff(reply['step']['diff_ref'],r)['hunks'][0]['lines']==[
+        {'op':'-','text':'before'},{'op':'+','text':'after'}]
     assert store.read(event['references'][0]['id'],r)['text']=='current'
 
 def test_claude_progress_update_is_assistant_text_on_cursor_pages(tmp_path):
@@ -223,6 +229,30 @@ def test_hermes_hidden_reasoning_and_malformed_tools(tmp_path):
     con.execute("INSERT INTO messages(id,session_id,role,content,tool_calls,display_kind,timestamp) VALUES(1,'fixture-session','assistant','HIDDEN',NULL,'hidden',1),(2,'fixture-session','assistant','visible','not-json',NULL,1)")
     con.commit();con.close()
     assert [e['text'] for e in page(row(path,'hermes'))['events']]==['visible']
+
+def test_claude_file_references_survive_receipt_refresh_but_not_a_relaunch(tmp_path):
+    path = tmp_path / 'history.jsonl'
+    report = tmp_path / 'report.txt'
+    report.write_text('Generated labels')
+    path.write_bytes(line(claude('assistant', [
+        dict(type='tool_use', id='fixture-call', name='Read', input={'file_path': str(report)})
+    ])))
+    original = dict(row(path, 'claude-code'), created=100)
+    refreshed = dict(original, history_receipt_ts='2026-11-04T07:00:10Z')
+    relaunched = dict(refreshed, created=200)
+    store = ReferenceStore(workspace_roots=[str(tmp_path)])
+    with history.open_reader(original) as reader:
+        first = reader.read_page()
+        event = first['events'][0]
+        store.decorate(original, reader, event)
+    ref = event['references'][0]['id']
+    assert store.read(ref, refreshed)['text'] == 'Generated labels'
+    assert not page(refreshed, after=first['after'])['events']
+    with pytest.raises(PreviewUnavailable, match='reference_expired'):
+        store.read(ref, relaunched)
+    with pytest.raises(history.HistoryUnavailable, match='history_changed'):
+        page(relaunched, after=first['after'])
+
 
 def test_old_dashboard_keeps_codex_only(tmp_path):
     for program in ['claude-code','dsh','hermes']:

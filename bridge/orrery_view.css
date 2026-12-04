@@ -1,17 +1,48 @@
 /* ── real spawn + communication graph (right rail + planetarium) ──
    Owned by orrery_view.js. Loaded from cockpit.html. */
-.miniorrery{
-  position:relative;display:block;flex:0 0 200px;
-  width:calc(100% - 12px);height:200px;margin:4px 6px 10px;
-  overflow:hidden;
+.mini-graph{
+  position:relative;flex:none;
+  width:100%;height:200px;margin:4px 0 0;
 }
+.mini-graph:has(.miniorrery[hidden]),
+.mini-graph:has(.miniorrery[hidden])+.mail-graph-divider{display:none}
+.mini-graph.orrery-mode{width:100%;margin:4px 0 0}
+/* Zoomed graphs use scroll offsets for drag, wheel and keyboard panning. */
+.mini-graph-scroll{width:100%;height:100%;overflow:auto;scrollbar-width:none;overflow-anchor:none;overscroll-behavior:contain}
+.mini-graph-scroll::-webkit-scrollbar{display:none}
+.mini-graph-scroll.can-pan{cursor:grab;user-select:none}
+.mini-graph-scroll.is-panning,.mini-graph-scroll.is-panning :is(.orrery-agent,.orrery-mail-edge){cursor:grabbing}
+.mini-graph-scroll:focus-visible{outline:1px solid var(--ink-dim);outline-offset:-1px}
+.mini-graph.is-expanded{position:absolute;top:var(--head-h);left:0;right:0;bottom:0;z-index:5;
+  width:auto!important;height:auto!important;margin:0;overflow:hidden;background:var(--panel);
+  transform-origin:100% 0;animation:mini-graph-in 190ms var(--oc-ease)}
+.mail:has(.mini-graph.is-expanded) .mail-graph-divider,
+.mail:has(.mini-graph.is-expanded) #mail{display:none}
+#mailRail:has(.mini-graph.is-expanded) .agent-detail[data-mini-dock]{
+  position:absolute;left:0;right:0;bottom:0;z-index:6;margin:0 12px 10px;
+  max-height:min(45vh,380px);overflow:auto;border:1px solid var(--hair);border-radius:10px;
+  background:var(--panel);box-shadow:0 14px 34px rgb(0 0 0 / .38);
+}
+@keyframes mini-graph-in{from{opacity:0;scale:.97}to{opacity:1;scale:1}}
+@media(prefers-reduced-motion:reduce){.mini-graph.is-expanded{animation:none}}
+.mini-graph-appearance{
+  position:fixed;inset:auto;margin:0;overflow:auto;overscroll-behavior:contain;
+  padding:12px 14px;border:1px solid var(--hair);border-radius:10px;
+  background:var(--panel-2);color:var(--ink);
+  font:12px/1.3 var(--rail-sans);
+}
+.mini-graph-appearance h2{margin:0 0 8px;font:500 15px/1.3 var(--serif)}
+.mini-appearance-range{display:grid;grid-template-columns:minmax(0,1fr) 80px 46px;align-items:center;gap:7px;min-height:29px}
+.mini-appearance-range output{color:var(--amber);text-align:right;font-variant-numeric:tabular-nums}
+.mini-graph-appearance .settings-toggle-row{margin-top:8px}
+.mini-appearance-reset{margin-top:12px}
+.miniorrery{display:block;overflow:hidden}
 .miniorrery.telemetry-network{
   background:radial-gradient(ellipse at center,rgb(var(--theme-accent-rgb) / .055),transparent 62%);
 }
 .miniorrery.telemetry-network .mini-agent.is-network-focus .mini-lineage-ring{
   stroke:var(--amber,#f2b65a);stroke-width:2.8;filter:drop-shadow(0 0 3px rgb(var(--theme-accent-rgb) / .3));
 }
-.miniorrery.telemetry-network .orrery-spawn-edge{stroke:rgb(var(--theme-accent-rgb) / .43)}
 .orrery-spawn-edge{
   stroke:rgb(var(--theme-ink-rgb) / .42);stroke-width:1.15;
   vector-effect:non-scaling-stroke;
@@ -21,8 +52,7 @@
    not already tell us — spawning always sends the task message, so the pair
    is connected by definition. What the mail adds is that it is happening
    now, and one line can carry that by brightening instead of being drawn
-   twice. Pairs with no spawn edge still get their own curve: there, the
-   curve is the only thing saying the two are related at all. */
+   twice. Pairs with no spawn edge get their own Mail line. */
 .orrery-spawn-edge.mail-live{
   stroke:rgb(var(--theme-accent-rgb) / .92);stroke-width:1.7;
 }
@@ -30,6 +60,47 @@
   /* solid hairline — recency is told by opacity fade, not dashes */
   stroke:var(--ink);stroke-width:.8;
   vector-effect:non-scaling-stroke;pointer-events:none;
+}
+.orrery-history-edge{
+  fill:none;stroke:var(--ink-dim);
+  vector-effect:non-scaling-stroke;pointer-events:none;
+}
+.orrery-mail-edge{cursor:pointer;outline:none}
+.orrery-mail-edge-halo,.orrery-mail-edge-core{
+  fill:none;pointer-events:none;vector-effect:non-scaling-stroke;transition:stroke-opacity 160ms;
+}
+.orrery-mail-edge-halo{
+  stroke:var(--ink,#ece5d6);stroke-opacity:var(--mini-edge-halo-opacity,.12);
+  stroke-width:2px;stroke-width:min(var(--mini-edge-halo-max,7px),var(--mini-edge-volume-width,2px));
+}
+.orrery-mail-edge > .orrery-mail-edge-core{
+  stroke:var(--ink,#ece5d6);stroke-width:var(--mini-edge-core-width,1px);
+  stroke-opacity:.58;stroke-opacity:max(var(--mini-edge-opacity-floor,.5),var(--mini-edge-core-opacity,.58));
+}
+.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a)}
+.hierarchy-view :is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a);stroke-dasharray:4 3}
+.hierarchy-view .orrery-mail-edge:has(>.orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge))>.orrery-mail-edge-halo{stroke-dasharray:4 3}
+.orrery-rank-bands{pointer-events:none}
+.orrery-rank-bands line{stroke:var(--ink-dim);stroke-opacity:.22;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
+.orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}
+.planetarium-svg .orrery-rank-bands text{font-size:10px}
+.orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
+.orrery-mail-edge-hit{
+  fill:none;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;
+}
+.mini-edge-subject{
+  position:absolute;z-index:2;pointer-events:none;
+  max-width:min(300px,calc(100% - 16px));overflow:hidden;overflow-wrap:anywhere;
+  padding:5px 8px;border:1px solid var(--hair);border-radius:6px;
+  background:var(--panel-2);color:var(--ink);font:calc(var(--right-text-size,12px) * 11 / 12)/1.4 var(--rail-sans);
+}
+.mini-edge-subject:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.miniorrery.has-node-edge-highlight .orrery-mail-edge:not(.is-incident,:hover,:focus-visible)>.orrery-mail-edge-core{
+  stroke-opacity:var(--mini-edge-opacity-floor,.5);
+}
+.orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{stroke-opacity:.98}
+.orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-halo{
+  stroke-opacity:calc(var(--mini-edge-halo-opacity,.12) * 1.3);
 }
 .orrery-agent,.orrery-expand{cursor:pointer;outline:none}
 .orrery-hit{fill:transparent;stroke:none}
@@ -57,12 +128,24 @@
 .orrery-motion-ring{
   /* same working indicator as the crew card medal: a spinning amber arc.
      pathLength=100 on the circle lets one dasharray cover every radius. */
-  fill:none;stroke:var(--amber,#f2b65a);stroke-width:1.6;stroke-linecap:round;
+  fill:none;stroke:var(--amber,#f2b65a);
+  stroke-width:1.6;
+  stroke-linecap:round;
   stroke-dasharray:30 70;opacity:0;
   transform-box:fill-box;transform-origin:center;
 }
 .orrery-agent.is-working .orrery-motion-ring{
-  opacity:.9;animation:orrery-spin 1.5s linear infinite;
+  opacity:.9;
+  animation-name:orrery-spin;
+  animation-duration:var(--decode-spin,1.5s);
+  animation-timing-function:linear;
+  animation-iteration-count:infinite;
+}
+.orrery-agent.is-working[data-decode-rate] .orrery-motion-ring{
+  filter:drop-shadow(0 0 calc(var(--decode-glow,0) * 18px) rgb(var(--theme-accent-rgb) / var(--decode-glow,0)));
+}
+.mini-agent.is-working .mini-motion-ring{
+  animation-delay:var(--mini-working-ring-delay,0s);
 }
 .orrery-caption{
   font:600 9px/11px var(--rail-sans);color:var(--ink);text-align:center;
@@ -70,6 +153,16 @@
 }
 .orrery-caption-name,.orrery-caption-role{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .orrery-caption-role{font-size:7.5px;line-height:9px;font-weight:400;color:var(--ink-dim)}
+.mini-agent foreignObject{overflow:visible}
+.mini-agent .orrery-caption-name{
+  font-size:calc(var(--right-text-size,12px) * var(--mini-caption-name,9) / 12);
+  line-height:calc(var(--right-text-size,12px) * (var(--mini-caption-name,9) + 2) / 12);
+}
+.mini-agent .orrery-caption-role{
+  font-size:calc(var(--right-text-size,12px) * 7.5 / 12);
+  line-height:calc(var(--right-text-size,12px) * 9 / 12);
+}
+.orrery-caption-action{color:var(--amber);font-weight:600}
 .planet-agent .orrery-caption{font-size:15px;line-height:19px}
 .planet-agent .orrery-caption-role{font-size:11px;line-height:15px}
 .orrery-expand rect{
@@ -84,10 +177,6 @@
   fill:var(--panel-2);stroke:rgb(var(--theme-ink-rgb) / .38);
 }
 .orrery-expand:hover text,.orrery-expand:focus-visible text{fill:var(--ink)}
-.orrery-comet-flight{fill:var(--ink);pointer-events:none}
-.orrery-comet-flight.important{fill:var(--amber)}
-.orrery-comet-tail{fill:var(--amber);opacity:.45}
-.orrery-comet-halo{fill:var(--ink);opacity:.24}
 /* 承認待ち(!)と質問待ち(?)は色で区別する。literal color で書くのは、暖色テーマが
    --cyan を --amber に alias しており、変数だとまさに区別が要る場面で区別が消えるため。
    dashboard 側 (.askbub/.qbub) と同じ意味・同じ2色。 */
@@ -119,11 +208,6 @@
   100%{transform:scale(1);opacity:1}}
 /* 動きを止めても「消えかけ」に見せない＝静止時は不透明 */
 @media (prefers-reduced-motion:reduce){.orrery-state-glyph,.orrery-state-glyph text{animation:none;opacity:1;transform:none}}
-.orrery-comet-label{
-  fill:var(--ink);stroke:var(--bg);stroke-width:4px;paint-order:stroke;
-  font-family:var(--mono);font-size:10px;letter-spacing:.02em;
-}
-.orrery-comet-flight.important .orrery-comet-label{fill:var(--amber)}
 
 /* Reuses cockpit's .overlay display/backdrop contract. */
 .orrery-planetarium.overlay{
@@ -185,15 +269,15 @@
   .planetarium-note{display:none}
 }
 @media(prefers-reduced-motion:reduce){
-  .orrery-agent.is-working .orrery-motion-ring{animation:none;stroke-dasharray:2 3}
+  .orrery-agent.is-working .orrery-motion-ring,
+  .orrery-agent.is-working[data-decode-rate] .orrery-motion-ring{
+    animation:none;stroke-dasharray:2 3;filter:none;
+  }
 }
 
 /* Center-pane selection: a static hairline outside the working arc. */
 .mini-selection-ring{
   fill:none;stroke:var(--ink);stroke-width:.75;pointer-events:none;
-}
-.miniorrery.orrery-mode{
-  width:100%;height:208px;flex-basis:208px;margin:4px 0 2px;
 }
 
 /* Compact provider seats preserve node positions and the selection extent. */

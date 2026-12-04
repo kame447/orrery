@@ -9,7 +9,7 @@ discover or attach to agent and user sessions on the default tmux server.
 
 ## Setup and run
 
-From `bridge/`:
+From `bridge/`, use Python 3.11 or later to create the virtual environment.
 
 ```sh
 python3 -m venv .venv
@@ -69,6 +69,65 @@ then starts backend B. One case requires the marker in the attach snapshot;
 the other restarts the isolated tmux server with the same session name and
 pane ID but a newer `#{session_created}`, and requires the stale marker to be
 absent.
+
+## CI and release verification
+
+During the shadow rollout, the `tests` job runs the full suite for each pull
+request and logs the proposed selection. A push to `master` also runs the full
+suite.
+
+On the fork, weekly full-suite runs and manual dispatches require the version of
+`tests.yml` with `schedule` and `workflow_dispatch` on the default branch
+(`master`). After a merge to `sync/full-upstream-align-20261129`, the weekly
+schedule stays pending until that workflow reaches `master`.
+
+Before publishing, set `--ref` to the fork branch or tag that points to the exact
+SHA you plan to publish and has `workflow_dispatch` in `tests.yml`. From a
+checkout of that commit:
+
+```sh
+release_repo=kame447/orrery
+release_ref=master  # Set this to the candidate branch or tag in this repository.
+release_sha=$(git rev-parse HEAD)
+gh workflow run tests.yml -R "$release_repo" --ref "$release_ref"
+gh run list -R "$release_repo" --workflow tests.yml \
+  --event workflow_dispatch --commit "$release_sha"
+```
+
+Use the run ID from the matching dispatch with `gh run watch RUN_ID -R
+"$release_repo" --exit-status`. Publish only after the full run succeeds for
+that SHA. If the branch advances before dispatch, dispatch the correct ref and
+check the resulting run against the intended SHA again.
+
+**Proposed merge rule, pending maintainer confirmation.** Require the aggregate
+`tests` check from GitHub Actions on `master`. Require a successful check for
+the PR's current commit before merging.
+
+## Browser tests (CDP)
+
+`test_cockpit_tour.py`, `test_button_language_browser.py`, and
+`test_tooltip.py` connect to an existing CDP browser when
+`ORRERY_TEST_CDP_URL` is set; they never launch one. From `bridge/`, start the
+repository's throwaway browser instead of using your own Chrome:
+
+```sh
+export "$(../scripts/test-browser.sh start)"
+python -m pytest -q -n 1 tests/test_cockpit_tour.py \
+  tests/test_button_language_browser.py tests/test_tooltip.py
+../scripts/test-browser.sh stop
+```
+
+`start` prints `ORRERY_TEST_CDP_URL=http://127.0.0.1:<port>` and picks a free
+loopback port, a temporary profile under `$TMPDIR`, and Chrome for Testing,
+Chromium, or Google Chrome. `url` prints the same assignment and reuses a live
+browser. It always passes `--use-mock-keychain --password-store=basic`, so
+macOS does not ask for the Chrome Safe Storage keychain password. It never
+reads or writes the normal Chrome profile, and `stop` removes the temporary
+profile. Set `ORRERY_TEST_BROWSER_BIN` to choose a specific browser executable.
+The startup deadline is 20 seconds. Set `ORRERY_TEST_CDP_TIMEOUT` to a positive
+number of seconds to adjust it for slower machines. The direct-launch demo
+and pane-mode fixtures use the same deadline. Startup errors report the
+process status and a filtered tail of chrome.log.
 
 ## Safety rules
 

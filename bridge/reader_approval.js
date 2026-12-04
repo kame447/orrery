@@ -1,7 +1,10 @@
 /* Presentation and candidate detection only; the bridge owns approval parsing. */
 (function(root){
   'use strict';
-  function mount({screen,getPane,getPanes,send,openTerminal}){
+  // These cues come from the terminal. The bridge checks the actual question.
+  const LOCALIZED_QUESTION_HINTS=[' が入力を求めています','📋 提问 · 第 '];
+  const CLOSED_DISMISS_MS=1800;
+  function mount({screen,getPane,getPanes,send,openTerminal,focusPrompt,closeDelayMs=CLOSED_DISMISS_MS}){
     const rows=new Map();let sequence=0,painted=null;
     const bar=document.createElement('section');bar.className='reader-approval';bar.hidden=true;bar.tabIndex=-1;
     bar.setAttribute('aria-label','Approval');
@@ -22,6 +25,7 @@
     const lead=document.createElement('p');lead.className='reader-approval-lead';
     const label=document.createElement('div');label.className='reader-approval-label';
     const reason=document.createElement('p');reason.className='reader-approval-reason';
+    const fullLabel=document.createElement('div');fullLabel.className='reader-approval-label';
     const full=document.createElement('pre');full.className='reader-approval-full';
     const after=document.createElement('p');after.className='reader-approval-question';
     const foot=document.createElement('p');foot.className='reader-approval-foot';
@@ -30,8 +34,17 @@
     // No text here authorizes a choice or supplies keys.
     function requestCopy(data){
       const lines=(data.body||'').split('\n');
+      if(data.kind==='question')return {kind:({hermes:'Hermes',codex:'Codex',dsh:'dsh',agy:'Antigravity',claude:'Claude'}[data.harness]||'')+' · Question',title:data.body,
+        summary:data.body,lead:data.context||'',after:data.mode==='other'?'Write your answer in the message field.':''};
       if(data.kind==='read')return {kind:'Claude · Read',title:lines[0],target:lines[1],after:lines[2],
-        summary:'Read · '+(lines[1]||'').slice(5,-1).split(/[\\/]/).pop()};
+        lead:data.context||'',summary:'Read · '+(lines[1]||'').slice(5,-1).split(/[\\/]/).pop()};
+      if(data.kind==='cancel')return {kind:'Menu · terminal',title:'This menu needs Terminal',lead:data.body||'',
+        summary:'Menu · cancel only',after:'Only cancel is available here.'};
+      if(data.kind==='permission')return {kind:'Claude · '+(data.tool||'Permission'),
+        title:data.title||'Command',lead:'Claude Code needs approval for this request.',
+        label:data.reason?'Reason':'',reason:data.reason||'',fullLabel:data.body?'Command':'',target:data.body||'',
+        after:data.prompt||'Do you want to proceed?',
+        summary:data.summary||((data.tool||'Permission')+' · recorded request')};
       if(data.kind==='mcp')return {kind:'Codex · MCP tool',title:lines[0]?.startsWith('Allow the orrery-mail ')?'Allow a Mail tool?':'Allow a tool?',
         lead:lines[0],label:'Arguments',target:lines.slice(1).join('\n'),summary:'MCP tool · '+(data.summary||'').split('(')[0]};
       if(data.kind==='command')return {kind:'Codex · Local environment',title:'Run outside the sandbox?',lead:lines[0],
@@ -41,31 +54,26 @@
     }
     const choices=document.createElement('div');choices.className='reader-approval-choices';
     const status=document.createElement('div');status.className='reader-approval-status';status.setAttribute('role','status');
-    const terminal=document.createElement('button');terminal.type='button';terminal.className='reader-approval-terminal';terminal.textContent='Open terminal to review';
+    const terminal=document.createElement('button');terminal.type='button';terminal.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text reader-approval-terminal';terminal.textContent='Open terminal to review';
     terminal.onclick=()=>openTerminal();
-    details.append(eyebrow,title,lead,label,reason,full,after,choices,foot);bar.append(details,toggle,status,terminal);screen.append(bar);
+    details.append(eyebrow,title,lead,label,reason,fullLabel,full,after,choices,foot);bar.append(details,toggle,status,terminal);screen.append(bar);
     // These controls own their keys and must never focus the terminal beneath.
     for(const kind of ['pointerdown','mousedown','keydown','keyup'])bar.addEventListener(kind,event=>event.stopPropagation());
     function active(){return getPane();}
     function record(p){
       let row=rows.get(p);
-      if(!row){row={pane:p,state:'none',open:false,seen:'',candidate:null,inspectionUnavailable:false,pending:null,dirty:false,data:{},timer:null};rows.set(p,row);}
+      if(!row){row={pane:p,state:'none',open:false,seen:'',candidate:false,pending:null,dirty:false,data:{},timer:null,closeTimer:null};rows.set(p,row);}
       return row;
     }
+    function clearCloseTimer(row){
+      if(row.closeTimer){clearTimeout(row.closeTimer);row.closeTimer=null;}
+    }
+    function dismiss(row){
+      clearCloseTimer(row);
+      row.state='none';row.open=false;row.data={};row.selection=new Set();
+    }
     function dismissUnavailable(row){
-      // Only dismiss an inspection failure when the current terminal view no longer
-      // contains an approval candidate. Never hide an ambiguous submitted answer.
-      if(row.state!=='unavailable'||!row.inspectionUnavailable||row.candidate!==false||row.data.logWarning||
-        !row.pane.host.isConnected||row.pane.host.dataset.snapshot==='pending')return;
-      if(active()===row.pane&&bar.contains(document.activeElement)){
-        const scope=row.pane.host.closest('.split-cell')||screen;
-        const reader=scope.querySelector('.conversation-panel:not([hidden]) .conversation-scroll');
-        if(!reader)return;
-        reader.focus({preventScroll:true});
-        if(document.activeElement!==reader)return;
-      }
-      row.state='none';row.open=false;row.data={};row.dirty=false;row.inspectionUnavailable=false;
-      painted=null;
+      if(row.state==='unavailable'&&!row.candidate)dismiss(row);
     }
     function visible(p){
       if(!p)return false;
@@ -73,42 +81,78 @@
       return (cell||screen).classList.contains('conversation-open');
     }
     function focusBar(){bar.focus({preventScroll:true});}
+    const selection=row=>[...(row.selection||[])].sort((a,b)=>a-b);
     function paint(){
       const p=active(),row=p&&rows.get(p);
+      const hadFocus=bar.contains(document.activeElement);
       bar.hidden=!row||row.state==='none'||!visible(p);
-      if(bar.hidden)return;
-      const data=row.data,signature=[row,row.state,row.open,data.token,data.message,data.logWarning,row.pending?.id];
+      if(bar.hidden){
+        painted=null;
+        if(hadFocus&&visible(p)){
+          const scope=p.host.closest('.split-cell')||screen;
+          scope.querySelector('.conversation-panel:not([hidden]) .conversation-scroll')?.focus({preventScroll:true});
+        }
+        return;
+      }
+      const data=row.data,signature=[row,row.state,row.open,data.token,data.message,data.logWarning,row.pending?.id,selection(row).join(',')];
       if(painted&&signature.every((v,i)=>v===painted[i]))return;
       painted=signature;
-      const hadFocus=bar.contains(document.activeElement);
-      const focusedChoice=document.activeElement.dataset?.choice;
+      const focusedChoice=document.activeElement?.dataset?.choice;
       if(focusedChoice)row.focusChoice=focusedChoice;
       const copy=requestCopy(data);
-      setText(mainTitle,row.state==='ready'?'Approval needed':row.state==='sending'?'Sending response…':data.message||'Approval needs terminal review');
+      const waiting=data.kind==='question'?'Waiting for your answer':'Approval needed';
+      setText(mainTitle,row.state==='ready'?waiting:row.state==='sending'?'Sending response…':data.message||'Approval needs terminal review');
       setText(summary,copy.summary);
       setText(fold,row.open?'Hide details ▴':'Show details ▾');
       toggle.title=mainTitle.textContent+' · '+(data.summary||copy.summary);toggle.setAttribute('aria-expanded',String(row.open));
       details.hidden=!row.open;
-      setText(eyebrowLabel,row.state==='ready'?'Approval needed':row.state==='sending'?'Response pending':row.state==='sent'||row.state==='closed'?'Response sent':'Terminal review');
+      setText(eyebrowLabel,row.state==='ready'?waiting:row.state==='sending'?'Response pending':row.state==='sent'||row.state==='closed'?'Response sent':'Terminal review');
       setText(kindLabel,copy.kind);setText(title,copy.title);setText(lead,copy.lead);
-      setText(label,copy.label);setText(reason,copy.reason);setText(full,copy.target);setText(after,copy.after);
-      setText(foot,data.kind&&row.state!=='ready'?data.message:'');
+      setText(label,copy.label);setText(reason,copy.reason);setText(fullLabel,copy.fullLabel);setText(full,copy.target);setText(after,copy.after);
+      setText(foot,data.kind&&data.kind!=='permission'&&row.state!=='ready'?data.message:'');
       choices.replaceChildren();
-      if(row.open&&row.state==='ready')for(const choice of data.choices||[]){
-        const button=document.createElement('button');button.type='button';
+      if(row.open&&row.state==='ready'&&data.mode!=='other')for(const choice of data.choices||[]){
         const key=document.createElement('kbd');key.setAttribute('aria-hidden','true');
-        key.textContent=data.kind==='command'?['Y','P','Esc'][choice.id-1]:String(choice.id);
+        key.textContent=data.kind==='command'?['Y','P','Esc'][choice.id-1]:data.kind==='cancel'?'Esc':String(choice.id);
         const choiceCopy=document.createElement('span');choiceCopy.className='reader-approval-choice-copy';
         choiceCopy.textContent=data.kind==='command'?choice.label.replace(/ \(y\)$| \(p\)$| \(esc\)$/,''):choice.label;
-        button.append(key,choiceCopy);button.title=choice.label;
-        button.className='reader-approval-choice';button.dataset.choice=String(choice.id);
-        if(choice.id===data.default){button.classList.add('is-once');button.setAttribute('aria-label',choice.label+' · Allow once');}
-        button.disabled=Boolean(row.pending);button.onclick=()=>answer(row,choice.id);choices.append(button);
+        if(choice.description){
+          const description=document.createElement('span');description.className='reader-approval-choice-description';
+          description.textContent=choice.description;choiceCopy.append(description);
+        }
+        if(choice.input){
+          const typed=document.createElement('div');typed.className='reader-approval-choice-input';typed.setAttribute('aria-disabled','true');
+          const hint=document.createElement('span');hint.className='reader-approval-choice-hint';hint.textContent='Needs typed input';
+          typed.append(key,choiceCopy,hint);typed.title=choice.description||choice.label;choices.append(typed);continue;
+        }
+        const button=document.createElement('button');button.type='button';
+        button.append(key,choiceCopy);button.title=choice.description||choice.label;
+        button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text reader-approval-choice';button.dataset.choice=String(choice.id);
+        if(choice.id===data.default){button.classList.add('is-once');if(data.kind!=='question')button.setAttribute('aria-label',choice.label+' · Allow once');}
+        button.disabled=Boolean(row.pending);
+        if(data.multiple){
+          const on=row.selection.has(choice.id);
+          button.setAttribute('aria-pressed',String(on));key.textContent=on?'✓':'○';
+          button.onclick=()=>{
+            if(on)row.selection.delete(choice.id);else row.selection.add(choice.id);
+            paint();if(choice.other&&!on)focusPrompt?.();
+          };
+        }else button.onclick=()=>{
+          if(choice.other)focusPrompt?.();
+          else{row.focusAfterSend=Boolean(choice.tell);answer(row,choice.id);}
+        };
+        choices.append(button);
+      }
+      if(row.open&&row.state==='ready'&&data.multiple&&data.mode==='choice'){
+        const submit=document.createElement('button');submit.type='button';submit.className='oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text reader-approval-choice';
+        const other=data.choices.find(choice=>choice.other);
+        submit.textContent='Submit choices';submit.disabled=!row.selection.size||row.selection.has(other?.id);
+        submit.onclick=()=>answer(row,selection(row));choices.append(submit);
       }
       status.textContent=data.logWarning?'Response log could not be saved.':'';
-      terminal.hidden=row.state==='ready'||row.state==='sending';
+      terminal.hidden=row.state==='ready'||row.state==='sending'||row.state==='closed';
       if(hadFocus){
-        const target=row.open&&row.state==='ready'&&!row.pending?choices.querySelector(row.wantDefaultFocus?'.is-once':'[data-choice=\"'+row.focusChoice+'\"]'):null;
+        const target=row.open&&row.state==='ready'&&!row.pending?choices.querySelector(row.wantDefaultFocus?'.is-once':'[data-choice="'+row.focusChoice+'"]'):null;
         if(target){target.focus({preventScroll:true});row.wantDefaultFocus=false;}else focusBar();
       }
     }
@@ -119,23 +163,39 @@
       if(row.open&&row.state==='ready')choices.querySelector('.is-once')?.focus({preventScroll:true});
       else toggle.focus({preventScroll:true});
     };
-    function transmit(row,payload){
-      const id='approval-'+(++sequence);row.pending={id,type:payload.type};paint();
+    function transmit(row,payload,resolve){
+      const id='approval-'+(++sequence);row.pending={id,type:payload.type,resolve};paint();
       const failed=()=>{
-        const wasUnknown=['unknown','sent','sending'].includes(row.state);
-        row.pending=null;row.state=payload.type==='approval-answer'||wasUnknown?'unknown':'unavailable';
-        row.inspectionUnavailable=payload.type==='approval-inspect'&&!wasUnknown;
-        row.data={...row.data,message:row.state==='unknown'?'Outcome unknown — check terminal':'Pane unavailable'};
-        dismissUnavailable(row);paint();
+        clearCloseTimer(row);
+        row.pending=null;row.state=payload.type==='approval-answer'?'unknown':'unavailable';
+        row.data={...row.data,message:payload.type==='approval-answer'?'Outcome unknown — check terminal':'Pane unavailable'};
+        dismissUnavailable(row);
+        resolve?.('unknown');paint();
       };
       if(!send({...payload,paneId:row.pane.meta.paneId,session:row.pane.session,requestId:id})){failed();return;}
       clearTimeout(row.timer);
       row.timer=setTimeout(()=>{if(row.pending?.id===id)failed();},6000);
     }
-    function answer(row,choice){
-      if(row.state!=='ready'||row.pending||active()!==row.pane)return;
+    function answer(row,choice,text,resolve){
+      if(row.state!=='ready'||row.pending||active()!==row.pane){resolve?.('refused');return;}
+      clearCloseTimer(row);
       row.state='sending';paint();focusBar();
-      transmit(row,{type:'approval-answer',token:row.data.token,choice,operation:root.crypto.randomUUID()});
+      transmit(row,{type:'approval-answer',token:row.data.token,choice,operation:root.crypto.randomUUID(),
+        ...(text===undefined?{}:{text})},resolve);
+    }
+    function question(target){
+      const p=active(),row=p&&rows.get(p);
+      return row?.data.kind==='question'&&p.meta.paneId===target.paneId&&p.session===target.session
+        &&!['none','closed'].includes(row.state)?row:null;
+    }
+    function answerDraft(target,text){
+      const row=question(target);
+      if(!row)return null;
+      const other=row.data.choices?.find(option=>option.other)?.id;
+      const choice=row.data.mode==='other'?0:other;
+      if(choice===undefined||row.data.draft_empty===false)return Promise.resolve('refused');
+      const selected=row.data.multiple&&choice!==0?[...new Set([...selection(row),choice])].sort((a,b)=>a-b):choice;
+      return new Promise(resolve=>answer(row,selected,text,resolve));
     }
     function observe(p,force=false){
       if(!p||!p.term||!p.host?.isConnected)return;
@@ -146,11 +206,14 @@
       const text=lines.join('\n');
       if(row.seen===text&&!force)return;
       row.seen=text;
-      row.candidate=/Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads/.test(text);
+      row.candidate=/Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads| needs your input|to submit answer|tab to add notes \| enter to|tab or esc to clear notes \| enter to|📋 Question |Navigate · enter Select · esc Skip|space Toggle · enter Submit · esc Skip|enter Submit · esc Back/.test(text)||
+        /(?:^|\n) {0,6}[›❯>] ?[1-9]\. \S/.test(text)||
+        LOCALIZED_QUESTION_HINTS.some(hint=>text.includes(hint));
+      // A failed inspection must use the latest screen, including redraws while it was pending.
       if(row.pending){row.dirty=true;return;}
       if(!row.candidate){
         dismissUnavailable(row);
-        if(!['none','closed','unavailable'].includes(row.state))transmit(row,{type:'approval-inspect'});
+        if(!['none','closed'].includes(row.state))transmit(row,{type:'approval-inspect'});
         paint();return;
       }
       transmit(row,{type:'approval-inspect'});
@@ -160,42 +223,48 @@
       const p=[...getPanes()].find(p=>p.meta.paneId===message.paneId&&p.session===message.session);
       const row=p&&rows.get(p);
       if(!row||row.pending?.id!==message.requestId)return;
-      const pendingType=row.pending.type;
-      clearTimeout(row.timer);row.pending=null;
+      clearTimeout(row.timer);const resolve=row.pending.resolve;row.pending=null;
       const previous=row.state;
-      const logWarning=row.data.logWarning;
-      if(message.state==='ready'&&message.token!==row.data.token){row.open=false;row.wantDefaultFocus=false;row.data={};}
+      if(message.state==='ready'&&message.token!==row.data.token){
+        row.open=message.kind==='question'||message.kind==='permission';row.wantDefaultFocus=false;row.data={};
+        row.selection=new Set((message.choices||[]).filter(choice=>choice.checked).map(choice=>choice.id));
+      }
       row.state=message.state==='none'&&['sent','closed'].includes(previous)?'closed':message.state==='none'&&previous==='unknown'?'unknown':message.state;
-      if(['terminal','unavailable','changed'].includes(message.state))row.data={};
+      if(row.state==='terminal'&&message.kind==='permission')row.open=true;
+      if(row.state!=='closed')clearCloseTimer(row);
+      if(['none','terminal','unavailable','changed'].includes(row.state))row.data={};
       row.data={...row.data,...message};
-      if(pendingType==='approval-inspect'&&message.state==='unavailable'&&logWarning)row.data.logWarning=true;
-      if(pendingType==='approval-inspect'&&message.state==='unavailable'&&['unknown','sent','sending'].includes(previous))row.state='unknown';
-      if(row.state==='unknown'&&['none','unavailable'].includes(message.state))row.data.message='Outcome unknown — check terminal';
-      row.inspectionUnavailable=pendingType==='approval-inspect'&&row.state==='unavailable';
-      dismissUnavailable(row);
+      resolve?.(message.state==='sent'?'accepted':message.state==='unknown'?'unknown':'refused');
+      if(row.state==='unknown'&&message.state==='none')row.data.message='Outcome unknown — check terminal';
+      if(row.state==='none'){row.open=false;row.selection=new Set();}
+      if((row.state==='sent'||row.state==='closed')&&previous!==row.state)row.open=false;
       if(message.state==='changed'){row.open=false;row.seen='';}
       if(message.state==='refused'&&message.retryable)row.open=false;
+      dismissUnavailable(row);
       paint();
       if(row.state==='sent'){
+        if(row.focusAfterSend){row.focusAfterSend=false;focusPrompt?.();}
         row.timer=setTimeout(()=>{
           if(row.state!=='sent')return;
           row.data={...row.data,message:'Response sent — check terminal'};paint();
         },5000);
+      }else if(row.state==='closed'&&!row.closeTimer){
+        row.closeTimer=setTimeout(()=>{if(row.state==='closed'){dismiss(row);paint();}},closeDelayMs);
       }
       // Output may have arrived before the answer's ACK/response frame.
       if(row.dirty||message.state==='changed'){row.dirty=false;row.seen='';observe(p);}
     }
     function refresh(){
-      for(const [p,row] of rows)if(!p.host.isConnected){clearTimeout(row.timer);rows.delete(p);}
+      for(const [p,row] of rows)if(!p.host.isConnected){clearTimeout(row.timer);clearCloseTimer(row);row.pending?.resolve?.('unknown');rows.delete(p);}
       paint();observe(active());
     }
     function disconnected(){
       for(const row of rows.values()){
-        clearTimeout(row.timer);row.pending=null;
-        if(row.state==='none')continue;
-        row.state=['sending','sent','unknown'].includes(row.state)?'unknown':'unavailable';
-        row.inspectionUnavailable=false;
+        clearTimeout(row.timer);clearCloseTimer(row);row.pending?.resolve?.('unknown');row.pending=null;
+        if(row.state==='none'||row.state==='closed'){row.state='none';row.open=false;row.data={};row.selection=new Set();continue;}
+        row.state=row.state==='sending'?'unknown':'unavailable';
         row.data={...row.data,message:row.state==='unknown'?'Outcome unknown — check terminal':'Pane unavailable'};
+        dismissUnavailable(row);
       }
       paint();
     }
@@ -206,7 +275,7 @@
     });
     observer.observe(screen,{attributes:true,subtree:true,attributeFilter:['class','hidden']});
     for(const p of getPanes())observe(p);
-    return Object.freeze({observe,receive,refresh,disconnected});
+    return Object.freeze({observe,receive,refresh,disconnected,question,answerDraft});
   }
   root.OrreryReaderApproval=Object.freeze({mount});
 })(window);

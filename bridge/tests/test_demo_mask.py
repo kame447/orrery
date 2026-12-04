@@ -69,6 +69,23 @@ def test_positive_a_colour_change_inside_a_name_does_not_hide_it_from_the_mask()
     assert mask("/Users/mi\x1b[31mra\x1b[0m/private.txt") == ["/Users/**\x1b[31m**\x1b[0m/private.txt"]
 
 
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("/mnt/c/Users/Profile/work", "/mnt/c/Users/*******/work"),
+    (r"C:\Users\Profile\work", r"C:\Users\*******\work"),
+    ("D:/Users/Other Profile/work", "D:/Users/*************/work"),
+    ("/mnt/d/Users/Other Profile", "/mnt/d/Users/*************"),
+])
+def test_windows_profiles_are_hidden_without_a_windows_login_name(raw, shown):
+    result = run("""
+      console.log(JSON.stringify([
+        m.project(D.raw,{wholePath:true}).text,
+        m.project('Working directory: '+D.raw,{literalPath:D.raw}).text,
+        m.terminal(D.raw+'/work')
+      ]));
+    """, raw=raw)
+    assert result == [shown, f"Working directory: {shown}", shown + "/work"]
+
+
 def test_positive_a_screen_repainted_row_by_row_keeps_its_rows_apart():
     """Found on the real terminal: tmux repaints with a cursor move before each
     row and no line break, so "…page" + "mira@…" and "/Users/mira" + "mira@…"
@@ -149,3 +166,72 @@ def test_negative_an_added_latin_word_inside_another_word_is_left_alone(text):
 
 def test_negative_one_letter_words_and_blank_entries_are_ignored():
     assert words_mask(["a", " ", ""], "a cat") == ["a cat"]
+
+
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("Go to https://demo.invalid:8443/private?a=secret&b=long#fragment.", "Go to [URL]."),
+    ("(wss://demo.invalid/folder[a](b)) and www.demo.invalid/private", "([URL]) and [URL]"),
+    ("mailto:someone@desk.invalid", "[URL]"),
+    ("file:///var/link%20target/report.png", "[path]"),
+    ("file://private-host/shares/report.png", "[path]"),
+    ("file:///C:/Users/mira/a.png", "[path]"),
+    ("Read /var/lab/private.png then continue", "Read [path] then continue"),
+    ("~/secret/日本語.txt", "[path]"),
+    (r"Try C:\Program Files\Private\report name.png now", "Try [path] now"),
+    (r"Copy \\private-host\shared\report.txt", "Copy [path]"),
+    (r"Open /tmp/Red\ Room/private.png and /tmp/other", "Open [path] and [path]"),
+    ('Use "/tmp/Red Room/no extension" and continue', 'Use "[path]" and continue'),
+    ("<script>alert(1)</script> <img src=\"/tmp/private.png\" onerror=\"alert(2)\">",
+     '<script>alert(1)</script> <img src="[path]" onerror="alert(2)">'),
+])
+def test_strict_location_mask_uses_fixed_labels(raw, shown):
+    assert run("""
+      const strict=M.create({...D.id,hideLocations:true});
+      console.log(JSON.stringify(strict.mask(D.raw)));
+    """, id=IDENTITY, raw=raw) == shown
+
+
+def test_strict_clipboard_offsets_and_known_labels():
+    result = run("""
+      const strict=M.create({...D.id,hideLocations:true});
+      const result=strict.project(D.raw);
+      const src=(start,end)=>D.raw.slice(M.originalOffset(start,result.ranges),
+        M.originalOffset(end,result.ranges,true));
+      console.log(JSON.stringify([
+        result.text,src(3,5),src(9,14),src(0,result.text.length),
+        strict.project('Preview notes without suffix',{literalPath:'notes without suffix'}).text,
+        strict.project('Only a file name',{wholePath:true}).text
+      ]));
+    """, id=IDENTITY, raw="a https://secret.invalid/a + /very/long/filename b")
+    assert result == ["a [URL] + [path] b", "https://secret.invalid/a",
+                      " /very/long/filename", "a https://secret.invalid/a + /very/long/filename b",
+                      "Preview [path]", "[path]"]
+
+
+def test_terminal_renders_fixed_markers_in_original_columns():
+    url = "https://secret.invalid/abc"
+    raw = f"Go {url} then \x1b[31m~/private/日本語.txt\x1b[0m!"
+    result = run("""
+      let strict=M.create({...D.id,hideLocations:true});
+      let out=strict.terminal(D.raw);
+      console.log(JSON.stringify([out, D.raw.length===out.length]));
+    """, id=IDENTITY, raw=raw)
+    assert result == ["Go <>" + " " * (len(url) - 2) + " then \x1b[31m[]        \u3000\u3000\u3000    \x1b[0m!", True]
+
+
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("/log", "/log"),                                              # the composer while typing
+    ("$ /compact", "$ /compact"),                                  # a sent command
+    ("/frontend-design:frontend-design make it", "/frontend-design:frontend-design make it"),
+    ("Run /log, then /review.", "Run /log, then /review."),
+    ("/log /tmp/private/notes.md", "/log [path]"),                 # a real path after it is still hidden
+    ("/Red Room/private.png", "[path]"),                           # spaces up to a later separator
+    ("/var/lab", "[path]"),
+])
+def test_strict_location_mask_leaves_slash_commands(raw, shown):
+    """2026-11-30: with locations hidden, /log showed as [path] in the
+    composer, the skill list and the sent command."""
+    assert run("""
+      const strict=M.create({...D.id,hideLocations:true});
+      console.log(JSON.stringify(strict.mask(D.raw)));
+    """, id=IDENTITY, raw=raw) == shown

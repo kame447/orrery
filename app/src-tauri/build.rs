@@ -7,8 +7,11 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "retry_backend",
+            "check_backend_version",
+            "restart_cockpit_backend",
             "active_hotkey",
             "clipboard_file_paths",
+            "pick_attachment_paths",
             "open_external_url",
             "reveal_local_path",
             "set_native_color_theme",

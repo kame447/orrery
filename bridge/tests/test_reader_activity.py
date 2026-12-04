@@ -21,8 +21,8 @@ def opened(cockpit, theme='dark', layout='desktop'):
 @pytest.mark.parametrize('theme',['dark','light'])
 @pytest.mark.parametrize('state,elapsed,running,label',[
     ('work','2m05s',True,'Working'),('work',None,True,'Working'),
-    ('wait','3m',True,'Waiting'),('ask','3m',True,'Waiting for you'),
-    ('question',None,True,'Waiting for you'),(None,'3m',True,None),
+    ('wait','3m',True,'Idle'),('ask','3m',True,'Waiting for you'),
+    ('question',None,True,'Waiting for you'),('stalled','3m',True,'Stalled'),(None,'3m',True,None),
     ('unknown','3m',True,None),('work','3m',False,None),
 ])
 def test_activity_uses_the_agent_state_and_only_reported_elapsed(cockpit,theme,state,elapsed,running,label):
@@ -72,12 +72,12 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     wait("reader.querySelector('.conversation-submission')!==null")
     assert js("reader.querySelector('.conversation-pending').nextElementSibling===reader.querySelector('.conversation-activity')")
     assert js("reader.querySelector('.conversation-activity').getBoundingClientRect().right<=readerScroll.getBoundingClientRect().right")
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-mark i')).animationName") != 'none'
+    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationName") == 'conversation-working-shimmer'
     client.call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-mark i')).animationName") == 'none'
+    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationName") == 'none'
     client.call('Emulation.setEmulatedMedia',features=[])
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-mark i')).animationPlayState") == 'paused'
+    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationPlayState") == 'paused'
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));currentAgents[0].history_session_id='new-activity-binding';document.dispatchEvent(new Event('oc:agents'))")
     assert js("reader.querySelector('.conversation-submission')===null")
 
@@ -96,3 +96,34 @@ def test_question_uses_existing_alert_red_with_readable_contrast(cockpit,theme):
     ratio=(high+.05)/(low+.05)
     print('activity contrast',theme,colors,ratio)
     assert ratio>=4.5
+
+
+@pytest.mark.parametrize('theme',['dark','light'])
+def test_stalled_activity_titles_the_recorded_reason(cockpit,theme):
+    js,wait,client=opened(cockpit,theme)
+    js('Object.assign(currentAgents.find(a=>a.name==="ReviewFixture"),'
+       '{act_state:"stalled",running:true,stall_reason:"the last turn hit the output limit"});'
+       'document.dispatchEvent(new Event("oc:agents"))')
+    wait("reader.querySelector('.conversation-activity:not([hidden]) .conversation-activity-label')!==null")
+    assert js("reader.querySelector('.conversation-activity-label').textContent") == 'Stalled'
+    assert js("reader.querySelector('.conversation-activity').title") == 'the last turn hit the output limit'
+    js('currentAgents.find(a=>a.name==="ReviewFixture").stall_reason="provider error";document.dispatchEvent(new Event("oc:agents"))')
+    assert js("reader.querySelector('.conversation-activity').title") == 'provider error'
+
+
+@pytest.mark.parametrize('theme',['dark','light'])
+def test_roster_marks_a_running_stalled_child_only(cockpit,theme):
+    js,wait,client=opened(cockpit,theme)
+    js('window.setStalledTestRow=(values)=>{for(const list of [currentAgents,liveRosterAgents]){'
+       'const a=list.find(a=>a.name==="ReviewFixture");if(a)Object.assign(a,values);}renderRoster();};'
+       'setStalledTestRow({running:true,act_state:"work"})')
+    before=js("Number(document.getElementById('crewWait').textContent)")
+    js('setStalledTestRow({running:true,act_state:"stalled",stall_reason:"the last turn hit the output limit"})')
+    wait("Number(document.getElementById('crewWait').textContent)==="+str(before+1))
+    wait("document.querySelector('.agent[data-name=ReviewFixture] .roster-stall:not([hidden])')!==null")
+    assert js("document.querySelector('.agent[data-name=ReviewFixture] .roster-stall').textContent") == 'STALLED'
+    assert js("document.querySelector('.agent[data-name=ReviewFixture]').classList.contains('stalled')")
+    assert js("document.querySelector('.agent[data-name=ReviewFixture] .agent-status').getAttribute('aria-label')") == 'Stalled · the last turn hit the output limit'
+    js('setStalledTestRow({running:false,act_state:"stalled"})')
+    wait("document.querySelector('.agent[data-name=ReviewFixture] .roster-stall').hidden")
+    assert not js("document.querySelector('.agent[data-name=ReviewFixture]').classList.contains('stalled')")

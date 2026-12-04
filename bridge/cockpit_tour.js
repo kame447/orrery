@@ -9,7 +9,7 @@ const STEPS=Object.freeze([
   {id:'talk',title:'Talk to it',label:'Terminal and input',target:'.promptbar',copy:'Read the agent’s work in the center. Type below and press Enter to talk to it.'},
   {id:'mail',title:'Read ORRERY Mail',label:'ORRERY Mail',target:'#mail',manual:'Mark as read',copy:'Follow messages exchanged between agents on the right.'},
   {id:'telemetry',title:'Open Telemetry',label:'Telemetry',target:'#networkBtn',copy:"Cockpit is for working with agents; Telemetry shows everyone's status and history, with RESUME / EXIT."},
-  {id:'planetarium',title:'Explore Planetarium',label:'Planetarium',target:'#planetariumBtn',copy:'See who spawned whom in the full agent family tree.'},
+  {id:'planetarium',title:'Explore Planetarium',label:'Planetarium',target:'#gooAnchor',map:'#mailRail',copy:'Open Planetarium from the Goo menu in the Mail heading to see who spawned whom.'},
   {id:'settings',title:'Make it comfortable',label:'Settings',target:'#settingsBtn',copy:'Adjust the theme, terminal text size, and mini view.'},
 ]);
 // Help-map notes for controls that are not first-flight steps. The steps supply
@@ -18,10 +18,14 @@ const STEPS=Object.freeze([
 const MAP_EXTRA=Object.freeze([
   {id:'select',label:'Select',target:'#rosterSelectBtn',copy:'Turn on Select to pick several agents in the list, then exit them together.'},
   {id:'crew',label:'Working and waiting',target:'.topstat.crew',copy:'How many of your running agents are working right now, and how many are waiting for their next instruction.'},
-  {id:'usage',label:'Usage left',target:'#usageBtn',copy:'LEFT shows how much account allowance remains for Claude and Codex. Open it to see each window and when it resets.'},
+  {id:'usage',label:'Usage left',target:'#usageBtn',copy:'The rings show how much of each account allowance remains. Open them to see each window and when it resets.'},
 ]);
 const MAP_ORDER=['start','select','choose','talk','mail','crew','usage','telemetry','planetarium','settings'];
-const MAP_NOTES=Object.freeze(MAP_ORDER.map(id=>STEPS.find(s=>s.id===id)||MAP_EXTRA.find(s=>s.id===id)));
+const MAP_NOTES=Object.freeze(MAP_ORDER.map(id=>{
+  const note=STEPS.find(s=>s.id===id)||MAP_EXTRA.find(s=>s.id===id);
+  // A step may live under a menu now; the map keeps a stable surface to frame.
+  return note.map?Object.freeze({...note,target:note.map}):note;
+}));
 // The help map's sizes, largest first: [data-scale, gap between notes, spacings
 // to try]. Scale 0 is the full size; 1-3 set the notes smaller in
 // cockpit_tour.css (the smallest: 12px headings, 9px text).
@@ -159,15 +163,16 @@ function settingsSection(){
   let section=settings&&settings.querySelector('.flight-settings');
   if(settings&&!section){
     section=doc.createElement('section');section.className='flight-settings';
+    section.dataset.settingsBlock='getting-started';section.dataset.settingsLabel='Getting started';
     section.innerHTML='<div class="settings-section-title">Getting started</div><div class="flight-settings-actions"></div>';
-    settings.querySelector('.settings-body').prepend(section);
+    settings.querySelector('section[aria-labelledby="textSizeTitle"]').after(section);
   }
   return section;
 }
 function closeSettings(){const settings=doc.getElementById('settingsPopover');if(settings&&settings.matches(':popover-open'))settings.hidePopover();}
 function addSettingsEntry(label,handler,id){
   const section=settingsSection();if(!section)return null;
-  const button=doc.createElement('button');button.type='button';button.className='modal-btn';button.textContent=label;
+  const button=doc.createElement('button');button.type='button';button.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text modal-btn';button.textContent=label;
   if(id)button.id=id;
   button.addEventListener('click',()=>{closeSettings();handler();});
   section.querySelector('.flight-settings-actions').append(button);
@@ -200,16 +205,18 @@ function mountChecklist(definition){
   el.className='flight-guide';el.dataset.tour=id;el.setAttribute('aria-label',title);
   el.innerHTML='<button type="button" class="flight-band"><span class="flight-item"></span><span class="flight-leader"></span><span class="flight-response"></span><span class="flight-count"></span></button>'+
     '<div class="flight-panel"><div class="flight-head"><h2></h2><span class="flight-controls">'+
-    '<button type="button" class="flight-popout" aria-label="Open in its own window" title="Open in its own window">↗</button>'+
-    '<button type="button" class="flight-fold">Fold</button>'+
-    '<button type="button" class="flight-close">×</button></span></div>'+
+    '<button type="button" class="oc-btn oc-btn--quiet oc-btn--s flight-popout" aria-label="Open in its own window" title="Open in its own window">'+(root.OrreryIcons?.markup('popout')||'↗')+'</button>'+
+    '<button type="button" class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text flight-fold">Fold</button>'+
+    '<button type="button" class="oc-btn oc-btn--quiet oc-btn--s flight-close" title="Close" aria-label="Close">'+(root.OrreryIcons?.markup('close')||'×')+'</button></span></div>'+
     '<div class="flight-meta"><span></span><span class="flight-count"></span></div>'+
     '<div class="flight-status" aria-live="polite"></div><ol class="flight-steps"></ol>'+
     '<div class="flight-footer"><span></span><button type="button" class="flight-restart">Restart</button></div></div>';
   el.querySelector('h2').textContent=title;
   el.querySelector('.flight-meta span').textContent=meta;
   el.querySelector('.flight-footer span').textContent=footer;
-  el.querySelector('.flight-close').setAttribute('aria-label',solo?'Close this window':'Close '+title);
+  const closeLabel=solo?'Close this window':'Close '+title;
+  el.querySelector('.flight-close').setAttribute('aria-label',closeLabel);
+  el.querySelector('.flight-close').setAttribute('title',closeLabel);
   el.querySelector('.flight-fold').hidden=solo;
   el.classList.toggle('solo',solo);
   const band=el.querySelector('.flight-band'),head=el.querySelector('.flight-head');
@@ -229,7 +236,7 @@ function mountChecklist(definition){
     const copy=doc.createElement('p');copy.textContent=step.copy;
     row.append(line,copy);
     if(step.manual){
-      const button=doc.createElement('button');button.type='button';button.className='flight-read';button.textContent=step.manual;
+      const button=doc.createElement('button');button.type='button';button.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text flight-read';button.textContent=step.manual;
       button.addEventListener('click',()=>{if(state.mark(step.id))changed();});row.append(button);
     }
     el.querySelector('.flight-steps').append(row);rows.set(step.id,row);
@@ -287,9 +294,12 @@ function mountChecklist(definition){
     const label=side=>side==='below'?'▲ HERE':side==='above'?'▼ HERE':side==='right'?'◀ HERE':'HERE ▶';
     // The arrow depends on the side and the size on the arrow: measure the
     // finished tag, and settle when its side gives back the same label.
+    const inHeader=!!highlight.closest('.cockpit-header');
     let spot=null;here.textContent=here.textContent||label('below');
     for(let i=0;i<3;i++){
-      spot=placeHereTag(r,{w:here.offsetWidth,h:here.offsetHeight},{w:W,h:H},avoid,8,6,blocked);
+      const size={w:here.offsetWidth,h:here.offsetHeight},view={w:W,h:H};
+      spot=placeHereTag(r,size,view,avoid,8,6,blocked);
+      if(!spot&&inHeader)spot=placeHereTag(r,size,view,avoid,3,6,blocked);
       if(!spot||label(spot.side)===here.textContent)break;
       here.textContent=label(spot.side);
     }

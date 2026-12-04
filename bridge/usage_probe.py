@@ -20,13 +20,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from queue import Empty, Queue
 from typing import Any, Mapping
@@ -45,17 +46,28 @@ CLAUDE_BACKOFF_SECONDS = 300
 class UsageWindow:
     id: str
     label: str
-    remaining_percent: float
+    remaining_percent: float | None
     window_seconds: int | None
     resets_at: int | None  # unix seconds, None when the provider gave none
     extra: bool = False  # a named additional limit (Codex Spark …), not the account's ordinary window
     limit: str = ""  # the additional limit's display name; "" for the ordinary windows
+    value_status: str | None = None  # current | previous | unknown, absent in legacy payloads
+    observed_at: int | None = None
+
+    def with_freshness(self, now: float, *, stale: bool) -> UsageWindow:
+        if self.value_status is None or self.value_status == "unknown":
+            return self
+        if self.resets_at is not None and now >= self.resets_at:
+            return replace(self, value_status="unknown", remaining_percent=None)
+        if stale and self.value_status == "current":
+            return replace(self, value_status="previous")
+        return self
 
 
 @dataclass(frozen=True)
 class ProviderUsage:
     provider: str
-    status: str  # ok | unavailable
+    status: str  # ok | stale | unavailable
     observed_at: int | None
     windows: tuple[UsageWindow, ...] = ()
     reason: str = ""  # stable code, only when status != ok
@@ -69,8 +81,16 @@ class ProviderUsage:
         if not self.measurement_kind:
             data.pop("measurement_kind")
             data.pop("balance")
-        data["windows"] = [asdict(w) for w in self.windows]
+        data["windows"] = list(data["windows"])
+        for window in data["windows"]:
+            for key in ("value_status", "observed_at", "remaining_percent"):
+                if window[key] is None:
+                    del window[key]
         return data
+
+    def with_window_freshness(self, now: float) -> ProviderUsage:
+        windows = tuple(window.with_freshness(now, stale=self.status == "stale") for window in self.windows)
+        return replace(self, windows=windows) if windows != self.windows else self
 
 
 def _clamp_remaining(used_percent: Any) -> float | None:
@@ -386,26 +406,26 @@ def probe_codex(codex_bin: str | None, *, timeout: float = 20.0, now: float | No
 
 @dataclass
 class UsageCache:
-    """Per-provider memo with a TTL. Window failures keep the last good
-    snapshot as stale; failed balance observations are explicitly unknown."""
+    """Per-provider memo with dated fallbacks when the dashboard is missed."""
     ttl_seconds: float = 60.0
     entries: dict[str, tuple[float, ProviderUsage]] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     blocked_until: dict[str, float] = field(default_factory=dict)
-    # Optional rows most recently reported by the dashboard. A successful
-    # response without one removes it from the cached response as well.
+    # Optional rows to display. Give one omission of a previously observed
+    # balance a chance to recover before treating it as an opt-out.
     reported_providers: tuple[str, ...] = ()
+    balance_omitted: bool = False
 
     def get(self, provider: str, now: float) -> ProviderUsage | None:
         with self.lock:
             hit = self.entries.get(provider)
             blocked = self.blocked_until.get(provider, 0.0)
         if hit and (now - hit[0] < self.ttl_seconds or now < blocked):
-            return hit[1]
+            return hit[1].with_window_freshness(now)
         return None
 
-    def last(self, provider: str) -> ProviderUsage | None:
+    def last(self, provider: str, *, balance_reason: str = "telemetry_unavailable") -> ProviderUsage | None:
         """The last snapshot for a provider, however old — marked stale.
 
         The source can go away (the dashboard is not running); showing what was
@@ -416,31 +436,47 @@ class UsageCache:
         if not hit:
             return None
         kept = hit[1]
-        if kept.measurement_kind == "balance":
-            return ProviderUsage(kept.provider, "unavailable", kept.observed_at,
-                                 reason="telemetry_unavailable", measurement_kind="balance")
+        if kept.balance is not None:
+            return replace(kept, status="stale", reason=balance_reason)
         if kept.status == "ok" and kept.windows:
-            return ProviderUsage(kept.provider, "stale", kept.observed_at, kept.windows,
-                                 "telemetry_unavailable", kept.retry_after_seconds)
-        return kept
+            kept = replace(kept, status="stale", reason="telemetry_unavailable")
+        return kept.with_window_freshness(time.time())
 
-    def put(self, snapshot: ProviderUsage, now: float) -> ProviderUsage:
+    def put(self, snapshot: ProviderUsage, now: float, *, from_dashboard: bool = False) -> ProviderUsage:
+        snapshot = snapshot.with_window_freshness(now)
         with self.lock:
             previous = self.entries.get(snapshot.provider)
+            if snapshot.status == "unavailable" and (from_dashboard or (
+                snapshot.provider == "antigravity" and snapshot.reason == "consumer_quota_official_app_only"
+            )):
+                # Telemetry has already decided what it can retain.
+                self.blocked_until.pop(snapshot.provider, None)
+                self.entries[snapshot.provider] = (now, snapshot)
+                return snapshot
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
+            if (from_dashboard and snapshot.status == "stale" and snapshot.windows
+                    and all(window.value_status is not None for window in snapshot.windows)):
+                # A freshness-aware Telemetry response owns the window catalog.
+                # Removing a newer window can lower the aggregate timestamp;
+                # do not resurrect the removed window from the Cockpit cache.
+                self.entries[snapshot.provider] = (now, snapshot)
+                return snapshot
             if snapshot.status == "stale" and snapshot.windows and snapshot.observed_at is not None and (
                 previous is None or previous[1].observed_at is None
                 or snapshot.observed_at > previous[1].observed_at
+                or (snapshot.observed_at == previous[1].observed_at
+                    and any(window.value_status is not None for window in snapshot.windows))
             ):
-                # The dashboard may have a newer observation while its next
-                # provider fetch is scheduled. Keep that newer value as stale
-                # rather than pinning an older pre-reset reading forever.
+                # Telemetry can expire individual readings without observing
+                # the provider again. Accept its freshness at the same timestamp.
                 self.entries[snapshot.provider] = (now, snapshot)
                 return snapshot
             if snapshot.measurement_kind != "balance" and snapshot.status != "ok" and previous and previous[1].status in ("ok", "stale"):
-                kept = ProviderUsage(snapshot.provider, "stale", previous[1].observed_at,
-                                     previous[1].windows, snapshot.reason, snapshot.retry_after_seconds)
+                kept = ProviderUsage(
+                    snapshot.provider, "stale", previous[1].observed_at, previous[1].windows,
+                    snapshot.reason, snapshot.retry_after_seconds,
+                ).with_window_freshness(now)
                 self.entries[snapshot.provider] = (now, kept)
                 return kept
             self.entries[snapshot.provider] = (now, snapshot)
@@ -461,9 +497,17 @@ def windows_from_quota_buckets(buckets: Any) -> tuple[UsageWindow, ...]:
     for bucket in buckets if isinstance(buckets, list) else []:
         if not isinstance(bucket, Mapping):
             continue
+        value_status = bucket.get("value_status")
+        if value_status not in ("current", "previous", "unknown"):
+            value_status = None
         remaining = bucket.get("remaining_percent")
-        if not isinstance(remaining, (int, float)) or isinstance(remaining, bool):
-            continue  # a window whose current value is unknown carries no ring
+        numeric = type(remaining) is int or (isinstance(remaining, float) and math.isfinite(remaining))
+        if not numeric and value_status is None:
+            continue  # legacy payloads omit windows without a reading
+        if not numeric or value_status == "unknown":
+            remaining = None
+            value_status = "unknown"
+        observed_at = bucket.get("observed_at")
         label = str(bucket.get("label") or "").strip()
         identity = str(bucket.get("id") or "").strip()
         if not label or not identity:
@@ -475,11 +519,13 @@ def windows_from_quota_buckets(buckets: Any) -> tuple[UsageWindow, ...]:
         windows.append(UsageWindow(
             identity,
             (tail or label).strip(),
-            round(max(0.0, min(100.0, float(remaining))), 1),
+            round(float(max(0.0, min(100.0, remaining))), 1) if remaining is not None else None,
             bucket.get("window_seconds") if isinstance(bucket.get("window_seconds"), int) else None,
             bucket.get("resets_at") if isinstance(bucket.get("resets_at"), int) else None,
             extra,
             limit.strip() if extra else "",
+            value_status=value_status,
+            observed_at=observed_at if type(observed_at) is int else None,
         ))
     return tuple(windows)
 
@@ -506,7 +552,7 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     windows = windows_from_quota_buckets(buckets)
     status = str(entry.get("status") or "unavailable")
     observed_at = entry.get("observed_at")
-    if not windows:
+    if status == "unavailable" or not windows:
         return ProviderUsage(provider, "unavailable",
                              observed_at if isinstance(observed_at, int) else None,
                              reason=str(entry.get("reason") or "no_windows_returned"))

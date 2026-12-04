@@ -18,11 +18,15 @@ replace text without scrolling it into history. A read-only history view
 would need to label that limited capture, or use a separate provider history
 source; it cannot supply an accurate live TUI scrollbar from these rows.
 
-**Settings → Appearance → Reader** adds a page-shaped Reader icon to
-the pane header (on by default). It opens a read-only provider conversation next to
-the terminal; on narrow screens it fills the pane until closed. The scrollbar
-describes the loaded messages, not the live TUI position. `Load earlier` reads
-older records, and new output follows only while the reader is at the bottom.
+Reader is the main view for following an agent's work. It formats messages,
+groups recorded tool activity into readable steps, and shows tables and
+referenced files in the pane. It reads the provider's records without editing
+them. The Reader icon in the pane header opens it beside the terminal. On
+narrow screens it fills the pane. The icon is on by default in **Settings →
+Appearance → Reader**.
+
+New output follows while the view is at the bottom. To revisit earlier work,
+use `Load earlier` when available. The scrollbar tracks the loaded records.
 The small **↓ (Latest)** button appears over the lower-right corner only while
 reading earlier records. Its opaque background keeps it visible, and extra
 space at the end of the list keeps the last line clear. If the retention limit
@@ -43,12 +47,29 @@ Other permanent read failures retain the existing Retry control.
 The single preference uses the existing shared preference mechanism; transcript
 contents and reading position are never saved as preferences.
 
+The desktop composer copies selected attachments up to 50 MiB into the
+recipient's working folder before sending. The paperclip opens the WebView or
+browser file picker. Files available to the page from selection, drop, or
+paste are uploaded as bytes. On WSL, if the Windows browser cannot supply a
+clipboard file, select or drop the file instead. Some native Mac clipboard or
+drop events provide only an absolute path. Those use the local fallback,
+which requires the host to be able to read the file. For a file over 50 MiB
+with an available local path, the composer sends that path and identifies
+it in the send notification.
+
+Supported images use `.orrery-input-images` and other files use
+`.orrery-input-files`. Each folder retains up to 1,000 attachments from the
+last seven days. After saving an attachment, the host removes expired inputs
+and, when the folder reaches capacity, removes the oldest inputs to make room.
+Removed inputs can no longer open from earlier messages.
+
 The additive `GET /telemetry/conversation?agent=<name>` endpoint accepts an
 agent and optional opaque cursors (`before` or `after`), never a filesystem path.
 In legacy mode only a dashboard `history_binding=bound` row can select a source.
 API 35 or later adds Claude Code JSONL, dsh V4 JSONL/concatenated Zstd frames and
 Hermes SQLite alongside Codex. An older dashboard retains Codex support and
-explicitly reports the other readers as unsupported. Stale bindings show
+explicitly reports the other readers as unsupported. OpenCode Go connections run
+through dsh or Hermes, so their conversations use those readers. Stale bindings show
 **Previous conversation**, with the reason and no body; unbound records also
 show a reason without reading a source. Native session ID and receipt timestamp
 participate in context resets, cursor fingerprints and binding rechecks.
@@ -70,7 +91,7 @@ or failure summaries. Messages are shortened beyond 64 Ki characters.
   current context: replacement/compaction/injection events are excluded.
   Independent frames have frame/line/block cursors. Each request bounds compressed
   input and decoded output to 4 MiB and 512 frames; an unfinished final frame
-  stays pending. Invalid complete frames fail explicitly. `zstandard==0.23.0`
+  stays pending. Invalid complete frames fail explicitly. `zstandard==0.25.0`
   is pinned in requirements; if missing, dsh reports unsupported without a
   guessed decoder or provider executable. Recorded fs-result hunks are supported.
 - **Hermes:** exact `history_session_id` on every message query, `mode=ro`,
@@ -159,17 +180,23 @@ setup). It does not offer rebinding or infer a transcript path.
 ### Recorded edits and file preview
 
 Claude `SendUserFile` creates chips from its explicit `files: string[]`;
-ORRERY Mail's `show_files` uses `paths: string[]` across all four harnesses.
-Raster images explicitly named by these calls can be previewed outside the
-working folder and configured roots. Other tools' references still require the
-existing workspace/image roots; text files always require a workspace root.
-Caption, status and result prose grant no paths. Every preview rechecks the
-original bound record and preserves canonical-path, no-symlink, file-type,
-byte and pixel limits; images are reencoded as PNG before delivery.
+ORRERY Mail's `show_files` uses `paths: string[]` across the supported harnesses.
+An absolute path explicitly named in a recorded `show_files` call can be
+previewed outside the working folder, on the desktop and phone. Relative text
+paths use the conversation's working folder and configured workspace roots.
+`SendUserFile` can preview explicitly named raster images outside those roots.
+Other tools' references use the existing workspace and image roots.
+In the Reader's agent steps, click a recorded image read to open the same
+preview. Relative paths use the agent's working folder. Explicit absolute
+image paths use the same checks as `show_files` and display the current file.
+Every preview rechecks the original bound record, OS read permissions,
+canonical path, symbolic links, file type, bytes and pixels. Images are
+reencoded as PNG before delivery. Caption, status and result prose grant no
+paths.
 Codex supplies a completed MCP record for ORRERY Mail's `show_files` call,
 both natively and through code mode: `item_completed` / `McpToolCall` in
 Paginated history, or a successful `mcp_tool_call_end` in Legacy history.
-Its recorded arguments grant the image reference on that tool row; the raw
+Its recorded arguments grant the file reference on that tool row; the raw
 native call is omitted to avoid a duplicate row and chip. Codex histories
 without either completion record no longer show `show_files` chips.
 A call merely written inside a `functions.exec` wrapper keeps the existing
@@ -202,9 +229,16 @@ An open reader also shows a separate, in-memory **Sent → target · Awaiting re
 receipt after the existing paste and Enter path succeeds. It stays visible until
 a matching new user record arrives; after 60 seconds its label becomes **Not recorded yet**.
 It is not provider acknowledgement.
-With a provider that records whole seconds, a record written in the same second as the send may show as not matched. Repeated prompts match one record each;
+With a provider that records whole seconds, a record written in the same second
+as the send may show as not matched when the provider repeats a snapshot window.
+On an append-only cursor page the same record replaces the receipt even if the
+poll that carries it began before Enter. Repeated prompts match one record each;
 old loaded records and older pages cannot consume a new receipt. Whitespace is
-normalized; a sufficiently long truncated prefix can match an unambiguous send. Closing and
+normalized; a sufficiently long truncated prefix can match an unambiguous send.
+A quoted send matches when the quoted message id, sender, role, quote and body
+agree; the reference line's timestamp is not part of that identity, because
+Antigravity writes the turn time there while the composer kept the quoted
+message's time. Closing and
 reopening Reader retains receipts; changing binding, closing the pane or
 turning Reader off discards them. If a new user record cannot be associated confidently, the receipt says
 **Record not matched** rather than claiming the record is still absent. The receipt displays at most 1,000 characters; exact
@@ -241,6 +275,12 @@ References expire after 15 minutes, are capped at 4096 and are revalidated
 against the live binding, pinned transcript inode and original record digest
 for every read. Browser input cannot register a reference or broaden a root.
 
+Bound history can include `markdown_images: [{target, id}]` on an event.
+`target` preserves the spelling inside the Markdown image destination, including `~/` and spaces inside angle brackets.
+The first eight distinct local raster targets in assistant text and recorded Mail bodies are eligible.
+Only targets with a supported image header and a safely opened file receive an ID.
+The phone uses the existing preview endpoint with the ID, and the server rechecks the original record and the resolved image path before returning PNG.
+
 会話内では、`show_files` の画像と、人の入力として記録された画像を小さく表示し、
 クリックで既存の拡大 preview を開きます。`?ref=<id>&thumbnail=1` は同じ許可を
 確認してから 320×200 以内の PNG を返します。元の chip は tool の中に残ります。
@@ -248,12 +288,23 @@ for every read. Browser input cannot register a reference or broaden a root.
 
 入力画像は Claude の base64 image block、Codex の input_image、dsh の
 content-addressed attachment、Hermes の構造化 image_url を、固定した会話記録から
-参照します。外部 URL は取得せず、本文中の任意の path も自動では開きません。
+参照します。入力画像の参照には外部 URL や本文中の path を使いません。
 bridge が保存した clipboard / `.orrery-input-images` の画像だけは、保存成功時の
 プロセス内の path・ファイル情報と本文を照合します。bridge 再起動前の保存は
-自動表示しません。既存の record 上限（構造化抽出1 MiB、Hermes content 65537以内）
-を超える入力画像は表示しません。native の `^V` は変更せず、paste 直後の通知は
-貼り付け操作を送ったことだけを示し、会話に記録されて初めて timeline に画像が出ます。
+この照合では自動表示しません。Composer が付けた独立した添付サフィックスは、
+会話に結び付いた作業フォルダ内の ORRERY 添付ストアを照合します。確認できた分は
+元のファイル名の札または縮小図に置き換え、送信控えの照合には元の入力を使います。
+保存時に名前の無かった添付は種類がわかる番号付きの名前で出します。
+既存の record 上限（構造化抽出1 MiB、Hermes content 65537以内）
+を超える入力画像は表示しません。
+
+Cockpit の入力欄に貼り付けたファイルと画像は、クリップで選んだ添付と同じ札に
+なります。macOS の Finder と WSL の Explorer でコピーしたファイル、クリップボードの
+スクリーンショットに対応します。ブラウザが直接バイトを渡せないときは、ホストから
+コピー済みの項目を読み取ります。画像は縮小図と名前が出て、どの添付も × で外せます。
+下書き中はブラウザ内にあり、送信時に送り先ごとの作業フォルダへ保存します。通常の
+テキストは入力欄に貼り付けられます。Claude Code には区切り付きの `@path` で送り、
+ほかの CLI には作業フォルダ内の参照として渡します。
 
 The default preview root is the bound native workspace: Codex's
 `session_meta.payload.cwd`, Claude's first native message `cwd`, dsh's session
@@ -303,12 +354,16 @@ unattributed control clients left by earlier versions.
 
 ## Setup
 
+Check that `python3 --version` reports Python 3.11 or later, or use the path to a compatible interpreter below.
+
 ```sh
 cd bridge
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
+
+For the Computer use and Browser launch options, see [NEW AGENT](../docs/en/usage.md#new-agent).
 
 ## Cockpit (live telemetry chrome + live terminal)
 

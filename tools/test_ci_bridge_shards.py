@@ -43,3 +43,32 @@ def test_real_pytest_shards_and_rejects_missing_evidence(tmp_path):
     records[0]["terminal"].pop()
     with pytest.raises(ValueError,match="missing or duplicate execution"):
         verify(records,3)
+
+
+def test_merge_reports_preserves_xml_and_rejects_duplicate_or_missing_shards(tmp_path):
+    from xml.etree import ElementTree as ET
+    from scripts.ci_bridge_shards import digest, merge_reports
+    nodes = [digest("test_a.py::test_a"), digest("test_b.py::test_b")]
+    for i, node in enumerate(nodes):
+        folder = tmp_path / f"artifact-{i}"
+        folder.mkdir()
+        (folder / f"bridge-shard-{i}.json").write_text(json.dumps({
+            "index": i, "count": 2, "collected": sorted(nodes), "selected": [node],
+            "terminal": [[node, "passed"]], "exitstatus": 0, "seconds": 1,
+            "sha": os.environ.get("GITHUB_SHA", ""),
+        }))
+        (folder / f"bridge-shard-{i}.xml").write_text(
+            f'<testsuites><testsuite time="1"><testcase classname="fixture" name="case{i}"/></testsuite></testsuites>'
+        )
+    output = tmp_path / "bridge.xml"
+    assert merge_reports(tmp_path, 2, output)["collected"] == 2
+    assert len(list(ET.parse(output).iter("testcase"))) == 2
+    duplicate = tmp_path / "duplicate"
+    duplicate.mkdir()
+    (duplicate / "bridge-shard-0.xml").write_text("<testsuite/>")
+    with pytest.raises(ValueError, match="duplicate"):
+        merge_reports(tmp_path, 2, output)
+    (duplicate / "bridge-shard-0.xml").unlink()
+    (tmp_path / "artifact-1" / "bridge-shard-1.xml").unlink()
+    with pytest.raises(ValueError, match="missing"):
+        merge_reports(tmp_path, 2, output)

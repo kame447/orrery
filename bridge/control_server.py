@@ -91,6 +91,7 @@ class CommandResult:
     ok: bool
     lines: list[str]
     overflow: bool = False
+    revision: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -438,9 +439,14 @@ class TmuxControlBridge:
         self.config = config
         self._incarnation = uuid.uuid4().hex
         self._approval_revisions: dict[str, int] = {}
-        self._approval_capture_revisions: dict[str, int] = {}
+        self._approval_layout_revision = 0
+        self._approval_captures: dict[str, tuple[int, tuple | None]] = {}
+        self._approval_observations: dict[asyncio.Future, str] = {}
         self.master_fd: int | None = None
         self.process: subprocess.Popen[bytes] | None = None
+        self._guard_cleanup: asyncio.Task[None] | None = None
+        self._guard_reaped = False
+        self._guard_signal_attempted = False
         self._lifetime_fd: int | None = None
         self.panes: dict[str, PaneInfo] = {}
         self.clients: set[Any] = set()
@@ -465,6 +471,7 @@ class TmuxControlBridge:
         self._block_boundary: bytes | None = None
         self._discard_block_line = False
         self._write_lock = asyncio.Lock()
+        self._last_hermes_interrupt = None
         self._refresh_lock = asyncio.Lock()
         self._history_flush_lock = asyncio.Lock()
         self._refresh_task: asyncio.Task[None] | None = None
@@ -539,6 +546,8 @@ class TmuxControlBridge:
                 **tmux_env(self.config.tmux_bin),
             )
             self._lifetime_fd = lifetime_write
+            self._guard_reaped = False
+            self._guard_signal_attempted = False
         except BaseException:
             if lifetime_write is not None:
                 os.close(lifetime_write)
@@ -603,33 +612,113 @@ class TmuxControlBridge:
                 os.close(self.master_fd)
             self.master_fd = None
 
-        # Consume group ownership before yielding: later (or concurrent) stops
-        # must not signal a PGID that may have been recycled after cleanup.
-        process = self.process
-        self.process = None
-        if process is not None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGTERM)
-            try:
-                await asyncio.to_thread(process.wait, 2)
-            except subprocess.TimeoutExpired:
-                pass
-            finally:
-                # A killed/reaped guard can leave tmux in its process group.
-                # Waiting for the leader alone does not prove the group exited.
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(process.pid, signal.SIGKILL)
+        if self.process is not None:
+            task = self._guard_cleanup
+            if task is None or task.done():
+                task = self._guard_cleanup = asyncio.create_task(self._reap_guard(self.process))
+            # Concurrent callers share ownership of these signals. Cancellation
+            # of a caller cannot interrupt cleanup after the leader was reaped.
+            await asyncio.shield(task)
+        await self.flush_history()
+
+    @staticmethod
+    def _group_has_live_members(pgid: int) -> bool | None:
+        """Confirm live membership when a process group is still reported."""
+        try:
+            result = subprocess.run(
+                ["ps", "-A", "-o", "pgid=", "-o", "stat="],
+                capture_output=True, text=True, timeout=1,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        lines = result.stdout.splitlines()
+        if result.returncode or not lines:
+            return None
+        for line in lines:
+            fields = line.split()
+            if len(fields) != 2 or not fields[0].isdigit():
+                return None
+            if int(fields[0]) == pgid and not fields[1].startswith("Z"):
+                return True
+        return False
+
+    @staticmethod
+    def _guard_exit_state(process: subprocess.Popen[bytes]) -> bool | None:
+        """Observe our child without releasing its PID/PGID allocation.
+
+        True means exited but still waitable, False means running. None means
+        ownership is unknown or already reaped; numeric group signals must
+        not be used in that case. Only cleanup may reap this child.
+        """
+        if process.returncode is not None:
+            return None
+        try:
+            result = os.waitid(os.P_PID, process.pid,
+                               os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except (AttributeError, OSError):
+            return None
+        return bool(result and result.si_pid)
+
+    async def _wait_guard_without_reap(self, process: subprocess.Popen[bytes],
+                                       timeout: float) -> bool | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            state = self._guard_exit_state(process)
+            if state is not False or time.monotonic() >= deadline:
+                return state
+            await asyncio.sleep(.05)
+
+    async def _reap_guard(self, process: subprocess.Popen[bytes]) -> None:
+        if not self._guard_reaped:
+            # After a bounded signal attempt the leader can exit asynchronously.
+            # A retry observes the retained child handle, never signals a group
+            # whose identifier may have been recycled in the meantime.
+            if not self._guard_signal_attempted:
+                self._guard_signal_attempted = True
+                # Keep the owned direct child unreaped through the final
+                # group signal. No production observer calls poll()/wait()
+                # on this child outside cleanup. A zombie leader pins the
+                # numeric PGID even if all its original clients have exited.
+                state = self._guard_exit_state(process)
+                if state is not None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGTERM)
+                    await self._wait_guard_without_reap(process, 2)
+                    # No await between the final ownership check and signal.
+                    if self._guard_exit_state(process) is not None:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(process.pid, signal.SIGKILL)
             try:
                 await asyncio.to_thread(process.wait, 1)
             except subprocess.TimeoutExpired:
-                print(
-                    f"ORRERY control guard {process.pid} not reaped after bounded "
-                    "group cleanup; continuing history flush",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                print(f"ORRERY control guard {process.pid} not reaped after bounded group cleanup",
+                      file=sys.stderr, flush=True)
+                return
+            self._guard_reaped = True
 
-        await self.flush_history()
+        # The kernel can still report the group after its leader exits. From
+        # this point on, observe only: later retries must not signal a reused
+        # process group, nor start a recorder while retirement is uncertain.
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                self.process = None
+                return
+            except PermissionError:
+                pass
+            # Some kernels still report a group that contains only zombies.
+            # Those entries cannot hold a tmux control connection.
+            present = await asyncio.to_thread(self._group_has_live_members, process.pid)
+            if present is False:
+                self.process = None
+                return
+            if present is None or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(.05)
+        print(f"ORRERY control process group {process.pid} still present after guard exit",
+              file=sys.stderr, flush=True)
 
     async def _resolve_session_created(self, *, refresh: bool = False) -> None:
         if self._session_created is not None and not refresh:
@@ -705,6 +794,10 @@ class TmuxControlBridge:
             "saved_ts": time.time(),
             "lines": rendered,
         }
+        if isinstance(self.config.tmux_bin, LegacyTargetBoundary):
+            server = self.config.tmux_bin.history_server()
+            if server is not None:
+                payload["legacy_server"] = server
         try:
             await asyncio.to_thread(write_history_file, path, payload)
         except Exception as exc:
@@ -754,10 +847,15 @@ class TmuxControlBridge:
             return []
 
         stored_session_created = payload.get("session_created")
+        legacy = self.config.tmux_bin
+        server_changed = isinstance(legacy, LegacyTargetBoundary) and (
+            "legacy_server" in payload or legacy.generation > 0
+        ) and payload.get("legacy_server") != legacy.history_server()
         if (
             not isinstance(stored_session_created, int)
             or isinstance(stored_session_created, bool)
             or stored_session_created != self._session_created
+            or server_changed
         ):
             try:
                 path.unlink()
@@ -819,11 +917,10 @@ class TmuxControlBridge:
 
     def _handle_line(self, line: str | bytes) -> None:
         raw_line = line.encode("utf-8") if isinstance(line, str) else line
-        raw_line = raw_line.replace(b"\x1bP1000p", b"").replace(b"\x1b\\", b"")
 
         # tmux guarantees notifications never occur inside a command output
         # block. Preserve arbitrary command output (including lines which look
-        # like notifications) before dispatching raw pane output below.
+        # like notifications or contain OSC string terminators).
         if self._current_block is not None:
             text = raw_line.decode("utf-8", "replace")
             terminal = text.startswith("%end") or text.startswith("%error")
@@ -834,12 +931,15 @@ class TmuxControlBridge:
                 block = self._current_block
                 self._current_block = None
                 pending = self._pending_blocks.popleft() if self._pending_blocks else None
+                pane = None
                 if pending is not None:
                     self._bounded_blocks.pop(pending, None)
+                    pane = self._approval_observations.pop(pending, None)
                 if pending is not None and not pending.done():
                     pending.set_result(
                         CommandResult(ok=text.startswith("%end"), lines=block,
-                                      overflow=self._block_overflow)
+                                      overflow=self._block_overflow,
+                                      revision=self._approval_generation(pane) if pane is not None else None)
                     )
                 self._block_limit = None
                 self._block_boundary = None
@@ -855,6 +955,8 @@ class TmuxControlBridge:
                     return
             self._current_block.append(text)
             return
+
+        raw_line = raw_line.removeprefix(b"\x1bP1000p").removesuffix(b"\x1b\\")
 
         # tmux may pass UTF-8 bytes >= 0x80 through %output verbatim. A pane
         # write can end inside a code point, so decoding the whole control line
@@ -886,6 +988,10 @@ class TmuxControlBridge:
             self._schedule_closed()
             return
 
+        if line.startswith("%pane-mode-changed"):
+            self._approval_layout_revision += 1
+            return
+
         if line.startswith(
             (
                 "%layout-change",
@@ -901,6 +1007,7 @@ class TmuxControlBridge:
                 "%unlinked-window-renamed",
             )
         ):
+            self._approval_layout_revision += 1
             self.request_refresh()
 
     def _decode_pane_output(self, pane_id: str, escaped: str | bytes) -> str:
@@ -1123,7 +1230,7 @@ class TmuxControlBridge:
             return None
         return await asyncio.wait_for(future, timeout=timeout)
 
-    async def _write_master(self, payload: bytes) -> None:
+    async def _write_master(self, payload: bytes, *, before_first=None) -> None:
         """Write to the control-client pty with backpressure.
 
         The master fd is non-blocking; a burst of commands (e.g. a long
@@ -1136,13 +1243,18 @@ class TmuxControlBridge:
             raise RuntimeError("tmux control bridge is not running")
         view = memoryview(payload)
         while view:
+            if before_first is not None:
+                before_first()
             try:
                 written = os.write(self.master_fd, view)
             except BlockingIOError:
+                if before_first is not None:
+                    raise
                 await asyncio.sleep(0.004)
                 continue
             if written <= 0:
                 raise OSError('tmux control stream made no write progress')
+            before_first = None
             view = view[written:]
 
     def request_refresh(self) -> None:
@@ -1522,48 +1634,78 @@ class TmuxControlBridge:
             return
         await self.send_input(pane_id, ("\x1b[5~" if direction == "up" else "\x1b[6~") * count, proof=proof)
 
-    async def _approval_command_locked(self, args, *, limit=65536):
+    async def _approval_command_locked(self, args, *, limit=65536, observe_pane=None):
         """Finite control command with the caller owning the existing write lock."""
         if not self._write_lock.locked() or self.master_fd is None or self._closed:
             raise RuntimeError('approval target unavailable')
         await asyncio.to_thread(admit_command, self.config.tmux_bin, args, session=self.config.session)
         future = asyncio.get_running_loop().create_future()
         self._bounded_blocks[future] = limit
+        if observe_pane is not None:
+            self._approval_observations[future] = observe_pane
         self._pending_blocks.append(future)
         await self._write_master((make_tmux_command(args) + '\n').encode('utf-8'))
         result = await asyncio.wait_for(future, 3)
         if not result.ok or result.overflow:
             raise RuntimeError('approval capture unavailable')
-        return result.lines
+        return result.lines if observe_pane is None else (result.lines, result.revision)
 
-    async def approval_capture_locked(self, pane_id):
+    _APPROVAL_FIELDS = '#{session_id}\t#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}\t#{alternate_on}\t#{pane_current_command}'
+    _WRAPPED_APPROVAL_FIELDS = _APPROVAL_FIELDS + '\t#{pane_tty}\t#{pane_dead}'
+
+    def _approval_generation(self, pane_id):
+        return self._approval_revisions.get(pane_id, 0), self._approval_layout_revision
+
+    async def approval_capture_locked(self, pane_id, *, styled=False, wrapped_claude=False):
         """Only the current tmux screen, never saved or recorder history."""
-        fields = '#{session_id}\t#{session_name}\t#{pane_id}\t#{pane_pid}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}\t#{alternate_on}\t#{pane_current_command}'
+        from pane_submission import SHELLS, wrapped_claude_identity
+        from reader_approval import parse_permission_screen
+
+        fields = self._WRAPPED_APPROVAL_FIELDS if wrapped_claude else self._APPROVAL_FIELDS
         args = ['display-message', '-p', '-t', pane_id, fields]
         for _ in range(3):
             revision = self._approval_revisions.get(pane_id, 0)
             before = await self._approval_command_locked(args, limit=4096)
-            lines = await self._approval_command_locked(['capture-pane', '-p', '-J', '-t', pane_id])
+            if len(before) != 1:
+                break
+            meta = before[0].split('\t')
+            if len(meta) != (11 if wrapped_claude else 9) or meta[1:3] != [self.config.session, pane_id] or meta[6] != '0':
+                break
+            foreground = None
+            command = meta[8]
+            if wrapped_claude:
+                if meta[10] != '0' or not re.fullmatch(r'[1-9][0-9]*', meta[3]):
+                    break
+                if command in SHELLS:
+                    foreground = await asyncio.to_thread(wrapped_claude_identity, int(meta[3]), meta[9])
+            lines = await self._approval_command_locked(['capture-pane', '-p', '-e' if styled else '-J', '-t', pane_id])
             after = await self._approval_command_locked(args, limit=4096)
-            # Output received anywhere in this transaction invalidates its text,
-            # including output while the final metadata command was pending.
-            if before != after or revision != self._approval_revisions.get(pane_id, 0):
+            if before != after:
                 continue
-            if len(after) != 1:
-                break
-            meta = after[0].split('\t')
-            if len(meta) != 9 or meta[1:3] != [self.config.session, pane_id] or meta[6] != '0':
-                break
-            self._approval_capture_revisions[pane_id] = revision
-            return dict(text='\n'.join(lines).rstrip(), command=meta[-1], identity=meta)
+            text = '\n'.join(lines).rstrip()
+            if foreground is not None:
+                if (parse_permission_screen(text, 'claude', 'claude')
+                        and await asyncio.to_thread(wrapped_claude_identity, *foreground[:2]) == foreground):
+                    command = 'claude'
+                    meta.append(foreground)
+                else:
+                    foreground = None
+            # Output received during either capture or process observation
+            # invalidates the text and its authorization together.
+            if revision != self._approval_revisions.get(pane_id, 0):
+                continue
+            self._approval_captures[pane_id] = (revision, foreground)
+            return dict(text=text, command=command, identity=meta)
         raise RuntimeError('approval target changed')
 
-    async def approval_keys_locked(self, pane_id, keys, *, proof=None):
+    async def approval_keys_locked(self, pane_id, keys, *, proof=None, authorize=None, redraw=None):
         from reader_approval import ApprovalNotSent
         args = ['send-keys', '-t', pane_id, *keys]
+        stage = 'target_unavailable'
         try:
             if not self._write_lock.locked() or self.master_fd is None or self._closed:
                 raise RuntimeError('approval target unavailable')
+            stage = 'admission_refused'
             if proof is None:
                 await asyncio.to_thread(admit_command, self.config.tmux_bin, args, session=self.config.session)
             else:
@@ -1573,20 +1715,105 @@ class TmuxControlBridge:
                 await proof.check()
                 if proof.closed:
                     raise TargetRefused('FRESH_TARGET_VIEW_CHANGED')
-            if self._approval_capture_revisions.get(pane_id) != self._approval_revisions.get(pane_id, 0):
+            revision, foreground = self._approval_captures.get(pane_id, (None, None))
+            if redraw is not None:
+                from pane_submission import wrapped_claude_foreground
+
+                identity, screen_matches, still_current = redraw
+                stage = 'foreground_changed'
+                if foreground is None or identity[-1] != foreground:
+                    raise RuntimeError('approval foreground proof unavailable')
+                terminal = wrapped_claude_foreground(foreground)
+                if terminal is None:
+                    raise RuntimeError('approval foreground unavailable before capture')
+                layout = self._approval_layout_revision
+            if foreground is not None:
+                from pane_submission import wrapped_claude_identity
+
+                pid, tty = foreground[:2]
+                target = (self._WRAPPED_APPROVAL_FIELDS if redraw is not None else
+                          '#{pane_id}\t#{pane_pid}\t#{pane_tty}\t#{pane_dead}')
+                expected = '\t'.join(identity[:-1]) if redraw is not None else f'{pane_id}\t{pid}\t{tty}\t0'
+                stage = 'foreground_metadata_unavailable'
+                metadata = await self._approval_command_locked(['display-message', '-p', '-t', pane_id, target], limit=4096)
+                stage = 'foreground_changed'
+                if (metadata != [expected]
+                        or await asyncio.to_thread(wrapped_claude_identity, pid, tty) != foreground):
+                    raise RuntimeError('approval foreground process changed before key write')
+            if redraw is None and revision != self._approval_revisions.get(pane_id, 0):
+                stage = 'screen_revision_changed'
                 raise RuntimeError('approval screen changed before key write')
-        except Exception as exc:
-            raise ApprovalNotSent(str(exc)) from None
+        except Exception:
+            raise ApprovalNotSent(stage) from None
+
+        def before_first():
+            if redraw is not None and wrapped_claude_foreground(foreground) != terminal:
+                raise ApprovalNotSent('foreground_changed')
+            current_check = still_current if redraw is not None else authorize
+            if (not current_check() or (proof is not None and
+                    (proof.closed or proof.failed or proof.expires <= time.monotonic()))):
+                raise ApprovalNotSent('admission_refused')
+            # Drain any ready control bytes before the first key byte. The
+            # capture revision is stamped at its %end, before later output.
+            self._read_ready()
+            if self.master_fd is None or self._closed:
+                raise ApprovalNotSent('target_unavailable')
+            if redraw is not None and self._approval_layout_revision != layout:
+                raise ApprovalNotSent('admission_refused')
+            generation = (self._approval_generation(pane_id) if redraw is not None else
+                          self._approval_revisions.get(pane_id, 0))
+            if generation != revision:
+                raise ApprovalNotSent('screen_revision_changed')
+
+        payload = (make_tmux_command(args) + '\n').encode('utf-8')
+        if redraw is None:
+            return await self._write_approval_keys_locked(payload, before_first if authorize else None)
+
+        # Display traffic can overtake the final capture on its way back.
+        # Retry only while no key byte was written, and compare every capture
+        # against the same dialog, foreground, layout and pending record.
+        for _ in range(4):
+            try:
+                lines, revision = await self._approval_command_locked(
+                    ['capture-pane', '-p', '-J', '-t', pane_id], observe_pane=pane_id)
+            except Exception:
+                raise ApprovalNotSent('screen_revision_changed') from None
+            if (revision is None or revision[1] != layout or self._approval_layout_revision != layout
+                    or not screen_matches('\n'.join(lines).rstrip())):
+                raise ApprovalNotSent('screen_revision_changed')
+            if revision != self._approval_generation(pane_id):
+                continue
+            try:
+                return await self._write_approval_keys_locked(payload, before_first)
+            except ApprovalNotSent as exc:
+                if exc.reason != 'screen_revision_changed':
+                    raise
+        raise ApprovalNotSent('screen_revision_changed')
+
+    async def _write_approval_keys_locked(self, payload, before_first):
+        from reader_approval import ApprovalNotSent
+
         future = asyncio.get_running_loop().create_future()
         self._pending_blocks.append(future)
-        await self._write_master((make_tmux_command(args) + '\n').encode('utf-8'))
+        if before_first is None:
+            await self._write_master(payload)
+        else:
+            try:
+                await self._write_master(payload, before_first=before_first)
+            except (ApprovalNotSent, BlockingIOError) as exc:
+                with contextlib.suppress(ValueError):
+                    self._pending_blocks.remove(future)
+                future.cancel()
+                if isinstance(exc, BlockingIOError):
+                    raise ApprovalNotSent('admission_refused') from None
+                raise
         result = await asyncio.wait_for(future, 3)
         if not result.ok:
             raise RuntimeError('approval key acknowledgement unavailable')
 
     async def send_input(
-        self, pane_id: str, data: str, *, binary: bool = False, proof=None
-    ) -> None:
+        self, pane_id: str, data: str, *, binary: bool = False, proof=None, acknowledge=False
+    ) -> str | None:
         # xterm hands classic (non-SGR) mouse reports to onBinary as a string
         # of byte values 0-255; UTF-8 would turn a coordinate byte >= 0x80
         # into two bytes and the app would misread the report.
@@ -1615,9 +1842,317 @@ class TmuxControlBridge:
                     raise TargetRefused('FRESH_TMUX_TARGET_CHANGED')
                 await proof.check()
                 if proof.closed:raise TargetRefused('FRESH_TARGET_VIEW_CHANGED')
-            for args in commands:
-                self._pending_blocks.append(None)
-                await self._write_master((make_tmux_command(args) + '\n').encode('utf-8'))
+            acknowledgements = []
+            try:
+                for args in commands:
+                    pending = asyncio.get_running_loop().create_future() if acknowledge else None
+                    if pending is not None:
+                        acknowledgements.append(pending)
+                        self._bounded_blocks[pending] = 4096
+                    self._pending_blocks.append(pending)
+                    await self._write_master((make_tmux_command(args) + '\n').encode('utf-8'))
+                if acknowledge:
+                    results = await asyncio.wait_for(asyncio.gather(*acknowledgements), 3)
+                    return 'accepted' if all(result.ok and not result.overflow for result in results) else 'unknown'
+            except (OSError, RuntimeError, asyncio.TimeoutError):
+                if not acknowledge:
+                    raise
+                # A partial write can leave the control command stream misaligned.
+                self._abort_mobile_stream()
+                return 'unknown'
+
+    async def submit_prompt(self, pane_id: str, text: str, *, proof=None, diagnostics=None) -> str:
+        """Hold the host pane lock through visible paste, Enter, and confirmation."""
+        return await self._composer_effect(pane_id, text, proof=proof, diagnostics=diagnostics)
+
+    async def interrupt(self, pane_id: str, *, proof=None) -> str:
+        """Interrupt the current turn and check that its editor returns."""
+        return await self._composer_effect(pane_id, None, proof=proof)
+
+    async def _composer_effect(self, pane_id: str, text: str | None, *, proof,
+                               deadline=None, mobile_admission=None, valid=None, claim=None,
+                               diagnostics=None) -> str:
+        import pane_submission as submission
+
+        def outcome(status, reason):
+            if diagnostics is not None:
+                diagnostics["reason"] = reason
+            return status
+
+        if not isinstance(pane_id, str) or not re.fullmatch(r'%[0-9]+', pane_id):
+            return outcome('refused', 'invalid-pane')
+        target = self.config.tmux_bin
+        if isinstance(target, FreshPaneBoundary) and (
+                pane_id != target.pane_id or (mobile_admission is None and (
+                    proof is None or proof.target is not target or proof.purpose != 'input'))):
+            raise TargetRefused('FRESH_TMUX_TARGET_CHANGED')
+        ordinary_deadline = deadline is None
+        if ordinary_deadline:
+            deadline = time.monotonic() + submission.TIMEOUT
+        name = 'orrery-compose-' + uuid.uuid4().hex
+        paste = ['paste-buffer', '-r', '-p', '-d', '-b', name, '-t', pane_id]
+        escape = ['send-keys', '-t', pane_id, 'Escape']
+        pending = None
+
+        def check_stream():
+            remaining = deadline - time.monotonic()
+            if (self.master_fd is None or self._closed or remaining <= 0
+                    or (valid is not None and not valid())):
+                raise TargetRefused('tmux prompt unavailable')
+            return remaining
+
+        async def begin_command(args, limit=4096):
+            nonlocal pending
+            remaining = check_stream()
+            pending = asyncio.get_running_loop().create_future()
+            self._bounded_blocks[pending] = limit
+            self._pending_blocks.append(pending)
+            await asyncio.wait_for(self._write_master((make_tmux_command(args) + '\n').encode('utf-8')), remaining)
+
+        async def complete_command():
+            nonlocal pending
+            result = await asyncio.wait_for(pending, max(0, deadline - time.monotonic()))
+            pending = None
+            return result
+
+        async def command(args, limit=4096):
+            await begin_command(args, limit)
+            return await complete_command()
+
+        async def capture():
+            meta = await command(submission.metadata_command(pane_id))
+            screen = await command(submission.screen_command(pane_id), 262144)
+            current = await command(submission.metadata_command(pane_id))
+            if (meta.ok and not meta.overflow and screen.ok and not screen.overflow and current.ok
+                    and not current.overflow and len(meta.lines) == 1 and current.lines == meta.lines):
+                view = submission.frame(meta.lines[0], screen.lines, pane_id)
+                if submission.needs_wrapped_editor(view, text):
+                    return await asyncio.to_thread(submission.confirm_wrapped_editor, view)
+                return view
+            return None
+
+        @contextlib.asynccontextmanager
+        async def authorized():
+            check_stream()
+            if mobile_admission is not None:
+                async with mobile_admission():
+                    check_stream()
+                    yield
+                return
+            if proof is None:
+                await asyncio.to_thread(admit_command, target, escape if text is None else paste,
+                                        session=self.config.session)
+            else:
+                await proof.check()
+                if proof.closed:
+                    raise TargetRefused('FRESH_TARGET_VIEW_CHANGED')
+            yield
+
+        async def capture_draft(identity, *, admission_held=False):
+            view = await capture()
+            if view is None or view.identity != identity or not view.redrawing:
+                return view
+            redraw_deadline = min(deadline, time.monotonic() + submission.REDRAW_GRACE)
+            while time.monotonic() < redraw_deadline:
+                await asyncio.sleep(submission.POLL)
+                view = await capture()
+                if view is not None and view.identity != identity:
+                    return view
+                if view is not None and not view.redrawing:
+                    if not admission_held:
+                        async with authorized():
+                            return await capture()
+                    return await capture()
+            return view
+
+        async with self._write_lock:
+            lock = None
+            loaded = wrote = False
+            problem = None
+            try:
+                async with authorized():
+                    observed = await capture()
+                preparation_deadline = deadline
+                if observed is not None and observed.mcp_preparing and ordinary_deadline:
+                    preparation_deadline = time.monotonic() + submission.MCP_PREPARATION_WAIT
+                    deadline = preparation_deadline + submission.TIMEOUT
+                while (observed is not None and observed.mcp_preparing
+                       and time.monotonic() + submission.POLL < preparation_deadline):
+                    await asyncio.sleep(submission.POLL)
+                    async with authorized():
+                        updated = await capture()
+                    if updated is None or updated.identity != observed.identity:
+                        return outcome('refused', 'pane-changed')
+                    observed = updated
+                if observed is None:
+                    return outcome('refused', 'input-not-found')
+                if observed.mcp_preparing:
+                    return outcome('refused', 'antigravity-mcp-preparing')
+                if ordinary_deadline:
+                    deadline = time.monotonic() + submission.TIMEOUT
+                while time.monotonic() < deadline:
+                    lock = submission.try_lock(observed)
+                    if lock is not None:
+                        break
+                    await asyncio.sleep(submission.POLL)
+                if lock is None:
+                    return outcome('refused', 'pane-locked')
+
+                if text is None:
+                    async with authorized():
+                        before = await capture()
+                else:
+                    before = await capture_draft(observed.identity)
+                if before is None or before.identity != observed.identity:
+                    return outcome('refused', 'pane-changed')
+                if before.mcp_preparing:
+                    return outcome('refused', 'antigravity-mcp-preparing')
+                if text is not None and before.bash_mode:
+                    # A paste into an empty shell editor would run as a command
+                    # on the terminal's next Enter. Refuse before loading one.
+                    return outcome('refused', 'editor-shell-mode')
+                if text is None:
+                    # Phone stop is only for a verified running turn. Keep
+                    # target admission held through the key write, not its ACK.
+                    async with (authorized() if mobile_admission is not None
+                                else contextlib.nullcontext()):
+                        if mobile_admission is not None:
+                            current = await capture()
+                            if (not observed.running or not before.running or current is None
+                                    or current.identity != before.identity
+                                    or current.editor != before.editor or not current.running
+                                    or current.waiting or current.selected or current.mcp_preparing):
+                                return outcome('refused', 'turn-not-running')
+                            before = current
+                        keys = escape
+                        if before.hermes:
+                            # An idle Ctrl+C can exit Hermes. A second Ctrl+C within
+                            # two seconds can force an exit even during a running turn.
+                            now = time.monotonic()
+                            last = self._last_hermes_interrupt
+                            if (not before.running or not before.empty or
+                                    (last is not None and last[0] == before.identity and now - last[1] < 2)):
+                                return 'refused'
+                            self._last_hermes_interrupt = before.identity, now
+                            keys = ['send-keys', '-t', pane_id, 'C-c']
+                        wrote = True
+                        await begin_command(keys)
+                    result = await complete_command()
+                    if not result.ok or result.overflow:
+                        return 'unknown'
+                    if not before.running:
+                        return 'sent'
+                    while time.monotonic() < deadline:
+                        view = await capture()
+                        if view is not None:
+                            if view.identity != before.identity:
+                                return 'unknown'
+                            if (view.editor == before.editor and view.draft is not None
+                                    and not view.waiting and not view.selected
+                                    and not view.running and not view.hermes_busy):
+                                return 'accepted'
+                        await asyncio.sleep(submission.POLL)
+                    return 'unknown'
+
+                multiline = '\n' in text or '\r' in text
+                if not before.allows_paste(text, operator=True):
+                    return outcome('paste-unavailable' if multiline else 'refused', 'paste-unavailable')
+                if not before.empty:
+                    return outcome('refused', 'editor-not-empty' if before.draft else 'editor-not-ready')
+                with tempfile.TemporaryDirectory(prefix='orrery-compose-') as tmp:
+                    path = Path(tmp) / 'prompt'
+                    path.write_bytes(text.encode('utf-8', errors='replace'))
+                    result = await command(['load-buffer', '-b', name, str(path)])
+                    if not result.ok or result.overflow:
+                        return outcome('refused', 'load-buffer-failed')
+                    loaded = True
+                async with authorized():
+                    current = await capture_draft(before.identity, admission_held=mobile_admission is not None)
+                    if current is None or current.identity != before.identity:
+                        return outcome('refused', 'pane-changed')
+                    if current.mcp_preparing:
+                        return outcome('refused', 'antigravity-mcp-preparing')
+                    if not current.allows_paste(text, operator=True):
+                        return outcome('paste-unavailable' if multiline else 'refused', 'paste-unavailable')
+                    if not current.empty or (claim is not None and not claim()):
+                        return outcome('refused', 'editor-changed')
+                    wrote = True
+                    await begin_command(paste)
+                # The target admission covers the write. Wait for its ACK
+                # after releasing admission, with the pane still serialized.
+                result = await complete_command()
+                if not result.ok or result.overflow:
+                    return outcome('unknown', 'paste-unconfirmed')
+                loaded = False
+
+                # Wait for the editor to render the same draft on consecutive
+                # observations. Some editors still treat a near-paste Enter as a newline.
+                previous = None
+                menu_wait = submission.SlashMenuWait(text, operator=True)
+                while time.monotonic() < deadline:
+                    view = await capture()
+                    choice = None
+                    problem = submission.completion_problem(view, text, operator=True)
+                    is_ready = menu_wait.ready(view)
+                    if view is not None:
+                        if view.identity != before.identity:
+                            return outcome('unknown', 'pane-changed')
+                        if is_ready or problem == 'completion-mismatch':
+                            choice = (view.draft, view.selected_command)
+                        if choice is not None and choice == previous:
+                            entered_from = None
+                            async with authorized():
+                                view = await capture()
+                                confirmed = menu_wait.ready(view)
+                                if (view is not None and view.identity == before.identity
+                                        and (view.draft, view.selected_command) == choice):
+                                    if confirmed and time.monotonic() < deadline:
+                                        problem = None
+                                        await begin_command(['send-keys', '-t', pane_id, 'C-m'])
+                                        entered_from = view
+                                    elif submission.mismatched_command(view, text, operator=True):
+                                        return outcome('completion-mismatch', 'completion-mismatch')
+                            if entered_from is not None:
+                                result = await complete_command()
+                                if not result.ok or result.overflow:
+                                    return outcome('unknown', 'enter-unconfirmed')
+                                break
+                    previous = choice
+                    await asyncio.sleep(submission.POLL)
+                else:
+                    if problem == 'completion-unverified':
+                        return outcome(problem, problem)
+                    return outcome('unknown', 'draft-unconfirmed')
+
+                confirmation = submission.SubmissionConfirmation(entered_from, text)
+                while time.monotonic() < deadline:
+                    view = await capture()
+                    if view is None:
+                        confirmation = submission.SubmissionConfirmation(entered_from, text)
+                    else:
+                        if view.identity != before.identity:
+                            return outcome('unknown', 'pane-changed')
+                        if confirmation.accepted(view):
+                            return 'accepted'
+                    await asyncio.sleep(submission.POLL)
+                return outcome('unknown', 'enter-unconfirmed')
+            except (OSError, RuntimeError, asyncio.TimeoutError, asyncio.CancelledError):
+                if pending is not None:
+                    self._abort_mobile_stream()
+                if problem == 'completion-unverified':
+                    return outcome(problem, problem)
+                return outcome('unknown' if wrote else 'refused', 'terminal-unavailable')
+            finally:
+                try:
+                    if loaded and self.master_fd is not None and not self._closed:
+                        self._pending_blocks.append(None)
+                        await asyncio.wait_for(self._write_master(
+                            (make_tmux_command(['delete-buffer', '-b', name]) + '\n').encode('ascii')), .5)
+                except (OSError, RuntimeError, asyncio.TimeoutError, asyncio.CancelledError):
+                    self._abort_mobile_stream()
+                finally:
+                    if lock is not None:
+                        os.close(lock)
 
     async def capture_mobile_preview(self, pane_id: str, height: int, *, deadline: float, max_lines: int = 40) -> CommandResult:
         """One finite raw capture; never recorder or restored-history output."""
@@ -1657,9 +2192,83 @@ class TmuxControlBridge:
 
     async def send_confirmed_input(self, pane_id: str, text: str, *, admission,
                                    valid, claim, deadline=None) -> str:
-        from mobile_input import confirmed_batch
-        return await confirmed_batch(self, pane_id, text, admission=admission,
-                                     valid=valid, claim=claim, deadline=deadline)
+        """Submit a reviewed phone intent through the shared pane composer."""
+        from mobile_input import InputRefused, _deadline, _held_admission, validate_text
+
+        now = time.monotonic()
+        deadline = now + 5 if deadline is None else deadline
+        incarnation = self._incarnation
+
+        def current():
+            return self._incarnation == incarnation and valid()
+
+        @contextlib.asynccontextmanager
+        async def authorize():
+            try:
+                async with _held_admission(admission, deadline) as observed:
+                    if (not isinstance(observed, dict) or observed.get('session') != self.config.session
+                            or observed.get('pane_id') != pane_id or observed.get('incarnation') != incarnation):
+                        raise InputRefused('input_target_changed')
+                    yield
+            except InputRefused as exc:
+                raise TargetRefused('input_target_changed') from exc
+
+        try:
+            validate_text(text)
+            if not now < deadline <= now + 5.01 or not current():
+                return 'refused'
+            async with _deadline(deadline):
+                outcome = await self._composer_effect(pane_id, text, proof=None, deadline=deadline,
+                    mobile_admission=authorize, valid=current, claim=claim)
+        except (InputRefused, asyncio.CancelledError):
+            return 'refused'
+        return 'refused' if outcome == 'paste-unavailable' else outcome
+
+    async def send_confirmed_interrupt(self, pane_id: str, *, admission,
+                                       valid, claim, deadline=None) -> str:
+        """Interrupt a phone-selected turn through the shared pane composer.
+
+        The same held admission and revision proof that guard a reviewed phone
+        input guard this one Escape, and the composer decides whether the
+        editor is actually running before it writes a key.
+        """
+        from mobile_input import InputRefused, _deadline, _held_admission
+
+        now = time.monotonic()
+        deadline = now + 5 if deadline is None else deadline
+        incarnation = self._incarnation
+        claimed = False
+
+        def current():
+            return self._incarnation == incarnation and valid()
+
+        @contextlib.asynccontextmanager
+        async def authorize():
+            nonlocal claimed
+            try:
+                async with _held_admission(admission, deadline) as observed:
+                    if (not isinstance(observed, dict) or observed.get('session') != self.config.session
+                            or observed.get('pane_id') != pane_id or observed.get('incarnation') != incarnation):
+                        raise InputRefused('input_target_changed')
+                    # An interrupt has no paste to claim against, so the one
+                    # operator press takes its rate slot at the first proof.
+                    if not claimed:
+                        if not claim():
+                            raise InputRefused('input_busy')
+                        claimed = True
+                    yield
+            except InputRefused as exc:
+                raise TargetRefused('input_target_changed') from exc
+
+        try:
+            if not now < deadline <= now + 5.01 or not current():
+                return 'refused'
+            async with _deadline(deadline):
+                outcome = await self._composer_effect(pane_id, None, proof=None, deadline=deadline,
+                    mobile_admission=authorize, valid=current, claim=claim)
+        except (InputRefused, asyncio.CancelledError):
+            return 'refused'
+        return 'accepted' if outcome == 'sent' else outcome
 
     def _abort_mobile_stream(self) -> None:
         """Quarantine unknown ACK synchronization; no replay or agent exit."""
@@ -1672,6 +2281,7 @@ class TmuxControlBridge:
             if pending is not None and not pending.done(): pending.cancel()
         self._pending_blocks.clear()
         self._bounded_blocks.clear()
+        self._approval_observations.clear()
         self._current_block = None
         self._buffer = b''
         self._discard_block_line = False

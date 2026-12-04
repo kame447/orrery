@@ -1,11 +1,13 @@
 """Approval parsing and delivery: synthetic prompts, never a live agent."""
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from reader_approval import ApprovalCoordinator, parse_screen
+from reader_approval import (ApprovalCoordinator, parse_permission_screen, parse_screen,
+                             permission_matches)
 
 MCP = '''Field 1/1
 Allow the orrery-mail MCP server to run tool "acknowledge_message"?
@@ -32,6 +34,39 @@ Allow this read outside the working directories?
   3. No, and ask again next time
   4. Yes, but ask again next time
 Esc to cancel · Tab to amend'''
+CHOICE2 = '''"Fixture artifact" was made by someone else. Let Claude read it for the rest of this conversation?
+  This artifact was created outside your organization.
+  https://example.invalid/artifact
+  (shared with anyone with the link)
+❯ 1. Yes
+  2. No'''
+CHOICE3 = '''Do you want to proceed?
+❯ 1. Yes
+  2. Yes, and don't ask again for npm commands in ./project
+  3. No, and tell Claude what to do differently (esc)
+Esc to cancel · Tab to amend'''
+CHOICE4 = '''Allow this tool to run?
+  1. Allow once
+  2. Allow for this session
+❯ 3. Always allow
+  4. No
+Esc to cancel'''
+FIXTURES = Path(__file__).parent / 'fixtures'
+# Auto mode asks when a project rule overrides it, and posts this note between
+# the rule and the prompt. The fixture keeps only the dialog and that note.
+AUTO_MODE = (FIXTURES / 'reader_auto_mode_notice.txt').read_text()
+AUTO_MODE_DESCRIPTION = 'Create approval test file 1 in /tmp/fixture/work'
+AUTO_MODE_COMMAND = 'touch /tmp/fixture/work/approval-test-1'
+AUTO_NOTE = [' Rule Bash(touch:*) from project local settings overrides auto mode.',
+             ' /permissions to let auto mode decide']
+HOOK_LINE = ' Hook PreToolUse:Bash requires confirmation for this command:'
+DIALOG_RULE = '─' * 20
+AUTO_THEN_HOOK = '\n'.join([' Bash command', DIALOG_RULE, ' touch /tmp/fixture/work/approval-test-1',
+    DIALOG_RULE, *AUTO_NOTE, HOOK_LINE, ' Update the generated fixture.', '',
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'])
+HOOK_THEN_AUTO = '\n'.join([' Bash command', DIALOG_RULE, ' touch /tmp/fixture/work/approval-test-1',
+    DIALOG_RULE, HOOK_LINE, ' Update the generated fixture.', DIALOG_RULE, *AUTO_NOTE, '',
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'])
 
 
 @pytest.mark.parametrize('text,command,kind,default',[(MCP,'codex','mcp',1),(COMMAND,'codex','command',1),(READ,'claude','read',4)])
@@ -39,6 +74,210 @@ def test_complete_prompts(text,command,kind,default):
     value=parse_screen(text,command)
     assert value['kind']==kind and value['default']==default
     assert value['text']==text and value['selected']==1
+
+
+def test_auto_mode_notice_is_not_part_of_the_command():
+    value=parse_permission_screen(AUTO_MODE,'claude','claude')
+    assert value['visible']==[AUTO_MODE_DESCRIPTION,AUTO_MODE_COMMAND]
+    assert value['description_lines']==[AUTO_MODE_DESCRIPTION]
+    assert value['command_lines']==[AUTO_MODE_COMMAND]
+    assert value['hook'] is None
+
+
+def test_auto_mode_screen_matches_the_recorded_command():
+    value=parse_permission_screen(AUTO_MODE,'claude','claude')
+    record=dict(state='ready',name='Bash',body=AUTO_MODE_COMMAND,
+                description=AUTO_MODE_DESCRIPTION,digest='raw-digest')
+    assert permission_matches(value,record)
+
+
+def test_other_notices_below_the_rule_stay_part_of_the_command():
+    text=AUTO_MODE.replace('/permissions to let auto mode decide','/permissions opens the settings menu')
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['visible'][-2:]==['Rule Bash(touch:*) from project local settings overrides auto mode.',
+                                  '/permissions opens the settings menu']
+
+
+@pytest.mark.parametrize('text',[AUTO_THEN_HOOK,HOOK_THEN_AUTO])
+def test_auto_mode_note_pairs_with_a_hook_note(text):
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['visible']==['touch /tmp/fixture/work/approval-test-1']
+    assert value['hook']=='Update the generated fixture.'
+
+
+def test_a_different_note_keeps_the_hook_fail_closed():
+    text=AUTO_THEN_HOOK.replace('/permissions to let auto mode decide','/permissions opens the settings menu')
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['hook'] is None
+    assert value['visible']==['touch /tmp/fixture/work/approval-test-1',
+                              'Rule Bash(touch:*) from project local settings overrides auto mode.',
+                              '/permissions opens the settings menu',
+                              'Hook PreToolUse:Bash requires confirmation for this command:',
+                              'Update the generated fixture.']
+
+
+def test_single_rule_dialog_drops_the_auto_mode_note():
+    text='\n'.join([' Bash command',' touch /tmp/fixture/work/approval-test-1',DIALOG_RULE,
+        *AUTO_NOTE,'',' Do you want to proceed?',' ❯ 1. Yes','   2. No','',' Esc to cancel · Tab to amend'])
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['visible']==['touch /tmp/fixture/work/approval-test-1']
+    assert value['hook'] is None
+
+
+DESCRIBED_COMMAND = '\n'.join(['echo one','echo two','echo three','echo four'])
+
+
+def description_dialog(description, command, *, folded=False):
+    rows=[' Bash command',*(' '+line for line in description),DIALOG_RULE]
+    rows+=[' '+line for line in command]
+    rows+= [DIALOG_RULE,'',' Do you want to proceed?',' ❯ 1. Yes','   2. No']
+    if folded:
+        rows.append(' ↑ 1 more line')
+    rows+=['',' Esc to cancel · Tab to amend']
+    return '\n'.join(rows)
+
+
+@pytest.mark.parametrize('wrapped,folded',[(False,False),(True,False),(False,True),(True,True)])
+def test_description_matches_single_or_wrapped_lines(wrapped,folded):
+    description=([AUTO_MODE_DESCRIPTION] if not wrapped
+                 else ['Create approval test file 1','in /tmp/fixture/work'])
+    visible=(DESCRIBED_COMMAND.splitlines() if not folded
+             else ['echo one','echo two','echo four'])
+    value=parse_permission_screen(description_dialog(description,visible,folded=folded),'claude','claude')
+    record=dict(state='ready',name='Bash',body=DESCRIBED_COMMAND,description=AUTO_MODE_DESCRIPTION)
+    assert permission_matches(value,record)
+
+
+def test_description_mismatch_or_missing_is_refused():
+    command=DESCRIBED_COMMAND.splitlines()[0]
+    value=parse_permission_screen(description_dialog([AUTO_MODE_DESCRIPTION],[command]),'claude','claude')
+    for record in (dict(state='ready',name='Bash',body=command,description='A different description'),
+                   dict(state='ready',name='Bash',body=command)):
+        assert not permission_matches(value,record)
+
+
+def test_a_record_description_without_a_screen_description_still_matches():
+    text='\n'.join([' Bash command',DIALOG_RULE,' '+AUTO_MODE_COMMAND,DIALOG_RULE,'',
+        ' Do you want to proceed?',' ❯ 1. Yes','   2. No','',' Esc to cancel · Tab to amend'])
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['visible']==[AUTO_MODE_COMMAND]
+    record=dict(state='ready',name='Bash',body=AUTO_MODE_COMMAND,
+                description=AUTO_MODE_DESCRIPTION)
+    assert permission_matches(value,record)
+
+
+def test_a_command_with_dashes_matches_without_a_description():
+    command='grep -- --- /tmp/fixture/work/file'
+    text='\n'.join([' Bash command',DIALOG_RULE,' '+command,DIALOG_RULE,'',
+        ' Do you want to proceed?',' ❯ 1. Yes','   2. No','',' Esc to cancel · Tab to amend'])
+    value=parse_permission_screen(text,'claude','claude')
+    assert value['visible']==[command]
+    assert 'description_lines' not in value
+    assert permission_matches(value,dict(state='ready',name='Bash',body=command))
+
+
+def approval_record_for(tmp_path,monkeypatch,pending):
+    import orrery_backend as backend
+    from test_reader_approval_folded import claude, write_reader
+    row=write_reader(tmp_path,[claude('user','run it'),claude('assistant',[pending])])
+    async def bound(request,name):return row
+    monkeypatch.setattr(backend,'conversation_bound_row',bound)
+    bridge=SimpleNamespace(config=SimpleNamespace(session='Fixture'),
+                           panes={'%3':SimpleNamespace(pane_id='%3',window_index=0,pane_index=0)})
+    return asyncio.run(backend.approval_record(object(),bridge,'%3'))
+
+
+def test_approval_record_carries_the_bash_description(tmp_path,monkeypatch):
+    pending=dict(type='tool_use',id='described',name='Bash',
+                 input={'command':'touch /tmp/fixture/work/approval-test-1',
+                        'description':'Create approval test file 1 in /tmp/fixture/work'})
+    value=approval_record_for(tmp_path,monkeypatch,pending)
+    assert value['state']=='ready' and value['body']=='touch /tmp/fixture/work/approval-test-1'
+    assert value['description']=='Create approval test file 1 in /tmp/fixture/work'
+
+
+def test_approval_record_omits_a_missing_description(tmp_path,monkeypatch):
+    pending=dict(type='tool_use',id='plain',name='Bash',input={'command':'echo hi'})
+    value=approval_record_for(tmp_path,monkeypatch,pending)
+    assert value['state']=='ready' and 'description' not in value
+
+
+@pytest.mark.parametrize('description',['x'*4097,'has\x00nul','has\ufffdreplacement'])
+def test_approval_record_omits_an_unsafe_description(tmp_path,monkeypatch,description):
+    pending=dict(type='tool_use',id='unsafe',name='Bash',
+                 input={'command':'echo hi','description':description})
+    value=approval_record_for(tmp_path,monkeypatch,pending)
+    assert value['state']=='ready' and 'description' not in value
+
+
+def test_approval_record_keeps_a_description_at_the_limit(tmp_path,monkeypatch):
+    description='x'*4096
+    pending=dict(type='tool_use',id='limit',name='Bash',
+                 input={'command':'echo hi','description':description})
+    value=approval_record_for(tmp_path,monkeypatch,pending)
+    assert value['description']==description
+
+
+@pytest.mark.parametrize('text,selected,labels',[
+    (CHOICE2,1,['Yes','No']),
+    (CHOICE3,1,['Yes',"Yes, and don't ask again for npm commands in ./project",
+                'No, and tell Claude what to do differently (esc)']),
+    (CHOICE4,3,['Allow once','Allow for this session','Always allow','No']),
+])
+def test_numbered_choice_menu_shows_every_option(text,selected,labels):
+    from question_screen import question_candidate
+    value=parse_screen(text,'node','claude')
+    assert value['kind']=='question' and value['mode']=='choice'
+    assert value['harness']=='claude' and value['multiple'] is False
+    assert [choice['id'] for choice in value['choices']]==list(range(1,len(labels)+1))
+    assert [choice['label'] for choice in value['choices']]==labels
+    assert value['selected']==selected and value['default']==selected
+    assert value['body'].endswith('?')
+    assert question_candidate(text),'the Reader and phone must inspect this screen'
+
+
+def test_numbered_choice_keeps_the_dialog_detail_lines():
+    value=parse_screen(CHOICE2,'node','claude')
+    assert value['body']=='"Fixture artifact" was made by someone else. Let Claude read it for the rest of this conversation?'
+    assert value['context'].splitlines()==['This artifact was created outside your organization.',
+        'https://example.invalid/artifact','(shared with anyone with the link)']
+
+
+@pytest.mark.parametrize('harness',['claude','codex','hermes','dsh','agy'])
+def test_numbered_choice_is_read_for_each_known_harness(harness):
+    value=parse_screen(CHOICE3,'node',harness)
+    assert value['harness']==harness and value['mode']=='choice'
+
+
+@pytest.mark.parametrize('harness',[None,'unknown','zsh'])
+def test_numbered_choice_needs_a_known_harness(harness):
+    assert parse_screen(CHOICE3,'node',harness) is None
+
+
+@pytest.mark.parametrize('text',[
+    CHOICE3.replace('❯ ','  '),                      # no focused row
+    CHOICE3.replace('❯ 1.','› 1.').replace('  2.','❯ 2.'),
+    CHOICE3.replace('Do you want to proceed?','Choose an action'),
+    CHOICE3+'\nnext line of output',
+    '❯ 1. Yes\n   2. No\nDo you want to proceed?',
+    'Here is a numbered list from the conversation:\n1. Yes\n2. No',
+    CHOICE4.replace('Allow once','Allow on…'),
+])
+def test_incomplete_or_ambiguous_numbered_menu_has_no_choices(text):
+    assert parse_screen(text,'node','claude') is None
+
+
+def test_numbered_choice_with_a_gap_offers_only_cancel():
+    value=parse_screen(CHOICE3.replace('  3. No','  4. No'),'node','claude')
+    assert value['kind']=='cancel' and value['selected']==1
+    assert [choice['label'] for choice in value['choices']]==['Cancel (Esc)']
+
+
+def test_numbered_choice_keeps_the_existing_known_menu_path():
+    # The complete menus above stay on their own kinds and keys.
+    assert parse_screen(READ,'claude','claude')['kind']=='read'
+    assert parse_screen(MCP,'codex','codex')['kind']=='mcp'
+    assert parse_screen('Example of a previous screen:\n'+MCP,'codex','codex') is None
 
 
 @pytest.mark.parametrize('text,command',[
@@ -63,6 +302,82 @@ class Bridge:
     async def approval_keys_locked(self,pane,keys,proof=None):
         self.writes.append(keys)
         if self.unknown:raise TimeoutError()
+
+
+def test_shared_question_choice_preserves_validation_and_write_in_identity():
+    import question_choice
+    import question_screen
+
+    assert question_screen.valid_choice is question_choice.valid_choice
+    assert question_screen.same_question is question_choice.same_question
+    assert all(question_choice.valid_choice(value) for value in (0, 9, [1, 9]))
+    assert not any(question_choice.valid_choice(value) for value in (
+        False, [True], [], [0], [9, 1], [1, 1], 10,
+    ))
+
+    option = {'id': 1, 'label': 'Summary', 'description': 'Brief output'}
+    choice = {'harness': 'dsh', 'body': 'Which report?', 'position': 0, 'count': 1,
+              'multiple': True, 'mode': 'choice', 'choices': [option]}
+    write_in = {**choice, 'multiple': False, 'mode': 'other',
+                'choices': [option, {'id': 2, 'label': 'Custom answer', 'other': True}]}
+    assert question_choice.same_question(choice, write_in)
+    assert not question_choice.same_question(choice, {**write_in, 'choices': [
+        {**option, 'description': 'Detailed output'},
+    ]})
+
+
+def hermes_question(*, other=False, draft='', question='Which generated report should we use?'):
+    width=56
+    title='╭─ Hermes Agent needs your input '
+    other_label='Other (type below)' if other else 'Other (type your answer)'
+    body=['1 question', '▸ '+question, '  '+('  ' if other else '❯ ')+'1. Summary report',
+          '    2. Detailed report', '    3. No report', '  '+('❯ ' if other else '  ')+'4. '+other_label]
+    hint='type your answer and press Enter' if other else '↑/↓ to select, Enter to lock, Tab next question'
+    return '\n'.join([title+'─'*(width-len(title)-1)+'╮',*('│ '+row.ljust(width-4)+' │' for row in body),
+        '╰'+'─'*(width-2)+'╯',hint+'  (3474',' ☤ fixture-model · 0% · 15s','─'*width,
+        ('✎ '+draft) if other else '?'])
+
+
+@pytest.mark.parametrize('case',['choice','other','changed','occupied','old-view'])
+def test_hermes_question_revalidates_and_sends_only_the_confirmed_answer(tmp_path,case):
+    async def run():
+        b=Bridge(tmp_path)
+        b.screen=hermes_question(other=case=='occupied',draft='Another answer' if case=='occupied' else '')
+        b.command='zsh'
+        async def capture(pane,*,styled=False):
+            assert styled
+            return await Bridge.approval_capture_locked(b,pane)
+        async def send(pane,keys,*,proof=None):
+            b.writes.append(keys)
+            if keys==['4']:b.screen=hermes_question(other=True,draft='\x1b[0;3mtype your answer here and press Enter\x1b[0m')
+            if keys[0]=='-H':
+                assert bytes(int(k,16) for k in keys[1:])==b'\x1b[200~custom answer\x1b[201~'
+                b.screen=hermes_question(other=True,draft='custom answer')
+        async def harness(pane):return 'hermes'
+        b.approval_capture_locked=capture
+        b.approval_keys_locked=send
+        coordinator=ApprovalCoordinator(b,harness_resolver=harness)
+        if case=='old-view':
+            b.screen+='\n❯ Ordinary command'
+            assert (await coordinator.inspect('%1','peer'))['state']=='terminal'
+            return
+        view=await coordinator.inspect('%1','peer')
+        assert view['kind']=='question' and 'draft' not in view
+        if case=='changed':
+            b.screen=hermes_question(question='Use a different generated report?')
+        elif case=='choice':
+            b.screen=b.screen.replace('(3474','(3473')
+        answer=await coordinator.answer('%1','peer',view['token'],
+            2 if case=='choice' else 0 if case=='occupied' else 4,'answer-once',
+            text=None if case=='choice' else 'custom answer')
+        if case in ('changed','occupied'):
+            assert answer['state'] in ('changed','refused') and not b.writes
+        elif case=='choice':
+            assert answer['state']=='sent' and b.writes==[['2']]
+        else:
+            assert answer['state']=='sent' and [operation[0] for operation in b.writes]==['4','-H','Enter']
+            assert 'custom answer' not in (tmp_path/'approval-actions.jsonl').read_text()
+    asyncio.run(run())
 
 
 def test_recheck_deduplicate_and_log(tmp_path):
@@ -237,4 +552,125 @@ def test_unattached_approval_gets_an_explicit_unsent_reply(tmp_path):
         manager=SessionBridgeManager('unused-fixture',history_dir=tmp_path);peer=Peer()
         await manager.handle_message(peer,set(),dict(type='approval-answer',paneId='%1',session='Fixture',requestId='request'))
         assert peer.frames==[dict(type='approval',paneId='%1',session='Fixture',requestId='request',state='unavailable',message='Pane unavailable')]
+    asyncio.run(run())
+
+@pytest.mark.parametrize('harness,screen,labels,multiple', [
+    ('codex', """  Question 1/1 (1 unanswered)
+  Which report?
+  › 1. Summary            Use the short report.
+    2. Detailed           Use the complete report.
+    3. None of the above  Optionally, add details in notes (tab)
+  tab to add notes | enter to submit answer | esc to interrupt""",
+        ['Summary', 'Detailed', 'None of the above'], False),
+    ('dsh', """    ─────────────▾  📋 Question 1/1   ─────────────
+    ◈ Reports
+    Which report?
+    ❯○ Summary
+       Use the short report.
+     ◉ Detailed
+       Use the complete report.
+     ✎ Custom answer： Type directly…
+    ↑/↓ select · Space multi-select · Ctrl+V paste · Type text to attach an answer · Enter submit · Esc
+    cancel · Ctrl+K to fold / click the header
+   108/131k 0.1%
+   esc to interrupt""",
+        ['Summary', 'Detailed', 'Custom answer'], True),
+    ('agy', """Question
+────────────────────────────────────────────────────
+Question 1/1: Which report?
+> 1. [ ] Summary
+  2. [x] Detailed
+  3. Write-in...
+  ↑/↓ Navigate · space Toggle · enter Submit · esc Skip
+esc to cancel                           plan · Gemini 3.1 Pro · low""",
+        ['Summary', 'Detailed', 'Write-in...'], True),
+])
+def test_native_question_options_require_current_controls(harness,screen,labels,multiple):
+    result=parse_screen(screen,'zsh',harness)
+    assert result['kind']=='question' and result['multiple'] is multiple
+    assert result['body']=='Which report?'
+    assert [item['label'] for item in result['choices']]==labels
+    assert result['choices'][-1]['other']
+    assert not parse_screen(screen+'\n❯ Ordinary composer', 'zsh', harness)
+    assert not parse_screen(screen, 'zsh', 'unknown')
+    if multiple:
+        assert [item['id'] for item in result['choices'] if item['checked']]==[2]
+
+
+def _choice_coordinator(b):
+    async def harness(pane):return 'claude'
+    return ApprovalCoordinator(b,harness_resolver=harness)
+
+
+def test_numbered_choice_answer_sends_the_pressed_row(tmp_path):
+    async def run():
+        b=Bridge(tmp_path);b.screen=CHOICE2;b.command='claude'
+        coordinator=_choice_coordinator(b)
+        view=await coordinator.inspect('%1','peer')
+        assert view['state']=='ready' and view['kind']=='question' and view['mode']=='choice'
+        assert view['body'].startswith('"Fixture artifact"')
+        assert view['context'].startswith('This artifact was created outside your organization.')
+        assert [choice['label'] for choice in view['choices']]==['Yes','No']
+        result=await coordinator.answer('%1','peer',view['token'],2,'choose-two')
+        assert result['state']=='sent',result
+        assert b.writes==[['Down','Enter']]
+    asyncio.run(run())
+
+
+def test_auto_mode_screen_offers_yes_and_no(tmp_path):
+    async def run():
+        b=Bridge(tmp_path);b.screen=AUTO_MODE;b.command='claude'
+        async def harness(pane):return 'claude'
+        async def record(pane,partial):
+            return dict(state='ready',name='Bash',body=AUTO_MODE_COMMAND,
+                        description=AUTO_MODE_DESCRIPTION,digest='raw-digest')
+        coordinator=ApprovalCoordinator(b,harness_resolver=harness,record_resolver=record)
+        view=await coordinator.inspect('%1','peer')
+        assert view['state']=='ready' and view['kind']=='permission'
+        assert view['body']==AUTO_MODE_COMMAND
+        assert [choice['label'] for choice in view['choices']]==['Yes','No']
+    asyncio.run(run())
+
+
+def test_numbered_choice_survives_redraw_but_not_a_changed_dialog(tmp_path):
+    async def run():
+        b=Bridge(tmp_path);b.screen=CHOICE2;b.command='claude'
+        coordinator=_choice_coordinator(b)
+        view=await coordinator.inspect('%1','peer')
+        # Unrelated output above the dialog does not invalidate the token.
+        b.screen='previous output\n'+CHOICE2
+        result=await coordinator.answer('%1','peer',view['token'],1,'redraw')
+        assert result['state']=='sent' and b.writes==[['Enter']]
+        # A different dialog on the same pane cannot use the old token.
+        b.screen=CHOICE2.replace('Fixture artifact','Another artifact')
+        other=await coordinator.inspect('%1','peer')
+        assert other['state']=='ready' and other['token']!=view['token']
+        b.screen=CHOICE3
+        refused=await coordinator.answer('%1','peer',other['token'],2,'changed')
+        assert refused['state'] in ('changed','refused') and b.writes==[['Enter']]
+    asyncio.run(run())
+
+@pytest.mark.parametrize('change', ['detail', 'unrelated-history', 'selection'])
+def test_numbered_choice_receipt_is_bound_to_dialog_details(tmp_path, change):
+    async def run():
+        b=Bridge(tmp_path);b.screen=CHOICE2;b.command='claude'
+        c=_choice_coordinator(b)
+        first=await c.inspect('%1','peer')
+        assert first['state']=='ready'
+        result=await c.answer('%1','peer',first['token'],2,'first-detail')
+        assert result['state']=='sent'
+        if change=='detail':
+            b.screen=CHOICE2.replace('example.invalid/artifact','example.invalid/another')
+            next_=await c.inspect('%1','peer')
+            assert next_['state']=='ready', next_
+            assert next_['token']!=first['token']
+            assert next_['context']!=first['context']
+            b.screen=CHOICE2
+            refused=await c.answer('%1','peer',next_['token'],1,'old-detail')
+            assert refused['state'] in ('changed','refused')
+        else:
+            b.screen=('previous output\n'+CHOICE2 if change=='unrelated-history' else
+                      CHOICE2.replace('❯ 1.','  1.').replace('  2.','❯ 2.'))
+            assert (await c.inspect('%1','peer'))['state']=='sent'
+        assert b.writes==[['Down','Enter']]
     asyncio.run(run())

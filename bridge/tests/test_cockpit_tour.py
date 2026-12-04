@@ -151,26 +151,57 @@ def test_any_tour_keeps_its_own_steps_key_and_fold():
              'saved': ['seen', 'open', 'folded', 'done', 'focus']}
 
 
-def prompt(connected=True, pane=True, text='Hello', guarded=False):
+def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=False):
     source = (BRIDGE / 'cockpit.html').read_text()
     # sendPrompt fixes its target pane when it starts; take those helpers as they are.
-    fn = re.search(r'function captureComposerTarget\(\)\{.*?(?=\nfunction sendInterrupt)', source, re.S).group()
-    return node("const events=[];let cleared=false;const activeId='pane';const socket={};"
-                f"const promptInput={{value:{json.dumps(text)}}};"
-                f"const panes=new Map({json.dumps([['pane', {'session': 'Test'}]] if pane else [])});"
-                # Only the tour step counts here; oc:prompt-submitted is for the history reader.
-                "const document={dispatchEvent:e=>{if(e.type==='oc:tour-action')events.push(e.detail.id);}};"
+    fn = re.search(r'function captureComposerTarget\([^)]*\)\{.*?(?=\n(?:async )?function sendInterrupt)', source, re.S).group()
+    pending_action = re.search(r'function pendingAgentAction\(session\)\{.*?\n\}', source, re.S).group()
+    operation_guard = re.search(
+        r'let backendGuardSupported;\nasync function beginBackendOperation\(kind\)\{.*?\n\}',
+        source, re.S,
+    ).group()
+    # Load the same browser script that supplies recipientPrefix to sendPrompt.
+    return node("globalThis.window={};"
+                f"require({json.dumps(str(BRIDGE / 'prompt_recipients.js'))});"
+                "const {OrreryPromptRecipients}=window;"
+                # This prompt runs before the Reader's optional approval UI is mounted.
+                "const readerApproval=null;"
+                "const events=[];const activeId='pane';const socket={};"
+                f"const promptInput={{value:{json.dumps(text)},"
+                "getBoundingClientRect(){return {top:0,right:120,width:120};}};"
+                f"const panes=new Map({json.dumps([['pane', {'session': 'Test', 'meta': {}}]] if pane else [])});"
+                "const sessionGroups=new Map(),promptRecipientPins=new Map();let promptDraftRevision=0;"
+                f"const permissionRestarts=new Map({json.dumps([['Test', {}]] if restarting else [])});"
+                "const pendingAgentExits=new Map(),OrreryDemo={mask:text=>text};"
+                "const promptFiles={entries:[],clear(){}};"
+                "const promptRecipients={names:[],visibility:'visible',close(){},set(){}};"
+                "const promptCard={refresh(){}};const targetProgram=()=> 'claude';"
+                # The composer's notice elements: sendPrompt reads them on every send.
+                "const noticeEl=()=>({hidden:true,title:'',textContent:'',setAttribute(){},removeAttribute(){}});"
+                "const promptUnconfirmed=noticeEl(),promptUnconfirmedMsg=noticeEl();"
+                "const promptUnconfirmedAgain=noticeEl(),promptUnconfirmedDismiss=noticeEl();"
+                "const promptRefusal=noticeEl(),promptRefusalText=noticeEl();"
+                "function composerVocabulary(){return {program:'claude'};}"
+                # Only the tour step counts here; the receipt events are for the Reader.
+                "const document={getElementById:()=>({}),dispatchEvent:e=>{if(e.type==='oc:tour-action')events.push(e.detail.id);}};"
                 "class CustomEvent{constructor(type,v){this.type=type;this.detail=v.detail;}}"
-                f"function send(){{return {str(connected).lower()};}}"
+                f"function send(p){{if(!{str(connected).lower()})return false;"
+                "queueMicrotask(()=>receiveComposerAck({id:p.inputAck,paneId:p.paneId,status:'accepted'}));return true;}"
                 f"function inspectPrompt(){{return {'{}' if guarded else 'null'};}}"
                 "function showToast(){}function showSendGuard(){}function hideSendGuard(){}"
-                "function pushPromptHistory(){}function saveDraft(){}function closeSlashMenu(){}"
-                "function setTimeout(fn){fn();}"
-                + fn + ";sendPrompt();console.log(JSON.stringify({events,value:promptInput.value}));")
+                "function pushPromptHistory(){}function saveDraft(){}function closeSlashMenu(){}const toastEl={classList:{add(){}}};"
+                # An older backend reports health without an operation lease.
+                "const backendRestarting=false;"
+                "async function fetch(path){"
+                "if(path!=='/telemetry/health')throw Error(path);"
+                "return {json:async()=>({backend:'ok'})};}"
+                + operation_guard + pending_action + fn
+                + ";Promise.resolve(sendPrompt()).then(()=>console.log(JSON.stringify({events,value:promptInput.value})));")
 
 
 def test_talk_completes_only_for_a_sent_nonempty_unguarded_prompt():
     assert prompt()['events'] == ['talk']
+    assert prompt(restarting=True) == {'events': [], 'value': 'Hello'}
     assert prompt(False)['events'] == []
     assert prompt(False)['value'] == 'Hello'
     assert prompt(pane=False)['events'] == []
@@ -180,7 +211,10 @@ def test_talk_completes_only_for_a_sent_nonempty_unguarded_prompt():
 
 def test_pending_spawn_wait_resolves_for_ready_and_rejects_for_failure():
     source = (BRIDGE / 'cockpit.html').read_text()
-    watch = re.search(r'async function watchSpawnLaunch\(name,deadlineSeconds\)\{.*?(?=\nfunction spawnTarget)', source, re.S).group()
+    # The poller calls the same failure formatter as the initial launch request.
+    watch = re.search(
+        r'function spawnFailureReason\([^)]*\)\{.*?(?=\nfunction spawnTarget\b)', source, re.S
+    ).group()
     for verdict in ('ready', 'failed'):
         actual = node("function setTimeout(fn){fn();}"
                       f"async function fetch(){{return {{json:async()=>({{ok:true,state:'{verdict}'}})}};}}"
@@ -189,8 +223,24 @@ def test_pending_spawn_wait_resolves_for_ready_and_rejects_for_failure():
         assert actual == ('ready' if verdict == 'ready' else 'The launcher failed')
 
 
+@pytest.mark.parametrize(('retention_flag', 'warning'), [
+    ('registration_retained', 'Its registration remains; check the agent list before retrying.'),
+    ('cleanup_incomplete', 'Cleanup did not finish; check the agent list before retrying.'),
+])
+def test_spawn_failure_prefers_the_display_record_and_shows_retention(retention_flag, warning):
+    source = (BRIDGE / 'cockpit.html').read_text()
+    formatter = re.search(r'function spawnFailureReason\([^)]*\)\{.*?(?=\nasync function watchSpawnLaunch)',
+                          source, re.S).group()
+    result = {'error': '/fixture/private/error', 'failure': {
+        'stage': 'workspace', 'code': 'workspace', 'text': 'The working folder check failed.',
+        retention_flag: True,
+    }}
+    assert node(formatter + f"console.log(JSON.stringify(spawnFailureReason({json.dumps(result)})));") == (
+        f'Working folder: The working folder check failed. {warning}')
+
+
 @pytest.fixture
-def tour_browser():
+def tour_browser(request):
     """Connect to an existing CDP browser; serve only this isolated checkout."""
     import contextlib
     import sys
@@ -200,9 +250,13 @@ def tour_browser():
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     endpoint = os.environ.get('ORRERY_TEST_CDP_URL')
     if not endpoint:
-        pytest.skip('set ORRERY_TEST_CDP_URL to an existing CDP browser')
+        pytest.skip('set ORRERY_TEST_CDP_URL to an existing CDP browser '
+                    '(or run scripts/test-browser.sh start and export its output)')
     sys.path.insert(0, str(BRIDGE.parent))
     from tools.theme_axis_browser_test import _WebSocket
+
+    startup_fixture = getattr(request, 'param', None)
+    local_storage, prefs_body = request.getfixturevalue(startup_fixture) if startup_fixture else ({}, None)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -212,6 +266,14 @@ def tour_browser():
             pass
 
         def do_GET(self):
+            if self.path == '/telemetry/prefs' and prefs_body is not None:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(prefs_body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(prefs_body)
+                return
             if self.path.startswith(('/telemetry/', '/ws', '/api/')):
                 self.send_error(404)
                 return
@@ -230,15 +292,28 @@ def tour_browser():
                 return
             super().do_GET()
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    class FixtureServer(ThreadingHTTPServer):
+        # Chromium opens several concurrent connections while loading the
+        # static cockpit. The default listen backlog is too small on loaded
+        # hosts and can leave individual vendor scripts missing.
+        request_queue_size = 64
+
+    server = FixtureServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    request = urllib.request.Request(endpoint + '/json/new?about:blank', method='PUT')
-    tab = json.load(urllib.request.urlopen(request, timeout=5))
+    new_tab = urllib.request.Request(endpoint + '/json/new?about:blank', method='PUT')
+    tab = json.load(urllib.request.urlopen(new_tab, timeout=5))
     client = _WebSocket(tab['webSocketDebuggerUrl'])
     try:
         client.call('Page.enable')
         client.call('Runtime.enable')
         client.call('Emulation.setDeviceMetricsOverride', width=1600, height=1000, deviceScaleFactor=1, mobile=False)
+        if local_storage:
+            client.call('Network.enable')
+            client.call('Network.setCacheDisabled', cacheDisabled=True)
+            client.call('Page.addScriptToEvaluateOnNewDocument',
+                        source="if(window===window.top){localStorage.clear();"
+                               f"Object.entries({json.dumps(local_storage)}).forEach("
+                               "([key,value])=>localStorage.setItem(key,value));}")
         client.call('Page.navigate', url=f'http://127.0.0.1:{server.server_port}/cockpit.html')
 
         def evaluate(expression):
@@ -246,12 +321,23 @@ def tour_browser():
             assert 'exceptionDetails' not in result, result
             return result.get('result', {}).get('value')
 
+        readiness = """(()=>({
+          document:document.readyState==='complete',
+          tour:Boolean(window.OrreryTour&&OrreryTour.state),
+          usage:typeof usageData!=='undefined',
+          terminal:typeof Terminal==='function',
+          fit:Boolean(window.FitAddon?.FitAddon),
+          theme:Boolean(window.OrreryColorTheme?.setPreference),
+          graph:Boolean(window.OrreryRail),
+          viewport:innerWidth>0&&innerHeight>0
+        }))()"""
         for _ in range(100):
-            if evaluate('Boolean(window.OrreryTour && OrreryTour.state)'):
+            state = evaluate(readiness)
+            if all(state.values()):
                 break
             time.sleep(.1)
         else:
-            pytest.fail('tour did not mount')
+            pytest.fail(f'cockpit dependencies did not mount: {state}')
         # Tests that open another page or window need the served address and the browser.
         evaluate.base = f'http://127.0.0.1:{server.server_port}'
         evaluate.endpoint = endpoint
@@ -266,8 +352,11 @@ def tour_browser():
 def test_dom_map_escape_and_settings_reopen_keep_progress(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
+      const flight=OrreryTour.firstFlight;
+      flight.reset();
+      const start=()=>flight.el.querySelector('li[data-step="start"]');
       document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'start'}}));
-      const checked=document.querySelector('[data-step="start"]').classList.contains('done');
+      const checked=start().classList.contains('done');
       document.querySelector('.flight-guide .flight-close').click();
       const closed=document.querySelector('.flight-guide').hidden;
       document.getElementById('firstFlightBtn').click();
@@ -275,7 +364,7 @@ def test_dom_map_escape_and_settings_reopen_keep_progress(tour_browser):
       const shown=!document.querySelector('.flight-map').hidden&&document.querySelector('.flight-guide').hidden;
       document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
       return {checked,closed,shown,restored:!document.querySelector('.flight-guide').hidden,
-        retained:document.querySelector('[data-step="start"]').classList.contains('done'),
+        retained:start().classList.contains('done'),
         mapClosed:document.querySelector('.flight-map').hidden};
     })()""")
     assert all(result.values()), result
@@ -350,16 +439,17 @@ def test_dom_map_annotates_every_control_with_a_leader(tour_browser, width, heig
 
 
 def test_dom_map_never_draws_crossing_leaders_while_the_window_changes(tour_browser):
-    """Review of #25: at 1160px the header's Settings wraps onto two lines and
-    its leader's track passed its neighbour's, so two leaders crossed at the
-    smallest step. A layout whose leaders cross is not used; the sweep covers
-    1160 and the steps on either side of it."""
+    """Check all labelled sizes and the compact legend across window changes.
+
+    At 1160px the old wrapped Settings label exposed crossing leader tracks.
+    Keep that width and its neighbours in the sweep as the header evolves.
+    """
     client, evaluate = tour_browser
     seen, bad = set(), []
 
     def check(width, height):
         client.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
-        result = evaluate(MAP_LAYOUT)
+        result = evaluate("window.dispatchEvent(new Event('resize'));" + MAP_LAYOUT)
         seen.add('legend' if result['compact'] else 'scale' + result['scale'])
         ok = not result['crossings'] and (result['compact'] or (
             not result['overlap'] and result['within'] and result['vertically']
@@ -370,10 +460,11 @@ def test_dom_map_never_draws_crossing_leaders_while_the_window_changes(tour_brow
     for width in range(1120, 1441, 40):
         for height in (660, 720, 800, 880, 940):
             check(width, height)
-    # The expanded mini graph moves the Mail target down and exercises the
-    # smallest labelled layout in a window that can still draw all the leaders.
-    evaluate("document.getElementById('helpMapBtn').click();document.getElementById('mailGraphBtn').click()")
-    check(1200, 680)
+    # The taller composer reaches the smallest labelled scale below the sweep.
+    check(1200, 640)
+    # Also exercise the map after expanding the mini graph.
+    evaluate("document.getElementById('helpMapBtn').click()")
+    check(1200, 600)
     assert bad == []
     assert seen >= {'scale0', 'scale1', 'scale2', 'scale3', 'legend'}, seen
 
@@ -498,7 +589,7 @@ RING_STATE = """(()=>{
 
 def test_dom_the_next_control_gets_a_cyan_ring_and_a_here_tag(tour_browser):
     client, evaluate = tour_browser
-    evaluate("OrreryTour.firstFlight.reset();OrreryTour.firstFlight.show()")
+    evaluate("document.documentElement.dataset.colorTheme='dark';OrreryTour.firstFlight.reset();OrreryTour.firstFlight.show()")
     shown = evaluate(RING_STATE)
     assert all(shown.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), shown
     assert (shown['target'], shown['colour'], shown['pulse']) == ('newAgentBtn', 'rgb(63, 210, 230)', 'flight-ring-pulse'), shown
@@ -590,13 +681,21 @@ def test_dom_the_here_tag_covers_no_control_brand_clock_or_terminal(tour_browser
     assert covered == []
 
 
-@pytest.mark.parametrize('step,target', [('full-planetarium', 'planetariumBtn'), ('full-telemetry', 'networkBtn')])
+@pytest.mark.parametrize('step,target', [('full-planetarium', 'gooAnchor'), ('full-telemetry', 'networkBtn')])
 def test_dom_a_small_header_button_still_gets_its_tag(tour_browser, step, target):
     # Its neighbours are buttons and the clock, and below it is the panel:
     # the tag goes in the panel's empty top strip, clear of its words.
+    import time
     _, evaluate = tour_browser
-    state = evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo(%s);t.show();})();""" % json.dumps(step) + RING_STATE)
+    evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo(%s);t.show();})();""" % json.dumps(step))
+    # The mail-pane origin sits under the checklist, so the panel folds once
+    # its 500ms check notices; wait for that before reading the tag.
+    for _ in range(30):
+        state = evaluate(RING_STATE)
+        if state.get('here'):
+            break
+        time.sleep(.1)
     assert (state['target'], state['here'], state['label'], state['hereClearOfPanel']) == (target, True, '▲ HERE', True)
 
 
@@ -690,7 +789,7 @@ def test_dom_a_band_held_mid_drag_stays_where_it_is_taken(tour_browser):
 def test_dom_the_panel_folds_for_a_marked_control_and_a_reported_drawer(tour_browser):
     _, evaluate = tour_browser
     evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-planetarium');t.show();
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-start');t.show();
       const b=t.el.getBoundingClientRect(),d=document.createElement('button');d.id='qa-keep';d.dataset.tourKeepVisible='';
       Object.assign(d.style,{position:'fixed',left:(b.left+20)+'px',top:(b.top+20)+'px',width:'30px',height:'30px'});
       document.body.appendChild(d);})()""")
@@ -777,7 +876,6 @@ def test_dom_checklist_pops_out_to_its_own_window_and_comes_back(tour_browser):
         time.sleep(.1)
     assert popup, 'no tour window opened'
     try:
-        assert evaluate("OrreryTour.firstFlight.el.hidden") is True
         from tools.theme_axis_browser_test import _WebSocket
         other = _WebSocket(popup['webSocketDebuggerUrl'])
         other.call('Runtime.enable')
@@ -788,6 +886,11 @@ def test_dom_checklist_pops_out_to_its_own_window_and_comes_back(tour_browser):
             if in_popup("Boolean(window.OrreryTour&&OrreryTour.state)"):
                 break
             time.sleep(.1)
+        for _ in range(40):
+            if evaluate("OrreryTour.firstFlight.el.hidden"):
+                break
+            time.sleep(.1)
+        assert evaluate("OrreryTour.firstFlight.el.hidden") is True
         evaluate("document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'start'}}))")
         for _ in range(30):
             if in_popup("OrreryTour.state.done.has('start')"):
@@ -838,7 +941,7 @@ def test_dom_tour_window_runs_no_cockpit_behind_the_checklist(tour_browser):
         client.call('Input.dispatchKeyEvent', type='keyUp', key=key, modifiers=modifiers)
     result = evaluate("""JSON.stringify({
       cockpit:['jumpToAgent','sendPrompt','pollMail','startPoll'].filter(name=>name in window),
-      elements:[...document.body.children].filter(e=>e.tagName!=='SCRIPT').map(e=>e.className),
+      elements:[...document.body.children].filter(e=>e.tagName!=='SCRIPT'&&e.id!=='oc-icon-sprite').map(e=>e.className),
       palette:!!document.getElementById('paletteOverlay'),
       shown:!OrreryTour.firstFlight.el.hidden,solo:OrreryTour.firstFlight.solo})""")
     assert json.loads(result) == {'cockpit': [], 'elements': ['flight-guide solo'], 'palette': False,

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import time
+from xml.etree import ElementTree
 
 import pytest
 
@@ -106,10 +107,32 @@ def verify(records, count):
             "shard_seconds": [r["seconds"] for r in sorted(records,key=lambda r:r["index"])]}
 
 
+def merge_reports(directory, count, output):
+    expected = {f"bridge-shard-{index}" for index in range(count)}
+    evidence_files = list(directory.rglob("bridge-shard-*.json"))
+    report_files = list(directory.rglob("bridge-shard-*.xml"))
+    evidence = {p.stem: p for p in evidence_files}
+    reports = {p.stem: p for p in report_files}
+    if (len(evidence_files) != count or len(report_files) != count
+            or set(evidence) != expected or set(reports) != expected):
+        raise ValueError("missing, duplicate or unexpected shard report")
+    root = ElementTree.Element("testsuites")
+    for name in sorted(expected):
+        suites = list(ElementTree.parse(reports[name]).getroot().iter("testsuite"))
+        if not suites or not any(suite.findall("testcase") for suite in suites):
+            raise ValueError(f"empty pytest report: {name}")
+        root.extend(suites)
+    ElementTree.ElementTree(root).write(output, encoding="utf-8", xml_declaration=True)
+    return verify([json.loads(evidence[name].read_text()) for name in sorted(expected)], count)
+
+
 def main():
     directory, count = Path(sys.argv[1]), int(sys.argv[2])
-    records = [json.loads(p.read_text()) for p in sorted(directory.rglob("bridge-shard-*.json"))]
-    print(json.dumps(verify(records, count), indent=2))
+    if len(sys.argv) == 4:
+        result = merge_reports(directory, count, Path(sys.argv[3]))
+    else:
+        result = verify([json.loads(p.read_text()) for p in sorted(directory.rglob("bridge-shard-*.json"))], count)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

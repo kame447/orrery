@@ -1,12 +1,10 @@
-"""start-cockpit.sh checks the orrery-telemetry API generation and whether a
-newer release is out, and never stops for either (2026-09-30).
+"""Standalone Python prerequisites and advisory Telemetry version checks.
 
 Run from bridge/: ``python -m pytest tests/test_start_cockpit_telemetry.py``.
 
 The script runs against a fake dashboard and a fake GitHub with a private
-HOME and AGENTSTACK_HOME. TMUX_BIN points at nothing, so the run stops at the
-prerequisite check (after these checks) and never creates a venv or starts a
-backend. Nothing here reaches the real GitHub.
+HOME and AGENTSTACK_HOME. The fixtures either omit tmux or provide a stub
+alongside an outdated venv. They never start the backend or reach GitHub.
 """
 from __future__ import annotations
 
@@ -14,9 +12,11 @@ import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -146,8 +146,8 @@ def agent_cli_stub() -> str:
     return str(folder)
 
 
-def start(tmp_path, dash_url: str, releases_url: str | None = None, script: Path = SCRIPT,
-          problems: int = 1, **env_extra) -> str:
+def run_check(tmp_path, dash_url: str, releases_url: str | None = None, script: Path = SCRIPT,
+              **env_extra) -> subprocess.CompletedProcess[str]:
     home = tmp_path / "home"
     agentstack = home / ".agentstack"
     agentstack.mkdir(parents=True, exist_ok=True)
@@ -158,18 +158,74 @@ def start(tmp_path, dash_url: str, releases_url: str | None = None, script: Path
         "AGENTSTACK_HOME": str(agentstack),
         "ORRERY_DASHBOARD_URL": dash_url,
         "ORRERY_UPDATE_CHECK_URL": releases_url or closed_url(),
+        "ORRERY_PYTHON": sys.executable,
         "ORRERY_VENV": str(tmp_path / "venv"),
         "PORT": str(free_port()),
         "TMUX_BIN": str(tmp_path / "no-tmux"),
         **env_extra,
     }
-    result = subprocess.run([BASH, str(script), "--check"], env=env, capture_output=True,
-                            text=True, timeout=60, check=False)
+    return subprocess.run([BASH, str(script), "--check"], env=env, capture_output=True,
+                          text=True, timeout=60, check=False)
+
+
+def start(tmp_path, dash_url: str, releases_url: str | None = None, script: Path = SCRIPT,
+          problems: int = 1, **env_extra) -> str:
+    result = run_check(tmp_path, dash_url, releases_url, script, **env_extra)
     # Stopped by the missing tmux alone, as intended: the warnings are not
     # counted as missing prerequisites, and no venv was created.
     assert result.returncode == 1 and f"Stopped: {problems} prerequisite(s) missing" in result.stdout, result.stdout
     assert not (tmp_path / "venv" / "bin").exists()
     return result.stdout
+
+
+def python_version_stub(path: Path, minor: int) -> Path:
+    """Run the real launcher probes with a controlled Python version."""
+    code = f"""import os, sys
+if sys.argv[1:2] == ["-c"] and "sys.version_info >=" in sys.argv[2]:
+    sys.version_info = (3, {minor}, 0)
+    exec(sys.argv[2])
+if sys.argv[1:2] == ["-c"] and "platform.python_version()" in sys.argv[2]:
+    print("3.{minor}.0")
+    sys.exit(0)
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(code)} \"$@\"\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("minor,problems", [(10, 2), (11, 1)])
+def test_python_minimum_for_standalone_start(tmp_path, minor, problems):
+    python = python_version_stub(tmp_path / "candidate-python", minor)
+    dash, url, _ = dashboard(version(CURRENT))
+    try:
+        out = start(tmp_path, url, problems=problems, ORRERY_PYTHON=str(python), ORRERY_NO_UPDATE_CHECK="1")
+    finally:
+        dash.shutdown()
+    if minor == 10:
+        assert "NG    Python 3.11 or newer is required." in out
+        assert "candidate-python(3.10.0)" in out
+    else:
+        assert f"ok    python: {python} (3.11.0)" in out
+
+
+def test_old_python_venv_is_reported_without_replacing_it(tmp_path):
+    venv = tmp_path / "venv"
+    python = python_version_stub(venv / "bin" / "python", 10)
+    original = python.read_bytes()
+    tmux = tmp_path / "tmux"
+    tmux.write_text("#!/bin/sh\nprintf 'tmux fixture\\n'\n")
+    tmux.chmod(0o755)
+    dash, url, _ = dashboard(version(CURRENT))
+    try:
+        result = run_check(tmp_path, url, TMUX_BIN=str(tmux), ORRERY_NO_UPDATE_CHECK="1")
+    finally:
+        dash.shutdown()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"{venv} exists but is not a usable Python 3.11+ venv." in result.stdout
+    assert "move this environment aside" in result.stdout
+    assert python.read_bytes() == original
 
 
 # ---------------------------------------------------------------- positive
@@ -371,3 +427,107 @@ def test_shell_backend_reuse_requires_same_fresh_context_and_epoch(tmp_path):
     for key in ('mail_instance_id','context_digest','host_epoch'):
         assert check(identity|{key:'other'})==2
     assert check({'runtime_mode':'legacy'})==2
+
+
+def test_work_roots_from_telemetry_env_reach_the_backend(tmp_path):
+    """The installer persists the work roots in env.sh; the backend must see them.
+
+    Runs the real script in a stub checkout: a fake venv python passes the
+    prerequisite probes, and a stub backend records its environment and answers
+    /telemetry/health. Nothing outside tmp_path is touched or reached.
+    """
+    checkout = tmp_path / "repo"
+    (checkout / "scripts").mkdir(parents=True)
+    shutil.copy2(SCRIPT, checkout / "scripts" / "start-cockpit.sh")
+    source_bridge = SCRIPT.parents[1] / "bridge"
+    bridge = checkout / "bridge"
+    bridge.mkdir()
+    for name in ("requirements.txt", "runtime_target.py"):
+        shutil.copy2(source_bridge / name, bridge / name)
+    venv = bridge / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    stub_python = venv / "bin" / "python"
+    stub_python.write_text(
+        "#!/bin/sh\n"
+        'for arg in "$@"; do\n'
+        '  case "$arg" in *sys.version_info*|*"import aiohttp"*) exit 0 ;; esac\n'
+        "done\n"
+        f'exec {shlex.quote(sys.executable)} "$@"\n')
+    stub_python.chmod(0o755)
+    shutil.copy2(bridge / "requirements.txt", venv / ".orrery-requirements")
+
+    recorded = tmp_path / "backend-env.json"
+    (bridge / "orrery_backend.py").write_text(f'''
+import json, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+json.dump(dict(os.environ), open({str(recorded)!r}, "w"))
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b'{{"backend": "ok", "boot": "test"}}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
+'''.lstrip())
+
+    home = tmp_path / "home"
+    agentstack = home / ".agentstack"
+    agentstack.mkdir(parents=True)
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    preset = tmp_path / "preset"
+    preset.mkdir()
+    (agentstack / "env.sh").write_text(
+        f"export AGENTSTACK_PROJECT_KEY='{tmp_path}'\n"
+        f"export AGENTSTACK_SPAWN_ROOTS='{work_root}'\n"
+        f"export AGENTSTACK_SPAWN_DIRS='{preset}'\n")
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, body in (("tmux", "#!/bin/sh\necho 'tmux 3.4'\n"), ("claude", "#!/bin/sh\nexit 0\n")):
+        (tools / name).write_text(body)
+        (tools / name).chmod(0o755)
+
+    server, dash_url, _ = dashboard(version(CURRENT))
+    script = checkout / "scripts" / "start-cockpit.sh"
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(home),
+        "AGENTSTACK_HOME": str(agentstack),
+        "ORRERY_DASHBOARD_URL": dash_url,
+        "ORRERY_NO_UPDATE_CHECK": "1",
+        "ORRERY_PYTHON": sys.executable,
+        "ORRERY_VENV": str(venv),
+        "PORT": str(free_port()),
+        "TMUX_BIN": str(tools / "tmux"),
+    }
+    # The shell does not carry the work roots: only env.sh has them.
+    assert not any(key.startswith("AGENTSTACK_SPAWN_") for key in env)
+    process = subprocess.Popen([BASH, str(script)], env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        deadline = time.time() + 30
+        while not recorded.exists() and time.time() < deadline and process.poll() is None:
+            time.sleep(0.05)
+        assert recorded.exists(), (process.stdout.read() if process.stdout else "")
+    finally:
+        process.terminate()
+        try:
+            process.wait(10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(5)
+        server.shutdown()
+        server.server_close()
+
+    backend_env = json.loads(recorded.read_text())
+    assert backend_env["AGENTSTACK_SPAWN_ROOTS"] == str(work_root)
+    assert backend_env["AGENTSTACK_SPAWN_DIRS"] == str(preset)
+

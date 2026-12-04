@@ -512,14 +512,15 @@ They are distributed under the same terms as the repository (see `LICENSE`).
 ## Provider logos
 
 The usage pill names Claude and Codex (OpenAI) by their logos, taken from Iconify.
-The same files ship in orrery-telemetry as `dashboard/assets/`.
+It names OpenCode Go by the official mark. The same files ship in orrery-telemetry as `dashboard/assets/`.
 
 | File | Mark | Source | License |
 | --- | --- | --- | --- |
 | `bridge/assets/anthropic.svg` | Claude | Simple Icons (Iconify `simple-icons:claude`) | CC0 1.0 |
 | `bridge/assets/openai.svg` | OpenAI | SVG Logos by Gil Barbara (Iconify `logos:openai-icon`) | CC0 1.0 |
+| `bridge/assets/opencode-go-dark.svg`, `bridge/assets/opencode-go-light.svg` | OpenCode Go | [OpenCode official brand assets](https://opencode.ai/brand) | The two official marks are reused unchanged. Brand and trademark rights remain with the owner; no trademark license is claimed. |
 
-Changes: fill colour set to `#ece2cc`.
+Changes: fill colour set to `#ece2cc` for the Claude and OpenAI marks. The OpenCode Go files are used as published.
 Each logo is a trademark of its company and is used only to identify the provider.
 
 ## Harness logos
@@ -535,6 +536,17 @@ with these official marks. Files are reused unchanged from the official sources.
 Claude Code and Codex reuse the provider marks credited above. Marks identify
 software and do not imply endorsement.
 
+
+## 同梱するアイコン
+
+`bridge/icons.js` の `<symbol>` 束は、以下の固定版 npm 配布物から取り出した正規のパスです。実行時に外部 CDN から取得しません。取得元の tarball・integrity・SHA-256 と、各パッケージのライセンス全文は [`bridge/vendor/icons/manifest.json`](bridge/vendor/icons/manifest.json) と `bridge/vendor/icons/` に記録しています。
+
+| パッケージ / 版 | ライセンス | 出典 | 使う場所 |
+| --- | --- | --- | --- |
+| `@phosphor-icons/core@2.1.1` | MIT | [Phosphor Icons](https://github.com/phosphor-icons/core) | ボタン様式 B（`regular` / `duotone`）と C（`light` / `regular`） |
+| `lucide-static@1.84.0` | ISC | [Lucide](https://github.com/lucide-icons/lucide) | ボタン様式 A（24×24、stroke 1.65、round） |
+
+ORRERY 固有の Planetarium・Mini graph・Timeline の 3 種は、上の 2 族それぞれの格子・線幅に合わせて本リポジトリで描いたものです。ほかのパスは各パッケージの形を変えずに収録しています。
 
 ## 同梱する端末ライブラリ
 
@@ -553,3 +565,17 @@ xterm と addon は、以下の固定版の npm 配布物をそのまま同梱�
 npm tarball の出典と integrity、ファイルサイズも [`bridge/vendor/manifest.json`](bridge/vendor/manifest.json) に記録しています。
 
 - Agent steps の表示: [Kokonut UI AI Loading](https://kokonutui.com/docs/ai/ai-loading)（@kokonutui、MIT、[元のコード](https://github.com/kokonut-labs/kokonutui/blob/d8162dfe2c052a796a74d217b1f06511f213e4e0/components/kokonutui/ai-loading.tsx)）。元のヘッダと動きの時間を保ち、ORRERY の色・字を使う素の JavaScript/CSS へ作り直しています。
+
+## Typefaces
+
+`bridge/fonts/` carries the cockpit's web fonts so the page never waits on a font
+CDN. The files are Google Fonts' woff2 slices; `bridge/fonts/README.md` records
+the source and the font versions, and `bridge/fonts/licenses/` holds the full
+licence text for each family.
+
+| Family | Version | Source | License |
+| --- | --- | --- | --- |
+| Fraunces | v38 | Google Fonts, `ofl/fraunces` | SIL OFL 1.1 |
+| IBM Plex Mono | v23 | Google Fonts, `ofl/ibmplexmono` | SIL OFL 1.1 |
+| IBM Plex Sans | v23 | Google Fonts, `ofl/ibmplexsans` | SIL OFL 1.1 |
+| IBM Plex Sans JP | v8 | Google Fonts, `ofl/ibmplexsansjp` | SIL OFL 1.1 |

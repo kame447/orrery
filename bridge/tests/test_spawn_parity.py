@@ -50,6 +50,39 @@ def catalog():
         naming=dict(scientists=['Tesla'],adjectives=['Bold'],taken=[]),dirs=[])
 
 
+@pytest.mark.parametrize('provider,harness', [
+    ('claude','claude-code'), ('codex','codex-cli'), ('deepseek','dsh'),
+    ('deepseek','hermes'), ('gemini','antigravity'),
+])
+def test_all_five_harnesses_offer_the_three_computer_use_modes(tour_browser, provider, harness):
+    _,evaluate=tour_browser
+    available=catalog()
+    available['computer_modes']=['off','view','control']
+    available['browser_modes']={key:['off','temporary','personal'] for key in
+                              ('claude-code','codex','dsh','hermes','antigravity')}
+    gemini=next(item for item in available['providers'] if item['id']=='gemini')
+    gemini['models'][0]['harnesses'][0]['id']='antigravity'
+    result=evaluate('''(()=>{
+      spawnOverlay.classList.add('on');spawnCatalog=CATALOG;
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      providerTabs.querySelector('[data-family="'+FAMILY+'"]').click();
+      spawnHarnesses.querySelector('[data-harness="'+HARNESS+'"]').click();
+      const output={};
+      spawnComputerUse.click();
+      output.labels=[...spawnComputerMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      spawnComputerChoices[1][1].click();output.view=spawnPayloadFromForm();
+      spawnComputerUse.click();spawnComputerChoices[2][1].click();output.control=spawnPayloadFromForm();
+      spawnComputerUse.click();spawnComputerChoices[0][1].click();output.off=spawnPayloadFromForm();
+      return output;
+    })()'''.replace('CATALOG',json.dumps(available)).replace('FAMILY',json.dumps(provider))
+        .replace('HARNESS',json.dumps(harness)))
+    assert result['labels'] == ['Off','View','Control']
+    assert result['view']['standalone'] and result['view']['tools']['screen'] == {'access':'read'}
+    assert result['control']['tools']['screen'] == {'access':'operate'}
+    assert 'screen' not in result['off']['tools']
+    assert result['off']['tools']['browser_mode'] == 'personal'
+
+
 @pytest.mark.parametrize('provider,harness', [('claude','claude-code'),('codex','codex-cli'),('gemini','gemini'),
     ('deepseek','dsh'),('deepseek','hermes'),('strata','dsh'),('strata','hermes')])
 def test_all_families_use_the_same_standalone_form_payload(tour_browser,provider,harness):
@@ -129,11 +162,13 @@ def test_standard_async_status_is_queried_by_child_name(tour_browser,verdict):
     _,evaluate=tour_browser
     result=evaluate('''(async()=>{
       const original=window.fetch,originalWatch=watchSpawnLaunch,queries=[];let posts=0,deadline=null,started=0;
+      let releaseStatus;
+      const waitForStatus=new Promise(resolve=>{releaseStatus=resolve;});
       document.addEventListener('oc:tour-action',e=>{if(e.detail.id==='start')started++;});
       watchSpawnLaunch=(name,seconds)=>{deadline=seconds;return originalWatch(name,seconds);};
       window.fetch=async(url,options)=>{
         if(url==='/telemetry/spawn'){posts++;return {ok:true,json:async()=>({ok:true,child_name:'StandardChild',tmux_session:'StandardChild',pending:true,verdict_deadline_seconds:170})};}
-        if(String(url).startsWith('/telemetry/spawn-status?')){queries.push(String(url));return {ok:true,json:async()=>({ok:true,state:VERDICT,error:VERDICT==='failed'?'Fixture failed':null})};}
+        if(String(url).startsWith('/telemetry/spawn-status?')){queries.push(String(url));await waitForStatus;return {ok:true,json:async()=>({ok:true,state:VERDICT,error:VERDICT==='failed'?'Fixture failed':null})};}
         return original(url,options);
       };
       try{
@@ -141,19 +176,22 @@ def test_standard_async_status_is_queried_by_child_name(tour_browser,verdict):
         spawnOverlay.classList.add('on');spawnTask.value='Initial task';spawnDirPath='/source';
         const completion=submitSpawn(new Event('submit',{cancelable:true}));
         await new Promise(r=>setTimeout(r,50));
-        const busy=spawnSubmit.disabled&&spawnForm.getAttribute('aria-busy')==='true'&&started===0;
+        const accepted=!spawnOverlay.classList.contains('on')&&!spawnForm.hasAttribute('aria-busy')&&started===0;
+        const pending=pendingSpawnRows.querySelector('[data-spawn-name=StandardChild]')?.textContent;
+        releaseStatus();
         await completion;
-        return {posts,queries,deadline,busy,started,open:spawnOverlay.classList.contains('on'),
-          error:spawnStatus.textContent,task:spawnTask.value};
+        return {posts,queries,deadline,accepted,pending,started,open:spawnOverlay.classList.contains('on'),
+          remaining:pendingSpawnRows.children.length,toast:toastEl.textContent};
       }finally{window.fetch=original;watchSpawnLaunch=originalWatch;}
     })()'''.replace('CATALOG',json.dumps(catalog())).replace('VERDICT',json.dumps(verdict)))
     assert result['posts']==1 and result['queries']==['/telemetry/spawn-status?name=StandardChild']
     assert result['deadline']==170
-    assert result['busy'] and result['task']=='Initial task'
+    assert result['accepted'] and 'Starting…' in result['pending']
+    assert not result['open'] and result['remaining']==0
     if verdict=='ready':
-        assert result['started']==1 and not result['open'] and result['error']==''
+        assert result['started']==1 and result['toast']=='StandardChild is ready'
     else:
-        assert result['started']==0 and result['open'] and 'Fixture failed' in result['error']
+        assert result['started']==0 and 'Fixture failed' in result['toast']
 
 
 @pytest.mark.parametrize('deadline,ready_at,expected_ms',[(170,160000,160000),(170,None,170000),(None,None,140000)])
@@ -181,31 +219,36 @@ def test_composer_uses_the_harness_not_the_model_vendor(tour_browser,harness,mod
     result=evaluate('''(()=>{
       currentAgents=[{name:'MixedHarness',program:HARNESS,provider:'openai',model:MODEL}];
       panes.set('fixture',{session:'MixedHarness'});activeId='fixture';
-      return {program:targetProgram(),prefix:targetPrefix()};
+      const vocabulary=composerVocabulary();
+      return {program:vocabulary.program,prefix:skillPrefix(vocabulary)};
     })()'''.replace('HARNESS',json.dumps(harness)).replace('MODEL',json.dumps(model)))
     expected={'codex-cli':'codex','claude-code':'claude'}.get(harness,harness)
     assert result==dict(program=expected,prefix='$' if expected=='codex' else '/')
 
 
 @pytest.mark.parametrize('program',['antigravity','antigravity-cli','Antigravity-agent'])
-def test_antigravity_composer_retains_gemini_destructive_confirmation(tour_browser,program):
+def test_antigravity_composer_keeps_destructive_confirmation(tour_browser,program):
     _,evaluate=tour_browser
     result=evaluate('''(()=>{
       currentAgents=[{name:'GeminiFixture',program:PROGRAM,provider:'google',model:'gemini-fixture'}];
       panes.set('fixture',{session:'GeminiFixture'});activeId='fixture';
-      return {program:targetProgram(),prefix:targetPrefix(),reason:inspectPrompt('/quit').reason};
+      const vocabulary=composerVocabulary();
+      return {program:vocabulary.program,prefix:skillPrefix(vocabulary),reason:inspectPrompt('/quit',vocabulary).reason};
     })()'''.replace('PROGRAM',json.dumps(program)))
-    assert result['program']=='gemini' and result['prefix']=='/'
-    assert 'destructive builtin on gemini' in result['reason']
+    assert result['program']=='agy' and result['prefix']=='/'
+    assert result['reason']=='<code>/quit</code> can end or reset the agy session.'
 
 
 @pytest.mark.parametrize('program',['antigravity','antigravity-cli','Antigravity-agent'])
-def test_antigravity_skills_http_uses_real_gemini_collection(monkeypatch,tmp_path,program):
+def test_antigravity_skills_http_uses_its_own_collection(monkeypatch,tmp_path,program):
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
-    skill=tmp_path/'fixture-skill';skill.mkdir()
-    (skill/'SKILL.md').write_text('# Fixture skill\nRead only test description.\n')
-    monkeypatch.setitem(ob.SKILL_SOURCES,'gemini',dict(dir=str(tmp_path),prefix='/'))
+    for harness,name in [('agy','antigravity-skill'),('gemini','gemini-skill')]:
+        root=tmp_path/harness
+        skill=root/name
+        skill.mkdir(parents=True)
+        (skill/'SKILL.md').write_text('# Fixture skill\nRead only test description.\n')
+        monkeypatch.setitem(ob.SKILL_SOURCES,harness,dict(dir=str(root),prefix='/'))
     monkeypatch.setattr(ob,'_skills_cache',{})
     async def check():
         app=web.Application();app.router.add_get('/api/skills',ob.serve_skills)
@@ -214,8 +257,8 @@ def test_antigravity_skills_http_uses_real_gemini_collection(monkeypatch,tmp_pat
             assert response.status==200
             return await response.json()
     result=asyncio.run(check())
-    assert result['program']=='gemini' and result['prefix']=='/'
-    assert any(skill['name']=='fixture-skill' for skill in result['skills'])
+    assert result['program']=='agy' and result['prefix']=='/'
+    assert [skill['name'] for skill in result['skills'] if skill['kind']=='skill']==['antigravity-skill']
 
 
 def test_unknown_effort_tolerates_slider_mount_without_children(tour_browser):
@@ -233,7 +276,7 @@ def test_unknown_effort_tolerates_slider_mount_without_children(tour_browser):
     assert result==dict(children=0,hasEffort=False)
 
 
-@pytest.mark.parametrize('program',['dsh','hermes','dsh-tui','unknown'])
+@pytest.mark.parametrize('program',['unknown'])
 def test_unexposed_native_skills_never_borrow_claude_files(monkeypatch,program):
     monkeypatch.setattr(ob,'_collect_skills',lambda *_:pytest.fail('must not collect another harness skills'))
     response=asyncio.run(ob.serve_skills(SimpleNamespace(query={'program':program})))

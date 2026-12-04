@@ -28,6 +28,75 @@ def test_legacy_catalog_gets_its_existing_launch_path_without_model_changes():
     assert provider['models'][0] == dict(id='claude-sonnet-5', label='claude-sonnet-5')
 
 
+def test_go_retains_its_own_picker_tab_and_route():
+    assert node('''
+      const provider={id:'opencode-go',kind:'deepseek',workspace_restricted:true,
+        models:[{id:'deepseek-v4.1-flash'}]};
+      const [entry]=picker.entries({providers:[provider]});
+      const unavailable=picker.unavailableReason({id:'dsh',reason:'opencode_app_required'});
+      console.log(JSON.stringify({family:entry.family, route:JSON.parse(entry.key)[0],unavailable}));
+    ''') == {'family': 'opencode-go', 'route': 'opencode-go', 'unavailable': 'Free chat models require the OpenCode app'}
+
+
+def test_go_model_picker_disables_non_chat_models_and_switches_logo_with_theme(tour_browser):
+    assert all(ob.PUBLIC_FILES[f'/cockpit-assets/opencode-go-{variant}.svg'] ==
+               f'assets/opencode-go-{variant}.svg' for variant in ('light', 'dark'))
+    _, evaluate = tour_browser
+    assert evaluate("""(async()=>{
+      const openModel={id:'deepseek-v4.1-flash',display_name:'DeepSeek V4.1 Flash',default:true,
+        harnesses:[{id:'dsh',available:true},{id:'hermes',available:true}]};
+      const embedding={id:'fixture-embed',display_name:'Embedding model',
+        harnesses:[{id:'dsh',available:false,reason:'chat_model_required'},
+          {id:'hermes',available:false,reason:'chat_model_required'}]};
+      const free={id:'fixture-free',display_name:'Free chat model',
+        harnesses:[{id:'dsh',available:false,reason:'opencode_app_required'},
+          {id:'hermes',available:false,reason:'opencode_app_required'}]};
+      const original=fetch;
+      window.fetch=(input,options)=>{
+        const url=new URL(input,location.href);
+        if(url.pathname==='/telemetry/spawn-workspace'){
+          return Promise.resolve({ok:true,json:async()=>({allowed:url.searchParams.get('dir')==='/fixture/repo'})});
+        }
+        return original(input,options);
+      };
+      spawnOverlay.classList.add('on');
+      spawnTask.value='Fixture task';
+      spawnDirPath='/fixture/vault';
+      spawnCatalog={providers:[{id:'opencode-go',label:'OpenCode Go',workspace_restricted:true,relayed:true,
+        dynamic_models:true,models:[openModel,embedding,free]}],dirs:[],supports_browser_off:true};
+      renderProviderTabs();
+      await new Promise(resolve=>setTimeout(resolve,0));
+      const blockedFolder=spawnSubmit.disabled;
+      const rejected=spawnStatus.textContent;
+      chooseSpawnDir('/fixture/repo');
+      await new Promise(resolve=>setTimeout(resolve,0));
+      const tab=providerTabs.querySelector('[data-family="opencode-go"]');
+      const mark=tab.querySelector('img');
+      document.documentElement.dataset.colorTheme='light';
+      const light=getComputedStyle(mark).content.includes('opencode-go-light.svg');
+      document.documentElement.dataset.colorTheme='dark';
+      const go={provider:rosterProviderKey({provider:'opencode-go',model:'gpt-6-luna'}),
+        label:tab.getAttribute('aria-label'),model:selModel,light,
+        dark:mark.getAttribute('src').endsWith('opencode-go-dark.svg'),
+        blocked:modelChoices.querySelector('[value="fixture-embed"]').disabled,
+        reason:modelChoices.querySelector('.unavailable .model-choice-note').textContent,
+        freeBlocked:modelChoices.querySelector('[value="fixture-free"]').disabled,
+        freeReason:modelChoices.querySelector('[value="fixture-free"]').parentElement.querySelector('.model-choice-note').textContent,
+        workspace:spawnStatus.textContent, folderAccepted:!spawnSubmit.disabled, blockedFolder,rejected,
+        toolModes:[spawnComputerMode,spawnBrowserMode],tools:spawnToolOptions().tools};
+      spawnCatalog.providers.push(...['deepseek','gemini','codex','claude','another-cloud'].map(id=>
+        ({id,models:[{id:id+'-fixture'}]})));
+      renderProviderTabs(true);
+      return {...go,order:[...providerTabs.querySelectorAll('button')].map(b=>b.dataset.family)};
+    })()""") == {'provider': 'opencode-go', 'label': 'OpenCode Go', 'model': 'deepseek-v4.1-flash',
+                 'light': True, 'dark': True, 'blocked': True, 'reason': 'This model does not support chat',
+                 'freeBlocked': True, 'freeReason': 'Free chat models require the OpenCode app',
+                 'workspace': '', 'folderAccepted':True,'blockedFolder':True,
+                 'rejected':'This connection cannot launch in that folder. Choose an allowed workspace.',
+                 'toolModes':['off','off'],'tools':{'screen_off':True,'browser_off':True},
+                 'order':['claude','codex','gemini','opencode-go','deepseek','another-cloud','local']}
+
+
 def test_proxied_catalog_mode_comes_from_the_runtime_boundary():
     class Response:
         status = 200
@@ -79,27 +148,6 @@ def test_harness_availability_is_catalog_driven_including_future_tools():
       console.log(JSON.stringify({missing,future}));''')
     assert [h['id'] for h in result['missing'] if h['available']] == ['codex-cli']
     assert all(h['available'] for h in result['future'])
-
-
-def test_effort_qualified_models_group_without_changing_launch_ids():
-    models = [
-        'gemini-3.8-flash-high', 'gemini-3.8-flash-medium',
-        'gemini-3.8-flash-low', 'gemini-4-argon-medium',
-        'gemini-4-argon-high', 'gemini-4-hydrogen-xhigh',
-        'gemini-4-hydrogen-high', 'gemini-pro-orchestrator-g1-pro',
-    ]
-    provider = dict(id='gemini', capabilities=dict(effort_required=True),
-                    efforts=['low', 'medium', 'high', 'xhigh'],
-                    models=[dict(id=m) for m in models])
-    result = node('''const p=''' + json.dumps(provider) + ''';
-      const visible=picker.displayModels(p);
-      console.log(JSON.stringify({ids:visible.map(m=>m.id),
-        labels:visible.map(m=>picker.modelLabel(p,m)),
-        ordinary:picker.displayModels({...p,capabilities:{}},p.models).length}));''')
-    assert result['ids'] == [models[0], models[3], models[5], models[7]]
-    assert result['labels'] == ['gemini-3.8-flash', 'gemini-4-argon',
-                                'gemini-4-hydrogen', 'gemini-pro-orchestrator-g1-pro']
-    assert result['ordinary'] == len(models)
 
 
 def test_local_duplicates_have_distinct_identity_and_removed_recents_are_not_choices():
@@ -178,26 +226,6 @@ def test_dynamic_local_real_controls_keep_route_and_refuse_lost_selection(tour_b
     assert result['disabled'] and result['lost'] and result['blocked']
 
 
-def test_antigravity_provider_tab_uses_existing_gemini_logo(tour_browser):
-    _, evaluate = tour_browser
-    result = evaluate('''(()=>{
-      spawnCatalog={providers:[{id:'gemini',label:'Antigravity',program:'antigravity',
-        models:[{id:'gemini-3.8-flash-high',default:true}],
-        efforts:['low','high'],capabilities:{effort_required:true}}],naming:{},dirs:[]};
-      selFamily='gemini';selProvider=null;selModel=null;selHarness=null;selEffort=null;
-      renderProviderTabs();
-      const tab=providerTabs.querySelector('[data-family="gemini"]');
-      const logo=tab.querySelector('img');
-      return {label:tab.textContent.includes('Antigravity'),
-        src:logo&&logo.getAttribute('src'),
-        className:logo&&logo.className,
-        noExtraFamily:[...providerTabs.querySelectorAll('button')]
-          .filter(button=>button.dataset.family==='gemini').length===1};
-    })()''')
-    assert result == {'label': True, 'src': 'cockpit-assets/google.svg',
-                      'className': 'spawn-brand', 'noExtraFamily': True}
-
-
 def test_picker_defaults_local_search_and_capability_updates_in_browser(tour_browser):
     _, evaluate = tour_browser
     result = evaluate('''(async()=>{
@@ -255,12 +283,18 @@ def test_tool_defaults_follow_harness_and_keep_manual_choices_on_render(tour_bro
       renderProviderTabs();
       const edited=states();
       select('codex');const codex=states();
+      const codexTitle=spawnBrowserUse.title;
+      spawnBrowserUse.click();const codexNotice=spawnStatus.textContent;
       select('deepseek');const dsh=states();
+      const dshNotice=spawnStatus.textContent;
       spawnHarnesses.querySelector('[data-harness="hermes"]').click();const hermes=states();
       spawnHarnesses.querySelector('[data-harness="dsh"]').click();
-      return {claude,edited,codex,dsh,hermes,dshAgain:states()};
+      return {claude,edited,codex,dsh,hermes,dshAgain:states(),codexTitle,codexNotice,dshNotice};
     })()''')
-    assert result == dict(claude=[True, True], edited=[False, True], codex=[True, True],
+    assert "config.toml" in result.pop("codexTitle")
+    assert "chrome-devtools" in result.pop("codexNotice")
+    assert result.pop("dshNotice") == ""
+    assert result == dict(claude=[True, True], edited=[False, True], codex=[True, False],
                          dsh=[False, False], hermes=[True, True], dshAgain=[False, False])
 
 
@@ -299,7 +333,7 @@ def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(
         return {posted,cloudModels,hidden,recent:SpawnPicker.recent(localStorage,SPAWN_RECENT_STORAGE_KEY)};
       }finally{window.fetch=originalFetch;}
     })()''')
-    claude,codex,codex_off,dsh_off,dsh_on,local=result['posted']
+    claude,codex_off,codex,dsh_off,dsh_on,local=result['posted']
     assert result['cloudModels'] == ['claude-fixture']
     assert claude['provider'] == 'claude' and 'effort' not in claude
     assert codex['provider'] == 'codex' and codex['effort']=='high'
@@ -313,6 +347,205 @@ def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(
     assert local['provider'] == 'local-fixture' and local['harness'] == 'example-tool' and local['helper_model'] == 'small'
     assert result['hidden'] and 'tools' not in local
     assert result['recent'][0] == json.dumps(['local-fixture','local-one'],separators=(',',':'))
+
+
+def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      const model={id:'fixture',default:true};
+      openSpawnModal();
+      spawnCatalog={browser_modes:{'claude-code':['off','temporary','personal'],antigravity:[]},
+        providers:[{id:'claude',program:'claude-code',models:[model]},
+          {id:'gemini',program:'antigravity',models:[model]}]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;
+      renderProviderTabs();
+      const initial=spawnToolOptions();
+      spawnBrowserUse.click();
+      const choices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      const opened=spawnBrowserMenu.matches(':popover-open');
+      spawnBrowserChoices[1][1].click();
+      const chosen=spawnToolOptions(),caption=spawnBrowserUse.getAttribute('aria-label');
+      selProvider='gemini';selHarness='antigravity';renderSpawnTools();
+      const limited=spawnBrowserUse.getAttribute('aria-disabled'),reason=spawnBrowserUse.title;
+      spawnCatalog.browser_modes.antigravity=['off','temporary'];renderSpawnTools();
+      const agyChoices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      spawnBrowserChoices[1][1].click();
+      return {initial,choices,opened,chosen,caption,limited,reason,agyChoices,
+        agyPayload:spawnToolOptions(),hasText:spawnBrowserUse.textContent.trim()!==''};
+    })()''')
+    assert result['opened'] and not result['hasText']
+    assert result['choices'] == ['Off','Temporary Chrome','My Chrome']
+    assert result['initial']['tools']['browser_mode'] == 'personal'
+    assert result['chosen']['tools']['browser_mode'] == 'temporary'
+    assert result['caption'] == 'Browser: Temporary Chrome'
+    assert result['limited'] == 'true' and 'Antigravity' in result['reason']
+    assert result['agyChoices'] == ['Off', 'Temporary Chrome']
+    assert result['agyPayload'] == {'tools': {'browser_mode': 'temporary'}}
+
+
+@pytest.mark.parametrize('browser_modes', [False, True])
+def test_wsl_computer_use_is_opt_in_and_uses_managed_screen(tour_browser, browser_modes):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      spawnCatalog={computer_use_transport:'orrery-screen',computer_use:true,
+        providers:[{id:'claude',program:'claude-code',models:[{id:'fixture',default:true}]}]};
+      if(BROWSER_MODES)spawnCatalog.browser_modes={'claude-code':['off','temporary','personal']};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      const initial=spawnToolOptions().tools;
+      spawnComputerUse.click();
+      const selected=spawnToolOptions().tools;
+      spawnCatalog.computer_use=false;
+      spawnCatalog.computer_use_reason='Start Windows Cua Driver.';
+      renderSpawnTools();
+      spawnComputerUse.click();
+      return {initial,selected,blocked:spawnToolOptions().tools,
+        reason:spawnComputerUse.title,disabled:spawnComputerUse.getAttribute('aria-disabled'),
+        visible:!spawnTools.hidden&&!spawnComputerUse.hidden,checked:spawnComputerUse.getAttribute('aria-checked')};
+    })()'''.replace('BROWSER_MODES', json.dumps(browser_modes)))
+    browser = {'browser_mode': 'personal'} if browser_modes else {'browser': {}}
+    assert result == {'initial': browser, 'selected': {**browser, 'screen': {
+        'server': 'orrery-screen', 'access': 'operate'}}, 'blocked': browser,
+        'reason': 'Start Windows Cua Driver.', 'disabled': 'true', 'visible': True, 'checked': 'false'}
+
+
+def test_wsl_gemini_projects_view_control_and_my_chrome(tour_browser):
+    _, evaluate = tour_browser
+    value = evaluate('''(()=>{
+      openSpawnModal();
+      spawnCatalog={computer_use_transport:'orrery-screen',computer_use:true,
+        computer_modes:['off','view','control'],browser_modes:{antigravity:['off','temporary','personal']},
+        providers:[{id:'gemini',program:'antigravity',models:[{id:'fixture',default:true}]}]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      const initial=spawnToolOptions().tools;
+      spawnComputerChoices[1][1].click();
+      const view=spawnToolOptions().tools;
+      spawnComputerChoices[2][1].click();
+      const control=spawnToolOptions().tools;
+      spawnCatalog.computer_use=false;
+      spawnCatalog.computer_modes=['off'];
+      spawnCatalog.computer_use_reason='Start Windows Cua Driver.';
+      renderSpawnTools();
+      return {initial,view,control,disabled:spawnComputerUse.getAttribute('aria-disabled'),
+              reason:spawnComputerUse.title,blocked:spawnToolOptions().tools};
+    })()''')
+    browser = {'browser_mode': 'personal'}
+    assert value == {'initial': browser, 'view': {**browser, 'screen': {
+        'server': 'orrery-screen', 'access': 'read'}}, 'control': {**browser, 'screen': {
+        'server': 'orrery-screen', 'access': 'operate'}}, 'disabled': 'true',
+        'reason': 'Start Windows Cua Driver.', 'blocked': browser}
+
+
+@pytest.mark.parametrize(('modes', 'fallback'), [
+    (['off','temporary','personal'], 'temporary'),
+    (['off','personal'], 'off'),
+])
+def test_new_agent_explains_unavailable_my_chrome_and_uses_fallback(tour_browser, modes, fallback):
+    _, evaluate = tour_browser
+    catalog = {
+        'browser_modes':{'antigravity':modes},
+        'personal_browser_status':{'antigravity':{
+            'reason':'Chrome is not running on Windows. Start Google Chrome.', 'unavailable':True,
+        }},
+        'providers':[{'id':'gemini','program':'antigravity','models':[{'id':'fixture','default':True}]}],
+    }
+    result = evaluate('''(()=>{
+      spawnCatalog=CATALOG;
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      const myChrome=spawnBrowserChoices.find(([mode])=>mode==='personal')[1];
+      const fallback=spawnToolOptions().tools.browser_mode;
+      const notice=spawnStatus.textContent;
+      const disabled=myChrome.disabled;
+      spawnCatalog={...spawnCatalog,personal_browser_status:{}};
+      renderSpawnTools();updateSpawnAvailability();
+      return {fallback,notice,disabled,ready:spawnToolOptions().tools.browser_mode,
+              readyNotice:spawnStatus.textContent};
+    })()'''.replace('CATALOG', json.dumps(catalog)))
+    assert result == {'fallback':fallback, 'disabled':True, 'ready':'personal', 'readyNotice':'',
+                      'notice':'My Chrome: Chrome is not running on Windows. Start Google Chrome.'}
+
+
+@pytest.mark.parametrize(('modes', 'fallback'), [
+    (['off','temporary','personal'], 'temporary'),
+    (['off','personal'], 'off'),
+])
+def test_my_chrome_probe_timeout_updates_the_default_but_respects_manual_choice(tour_browser, modes, fallback):
+    _, evaluate = tour_browser
+    catalog = {
+        'browser_modes': {'antigravity': modes},
+        'providers': [{'id': 'gemini', 'program': 'antigravity', 'models': [{'id': 'fixture', 'default': True}]}],
+    }
+    result = evaluate('''(async()=>{
+      let catalog=CATALOG;
+      const unknown={reason:'ORRERY cannot check Windows Chrome from WSL.',unavailable:false};
+      const stopped={reason:'Chrome is not running on Windows.',unavailable:true};
+      const original=window.fetch;
+      const myChrome=spawnBrowserChoices.find(([mode])=>mode==='personal')[1];
+      const off=spawnBrowserChoices.find(([mode])=>mode==='off')[1];
+      const read=()=>({mode:spawnBrowserUse.dataset.browserMode,disabled:myChrome.disabled,
+        launch:!spawnSubmit.disabled,notice:spawnStatus.textContent});
+      const setStatus=status=>{catalog={...catalog,personal_browser_status:status?{antigravity:status}:{}};};
+      const recheck=async status=>{setStatus(status);await loadSpawnCatalog();return read();};
+      window.fetch=(input,options)=>new URL(input,location.href).pathname==='/telemetry/spawn-catalog'
+        ?Promise.resolve(Response.json(catalog)):original(input,options);
+      try{
+        setStatus(unknown);
+        openSpawnModal();
+        await loadSpawnCatalog();
+        spawnTask.value='Fixture task';
+        updateSpawnAvailability();
+        const initial=read(),route=spawnToolsRoute;
+        const ready=await recheck();
+        const timedOut=await recheck(unknown);
+        myChrome.click();
+        const manual=read();
+        const blocked=await recheck(stopped);
+        off.click();
+        const manualOff=await recheck();
+        return {initial,ready,timedOut,manual,blocked,manualOff,sameRoute:route===spawnToolsRoute};
+      }finally{window.fetch=original;closeSpawnModal();}
+    })()'''.replace('CATALOG', json.dumps(catalog)))
+    unknown = {'mode': fallback, 'disabled': False, 'launch': True,
+               'notice': 'My Chrome: ORRERY cannot check Windows Chrome from WSL.'}
+    ready = {'mode': 'personal', 'disabled': False, 'launch': True, 'notice': ''}
+    assert result == {
+        'initial': unknown, 'timedOut': unknown, 'ready': ready, 'manual': {**unknown, 'mode': 'personal'},
+        'blocked': {'mode': 'personal', 'disabled': True, 'launch': False,
+                    'notice': 'My Chrome: Chrome is not running on Windows.'},
+        'manualOff': {**ready, 'mode': 'off'}, 'sameRoute': True,
+    }
+
+
+def test_browser_off_keeps_the_standard_base_on_current_telemetry(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      const model={id:'fixture',default:true};
+      spawnCatalog={supports_browser_off:true,providers:[
+        {id:'claude',program:'claude-code',models:[model]},
+        {id:'codex',program:'codex-cli',models:[model]},
+        {id:'local-fixture',program:'dsh',locality:'local',models:[model],
+         harnesses:[{id:'dsh',available:true,default:true},{id:'hermes',available:true}]}]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      spawnBrowserUse.click();
+      const claude=spawnToolOptions();
+      providerTabs.querySelector('[data-family="codex"]').click();
+      spawnComputerUse.click();
+      const codex=spawnToolOptions();
+      spawnBrowserUse.click();
+      const codexBrowserOn=spawnToolOptions();
+      providerTabs.querySelector('[data-family="local"]').click();
+      const dsh=spawnToolOptions();
+      spawnHarnesses.querySelector('[data-harness="hermes"]').click();
+      spawnBrowserUse.click();
+      const hermes=spawnToolOptions();
+      return {claude,codex,codexBrowserOn,dsh,hermes};
+    })()''')
+    assert result == {
+        'claude': {'tools': {'mcp': ['cua-driver'], 'browser_off': True}},
+        'codex': {'tools': {'browser_off': True}},
+        'codexBrowserOn': {'tools': {'browser': {}}},
+        'dsh': {'tools': {'browser_off': True}},
+        'hermes': {'tools': {'mcp': ['cua-driver'], 'browser_off': True}},
+    }
 
 
 def test_fresh_spawn_omits_unsupported_tool_options(tour_browser):
@@ -339,6 +572,38 @@ def test_fresh_spawn_omits_unsupported_tool_options(tour_browser):
     assert {'tools', 'base'}.isdisjoint(result['posted'][0])
 
 
+def test_gemini_mark_only_appears_when_catalog_offers_antigravity(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const geminiTab=()=>providerTabs.querySelector('[data-family="gemini"]');
+      const deepseek={id:'deepseek',models:[{id:'deepseek-fixture'}]};
+      const gemini={id:'gemini',label:'Antigravity',program:'antigravity',models:[{id:'gemini-fixture'}]};
+      spawnCatalog={providers:[deepseek,{id:'claude',models:[{id:'claude-fixture'}]}]};
+      renderProviderTabs();
+      const before=Boolean(geminiTab());
+      spawnCatalog.providers.push(gemini);
+      renderProviderTabs();
+      const order=[...providerTabs.querySelectorAll('button')].map(button=>button.dataset.family);
+      const tab=geminiTab(),icon=tab.querySelector('img');
+      const mark={src:icon.getAttribute('src'),mono:icon.classList.contains('mono'),alt:icon.alt,
+        title:tab.title,label:tab.getAttribute('aria-label'),enabled:!tab.disabled};
+      tab.click();
+      const selected=selProvider;
+      spawnCatalog.providers.pop();
+      renderProviderTabs();
+      const after=Boolean(geminiTab()),fallback=selProvider;
+      spawnCatalog.providers=[deepseek,gemini];
+      renderProviderTabs();
+      return {before,after,order,mark,selected,fallback,withoutClaude:selProvider};
+    })()""")
+    assert result == {
+        'before': False, 'after': False, 'selected': 'gemini', 'fallback': 'claude',
+        'order': ['claude', 'codex', 'gemini', 'deepseek', 'local'], 'withoutClaude': 'gemini',
+        'mark': {'src': 'cockpit-assets/google.svg', 'mono': True, 'alt': '',
+                 'title': 'Antigravity', 'label': 'Antigravity', 'enabled': True},
+    }
+
+
 def test_empty_provider_keeps_its_configuration_error_visible(tour_browser):
     _, evaluate = tour_browser
     result = evaluate('''(()=>{
@@ -350,8 +615,104 @@ def test_empty_provider_keeps_its_configuration_error_visible(tour_browser):
     assert result['disabled']
 
 
+def test_gemini_picker_groups_variants_and_submits_the_selected_effort(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(async()=>{
+      const flash='gemini-3.8-flash',neon='gemini-4-neon';
+      const levels=['low','medium','high','xhigh'],flashLevels=levels.slice(0,3);
+      const models=[...flashLevels.map(level=>flash+'-'+level),...levels.map(level=>neon+'-'+level)];
+      const provider={id:'gemini',program:'antigravity',capabilities:{effort_required:true},
+        efforts:levels,models:models.map(id=>({id,default:id===flash+'-high'})),
+        model_efforts:Object.fromEntries(models.map(id=>[id,id.startsWith(flash)?flashLevels:levels]))};
+      spawnCatalog={providers:[provider],naming:{},dirs:[]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;selEffort=null;
+      spawnTask.value='Fixture task';spawnDirPath='/workspace';
+      renderProviderTabs();
+      const rowLabels=()=>[...modelChoices.querySelectorAll('.model-choice-name')].map(el=>el.textContent);
+      const slider=()=>effortChoices.querySelector('input');
+      const state=()=>({rows:rowLabels(),efforts:Number(slider().max)+1,blocked:spawnSubmit.disabled,
+        chosen:modelChoices.querySelector('input:checked')?.value,search:!spawnModelSearch.hidden});
+      const initial=state();
+      modelChoices.querySelector('input[value="'+neon+'-low"]').click();
+      const beforeEffort=state();
+      slider().value=slider().max;slider().dispatchEvent(new Event('input'));
+      const chip=spawnModelButton.title;
+      let posted=null;
+      const original=window.fetch;
+      window.fetch=(url,options)=>{
+        if(String(url)!=='/telemetry/spawn')return original(url,options);
+        posted=JSON.parse(options.body);
+        return Promise.resolve({ok:false,json:async()=>({error:'Fixture'})});
+      };
+      try{await submitSpawn(new Event('submit',{cancelable:true}));}
+      finally{window.fetch=original;}
+      modelChoices.querySelector('input[value="'+flash+'-high"]').click();
+      const changed=state(),cleared=spawnPayloadFromForm().effort||null;
+      spawnPendingSelection={family:'gemini',provider:'gemini',model:neon+'-xhigh',harness:'antigravity',effort:'xhigh'};
+      restoreSpawnSelection();
+      const restored=state(),effort=spawnPayloadFromForm().effort;
+      for(const family of ['argon','boron','carbon','cobalt','oxygen','silicon']){
+        const id='gemini-fixture-'+family+'-high';
+        provider.models.push({id});provider.model_efforts[id]=['high'];
+      }
+      renderProviderTabs();
+      const expanded=state();
+      spawnModelSearch.value='xhigh';spawnModelSearch.dispatchEvent(new Event('input'));
+      return {initial,beforeEffort,posted,chip,changed,cleared,restored,effort,expanded,matches:rowLabels()};
+    })()""")
+    rows = ['gemini-3.8-flash', 'gemini-4-neon']
+    assert result['initial'] == dict(rows=rows, efforts=3, blocked=True, chosen=rows[0]+'-high', search=False)
+    assert result['beforeEffort'] == dict(rows=rows, efforts=4, blocked=True, chosen=rows[1]+'-low', search=False)
+    assert result['posted']['provider'] == 'gemini'
+    assert result['posted']['model'] == rows[1]+'-low' and result['posted']['effort'] == 'xhigh'
+    assert result['chip'].startswith(rows[1]+' · ') and result['chip'].endswith(' · xhigh')
+    assert result['changed'] == result['initial'] and result['cleared'] is None
+    assert result['restored'] == dict(rows=rows, efforts=4, blocked=False, chosen=rows[1]+'-xhigh', search=False)
+    assert result['effort'] == 'xhigh' and result['expanded']['search']
+    assert len(result['expanded']['rows']) == 8 and result['matches'] == [rows[1]]
+
+
+def test_gemini_picker_lists_the_full_cli_catalog_and_launches_fixed_models(tour_browser):
+    _, evaluate = tour_browser
+    standard = ['low', 'medium', 'high']
+    extended = [*standard, 'xhigh']
+    families = {'gemini-3.8-flash': standard, 'gemini-4-neon': extended,
+                'gemini-4-carbon': standard, 'gemini-4-argon': standard, 'gemini-4-hydrogen': extended}
+    fixed = ['gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-argon']
+    levels = {f'{family}-{effort}': choices for family, choices in families.items() for effort in choices}
+    levels.update({model: [] for model in fixed})
+    provider = dict(id='gemini', program='antigravity', models=list(levels),
+                    default_model='gemini-3.8-flash-high', capabilities={'effort_required':True},
+                    efforts=extended, model_efforts=levels)
+    catalog = ob.normalize_spawn_catalog(dict(providers=[provider], naming={}, dirs=[]))
+    result = evaluate("""(async()=>{
+      spawnCatalog=CATALOG;selFamily=null;selProvider=null;selModel=null;selHarness=null;selEffort=null;
+      spawnTask.value='Fixture task';spawnDirPath='/workspace';renderProviderTabs();
+      const rows=[...modelChoices.querySelectorAll('.model-choice-name')].map(el=>el.textContent);
+      const posts=[],original=window.fetch;
+      window.fetch=(url,options)=>{
+        if(String(url)!=='/telemetry/spawn')return original(url,options);
+        posts.push(JSON.parse(options.body));
+        return Promise.resolve({ok:false,json:async()=>({error:'Fixture'})});
+      };
+      const fixed=[];
+      try{
+        for(const name of FIXED){
+          modelChoices.querySelector('input[value="'+name+'"]').click();
+          fixed.push({slider:!!effortChoices.querySelector('input'),blocked:spawnSubmit.disabled});
+          await submitSpawn(new Event('submit',{cancelable:true}));
+        }
+      }finally{window.fetch=original;}
+      return {rows,fixed,posts};
+    })()""".replace('CATALOG',json.dumps(catalog)).replace('FIXED',json.dumps(fixed)))
+    assert result['rows'] == [*families, *fixed]
+    assert result['fixed'] == [dict(slider=False, blocked=False)] * len(fixed)
+    assert [post['model'] for post in result['posts']] == fixed
+    assert all('effort' not in post for post in result['posts'])
+
+
 @pytest.mark.parametrize('width', [1600, 390])
-def test_launcher_and_model_sheet_fit_and_name_options_reset(tour_browser, width):
+def test_launcher_and_model_sheet_fit_and_name_draft_can_be_discarded(tour_browser, width):
     client,evaluate=tour_browser
     client.call('Emulation.setDeviceMetricsOverride',width=width,height=844,deviceScaleFactor=1,mobile=False)
     result=evaluate('''(async()=>{
@@ -372,20 +733,23 @@ def test_launcher_and_model_sheet_fit_and_name_options_reset(tour_browser, width
         spawnRole.value='Review';spawnRole.dispatchEvent(new Event('input'));
         const preview=ncRole.textContent;
         closeSpawnModal();openSpawnModal();await settle();
+        const restored=spawnNameSheet.hidden&&!ncRole.hidden&&spawnRole.value==='Review';
+        const discardFits=within(spawnDiscardDraft);
+        spawnDiscardDraft.click();
         const reset=spawnNameSheet.hidden&&ncRole.hidden&&spawnRole.value==='';
         const before=spawnSubmit.getBoundingClientRect();
         spawnModelButton.click();await settle();
         const range=effortChoices.querySelector('input[type=range]');
         const after=spawnSubmit.getBoundingClientRect();
-        return {normal,options,fieldsFit,preview,reset,helper:within(spawnHelper),sheet:within(spawnModelSheet),
+        return {normal,options,fieldsFit,preview,restored,discardFits,reset,helper:within(spawnHelper),sheet:within(spawnModelSheet),
           launcher:within(spawnLauncher),fixed:before.bottom===after.bottom&&before.left===after.left,
           range:{max:Number(range.max),value:Number(range.value),label:range.getAttribute('aria-valuetext'),
             stops:effortChoices.querySelectorAll('.effort-stop').length,modelFits:modelChoices.scrollWidth<=modelChoices.clientWidth}};
       }finally{window.fetch=originalFetch;}
     })()''')
     assert result['normal'] == dict(name=True, model=True, disabled=True)
-    assert result['options'] == 2 and result['fieldsFit'] and result['reset'] and result['preview']=='Review'
-    assert all(result[k] for k in ['helper','sheet','launcher','fixed'])
+    assert result['options'] == 2 and result['fieldsFit'] and result['preview']=='Review'
+    assert all(result[k] for k in ['restored','discardFits','reset','helper','sheet','launcher','fixed'])
     assert result['range'] == dict(max=5, value=3, label='Default (xhigh)', stops=6, modelFits=True)
 
 
@@ -473,29 +837,31 @@ def test_directory_sheet_scopes_search_to_current_breadcrumb_and_lists_children(
     assert result['requests']==[dict(q='plotter',under=vault),dict(q='later',under=projects),dict(q='plotter',under=projects)]
 
 
-def test_directory_search_proxy_preserves_scope_and_empty_or_repeated_parameters(monkeypatch):
+def test_directory_search_keeps_its_scope_and_answers_malformed_queries(monkeypatch):
+    """The picker's search is answered by the backend, not proxied to the dashboard."""
+    import orrery_backend as ob
     from aiohttp import ClientSession, web
     from aiohttp.test_utils import TestClient, TestServer
 
     async def run():
-        async def echo(request):
-            return web.json_response(list(request.query.items()))
+        async def unreachable(request):
+            raise AssertionError('folder search must not reach the dashboard')
 
         upstream=web.Application()
-        upstream.router.add_get('/api/fs/dir-search', echo)
+        upstream.router.add_get('/api/fs/dir-search', unreachable)
         async with TestServer(upstream) as source, ClientSession() as session:
             monkeypatch.setattr(ob,'DASHBOARD_URL',str(source.make_url('')).rstrip('/'))
             app=web.Application()
             app[ob.HTTP_SESSION_KEY]=session
             app[ob.TMUX_BIN_KEY]='unused'
-            app.router.add_get('/telemetry/fs/dir-search',ob.proxy_dashboard)
+            app.router.add_get('/telemetry/fs/dir-search',ob.serve_fs_dir_search)
             async with TestClient(TestServer(app)) as client:
                 params=[('q',''),('under','/Work/Code Projects'),('under','')]
                 async with client.get('/telemetry/fs/dir-search',params=params) as response:
-                    assert response.status==200
+                    assert response.status==400
                     return await response.json()
 
-    assert asyncio.run(run())==[['q',''],['under','/Work/Code Projects'],['under','']]
+    assert asyncio.run(run())=={'error':'QUERY_INVALID'}
 
 
 @pytest.mark.parametrize('provider,levels', [
@@ -583,11 +949,12 @@ def test_model_ids_are_used_in_sheet_chip_helper_and_roster(tour_browser):
         helper_models:[{id:'raw-helper-id',label:'Friendly helper'}]}],naming:{},dirs:[]};
       selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
       const a={name:'FixtureModel',category:'agent',running:true,provider:'openai',model:'Friendly display',model_raw:'raw-model-id'};
-      currentAgents=[a];rosterEl.append(tileFor(a));
+      currentAgents=[a];tileFor(a);
+      const rosterModel=document.querySelector('[data-agent="FixtureModel"] .roster-model');
       return {notes:modelChoices.querySelectorAll('.model-choice-note').length,tooltip:modelChoices.querySelector('.model-choice').title,name:modelChoices.querySelector('.model-choice-name').textContent,harnessHidden:spawnHarnesses.hidden,
         chip:spawnModelLabel.textContent,
         helper:[...spawnHelper.options].map(o=>o.textContent),provider:providerTabs.querySelector('[data-family=codex]').getAttribute('aria-label'),
-        case:getComputedStyle(document.querySelector('[data-agent="FixtureModel"] .pill.model')).textTransform,roster:document.querySelector('[data-agent="FixtureModel"] .pill.model')?.textContent,rosterTooltip:document.querySelector('[data-agent="FixtureModel"] .pill.model')?.title};
+        case:getComputedStyle(rosterModel).textTransform,roster:rosterModel.textContent,rosterTooltip:rosterModel.title};
     })()''')
     assert result['name']==result['chip']=='raw-model-id'
     assert result['roster']=='Friendly display' and 'raw-model-id' in result['rosterTooltip']
@@ -647,53 +1014,6 @@ def test_own_null_effort_metadata_keeps_provider_default_unresolved(model,fields
     result=node('const SpawnPicker=picker;let selHarness="hermes",selEffort=null;'+functions+
         '\nconst p='+json.dumps(provider)+';console.log(JSON.stringify(effectiveSpawnEffort(p,"fixture")));')
     assert result is None
-
-
-def test_antigravity_picker_separates_model_family_and_effort(tour_browser):
-    _, evaluate = tour_browser
-    result = evaluate('''(()=>{
-      const ids=['gemini-3.8-flash-high','gemini-3.8-flash-medium','gemini-3.8-flash-low',
-        'gemini-4-argon-medium','gemini-4-argon-high',
-        'gemini-4-hydrogen-xhigh','gemini-4-hydrogen-high',
-        'gemini-pro-orchestrator-g1-pro'];
-      const modelEfforts=Object.fromEntries(ids.map(id=>[id,
-        id.includes('hydrogen')||id.endsWith('g1-pro')?['low','medium','high','xhigh']:['low','medium','high']]));
-      spawnCatalog={providers:[{
-        id:'gemini',label:'Antigravity',program:'antigravity',
-        capabilities:{effort_required:true},
-        models:ids.map((id,i)=>({id,default:i===0})),
-        efforts:['low','medium','high','xhigh'],model_efforts:modelEfforts,
-        harnesses:[{id:'antigravity',label:'antigravity',available:true,default:true}]
-      }],naming:{},dirs:[]};
-      selFamily='gemini';selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
-      selHarness=null;selEffort=null;renderProviderTabs();
-      const labels=[...modelChoices.querySelectorAll('.model-choice-name')].map(e=>e.textContent);
-      const before={disabled:spawnSubmit.disabled,payload:spawnPayloadFromForm(),
-        hint:document.getElementById('spawnHarnessHint').textContent,
-        summary:document.getElementById('spawnSummary').textContent};
-      const range=effortChoices.querySelector('input[type=range]');
-      range.value=0;range.dispatchEvent(new Event('input'));
-      const chosen={disabled:spawnSubmit.disabled,payload:spawnPayloadFromForm()};
-      const hydrogen=[...modelChoices.querySelectorAll('input[name=spawnModel]')]
-        .find(e=>e.value==='gemini-4-hydrogen-xhigh');
-      hydrogen.click();
-      return {labels,before,chosen,after:spawnPayloadFromForm(),
-        afterHint:document.getElementById('spawnHarnessHint').textContent,
-        sliderMax:effortChoices.querySelector('input[type=range]').max};
-    })()''')
-    assert result['labels'] == ['gemini-3.8-flash', 'gemini-4-argon',
-                                'gemini-4-hydrogen', 'gemini-pro-orchestrator-g1-pro']
-    assert result['before']['disabled']
-    assert 'effort' not in result['before']['payload']
-    assert result['before']['hint'] == 'For gemini-3.8-flash'
-    assert 'gemini-3.8-flash-high' not in result['before']['summary']
-    assert not result['chosen']['disabled']
-    assert result['chosen']['payload']['model'] == 'gemini-3.8-flash-high'
-    assert result['chosen']['payload']['effort'] == 'low'
-    assert result['after']['model'] == 'gemini-4-hydrogen-xhigh'
-    assert result['after']['effort'] == 'low'
-    assert result['afterHint'] == 'For gemini-4-hydrogen'
-    assert result['sliderMax'] == '3'
 
 
 def test_required_effort_requires_explicit_choice_before_button_and_post(tour_browser):

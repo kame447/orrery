@@ -1,0 +1,86 @@
+ObjC.import("AppKit");
+
+// Used by the desktop shell in its GUI session and by the local browser backend.
+const unit = 1024 * 1024;
+const maxFiles = 5;
+const imageTypes = {jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp"};
+
+function copiedPaths(clipboard) {
+  const items = clipboard.pasteboardItems;
+  const paths = [];
+  if (!items.isNil()) {
+    for (let i = 0; i < items.count; i++) {
+      const value = items.objectAtIndex(i).stringForType("public.file-url");
+      if (value.isNil()) continue;
+      const url = $.NSURL.URLWithString(value);
+      if (url.isNil() || !url.isFileURL || url.path.isNil()) continue;
+      const host = ObjC.unwrap(url.host);
+      if (host && host !== "localhost") continue;
+      paths.push(ObjC.unwrap(url.path));
+    }
+  }
+  return paths;
+}
+
+function fileSnapshot(path, remaining) {
+  if (!path.startsWith("/")) return null;
+  const attributes = $.NSFileManager.defaultManager.attributesOfItemAtPathError(path, null);
+  if (attributes.isNil() ||
+      ObjC.unwrap(attributes.objectForKey($.NSFileType)) !== ObjC.unwrap($.NSFileTypeRegular)) return null;
+  const size = Number(ObjC.unwrap(attributes.objectForKey($.NSFileSize)));
+  if (!size || size > remaining) return {path};
+  // O_RDONLY | O_NONBLOCK | O_NOFOLLOW on macOS.
+  const fd = $.open(path, 0x0004 | 0x0100);
+  if (fd < 0) return {path};
+  const file = $.NSFileHandle.alloc.initWithFileDescriptorCloseOnDealloc(fd, true);
+  try {
+    const data = file.readDataOfLength(remaining + 1);
+    if (data.isNil() || !data.length || data.length > remaining) return {path};
+    const name = path.split("/").pop();
+    const extension = name.split(".").pop().toLowerCase();
+    const type = Object.prototype.hasOwnProperty.call(imageTypes, extension) ? imageTypes[extension] : "";
+    return {bytes: data.length, attachment: {name, type, data: ObjC.unwrap(data.base64EncodedStringWithOptions(0))}};
+  } finally {
+    file.closeFile;
+  }
+}
+
+function imageSnapshot(clipboard) {
+  let data = clipboard.dataForType("public.png");
+  if (data.isNil()) {
+    const tiff = clipboard.dataForType("public.tiff");
+    if (tiff.isNil()) return {};
+    if (tiff.length > 96 * unit) return {skipped: 1};
+    const pixels = $.NSBitmapImageRep.imageRepWithData(tiff);
+    if (pixels.isNil() || pixels.pixelsWide * pixels.pixelsHigh > 24000000) return {skipped: 1};
+    data = pixels.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+  }
+  if (data.isNil() || !data.length) return {skipped: 1};
+  if (data.length > 10 * unit) return {oversized: 1};
+  return {attachments: [{name: "Clipboard image.png", type: "image/png",
+    data: ObjC.unwrap(data.base64EncodedStringWithOptions(0))}]};
+}
+
+function run(argv) {
+  const clipboard = $.NSPasteboard.generalPasteboard;
+  const changeCount = Number(clipboard.changeCount) || 0;
+  const files = copiedPaths(clipboard);
+  if (argv[0] !== "snapshot") return JSON.stringify({changeCount, files});
+  const out = {changeCount, attachments: [], paths: [], skipped: 0};
+  if (!changeCount) return JSON.stringify(out);
+  if (!files.length) return JSON.stringify({...out, ...imageSnapshot(clipboard)});
+  ObjC.bindFunction("open", ["int", ["char *", "int"]]);
+  let remaining = 50 * unit;
+  for (const path of files.slice(0, maxFiles)) {
+    let item;
+    try { item = fileSnapshot(path, remaining); } catch (_) { item = {path}; }
+    if (item?.attachment) {
+      out.attachments.push(item.attachment);
+      remaining -= item.bytes;
+    } else if (item?.path) {
+      out.paths.push(item.path);
+    }
+  }
+  out.skipped = files.length - out.paths.length - out.attachments.length;
+  return JSON.stringify(out);
+}

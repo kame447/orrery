@@ -6,31 +6,59 @@
 
 ## Install or update with one line
 
-In a Mac terminal, or inside WSL2 Ubuntu on Windows, run this one line. It installs both orrery-telemetry and the cockpit, checks that they work (doctor, and a selftest that sends Mail both ways), then starts the cockpit **in the background**, prints its URL and opens the browser. The command returns to the prompt, so you can continue preparing your chosen provider in the same terminal. Where ORRERY is already (partly) installed, the same line updates it (telemetry only, an old version, an old checkout without setup.sh, a detached HEAD).
+On macOS, Ubuntu 24.04 or later, or Ubuntu in WSL2 on Windows, [prepare your system](#before-you-start) and run the shared installer below. Open the printed `Open:` URL (default `http://127.0.0.1:8791/cockpit.html`) and check for **Your first flight**. The line `ORRERY's base is ready` means doctor and the Mail round-trip, reservation, and dashboard selftests passed. If a check warns or fails, use the message to find the matching step under [When something is missing](#when-something-is-missing).
+
+The installer installs both components, runs the doctor and selftest, and starts the cockpit in the background. The same command updates an existing installation.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
 ```
 
-- **What is trusted and what runs**: only GitHub's `gyroid-eth/orrery` and `gyroid-eth/orrery-telemetry` (a checkout whose origin is not exactly one of these is left alone, and the setup stops). What runs: `get.sh`, the cockpit's `scripts/setup.sh`, orrery-telemetry's `scripts/install.sh`, and uv's official installer only when uv is missing
-- **Look without changing anything**: `curl -fsSL …/get.sh | bash -s -- --check` (prerequisites and the plan), `… | bash -s -- --dry-run` (plus the installer's preview of the 4 changes). Neither writes to your home folder (what they download goes to a temporary folder that is removed)
+- **What is trusted and what runs**: only GitHub's `gyroid-eth/orrery` and `gyroid-eth/orrery-telemetry` (a checkout whose origin is not exactly one of these is left alone, and the setup stops). What runs: `get.sh`, the cockpit's `scripts/setup.sh`, orrery-telemetry's `scripts/install.sh`, and uv's official installer when needed
+- **Review before applying**. `curl -fsSL …/get.sh | bash -s -- --check` (prerequisites and the plan), `… | bash -s -- --dry-run` (plus the installer's preview of the 4 changes). These modes leave user settings unapplied and use a temporary folder for downloads.
 - **CI and scripts that use the exit code**: `curl | bash` can return 0 when the download fails, so save first: `curl -fsSL …/get.sh -o get.sh && bash get.sh --yes`
-- Prerequisites (git, tmux, curl, uv, Python 3.11+) are checked at once. Missing git / tmux / curl stop it with nothing changed and the line that installs them. uv and Python need no sudo, so they go into the plan (your shell profile is not changed)
-- Before changing anything it shows one plan; **type `yes` and Enter** once. Four things change: `~/.claude.json` (MCP), `~/.claude/settings.json` (hooks and permissions), `~/.codex/AGENTS.md` (a global block for all your Codex work), and the project's `CLAUDE.md` (a block). Each is backed up first (the folders and background services it adds besides these 4 are listed in [What is installed, and what changes](#what-is-installed-and-what-changes)). `--ask-each` also shows each change and asks; `--yes` does not ask (you have read the plan) (`… | bash -s -- --ask-each`)
+- The entry script `get.sh` checks prerequisites such as git, tmux, curl, and Python 3.11 or later before fetching the source. Running `scripts/setup.sh` directly also checks prerequisites. An interpreter already installed through uv works. If no compatible Python is found, setup prints a command to install the missing prerequisites and stops. For example, it suggests `brew install python@3.12` on macOS or `sudo apt update && sudo apt install -y python3` on Ubuntu
+- If uv itself is missing or cannot run, setup adds it to the plan and installs it in `~/.local/bin` after approval, without sudo (your shell profile is not changed)
+- Review the plan and **type `yes` and press Enter** yourself to proceed. The installer has up to four user settings changes: Claude MCP and settings, Claude user instructions, and Codex user instructions. Some versions of the shared setup plan still mention the working folder's `CLAUDE.md`. Current Telemetry writes the Claude block to the user instructions. Use `--ask-each` for item-by-item previews. Use `--yes` only when you have read and chosen to accept the whole plan. [Consent and paths](instruction-migration.md#consent)
+- Use `--no-start` to complete setup and checks while skipping cockpit startup or restart. `ORRERY_NO_OPEN=1` only skips opening the browser after startup. Set `ORRERY_COCKPIT_TMUX_SOCKET` to choose a dedicated tmux socket (default `orrery-cockpit`). [Startup settings](configuration.md#runtime--build-variables)
 - The folder agents work in is `~/orrery-work` unless you say otherwise (no question; the plan shows it). Another folder: `… | bash -s -- --project-key ~/my-project`
 - The cockpit runs in a tmux server of its own (`tmux -L orrery-cockpit`), apart from the agents' tmux, so it never shows up as an agent. Its output: `tmux -L orrery-cockpit attach` (Ctrl-b, d to leave). Stop it: `tmux -L orrery-cockpit kill-server`. Start it again: the same line. On an update, a cockpit this setup started is restarted on the new version (any other cockpit is left running, with a note)
 - The 2 test agents the selftest makes are not shown in the cockpit's roster and network (the dashboard still lists them)
 - The doctor's exit status decides (anything but 0 is shown and is not ready). A run whose update failed is never ready either, even if you start what you have
-- At the end it shows the results of the 4 settings changes, the Mail action, and doctor/selftest. When the shared checks pass, the final message starts with `ORRERY's base is ready`. It names a detected Claude/Codex CLI, but does not verify its sign-in or an API connection. DeepSeek/Local users continue with the initial setup and launch check below
+- At the end it shows the results of the 4 settings changes, the Mail action, and doctor/selftest. When the shared checks pass, the final message starts with `ORRERY's base is ready`. It names a detected Claude/Codex CLI, but does not verify its sign-in or an API connection. OpenCode Go, DeepSeek, and Local users continue with the initial setup and launch check below
 - If a cockpit of another version that this setup did not start is already running, it is not stopped; you are told to press Ctrl-C in its window and run the same line again
 - **When something fails**: a check that fails before you type yes means the setup changed nothing (what `get.sh` did before it stays, and the screen says so: a newly downloaded cockpit checkout, or git data fetched into an old one). After that, **nothing is rolled back**: you get a table of what changed since the first attempt and the line that carries on (the first attempt's record, in `~/.orrery-install/`, is kept until a run passes every check). There is no command to go back to the previous version
-- To uninstall a new install, use the printed `<orrery-telemetry checkout>/scripts/uninstall.sh` (the Mail database stays unless `--purge-data`; the 2 checkouts, uv and Python stay). To uninstall, see [Uninstall](../../README.en.md#uninstall) in the README. **Do not use it to undo an update**: it removes the whole install
+- To uninstall a new install, use the printed `<orrery-telemetry checkout>/scripts/uninstall.sh` (the Mail database stays unless `--purge-data`; the 2 checkouts, uv and Python stay). To uninstall, see [Uninstall the shared install](#uninstall-the-shared-install). **Do not use it to undo an update**: it removes the whole install
+
+### Before you start
+
+- **macOS** with Homebrew installed. Run `brew install curl git tmux python@3.13`. Use the `lsof` included with macOS.
+- **Ubuntu / WSL2**. In the Ubuntu shell, run `sudo apt update && sudo apt install -y ca-certificates curl git tmux python3 python3-venv xz-utils`. For Hermes, also run `sudo apt install libatomic1`.
+
+Install **Python 3.11 or later**. An interpreter installed through uv also works.
+
+### Add the features you use
+
+Set up the features you want after the base install. Each guide covers the first launch that verifies your CLI login or API connection.
+
+| Feature | What to prepare and where to start |
+| --- | --- |
+| Claude Code / Codex CLI | Install and sign in to your chosen CLI. [Mac](#mac) / [WSL](#windows-11) |
+| Gemini (Antigravity) | The shared install includes the integration files. Install and sign in to Antigravity CLI (`agy`), then choose **Antigravity** and a model in the cockpit’s NEW AGENT form on macOS or WSL. [Gemini setup guide](antigravity.md) |
+| OpenCode Go (dsh or Hermes) | Prepare the OpenCode Go key, connection, and allowed folders. dsh uses Node.js 24.2 or later. [API setup](native-setup.md#opencode-go) |
+| DeepSeek / Local (dsh or Hermes) | Prepare the API connection, model, and required key and key store. dsh uses Node.js 24.2 or later. [API setup](native-setup.md) |
+| Computer use | Install Cua Driver 0.55.0 separately from the publisher and grant OS screen recording and interaction permissions. [Install and verify the signature](computer-use.md#driver-setup) · [Disable telemetry and update checks](computer-use.md#driver-privacy) · [Troubleshoot availability](troubleshooting.md#computer-use-unavailable) |
+| Browser use | Set up Chrome and the connection for your harness. [Browser setup and approvals](delegation.md#browser-and-computer-use-what-is-reachable-and-what-a-person-does) |
+| Phone | Configure Tailscale and check which devices can reach the reader. [Phone access](mobile.md) |
+| ChatGPT MCP | Pair the read-only adapter (default port 8792) and connect a dedicated tunnel and workspace. [ChatGPT MCP](chatgpt-mcp.md) |
+| Obsidian research set | Add Obsidian, a research vault, and the research skill. [Research set](research-set.md) |
+| Codex App | Set up Codex App and the required CLI, install the plugin, and review the hooks. [Codex App integration](codex-app.md) |
 
 ### First-time setup for DeepSeek, dsh, and Hermes
 
-The update above does not add missing API keys or connection settings. The cockpit has no API-key entry screen. Prepare the connection in ORRERY Telemetry, then select it in the cockpit.
+The update above does not add missing API keys or connection settings. The cockpit has no API-key entry screen. Prepare the connection in ORRERY Telemetry, then select it in the cockpit. OpenCode Go uses the same guide to prepare its key and connection.
 
-1. Open Telemetry's [initial setup guide](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.en.md) and add dsh, Hermes, or both from your Telemetry source folder.
+1. Open Telemetry's [initial setup guide](native-setup.md) and add dsh, Hermes, or both from your Telemetry source folder.
 2. For DeepSeek, create an API key or use an existing one. If it is not already saved on this computer, follow the OS-specific steps to save it. For Local, prepare a compatible server's connection details and its own access key. The current ORRERY path requires a key reference; Hermes also requires HTTPS. Check the compatibility requirements in the same setup guide.
 3. Review and enable the connection settings following the guide, then run the final install command yourself once to apply them to Telemetry.
 4. Return to the cockpit and select your configured `Model` and `Harness` in `+ NEW AGENT`.
@@ -73,16 +101,18 @@ The rest of this section installs step by step by hand.
 
 This section takes you from installing ORRERY on your Mac or Windows 11 PC to opening the cockpit in a browser. After the shared installation, follow only the preparation steps for your chosen provider. Each command is in its own code block. This procedure uses the browser, including on a Mac, rather than the desktop app (`ORRERY.app`). For building or keeping the app running, see "Requirements" and the sections after it.
 
-**Choose a provider first**: choose Claude Code, Codex CLI, DeepSeek, or Local models. Each has its own requirements.
+**Choose a provider first**: choose Claude Code, Codex CLI, Gemini, OpenCode Go, DeepSeek, or Local models. Each has its own requirements.
 
 | Provider family | What to prepare | Steps |
 | --- | --- | --- |
 | Claude Code | Claude Code CLI and sign-in | [Mac](#mac) / [WSL](#windows-11) |
 | Codex CLI | Codex CLI and sign-in | [Mac](#mac) / [WSL](#windows-11) |
-| DeepSeek | An API key and API balance, dsh or Hermes, and connection settings | [API setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.en.md) |
-| Local models | Compatible API URL, model ID, server-specific key, dsh or Hermes, and connection settings | [API setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.en.md) |
+| Gemini | Antigravity CLI (`agy`) and sign-in | [Gemini setup guide](antigravity.md) |
+| OpenCode Go | An OpenCode Go key, connection, allowed folders, and dsh or Hermes | [API setup](native-setup.md#opencode-go) |
+| DeepSeek | An API key and API balance, dsh or Hermes, and connection settings | [API setup](native-setup.md) |
+| Local models | Compatible API URL, model ID, server-specific key, dsh or Hermes, and connection settings | [API setup](native-setup.md) |
 
-DeepSeek and Local do not require a Claude or ChatGPT login. Start with either dsh or Hermes. Node.js 24.2 or newer is needed for dsh; Hermes alone does not need `--dsh-node`. API launches currently support the DeepSeek/Local × dsh/Hermes combinations in Mail legacy mode, rather than arbitrary API and harness combinations.
+OpenCode Go, DeepSeek, and Local do not require a Claude or ChatGPT login. Start with either dsh or Hermes. Node.js 24.2 or newer is needed for dsh; Hermes alone does not need `--dsh-node`. API launches currently support the OpenCode Go and DeepSeek/Local × dsh/Hermes combinations in Mail legacy mode, rather than arbitrary API and harness combinations.
 
 **Accounts for Claude Code / Codex users**: prepare an account that can sign in to the CLI you choose. Claude Code needs a paid Claude plan (Pro, Max, Team, Enterprise) or a Console account, and **the free claude.ai plan does not include it** ([official setup page](https://code.claude.com/docs/en/setup)). Codex signs in with a ChatGPT account ([official README](https://github.com/openai/codex)). We have checked that even a free ChatGPT plan runs a full agent-to-agent word-chain game with the light model `gpt-6-luna` (its usage allowance is small). The agents' default model is chosen from the models that account can use. If you choose Claude Code or Codex, decide which CLI to use before continuing to sign-in.
 
@@ -94,11 +124,14 @@ So you can check before installing it on your own computer, here is what is inst
 
 | Where | What |
 | --- | --- |
-| `~/orrery`, `~/orrery-telemetry` | ORRERY's source |
+| `~/orrery` | Cockpit source, including the start and update scripts |
+| `~/orrery-telemetry` | Source for Telemetry, Mail, hooks, and the installer. The installed copy runs from `~/.agentstack` |
 | `~/.agentstack` | the parts that actually run, their settings, and Mail's records |
 | `~/.orrery`, `~/.orrery-install` | screen history and settings, and install records |
 | `~/orrery-work` | the agents' work folder (`--project-key` or the research set can make it another folder) |
 | `uv` in `~/.local/bin` | a Python tool (installed only if missing) |
+
+By default the cockpit uses port 8791, Telemetry uses 8770, and a new Mail install uses 18765. Mail and reservations follow the project setting. The installed settings file is `~/.agentstack/env.sh`.
 
 **Settings it adds to (the previous content is kept as a backup)**
 
@@ -109,21 +142,12 @@ So you can check before installing it on your own computer, here is what is inst
 | `~/.claude/skills`, `~/.codex/skills` | links to ORRERY's skills (`delegate`, `log`) |
 | `~/.codex/AGENTS.md` | ORRERY's instructions (only the block between markers) |
 | `~/.codex/config.toml` | the Codex plugin and its hook approvals (only if you do [Install the Codex plugin](#install-the-codex-plugin-if-you-use-codex)) |
-| `CLAUDE.md` in the work folder | ORRERY's instructions (a block; the existing content stays as it is) |
-| Mac: `~/Library/LaunchAgents` / Ubuntu: `~/.config/systemd/user` | entries that run Mail and Telemetry in the background (the cockpit is not registered here; it runs in its own tmux server, `tmux -L orrery-cockpit`) |
+| `$CLAUDE_CONFIG_DIR/CLAUDE.md` (default `~/.claude/CLAUDE.md`) | ORRERY's Claude user instructions (marked block) |
+| Mac: `~/Library/LaunchAgents` / Ubuntu: `~/.config/systemd/user` | entries that run Telemetry, Mail, and the Mail watcher in the background (the cockpit is not registered here; it runs in its own tmux server, `tmux -L orrery-cockpit`) |
 
-**Not changed**: `~/.zshrc` and `~/.bashrc` (ORRERY does not edit them; PATH lines for Claude Code or Codex are ones you add yourself), anything outside your home folder (except the work folder's `CLAUDE.md` and the backup placed next to it, including a Windows-side vault made the work folder by the research set), and Windows settings. Codex or Claude Code installed on Windows is not affected either: with this procedure's default locations (unless you point `CODEX_HOME`, `AGENTSTACK_CLAUDE_SETTINGS` or `AGENTSTACK_CLAUDE_JSON` at the Windows side, and do not share `~/.codex` or `~/.claude` with Windows through a link or similar), ORRERY writes settings only inside the Ubuntu home (`~/.codex`, `~/.claude`) and does not touch the Windows-side `C:\Users\…\.codex` or `.claude` (the research set's vault is on the Windows side, so if you open that vault with Windows' Claude Code, it also reads the ORRERY block in its `CLAUDE.md`). The screens and Mail listen only on `127.0.0.1` (inside this computer) and cannot be reached from outside.
+By default, Claude and Codex user settings live in the home directory of the operating system where setup runs. For WSL2 that is the Ubuntu home. If you override the settings locations, review those paths before approval. ORRERY leaves shell dotfiles alone. The cockpit and Mail bind to `127.0.0.1` by default. [Instruction migration](instruction-migration.md)
 
-**Uninstall**: if you installed the Codex plugin, **first** remove it with `~/orrery-telemetry/scripts/uninstall-codex-app-integration.sh` (its record is inside `~/.agentstack`, so it cannot be removed once that is gone). Then follow [Uninstall](../../README.en.md#uninstall) in the README (`~/.agentstack/bin/agentstack-uninstall --purge-data` removes `~/.agentstack`, the background entries and the skill links, and takes back what was added to `~/.claude/settings.json` and `~/.claude.json`; then stop the cockpit and run `rm -rf ~/orrery ~/orrery-telemetry`). The ORRERY blocks in `~/.codex/AGENTS.md` and in the work folder's `CLAUDE.md` stay; delete what is between the markers by hand if you do not want them. All of the source is public on GitHub ([orrery](https://github.com/gyroid-eth/orrery), [orrery-telemetry](https://github.com/gyroid-eth/orrery-telemetry)).
-
-### 0. Obsidian (when you use it)
-
-If you will use ORRERY together with Obsidian (a note-taking app), install Obsidian first. If you will not, skip to "Mac" or "Windows 11" (ORRERY works without Obsidian).
-
-- **Mac**: download the Mac version from https://obsidian.md/ and move it to Applications
-- **Windows 11**: download the Windows installer from https://obsidian.md/ and run it. Install Obsidian on the **Windows side** (not inside the WSL2 Ubuntu)
-
-**Check**: start Obsidian. When it shows the screen for choosing a vault (with "Create new vault", "Open folder as vault" and so on), you are ready.
+For removal, see [Uninstall the shared install](#uninstall-the-shared-install).
 
 ### Mac
 
@@ -150,8 +174,10 @@ eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
 ```bash
-brew install tmux
+brew install curl git tmux python@3.13 xz
 ```
+
+Use the `lsof` included with macOS.
 
 **Check**: these two commands each print a version (a line such as `Homebrew 4.…` and `tmux 3.…`).
 
@@ -165,15 +191,11 @@ tmux -V
 
 **2. ORRERY**
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
-```
-
-A plan appears. Read it, type `yes`, and press Enter. It takes from tens of seconds to a few minutes, and the cockpit opens in your browser. If something is missing (git, tmux, curl), it changes nothing, stops, and shows how to install it. When it stops, run the one "how to continue" line it shows.
+Run the [shared installer](#install-or-update-with-one-line) and check the completion message and cockpit in your browser.
 
 **3. If you use Claude Code / Codex: install and sign in to your CLI**
 
-If you only use DeepSeek or Local, skip these CLI steps and follow [API setup](#first-time-setup-for-deepseek-dsh-and-hermes). No Claude or ChatGPT login is needed. The instructions below are for Claude Code/Codex users; install only the one you use on your Mac.
+If you only use OpenCode Go, DeepSeek, or Local, skip these CLI steps and follow [API setup](#first-time-setup-for-deepseek-dsh-and-hermes). No Claude or ChatGPT login is needed. The instructions below are for Claude Code/Codex users; install only the one you use on your Mac.
 
 **Codex** (the commands are from Codex's official README)
 
@@ -246,8 +268,10 @@ wsl --set-version Ubuntu 2
 **From here on, type everything in the Ubuntu window** (`username@PC:~$`). Install the tools (nothing happens if they are already there):
 
 ```bash
-sudo apt update && sudo apt install -y git tmux curl
+sudo apt update && sudo apt install -y ca-certificates curl git tmux python3 python3-venv lsof xz-utils
 ```
+
+For Hermes, also run `sudo apt install libatomic1`.
 
 **Check**: this prints the versions of git, tmux and curl on three lines.
 
@@ -257,15 +281,11 @@ git --version && tmux -V && curl --version | head -n 1
 
 **2. ORRERY**
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash
-```
-
-A plan appears. Read it, type `yes`, and press Enter. It takes from tens of seconds to a few minutes, and the cockpit URL (`http://127.0.0.1:8791/cockpit.html`) is printed. If your Windows browser does not open by itself, paste that URL into it. If something is missing, it changes nothing and stops, so run the one "how to continue" line it shows.
+Run the [shared installer](#install-or-update-with-one-line) from Ubuntu, then open the reported URL in your Windows browser.
 
 **3. If you use Claude Code / Codex: install and sign in to your CLI**
 
-If you only use DeepSeek or Local, skip these CLI steps and follow [API setup](#first-time-setup-for-deepseek-dsh-and-hermes). No Claude or ChatGPT login is needed. The instructions below are for Claude Code/Codex users; install only the one you use **inside Ubuntu**. Do not use a Windows-side CLI.
+If you only use OpenCode Go, DeepSeek, or Local, skip these CLI steps and follow [API setup](#first-time-setup-for-deepseek-dsh-and-hermes). No Claude or ChatGPT login is needed. The instructions below are for Claude Code/Codex users; install only the one you use **inside Ubuntu**. Do not use a Windows-side CLI.
 
 **Codex** (the commands are from Codex's official README. A `codex` from Windows' npm (`/mnt/c/...`) does not work from WSL)
 
@@ -315,7 +335,18 @@ Sign in (if no browser opens, paste the URL it shows into your Windows browser),
 
 If you chose Claude Code or Codex, you can now start that agent from `+ NEW AGENT` in the cockpit. If you use Obsidian, continue with "Using it with Obsidian". If you use Codex, also do "[Install the Codex plugin](#install-the-codex-plugin-if-you-use-codex)" after that (now, if you do not use Obsidian).
 
+### 0. Obsidian (when you use it)
+
+If you want to use Obsidian, set it up after you have opened the cockpit in your browser.
+
+- **Mac**: download the Mac version from https://obsidian.md/ and move it to Applications
+- **Windows 11**: download the Windows installer from https://obsidian.md/ and run it. Install Obsidian on the **Windows side** (not inside the WSL2 Ubuntu)
+
+**Check**: start Obsidian. When it shows the screen for choosing a vault (with "Create new vault", "Open folder as vault" and so on), you are ready.
+
 ### Using it with Obsidian
+
+If an agent works in an Obsidian vault, its work logs, paper notes, and tasks can be Markdown files you can see in Daily Note and Kanban. Select a note path from the cockpit terminal to open it. ORRERY works without Obsidian. Use the [public demo vault](https://github.com/gyroid-eth/orrery-demo-vault) to practice, or [set an existing vault as the work folder](#change-the-work-folder). The [research set](research-set.md) includes the vault and the [digest-paper add-on](https://github.com/gyroid-eth/orrery-digest-paper). In the reading-note workflow, Claude writes the note and Codex checks it against the paper and figures. There is also a Zotero variant.
 
 The same on Mac and Windows (on Windows, type it in the Ubuntu window). This installs the research set: digest-paper, which turns papers into reading notes, and a practice Obsidian vault. Choose **one** of the two lines: the English vault and requests (`--lang en`), or the Japanese ones (no option).
 
@@ -365,7 +396,7 @@ These are the steps without the one line above: you get the repository and insta
 
 #### 0. Install orrery-telemetry first
 
-ORRERY cockpit reads the agent list, NEW AGENT (spawn), Mail, and usage quota from [ORRERY Telemetry](https://github.com/gyroid-eth/orrery-telemetry) (the repository is named orrery-telemetry; it was formerly called AgentStack, and the `AGENTSTACK_*` environment variables and `~/.agentstack` are remnants of that name). **Finish the orrery-telemetry [installation steps](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/install.md) all the way through before you continue.** On Windows, follow the "Install on Windows (WSL2)" section of that document and install inside the WSL2 Ubuntu.
+ORRERY cockpit reads the agent list, NEW AGENT (spawn), Mail, and usage quota from [ORRERY Telemetry](https://github.com/gyroid-eth/orrery-telemetry) (the repository is named orrery-telemetry; it was formerly called AgentStack, and the `AGENTSTACK_*` environment variables and `~/.agentstack` are remnants of that name). **Finish the orrery-telemetry [installation steps](../telemetry-install.md) all the way through before you continue.** On Windows, follow the "Install on Windows (WSL2)" section of that document and install inside the WSL2 Ubuntu.
 
 The cockpit is built against the latest orrery-telemetry release. **If you already have orrery-telemetry, update it first** (in the orrery-telemetry repository, run `git pull` and then `./scripts/install.sh`; once the cockpit is installed, `./scripts/update.sh` in step 5 updates both at once). With an older version, parts of the cockpit do not work; for example, a finished Codex agent cannot be resumed.
 
@@ -379,7 +410,7 @@ You are ready when all four of these are true:
 - `~/.agentstack/bin/agentstack-doctor` reports no problems
 - Opening `http://127.0.0.1:8770/` in a browser shows the orrery-telemetry dashboard
 - `curl -s http://127.0.0.1:8770/api/version` reports `"api": 2` or higher; 1 means any release from before this scheme (ideally with the same `version` as the [latest release](https://github.com/gyroid-eth/orrery-telemetry/releases/latest))
-- **Your chosen provider is prepared**: Claude Code/Codex users finish the CLI setup described below. DeepSeek/Local users follow [API setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.en.md) to prepare dsh/Hermes, key storage, and connection settings, then verify a launch.
+- **Your chosen provider is prepared**: Claude Code/Codex users finish the CLI setup described below. OpenCode Go, DeepSeek, and Local users follow [API setup](native-setup.md) to prepare dsh/Hermes, key storage, and connection settings, then verify a launch.
 
 For Claude Code/Codex users: Claude Code's first-run setup is finished (start `claude` and go through text style, login, Security notes and trusting the folder until the normal input prompt appears, answer any other one-time question it asks, such as trying the fullscreen renderer, then `/exit`), or you are logged in to Codex CLI (`codex login`). If the setup was left halfway, a Claude agent from NEW AGENT stops on the setup screen and does not start. ORRERY never answers these questions for you. On Windows, log in to the copy **installed inside Ubuntu**. A copy installed on the Windows side is not used
 
@@ -414,7 +445,7 @@ Inside the repository:
 
 In one run, the script does the following.
 
-1. Checks the standalone cockpit prerequisites (Python 3.10 or newer, tmux, the orrery-telemetry settings, the project key, and a dashboard response; the shared installation and Telemetry separately need Python 3.11 or newer; an older orrery-telemetry only gets a warning)
+1. Checks the standalone cockpit prerequisites (Python 3.11 or newer, tmux, the orrery-telemetry settings, the project key, and a dashboard response). An older orrery-telemetry only gets a warning
 2. Creates a Python environment in `bridge/.venv` and installs the packages in `bridge/requirements.txt` (the first run takes a while; from the second run on it skips this if nothing changed)
 3. Takes over the orrery-telemetry settings (the project key, Mail DB, and dashboard port in `~/.agentstack/env.sh`). It does not rewrite settings files under `~/.agentstack` or `~/.orrery`
 4. Starts the backend **inside this window**, confirms it responds, and then prints the URL to open
@@ -435,7 +466,7 @@ When it works, the end of the output looks like this.
 Open the printed `http://127.0.0.1:8791/cockpit.html` in your browser.
 
 - Mac: open it in Safari or Chrome
-- Windows: open it in Edge or Chrome **on the Windows side**. `127.0.0.1` in WSL2 is forwarded to the Windows side, so it reaches the cockpit as is
+- Windows: open it in Edge or Chrome **on the Windows side**, or use the [Windows desktop app](#windows-desktop-app). WSL2 forwards `127.0.0.1` to Windows
 
 If no agents appear in the list on the left, start one from the cockpit's NEW AGENT, or run `~/.agentstack/bin/agent-start /path/to/your-project` (`agent-start-codex` for Codex) in another window.
 
@@ -447,7 +478,9 @@ If no agents appear in the list on the left, start one from the cockpit's NEW AG
 
 #### 5. Update
 
-To add DeepSeek, dsh, or Hermes for the first time, also complete the [initial setup](#first-time-setup-for-deepseek-dsh-and-hermes) after updating. An update alone does not configure API keys or connections.
+Existing installs keep their settings and Mail database. Updates leave the running Mail service in place by default (`--mail keep`). New child agents normally open in the cockpit without a separate OS terminal. An explicit choice is preserved, and **Open tmux** opens a window as needed. Updating alone does not set up OpenCode Go, DeepSeek, or local API connections. See the [Telemetry changelog](https://github.com/gyroid-eth/orrery-telemetry/blob/master/CHANGELOG.md) for changes on that side.
+
+To add OpenCode Go, DeepSeek, dsh, or Hermes for the first time, also complete the [initial setup](#first-time-setup-for-deepseek-dsh-and-hermes) after updating. An update alone does not configure API keys or connections.
 
 Run this in the cockpit folder. It brings orrery-telemetry and the cockpit up to date in one go.
 
@@ -467,10 +500,10 @@ When it is done, press `Ctrl-C` in the window running the cockpit, and run `./sc
 - At the end, it shows the orrery-telemetry version and the cockpit commit.
 - It stops with the reason, changing nothing, in any of these cases: uncommitted changes, untracked files the update would overwrite, a branch that cannot be fast-forwarded, or a remote it cannot reach.
 - If orrery-telemetry's `install.sh` fails, the cockpit is not updated.
-- `./scripts/update.sh --dry-run` only shows what it would do and changes nothing.
+- `./scripts/update.sh --dry-run` only shows what it would do and changes nothing. It also prints Telemetry's `agentstack-scope-migrate plan` preflight for the project → instance migration (read-only; no switch is performed). An `AGENTSTACK_MAIL_DB` from the shell is passed as `--mail-db`.
 - If `bridge/requirements.txt` has changed, `start-cockpit.sh` installs the packages again the next time you start it.
 - If the dashboard does not answer, check it with `~/.agentstack/bin/agentstack-doctor` and start it with `~/.agentstack/dashboard/agentctl.sh start`.
-- To update by hand, run `git pull` and `./scripts/install.sh` in orrery-telemetry, then `git pull` in the cockpit. The Codex plugin refresh is in orrery-telemetry's [docs/codex-app.en.md](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/codex-app.en.md).
+- To update by hand, run `git pull` and `./scripts/install.sh` in orrery-telemetry, then `git pull` in the cockpit. The Codex plugin refresh is in orrery-telemetry's [docs/codex-app.en.md](codex-app.md).
 
 ### When something is missing
 
@@ -478,7 +511,7 @@ The script checks the prerequisites all at once, shows what is missing on lines 
 
 | Message (excerpt) | Meaning and fix |
 | --- | --- |
-| `Python 3.10 or newer is required.` | Python is too old or missing. On a Mac, `brew install python@3.13`; on Ubuntu, `sudo apt install python3`. To use a specific Python, run `ORRERY_PYTHON=/path/to/python3 ./scripts/start-cockpit.sh` |
+| `Python 3.11 or newer is required.` | Python is too old or missing. On a Mac, use `brew install python@3.13`. On Ubuntu 24.04, `sudo apt install python3` installs 3.12. To select a specific Python 3.11 or later, run `ORRERY_PYTHON=/path/to/python3 ./scripts/start-cockpit.sh` |
 | `tmux is not installed.` | On a Mac, `brew install tmux`; on Ubuntu, `sudo apt install tmux` |
 | `orrery-telemetry is not installed` | `~/.agentstack/env.sh` does not exist. Install orrery-telemetry first (step 0) |
 | `No project key is configured.` | Reinstall orrery-telemetry with its installer, adding `--project-key /absolute/path/to/your-project` |
@@ -488,7 +521,7 @@ The script checks the prerequisites all at once, shows what is missing on lines 
 | `cannot create a venv (ensurepip is missing)` | The Ubuntu Python lacks the venv components. Install `sudo apt install python3.X-venv` as shown (if `uv` is available the script uses it to create the environment, so this message does not appear) |
 | `Installing the Python packages failed` | Check your network and run it again |
 
-A `note` line alone does not mean setup has failed. `neither 'claude' nor 'codex' is on PATH` reports that the Claude Code/Codex CLIs were not found. Users of those two families install their CLI and sign in. DeepSeek/Local users continue with [API setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.en.md) and a launch check. If doctor or the selftest reports a failure, address that failure as directed.
+A `note` line alone does not mean setup has failed. `neither 'claude' nor 'codex' is on PATH` reports that the Claude Code/Codex CLIs were not found. Users of those two families install their CLI and sign in. OpenCode Go, DeepSeek, and Local users continue with [API setup](native-setup.md) and a launch check. If doctor or the selftest reports a failure, address that failure as directed.
 
 If a cockpit is already running on the same port, the script does not start a second one; it only prints the URL to open and exits.
 
@@ -498,36 +531,66 @@ To check the prerequisites and prepare the Python environment without starting t
 ./scripts/start-cockpit.sh --check
 ```
 
+### Windows desktop app
+
+1. **Install ORRERY in Ubuntu on WSL2 first.** [Shared installation steps](#install-or-update-with-one-line)
+2. Download the Windows x64 installer. [ORRERY_0.1.0_x64-setup.exe](https://github.com/gyroid-eth/orrery-telemetry/releases/latest/download/ORRERY_0.1.0_x64-setup.exe) · [Latest release assets](https://github.com/gyroid-eth/orrery-telemetry/releases/latest)
+3. Open the download folder in PowerShell. Run the command below and check that its `Hash` matches the SHA-256 published with that release.
+
+   ```powershell
+   Get-FileHash -Algorithm SHA256 -LiteralPath .\ORRERY_0.1.0_x64-setup.exe
+   ```
+
+4. Once the hash matches, run the installer. It installs for your current Windows user. The installer is unsigned. If you see **Windows protected your PC** the first time you run it, select **More info** and then **Run anyway**. Organization policy may block the installer. [Microsoft's SmartScreen documentation](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+5. Open **ORRERY** from the Windows Start menu. The app starts the WSL2 cockpit if needed and connects to the running cockpit. The default shortcut to show or hide the window is `Ctrl+Shift+O`. The backend stays up when you close the app, so you return to the same cockpit when you reopen it.
+
+Use the shared update steps inside WSL2 to update the cockpit. You can keep using the Windows app installed by `-setup.exe`.
+
+The app uses the default WSL distro and its default Linux user, with a checkout at `~/orrery` and port `8791`. To override any of those defaults, set the corresponding Windows user environment variable and reopen the app.
+
+| Variable | Value |
+| --- | --- |
+| `ORRERY_WSL_DISTRO` | WSL2 distro name as shown by `wsl.exe --list --verbose` |
+| `ORRERY_WSL_USER` | Linux user who installed ORRERY in that distro |
+| `ORRERY_WSL_ROOT` | Absolute Linux path to the ORRERY checkout |
+| `ORRERY_WSL_PORT` | Cockpit port. If the default is occupied, choose a port that is free in both Windows and WSL |
+
+To stop a backend started by the desktop app, run `tmux -L orrery-app kill-session -t '=cockpit-8791'` as the same WSL user. Substitute the configured port if you changed it. To stop a backend started by the shared installer, use the `Stop it:` command printed during installation.
+
+To build the installer yourself, follow the [Windows build steps](../../app/README.md#windows-build).
+
 ### Differences on Windows (WSL2)
 
-- On WSL2, run the backend inside Ubuntu and open it in a Windows browser. Shared installation, cockpit-specific controls, and API/keyring setup have different verification status; see the [requirements table](#requirements)
+- On WSL2, the backend runs in Linux and opens in the Windows desktop app or a Windows browser. See the [requirements table](#requirements) for the verification status of the shared install, cockpit controls, and API/keyring setup
 - The "open in a window" button in the cockpit opens a Windows Terminal (`wt.exe`) tab instead of Ghostty on a Mac. If you do not have Windows Terminal, install it from the Microsoft Store
 - Files and images can be pasted when WSL can read the Windows clipboard. The backend needs `powershell.exe` and `wslpath`, and must run in WSL within your logged-in Windows desktop. A backend started over SSH may not have access to that clipboard. See [pasting steps and error messages](usage.md#pasting-files-and-images-on-wsl)
 - Shortcuts such as `Cmd+K` become `Alt+K` and so on. For the list of differences, see ["Differences on Windows (WSL2)" in Usage](usage.md#differences-on-windows-wsl2)
 
 ## Requirements
 
-`ORRERY.app` is officially supported on macOS. The Python backend assumes Unix / tmux and has no macOS-only guard. Using it in a browser on Windows WSL2 (Ubuntu) is also still being verified ([For first-time installers](#for-first-time-installers-browser-mac--windows-wsl2)). Other operating systems are not guaranteed as a product.
+The shared installer also needs `curl` and `git`. On macOS it uses the bundled `lsof`. On Ubuntu or WSL2 it needs `xz` and checks port ownership through `/proc` if `lsof` is unavailable. If the installer cannot find Homebrew’s `tmux`, configure `brew shellenv` in your shell to put Homebrew’s bin directory on PATH (typically `/opt/homebrew/bin` on Apple silicon).
+
+`ORRERY.app` runs on macOS. Windows x64 uses the [Windows desktop app with WSL2](#windows-desktop-app). The Python backend uses Unix and tmux, which run inside WSL2 on Windows.
 
 | Environment / feature | Available path and verification status |
 | --- | --- |
 | macOS cockpit | `ORRERY.app` or a browser; the primary target |
 | Ubuntu WSL2 shared installation | Telemetry installation, Mail, dashboard and existing CLI launch paths have been checked. This does not verify every cockpit-specific control |
-| Ubuntu WSL2 cockpit | Browser-based path. WSL-specific controls such as Windows Terminal and clipboard access remain under verification |
+| WSL2 cockpit | Windows x64 desktop app or a Windows browser. WSL-specific controls such as Windows Terminal and clipboard access remain under verification |
 | WSL2 DeepSeek/Local and keyring | Implemented paths with setup instructions. Fresh-keyring setup and every provider/harness combination have not been verified end to end |
-| Native Windows | No cockpit or API launch path. Telemetry's experimental helper provides only parts of Mail/dashboard |
+| Windows without WSL2 | Telemetry's experimental helper provides parts of Mail and dashboard |
 | Other Linux / headless systems | There are reports of Telemetry use; cockpit and full service operation are not guaranteed as a product |
 
 See [Telemetry's compatibility table](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.en.md) for API combinations and verification scope. Check the requirements for the features you plan to use before installing.
 
 Required:
 
-The requirements below apply to the cockpit alone. The shared installation above and Telemetry require Python 3.11 or later. If no suitable Python is available, the shared installer uses uv to install 3.12. Meeting the standalone 3.10 minimum does not meet all requirements for the shared installation.
+The requirements below apply to the cockpit alone. Have Python 3.11 or later available before running the [shared installer](#install-or-update-with-one-line) or installing Telemetry on its own. Telemetry's `scripts/install.sh` selects an existing interpreter and passes it to uv when creating the ORRERY Mail virtual environment.
 
-- Python 3.10 or newer
+- Python 3.11 or newer
 - `tmux`
 - `pip` and `venv`
-- A network that can reach the runtime CDN
+- Network access to the distribution sources for installation and updates. The terminal bundles `xterm.js` and its addons
 
 For developing and building the desktop app:
 
@@ -552,7 +615,7 @@ git clone https://github.com/gyroid-eth/orrery.git
 cd orrery
 ```
 
-Create a virtual environment for the backend only.
+Create a dedicated virtual environment for the backend using Python 3.11 or later. Check `python3 --version` and substitute the appropriate executable if needed. If `bridge/.venv` uses an older Python, stop the backend, rename the environment, and recreate it.
 
 ```bash
 python3 -m venv bridge/.venv
@@ -633,6 +696,10 @@ You can change the standalone backend's port with `PORT` or `--port`, but `ORRER
 
 ## Build the desktop app
 
+The app, its dedicated installer, and the global hotkey are for macOS. Build the app from source with Node.js/npm and Rust/Cargo. We don’t provide a build for distribution. See the [desktop app development guide](../../app/README.md).
+
+This advanced macOS option is for after you are comfortable operating agents in the browser. Build `ORRERY.app` from source.
+
 ```bash
 cd app
 npm ci
@@ -709,6 +776,8 @@ The app starts even if all of them fail. Check the startup log for the binding t
 
 ## Data locations and uninstall
 
+### Remove the macOS app
+
 Deleting `ORRERY.app` alone does not delete the related checkout, backend, history, ORRERY Telemetry, or tmux sessions.
 
 | Item | Default location / state | After the app is deleted |
@@ -736,6 +805,42 @@ To delete the optional data too, check each item individually before you delete 
 5. The WebView / browser localStorage for the ORRERY origin
 
 ORRERY Telemetry, the ORRERY Mail DB, and the user's tmux sessions are shared infrastructure and user data. Do not delete them in ORRERY's uninstall steps.
+
+### Change the work folder
+
+Add `--project-key` to the install line. To change it later, run the same line again with `--project-key`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gyroid-eth/orrery/master/scripts/get.sh | bash -s -- --project-key ~/my-project
+```
+
+**To have agents work on an Obsidian vault**, pass the vault's path as `--project-key` (for example `--project-key ~/Documents/MyVault`). See [instruction migration](instruction-migration.md) for user-scoped instructions. **On WSL2, keep the work folder inside the Ubuntu home.** If you pass a Windows-side folder (`/mnt/c/…`) as `--project-key`, the one-line installer stops without changing anything. Do not make a Windows-side vault the work folder: keep the work folder in the Ubuntu home and hand agents the `/mnt/c/…` path to work on, as the [research set](research-set.md) does.
+
+- If an old working folder still contains a managed block, review [instruction migration](instruction-migration.md#legacy-blocks).
+- Mail is scoped per project. Agents that were already running keep showing in Telemetry, but they stay on the old project and cannot exchange Mail with new agents. EXIT them and start them again.
+- The folder choices of `+ NEW AGENT` are the work folder and `~` by default. To change them, use `cd ~/orrery-telemetry && ./scripts/install.sh --spawn-dirs "$HOME/a:$HOME/b"` (the project key is kept).
+- Start a managed agent with `+ NEW AGENT`, `~/.agentstack/bin/agent-start <work folder>`, or `agent-start-codex` for Codex.
+
+Include the work folder in a custom list of spawn folders. Only listed folders will be available.
+
+### Uninstall the shared install
+
+If you installed the Codex plugin, remove it first with `~/orrery-telemetry/scripts/uninstall-codex-app-integration.sh`. That script needs the installation record in `~/.agentstack`. [Instruction migration](instruction-migration.md) explains which managed blocks are removed automatically and which need manual review.
+
+`agentstack-uninstall` removes only what is inside `~/.agentstack` (plus the services and the settings changes). The source folders, your work folder, and uv stay.
+
+```bash
+~/.agentstack/bin/agentstack-uninstall --dry-run      # check first
+~/.agentstack/bin/agentstack-uninstall --purge-data   # also delete the Mail DB (omit to keep it)
+```
+
+Then stop the cockpit. A cockpit that the one-line installer started in the background runs in its own tmux server. Run the `Stop it:` line the installer printed at the end (by default `tmux -L orrery-cockpit kill-session -t cockpit-8791`). If you ran `start-cockpit.sh` yourself, press `Ctrl-C` in that window. Quit `ORRERY.app`. Check that `http://127.0.0.1:8791/` no longer opens, then remove the source folders.
+
+```bash
+rm -rf ~/orrery ~/orrery-telemetry
+```
+
+Your work folder (such as `~/orrery-work`) is where your own work lives; delete it only if you decide to. `uv`, if the installer added it, stays in `~/.local/bin`.
 
 ## Related documents
 

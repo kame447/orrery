@@ -8,6 +8,8 @@ ORRERY cockpit は、左の roster、中央の terminal、右の ORRERY Mail rai
 
 ## やりたいことから探す
 
+[目的別ガイド](README.md#目的から選ぶ)・[画面一覧](cockpit-map.md)から、実画面の短い見本を開けます。
+
 | やりたいこと | 操作 | 詳細 |
 | --- | --- | --- |
 | 稼働中の agent を見つけたい | 左 roster を検索し、tile をクリック | [Roster](#roster) |
@@ -102,13 +104,17 @@ tile の読み方（上から）:
 
 検索欄は、名前・説明文（task か pane title）・role（無ければ cwd の差分）を対象に絞り込みます。model や provider は対象外です。絞り込み中は件数が `N/M` で出て、1 件も合わないときは `searched: task, role, cwd · Clear` の帯が出ます。
 
-![roster の検索。左は test で1件に絞った状態、右は1件も合わず searched の帯が出た状態](images/cockpit_roster_search.png)
-
 warmup、finished、gone、retired の row は左 roster に表示しません。Codex App Bridge 由来の agent は telemetry には現れますが tmux pane を持たないため、terminal jump は offline hint になります。
 
 tile をクリックすると、右の mail rail の filter もその agent に切り替わります。tile に mouse を乗せる（または `Tab` で focus する）と、右に詳細 card が出ます。pane title、最新 mail の件名、最後に動いた時刻、ORRERY Mail への登録時刻、起動時刻、provider / model / command、成果物の数（Deliverables。1 件以上あるときだけ）、表示している説明文の出どころと具体さが並びます。
 
-![CoralCurie の tile に mouse を乗せて出した詳細 card。Deliverables 3 の行がある](images/cockpit_roster_detail.png)
+詳細 card の **Computer use** と **Browser use** で、それぞれの状態を確認できます。起動記録のない稼働中の Claude Code／Codex CLI では、Telemetry API 52 以降がプロセスの起動引数や子孫プロセスから確認した値を読み取り専用で表示します。プロセスや引数、画面 relay のモード、Claude の Chrome フラグを確認できない項目には `Unknown` と理由が出ます。
+
+Antigravity では Telemetry API 53 以降が ORRERY の起動時の選択を表示し、稼働中の画面 relay と照合できるときはその実効値を表示します。起動記録などから値を確定できない場合は、項目に `Unknown` と理由が付きます。
+
+詳細 card から道具を変更できるのは、legacy の Claude Code／Codex CLI で、会話の照合と Restart／Resume の条件を満たす場合です。親付きは Telemetry API 45 以降、親なしは API 46 以降と保存済みの起動設定が必要です。表示された項目を選んで、同じ会話の **Restart** または **Resume** を確認します。Restart は作業中のターンを中断します。Codex App、常駐 agent、会話のみの Resume などでは変更ボタンに理由が出ます。
+
+![Agent にカーソルを置くと、詳細に Computer use と Browser の現在の権限と選択肢が出る](images/cockpit_roster_detail.png)
 
 成果物（Deliverables）は、ORRERY Telemetry が project の `logs/` から集めた、その agent の作業ログ（`LOG_*.md` のうち frontmatter の `agent:` がその agent のもの）です。一覧は TELEMETRY の agent panel の `Output` タブで開けます（[TELEMETRY](#telemetry)）。
 
@@ -125,11 +131,9 @@ header の `working` / `waiting` は稼働中 agent の数です。
 
 tile をクリックすればそのターミナルに入り、質問を読んで composer から答えを送れます。答えて agent が動き出すと、点滅と `need you` は消えます。
 
-![7体の中で PearlFaraday だけが赤く点滅し、1 need you が出る。need you で絞り込み、tile をクリックして承認の質問を読み、composer から 1 を送ると点滅が消える](images/cockpit_need_you.gif)
+![need you で人の入力を待つ agent に絞り、質問を開いて 1 と答える](images/cockpit_need_you.gif)
 
-TELEMETRY の DECK と NETWORK での見え方は [介入待ちの見分け方](#介入待ちの見分け方) にあります。
-
-![roster の tile。WildNewton は pin で上に固定され、CosmicGuericke には hover で copy icon と詳細 card が出ている](images/cockpit_roster_pin_copy.png)
+TELEMETRY の DECK と NETWORK での見え方は [介入待ちの見分け方](#介入待ちの見分け方) にあります。子が承認やログインなどで止まったときに親へ届く自動通知は、[Telemetry の DECK](dashboard.md#deck) を参照してください。
 
 ### 名前のコピー
 
@@ -149,8 +153,6 @@ Roleは40字、Taskは200字までです。TaskはMailに登録された説明�
 
 tile 右上の pin icon を押すと、その agent を roster の上に固定します。固定した agent と、それ以外の間には区切り線が入ります。もう一度押すと外れます（`PINNED` / `UNPINNED` と表示）。
 
-![状態の変化で並び替わる roster の中で JadeNoether を pin すると上に留まり、区切り線ができる。もう一度押すと外れる](images/cockpit_pin.gif)
-
 pin は左 roster だけの機能です。右の mail rail や mini-orrery には pin はありません。pin の状態は Settings と同じく ORRERY.app と browser tab の間で共有され、agent が retire すると自動で外れます。Select mode の間は icon を出しません。
 
 ## Usage（残量表示）
@@ -159,26 +161,23 @@ header の Settings の左にある `LEFT  CLAUDE 41%  CODEX 47%` の pill は�
 
 pill をクリックすると `Usage left` が開き、provider が返した window を円弧の dial で、reset までの時間つきで並べます。
 
-Settings の `Usage` で、Claude・Codex・Antigravity（Gemini を含む）・DeepSeekなどのproviderごとに表示を切り替えられます。`LEFT` pillと`Usage left`の両方に反映され、非表示の選択はこのbrowserに保存されます。後から追加されたproviderは既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。$5以上や残高不明時の色は変えません。
-
-![Usage left。Claude は 5H 64%・7D 41%・FABLE 18%、Codex は 5H 88%・7D 47%。Codex の追加枠 Spark は untouched](images/cockpit_usage_popover.png)
+Settings の `Usage` で、Claude・Codex・OpenCode Go・DeepSeekなどのproviderごとに表示を切り替えられます。`LEFT` pillと`Usage left`の両方に反映され、非表示の選択はこのbrowserに保存されます。後から追加されたproviderは既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。$5以上や残高不明時の色は変えません。
 
 - **Claude**: `5h`（5 時間の枠）、`7d`（週の枠）、モデル別の週の枠（`FABLE` など。サーバーが返したときだけ）
 - **Codex**: `5h`、`7d`。Spark などの名前付きの追加枠は `ADDITIONAL LIMIT` の下に分けて出し、pill の値には使いません。追加枠を全く使っていないときは `untouched · 5h / 7d at 100% left` の 1 行にまとめます
-- **Antigravity（Gemini）**: Telemetry が提供するときだけ表示します。`Gemini Models` の `5H` / `7D` とモデル固有の `ARGON` など、Gemini の枠をほかの provider と同じ円弧 dial で並べます。`Claude and GPT models` は Antigravity の表示から除外します（Telemetry の取得結果は変更しません）。pill は表示対象の Gemini 枠の中で最も残量が少ない割合です。適用される枠は使うモデルにより異なります
+- **Antigravity（Gemini）**: Telemetry が提供するときだけ表示します。利用枠の数値は取得せず、公式 Antigravity の画面で確認するよう案内します。
+- **OpenCode Go**: `5h`・週・月の3枠を読み、pill には残りが最も少ない枠の % を出します。pill または `Usage left` を開くと3枠とも表示します
 - 数字と輪の色: 50% より上は緑、50% 以下で黄、20% 以下で赤
 - 各 dial の下は reset までの時間（`in 2h 59m`、`in 3d`）。見出しの右は、いちばん早い reset の時刻
-
-![LEFT をクリックして Usage left を開き、残量が減っていく様子。5H が 64% から 19% へ、色が緑から黄、赤へ変わる](images/cockpit_usage.gif)
 
 **取得元と更新の間隔**: cockpit は provider を直接読みません。ORRERY Telemetry の dashboard が読んだ値（`/api/quotas`）を、ORRERY backend 経由で受け取ります。
 
 - Claude: Claude Code が保持している OAuth token で、Anthropic の usage endpoint を読みます（token は読むだけで、更新や書き戻しはしない）
 - Codex: `codex app-server` の `account/rateLimits/read`
-- Antigravity: ORRERY Telemetry が読み取り専用の `agy -p /usage` で取得した枠を再利用します（cockpit 自身からの追加問い合わせなし）
+- Antigravity: ORRERY Telemetry が、手を加えていない `agy` を headless で呼んで取得した枠を再利用します（cockpit 自身からの追加問い合わせなし、OAuth トークンは読みません）
 - cockpit は 1 分ごと（tab が見えている間）、pill を開いたとき、tab に戻ったときに読み直します。ORRERY backend は同じ値を 60 秒 cache します。provider への問い合わせの頻度は ORRERY Telemetry が決めます（Claude は約 10 分に 1 回）
 
-**古くなったとき・取れないとき**: 取得に失敗した間は、前回の値を残したまま、pill の数字を薄くし、`Usage left` の見出しに `· stale` を付けます。取れない理由は見出しの右に出ます。
+**古くなったとき・取れないとき**: 取得に失敗した間は、前回の値を残したまま、pill の数字を薄くし、`Usage left` の見出しに `· stale` を付けます。取れない理由は見出しの右に出ます。読む手段がない provider は、そもそも一覧に出しません。
 
 | 表示 | 意味 |
 | --- | --- |
@@ -203,6 +202,48 @@ Select mode では eligible な live agent を複数選び、ORRERY Telemetry �
 
 これは agent process へ終了を依頼する変更操作です。mail の読み取りや UI filter とは異なり、実行前に対象を再確認してください。ORRERY Telemetry dashboard が不達の場合は利用できません。
 
+## Reader
+
+Reader は agent の作業を追う主な画面です。ペイン上部の Reader アイコンを押すと、発言、作業ステップ、表、差分が読みやすく整い、参照ファイルをその場で開けます。ペインが狭い場合は Reader が全面に開きます。**Settings → Appearance → Open agents in** から、agent を開くときの表示を選べます。
+
+[Reader で作業と参照ファイルを見る](read-a-file.md)
+
+### 表示・履歴・参照ファイル
+
+Reader アイコンをもう一度押すと閉じます。**Settings → Appearance → Reader** をオフにすると、パネルとボタンが消え、履歴の読み込みが止まります。ペインの見出しには provider のロゴ、agent 名、表示用のモデル名が並びます。完全なモデル ID は title で確認できます。幅が狭いとモデル名から省略し、名前と操作は残ります。選択中の agent が作業中はロゴがゆっくり明滅し、待機中や動きを減らす設定では静止します。一番右の **×** で分割ペインを閉じます。
+
+履歴は端末の横に開き、pane 上部の **⤢** で pane 全体に広げ、もう一度押すと元の幅に戻せます。狭い画面では pane 全体に表示します。スクロールしている間は新しい記録が来ても読んでいる位置を保ち、**Load earlier** がある場合は過去へ遡れます（1回で最大約300件。tool の呼び出しと結果も1件ずつ数えます。手元に置く量には上限（800件または 2 MiB）があり、遡って超えると新しい側を外して更新を止めます。最下部で新着を読んでいるときは古い側から外します）。過去を読んでいるときだけ本文の右下に重ねて出る **↓（最新へ）** で最新に戻れます。CLAIMED では Reader を横に開くと端末を残りの幅に合わせ、閉じると元の幅に戻します。全幅では端末に重ねて表示します。FOLLOW では外部の端末の幅を保つため、一部が Reader に隠れます。分割中は各 pane の **Reader アイコン** で独立して開き、全幅や preview もその区画内に収まります。履歴を操作した pane が下の prompt 欄の送り先になります。別の pane を閉じても、残った pane の履歴の表示幅・読み位置・開いた Mail や preview は保たれます。幅が変わると読み位置が1〜2行ずれることがあります。
+
+全幅でも入力欄から送信できます。履歴を読むキーは端末に送られず、Enter または **SEND** で明示的に送ります。送信すると対象 pane の preview を閉じ、履歴は最新を追います。送信中に対象の端末や接続が変わった場合は中止して知らせます。送信後は、対象の履歴の末尾に「Sent → agent 名 · Awaiting record」の仮の行が現れ、対応する発言が記録されると置き換わります。これは agent が処理を確認したことを示すものではありません。照合できない場合は「Record not matched」と表示し、**Dismiss** で仮の行を閉じられます。`! cmd` の送信は、記録されたシェルのコマンドとも照合します。
+
+発言の本文を選択すると **Reply with reference** が現れます。押すと、選んだ文章が元の入力欄の上に引用として付きます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。引用の **×（Remove reference）** は、入力した返信を残して引用だけを外します。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。別の agent や別セッションに切り替わった場合は、元の会話に戻るか参照を外すまで引用付きの送信を止めます。
+
+Codex の現在の端末表示から compact 中と確認できる間は、Reader 上部に **Compacting context…** と端末が報告した経過時間を表示します。過去の発言を読んでいても見え、完了・接続切断時に消えます。現在は Codex の既知の端末ステータスに対応しています。同じ内容と順序の snapshot を繰り返し受け取った場合は、メッセージのDOMを付け直さず、選択中の文章と開いた表示を保ちます。
+
+履歴の中身を見せる前には、必ず telemetry の dashboard でその agent の記録の対応を確かめます。記録が変わっていないという中身のない応答は、最後の確認から最大30秒、確かめずに返します。保持できるのは cockpit 全体で4本（1つのページでも最大4本）です。それを超えた pane は4秒ごとの読み込みになります（その後に通信・読み取り・描画の時間が加わります）。ただし、上限に達したときに記録が変わった pane は、2秒以上何も変わらずに保持している pane から枠を譲り受けます。譲った pane は4秒ごとの読み込みに戻ります。Hermes では、同じ state.db に別の session だけが書いた場合も記録が変わったと数えるので、中身の変わらない pane が枠を受け取ることがあります（そのとき、譲った pane は4秒ごとの読み込みになります）。利用者の操作の間は、どの tab でも保持をしません。操作がすべて終わった時点で保持に戻ります。操作として数えるのは、URL を開く・Finder や Explorer で表示する・Ghostty を開く・EXIT・spawn・記録の file の表示、clipboard の file の読み取り、file の preview、履歴の Load earlier と Retry、NETWORK の画面からの操作（jump・kill・EXIT・注記・spawn・再開）です。端末の path に mouse を重ねたときの確認、NETWORK の画面が自動で送る error 報告と、spawn の folder 一覧などの上に挙げていない GET は、利用者が押して始まったものでも数えません。操作は response の header が届いた時点で終わったと数えます（preview の本文を受け取っている間に保持が戻ることがあります）。操作は、自分の tab でも別の tab でも、90秒（dashboard が spawn に許す最長）を過ぎると数えるのをやめます。後から開いた tab は、開いたときに他の tab で進行中の操作を一度問い合わせます。NETWORK の画面が途中で移動したときは、その画面の操作をその時点で終わったと数えます。prompt の送信は WebSocket で送るので、保持とは接続を取り合いません。dashboard が API 36 以降なら、1人分を返す `/api/agents/<name>/history-binding` で確かめ、それより前の dashboard や、この route が使えないときは、従来どおり roster 全体で確かめます（[API](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md)）。
+
+agent の発言は Markdown の見出し・太字・箇条書き・引用・inline code などを描きます。コードの塊は横にスクロールでき、**Copy** で改行や空白を含む中身をコピーできます。生の HTML は文字のまま表示し、Markdown の画像を取りには行きません。人が打った本文は文字のままです。表も横にスクロールでき、**Copy Markdown** で元の表をコピーできます。
+
+Claude の `!` の記録は **SHELL** と表示し、続くコマンドと出力を1つのまとまりにします。長い出力は短く表示し、**Show all** で開けます。slash command もコマンドと出力の塊として表示します。文字参照は認識した記録の中だけで戻し、コマンドもコピーできます。background task などの system 通知は、人の発言と区別した短い1行で表示し、押すと記録の詳細を開閉できます。Claude・Codex の compact の記録も **Context compacted** の1行になり、記録に読める要約がある場合は開いて読めます。セッションが変わったときは前の表示を消し、**New session** と表示して自動で読み直します。変化が続く場合は通常の間隔で確認し、Retry は不要です。
+
+記録に file の参照や編集要求の差分があれば、file チップや差分を表示します。Claude の SendUserFile で渡された file と、agent が ORRERY Mail の `show_files` で見せた file や画像も、チップから preview できます（Claude・Codex・dsh・Hermes のどれでも同じです）。チップを押すと現在の text や画像を preview できます。`.md` は見出し・表・箇条書き・code などを描いた形で開き、**Source** で元の文字に切り替えられます（生の HTML は文字のまま出し、画像は読みに行かず、リンクは http(s) と mailto だけを新しい tab で開きます）。記録された差分と現在の file は別物です。**Reveal in file manager** を押すと Finder や Explorer で選択します。
+
+発言や tool の本文を押すと、同じ pane の端末に残る文字列を探し、一意に一致した場合だけその行へ移ります。見つからない、複数一致する、または検索上限に達した場合は移動せずに知らせます。文字の選択・コピーや file チップはそれぞれの操作のままです。
+
+記録内の ORRERY Mail 通知と送信要求は、向き・相手・件名のカードとして表示します。押すと記録された本文が開きます。通知が preview の場合は続きが Mail にあると示します。Mail server から本文を取得したり既読にしたりせず、送信要求を配信完了とは扱いません。
+
+表示できない場合は、パネルに理由と次の操作が表示されます。起動直後や最初の発言前なら少し待って再試行し、古い会話や紐付けを確認できない場合は新しい子を開いてください。Codex の記録が観測されない場合は ORRERY plugin を有効にして `/hooks` で確認し、新しく起動します。記録が無効・書き込み不可の場合は provider の記録設定や保存先を確認します。古い dashboard、未対応の形式、dsh の依存関係不足なども画面に案内されます。
+
+legacy では Codex と、Telemetry API 35 以降で紐付けを確認した Claude Code・dsh・Hermes を読めます。古い dashboard では Codex のみです。Claude・Codex・dsh は過去ページを読めます。dsh は記録された append の時系列、Hermes は現在の bound segment の直近 snapshot（最大200件）で、圧縮前の segment は含みません。fresh は保護された API の直近の本文 snapshot（最大200件、量の制限あり）で、過去ページと tool の要約には未対応です。保持上限で更新が止まったときは、一番下までスクロールすると最新を読み直して追随を再開します。**↓（最新へ）** でも再開できます。端末から消えた代替画面の描画は復元できません。[操作と上限の詳細](../bridge/README.md)
+
+### Reader で承認する
+
+PC の Reader では、承認待ちになると入力欄のすぐ上に `Approval needed` の帯が出ます。クリックまたは Enter で全文と選択肢を開くと、「今回だけ許可」に focus が移り、もう一度 Enter で送れます。継続的に許可する選択肢は既定になりません。
+
+対応するのは Codex の MCP tool の4択、sandbox 外のコマンドの3択、Claude の作業外 Read の4択です。加えて、プロンプトのすぐ下に番号つきの選択肢（`1. …` `2. …`）が並び、選択中の行が1つ示されている画面は、harness を問わず同じ帯で選択肢をボタンとして出します。Claude の artifact 読み取りの2択もこの形です。全文を読めない画面や別の形では、`Open terminal to review` から同じ pane を開いて確認します。押す直前に画面が変わっていればキーを送らず、確認し直す帯に更新します。スマホのReaderでも同じ選択肢をボタンで答えます。
+
+`Response sent` はキーが届いたことを表し、処理の成功を保証しません。画面が解消するまでは再送できません。`Outcome unknown` が出た場合は自動再送せず、Terminal で確認してください。
+
 ## Terminal
 
 terminal は `xterm.js` を使い、ORRERY backend の `/ws` と tmux control mode を介して pane を操作します。
@@ -220,21 +261,13 @@ backend は起動時に live tmux session ごとに recorder connection を一�
 
 上に scroll して過去の出力を読んでいる間は、新しい出力が来ても末尾へ引き戻しません。backend を再起動すると、cockpit は page を自動で読み直します（composer の下書きは残る）。
 
-### Reader で承認する
-
-PC の Reader では、承認待ちになると入力欄のすぐ上に `Approval needed` の帯が出ます。クリックまたは Enter で全文と選択肢を開くと、「今回だけ許可」に focus が移り、もう一度 Enter で送れます。継続的に許可する選択肢は既定になりません。
-
-対応するのは Codex の MCP tool の4択、sandbox 外のコマンドの3択、Claude の作業外 Read の4択です。全文を読めない画面や別の形では、`Open terminal to review` から同じ pane を開いて確認します。押す直前に画面が変わっていればキーを送らず、確認し直す帯に更新します。
-
-`Response sent` はキーが届いたことを表し、処理の成功を保証しません。画面が解消するまでは再送できません。`Outcome unknown` が出た場合は自動再送せず、Terminal で確認してください。
-
 ### スマホのTerminal（別途有効化）
 
-別のTelemetry mobile readerで、短いpane画面を見ながら確認付きの1行を送れます。**Settings → Phone**の**Phone access**と**Send from phone**で、readerとこのadapterを一緒に切り替えられます（[設定](configuration.md#settingsのphone)）。手で設定する場合、backend adapterは既定オフです。[共有設定](configuration.md#スマホterminalを通常の起動で有効にする)の`enable_mobile_terminal`をJSONの`true`にし、現在の起動手順でbackendを明示的に再起動します。稼働中のbackendの再利用だけでは反映されません。reader側にもAPI31・対応する`orrery-mobile-pane-v1` capabilityと別の有効化が必要です。操作に使う自分の端末だけへのアクセス制限を推奨しますが、スマホ・タブレットを複数使えます。agentに任せる段と本人の段は[Telemetryのスマホ手順](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/mobile.md)を参照してください。
+別のTelemetry mobile readerで、短いpane画面を見ながら確認付きの1行を送れます。**Settings → Phone**の**Phone access**と**Send from phone**で、readerとこのadapterを一緒に切り替えられます（[設定](configuration.md#settingsのphone)）。手で設定する場合、backend adapterは既定オフです。[共有設定](configuration.md#スマホterminalを通常の起動で有効にする)の`enable_mobile_terminal`をJSONの`true`にし、現在の起動手順でbackendを明示的に再起動します。稼働中のbackendの再利用だけでは反映されません。reader側にもAPI31・対応する`orrery-mobile-pane-v1` capabilityと別の有効化が必要です。操作に使う自分の端末だけへのアクセス制限を推奨しますが、スマホ・タブレットを複数使えます。agentに任せる段と本人の段は[Telemetryのスマホ手順](mobile.md)を参照してください。
 
 対象はPCの既存managerが扱うlegacy paneだけで、共有target guardとfreshなsocket/server/session/pane/kernel birthを照合します。agent別名からpaneを推測せず、agent起動・別socket/global対象への迂回・Codex起動recordの要求はしません。複数paneは自分で選び、不明はUnavailableです。sessionはreaderの現在のmetadata project外にある場合もあります。
 
-前面で開いている選択1paneだけを約3秒ごとに更新します。previewは最大40行/6KiBの文字表示、収集64KiB/取得3秒/serialized応答16KiBで、recorder/復元historyは送りません。収集上限超過では本文を破棄してACKの対応を維持し、終端未着ならstreamを隔離します。秘密が画面に含まれる可能性があり、スマホ側を閉じても既存PC recorderやOSの記録まで消すわけではありません。
+前面で開いている選択1paneだけを約3秒ごとに更新します。preview は通常のスマホ relay では最大120行／12 KiB、拡張指定のない互換リクエストでは40行／6 KiBの文字表示です。収集64 KiB／取得3秒／serialized 応答16 KiBで、recorder/復元historyは送りません。収集上限超過では本文を破棄してACKの対応を維持し、終端未着ならstreamを隔離します。秘密が画面に含まれる可能性があり、スマホ側を閉じても既存PC recorderやOSの記録まで消すわけではありません。
 
 1行（UTF-8最大4KiB）ごとにReview→Send onceが必要です。宛先pane・全文・Enter・30秒期限を固定し、pane交換やpreview失敗後は再確認します。同write lock内でfresh検査から全chunk/Enterまで送り、lock解放後に全tmux ACKを待ちます。Receivedはターミナル受理で、agentの実行・完了ではありません。部分失敗/timeoutはunknownとなり、再送や残chunk補送はしません。同pane内のprogram変更・shell化、既存buffer、他writer、最終検査後の変化は保証外です。スマホのclose/背景移行で表示・下書き・未送信確認を消します。通常のPC入力と履歴は不変で、実phone policy・keyboard・実targetの受入は隔離試験とは別です。
 
@@ -243,8 +276,6 @@ PC の Reader では、承認待ちになると入力欄のすぐ上に `Approva
 ## ターミナルから開く・ターミナルに渡す
 
 agent がターミナルに出した URL やファイルのパスは、そのままクリックで開けます。逆に、手元のファイルは貼り付けるだけで agent に渡せます。
-
-![ターミナルの URL をクリックすると browser で開き（URL の toast）、パスをクリックすると Finder で表示され（FINDER の toast）、composer にファイルを貼るとパスが入る](images/cockpit_open_paste.gif)
 
 - **URL をクリック**: 既定の browser で開きます（`https://` と `http://` だけ）
 - **パスをクリック**: `/…` や `~/…` の絶対パスは、Finder（Windows ではエクスプローラー）で表示します。ファイルは選択した状態で、フォルダは開いた状態になります。空白を含むパスも、実在する範囲まで自動でリンクにします。`/compact` のような 1 語や相対パスはリンクになりません
@@ -264,17 +295,11 @@ Windows（WSL2）では、URL は Windows の既定の browser、パスはエク
 - divider drag でサイズ変更
 - label drag で並べ替え
 
-![3件の Split。CoralCurie の名札を PearlFaraday の cell へ drag して位置を入れ替え（SPLIT · CoralCurie ↔ PearlFaraday）、続けて境目を drag して幅を変える](images/cockpit_split_drag.gif)
-
 cell の名札に mouse を乗せると `×` が出ます。押すとその session を cockpit から外し（tmux の session は残る）、残りが 1 つになると single 表示に戻ります。名札の drag は `Esc` で取り消せます。
 
 Split を一時的に離れて single session を表示しても、member list は `SPLIT n` chip に残り、chip を押すと復元できます。Split cell 上部の identity label は click で focus、別の cell へ drag すると二つの位置を交換します。divider の比率は drag で変更でき、grid layout の divider は double-click で均等比率へ reset します。
 
 tab strip の `SPLIT n` の右にある `⊞` chip（現在の layout 名を表示）を押すと、その人数で選べる layout の一覧が開きます。2件は ROW / COLUMN、3件は WIDE / MAIN-L / ROW / COLUMN、4件以上は GRID / ROW / COLUMN です。選んだ layout は人数ごとに記憶されます。Split に入っている session の tab には `⊞` の印が付きます。
-
-![3件の Split。SteelCurie、HazelBell、FoggyLavoisier のターミナルを横に3列並べた ROW layout](images/cockpit_split.png)
-
-![`⊞ WIDE` chip から開いた 3 pane layout の一覧](images/cockpit_split_layout.png)
 
 この Split は複数 session を並べる表示機能です。tmux の `split-window` とは異なり、通常の agent session に新しい pane を作りません。
 
@@ -288,11 +313,7 @@ WebSocket protocol 自体の破壊的 `split` / `close` は、`orrery-` prefix �
 - **独立の窓にする**: session label を cockpit の外へ drag して離す。浮かせた窓なら、その title bar を外へ出す。窓が最大化されていて外が無いときは、端の 8px で離す（ghost に `OWN WINDOW` と出る）。active な pane の header にある `↗ WINDOW` を押しても開ける
 - **戻す**: 窓を閉じると、session は元の cockpit の tab に戻って前面になる。浮かせた窓の `⇤`、独立の窓の header の `⇤ COCKPIT`、tab strip のチップの `⇤` でも戻せる
 
-![session の名札を tab strip から terminal の上へ drag して浮かせ（FLOAT）、title bar で動かし、↗ で独立の窓にし（WINDOW のチップ）、窓を閉じると tab に戻る](images/cockpit_pane_float.gif)
-
 外に出ている session は、tab strip に `◰ FLOAT` / `↗ WINDOW` のチップとして残ります。チップをクリックすると、その窓が前面に来ます。roster や palette からその agent を選んだときも、cockpit に二重に開かず、窓のほうを前面にします。Split に入っていた session は、外に出すと Split から外れます。戻したときは、通常の tab として戻ります。
-
-![JadeNoether を cockpit の上に浮かせ、CoralCurie を独立の窓で開いた状態。tab strip に ◰ FLOAT と ↗ WINDOW のチップが並ぶ](images/cockpit_pane_window.png)
 
 独立の窓の中身は、同じ cockpit の page を一つの session だけの表示（`cockpit.html?solo=1&session=<name>`）で開いたものです。backend から見ると、同じ session に websocket が一つ増えるだけです。tmux への接続（recorder）は増えません。session が外に出ている間、cockpit はその session を detach します。そのため、同じ session が二つの幅で同時に描かれることはありません。Claim / Follow は、外に出た窓のサイズで働きます。
 
@@ -338,47 +359,56 @@ composer は、ターミナルとは別の入力欄です。ターミナルに�
 
 送り先は、そのとき active な pane の agent です（composer の左に顔と名前が出る）。roster の tile や tab をクリックして別の agent を active にすると、送り先だけが切り替わり、打っている文はそのまま持ち越されます。
 
-![CoralCurie への指示を打っている間に通知が流れてきても書きかけは残り、roster で OnyxDarwin をクリックして送り先を替えて送る](images/cockpit_composer_calm.gif)
+![実行中の入力欄に出る停止ボタン ■。Esc を押すと実行が中断される](images/cockpit_composer_calm.gif)
 
 下書きは cockpit に 1 つだけで、送り先の agent ごとには分かれません。打つたびに保存され、reload や ORRERY.app の再起動のあとも残り、送信すると消えます。保存先はその window の `localStorage` で、他の window とは共有しません。独立の窓は、それぞれの session ごとに自分の下書きを持ちます（閉じると cockpit に戻る。[独立の窓](#独立の窓)）。
 
-composer は active pane へ bracketed paste を送り、250 ms 後に carriage return を送信します。
+composer は対象の pane に入力を貼り付け、送信できる状態を確認してから Enter を送ります。複数の送り先を指定した場合も、各 pane で確認します。
 
 | 操作 | 動作 |
 | --- | --- |
 | `Enter` | 送信 |
 | `Shift+Enter` | 改行 |
-| `Esc` | interrupt |
+| `Esc`／停止ボタン（■） | 選択した agent に中断を要求 |
 | `↑` / `↓` | 最大50件の送信履歴 |
 | ファイル paste | コピーしたファイルのパスを composer に入れる（空白を含むパスは引用符で囲む） |
 | 画像 paste | Mac: literal `Ctrl+V` を TUI へ転送。WSL: 画像を PNG として保存し、そのパスを composer に入れる |
 
 IME composition 中の Enter は誤送信を避ける guard があります。送信履歴も `localStorage` に保存されます。
 
-`⎋ STOP` は `Esc` と同じ interrupt、`SEND ⏎` は `Enter` と同じ送信です。送ると `sent → <agent>` と出ます。composer の左には送信先の agent の顔と名前が出ます。ファイルを貼るとパスが入ります（[ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す)）。
+送信ボタンは `Enter` と同じ送信です。受領を確認すると `Sent to <agent>` と出ます。端末が受領を返さないことがあり、そのときは入力欄に文が残ったまま、警告のアイコンと `Not confirmed` を表示します（説明は hover で読めます）。文は端末に届いている可能性があるので、矢印のボタン（send again）で再送するか、届いていなければ × のボタン（dismiss）で表示だけ消してください。同じ文をそのまま送り直す操作は止めてあります。端末から遅れて受領が返れば、入力欄は自動で空になります。作業中の Hermes にも人が composer から通常文を送れます。届いた文は Hermes の作業中の入力設定（既定は中断）に従います。ORRERY Mail の自動通知は、Hermes の作業が落ち着くまで待ちます。
+
+選択した agent が作業中で、下書き・添付・宛先の明示指定がないとき、送信ボタンが停止ボタン（■）になります。候補が開いている間は、`Esc` で先に候補を閉じます。
+
+`Esc` と停止ボタンは、作業中の Hermes に `Ctrl+C`、ほかの harness に `Esc` を送ります。作業中の agent が入力欄に戻ると `Interrupted → <名前>`、待機中の agent に Esc が届いた場合は `⎋ Esc → <名前>` と表示します。待機中の Hermes は `Ctrl+C` で終了することがあるため、中断要求が拒否されます。
 
 ### skill と command の候補
 
-入力が `/` か `$` で始まると、送信先の CLI の skill と built-in command を最大8件、候補に出します。`↑` / `↓` で選び、`Tab` か `Enter` で確定すると、その CLI の正しい記号（Claude と Gemini は `/`、Codex は `$`）に直して入れます。
+入力が `/` か `$` で始まると、送信先の CLI の候補が最大8件出ます。`↑` / `↓` で選び、`Tab` か `Enter` で入力欄に入れます。組み込みコマンドは `/` を付けます。skill は CLI に合わせ、Claude と Antigravity は `/`、Codex は `$` を付けます。
 
 | 送信先 | skill を探す場所 | built-in |
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | compact / clear / model / mcp / resume / help |
-| Codex | `~/.codex/skills`（同梱の skill を含む） | compact / new / model / approvals / status / help |
+| Codex CLI | 対象 pane の `CODEX_HOME` と作業フォルダーを使う native カタログ。対象を照合できないときは組み込み候補のみ | compact / new / model / approvals / status / help |
+| Antigravity CLI | `~/.gemini/antigravity-cli/skills` | compact / skills / help |
 | Gemini | `~/.gemini/skills` | compress / clear / model / mcp / stats / help |
 
-![Codex の agent に $r と打つと、$review-pr（skill）と approvals（built-in）が候補に出る](images/cockpit_skill_menu.png)
+dsh と Hermes では端末側の slash 候補を検証します。composer 独自の skill 候補一覧はありません。
+
+![Codex の入力欄で / を打つと、/approvals と $review-pr が候補に並ぶ](images/cockpit_skill_menu.png)
+
+単独の slash command は、候補から選んだときに付く末尾の空白を除いて送ります。引数付きなら入力した形で送ります。端末に候補が出ない場合（Antigravity の `No matches` を含む）は、端末の入力と command が一致すれば送ります。別の候補が選ばれている場合や、候補を確認できない場合は下書きを残し、送信を見送ります。
+
+`/help` や `/model` など、CLI の画面を切り替える command では、送信した command に対応する画面が確認できれば受領になります。
 
 ### 送信ガード
 
 送信する前に、1 行目が次のどちらかなら送らずに止め、composer の上に確認の帯を出します。
 
-- **session を終える・消す built-in**: Claude の `/clear` `/logout` `/exit` `/quit`、Codex の `/logout` `/quit` `/exit` `/new`、Gemini の `/clear` `/exit` `/quit`
-- **記号の取り違え**: Codex に `/名前`、Claude に `$名前` を送ろうとしたとき。同じ名前の skill があれば、正しい記号に直して送るボタンを出す
+- **session を終える・消す built-in**: Claude の `/clear` `/logout` `/exit` `/quit`、Codex の `/logout` `/quit` `/exit` `/new` `/clear`、Antigravity と Gemini の `/clear` `/exit` `/quit`
+- **skill の記号の取り違えと未確認の Codex コマンド**。例として Codex に `/review-pr` を送ろうとすると、同名の skill が見つかった場合は `$review-pr` に直して送るボタンが出る
 
 帯のボタンは、直して送る（例 `send as $review-pr`）・`send as typed`（そのまま送る）・`cancel` です。
-
-![Codex の agent に /review-pr 3 を送ろうとすると、codex runs skills as $review-pr と止まり、send as $review-pr を選べる](images/cockpit_send_guard.png)
 
 ## Jump palette と shortcut
 
@@ -401,13 +431,15 @@ http://127.0.0.1:8791/cockpit.html?session=<session-name>
 
 ## NEW AGENT
 
+Gemini を使うには Antigravity CLI（`agy`）を入れてサインインし、[Telemetry 側の準備](antigravity.md)を済ませます。macOS の cockpit の **NEW AGENT** で **Antigravity** と model を選びます。
+
 `+ NEW AGENT` は ORRERY Telemetry dashboard の spawn API を使います。dashboard が offline の場合、catalog の一部を表示できても spawn は実行できません。
 
 操作するのは cockpit 本体の form です。Telemetry 単体の NEW AGENT とは別の画面です。
 
-DeepSeek・dsh / Hermesを初めて使う場合は、ガイドと同じ次の順で準備します。通常の更新だけではこの準備は完了せず、この画面にもAPIキーの入力欄はありません。
+DeepSeek・dsh / Hermesを初めて使う場合は、ガイドと同じ次の順で準備します。通常の更新だけではこの準備は完了せず、この画面にもAPIキーの入力欄はありません。OpenCode Go も同じ画面で使え、準備は[初期設定](native-setup.md#opencode-goを使う場合)の3手順（鍵を入れる→接続先を足す→New agentで選ぶ）です。
 
-1. Telemetryの[初期設定ガイド](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
+1. Telemetryの[初期設定ガイド](native-setup.md)を開き、TelemetryのソースフォルダーでdshかHermes（必要なら両方）を追加します。
 2. DeepSeekの場合はAPIキーを取得するか既存のキーを使い、このコンピューターに未保存ならOS別の手順で保存します。Localの場合は、サーバーの接続情報と、必要ならそのサーバー用のキーを用意します。
 3. ガイドに沿って接続設定を確認・有効化し、最後のinstallコマンドを自分で1回実行してTelemetryに反映します。
 4. cockpitに戻り、`+ NEW AGENT`で設定した`Model`と`Harness`を選びます。
@@ -415,36 +447,38 @@ DeepSeek・dsh / Hermesを初めて使う場合は、ガイドと同じ次の順
 **準備が済んだら、次の画面操作に進みます。**
 
 1. `Choose a scientist` の肖像を選ぶか、`AUTO` のままにします。
-2. `Model` で Claude・Codex・DeepSeek・Local models の系統を選び、中央で model を選びます。Local models は検索できます。
-3. 右の `Harness` を選びます。DeepSeek・Local では、カタログにある dsh / Hermes から選びます。利用できない候補は選択できません。アプリやキー保存先の準備不足、OS・Mail方式の非対応などの案内と、設定ガイドへのリンクが表示されます。
-4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。詳しくは[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
+2. `Model` で利用できる系統を選び、中央で model を選びます。Claude・Codex・Gemini（Antigravity）・OpenCode Go・DeepSeek・Local models から選べます。Local models は検索できます。OpenCode Go の model 一覧は Go から取得し、起動には有料の会話 model が必要です。無料の model と会話用でない model は理由つきで選べません。
+3. 右の `Harness` を選びます。OpenCode Go・DeepSeek・Local では、カタログにある dsh / Hermes から選びます。利用できない候補は選択できません。アプリやキー保存先の準備不足、OS・Mail方式の非対応などの案内と、設定ガイドへのリンクが表示されます。
+4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。詳しくは[OpenCode Go の標準 New Agent](configuration.md#opencode-go-の標準-new-agent)と[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
 
-![cockpit の NEW AGENT。Curie の肖像と名前、Claude・Codex・DeepSeek・Local models の4系統、DeepSeek の dsh・Hermes 選択肢](images/cockpit-native-spawn.png)
+5. macOS の legacy 接続で Telemetry API 53 以降のカタログに `computer_modes` がある場合、**Computer use** で **Off**（画面の道具なし）、**View**（確認）、**Control**（確認と操作）を選べます。Claude Code、Codex CLI、dsh、Hermes、Antigravity CLI が対象です。旧カタログではスイッチを表示する場合があり、互換の Cua Driver 指定を使います。**Browser** は利用可能な Off・Temporary Chrome・My Chrome から選びます。古いカタログでは単一のスイッチになる場合があります。fresh ではこの道具欄を表示しません。スマホは専用の [New agent の案内](mobile.md) を参照してください。
 
-![同じ実画面で Claude → Codex → DeepSeek（dsh・Hermes）→ Local models（dsh・Hermes）と切り替える](images/cockpit-native-spawn.gif)
+cockpit は独立 agent として起動します。Antigravity の親なし起動には、macOS と、カタログに standalone 対応を返す Telemetry（API 50 以降）が必要です。対応する起動では Git 管理外の作業フォルダーも選べます。親を付ける場合や Isolation を指定する場合は独立した Telemetry の NEW AGENT を使います。古い Telemetry で親なしに対応しない場合は、Telemetry 側の委任起動を使います。準備と併用条件は Telemetry の [Computer use](computer-use.md) と [Antigravity](antigravity.md) を参照してください。
 
-実画面と撮影時の正規カタログを使い、名前・肖像と model / Harness 部だけを切り出しています。`Spawn` は押していません。利用できる model と Harness は環境によって変わります。肖像の出典とライセンスは [CREDITS](../CREDITS.md) にあります。
+![Model and effort で provider と Harness を選び、画面操作とブラウザーのメニューを開く](images/cockpit-native-spawn.gif)
+
+GIF は cockpit の実画面と撮影用のデモカタログを使い、起動前の選択操作を示しています。利用できる model と Harness は環境によって変わります。肖像の出典とライセンスは [CREDITS](../CREDITS.md) にあります。
 
 入力項目:
 
 - Auto または Scientist + Adjective の identity
-- Claude / Codex / DeepSeek / Local models、Harness、表示される場合は Helper model・reasoning effort
+- Model、Harness、表示される場合は Helper model・reasoning effort
 - working directory
+- 利用できる場合は Computer use と Browser
 - task（必須、最大4000文字）
-- standalone または parent
-- role / emoji / group
-- worktree / base revision
-- headless または Ghostty
+- role
 
-parent 候補は稼働中の agent です。Auto は `name:null` を送り、名前・model・effort・directory の最終検証は ORRERY Telemetry server が行います。
+Auto は `name:null` を送り、名前・model・effort・directory の最終検証は ORRERY Telemetry server が行います。親・group・worktree・base revision の選択は独立した Telemetry の ADVANCED にあります。
 
-`Spawn` を押すと、右下に経過が出ます。`LAUNCHING · <名前>` のあと、起動できれば `SPAWNED · <名前>`、失敗すれば `SPAWN FAILED · <名前> · <理由>` です。140 秒たっても結果が返らないときは `no verdict after 140s` と出ます（agent は起動しているかもしれないので、roster を確かめる）。
+`Spawn` 後、Telemetry が指定した期限まで起動結果を待ちます。期限が返らない場合は140秒です。`No launch result after …s` と出たときは、再試行の前に roster を確認します。
 
 scientist を選ぶと未使用の adjective が自動で一つ選ばれ、name card の 🎲 で再抽選できます。embedded TELEMETRY 側の spawn modal では、名前の衝突時に `SHUFFLE` が同じ scientist の別の verified name を server に再提案させます。
 
 filesystem browser は hidden directory を除外し、最大200件を返します。ただし ORRERY の `/telemetry/fs/dirs` には root allowlist がないため、localhost-only の利用境界を維持してください。
 
 ## Mini-orrery
+
+[詳細カードと再起動の GIF](inspect-mini-graph.md)
 
 mini-orrery は live agent の spawn forest と、直近90秒の mail edge / comet を表示します。
 
@@ -466,9 +500,7 @@ header の `PLANETARIUM`、または mini-orrery 右上の `⤢` で overlay を
 - agent jump
 - `OPEN TELEMETRY`
 
-![Planetarium。親の LuckyGoodall から子の BraveTuring と GreenMaxwell へ spawn の線が伸び、親を持たない LimeGalileo は別の木として並ぶ](images/cockpit_planetarium.png)
-
-![PLANETARIUM で木を開き、Mail が届くたびに線が光る。node をクリックするとそのターミナルへ移る](images/cockpit_planetarium.gif)
+![Planetarium に並ぶ親子のツリーと、親を持たない独立した agent](images/cockpit_planetarium.png)
 
 表示中の agent は親子関係と通信関係で接続グループにまとめます。親子関係がない通信相手にも接続線を残し、親や子として扱うことはありません。90秒は通信の強調表示の期間であり、接続自体の有効期限ではありません。mini-orrery の Telemetry network mode でも、記録済みの関係を1〜3 hopたどります。
 
@@ -483,11 +515,7 @@ node をクリックすると、その agent の terminal へ移り、overlay �
 - 安全な限定 Markdown
 - thread 表示（最大50件）
 
-![新しい Mail が流れてきて、card で本文、thread で往復を時系列に読み、roster で agent を選ぶとその Mail に絞られる](images/cockpit_mail.gif)
-
 mail card をクリックすると、rail の下半分がその message の drawer に切り替わります。drawer には送信者、宛先（to / cc の区別）、正確な時刻と経過時間、importance、件名、本文が出ます。thread のある message は `thread (n)` で時系列表示に切り替わり、thread 内の項目をクリックするとその message を開きます。`←` か `Esc` で一覧に戻ります。
-
-![左: mail rail の一覧。上の mini-orrery に親子の木、その下に filter chip と card が並ぶ。右: card をクリックして開いた drawer](images/cockpit_mail_rail.png)
 
 mail card や送信者名をクリックしても、terminal へは移りません。agent の terminal を開くには、左 roster の tile か mini-orrery の node を使います。逆向きには連動していて、roster の tile を選ぶ、mini-orrery の node を押す、terminal の pane を focus する、のいずれかで filter chip がその agent に切り替わります（pane の場合は、その agent の mail が一覧にあるときだけ）。chip に出ていない agent を選ぶと、その agent の最近の mail を追加で取得します。
 右 rail の見出しの右は、普段は `live · 5m` です。ここに `project key not configured` と出ているときは、Mail の DB を読む project key が設定されていません（[設定](configuration.md)）。
@@ -498,35 +526,23 @@ mail UI は表示専用です。reply / send 操作はありません。DB は S
 
 TELEMETRY button は ORRERY Telemetry dashboard を `/network/?embed=1` の iframe として開きます。ORRERY backend が dashboard root、`/api/*`、`/assets/*`、`/portrait` を同一 origin へ proxy します。
 
-以下はすべて、ORRERY に埋め込まれる ORRERY Telemetry dashboard の実画面です。ORRERY native の roster / terminal / mail rail ではありません。`DECK` は agent ごとの状態を card で読み、`NETWORK` は agent 間の広がりを node と link で読みます。
+DECK と NETWORK の画面例は [Telemetry の Dashboard ガイド](dashboard.md)にあります。
 
 ### 最初の状態
 
-![TELEMETRY の DECK に3体の agent が並ぶ初期状態](images/deck_start.png)
-
 見るポイント: `DECK` では上部の `RUNNING` / `AGENTS` と各 card の name、model、task、稼働状態を一度に確認できます。
-
-![TELEMETRY の NETWORK に3体の独立した node が見える初期状態](images/net_start.png)
 
 見るポイント: `NETWORK` の左上に `3 nodes · 0 links` と表示され、まだ link のない3体を個別の node として確認できます。
 
 ### agent と通信が増えた状態
 
-![TELEMETRY の DECK に12体の agent と受信した通信が並ぶ](images/deck_growing.png)
-
 見るポイント: agent が増えると card が12体へ広がり、`RX` のある card では相手、task、importance も同じ画面で見分けられます。
-
-![TELEMETRY の NETWORK に12体の node と link が広がる](images/net_growing.png)
 
 見るポイント: `12 nodes · 6 links · 6 spawn / total 12` と node 間の線から、増員と接続の広がりを俯瞰できます。
 
 ### 介入待ちの見分け方
 
-![TELEMETRY の DECK。質問待ちは疑問符、承認待ちは赤枠と APPROVAL で示される](images/deck_humanloop.png)
-
 見るポイント: card 右上の `?` は質問への回答待ち、赤い外枠と `APPROVAL` は承認待ちです。通常の稼働 card と見分け、先に人の判断が必要な agent を特定できます。
-
-![TELEMETRY の NETWORK。通信が密な12体の中に介入待ちの疑問符が見える](images/net_humanloop.png)
 
 見るポイント: 通信が密になっても node 付近の `?` から介入待ちを見つけられます。質問待ちと承認待ちの区別は `DECK` の表示で確認します。
 
@@ -564,17 +580,13 @@ cockpit から dashboard へは、overlay を閉じたときに更新停止（`n
 
 ### TELEMETRY から cockpit で開く
 
-![header の TELEMETRY で DECK を開き、NETWORK で agent を選び、OPEN IN COCKPIT でそのターミナルに戻る](images/cockpit_telemetry.gif)
-
 TELEMETRY の `DECK` で card をクリックすると、その agent の panel が開きます。右上の `OPEN IN COCKPIT` を押すと TELEMETRY が閉じ、cockpit でその agent の terminal が開きます。dashboard を単独で開いたとき（`http://127.0.0.1:8770/`）は同じ button が `OPEN TMUX` になり、dashboard の server が terminal の窓を開きます。
 
-![TELEMETRY の agent panel。右上に EXIT、OPEN IN COCKPIT、Close が並ぶ](images/cockpit_telemetry_open_in_cockpit.png)
+![埋め込み Telemetry の詳細で OPEN IN COCKPIT を押すと、その agent のターミナルに戻る](images/cockpit_telemetry_open_in_cockpit.png)
 
 単独で開いた dashboard から cockpit へ移る button はありません。cockpit 側で特定の agent を開きたいときは、`cockpit.html?session=<session-name>` の URL を使います（[Jump palette と shortcut](#jump-palette-と-shortcut)）。
 
 ## REPLAY
-
-![NETWORK で agent を選んで Replay を押すと、spawn と Mail が時間軸で再生される。速さを上げ、時間軸をクリックして後半に飛ぶ](images/cockpit_replay.gif)
 
 操作: TELEMETRY の `NETWORK` で `SELECT` を押し、node をクリックして 2 体以上を選び、下に出るバーの `Replay` を押します。`PLAY` / `PAUSE` で再生と一時停止、`SPD` の目盛りで速さ（×1〜×10000）、`HOLD` で Mail の吹き出しを出しておく時間、時間軸のクリックで好きな時刻に飛びます。`✕ CLOSE` か `Esc` で終わります。
 
@@ -591,26 +603,23 @@ ORRERY backend だけで replay を生成する機能ではありません。ORR
 
 設定は backend が `~/.orrery/prefs.json` に持ち、ORRERY.app の window と browser tab で共有されます。どこで変えても数秒で他の window に反映されます（prompt の下書きと履歴は window ごと）。
 
-Settings で変更できる値:
+Settings の先頭にある **Text size** で、Agents、Reader、Terminal、右ペインの文字の大きさを個別に選べます。どれも 10〜18 px を 0.5 px 刻みで選べます。
 
-- terminal font: 9〜16 px、0.5 px step
+- **Agents text size** は左の Agents 一覧に反映します。
+- **Reader text size** は本文、道具と状態の行、Mail・質問のカードに反映します。保存した値がない場合は 12 px です。
+- **Terminal font size** はスライダーを離すと端末に反映します。
+- **Right pane text size** は右の Mail、ミニグラフ、ファイルのプレビューに反映します。
 - 5-way split 以上の auto-shrink: -1.5 px
 - mini-orrery mode
 - Telemetry network depth
 
-値は browser の `localStorage` に置き、backend の `~/.orrery/prefs.json` と約 4 秒ごとに同期します。Reset が戻すのは font と auto-shrink だけで、すべての cockpit state を消す操作ではありません。
+値は browser の `localStorage` に置き、backend の `~/.orrery/prefs.json` と約 4 秒ごとに同期します。Reset が戻すのは Terminal の文字の大きさと auto-shrink だけで、すべての cockpit state を消す操作ではありません。
 
 配色（Dark / Light / System）も Settings にあります（[配色テーマ（light mode）](#配色テーマlight-mode)）。
 
 ## 配色テーマ（light mode）
 
 Settings の `Appearance` › `Color theme` で、`Dark`（既定）・`Light`・`System` を選べます。Light は、紙のような暖かい地の色に、濃い文字を載せた配色です。暗い部屋では Dark、明るい部屋や長時間の読み書きでは Light、というように使い分けられます。
-
-![同じ画面の Dark。2 体のターミナルを並べた Split と、左の roster、右の Mail](images/cockpit_theme_dark.png)
-
-![同じ画面の Light。ターミナル・roster・Mail・header がすべて明るい配色になる](images/cockpit_theme_light.png)
-
-![Settings を開き、Color theme を Light に替え、また Dark に戻す](images/cockpit_theme_switch.gif)
 
 Light にすると、次がまとめて切り替わります。
 
@@ -640,10 +649,6 @@ WSL2 で backend を動かし、Windows 側の browser で開くと、cockpit �
 | 独立の窓 | ORRERY.app の窓（browser なら popup） | Windows の browser の popup（popup の許可が要る） |
 
 `Cmd` は Windows では Windows キーにあたり OS が使うため、`Ctrl+K` / `Ctrl+1`〜`9` は browser が使うため、WSL では `Alt` にしています。`Alt+K` / `Alt+1`〜`9` は terminal に focus があっても cockpit が受け取り、agent には送りません。
-
-![WSL で開いた Jump palette。左上に Alt+K と表示される](images/cockpit_palette_wsl.png)
-
-![WSL の pane header。右端の button が WIN TERMINAL になる](images/cockpit_pane_header_wsl.png)
 
 `WIN TERMINAL` が押せないときは、button に mouse を乗せると理由が出ます（`wt.exe` が PATH に無い、`WSL_DISTRO_NAME` が無い、など）。Windows Terminal が無い場合は Microsoft Store から入れます。backend が動作環境をまだ返していない間は、誤って貼り付け成功と表示しないよう、ファイル・画像の貼り付けを保留します。
 

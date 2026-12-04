@@ -43,18 +43,29 @@ def test_invalid_or_oversized_image_never_creates_file(tmp_path, value):
     assert not list(tmp_path.glob('.orrery-input-images/*.*'))
 
 
-def test_cleanup_only_expired_random_images_and_cap_at_fifty(tmp_path):
+def test_cleanup_expired_and_oldest_images_keeps_unrelated_files(tmp_path, monkeypatch, caplog):
+    import mobile_attachment_store
     from mobile_image import save_image
+    assert mobile_attachment_store.MAX_STORED_ATTACHMENTS == 1000
+    monkeypatch.setattr(mobile_attachment_store, 'MAX_STORED_ATTACHMENTS', 2)
     directory = tmp_path / '.orrery-input-images'
-    path = Path(save_image(tmp_path, picture()))
-    os.utime(path, (time.time() - 8 * 86400,) * 2)
+    expired = Path(save_image(tmp_path, picture(), label='expired.png'))
+    oldest = Path(save_image(tmp_path, picture(), label='oldest.png'))
+    os.utime(expired, (time.time() - 8 * 86400,) * 2)
+    os.utime(oldest, (time.time() - 86400,) * 2)
     unrelated = directory / 'notes.txt'
     unrelated.write_text('keep')
-    for n in range(50):
-        save_image(tmp_path, picture())
-    assert not path.exists() and unrelated.read_text() == 'keep'
-    with pytest.raises(ValueError, match='image_folder_full'):
-        save_image(tmp_path, picture())
+    link = directory / ('f' * 32 + '.png')
+    link.symlink_to(unrelated)
+    recent = Path(save_image(tmp_path, picture(), label='recent.png'))
+    newest = Path(save_image(tmp_path, picture(), label='newest.png'))
+    for removed in (expired, oldest):
+        assert not removed.exists()
+        assert not removed.with_name(removed.name + '.label').exists()
+    assert recent.is_file() and newest.is_file()
+    assert link.is_symlink() and unrelated.read_text() == 'keep'
+    assert 'kind=image expired=1 evicted=0' in caplog.text
+    assert 'kind=image expired=0 evicted=1' in caplog.text
 
 
 def test_symlink_folder_is_never_used(tmp_path):
@@ -191,6 +202,54 @@ def test_app_uses_bound_transcript_workspace_not_phone_path(tmp_path,monkeypatch
         value=await coordinator.request('image',dict(scope,choice=target['choice'],revision=preview['target']['revision'],image=None))
         assert value['enabled'] is (case in {'bound','bound_reordered','secondary_same_workspace'})
         assert not (tmp_path/'.orrery-input-images').exists()
+        coordinator.close()
+    asyncio.run(scenario())
+
+
+def test_app_admits_a_home_workspace_for_mobile_uploads(tmp_path,monkeypatch):
+    """An agent bound to $HOME can stage phone uploads; the real home is never used."""
+    import json
+    from types import SimpleNamespace
+    import orrery_backend as backend
+    import mobile_access
+    from test_mobile_input import bridge_fixture
+    from mobile_input import CONTRACT
+    home=(tmp_path/'home');home.mkdir();home=home.resolve()
+    monkeypatch.setattr(Path,'home',lambda:home)
+    class Boundary:
+        shared=None;transport=None
+    Boundary.home=home
+    monkeypatch.setattr(backend,'LegacyTargetBoundary',Boundary)
+    path=tmp_path/'fixture.jsonl'
+    path.write_text(json.dumps(dict(type='session_meta',payload=dict(cwd=str(home))))+'\n')
+    row=dict(name='FixtureCurie',program='codex',history_binding='bound',transcript_path=str(path))
+
+    async def bound(request,name,not_before=None):
+        return row
+
+    monkeypatch.setattr(backend,'conversation_bound_row',bound)
+    async def scenario():
+        bridge=bridge_fixture(tmp_path)
+
+        async def command(args,**kwargs):
+            assert args==['display-message','-p','-t','%3','#{pane_current_path}']
+            return SimpleNamespace(ok=True,overflow=False,lines=[str(home)])
+
+        bridge.send_command=command
+        app=backend.create_app(Boundary(),mobile_input_enabled=True)
+        app[backend.BRIDGE_MANAGER_KEY]=SimpleNamespace(states={'FixtureCurie':SimpleNamespace(bridge=bridge)})
+        coordinator=app[mobile_access.INPUT_KEY]
+        class Resolver:
+            def read(self,b,p,deadline):return dict(incarnation=b._incarnation,pane_id=p,height=24)
+        coordinator.resolver=Resolver()
+        async def capture(*args,**kwargs):return SimpleNamespace(lines=['fixture'])
+        bridge.capture_mobile_preview=capture
+        scope=dict(contract=CONTRACT,owner='fixture@example.invalid',reader_epoch='a'*32,epoch=coordinator.epoch)
+        target=(await coordinator.request('targets',dict(scope,name='FixtureCurie')))['targets'][0]
+        preview=await coordinator.request('preview',dict(scope,choice=target['choice']))
+        value=await coordinator.request('image',dict(scope,choice=target['choice'],revision=preview['target']['revision'],image=None))
+        assert value['enabled'] is True
+        assert not (home/'.orrery-input-images').exists()
         coordinator.close()
     asyncio.run(scenario())
 
