@@ -455,6 +455,13 @@ class UsageCache:
                 return snapshot
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
+            if (from_dashboard and snapshot.status == "stale" and snapshot.windows
+                    and all(window.value_status is not None for window in snapshot.windows)):
+                # A freshness-aware Telemetry response owns the window catalog.
+                # Removing a newer window can lower the aggregate timestamp;
+                # do not resurrect the removed window from the Cockpit cache.
+                self.entries[snapshot.provider] = (now, snapshot)
+                return snapshot
             if snapshot.status == "stale" and snapshot.windows and snapshot.observed_at is not None and (
                 previous is None or previous[1].observed_at is None
                 or snapshot.observed_at > previous[1].observed_at
