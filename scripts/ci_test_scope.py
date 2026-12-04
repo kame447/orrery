@@ -15,6 +15,7 @@ DOC_SUFFIXES = (b".md", b".png", b".jpg", b".jpeg", b".gif", b".webp", b".svg")
 BRIDGE_TEST_DOCUMENTS = {b"CREDITS.md", b"docs/install.md", b"docs/en/install.md"}
 GRAPH_SOURCES = {b"bridge/orrery_view.js", b"bridge/orrery_view.css"}
 GRAPH_TESTS = {
+    b"bridge/tests/test_mini_decode_ring.py",
     b"bridge/tests/test_mini_edge_geometry.py",
     b"bridge/tests/test_mini_graph_expand.py",
     b"bridge/tests/test_mini_orrery_selection.py",
@@ -95,18 +96,21 @@ def classify(raw_diff: bytes) -> tuple[str, str]:
     return scopes.pop(), "mapped sources and their regression tests"
 
 
+def raw_diff(revisions: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "diff", "--raw", "--no-renames", "--no-ext-diff", "--no-relative",
+         "--no-abbrev", "-z", revisions, "--"],
+    )
+
+
 def pull_request_scope(base: str, head: str) -> tuple[str, str]:
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
         return "all", "missing or invalid PR commit IDs"
     try:
-        diff = subprocess.run(
-            ["git", "diff", "--raw", "--no-renames", "--no-ext-diff", "--no-relative",
-             "--no-abbrev", "-z", f"{base}...{head}", "--"],
-            check=True, stdout=subprocess.PIPE,
-        )
+        diff = raw_diff(f"{base}...{head}")
     except (OSError, subprocess.CalledProcessError):
         return "all", "Git could not compare the PR commits"
-    return classify(diff.stdout)
+    return classify(diff)
 
 
 if __name__ == "__main__":

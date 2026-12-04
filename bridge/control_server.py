@@ -444,6 +444,9 @@ class TmuxControlBridge:
         self._approval_observations: dict[asyncio.Future, str] = {}
         self.master_fd: int | None = None
         self.process: subprocess.Popen[bytes] | None = None
+        self._guard_cleanup: asyncio.Task[None] | None = None
+        self._guard_reaped = False
+        self._guard_signal_attempted = False
         self._lifetime_fd: int | None = None
         self.panes: dict[str, PaneInfo] = {}
         self.clients: set[Any] = set()
@@ -543,6 +546,8 @@ class TmuxControlBridge:
                 **tmux_env(self.config.tmux_bin),
             )
             self._lifetime_fd = lifetime_write
+            self._guard_reaped = False
+            self._guard_signal_attempted = False
         except BaseException:
             if lifetime_write is not None:
                 os.close(lifetime_write)
@@ -607,33 +612,113 @@ class TmuxControlBridge:
                 os.close(self.master_fd)
             self.master_fd = None
 
-        # Consume group ownership before yielding: later (or concurrent) stops
-        # must not signal a PGID that may have been recycled after cleanup.
-        process = self.process
-        self.process = None
-        if process is not None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGTERM)
-            try:
-                await asyncio.to_thread(process.wait, 2)
-            except subprocess.TimeoutExpired:
-                pass
-            finally:
-                # A killed/reaped guard can leave tmux in its process group.
-                # Waiting for the leader alone does not prove the group exited.
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(process.pid, signal.SIGKILL)
+        if self.process is not None:
+            task = self._guard_cleanup
+            if task is None or task.done():
+                task = self._guard_cleanup = asyncio.create_task(self._reap_guard(self.process))
+            # Concurrent callers share ownership of these signals. Cancellation
+            # of a caller cannot interrupt cleanup after the leader was reaped.
+            await asyncio.shield(task)
+        await self.flush_history()
+
+    @staticmethod
+    def _group_has_live_members(pgid: int) -> bool | None:
+        """Confirm live membership when a process group is still reported."""
+        try:
+            result = subprocess.run(
+                ["ps", "-A", "-o", "pgid=", "-o", "stat="],
+                capture_output=True, text=True, timeout=1,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        lines = result.stdout.splitlines()
+        if result.returncode or not lines:
+            return None
+        for line in lines:
+            fields = line.split()
+            if len(fields) != 2 or not fields[0].isdigit():
+                return None
+            if int(fields[0]) == pgid and not fields[1].startswith("Z"):
+                return True
+        return False
+
+    @staticmethod
+    def _guard_exit_state(process: subprocess.Popen[bytes]) -> bool | None:
+        """Observe our child without releasing its PID/PGID allocation.
+
+        True means exited but still waitable, False means running. None means
+        ownership is unknown or already reaped; numeric group signals must
+        not be used in that case. Only cleanup may reap this child.
+        """
+        if process.returncode is not None:
+            return None
+        try:
+            result = os.waitid(os.P_PID, process.pid,
+                               os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except (AttributeError, OSError):
+            return None
+        return bool(result and result.si_pid)
+
+    async def _wait_guard_without_reap(self, process: subprocess.Popen[bytes],
+                                       timeout: float) -> bool | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            state = self._guard_exit_state(process)
+            if state is not False or time.monotonic() >= deadline:
+                return state
+            await asyncio.sleep(.05)
+
+    async def _reap_guard(self, process: subprocess.Popen[bytes]) -> None:
+        if not self._guard_reaped:
+            # After a bounded signal attempt the leader can exit asynchronously.
+            # A retry observes the retained child handle, never signals a group
+            # whose identifier may have been recycled in the meantime.
+            if not self._guard_signal_attempted:
+                self._guard_signal_attempted = True
+                # Keep the owned direct child unreaped through the final
+                # group signal. No production observer calls poll()/wait()
+                # on this child outside cleanup. A zombie leader pins the
+                # numeric PGID even if all its original clients have exited.
+                state = self._guard_exit_state(process)
+                if state is not None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGTERM)
+                    await self._wait_guard_without_reap(process, 2)
+                    # No await between the final ownership check and signal.
+                    if self._guard_exit_state(process) is not None:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.killpg(process.pid, signal.SIGKILL)
             try:
                 await asyncio.to_thread(process.wait, 1)
             except subprocess.TimeoutExpired:
-                print(
-                    f"ORRERY control guard {process.pid} not reaped after bounded "
-                    "group cleanup; continuing history flush",
-                    file=sys.stderr,
-                    flush=True,
-                )
+                print(f"ORRERY control guard {process.pid} not reaped after bounded group cleanup",
+                      file=sys.stderr, flush=True)
+                return
+            self._guard_reaped = True
 
-        await self.flush_history()
+        # The kernel can still report the group after its leader exits. From
+        # this point on, observe only: later retries must not signal a reused
+        # process group, nor start a recorder while retirement is uncertain.
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                self.process = None
+                return
+            except PermissionError:
+                pass
+            # Some kernels still report a group that contains only zombies.
+            # Those entries cannot hold a tmux control connection.
+            present = await asyncio.to_thread(self._group_has_live_members, process.pid)
+            if present is False:
+                self.process = None
+                return
+            if present is None or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(.05)
+        print(f"ORRERY control process group {process.pid} still present after guard exit",
+              file=sys.stderr, flush=True)
 
     async def _resolve_session_created(self, *, refresh: bool = False) -> None:
         if self._session_created is not None and not refresh:

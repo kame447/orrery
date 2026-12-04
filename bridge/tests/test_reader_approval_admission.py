@@ -207,6 +207,8 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
         with pytest.raises(mobile.InputRefused):
             await reader.request('commit', dict(scope, **commit) | {'owner': 'other@example.invalid'})
         assert not keys.exists()
+        # Background bridge commands can hold the lock during preview and prepare.
+        proof_lock_states.clear()
         if change == 'none':
             result, duplicate = await asyncio.gather(request('commit', **commit), request('commit', **commit))
             assert duplicate['state'] in {'pending', 'accepted'}
@@ -218,7 +220,7 @@ async def test_private_reader_permission_rechecks_output_during_commit(endpoint,
         log = home / 'history' / 'approval-actions.jsonl'
         assert log.exists(), (result, proof_lock_states, observations)
         assert command not in log.read_text()
-        assert proof_lock_states.count(True) == (1 if change in {'quiet', 'quiet-old-record'} else 2)
+        assert proof_lock_states == ([True] if change in {'quiet', 'quiet-old-record'} else [True, True])
         if change not in {'none', 'quiet'}:
             assert result['state'] == 'refused'
             assert not keys.exists()

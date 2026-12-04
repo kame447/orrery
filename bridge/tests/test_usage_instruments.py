@@ -73,6 +73,70 @@ def test_a_fresh_reading_does_not_say_when_it_was_read(tour_browser):
     assert [r['asof'] for r in rows(evaluate)] == [[], []]
 
 
+def test_only_current_quota_can_bind_the_pill_and_dial(tour_browser):
+    _, evaluate = tour_browser
+    now = int(time.time())
+    current = dict(id='five_hour', label='5h', remaining_percent=86, value_status='current',
+                   observed_at=now, resets_at=now + 600)
+    previous = dict(id='fable', label='Fable', remaining_percent=8, value_status='previous',
+                    observed_at=now - 120, resets_at=now + 900)
+    unknown = dict(id='haiku', label='Haiku', value_status='unknown', observed_at=now - 300)
+    expired = dict(id='weekly', label='Weekly', remaining_percent=3, value_status='previous',
+                   observed_at=now - 600, resets_at=now - 1)
+
+    def render(*windows):
+        usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=now, buckets=list(windows))))
+        return rows(evaluate)[0], evaluate("""(()=>{
+          const slot=document.querySelector('#usageBtn [data-provider="claude"]');
+          return {value:slot.querySelector('b').textContent,title:slot.title,
+            noRing:slot.classList.contains('none'),warning:slot.matches('.low,.warn'),
+            history:slot.querySelector('.up-history')?.textContent||null,
+            label:document.getElementById('usageBtn').getAttribute('aria-label')};
+        })()""")
+
+    detail, compact = render(current, previous, unknown, expired)
+    assert (detail['dial'], detail['tier']) == ('86%', 'tier-ok')
+    assert detail['bars'] == ['5h', 'Fable', 'Haiku', 'Weekly']
+    assert detail['pcts'] == ['86%', '8%', '—', '—']
+    assert detail['whens'][1:] == ['Previous', 'Unknown', 'Unknown']
+    assert compact['value'] == '86%' and not compact['noRing'] and not compact['warning']
+    assert compact['history'] == '+ previous'
+    assert 'Fable: previous, 8% left, observed ' in compact['title']
+    assert 'Weekly: unknown' in compact['label']
+    assert evaluate("document.querySelector('#usageDials .up-bar:nth-child(3) b')===null")
+
+    detail, compact = render(previous, unknown)
+    assert (detail['dial'], detail['arc'], detail['pcts']) == ('?', None, ['8%', '—'])
+    assert compact['value'] == 'Previous' and compact['noRing'] and not compact['warning']
+    assert compact['history'] is None
+    assert 'Fable: previous' in compact['label']
+
+    detail, compact = render(unknown)
+    assert (detail['dial'], detail['arc'], detail['pcts']) == ('?', None, ['—'])
+    assert compact['value'] == '—' and compact['noRing']
+
+
+def test_cockpit_marks_current_window_previous_when_usage_fetch_fails(tour_browser):
+    _, evaluate = tour_browser
+    now = int(time.time())
+    usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=now, buckets=[
+        dict(id='five_hour', label='5h', remaining_percent=32, resets_at=now + 600,
+             observed_at=now, value_status='current'),
+    ])))
+    state = evaluate("""(async()=>{
+      const original=window.fetch;
+      window.fetch=(input,opts)=>String(input).startsWith('/telemetry/usage')
+        ?Promise.reject(new Error('offline')):original(input,opts);
+      try{
+        await pollUsage(true);
+        const p=usageData.providers[0];
+        return {provider:p.status,window:p.windows[0].value_status,
+          compact:document.querySelector('#usageBtn [data-provider="claude"] b').textContent};
+      }finally{window.fetch=original;}
+    })()""")
+    assert state == {'provider': 'stale', 'window': 'previous', 'compact': 'Previous'}
+
+
 def test_a_stale_reading_names_the_minute_in_words(tour_browser):
     _, evaluate = tour_browser
     usage_dom(evaluate, payload(dict(CLAUDE, status='stale'), CODEX))

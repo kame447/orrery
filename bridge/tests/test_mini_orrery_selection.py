@@ -1173,10 +1173,24 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
           }
         }
       };
+      window.settledDragPoint=async selector=>{
+        // A moving edge can leave the sampled point before CDP presses it.
+        const geometry=()=>[...scroll.querySelectorAll('.mini-agent,.orrery-mail-edge path')]
+          .map(node=>[node.getAttribute('transform'),node.getAttribute('d')].join(':')).join(';');
+        let previous=geometry(),unchanged=0;
+        for(let frame=0;frame<120;frame++){
+          await new Promise(requestAnimationFrame);
+          const current=geometry();
+          unchanged=current===previous?unchanged+1:0;
+          if(unchanged===2)return dragPoint(selector);
+          previous=current;
+        }
+        throw Error('Mini Graph did not settle before targeting '+selector);
+      };
     })()""")
 
     def drag(selector=None):
-        start = evaluate(f'dragPoint({json.dumps(selector)})')
+        start = evaluate(f'settledDragPoint({json.dumps(selector)})' if selector else 'dragPoint(null)')
         assert start, selector
         end = evaluate('dragPoint(null)') if selector else {'x': start['x'] - 31, 'y': start['y'] - 25}
         assert end
@@ -1203,7 +1217,8 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
         assert moving['cursor'] == 'grab'
 
     for selector, kind in (('.orrery-mail-edge', 'oc:filter-mail-pair'), ('.mini-agent', 'oc:filter-agent')):
-        point = evaluate(f'dragPoint({json.dumps(selector)})')
+        point = evaluate(f'settledDragPoint({json.dumps(selector)})')
+        assert point, selector
         client.call('Input.dispatchMouseEvent', type='mousePressed', **point, button='left', clickCount=1)
         client.call('Input.dispatchMouseEvent', type='mouseReleased', **point, button='left', clickCount=1)
         assert kind in evaluate('dragState().clicks')
