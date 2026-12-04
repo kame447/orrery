@@ -291,10 +291,53 @@ def _shape(evaluate):
     })()""")
 
 
+def _wait_for_droplet_style_transition(evaluate):
+    # Flush style after pseudo-state changes and await actual transitions.
+    assert evaluate("""new Promise(resolve=>{
+      const b=document.querySelector('#gooUI .goo-bubble');
+      void getComputedStyle(b).boxShadow;
+      const start=performance.now();let idleFrames=0;
+      function sample(now){
+        void getComputedStyle(b).boxShadow;
+        const active=b.getAnimations().some(a=>
+          a.transitionProperty==='box-shadow'&&a.playState!=='finished');
+        idleFrames=active?0:idleFrames+1;
+        if(idleFrames>=2)resolve(true);
+        else if(now-start>=6000)resolve(false);
+        else requestAnimationFrame(sample);
+      }requestAnimationFrame(sample);
+    })""")
+
+
 def test_droplets_are_circles_without_the_button_frame(tour_browser):
     """#345's shared key surface must not paint a square frame over a droplet."""
     client, evaluate = tour_browser
-    open_goo(evaluate)
+    # The synthetic HTMLElement.click() has detail=0, which the product
+    # intentionally treats as keyboard activation and focuses the first droplet.
+    # This test starts in the pointer-open, unfocused state before forcing focus.
+    evaluate("document.getElementById('gooAnchor').dispatchEvent("
+             "new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}))")
+    assert wait(evaluate, "document.getElementById('gooAnchor').getAttribute('aria-expanded')==='true'")
+    assert wait(evaluate,
+                "[...document.querySelectorAll('.goo-bubble')].every(b=>"
+                "parseFloat(getComputedStyle(b).opacity)>"
+                "(b.getAttribute('aria-disabled')==='true'?.3:.95))")
+    assert evaluate("!document.querySelector('#gooUI .goo-bubble').matches(':focus-visible')")
+    # Sample the settled shape, not the scale overshoot during opening.
+    assert evaluate("""new Promise(resolve=>{
+      const b=document.querySelector('#gooUI .goo-bubble');
+      const start=performance.now();let last=start,reference=null,stable=0;
+      function sample(now){
+        const r=b.getBoundingClientRect(),values=[r.left,r.top,r.width,r.height];
+        if(!reference||values.some((v,i)=>Math.abs(v-reference[i])>.1)){
+          reference=values;stable=0;
+        }else stable+=Math.min((now-last)/1000,1/30);
+        last=now;
+        if(stable>=.2)resolve(true);
+        else if(now-start>=6000)resolve(false);
+        else requestAnimationFrame(sample);
+      }requestAnimationFrame(sample);
+    })""")
     base = _shape(evaluate)
     assert abs(base['w'] - 38) < .6 and abs(base['h'] - 38) < .6
     assert abs(base['w'] - base['h']) < .6
@@ -312,7 +355,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
                        selector='#gooUI .goo-bubble')['nodeId']
     try:
         client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=['hover'])
-        time.sleep(.2)
+        _wait_for_droplet_style_transition(evaluate)
         hover = _shape(evaluate)
         assert hover['radius'] == base['radius']
         assert hover['border'] == ['0px'] * 4
@@ -320,7 +363,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
 
         client.call('CSS.forcePseudoState', nodeId=node,
                     forcedPseudoClasses=['hover', 'focus', 'focus-visible'])
-        time.sleep(.2)
+        _wait_for_droplet_style_transition(evaluate)
         focus = _shape(evaluate)
         assert focus['radius'] == base['radius']
         assert focus['border'] == ['0px'] * 4
@@ -329,7 +372,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
         client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=[])
     evaluate("""(()=>{const b=document.querySelector('#gooUI .goo-bubble');
       b.classList.add('is-on');b.setAttribute('aria-checked','true');})()""")
-    time.sleep(.2)
+    _wait_for_droplet_style_transition(evaluate)
     checked = _shape(evaluate)
     assert checked['radius'] == base['radius']
     assert checked['border'] == ['0px'] * 4
@@ -340,9 +383,12 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
 def test_saved_hidden_graph_starts_hidden_and_can_be_shown(tour_browser):
     client, evaluate = tour_browser
     client.call('Page.addScriptToEvaluateOnNewDocument',
-                source="localStorage.setItem('oc-mini-mail-graph','0')")
+                source="window.__gooTestReload=true;localStorage.setItem('oc-mini-mail-graph','0')")
     client.call('Page.reload', ignoreCache=True)
-    assert wait(evaluate, "Boolean(window.OrreryGoo&&window.OrreryMail)")
+    # The old document can still have both globals before the new DOM mounts.
+    assert wait(evaluate, "document.readyState==='complete'&&Boolean("
+                          "window.__gooTestReload&&window.OrreryGoo&&window.OrreryMail"
+                          "&&document.getElementById('orrery'))")
     assert wait(evaluate, "document.getElementById('orrery').hasAttribute('hidden')")
     open_goo(evaluate)
     assert evaluate("""[...document.querySelectorAll('.goo-bubble')]
@@ -456,13 +502,28 @@ def test_disabled_opacity_updates_while_the_menu_stays_open(tour_browser):
 
 def test_fan_stays_within_130px_of_the_origin(tour_browser):
     _, evaluate = tour_browser
-    open_goo(evaluate)
-    distances = evaluate("""(()=>{const a=document.getElementById('gooAnchor')
-      .getBoundingClientRect(),ox=(a.left+a.right)/2,oy=(a.top+a.bottom)/2;
-      return [...document.querySelectorAll('.goo-bubble')].map(b=>{
-        const r=b.getBoundingClientRect();
-        return Math.hypot((r.left+r.right)/2-ox,(r.top+r.bottom)/2-oy);
-      });})()""")
+    # The out-spring advances in capped simulation time, not wall time.
+    # Wait for visible droplets to remain still in that clock; a fixed sleep
+    # can sample the intentional overshoot when rendering is slow.
+    distances = evaluate("""new Promise(resolve=>{
+      const a=document.getElementById('gooAnchor'),bs=[...document.querySelectorAll('.goo-bubble')];
+      const start=performance.now();let last=start,reference=null,stable=0;
+      a.click();
+      function sample(now){
+        const ar=a.getBoundingClientRect(),ox=(ar.left+ar.right)/2,oy=(ar.top+ar.bottom)/2;
+        const points=bs.map(b=>{const r=b.getBoundingClientRect();
+          return [(r.left+r.right)/2-ox,(r.top+r.bottom)/2-oy];});
+        const ready=bs.every(b=>parseFloat(getComputedStyle(b).opacity)>
+          (b.getAttribute('aria-disabled')==='true'?.3:.95));
+        if(!ready||!reference||points.some((p,i)=>Math.hypot(p[0]-reference[i][0],p[1]-reference[i][1])>.1)){
+          reference=points;stable=0;
+        }else stable+=Math.min((now-last)/1000,1/30);
+        last=now;
+        if(ready&&stable>=.2)resolve(points.map(p=>Math.hypot(...p)));
+        else if(now-start>=6000)resolve(null);
+        else requestAnimationFrame(sample);
+      }requestAnimationFrame(sample);
+    })""")
     assert distances and max(distances) <= 130, distances
     for distance in distances:
         assert min(abs(distance - 55), abs(distance - 116)) <= 1, distances
