@@ -688,9 +688,11 @@ function miniParallelOffsets(surface){
   return offsets;
 }
 function updateMiniEdgeGeometry(edge,d,opacity){
-  edge.setAttribute('d',d);
-  edge.previousElementSibling.setAttribute('d',d);
-  edge.nextElementSibling.setAttribute('d',d);
+  if(edge.getAttribute('d')!==d){
+    edge.setAttribute('d',d);
+    edge.previousElementSibling.setAttribute('d',d);
+    edge.nextElementSibling.setAttribute('d',d);
+  }
   edge.parentElement.style.opacity=String(opacity);
 }
 function updateSurfaceGeometry(surface){
@@ -945,6 +947,12 @@ function drawAgentCaption(group,{agent,x,y},dimensions,provider,showTitle=true,a
   caption.appendChild(text);
   group.appendChild(caption);
 }
+function paintDecodeRing(group,agent,working){
+  const decode=working?OC.decodeRingValues(agent.decode_tps):null;
+  group.style.setProperty('--decode-spin',decode?.spin||'');
+  group.style.setProperty('--decode-glow',decode?.glow||'');
+  group.toggleAttribute('data-decode-rate',Boolean(decode));
+}
 function drawMiniAgent(target,defs,position,index,dimensions){
   const {agent,x,y,hue,working}=position;
   const action=OC.pendingAgentAction(agent.name);
@@ -961,6 +969,7 @@ function drawMiniAgent(target,defs,position,index,dimensions){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent,action||stateOf(agent));
+  paintDecodeRing(group,agent,isWorking);
   OC.bindMiniAgentDetail?.(group);
   const scale=dimensions.nodeScale;
   const face=scale===1?group:svgEl('g',{transform:`translate(${x} ${y}) scale(${scale}) translate(${-x} ${-y})`});
@@ -1022,6 +1031,7 @@ function drawPlanetAgent(target,defs,position,index){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent);
+  paintDecodeRing(group,agent,working);
   group.appendChild(svgEl('circle',{class:'orrery-hit',cx:x,cy:y,r:radius+8}));
   group.appendChild(svgEl('circle',{
     class:'planet-portrait-fallback',cx:x,cy:y,r:portraitRadius,

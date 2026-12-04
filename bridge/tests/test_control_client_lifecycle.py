@@ -241,7 +241,8 @@ def test_stop_cleans_client_after_guard_sigkill_with_retained_master(isolated_tm
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL)
             bridge.process.kill()
-            await asyncio.to_thread(bridge.process.wait, 5)
+            assert await asyncio.to_thread(eventually, lambda: bridge._guard_exit_state(bridge.process) is True)
+            assert bridge.process.returncode is None
             assert len(client_pids(command)) == 2
             await bridge.stop()
             assert await asyncio.to_thread(eventually, lambda: client_pids(command) == {foreign.pid})
@@ -280,12 +281,19 @@ def test_repeated_stop_never_signals_a_reused_process_group(monkeypatch, tmp_pat
             return 0
 
     bridge.process = Guard()
-    monkeypatch.setattr(os, 'killpg', lambda pid, sig: signals.append((owner, pid, sig)))
+    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: None if proc.returncode is not None else True)
+
+    def killpg(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError
+        signals.append((owner, pid, sig))
+
+    monkeypatch.setattr(os, 'killpg', killpg)
 
     async def scenario():
         nonlocal owner
         await bridge.stop()
-        assert signals == [('owned', 424242, signal.SIGTERM), ('owned', 424242, signal.SIGKILL)]
+        assert signals == ([] if guard_already_dead else [('owned', 424242, signal.SIGTERM), ('owned', 424242, signal.SIGKILL)])
         owner = 'foreign-reused-group'
         await bridge.stop()
         await bridge.stop()
@@ -310,6 +318,8 @@ def test_stop_still_flushes_history_when_group_signal_is_denied(monkeypatch, tmp
             return -signal.SIGKILL
 
     def killpg(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError
         if sig == denied_signal:
             raise PermissionError(errno.EPERM, 'process group signal denied')
 
@@ -317,6 +327,7 @@ def test_stop_still_flushes_history_when_group_signal_is_denied(monkeypatch, tmp
         flushed.append(True)
 
     bridge.process = DeadGuard()
+    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: True)
     bridge.flush_history = flush_history
     monkeypatch.setattr(os, 'killpg', killpg)
     asyncio.run(bridge.stop())
@@ -347,6 +358,9 @@ def test_denied_signals_cannot_make_guard_wait_block_history_flush(monkeypatch, 
         flushed.append(True)
 
     bridge.process = StoppedGuard()
+    async def timed_out(_process, _timeout): return False
+    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: False)
+    monkeypatch.setattr(bridge, '_wait_guard_without_reap', timed_out)
     bridge.flush_history = flush_history
     monkeypatch.setattr(os, 'killpg', denied)
 
@@ -370,3 +384,239 @@ def test_denied_signals_cannot_make_guard_wait_block_history_flush(monkeypatch, 
     asyncio.run(scenario())
     assert waits and all(timeout is not None and timeout > 0 for timeout in waits)
     assert '424242' in capsys.readouterr().err
+
+
+
+
+def test_recorder_replacement_waits_for_the_guard_to_exit(tmp_path, monkeypatch):
+    from orrery_backend import SessionBridgeManager, SessionState, SessionTmuxBridge
+
+    class Guard:
+        pid = 424242
+        exited = False
+
+        def wait(self, timeout):
+            if not self.exited:
+                raise subprocess.TimeoutExpired("fixture guard", timeout)
+            return 0
+
+    def deny(_pid, signum):
+        if signum == 0 and guard.exited:
+            raise ProcessLookupError
+        raise PermissionError(errno.EPERM, "fixture signal denied")
+
+    guard = Guard()
+    started = []
+
+    async def start(bridge):
+        started.append(bridge)
+
+    monkeypatch.setattr(os, "killpg", deny)
+    monkeypatch.setattr(SessionTmuxBridge, '_guard_exit_state', staticmethod(lambda proc: proc.exited))
+    monkeypatch.setattr(SessionTmuxBridge, "start", start)
+
+    async def scenario():
+        manager = SessionBridgeManager("unused", history_dir=tmp_path)
+        old = SessionTmuxBridge(ControlConfig("127.0.0.1", 0, "probe", "unused",
+                                            history_dir=tmp_path))
+        old._closed = True
+        old.process = guard
+        manager.states["probe"] = SessionState(old)
+        try:
+            with pytest.raises(RuntimeError, match="guard"):
+                await manager._ensure_bridge("probe")
+            assert manager.states["probe"].bridge is old and old.process is guard
+            assert started == []
+            guard.exited = True
+            replacement = await manager._ensure_bridge("probe")
+            assert started == [replacement.bridge] and old.process is None
+        finally:
+            guard.exited = True
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
+
+def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated_tmux, monkeypatch):
+    from orrery_backend import SessionBridgeManager
+
+    command, wrapper, tmp_path = isolated_tmux
+    killpg = os.killpg
+
+    async def scenario():
+        manager = SessionBridgeManager(str(wrapper), history_dir=tmp_path / "history")
+        holder = None
+        pgid = None
+        cleanup_group = False
+        try:
+            old = await manager._ensure_bridge("probe")
+            pgid = old.bridge.process.pid
+            children = await asyncio.to_thread(client_pids, command)
+            assert len(children) == 1
+            assert {os.getpgid(pid) for pid in children} == {pgid}
+            holder = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(20)"],
+                pass_fds=(old.bridge.master_fd,), start_new_session=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            old.bridge.process.kill()
+            await asyncio.to_thread(old.bridge.process.wait, 3)
+            assert await asyncio.to_thread(client_pids, command) == children
+            cleanup_group = True
+
+            def deny_group(pgid_arg, signum):
+                if pgid_arg == pgid and signum != 0:
+                    pytest.fail('signalled a group after its leader was reaped')
+                return killpg(pgid_arg, signum)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "killpg", deny_group)
+                with pytest.raises(RuntimeError, match="guard"):
+                    await manager._ensure_bridge("probe")
+                assert manager.states["probe"] is old
+                assert await asyncio.to_thread(client_pids, command) == children
+
+            killpg(pgid, signal.SIGKILL)
+            cleanup_group = False
+
+            assert await asyncio.to_thread(eventually, lambda: not client_pids(command))
+            replacement = await manager._ensure_bridge("probe")
+            assert replacement is not old and old.bridge.process is None
+            assert len(await asyncio.to_thread(client_pids, command)) == 1
+        finally:
+            if cleanup_group:
+                try:
+                    killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if holder is not None:
+                holder.kill()
+                holder.wait(timeout=5)
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_guard_retry_observes_without_signalling_recycled_group(monkeypatch, tmp_path):
+    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", history_dir=tmp_path))
+    class Guard:
+        pid = 424242
+        exited = False
+        def wait(self, timeout=None):
+            if not self.exited:
+                raise subprocess.TimeoutExpired("fixture", timeout)
+            return 0
+    guard = Guard()
+    bridge.process = guard
+    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: proc.exited)
+    signals = []
+    def killpg(pid, sig):
+        assert pid == guard.pid
+        if sig == 0:
+            raise ProcessLookupError
+        signals.append(sig)
+        if guard.exited:
+            pytest.fail("retry signalled a group after guard exit")
+        raise PermissionError(errno.EPERM, "fixture denial")
+    monkeypatch.setattr(os, "killpg", killpg)
+    async def scenario():
+        await bridge.stop()
+        assert bridge.process is guard
+        guard.exited = True
+        await bridge.stop()
+        assert bridge.process is None
+        assert signals == [signal.SIGTERM, signal.SIGKILL]
+    asyncio.run(scenario())
+
+
+def test_replacement_restores_existing_window_claim_before_stop(tmp_path, monkeypatch):
+    from orrery_backend import SessionBridgeManager, SessionState, SessionTmuxBridge
+    from types import SimpleNamespace
+    events = []
+    async def scenario():
+        manager = SessionBridgeManager("unused", history_dir=tmp_path)
+        old = SessionTmuxBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", session_created=1,
+                                            history_dir=tmp_path))
+        old.process = SimpleNamespace(poll=lambda: None)
+        old.master_fd = 100  # synthetic; stop is mocked
+        state = SessionState(bridge=old)
+        state.claimed_windows["@1"] = SimpleNamespace()
+        manager.states["probe"] = state
+        async def restore(window, snapshot):
+            assert window == "@1"
+            assert snapshot is state.claimed_windows[window]
+            events.append("restore")
+            return True
+        async def stop():
+            events.append("stop")
+            old.process = None
+            old.master_fd = None
+        async def start(_bridge):
+            events.append("start")
+        monkeypatch.setattr(old, "restore_window_size", restore)
+        monkeypatch.setattr(old, "stop", stop)
+        monkeypatch.setattr(SessionTmuxBridge, "start", start)
+        new = await manager._ensure_bridge("probe", 2)
+        assert new is not state
+        assert not state.claimed_windows
+        assert events == ["restore", "stop", "start"]
+        await manager.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("reaped_before_stop", [True, False])
+def test_first_cleanup_never_signals_recycled_group(tmp_path, monkeypatch, reaped_before_stop):
+    class Guard:
+        pid = 424242
+        returncode = 0 if reaped_before_stop else None
+        def poll(self):
+            return self.returncode
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+    guard = Guard()
+    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused",
+                                              history_dir=tmp_path))
+    bridge.process = guard
+    foreign_signals = []
+    def killpg(pid, sig):
+        assert pid == guard.pid
+        if sig == 0:
+            raise ProcessLookupError
+        if guard.returncode is not None:
+            foreign_signals.append(sig)
+    from types import SimpleNamespace
+    def waitid(_idtype, pid, flags):
+        assert pid == guard.pid
+        assert flags & os.WNOWAIT
+        if guard.returncode is not None:
+            raise ChildProcessError
+        # Dead but still owned: no PID reuse until actual wait() reaps it.
+        return SimpleNamespace(si_pid=pid)
+    monkeypatch.setattr(os, "waitid", waitid)
+    monkeypatch.setattr(os, "killpg", killpg)
+    asyncio.run(bridge.stop())
+    assert not foreign_signals, f"signalled recycled group: {foreign_signals}"
+
+
+@pytest.mark.parametrize("failure", [ChildProcessError, PermissionError, OSError])
+def test_unknown_ownership_is_observation_only(tmp_path, monkeypatch, failure):
+    class Guard:
+        pid = 424242
+        returncode = None
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", history_dir=tmp_path))
+    bridge.process = Guard()
+    def unavailable(*_args):
+        raise failure("fixture ownership unavailable")
+    def signal_group(pid, sig):
+        if sig != 0:
+            pytest.fail("signalled a group without proof of direct-child ownership")
+        raise ProcessLookupError
+    monkeypatch.setattr(os, "waitid", unavailable)
+    monkeypatch.setattr(os, "killpg", signal_group)
+    asyncio.run(bridge.stop())
+    assert bridge.process is None
