@@ -594,6 +594,7 @@
   .usage-pill .up-p.low{--usage-accent:var(--theme-status-alert,#d2685e)}
   .usage-pill .up-p:is(.warn,.low) b{color:var(--usage-accent)}
   .usage-pill .up-p.none b{color:var(--ink-faint);font-weight:500}
+  .usage-pill .up-history{color:var(--ink-dim);font-size:10px}
   .usage-pill.stale .up-p b{opacity:.55}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
@@ -654,6 +655,7 @@
     border-radius:2px;background:var(--ln-local);transition:width .5s cubic-bezier(.2,.9,.2,1)}
   .usage-popover .up-bar.tier-warn .up-bar-meter b{background:var(--amber)}
   .usage-popover .up-bar.tier-low .up-bar-meter b{background:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-bar-previous .up-bar-meter b{background:var(--ink-faint)}
   .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
@@ -6550,10 +6552,13 @@ function usageBalanceLow(prov){
 function usageBalance(prov){
   return prov.status==='ok'||prov.status==='stale'?prov.balance:null;
 }
+function usageObservedAt(ts,separator=', '){
+  if(!ts)return '';
+  const day=new Date(ts*1000).toLocaleDateString('en',{dateStyle:'medium'});
+  return `${separator}observed ${day} ${usageClock(ts)}`;
+}
 function usageBalanceStaleness(prov){
-  if(!prov.observed_at)return 'stale';
-  const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
-  return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
+  return 'stale'+usageObservedAt(prov.observed_at,' · ');
 }
 function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
@@ -6570,9 +6575,18 @@ function usageVisibleWindows(prov){
 function usageMainWindows(prov){
   return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
 }
+function usageWindowStatus(w){
+  if(w.value_status==='unknown'||!Number.isFinite(w.remaining_percent))return 'unknown';
+  if(w.value_status&&Number.isFinite(w.resets_at)&&w.resets_at<=Date.now()/1000)return 'unknown';
+  return w.value_status==='previous'?'previous':'current';
+}
+function usageCurrentBinding(windows){
+  return windows.filter(w=>usageWindowStatus(w)==='current')
+    .sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;
+}
 function usageBinding(prov){
-  const windows=prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov);
-  return windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;}
+  return usageCurrentBinding(prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov));
+}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
   const mark=document.createElement('span');mark.className='up-mark';
@@ -6612,20 +6626,39 @@ function renderUsagePill(){
       if(!slot.hidden)values.push(name+' '+b.textContent+(stale?' ('+stale+')':''));
       continue;
     }
+    const visible=prov?usageVisibleWindows(prov):[];
     const bind=prov?usageBinding(prov):null;
+    const otherReadings=visible.filter(w=>w!==bind&&(w.value_status||w.observed_at))
+      .map(w=>usageWindowTitle(w));
+    const hasPrevious=visible.some(w=>usageWindowStatus(w)==='previous');
     slot.classList.toggle('none',!bind);
     for(const t of ['warn','low'])slot.classList.toggle(t,!!bind&&usageTier(bind.remaining_percent)===t);
-    b.textContent=bind?Math.round(bind.remaining_percent)+'%':'—';
+    b.textContent=bind?Math.round(bind.remaining_percent)+'%':hasPrevious?'Previous':'—';
+    const history=slot.querySelector('.up-history');
+    if(bind&&hasPrevious&&!history){
+      const note=document.createElement('span');note.className='up-history';note.textContent='+ previous';
+      note.setAttribute('aria-hidden','true');slot.appendChild(note);
+    }else if(!bind||!hasPrevious)history?.remove();
     setBox(slot,'--usage-left',bind?Math.max(0,Math.min(100,bind.remaining_percent)):0);
     slot.title=bind?`${usageProviderName(prov.provider)} ${bind.limit?bind.limit+' · ':''}${bind.label}: ${Math.round(bind.remaining_percent)}% left`
-      +(bind.resets_at?`, resets in ${usageUntil(bind.resets_at)}`:''):(prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
-    if(!slot.hidden)values.push(name+' '+b.textContent);
+      +(bind.resets_at?`, resets in ${usageUntil(bind.resets_at)}`:'')+usageObservedAt(bind.observed_at)
+      :(otherReadings.length?`${name}: no current reading`:prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
+    if(otherReadings.length)slot.title+='\n'+otherReadings.join('\n');
+    if(!slot.hidden)values.push(name+' '+b.textContent+(bind?usageObservedAt(bind.observed_at):'')
+      +(otherReadings.length?', '+otherReadings.join(', '):''));
   }
   setAttr(pill,'aria-label',values.length?'Usage left. '+values.join(', '):'Usage left');
 }
 function usageWindowLabel(w){return w.limit?`${w.limit} · ${w.label}`:w.label;}
-function usageWindowTitle(w){
-  return `${usageWindowLabel(w)}: ${Math.round(w.remaining_percent)}% left`+(w.resets_at?`, resets ${usageClock(w.resets_at)}`:'');
+function usageWindowTitle(w,resetDetail=false){
+  const status=usageWindowStatus(w),label=usageWindowLabel(w),observed=usageObservedAt(w.observed_at);
+  if(status==='unknown')return `${label}: unknown${observed}`;
+  const amount=`${Math.round(w.remaining_percent)}% left`;
+  if(status==='previous')return `${label}: previous, ${amount}${observed}`;
+  const reset=resetDetail
+    ?(w.resets_at?`, resets at ${usageClock(w.resets_at)} (in ${usageUntil(w.resets_at)})`:', no reset time')
+    :(w.resets_at?`, resets ${usageClock(w.resets_at)}`:'');
+  return `${label}: ${amount}${reset}${observed}`;
 }
 function usageWindowName(w){return w.limit?`${w.limit} ${w.label}`:w.label;}
 /* Arcs and numbers move from what was last drawn: from zero when the popover
@@ -6673,21 +6706,34 @@ function usageEmptyDial(){
 /* A window's own name when it shares the dial's pool; the pool's name only
    when it is another limit. The pool stays in the row's title. */
 function usageBarLabel(w,bind){
-  return !w.limit||w.limit===bind.limit?w.label:`${w.limit} ${w.label}`;}
+  return !w.limit||w.limit===bind?.limit?w.label:`${w.limit} ${w.label}`;}
 /* One line per window, the one on the dial included: name, bar, percent, and
    the countdown in one shared column. */
 function usageBarRow(key,label,w,bind){
-  const left=Math.max(0,Math.min(100,w.remaining_percent)),pct=Math.round(left);
+  const status=usageWindowStatus(w),unknown=status==='unknown';
   const row=document.createElement('div');
-  row.className='up-bar tier-'+usageTier(left)+(bind?' up-bar-bind':'');
-  row.title=`${usageWindowLabel(w)}: ${pct}% left`
-    +(w.resets_at?`, resets at ${usageClock(w.resets_at)} (in ${usageUntil(w.resets_at)})`:', no reset time');
-  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"><b></b></span>`
+  row.className='up-bar';
+  row.title=usageWindowTitle(w,true);
+  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter">${unknown?'':'<b></b>'}</span>`
     +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
   row.querySelector('.up-bar-name').textContent=label;
-  row.querySelector('.up-bar-pct').textContent=pct+'%';
-  row.querySelector('.up-bar-when').textContent=w.resets_at?usageUntil(w.resets_at):'';
-  usageGrow(row.querySelector('b'),usageFrom('bar:'+key,left),left);
+  const when=row.querySelector('.up-bar-when');
+  if(unknown){
+    row.querySelector('.up-bar-pct').textContent='—';
+    when.textContent='Unknown';
+  }else{
+    const left=Math.max(0,Math.min(100,w.remaining_percent));
+    row.querySelector('.up-bar-pct').textContent=Math.round(left)+'%';
+    if(status==='previous'){
+      row.classList.add('up-bar-previous');
+      when.textContent='Previous';
+    }else{
+      row.classList.add('tier-'+usageTier(left));
+      when.textContent=w.resets_at?usageUntil(w.resets_at):'';
+    }
+    usageGrow(row.querySelector('b'),usageFrom('bar:'+key,left),left);
+  }
+  if(bind)row.classList.add('up-bar-bind');
   return row;}
 /* A stale reading names the minute it came from; a fresh one says nothing. */
 function usageAsOfEl(prov){
@@ -6746,18 +6792,22 @@ function usageProviderRow(prov){
     sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
     return sec;}
 
-  const bind=windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0];
-  const tier=usageTier(bind.remaining_percent);
-  const {dial,num,arc}=usageDialEl(null,usageWindowTitle(bind));
+  const bind=usageCurrentBinding(windows);
+  const {dial,num,arc}=bind?usageDialEl(null,usageWindowTitle(bind)):usageDialEl('?',`${providerName}: no current reading`);
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
-  sec.classList.add('tier-'+tier);
-  sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
-    +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')
-    +(stale?', last read '+usageClock(prov.observed_at):''));
-  usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
-  usageCount(num,usageFrom('num:'+prov.provider+':'+bind.id,Math.round(bind.remaining_percent)),
-    Math.round(bind.remaining_percent));
+  if(bind){
+    sec.classList.add('tier-'+usageTier(bind.remaining_percent));
+    sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
+      +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')+usageObservedAt(bind.observed_at)
+      +(stale?', last read '+usageClock(prov.observed_at):''));
+    usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
+    usageCount(num,usageFrom('num:'+prov.provider+':'+bind.id,Math.round(bind.remaining_percent)),
+      Math.round(bind.remaining_percent));
+  }else{
+    sec.classList.add('up-missing');
+    sec.setAttribute('aria-label',`${shown}, no current reading`);
+  }
 
   const bars=document.createElement('div');bars.className='up-bars';
   for(const w of windows)
@@ -6772,9 +6822,9 @@ function usageProviderRow(prov){
     if(!groups.has(label))groups.set(label,[]);
     groups.get(label).push(w);}
   for(const [label,ws] of groups){
-    if(ws.every(w=>w.remaining_percent>=100)){
+    if(ws.every(w=>usageWindowStatus(w)==='current'&&w.remaining_percent>=100)){
       const row=document.createElement('div');row.className='up-bar tier-ok up-bar-extra';
-      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at 100% left').join(', ')}`;
+      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at 100% left'+usageObservedAt(w.observed_at)).join(', ')}`;
       row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"><b style="--v:100"></b></span>`
         +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
       row.querySelector('.up-bar-name').textContent=label;
@@ -6804,6 +6854,13 @@ function renderUsagePopover(opening=false){
   const rows=providers.map(prov=>usageProviderRow(prov));
   body.replaceChildren(...rows);}
 
+function usageRetainProvider(prov){
+  if(prov.status!=='ok')return prov;
+  const stale={...prov,status:'stale',reason:'telemetry_unavailable'};
+  if(prov.measurement_kind==='balance')return prov.balance?stale:prov;
+  if(!prov.windows.some(w=>w.value_status))return prov;
+  return {...stale,windows:prov.windows.map(w=>w.value_status==='current'?{...w,value_status:'previous'}:w)};
+}
 async function pollUsage(force){
   const previous=usageData;
   try{
@@ -6814,8 +6871,7 @@ async function pollUsage(force){
     usageData=next;
   }catch(e){
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
-        ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
+      usageData={...previous,providers:previous.providers.map(usageRetainProvider)};
     }
   }
   renderUsageSettings();renderUsagePill();

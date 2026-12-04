@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from itertools import chain
 import base64
 import collections
 import contextlib
@@ -1027,13 +1028,17 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             snapshot = provider_from_quota_payload(entry)
             if provider == "dsh" and snapshot.balance is None:
                 USAGE_LOG.warning("Telemetry /api/quotas reported no DeepSeek balance")
-            snapshots.append(cache.put(snapshot, time.time()))
+            snapshots.append(cache.put(snapshot, time.time(), from_dashboard=True))
             continue
         last = cache.last(provider, balance_reason=reason)
-        snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
-        # Replace old observations so an ordinary request cannot revive them
-        # as current. With nothing observed yet, let the next request retry.
-        snapshots.append(cache.put(snapshot, time.time()) if last is not None else snapshot)
+        if last is None:
+            # With nothing observed yet, let the next request retry.
+            snapshots.append(ProviderUsage(provider, "unavailable", None, reason=reason))
+        elif isinstance(entries, list) and provider != "dsh":
+            missing = ProviderUsage(provider, "unavailable", None, reason=reason)
+            snapshots.append(cache.put(missing, time.time(), from_dashboard=True))
+        else:
+            snapshots.append(cache.put(last, time.time()))
     return snapshots
 
 
@@ -1359,7 +1364,8 @@ class SessionBridgeManager:
         self._lock = asyncio.Lock()
         self._closed = False
         self._roster_task: asyncio.Task[None] | None = None
-        self._retirements: set[asyncio.Future[Any]] = set()
+        self._fresh_retiring: dict[str, tuple[SessionState, asyncio.Task[None] | None]] = {}
+        self._legacy_stale: dict[str, tuple[SessionState, asyncio.Task[None] | None]] = {}
         self._legacy_epoch = 0
         self._legacy_peers: dict[WebSocketPeer, int] = {}
         self._legacy_retiring: list[tuple[SessionState, subprocess.Popen | None]] | None = None
@@ -1407,6 +1413,18 @@ class SessionBridgeManager:
                         self.states.clear()
                         invalidate_shared_session_list(boundary)
 
+                # Do not rebind until old-socket retirement tasks finish.
+                async with self._lock:
+                    pending = {task for _, task in self._legacy_stale.values() if task is not None}
+                if pending:
+                    await asyncio.gather(*(asyncio.shield(task) for task in pending), return_exceptions=True)
+                async with self._lock:
+                    if self._closed:
+                        return False
+                    self._legacy_retiring.extend((state, state.bridge.process)
+                                                 for state, _ in self._legacy_stale.values())
+                    self._legacy_stale.clear()
+
                 peers = {peer for peer, epoch in self._legacy_peers.items()
                          if epoch != self._legacy_epoch}
                 for state, _ in self._legacy_retiring:
@@ -1418,7 +1436,7 @@ class SessionBridgeManager:
                                                return_exceptions=True)
                 self._legacy_retiring = [
                     (state, process) for (state, process), result in zip(self._legacy_retiring, retired)
-                    if isinstance(result, BaseException) or (process is not None and process.poll() is None)
+                    if isinstance(result, BaseException) or state.bridge.process is not None
                 ]
                 if self._legacy_retiring:
                     raise TargetRefused("TMUX_CONTROL_RETIRE_FAILED")
@@ -1490,25 +1508,21 @@ class SessionBridgeManager:
 
         retirement = None
         async with self._lock:
-            if self._closed:
+            if self._closed or self._legacy_retiring is not None:
                 return
-            stale_states = [
-                self.states.pop(session)
-                for session, state in list(self.states.items())
-                if session not in live_sessions
-                or (state.bridge.config.session_created is not None
-                    and state.bridge.config.session_created != live_sessions[session])
-                or state.bridge.process is None
-                or state.bridge.process.poll() is not None
-            ]
+            # Live but changed/dead recorders are replaced by _ensure_bridge,
+            # which preserves window claims and refuses an unreaped guard.
+            stale_states = {
+                session: self.states.pop(session)
+                for session in tuple(self.states) if session not in live_sessions
+            }
+            stale_states.update((session, state) for session, (state, task)
+                                in self._legacy_stale.items()
+                                if task is None and session not in live_sessions)
             if stale_states:
-                # Keep ownership visible to close() once the states are removed.
-                retirement = asyncio.gather(
-                    *(self._stop_bridge(state) for state in stale_states),
-                    return_exceptions=True,
-                )
-                self._retirements.add(retirement)
-                retirement.add_done_callback(self._retirements.discard)
+                retirement = asyncio.create_task(self._retire_legacy_bridges(stale_states))
+                self._legacy_stale.update({session: (state, retirement)
+                                           for session, state in stale_states.items()})
         if retirement is not None:
             await asyncio.shield(retirement)
 
@@ -1517,6 +1531,23 @@ class SessionBridgeManager:
                 await self._ensure_bridge(session, session_created)
             except Exception as exc:
                 self._log_attach_error(session, exc)
+
+    async def _retire_legacy_bridges(self, states: dict[str, SessionState]) -> None:
+        async def retire(session: str, state: SessionState) -> None:
+            try:
+                await self._stop_bridge(state)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "ORRERY stale recorder cleanup failed for %r", session,
+                )
+            finally:
+                async with self._lock:
+                    if state.bridge.process is None:
+                        self._legacy_stale.pop(session, None)
+                    else:
+                        self._legacy_stale[session] = (state, None)
+
+        await asyncio.gather(*(retire(session, state) for session, state in states.items()))
 
     async def _ensure_bridge(
         self,
@@ -1532,9 +1563,26 @@ class SessionBridgeManager:
                 return None
             if self._legacy_retiring is not None or (legacy_epoch is not None and legacy_epoch != self._legacy_epoch):
                 raise TargetRefused("TMUX_SOCKET_CHANGED")
+            retiring = self._legacy_stale.get(session)
+            if retiring is not None:
+                retired, task = retiring
+                if task is not None:
+                    raise RuntimeError("previous tmux control guard is still retiring")
+                await self._stop_bridge(retired)
+                if retired.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
+                self._legacy_stale.pop(session)
             state = self.states.get(session)
             if state is not None:
-                return state
+                old = state.bridge
+                same_creation = (session_created is None or old._session_created is None
+                                 or session_created == old._session_created)
+                if (same_creation and not old._closed and old.master_fd is not None
+                        and old.process is not None and old._guard_exit_state(old.process) is False):
+                    return state
+                await self._stop_bridge(state)
+                if old.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
 
             target = self.tmux_bin
             if isinstance(target, LegacyTargetBoundary):
@@ -1554,7 +1602,11 @@ class SessionBridgeManager:
             try:
                 await bridge.start()
             except BaseException:
-                await bridge.stop()
+                try:
+                    await bridge.stop()
+                finally:
+                    if bridge.process is not None:
+                        self.states[session] = SessionState(bridge=bridge)
                 raise
             state = SessionState(bridge=bridge)
             self.states[session] = state
@@ -1564,17 +1616,46 @@ class SessionBridgeManager:
         async with self._lock:
             if self._closed:return None
             state=self.states.get(target.key)
-            if state is not None:return state
+            retiring = self._fresh_retiring.get(target.key)
+            if retiring is not None and retiring[1] is not None:
+                raise RuntimeError("previous tmux control guard is still retiring")
+            other_recorders = chain(
+                self.states.items(),
+                ((key, record) for key, (record, _) in self._fresh_retiring.items()),
+            )
+            for other_key, other in other_recorders:
+                if other_key == target.key or other.bridge.process is None:
+                    continue
+                old_target = other.bridge.config.tmux_bin
+                if old_target.pane_id == target.pane_id and old_target.prefix == target.prefix:
+                    raise RuntimeError("previous tmux control guard still owns this pane")
+            if retiring is not None:
+                record, _ = retiring
+                await self._stop_bridge(record)
+                if record.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
+                self._fresh_retiring.pop(target.key)
+            if state is not None:
+                if not state.bridge._closed:return state
+                await self._stop_bridge(state)
+                if state.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
             bridge=SessionTmuxBridge(ControlConfig(host=DEFAULT_HOST,port=0,session=target.name,
                 tmux_bin=target,history_dir=self.history_dir))
-            try:await bridge.start()
+            try:
+                await bridge.start()
             except BaseException:
-                await bridge.stop();raise
+                try:
+                    await bridge.stop()
+                finally:
+                    if bridge.process is not None:
+                        self.states[target.key]=SessionState(bridge=bridge)
+                raise
             state=SessionState(bridge=bridge);self.states[target.key]=state
             return state
 
-    async def _retire_fresh_bridges(self, states: list[SessionState]) -> None:
-        for state in states:
+    async def _retire_fresh_bridges(self, states: dict[str, SessionState]) -> None:
+        for key, state in states.items():
             try:
                 await self._stop_bridge(state)
                 if not self._closed and state.bridge.clients:
@@ -1585,6 +1666,12 @@ class SessionBridgeManager:
                 logging.getLogger(__name__).exception(
                     "ORRERY stale recorder cleanup failed for %r", state.bridge.config.session,
                 )
+            finally:
+                async with self._lock:
+                    if state.bridge.process is None:
+                        self._fresh_retiring.pop(key)
+                    else:
+                        self._fresh_retiring[key] = (state, None)
 
     async def _reconcile_fresh(self):
         targets={}
@@ -1609,13 +1696,15 @@ class SessionBridgeManager:
         retirement = None
         async with self._lock:
             if self._closed:return
-            stale=[self.states.pop(key) for key in list(self.states) if key not in targets]
+            stale = {key: self.states.pop(key) for key in tuple(self.states) if key not in targets}
+            stale.update((key, state) for key, (state, task) in self._fresh_retiring.items()
+                         if task is None and (key not in targets
+                                              or getattr(targets[key], "proof", {}).get("ended") is True))
             if stale:
                 invalidate_shared_session_list(self.tmux_bin)
                 # Transfer ownership before close() can snapshot the registry.
                 retirement = asyncio.create_task(self._retire_fresh_bridges(stale))
-                self._retirements.add(retirement)
-                retirement.add_done_callback(self._retirements.discard)
+                self._fresh_retiring.update({key: (state, retirement) for key, state in stale.items()})
         if retirement is not None:
             await asyncio.shield(retirement)
         for target in targets.values():
@@ -1625,8 +1714,9 @@ class SessionBridgeManager:
                 async with self._lock:
                     state=self.states.get(target.key)
                     if state is not None and not state.bridge.clients:
-                        self.states.pop(target.key)
                         await self._stop_bridge(state)
+                        if state.bridge.process is None:
+                            self.states.pop(target.key)
                 continue
             try:await self._ensure_fresh_bridge(target)
             except (OSError,RuntimeError):continue
@@ -1772,8 +1862,9 @@ class SessionBridgeManager:
             if getattr(current,'proof',{}).get('ended') is not True or any(current.proof.get(k)!=old.proof.get(k) for k in fields):return
             async with self._lock:
                 if self.states.get(session) is state and not state.bridge.clients:
-                    self.states.pop(session)
                     await self._stop_bridge(state)
+                    if state.bridge.process is None:
+                        self.states.pop(session)
             return
         async with self._lock:
             if state is not None and self.states.get(session) is state:
@@ -2095,7 +2186,8 @@ class SessionBridgeManager:
             roster_task = self._roster_task
             self._roster_task = None
             states = list(self.states.values()) + [state for state, _ in (self._legacy_retiring or [])]
-            retirements = tuple(self._retirements)
+            retirements = {task for registry in (self._fresh_retiring, self._legacy_stale)
+                           for _, task in registry.values() if task is not None}
             self.states.clear()
             self._legacy_peers.clear()
         try:
@@ -2109,6 +2201,14 @@ class SessionBridgeManager:
                 *(asyncio.shield(retirement) for retirement in retirements),
                 return_exceptions=True,
             )
+            async with self._lock:
+                remaining = [state for registry in (self._fresh_retiring, self._legacy_stale)
+                             for state, task in registry.values() if task is None]
+                self._fresh_retiring.clear()
+                self._legacy_stale.clear()
+            if remaining:
+                await asyncio.gather(*(self._stop_bridge(state) for state in remaining),
+                                     return_exceptions=True)
 
 
 BRIDGE_MANAGER_KEY = web.AppKey("bridge_manager", SessionBridgeManager)
