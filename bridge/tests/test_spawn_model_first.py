@@ -361,14 +361,14 @@ def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser
       renderProviderTabs();
       const initial=spawnToolOptions();
       spawnBrowserUse.click();
-      const choices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      const choices=[...spawnBrowserMenu.querySelectorAll(':scope > button:not([hidden])')].map(b=>b.textContent);
       const opened=spawnBrowserMenu.matches(':popover-open');
       spawnBrowserChoices[1][1].click();
       const chosen=spawnToolOptions(),caption=spawnBrowserUse.getAttribute('aria-label');
       selProvider='gemini';selHarness='antigravity';renderSpawnTools();
       const limited=spawnBrowserUse.getAttribute('aria-disabled'),reason=spawnBrowserUse.title;
       spawnCatalog.browser_modes.antigravity=['off','temporary'];renderSpawnTools();
-      const agyChoices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      const agyChoices=[...spawnBrowserMenu.querySelectorAll(':scope > button:not([hidden])')].map(b=>b.textContent);
       spawnBrowserChoices[1][1].click();
       return {initial,choices,opened,chosen,caption,limited,reason,agyChoices,
         agyPayload:spawnToolOptions(),hasText:spawnBrowserUse.textContent.trim()!==''};
@@ -381,6 +381,48 @@ def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser
     assert result['limited'] == 'true' and 'Antigravity' in result['reason']
     assert result['agyChoices'] == ['Off', 'Temporary Chrome']
     assert result['agyPayload'] == {'tools': {'browser_mode': 'temporary'}}
+
+
+def test_spawn_browser_label_reports_chrome_availability_independently_of_brave():
+    source = (BRIDGE / 'cockpit.html').read_text(encoding='utf-8')
+    labels = re.search(r'^const spawnBrowserLabels=.*$', source, re.MULTILINE).group()
+    paint = source[source.index('function spawnBrowserKey()'):source.index('function spawnEgoCatalog()')]
+    result = node(labels + paint + '''
+      const SpawnPicker=picker;
+      const selProvider='claude',selHarness='claude-code';
+      const spawnCatalog={browser_modes:{'claude-code':['off','temporary','personal','ego']},
+        personal_browser_status:{'claude-code':{unavailable:false}}};
+      let spawnBrowserChosen=false,spawnBrowserMode='off';
+      const control=()=>({dataset:{},attrs:{},matches:()=>false,
+        removeAttribute(name){delete this.attrs[name];},
+        setAttribute(name,value){this.attrs[name]=value;}});
+      const spawnBrowserMenu=control(),spawnBrowserUse=control();
+      const spawnBrowserChoices=Object.keys(spawnBrowserLabels).map(mode=>[mode,control()]);
+      function providerById(){return {};}
+      function spawnUsesManagedScreen(){return false;}
+      function paintSpawnEgoAuth(){}
+      function read(){
+        paintSpawnBrowser(spawnBrowserModes());
+        return {title:spawnBrowserUse.title,label:spawnBrowserUse.attrs['aria-label']};
+      }
+      const chromeReady=read();
+      const personal=spawnBrowserChoices.find(([mode])=>mode==='personal')[1];
+      const brave=spawnBrowserChoices.find(([mode])=>mode==='brave')[1];
+      const choices={personalSelected:personal.attrs['aria-pressed']==='true',
+        personalEnabled:!personal.disabled,braveHidden:brave.hidden};
+      spawnCatalog.browser_modes['claude-code']=['off','temporary','ego'];
+      const personalMissing=read();
+      spawnCatalog.browser_modes['claude-code']=['off','personal','ego'];
+      const temporaryMissing=read();
+      console.log(JSON.stringify({chromeReady,choices,personalMissing,temporaryMissing}));
+    ''')
+    assert result['choices'] == {'personalSelected': True, 'personalEnabled': True, 'braveHidden': True}
+    for key, title in {
+        'chromeReady': 'Browser: My Chrome',
+        'personalMissing': 'Browser: Off. My Chrome is unavailable for this launch.',
+        'temporaryMissing': 'Browser: My Chrome. Install Node.js and npx to use Temporary Chrome.',
+    }.items():
+        assert result[key] == {'title': title, 'label': title}
 
 
 @pytest.mark.parametrize('browser_modes', [False, True])
@@ -1187,3 +1229,38 @@ def test_long_folder_only_compresses_the_folder_chip(tour_browser, width):
     assert result['long']['folderShortened'] and result['long']['modelFits'] and result['long']['modelOnscreen']
     assert result['long']['pips']==5 and result['generic']=='Qwen3.8-Flas…XXS'
     assert result['home']==dict(label='~',title=home,modelWidth=result['long']['modelWidth'])
+
+def test_explicit_brave_selection_requires_verified_readiness(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      openSpawnModal();
+      spawnCatalog={browser_modes:{'claude-code':['off','temporary','personal','brave']},
+        personal_browser_status:{'claude-code':{unavailable:true,reason:'Chrome is missing'}},
+        temporary_browser_name:'Brave',
+        providers:[{id:'claude',program:'claude-code',models:[{id:'fixture',default:true}]}]};
+      selFamily=null;selProvider=null;selModel=null;selHarness=null;renderProviderTabs();
+      const button=spawnBrowserChoices.find(([mode])=>mode==='brave')[1];
+      const temp=spawnBrowserChoices.find(([mode])=>mode==='temporary')[1];
+      const unknown={disabled:button.disabled,hidden:button.hidden,temporary:temp.textContent,
+        mode:spawnToolOptions().tools.browser_mode};
+      spawnCatalog.brave_browser_status={unavailable:false};renderSpawnTools();
+      spawnBrowserUse.click();button.click();
+      const ready={disabled:button.disabled,mode:spawnToolOptions().tools.browser_mode,
+        blocked:spawnBrowserBlocked(),caption:spawnBrowserUse.title};
+      spawnCatalog.brave_browser_status={unavailable:true,reason:'Brave not ready'};
+      renderSpawnTools();updateSpawnAvailability();
+      const revoked={disabled:button.disabled,blocked:spawnBrowserBlocked(),submit:spawnSubmit.disabled,
+        notice:spawnStatus.textContent};
+      spawnCatalog.browser_modes['claude-code']=['off','temporary','personal'];
+      renderSpawnTools();
+      return {unknown,ready,revoked,unsupported:{hidden:button.hidden,
+        mode:spawnToolOptions().tools.browser_mode}};
+    })()''')
+    assert result['unknown'] == {'disabled': True, 'hidden': False,
+                                 'temporary': 'Temporary Brave', 'mode': 'temporary'}
+    assert result['ready']['mode'] == 'brave'
+    assert not result['ready']['disabled'] and not result['ready']['blocked']
+    assert result['ready']['caption'].startswith('Browser: My Brave')
+    assert result['revoked']['disabled'] and result['revoked']['blocked'] and result['revoked']['submit']
+    assert 'My Brave: Brave not ready' in result['revoked']['notice']
+    assert result['unsupported'] == {'hidden': True, 'mode': 'off'}
