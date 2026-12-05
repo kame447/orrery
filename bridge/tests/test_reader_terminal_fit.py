@@ -13,12 +13,13 @@ from test_split_pane_headers import setup
 from test_runtime_target import endpoint, deploy
 
 
-def prepare(cockpit, split, claimed=True):
+def prepare(cockpit, split, claimed=True, *, reveal_fixture=False):
     js, wait, client, _, enable = cockpit
-    # Use the side panel and whole-pixel cells for exact grid comparisons.
-    js("""localStorage.setItem('oc-term-default-view','reader');
-      terminalFontRange.value='15';terminalFontRange.dispatchEvent(new Event('change'));
-      document.fonts.load('15px "IBM Plex Mono"').then(()=>true)""")
+    if reveal_fixture:
+        # The reveal regression uses explicit layout and whole-pixel cells.
+        js("""localStorage.setItem('oc-term-default-view','reader');
+          terminalFontRange.value='15';terminalFontRange.dispatchEvent(new Event('change'));
+          document.fonts.load('15px "IBM Plex Mono"').then(()=>true)""")
     if split:
         setup(cockpit, 2)
         js("focusSplitSession('ReviewFixture')")
@@ -28,8 +29,9 @@ def prepare(cockpit, split, claimed=True):
         js('conversationView.close()')
     if claimed:
         js("for(const p of panes.values()){claimedSessions.add(p.session);p.host.classList.remove('follow')}queueStageFit()")
-    # These panes have no backend to send their attach snapshots.
-    js("for(const p of panes.values())endPaneSnapshot(p)")
+    if reveal_fixture:
+        # These panes have no backend to send their attach snapshots.
+        js("for(const p of panes.values())endPaneSnapshot(p)")
     time.sleep(.2)
     js("""window.fitTarget=panes.get(paneIdForSession('ReviewFixture'));
       window.fitOwner=fitTarget.host.closest('.split-cell')||document.querySelector('.screen');
@@ -118,6 +120,8 @@ def test_overlay_reader_does_not_fit_hidden_terminal_to_zero(cockpit, split, wid
 @pytest.mark.parametrize('claimed,scroll', [
     pytest.param(False, 'bottom', id='follow-bottom'),
     pytest.param(False, 'outer-after-close', id='follow-new-outer-scroll-after-close'),
+    pytest.param(False, 'snapshot-after-close', id='follow-new-snapshot-after-close'),
+    pytest.param(False, 'snapshot-pending', id='follow-snapshot-pending-at-close'),
     pytest.param(True, 'bottom', id='claimed-bottom'),
     pytest.param(False, 'scrollback', id='follow-scrollback'),
     pytest.param(True, 'scrollback', id='claimed-scrollback'),
@@ -125,7 +129,7 @@ def test_overlay_reader_does_not_fit_hidden_terminal_to_zero(cockpit, split, wid
     pytest.param(False, 'keyboard-returned', id='follow-back-to-bottom-with-page-down'),
 ])
 def test_close_full_reader_preserves_terminal_scroll_after_live_output(cockpit, claimed, scroll):
-    js, wait, client = prepare(cockpit, split=False, claimed=claimed)
+    js, wait, client = prepare(cockpit, split=False, claimed=claimed, reveal_fixture=True)
     returns_to_bottom = scroll in ('returned', 'keyboard-returned')
     height, rows = (1100, 24) if returns_to_bottom else (844, 120)
     client.call('Emulation.setDeviceMetricsOverride', width=390, height=height, deviceScaleFactor=1, mobile=False)
@@ -139,7 +143,7 @@ def test_close_full_reader_preserves_terminal_scroll_after_live_output(cockpit, 
       endPaneSnapshot(fitTarget);
       fitOutput(Array.from({length:180},(_,i)=>'initial history '+i+'\r\n').join(''))""" % rows)
     wait('fitPosition().row===fitPosition().base&&fitPosition().viewportGap<=2')
-    if scroll not in ('bottom', 'outer-after-close'):
+    if scroll not in ('bottom', 'outer-after-close', 'snapshot-after-close', 'snapshot-pending'):
         assert js("""jumpConversationEvent({agent:fitTarget.session,event:{text:'initial history 30'},
           context:{terminalPaneId:fitTarget.meta.paneId}}).state""") == 'unique'
         wait('fitTarget._readerScrolled&&fitPosition().row<fitPosition().base')
@@ -160,7 +164,9 @@ def test_close_full_reader_preserves_terminal_scroll_after_live_output(cockpit, 
             for kind in ('keyDown', 'keyUp'):
                 client.call('Input.dispatchKeyEvent', type=kind, key='PageDown', code='PageDown',
                             windowsVirtualKeyCode=34, modifiers=8)
-        wait('fitPosition().row===fitPosition().base&&fitPosition().viewportGap<=2')
+        # The key handler samples reading intent in the next animation frame.
+        # Require that sample, not only the synchronous xterm row change.
+        wait('!fitTarget._readerScrolled&&fitTarget._followStick===true&&fitPosition().row===fitPosition().base&&fitPosition().viewportGap<=2')
     initial = js('fitPosition()')
     js('conversationView.open()')
     js("if(!fitOwner.classList.contains('conversation-full'))fitOwner.querySelector('.conversation-expand').click()")
@@ -179,11 +185,26 @@ def test_close_full_reader_preserves_terminal_scroll_after_live_output(cockpit, 
         js("""conversationToggle.click();
           fitTarget.host.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-100}));
           fitTarget.host.scrollTop=0;""")
+    elif scroll in ('snapshot-after-close', 'snapshot-pending'):
+        assert js('fitTarget._followStick!==false&&!fitTarget._readerScrolled')
+        # A completed replacement replay must not admit the old deferred
+        # reveal operation. The replay itself owns the new landing.
+        pending_at_close = str(scroll == 'snapshot-pending').lower()
+        js("""window.fitRevealCalls=0;
+          const original=jumpPaneToBottom;
+          jumpPaneToBottom=(...args)=>{fitRevealCalls++;return original(...args)};
+          if (%s) beginPaneSnapshot(fitTarget,{timeout:false});
+          conversationToggle.click();
+          if (!%s) beginPaneSnapshot(fitTarget,{timeout:false});
+          endPaneSnapshot(fitTarget);""" % (pending_at_close, pending_at_close))
     else:
         js('conversationToggle.click()')
     wait('!document.querySelector(".screen").classList.contains("conversation-open")')
     time.sleep(.25)
     position = js('fitPosition()')
+    if scroll in ('snapshot-after-close', 'snapshot-pending'):
+        assert js('fitRevealCalls') == 0, "obsolete reveal callback ran across a snapshot"
+        return
     if scroll == 'scrollback':
         # Resizing a claimed terminal can move the row index. The reader must
         # still be at least as far behind the live prompt as before.
