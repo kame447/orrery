@@ -133,12 +133,13 @@ def test_plain_resume_refuses_stale_or_unsupported_review(case):
                                    "changed_after_stop", "resume_refused", "disabled_after_check",
                                    "unsupported_setting", "unavailable_after_stop"])
 @pytest.mark.parametrize("combined", [False, True])
-def test_restart_sequence_and_failure_boundaries(case, combined):
+@pytest.mark.parametrize("browser_mode", ["personal", "brave"])
+def test_restart_sequence_and_failure_boundaries(case, combined, browser_mode):
     async def run():
         calls = []
         enabled = True
         limited = ("off", "temporary")
-        full = ("off", "temporary", "personal")
+        full = ("off", "temporary", browser_mode)
         original = roster_row(options=limited if case == "unsupported_setting" else full)
         stopped = roster_row(running=False, options=limited if case == "unavailable_after_stop" else full)
         if combined:
@@ -168,9 +169,9 @@ def test_restart_sequence_and_failure_boundaries(case, combined):
         controls = MobileSessions(SessionActions(dashboard), lambda: enabled)
         view = await controls.request(dict(action="view", name=NAME), SCOPE, permission_batch=combined)
         assert view.get("permission_batch", False) is combined
-        changes = {"browser_mode":"personal", **({"computer_use":"control"} if combined else {})}
+        changes = {"browser_mode":browser_mode, **({"computer_use":"control"} if combined else {})}
         action = dict(action="permissions" if combined else "browser_mode",
-                      value=changes if combined else "personal", ticket=view["ticket"])
+                      value=changes if combined else browser_mode, ticket=view["ticket"])
         scope = ("other@example.test", SCOPE[1]) if case == "different_scope" else SCOPE
         result = await controls.request(action, scope)
         assert result["ok"] is (case == "success")

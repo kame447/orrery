@@ -333,7 +333,13 @@ def test_left_pane_ring_pauses_and_resumes_at_the_same_angle_with_css(decode_bro
         client.call('Emulation.setEmulatedMedia', features=[
             {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
     resumed = evaluate(state)
-    time.sleep(.1)
+    # CSS reports running before the pending Web Animations play task is
+    # committed. Observe real compositor frames before checking advancement.
+    evaluate("""(async()=>{%s
+      await spin('T4').ready;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return true;
+    })()""" % ROSTER_RING)
     moving = evaluate(state)
 
     assert immediate['playState'] == 'paused' and immediate['shadow'] == 'none'
