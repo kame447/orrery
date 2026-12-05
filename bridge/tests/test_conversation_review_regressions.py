@@ -242,6 +242,7 @@ def test_follow_grid_is_not_resized_by_open_close_or_disable(cockpit):
 
 def test_same_name_provider_and_binding_changes_clear_previous_records(cockpit):
     js, wait, client, requests, enable = cockpit
+    stable_roster(js)
     enable()
     js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});currentAgents[0].transcript_path='/fixture/two.jsonl';document.dispatchEvent(new Event('oc:agents'))")
     assert js("document.querySelectorAll('.conversation-event').length") == 0
@@ -263,6 +264,7 @@ def retry_backend(query):
 def test_retry_reads_latest_http_page_without_the_failed_cursor(cockpit):
     js, wait, _, _, enable = cockpit
     stable_roster(js)
+    select_default_view(js, 'terminal')
     wait("typeof OrreryConversationSource!=='undefined'")
     js('window.originalRead=OrreryConversationSource.Source.prototype.read')
     enable(count=1)
@@ -373,8 +375,9 @@ def test_preview_request_cancels_and_cannot_restore_after_close(cockpit):
 @pytest.mark.parametrize('cockpit',[False,True],indirect=True,ids=['desktop','phone'])
 def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
     js,wait,client,requests,enable=cockpit
+    select_default_view(js, 'reader')
     enable(claimed=True,count=6)
-    js("document.querySelector('.conversation-expand').click();packets.length=0")
+    js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};packets.length=0")
     hit=js("""(()=>{const input=document.getElementById('promptInput'),r=input.getBoundingClientRect();
       const panel=document.querySelector('.conversation-panel').getBoundingClientRect();
       return {visible:r.width>50&&r.left>=0&&r.right<=(visualViewport?.width||innerWidth)&&r.bottom<=(visualViewport?.height||innerHeight),
@@ -482,6 +485,7 @@ def test_pane_status_is_noninteractive_text_separate_from_buttons(cockpit):
 
 def test_provider_labels_snapshot_rewrite_and_native_binding_changes_clear(cockpit):
     js,wait,client,requests,enable=cockpit
+    stable_roster(js)
     enable(mode='snapshot',count=1)
     js("""OrreryConversationSource.Source.prototype.read=async()=>({ok:true,agent:'ReviewFixture',provider:'hermes',mode:'snapshot',events:[{id:'same',kind:'text',role:'assistant',text:'first'}],after:'snapshot',notice:'Active segment'});conversationView.refresh()""")
     wait("document.querySelector('.conversation-text').textContent==='first'")
@@ -546,7 +550,9 @@ def test_stale_removes_previous_body_and_explains_previous_conversation(cockpit)
 def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit,count):
     js,wait,client,requests,enable=cockpit
     client.call('Emulation.setFocusEmulationEnabled',enabled=True)
-    enable(claimed=True,count=3);js("document.querySelector('.conversation-expand').click();conversationView.close()")
+    select_default_view(js, 'terminal')
+    stable_roster(js)
+    enable(claimed=True,count=3);js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};conversationView.close()")
     assert not js("document.querySelector('.screen').classList.contains('conversation-full')")
     names=['ReviewFixture']+[f'ReviewCell{i}' for i in range(1,count)]
     js("""window.splitNames="""+json.dumps(names)+""";
@@ -698,7 +704,9 @@ def open_agents_fixture(cockpit, programs, *, reader_enabled=True, unavailable=F
 @pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
 def test_default_view_setting_is_saved_and_restored(cockpit, view):
     js, wait, client, _, _ = cockpit
-    assert js("agentDefaultView.value") == 'terminal'
+    # A window without a saved choice defaults to full-width Reader.
+    assert js("localStorage.getItem('oc-term-default-view')") is None
+    assert js("agentDefaultView.value") == 'reader-full'
     assert js("OrreryPrefs.synced('oc-term-default-view')")
     if view == 'terminal':
         js("localStorage.setItem('oc-term-default-view','reader');document.dispatchEvent(new Event('oc:prefs-changed'))")
@@ -710,7 +718,7 @@ def test_default_view_setting_is_saved_and_restored(cockpit, view):
     client.call('Page.reload', ignoreCache=True)
     wait("!window.beforeDefaultViewReload&&document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
     js("localStorage.setItem('oc-term-default-view','unknown');document.dispatchEvent(new Event('oc:prefs-changed'))")
-    assert js('agentDefaultView.value') == 'terminal'
+    assert js('agentDefaultView.value') == 'reader-full'
 
 
 def select_default_view(js, view):
@@ -720,8 +728,7 @@ def select_default_view(js, view):
 @pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
 def test_default_view_applies_to_single_agent_and_keeps_manual_toggle(cockpit, view):
     js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'})
-    if view != 'terminal':
-        select_default_view(js, view)
+    select_default_view(js, view)
     js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
     panel = 'document.querySelector(".screen > .conversation-panel")'
     wait(f'!!{panel}')
@@ -831,15 +838,51 @@ def test_prompt_enter_cancels_when_original_target_changes(cockpit, change):
 
 
 @pytest.mark.parametrize('reject', [False, True])
-def test_deferred_image_paste_keeps_original_target(cockpit, reject):
+def test_deferred_image_paste_stages_without_sending_when_focus_moves(cockpit, reject):
     js, wait, client, requests, enable = cockpit
+    stable_roster(js)
     enable()
-    js("""createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
-      hostPlatform={...hostPlatform,host:'mac',file_paste:true};window.readClipboardFiles=()=>new Promise((resolve,reject)=>{window.resolveClipboard=resolve;window.rejectClipboard=reject});
-      packets.length=0;handleComposerPaste({clipboardData:{items:[{kind:'file',type:'image/png'}],files:[],getData:()=>''},preventDefault(){}});setActive('%902');""")
-    js("rejectClipboard(new Error('generated'))" if reject else "resolveClipboard({files:[]})")
-    wait("packets.some(p=>p.type==='input')")
-    assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)") == ['%901']
+    # A native clipboard hint can have no browser File. The current contract
+    # stages the asynchronous snapshot in the draft, not in either terminal.
+    js("""(()=>{createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
+      hostPlatform={...hostPlatform,host:'mac',file_paste:true};window.clipboardReads=[];window.attachmentUploads=[];
+      const originalFetch=window.fetch;
+      window.fetch=(url,options)=>{
+        const path=new URL(url,location.href).pathname;
+        if(path==='/telemetry/clipboard/attachments'){
+          clipboardReads.push([options.method,options.body]);
+          return new Promise((resolve,reject)=>{window.resolveClipboard=resolve;window.rejectClipboard=reject});
+        }
+        if(path==='/telemetry/prompt-attachment'){
+          attachmentUploads.push(path);return Promise.reject(new Error('unexpected upload'));
+        }
+        return originalFetch(url,options);
+      };
+      promptInput.value='Generated clipboard draft';promptInput.dispatchEvent(new Event('input'));
+      packets.length=0;handleComposerPaste({clipboardData:{types:['Files'],items:[{kind:'file',type:'image/png',getAsFile:()=>null}],files:[],getData:()=>''},preventDefault(){}});
+      setActive('%902');})()""")
+    wait("promptFiles.pending&&typeof resolveClipboard==='function'")
+    assert js('clipboardReads') == [['POST', '{}']]
+    assert js('activeSession()') == 'OtherFixture'
+    js('void sendPrompt()')
+    assert js("packets.filter(p=>['input','submit-prompt'].includes(p.type))") == []
+    assert js('attachmentUploads') == []
+    if reject:
+        js("rejectClipboard(new Error('generated'))")
+    else:
+        js("""resolveClipboard(Response.json({attachments:[{name:'Fixture.png',type:'image/png',
+          data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII='}]}))""")
+    wait('!promptFiles.pending')
+    assert js('activeSession()') == 'OtherFixture'
+    assert js('promptInput.value') == 'Generated clipboard draft'
+    assert js('promptFiles.entries.map(entry=>entry.name)') == ([] if reject else ['Fixture.png'])
+    if reject:
+        assert 'Could not read clipboard attachments.' in js("document.getElementById('toast').textContent")
+    else:
+        assert js("document.querySelector('.prompt-file-name').textContent") == 'Fixture.png'
+        assert js('promptFiles.entries[0].file.size') > 0
+    assert js('attachmentUploads') == []
+    assert js("packets.filter(p=>['input','submit-prompt'].includes(p.type))") == []
 
 
 def test_submitted_prompt_returns_from_preview_to_history(cockpit):
@@ -860,6 +903,7 @@ def test_submitted_prompt_returns_from_preview_to_history(cockpit):
 def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
+    select_default_view(js, 'terminal')
     enable(count=80,text_size=400)
     js("""conversationView.close();currentAgents.push({name:'OtherFixture',program:'codex',history_binding:'bound'});
       createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
@@ -874,8 +918,9 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
-    assert js("packets.filter(p=>p.type==='input').map(p=>p.paneId)") == ['%901','%901']
-    assert js("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [['%901','Generated split send']]
+    assert js("packets.filter(p=>p.type==='input')") == []
+    wait("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
 
 
