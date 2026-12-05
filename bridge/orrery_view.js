@@ -175,6 +175,22 @@ function buildForest(live){
   });
   const names=[...byName.keys()].sort((a,b)=>a.localeCompare(b));
   const parentOf=new Map();
+  // Accepted parent links are acyclic. Each child is processed only once,
+  // so it is still its own component root when its outgoing edge is tested.
+  // Compress longer ancestor paths separately, keeping parentOf unchanged.
+  const ancestorHints=new Map();
+  function root(name){
+    let next=parentOf.get(name);
+    while(next!==undefined){
+      next=ancestorHints.get(name)??next;
+      const grand=parentOf.get(next);
+      if(grand===undefined)return next;
+      const jump=ancestorHints.get(next)??grand;
+      ancestorHints.set(name,jump);name=jump;
+      next=parentOf.get(name);
+    }
+    return name;
+  }
   // The live roster has authoritative parent_state/parent_agent for the
   // current session. The Mail graph may lag behind a launch or a restart.
   // Prefer confirmed live relationships, including an explicit top-level
@@ -186,13 +202,7 @@ function buildForest(live){
     const agent=byName.get(child);
     const parent=agent.parent_state==='top'?'':confirmed(child)?agent.parent_agent:OC.lineageParent.get(child);
     if(!parent||parent===child||!byName.has(parent))return;
-    let cursor=parent;
-    const seen=new Set([child]);
-    while(parentOf.has(cursor)&&!seen.has(cursor)){
-      seen.add(cursor);
-      cursor=parentOf.get(cursor);
-    }
-    if(cursor===child||seen.has(cursor))return;
+    if(root(parent)===child)return;
     parentOf.set(child,parent);
   });
   const children=new Map(names.map(name=>[name,[]]));
