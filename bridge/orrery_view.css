@@ -128,12 +128,21 @@
 .orrery-motion-ring{
   /* same working indicator as the crew card medal: a spinning amber arc.
      pathLength=100 on the circle lets one dasharray cover every radius. */
-  fill:none;stroke:var(--amber,#f2b65a);stroke-width:1.6;stroke-linecap:round;
+  fill:none;stroke:var(--amber,#f2b65a);
+  stroke-width:1.6;
+  stroke-linecap:round;
   stroke-dasharray:30 70;opacity:0;
   transform-box:fill-box;transform-origin:center;
 }
 .orrery-agent.is-working .orrery-motion-ring{
-  opacity:.9;animation:orrery-spin 1.5s linear infinite;
+  opacity:.9;
+  animation-name:orrery-spin;
+  animation-duration:var(--decode-spin,1.5s);
+  animation-timing-function:linear;
+  animation-iteration-count:infinite;
+}
+.orrery-agent.is-working[data-decode-rate] .orrery-motion-ring{
+  filter:drop-shadow(0 0 calc(var(--decode-glow,0) * 18px) rgb(var(--theme-accent-rgb) / var(--decode-glow,0)));
 }
 .mini-agent.is-working .mini-motion-ring{
   animation-delay:var(--mini-working-ring-delay,0s);
@@ -260,7 +269,10 @@
   .planetarium-note{display:none}
 }
 @media(prefers-reduced-motion:reduce){
-  .orrery-agent.is-working .orrery-motion-ring{animation:none;stroke-dasharray:2 3}
+  .orrery-agent.is-working .orrery-motion-ring,
+  .orrery-agent.is-working[data-decode-rate] .orrery-motion-ring{
+    animation:none;stroke-dasharray:2 3;filter:none;
+  }
 }
 
 /* Center-pane selection: a static hairline outside the working arc. */

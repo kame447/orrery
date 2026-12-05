@@ -58,6 +58,132 @@ def test_a_reported_provider_keeps_last_windows_as_stale_when_dashboard_fails():
     assert all(url.endswith("/api/quotas") for url in dashboard.urls)
 
 
+def test_quota_window_freshness_survives_conversion_cache_and_refresh(monkeypatch):
+    import orrery_backend as ob
+
+    clock = [1000.0]
+    monkeypatch.setattr(ob.time, "time", lambda: clock[0])
+    current = dict(id="five_hour", label="5h", remaining_percent=86, value_status="current",
+                   observed_at=1000, resets_at=1100)
+    previous = dict(id="model-fable", label="Fable", remaining_percent=8, value_status="previous",
+                    observed_at=900, resets_at=1020)
+    unknown = dict(id="model-haiku", label="Haiku", remaining_percent=99, value_status="unknown",
+                   observed_at=800)
+    entry = dict(provider="claude", status="ok", observed_at=1000, buckets=[current, previous, unknown])
+    dashboard = Dashboard({"providers": [entry, QUOTAS[1]]})
+    request = request_for(dashboard)
+
+    def read():
+        claude = get_usage(request)[0]
+        return claude["status"], {
+            window["id"]: (window["value_status"], window["observed_at"],
+                           window.get("remaining_percent"))
+            for window in claude["windows"]
+        }
+
+    assert read() == ("ok", {
+        "five_hour": ("current", 1000, 86),
+        "model-fable": ("previous", 900, 8),
+        "model-haiku": ("unknown", 800, None),
+    })
+    clock[0] = 1020  # reset crosses while the provider snapshot is still cached
+    assert read() == ("ok", {
+        "five_hour": ("current", 1000, 86),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+    assert len(dashboard.urls) == 1
+
+    dashboard.payload = None
+    request.query = {"refresh": "1"}
+    assert read() == ("stale", {
+        "five_hour": ("previous", 1000, 86),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+    # Telemetry can invalidate a value without a newer observation timestamp.
+    dashboard.payload = {"providers": [{**entry, "status": "stale",
+        "buckets": [{**window, "value_status": "unknown"} for window in entry["buckets"]]}, QUOTAS[1]]}
+    assert read() == ("stale", {
+        "five_hour": ("unknown", 1000, None),
+        "model-fable": ("unknown", 900, None),
+        "model-haiku": ("unknown", 800, None),
+    })
+
+
+@pytest.fixture
+def cached_fable_usage(monkeypatch):
+    import orrery_backend as ob
+
+    clock = [1000.0]
+    monkeypatch.setattr(ob.time, "time", lambda: clock[0])
+    fable = dict(id="model-fable", label="Fable", remaining_percent=8, value_status="current",
+                 observed_at=1000, resets_at=3000)
+    entry = dict(provider="claude", status="ok", observed_at=1000, buckets=[fable])
+    dashboard = Dashboard({"providers": [entry, QUOTAS[1]]})
+    request = request_for(dashboard)
+    first = get_usage(request)
+    assert first[0]["windows"][0]["remaining_percent"] == 8
+    clock[0] = 1010  # before both the Cockpit TTL and the Fable reset
+    request.query = {"refresh": "1"}
+    return dashboard, request, first, entry
+
+
+@pytest.mark.parametrize("status, reason, expected_reason", [
+    pytest.param("unavailable", "observation_expired", "observation_expired", id="expired"),
+    pytest.param("unavailable", "probe_failed", "probe_failed", id="unavailable"),
+    pytest.param("ok", "", "no_windows_returned", id="empty-buckets"),
+    pytest.param("unavailable", "sign_in_required", "sign_in_required", id="sign-in"),
+    pytest.param("unavailable", "account_identity_changed", "account_identity_changed", id="identity-changed"),
+    pytest.param(None, "", "provider_not_reported", id="empty-provider-list"),
+])
+def test_quota_invalidation_discards_cached_fable(cached_fable_usage, status, reason, expected_reason):
+    dashboard, request, _, entry = cached_fable_usage
+    buckets = entry["buckets"] if reason == "probe_failed" else []
+    dashboard.payload = {"providers": [] if status is None else [
+        {**entry, "observed_at": 1010, "status": status, "reason": reason, "buckets": buckets}, QUOTAS[1],
+    ]}
+    unavailable = get_usage(request)[0]
+    assert (unavailable["status"], unavailable["reason"], unavailable["windows"]) == (
+        "unavailable", expected_reason, [],
+    )
+
+    request.query = {}
+    assert get_usage(request)[0] == unavailable
+    assert len(dashboard.urls) == 2  # the cache now holds the invalidation
+
+    dashboard.payload = None
+    request.query = {"refresh": "1"}
+    assert get_usage(request)[0] == unavailable  # an outage cannot revive the quota
+
+
+def test_quota_transport_failure_keeps_cached_fable_as_previous(cached_fable_usage):
+    dashboard, request, first, _ = cached_fable_usage
+    dashboard.payload = None
+    stale = get_usage(request)[0]
+    assert stale["status"] == "stale"
+    assert stale["reason"] == "telemetry_unavailable"
+    assert stale["windows"] == [{**first[0]["windows"][0], "value_status": "previous"}]
+
+
+def test_explicit_quota_invalidation_clears_compact_and_dial(cached_fable_usage, tour_browser):
+    dashboard, request, first, entry = cached_fable_usage
+    _, evaluate = tour_browser
+    evaluate("Date.now=()=>1010*1000")
+    usage_dom(evaluate, {"providers": first})
+    slot = 'document.querySelector(\'#usageBtn [data-provider="claude"] b\')'
+    dial = "document.querySelector('#usageDials .up-prov:first-child .up-num')"
+    assert evaluate(f"[{slot}.textContent,{dial}.textContent]") == ["8%", "8%"]
+
+    dashboard.payload = {"providers": [
+        {**entry, "status": "unavailable", "reason": "account_identity_changed", "buckets": []},
+        QUOTAS[1],
+    ]}
+    usage_dom(evaluate, {"providers": get_usage(request)})
+    assert evaluate(f"[{slot}.textContent,{dial}.textContent]") == ["—", "?"]
+    assert evaluate("document.querySelector('#usageDials .up-prov:first-child .up-bar')===null")
+
+
 @pytest.mark.parametrize("provider", ["claude", "codex", "opencode-go"])
 @pytest.mark.parametrize("recovery", ["refresh", "ttl"])
 def test_failed_refresh_stays_stale_until_a_successful_read(monkeypatch, provider, recovery):

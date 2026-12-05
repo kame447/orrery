@@ -1101,17 +1101,22 @@ def test_mini_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(mini
         client.call('Input.dispatchMouseEvent', type='mouseWheel', deltaX=0, deltaY=delta,
                     modifiers=modifiers, **point)
 
+    def wait_for_stats(predicate):
+        # CDP can return before Chromium applies the input.
+        deadline = time.monotonic() + 2
+        while True:
+            stats = evaluate('miniFitStats()')
+            if predicate(stats) or time.monotonic() >= deadline:
+                return stats
+            time.sleep(.03)
+
     wheel(-160, 2)
-    zoomed = evaluate('miniFitStats()')
+    zoomed = wait_for_stats(lambda stats: stats['zoom'] > 1.2)
     assert zoomed['zoom'] > 1.2, zoomed
     assert zoomed['scrollbar'] == 'none' and zoomed['gutter'] == [0, 0], zoomed
     assert min(zoomed['overflow']) > 0
     wheel(70)
-    for _ in range(20):
-        panned = evaluate('miniFitStats()')
-        if panned['pan'][1] > zoomed['pan'][1]:
-            break
-        time.sleep(.03)
+    panned = wait_for_stats(lambda stats: stats['pan'][1] > zoomed['pan'][1])
     assert panned['pan'][1] > zoomed['pan'][1] and panned['zoom'] == zoomed['zoom'], panned
     evaluate('refreshMini()')
     assert evaluate('miniFitStats().pan') == panned['pan']
@@ -1123,17 +1128,14 @@ def test_mini_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(mini
     for event_type in ('rawKeyDown', 'keyUp'):
         client.call('Input.dispatchKeyEvent', type=event_type, key='ArrowRight', code='ArrowRight',
                     windowsVirtualKeyCode=39)
-    right = panned
-    for _ in range(20):
-        right = evaluate('miniFitStats()')
-        if right['pan'][0] > panned['pan'][0]:
-            break
-        time.sleep(.03)
+    right = wait_for_stats(lambda stats: stats['pan'][0] > panned['pan'][0])
     assert right['pan'][0] > panned['pan'][0], right
     wheel(1000, 4)
-    assert evaluate('miniFitStats().all&&miniFitStats().zoom===1')
+    fitted = wait_for_stats(lambda stats: stats['zoom'] == 1)
+    assert fitted['all'] and fitted['zoom'] == 1, fitted
     wheel(-140, 4)
-    assert evaluate('miniFitStats().zoom') > 1.2
+    zoomed = wait_for_stats(lambda stats: stats['zoom'] > 1.2)
+    assert zoomed['zoom'] > 1.2, zoomed
     previous = evaluate("document.getElementById('orrery').getAttribute('viewBox')")
     evaluate('setGraphHeight(304)')
     for _ in range(20):
@@ -1171,10 +1173,24 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
           }
         }
       };
+      window.settledDragPoint=async selector=>{
+        // A moving edge can leave the sampled point before CDP presses it.
+        const geometry=()=>[...scroll.querySelectorAll('.mini-agent,.orrery-mail-edge path')]
+          .map(node=>[node.getAttribute('transform'),node.getAttribute('d')].join(':')).join(';');
+        let previous=geometry(),unchanged=0;
+        for(let frame=0;frame<120;frame++){
+          await new Promise(requestAnimationFrame);
+          const current=geometry();
+          unchanged=current===previous?unchanged+1:0;
+          if(unchanged===2)return dragPoint(selector);
+          previous=current;
+        }
+        throw Error('Mini Graph did not settle before targeting '+selector);
+      };
     })()""")
 
     def drag(selector=None):
-        start = evaluate(f'dragPoint({json.dumps(selector)})')
+        start = evaluate(f'settledDragPoint({json.dumps(selector)})' if selector else 'dragPoint(null)')
         assert start, selector
         end = evaluate('dragPoint(null)') if selector else {'x': start['x'] - 31, 'y': start['y'] - 25}
         assert end
@@ -1201,7 +1217,8 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
         assert moving['cursor'] == 'grab'
 
     for selector, kind in (('.orrery-mail-edge', 'oc:filter-mail-pair'), ('.mini-agent', 'oc:filter-agent')):
-        point = evaluate(f'dragPoint({json.dumps(selector)})')
+        point = evaluate(f'settledDragPoint({json.dumps(selector)})')
+        assert point, selector
         client.call('Input.dispatchMouseEvent', type='mousePressed', **point, button='left', clickCount=1)
         client.call('Input.dispatchMouseEvent', type='mouseReleased', **point, button='left', clickCount=1)
         assert kind in evaluate('dragState().clicks')

@@ -116,13 +116,15 @@ def test_active_mail_filter_can_be_cleared_with_one_click(cockpit):
 
 def test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient(cockpit):
     js, wait, client, _, _ = cockpit
+    # Settle the fixture's layout before driving the comet animation by hand.
     client.call('Emulation.setEmulatedMedia', features=[
-        {'name': 'prefers-reduced-motion', 'value': 'no-preference'},
+        {'name': 'prefers-reduced-motion', 'value': 'reduce'},
     ])
     wait("Boolean(window.OrreryRail&&document.querySelector('#mail .mailcards'))")
     stable_roster(js)
     js("""(()=>{
       Object.defineProperty(document,'hidden',{value:false});
+      rosterAnnotationEpoch++;
       const names=['Sender','FirstRecipient','SecondRecipient'];
       currentAgents=names.map(name=>({name,provider:'openai',running:true,annot:{role:'Original role'}}));
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
@@ -143,18 +145,53 @@ def test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient(cockpi
       window.cometFlights=()=>[...graph.querySelectorAll('.orrery-comet-flight')];
       window.arrivalRipples=()=>[...graph.querySelectorAll('.orrery-comet-ripple')];
       window.arrivalCaptions=()=>[...graph.querySelectorAll('.orrery-caption-arrival')];
-      sendFixtureComet(142,'First delivery');
     })()""")
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'no-preference'},
+    ])
+    js("sendFixtureComet(142,'First delivery')")
     wait('cometFlights().length===2')
-    assert js("""advanceFlights(10000);advanceFlights(10850);
-      const edges=[...document.querySelectorAll('#orrery .orrery-comm-edge')];
-      edges.length===2&&edges.every(edge=>{
-        const midpoint=edge.getPointAtLength(edge.getTotalLength()/2);
-        return cometFlights().some(flight=>{
+    # Mail can reposition this group. A settled node may still have a small
+    # translation, so wait for the same distance tolerance as the layout.
+    wait("""['Sender','FirstRecipient','SecondRecipient'].every(name=>{
+      const node=document.querySelector('#orrery .mini-agent[data-agent='+name+']');
+      if(!node)return false;
+      const transform=node.transform.baseVal;
+      if(!transform.numberOfItems)return true;
+      const {e,f}=transform.getItem(0).matrix;
+      return Math.hypot(e,f)<.1;
+    })""")
+    assert js("""(()=>{
+      const graph=document.getElementById('orrery');
+      const graphSpace=graph.getScreenCTM().inverse();
+      const center=name=>{
+        const hit=graph.querySelector('[data-agent='+name+'] .orrery-hit');
+        return new DOMPoint(hit.cx.baseVal.value,hit.cy.baseVal.value)
+          .matrixTransform(hit.getScreenCTM()).matrixTransform(graphSpace);
+      };
+      advanceFlights(10000);
+      advanceFlights(10850);
+      const flights=cometFlights();
+      const sender=center('Sender');
+      // Project the agent midpoint onto the visible line's lane. Its SVG
+      // length omits portrait gaps, which do not shorten the flight.
+      const matches=[...graph.querySelectorAll('.orrery-comm-edge')].map(edge=>{
+        const {a,b}=edge.dataset;
+        if(a!=='Sender'&&b!=='Sender')return -1;
+        const recipient=center(a==='Sender'?b:a);
+        const first=edge.getPointAtLength(0), last=edge.getPointAtLength(edge.getTotalLength());
+        const dx=last.x-first.x, dy=last.y-first.y, spanSquared=dx*dx+dy*dy;
+        if(!spanSquared)return -1;
+        const x=(sender.x+recipient.x)/2-first.x, y=(sender.y+recipient.y)/2-first.y;
+        const along=(x*dx+y*dy)/spanSquared;
+        const expectedX=first.x+along*dx, expectedY=first.y+along*dy;
+        return flights.findIndex(flight=>{
           const at=flight.transform.baseVal.getItem(0).matrix;
-          return flight.querySelector('linearGradient')&&Math.hypot(at.e-midpoint.x,at.f-midpoint.y)<1;
+          return flight.querySelector('linearGradient')&&Math.hypot(at.e-expectedX,at.f-expectedY)<1;
         });
-      })""")
+      });
+      return matches.length===2&&!matches.includes(-1)&&new Set(matches).size===2;
+    })()""")
     assert js('advanceFlights(11699);cometFlights().length') == 2
     assert js('arrivalRipples().length') == 0
     assert js('arrivalCaptions().length') == 0
@@ -203,10 +240,14 @@ def test_mini_graph_starts_hidden_when_the_saved_preference_is_off(cockpit):
     wait("Boolean(document.querySelector('#mail .mailcards'))")
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
     address = js('location.href')
-    js("localStorage.setItem('oc-mini-mail-graph','0')")
+    # Model an already-migrated window, not a legacy preference migration.
+    js("localStorage.setItem('oc-mail-layout-v1','1');localStorage.setItem('oc-mini-mail-graph','0')")
+    js('OrreryPrefs.flush()')
     js('window.beforeGraphReload=true')
     client.call('Page.navigate', url=address)
-    wait("!window.beforeGraphReload&&Boolean(document.querySelector('#mail .mailcards'))")
+    wait("!window.beforeGraphReload&&document.readyState==='complete'&&Boolean(window.OrreryMail&&window.OrreryRail)")
+    assert js("localStorage.getItem('oc-mail-layout-v1')") == '1'
+    assert js("localStorage.getItem('oc-mini-mail-graph')") == '0'
     assert js("document.getElementById('orrery').hasAttribute('hidden')")
     assert js("document.getElementById('mailGraphBtn')") is None
     js("localStorage.setItem('oc-mini-mail-graph','1')")
@@ -219,14 +260,20 @@ def test_old_mail_preferences_migrate_once_across_reloads(cockpit):
     address = js('location.href')
     js("""localStorage.removeItem('oc-mail-layout-v1');
       localStorage.setItem('oc-mail-view','recipient');localStorage.setItem('oc-mini-mail-graph','0');""")
+    js('window.beforeMailReload=true')
     client.call('Page.navigate', url=address)
-    wait("OrreryMail.state().timeline===false")
+    wait("!window.beforeMailReload&&document.readyState==='complete'&&Boolean(window.OrreryMail&&window.OrreryRail)")
+    # The one-time migration defaults old windows to timeline and graph on.
+    assert js("OrreryMail.state().timeline===true")
     assert js("localStorage.getItem('oc-mail-layout-v1')") == '1'
     assert not js("document.getElementById('orrery').hasAttribute('hidden')")
     js("OrreryMail.toggleOrder()")
     js('OrreryPrefs.flush()')
+    js('window.beforeMailReload=true')
     client.call('Page.navigate', url=address)
-    wait("OrreryMail.state().timeline===true")
+    wait("!window.beforeMailReload&&document.readyState==='complete'&&Boolean(window.OrreryMail&&window.OrreryRail)")
+    assert js("OrreryMail.state().timeline===false")
+    assert js("localStorage.getItem('oc-mail-layout-v1')") == '1'
 
 
 @pytest.mark.parametrize('cockpit',['disabled'],indirect=True)

@@ -12,10 +12,11 @@ RENDERER = SOURCE.split("const AGENT_DETAIL_HARNESSES=", 1)[1].split("function p
 ESCAPE = re.search(r"^function esc\(s\).*", SOURCE, re.MULTILINE).group()
 
 
-def render(agent, home="/home/fixture", api=45):
+def render(agent, home="/home/fixture", api=45, mini=False):
     script = (
         ESCAPE + "\nconst AGENT_DETAIL_HARNESSES=" + RENDERER
-        + f"process.stdout.write(agentDetailHTML(agentDetailModel({json.dumps(agent)}, {json.dumps(home)}, [], {api})));"
+        + f"process.stdout.write(agentDetailHTML(agentDetailModel({json.dumps(agent)}, {json.dumps(home)}, [], {api})"
+        + (", true" if mini else "") + "));"
     )
     return subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=10).stdout
 
@@ -243,3 +244,152 @@ def test_missing_cua_driver_disables_view_and_control_with_the_reason():
     assert markup.count(shared) == 1
     assert '<small class="agent-detail-observed-reason">View: ' not in markup
     assert '<small class="agent-detail-observed-reason">Control: ' not in markup
+
+
+def test_mini_dock_reuses_the_effort_slider_for_dsh():
+    agent = {"name": "FixtureAgent", "model_id": "m", "harness_kind": "dsh",
+             "efforts": ["low", "medium", "high"], "effort": "high",
+             "effort_default": "medium", "effort_live": True}
+    mini = render(agent, mini=True)
+    assert "agent-detail-dock-heading" in mini
+    assert "effort-detail-host" in mini
+    assert 'class="agent-detail-value agent-detail-effort"' not in mini
+    assert "effort-detail-host" in render(agent)
+
+
+def test_mini_dock_keeps_the_non_dsh_effort_text():
+    agent = {"name": "FixtureAgent", "model_id": "m", "harness_kind": "codex", "effort": "xhigh"}
+    mini = render(agent, mini=True)
+    assert 'class="agent-detail-value agent-detail-effort"' in mini
+    assert "Effort: xhigh" in mini
+    assert "effort-detail-host" not in mini
+
+
+COMMIT_HELPER = '''
+let calls=[];
+const effortControllers=new Map();
+const effortBusy=new Set();
+function reset(state){
+  effortControllers.set('A',{name:'A',views:new Set(),saved:state.saved,
+    requested:state.requested,value:state.value,source:'observed',live:true});
+  calls=[];
+}
+const currentAgentNamed=()=>({name:'A',efforts:['low','medium','high'],effort:'medium',effort_live:true});
+let permissionApi=45;
+async function loadPermissionApi(){return 45;}
+async function effortChangeAvailable(){return true;}
+async function postBulkAgentAction(op,payload){calls.push(payload.value);return {value:payload.value,pending:false};}
+function syncEffortViews(){}
+function effortExpected(agent){return {};}
+const OrreryDemo={mask:x=>x};
+function showToast(){}
+'''
+
+COMMIT_RUNNER = '''
+(async()=>{
+  const out=[];
+  reset({saved:'medium',requested:'medium',value:'high'});
+  await commitEffort('A','high');
+  out.push(['release',calls.slice()]);
+  reset({saved:'high',requested:'high',value:null});
+  await commitEffort('A',null);
+  out.push(['reset',calls.slice()]);
+  reset({saved:'medium',requested:'high',value:'medium'});
+  await commitEffort('A','medium');
+  out.push(['pending-revert',calls.slice()]);
+  reset({saved:'medium',requested:'medium',value:'medium'});
+  await commitEffort('A','medium');
+  out.push(['same-requested',calls.slice()]);
+  reset({saved:'medium',requested:'medium',value:'high'});
+  await commitEffort('A','high');
+  out.push(['drag',calls.slice()]);
+  process.stdout.write(JSON.stringify(out));
+})();
+'''
+
+
+def test_effort_release_reset_and_pending_revert_send_once():
+    commit = "async function commitEffort(" + SOURCE.split("async function commitEffort(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    script = COMMIT_HELPER + commit + COMMIT_RUNNER
+    out = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=10).stdout
+    calls = dict(json.loads(out))
+    assert calls["release"] == ["high"]
+    assert calls["reset"] == [None]
+    assert calls["pending-revert"] == ["medium"]
+    assert calls["same-requested"] == []
+    assert calls["drag"] == ["high"]
+
+
+def test_confirmed_live_effort_update_rearms_the_old_detent():
+    info = "function effortInfoOf(" + SOURCE.split("function effortInfoOf(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    controller = "function effortController(" + SOURCE.split("function effortController(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    commit = "async function commitEffort(" + SOURCE.split("async function commitEffort(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    runner = '''
+(async()=>{
+  effortControllers.set('A',{name:'A',views:new Set(),saved:'medium',requested:'medium',
+    value:'medium',source:'observed',live:true});
+  effortController({name:'A',efforts:['low','medium','high'],effort:'high',
+    effort_live:true,effort_source:'observed'});
+  const baseline=effortControllers.get('A').requested;
+  effortControllers.get('A').value='medium';
+  await commitEffort('A','medium');
+  process.stdout.write(JSON.stringify({baseline,calls}));
+})();
+'''
+    out = subprocess.run(["node", "-e", COMMIT_HELPER + info + controller + commit + runner],
+                         check=True, capture_output=True, text=True, timeout=10).stdout
+    result = json.loads(out)
+    assert result["baseline"] == "high"
+    assert result["calls"] == ["medium"]
+
+
+def test_decode_row_shows_current_and_average_only_when_known():
+    import time as _time
+    base = {"name": "FixtureAgent", "model_id": "m", "harness_kind": "dsh",
+            "decode_tps": 112.4, "decode_at": _time.time(), "decode_active": True}
+    request = html.unescape(render(dict(
+        base, decode_avg_tps=98.2, decode_source="request", decode_active=False)))
+    assert "decode 112 tok/s · avg 98" in request
+    assert "average 98 over recent requests" in request
+    assert "(last," in request and "agent-detail-decode is-idle" in request
+    slow = html.unescape(render(dict(
+        base, decode_tps=0.2, decode_avg_tps=0.1, decode_source="request")))
+    assert "decode 0.2 tok/s · avg 0.1" in slow
+    assert "average 0.1 over recent requests" in slow
+    assert "one request" in request and "estimated" not in request
+    stream = html.unescape(render(dict(
+        base, decode_avg_tps=98.2, decode_source="stream", decode_estimated=True)))
+    assert "decode 112 tok/s · avg 98" in stream
+    assert "average 98 since launch" in stream
+    assert "stream" in stream and "estimated" in stream
+    assert "(live · estimated," in stream and "agent-detail-decode is-idle" not in stream
+    no_average = html.unescape(render(dict(
+        base, decode_avg_tps=None, decode_source="request")))
+    assert "decode 112 tok/s" in no_average and "avg" not in no_average
+    assert "decode " not in html.unescape(render({"name": "FixtureAgent", "model_id": "m"}))
+    assert "decode " not in html.unescape(render(dict(
+        base, decode_tps=0, decode_avg_tps=None, decode_source="stream",
+        decode_active=False)))
+
+
+def test_decode_ring_scale_clamps_and_rejects_invalid_rates():
+    scale = "function decodeRingValues(" + SOURCE.split("function decodeRingValues(", 1)[1].split(
+        "function paintDecode", 1)[0]
+    script = (
+        scale + "\nconst rates=[1,4,16,100,800,1024,2048,undefined,null,'4',0,-1,NaN,Infinity];"
+        "process.stdout.write(JSON.stringify(rates.map(decodeRingValues)));"
+    )
+    out = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True, timeout=10).stdout
+    assert json.loads(out) == [
+        {"spin": "5.00s", "glow": "0.040"},
+        {"spin": "5.00s", "glow": "0.040"},
+        {"spin": "3.86s", "glow": "0.115"},
+        {"spin": "2.36s", "glow": "0.214"},
+        {"spin": "0.65s", "glow": "0.327"},
+        {"spin": "0.45s", "glow": "0.340"},
+        {"spin": "0.45s", "glow": "0.340"},
+    ] + [None] * 7

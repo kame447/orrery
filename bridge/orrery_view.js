@@ -325,43 +325,46 @@ function layoutAgents(live,dimensions){
     singletons:isolated,components};
 }
 
-/* The vertical rank is determined only by the real spawn forest. Mail
-   components are metadata, never a placement constraint. Lay out roots
-   together, then their children in parent order. A dense rank may occupy
-   several rows, but those rows stay in the same explicitly marked band. */
-function layoutHierarchyAgents(live,dimensions){
+/* Each spawn tree gets a block of depth bands. Mail components remain
+   metadata, and isolated roots share a grid below the trees. */
+function layoutHierarchyAgents(live,dimensions,rowWidth=dimensions.width){
   const forest=buildForest(live),components=connectedComponents(forest);
   const componentOf=new Map();
   components.forEach(component=>component.forEach(name=>componentOf.set(name,component[0])));
-  const roots=[...forest.trees,...forest.singletons].sort((a,b)=>a.localeCompare(b));
-  const levels=[];
-  for(let level=roots;level.length;level=level.flatMap(name=>forest.children.get(name))){
-    levels.push(level);
-  }
+  const blocks=forest.trees.map(root=>[root]);
+  if(forest.singletons.length)blocks.push(forest.singletons);
   const pitchX=Math.max(dimensions.treePitchX,dimensions.captionWidth+4);
   const pitchY=Math.max(dimensions.treePitchY,dimensions.nodeAbove+dimensions.captionTop+dimensions.captionHeight+2);
   // Leave a clear, clickable stretch of each lineage edge below the parent caption.
   const rankGap=dimensions.large?0:16;
-  const widest=Math.max(0,...levels.map(level=>level.length));
-  // Keep a small team in one row per rank even in a narrow rail. Dense
-  // ranks may wrap, rather than shrinking their names to unreadable sizes.
-  const columns=Math.max(1,Math.min(3,widest),1+Math.floor((dimensions.width-2*dimensions.xPadding)/pitchX));
-  const rowsByRank=levels.map(level=>{
-    const count=Math.ceil(level.length/columns),length=Math.ceil(level.length/count);
-    return Array.from({length:count},(_,i)=>level.slice(i*length,(i+1)*length));
-  });
-  const rows=rowsByRank.flat();
-  const maxRow=Math.max(1,...rows.map(row=>row.length));
+  const blockGap=Math.max(rankGap*2,pitchY/2);
+  const columns=Math.max(1,1+Math.floor((rowWidth-2*dimensions.xPadding)/pitchX));
+  const bands=[];
+  let nextY=0,maxRow=1;
+  for(const roots of blocks){
+    if(bands.length)nextY+=blockGap;
+    let rank=0;
+    for(let level=roots;level.length;level=level.flatMap(name=>forest.children.get(name))){
+      if(rank)nextY+=rankGap;
+      // Keep small ranks on one row. Dense ranks wrap at the actual pane width.
+      const count=level.length<=3?1:Math.ceil(level.length/columns);
+      const length=Math.ceil(level.length/count);
+      const rows=Array.from({length:count},(_,i)=>level.slice(i*length,(i+1)*length));
+      bands.push({rank,offset:nextY,rows});
+      maxRow=Math.max(maxRow,length);
+      nextY+=rows.length*pitchY;
+      rank++;
+    }
+  }
   const width=Math.max(dimensions.width,2*dimensions.xPadding+(maxRow-1)*pitchX);
-  const spanY=Math.max(0,rows.length-1)*pitchY+Math.max(0,levels.length-1)*rankGap;
+  const spanY=Math.max(0,nextY-pitchY);
   const height=Math.max(dimensions.height,dimensions.topPadding+dimensions.bottomPadding+spanY);
   const top=dimensions.topPadding+(height-dimensions.topPadding-dimensions.bottomPadding-spanY)/2;
   const positions=new Map(),rankBands=[];
-  let rowIndex=0;
-  rowsByRank.forEach((rankRows,rank)=>{
-    const firstY=top+rowIndex*pitchY+rank*rankGap;
-    rankRows.forEach(row=>{
-      const y=top+rowIndex++*pitchY+rank*rankGap;
+  bands.forEach(({rank,offset,rows})=>{
+    const firstY=top+offset;
+    rows.forEach((row,rowIndex)=>{
+      const y=firstY+rowIndex*pitchY;
       row.forEach((name,i)=>{
         const agent=forest.byName.get(name);
         positions.set(name,{x:width/2+(i-(row.length-1)/2)*pitchX,y,rank,
@@ -369,7 +372,7 @@ function layoutHierarchyAgents(live,dimensions){
           working:agent.act_state==='work'});
       });
     });
-    rankBands.push({rank,firstY,lastY:top+(rowIndex-1)*pitchY+rank*rankGap,rows:rankRows.length});
+    rankBands.push({rank,firstY,lastY:firstY+(rows.length-1)*pitchY,rows:rows.length});
   });
   return {width,height,positions,rankBands,parentOf:forest.parentOf,trees:forest.trees,
     singletons:components.filter(component=>component.length===1).map(component=>component[0]),components};
@@ -475,9 +478,9 @@ function telemetryMiniLayout(subset,focus,dimensions){
   });
   return {width,height,positions,parentOf,networkFocus:focus};
 }
-function rankedMiniLayout(live,dimensions){
+function rankedMiniLayout(live,dimensions,rowWidth){
   const [pitchX,pitchY]=captionClearance(dimensions);
-  return layoutHierarchyAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY});
+  return layoutHierarchyAgents(live,{...dimensions,treePitchX:pitchX,treePitchY:pitchY},rowWidth);
 }
 function fitMiniTree(live,dimensions){
   const [pitchX,pitchY]=captionClearance(dimensions);
@@ -551,7 +554,7 @@ function fitMiniScene(live,width,height,visibleActions){
   for(;;){
     const dimensions={...MINI,captionWidth,captionWidths:subset?captions:null,captionTop,captionHeight,nodeAbove,nodeScale,nameSize,
       xPadding,topPadding,bottomPadding,showRoles:miniAppearance.showRoles,width:width/scale*zoom,height:height/scale*zoom};
-    const layout=miniMode==='hierarchy'?rankedMiniLayout(live,dimensions):
+    const layout=miniMode==='hierarchy'?rankedMiniLayout(live,dimensions,width/scale):
       subset?telemetryMiniLayout(subset,miniFocusName,dimensions):fitMiniTree(live,dimensions);
     if(layout&&layout.width<=dimensions.width+.01&&layout.height<=dimensions.height+.01)return {layout,dimensions,zoom};
     if(scale>MINI_MIN_FIT_SCALE)scale=Math.max(MINI_MIN_FIT_SCALE,scale/1.12);
@@ -587,12 +590,24 @@ function newNodeStart(name,target,dimensions){
     y:target.y+dy/distance*offset,
   };
 }
+function networkSeatsChanged(surface,layout){
+  if(!layout.networkFocus)return false;
+  if(surface.states.size!==layout.positions.size)return true;
+  for(const [name,target] of layout.positions){
+    const state=surface.states.get(name);
+    if(!state||state.tx!==target.x||state.ty!==target.y)return true;
+  }
+  return false;
+}
 function prepareMotion(surface,layout,viewportChanged=false,dimensions=surface.dimensions){
   const previous=surface.layoutDimensions;
   // A merged communication component can shrink the Planetarium viewBox
   // before its next animation frame. Never retain out-of-bounds coordinates.
   const shrinks=previous&&(layout.width<previous.width||layout.height<previous.height);
-  const instant=viewportChanged||!surface.initialized||!surface.states.size||motionIsReduced()||shrinks;
+  // A Network update can reassign several ring seats at once. Apply those
+  // positions together so nodes and captions cannot cross during the update.
+  const instant=viewportChanged||!surface.initialized||!surface.states.size||motionIsReduced()||
+    shrinks||networkSeatsChanged(surface,layout);
   const now=performance.now();
   surface.layoutDimensions={
     ...dimensions,width:layout.width,height:layout.height,
@@ -673,12 +688,16 @@ function miniParallelOffsets(surface){
   return offsets;
 }
 function updateMiniEdgeGeometry(edge,d,opacity){
-  edge.setAttribute('d',d);
-  edge.previousElementSibling.setAttribute('d',d);
-  edge.nextElementSibling.setAttribute('d',d);
+  if(edge.getAttribute('d')!==d){
+    edge.setAttribute('d',d);
+    edge.previousElementSibling.setAttribute('d',d);
+    edge.nextElementSibling.setAttribute('d',d);
+  }
   edge.parentElement.style.opacity=String(opacity);
 }
 function updateSurfaceGeometry(surface){
+  const miniGeometry=surface===miniMotion?makeMiniGeometryResolver(surface):null;
+  const planetGeometry=surface===miniMotion?null:makePlanetGeometryResolver(surface);
   surface.states.forEach((state,name)=>{
     const node=surface.nodes.get(name);
     if(node){
@@ -696,8 +715,7 @@ function updateSurfaceGeometry(surface){
     const opacity=Math.min(from.opacity,to.opacity);
     if(surface===miniMotion){
       const offset=surface.edgeOffsets.get(pairKey(from.name,to.name));
-      const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions,offset);
-      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions,surface.layoutDimensions),opacity);
+      updateMiniEdgeGeometry(edge,miniGeometry(from,to,offset),opacity);
     }else edge.style.opacity=String(opacity);
     edge.setAttribute('x1',from.x);edge.setAttribute('y1',from.y);
     edge.setAttribute('x2',to.x);edge.setAttribute('y2',to.y);
@@ -707,14 +725,13 @@ function updateSurfaceGeometry(surface){
     const to=surface.states.get(edge.dataset.b);
     if(!from||!to)return;
     const offset=surface.edgeOffsets?.get(pairKey(from.name,to.name));
-    const curve=commPathBetween(from,to,surface.positions,surface.layoutDimensions||surface.dimensions,offset);
     const life=Number(edge.dataset.life||0);
     const opacity=Math.min(from.opacity,to.opacity);
     if(surface===miniMotion){
-      updateMiniEdgeGeometry(edge,miniVisibleEdgePath(curve,surface.positions,surface.layoutDimensions),opacity);
+      updateMiniEdgeGeometry(edge,miniGeometry(from,to,offset),opacity);
       edge.style.setProperty('--mini-edge-core-opacity',(.64+.28*life).toFixed(3));
     }else{
-      edge.setAttribute('d',curve.d);
+      edge.setAttribute('d',planetGeometry(from,to,offset));
       // Keep established communication edges visible when the recent Mail
       // highlight expires; only the transient highlight fades away.
       edge.setAttribute('stroke-opacity',((.2+.38*life)*opacity).toFixed(3));
@@ -930,6 +947,12 @@ function drawAgentCaption(group,{agent,x,y},dimensions,provider,showTitle=true,a
   caption.appendChild(text);
   group.appendChild(caption);
 }
+function paintDecodeRing(group,agent,working){
+  const decode=working?OC.decodeRingValues(agent.decode_tps):null;
+  group.style.setProperty('--decode-spin',decode?.spin||'');
+  group.style.setProperty('--decode-glow',decode?.glow||'');
+  group.toggleAttribute('data-decode-rate',Boolean(decode));
+}
 function drawMiniAgent(target,defs,position,index,dimensions){
   const {agent,x,y,hue,working}=position;
   const action=OC.pendingAgentAction(agent.name);
@@ -946,6 +969,7 @@ function drawMiniAgent(target,defs,position,index,dimensions){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent,action||stateOf(agent));
+  paintDecodeRing(group,agent,isWorking);
   OC.bindMiniAgentDetail?.(group);
   const scale=dimensions.nodeScale;
   const face=scale===1?group:svgEl('g',{transform:`translate(${x} ${y}) scale(${scale}) translate(${-x} ${-y})`});
@@ -1007,6 +1031,7 @@ function drawPlanetAgent(target,defs,position,index){
     'data-rank':position.rank??'',
   });
   makeInteractive(group,agent);
+  paintDecodeRing(group,agent,working);
   group.appendChild(svgEl('circle',{class:'orrery-hit',cx:x,cy:y,r:radius+8}));
   group.appendChild(svgEl('circle',{
     class:'planet-portrait-fallback',cx:x,cy:y,r:portraitRadius,
@@ -1874,13 +1899,83 @@ function segmentNearNode(from,to,node,radius){
 // Subtract the union of the circle/segment intersection intervals. All mini
 // paths (including parallel offsets) remain straight, without a shared SVG
 // mask that WebKit can fail to repaint. Planetarium curves are not clipped.
-function clipMiniSegment(from,to,positions,radius){
+function buildMiniSpatialIndex(positions){
+  const nodes=[...positions.values()];
+  if(nodes.length<24||nodes.some(node=>!Number.isFinite(node.x)||!Number.isFinite(node.y)))return null;
+  nodes.sort((a,b)=>a.x-b.x);
+  return {query(left,right,top,bottom){
+    let lo=0,hi=nodes.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(nodes[mid].x<left)lo=mid+1;else hi=mid;
+    }
+    const found=[];
+    for(let i=lo;i<nodes.length&&nodes[i].x<=right;i++){
+      const node=nodes[i];
+      if(node.y>=top&&node.y<=bottom)found.push(node);
+    }
+    return found;
+  }};
+}
+function makeMiniGeometryResolver(surface){
+  const dimensions=surface.layoutDimensions||surface.dimensions;
+  const positions=surface.positions;
+  // A moving third node can occlude an unchanged edge. Include every
+  // obstacle, not just the endpoints, in the exact invalidation signature.
+  const signature=JSON.stringify([dimensions.nodeScale,
+    [...positions].map(([name,node])=>[name,node.x,node.y])]);
+  const previous=surface.miniGeometryCache;
+  const unchanged=previous?.signature===signature;
+  const paths=new Map();
+  const spatial=unchanged?previous.spatial:buildMiniSpatialIndex(positions);
+  surface.miniGeometryCache={signature,paths,spatial};
+  return (from,to,offset={x:0,y:0})=>{
+    const key=JSON.stringify([from.name,to.name,offset.x,offset.y]);
+    if(paths.has(key))return paths.get(key);
+    let d;
+    if(unchanged&&previous.paths.has(key))d=previous.paths.get(key);
+    else{
+      const curve=commPathBetween(from,to,positions,dimensions,offset);
+      d=miniVisibleEdgePath(curve,positions,dimensions,spatial);
+    }
+    paths.set(key,d);
+    return d;
+  };
+}
+function makePlanetGeometryResolver(surface){
+  const dimensions=surface.layoutDimensions||surface.dimensions;
+  const positions=surface.positions;
+  const parents=surface.parentOf||buildForest(liveAgents).parentOf;
+  // The obstacle geometry, canvas size and lineage classification all affect
+  // the selected route. Cache only the path string, not a closure over mutable
+  // motion coordinates.
+  const signature=JSON.stringify([dimensions.width,dimensions.height,dimensions.large,
+    [...positions].map(([name,node])=>[name,node.x,node.y])]);
+  const previous=surface.planetGeometryCache;
+  const unchanged=previous?.signature===signature;
+  const paths=new Map();
+  let spatial;
+  surface.planetGeometryCache={signature,paths};
+  return (from,to,offset={x:0,y:0})=>{
+    const key=JSON.stringify([from.name,to.name,offset.x,offset.y,isLineagePair(from.name,to.name,parents)]);
+    if(paths.has(key))return paths.get(key);
+    let d;
+    if(unchanged&&previous.paths.has(key))d=previous.paths.get(key);
+    else{
+      if(spatial===undefined)spatial=buildMiniSpatialIndex(positions);
+      d=commPathBetween(from,to,positions,dimensions,offset,spatial,parents).d;
+    }
+    paths.set(key,d);
+    return d;
+  };
+}
+function clipMiniSegment(from,to,positions,radius,spatial=null){
   const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy);
   if(length<1e-6)return '';
   const ux=dx/length,uy=dy/length,hidden=[];
   const left=Math.min(from.x,to.x)-radius,right=Math.max(from.x,to.x)+radius;
   const top=Math.min(from.y,to.y)-radius,bottom=Math.max(from.y,to.y)+radius;
-  for(const node of positions.values()){
+  for(const node of spatial?spatial.query(left,right,top,bottom):positions.values()){
     if(node.x<left||node.x>right||node.y<top||node.y>bottom)continue;
     const x=node.x-from.x,y=node.y-from.y;
     const perpendicular=x*uy-y*ux;
@@ -1903,21 +1998,29 @@ function clipMiniSegment(from,to,positions,radius){
 function miniEdgeRadius(dimensions){
   return MINI_PORTRAIT_CLEARANCE*dimensions.nodeScale;
 }
-function miniVisibleEdgePath(curve,positions,dimensions){
-  return clipMiniSegment(curve.point(0),curve.point(1),positions,miniEdgeRadius(dimensions));
+function miniVisibleEdgePath(curve,positions,dimensions,spatial=null){
+  return clipMiniSegment(curve.point(0),curve.point(1),positions,miniEdgeRadius(dimensions),spatial);
 }
-function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
+function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0},spatial=null,parents){
   const dx=to.x-from.x,dy=to.y-from.y;
   const straight={
     d:`M ${from.x+offset.x} ${from.y+offset.y} L ${to.x+offset.x} ${to.y+offset.y}`,
     point:t=>({x:from.x+offset.x+dx*t,y:from.y+offset.y+dy*t}),
   };
   const distance=Math.hypot(dx,dy);
-  if(!dimensions.large||!distance||isLineagePair(from.name,to.name))return straight;
+  if(!dimensions.large||!distance||isLineagePair(from.name,to.name,parents))return straight;
   // Clear the portrait's outer ring, with room for the edge stroke.
   const radius=32;
-  const nodes=[...positions.values()].filter(node=>node!==from&&node!==to);
-  if(!nodes.some(node=>segmentNearNode(from,to,node,radius)))return straight;
+  // A node outside the bounding rectangle expanded by the clearance cannot
+  // hit a segment or any of the sampled chords of a quadratic detour.
+  const allNodes=spatial?null:[...positions.values()].filter(node=>node!==from&&node!==to);
+  const candidates=(points,clearance)=>{
+    if(!spatial)return allNodes;
+    const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+    return spatial.query(Math.min(...xs)-clearance,Math.max(...xs)+clearance,
+      Math.min(...ys)-clearance,Math.max(...ys)+clearance).filter(node=>node!==from&&node!==to);
+  };
+  if(!candidates([from,to],radius).some(node=>segmentNearNode(from,to,node,radius)))return straight;
 
   // Start with a shallow detour on either side of the line. Use the same
   // side in both directions, so a highlighted reply retraces its Mail edge.
@@ -1941,7 +2044,7 @@ function commPathBetween(from,to,positions,dimensions,offset={x:0,y:0}){
       // extra unit of clearance cover the small gap between each chord and
       // the quadratic at these depths.
       const points=Array.from({length:13},(_,index)=>point(index/12));
-      const hits=nodes.filter(node=>points.some((end,index)=>index>0&&
+      const hits=candidates(points,radius+1).filter(node=>points.some((end,index)=>index>0&&
         segmentNearNode(points[index-1],end,node,radius+1))).length;
       if(!hits)return curve;
       if(hits<fewest){best=curve;fewest=hits;}
@@ -2019,6 +2122,7 @@ function renderCommLayer(target,positions,dimensions){
     [pairKey(edge.dataset.a,edge.dataset.b),edge]):[]);
   const lineage=mini?new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child))):null;
   const parents=mini?null:planetMotion?.parentOf||buildForest(liveAgents).parentOf;
+  const planetGeometry=mini?null:makePlanetGeometryResolver(planetMotion);
   const activeHistory=new Set();
   const visiblePairs=mini&&!keepMailLinks?commPairs:communicationPairs();
   visiblePairs.forEach((pair,key)=>{
@@ -2036,10 +2140,10 @@ function renderCommLayer(target,positions,dimensions){
       if(life>0){activeHistory.add(history);history.dataset.life=life.toFixed(5);history.classList.add('mail-live');}
       return;
     }
-    const curve=commPathBetween(from,to,positions,dimensions);
+    const d=mini?commPathBetween(from,to,positions,dimensions).d:planetGeometry(from,to);
     appendMailEdge(layer,svgEl('path',{
       class:'orrery-comm-edge',
-      d:curve.d,fill:'none',
+      d,fill:'none',
       'stroke-opacity':(.2+.38*life).toFixed(3),
       'data-a':pair.a,'data-b':pair.b,'data-life':life.toFixed(5),
     }),pair.a,pair.b,mini);

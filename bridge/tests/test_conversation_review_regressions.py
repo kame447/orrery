@@ -92,7 +92,11 @@ def cockpit(request):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps(output).encode())
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    class AssetServer(ThreadingHTTPServer):
+        # The cockpit loads scripts, styles and fonts concurrently.
+        request_queue_size = 32
+
+    server = AssetServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     tab = json.load(urllib.request.urlopen(urllib.request.Request(CDP + "/json/new?about:blank", method="PUT")))
@@ -618,8 +622,8 @@ def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
     stable_roster(js)
     enable(mode=mode)
     js("document.querySelector('.conversation-expand').click()")
-    time.sleep(.2)
-    js("document.querySelector('.conversation-scroll').scrollTop=120")
+    wait("(()=>{const p=document.querySelector('.conversation-panel:not([hidden])'),s=p?.querySelector('.conversation-scroll');return !!s&&p.dataset.conversationLayout!=='pending'&&s.scrollHeight-s.clientHeight>165})()")
+    js("(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120})()")
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop>45})()")
     js("promptInput.value='Generated prompt for follow regression';sendPrompt()")
     wait("packets.some(p=>p.type==='submit-prompt')")
