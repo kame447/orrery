@@ -25,6 +25,7 @@
     const lead=document.createElement('p');lead.className='reader-approval-lead';
     const label=document.createElement('div');label.className='reader-approval-label';
     const reason=document.createElement('p');reason.className='reader-approval-reason';
+    const fullLabel=document.createElement('div');fullLabel.className='reader-approval-label';
     const full=document.createElement('pre');full.className='reader-approval-full';
     const after=document.createElement('p');after.className='reader-approval-question';
     const foot=document.createElement('p');foot.className='reader-approval-foot';
@@ -36,7 +37,14 @@
       if(data.kind==='question')return {kind:({hermes:'Hermes',codex:'Codex',dsh:'dsh',agy:'Antigravity',claude:'Claude'}[data.harness]||'')+' · Question',title:data.body,
         summary:data.body,lead:data.context||'',after:data.mode==='other'?'Write your answer in the message field.':''};
       if(data.kind==='read')return {kind:'Claude · Read',title:lines[0],target:lines[1],after:lines[2],
-        summary:'Read · '+(lines[1]||'').slice(5,-1).split(/[\\/]/).pop()};
+        lead:data.context||'',summary:'Read · '+(lines[1]||'').slice(5,-1).split(/[\\/]/).pop()};
+      if(data.kind==='cancel')return {kind:'Menu · terminal',title:'This menu needs Terminal',lead:data.body||'',
+        summary:'Menu · cancel only',after:'Only cancel is available here.'};
+      if(data.kind==='permission')return {kind:'Claude · '+(data.tool||'Permission'),
+        title:data.title||'Command',lead:'Claude Code needs approval for this request.',
+        label:data.reason?'Reason':'',reason:data.reason||'',fullLabel:data.body?'Command':'',target:data.body||'',
+        after:data.prompt||'Do you want to proceed?',
+        summary:data.summary||((data.tool||'Permission')+' · recorded request')};
       if(data.kind==='mcp')return {kind:'Codex · MCP tool',title:lines[0]?.startsWith('Allow the orrery-mail ')?'Allow a Mail tool?':'Allow a tool?',
         lead:lines[0],label:'Arguments',target:lines.slice(1).join('\n'),summary:'MCP tool · '+(data.summary||'').split('(')[0]};
       if(data.kind==='command')return {kind:'Codex · Local environment',title:'Run outside the sandbox?',lead:lines[0],
@@ -48,7 +56,7 @@
     const status=document.createElement('div');status.className='reader-approval-status';status.setAttribute('role','status');
     const terminal=document.createElement('button');terminal.type='button';terminal.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text reader-approval-terminal';terminal.textContent='Open terminal to review';
     terminal.onclick=()=>openTerminal();
-    details.append(eyebrow,title,lead,label,reason,full,after,choices,foot);bar.append(details,toggle,status,terminal);screen.append(bar);
+    details.append(eyebrow,title,lead,label,reason,fullLabel,full,after,choices,foot);bar.append(details,toggle,status,terminal);screen.append(bar);
     // These controls own their keys and must never focus the terminal beneath.
     for(const kind of ['pointerdown','mousedown','keydown','keyup'])bar.addEventListener(kind,event=>event.stopPropagation());
     function active(){return getPane();}
@@ -100,16 +108,24 @@
       details.hidden=!row.open;
       setText(eyebrowLabel,row.state==='ready'?waiting:row.state==='sending'?'Response pending':row.state==='sent'||row.state==='closed'?'Response sent':'Terminal review');
       setText(kindLabel,copy.kind);setText(title,copy.title);setText(lead,copy.lead);
-      setText(label,copy.label);setText(reason,copy.reason);setText(full,copy.target);setText(after,copy.after);
-      setText(foot,data.kind&&row.state!=='ready'?data.message:'');
+      setText(label,copy.label);setText(reason,copy.reason);setText(fullLabel,copy.fullLabel);setText(full,copy.target);setText(after,copy.after);
+      setText(foot,data.kind&&data.kind!=='permission'&&row.state!=='ready'?data.message:'');
       choices.replaceChildren();
       if(row.open&&row.state==='ready'&&data.mode!=='other')for(const choice of data.choices||[]){
-        const button=document.createElement('button');button.type='button';
         const key=document.createElement('kbd');key.setAttribute('aria-hidden','true');
-        key.textContent=data.kind==='command'?['Y','P','Esc'][choice.id-1]:String(choice.id);
+        key.textContent=data.kind==='command'?['Y','P','Esc'][choice.id-1]:data.kind==='cancel'?'Esc':String(choice.id);
         const choiceCopy=document.createElement('span');choiceCopy.className='reader-approval-choice-copy';
         choiceCopy.textContent=data.kind==='command'?choice.label.replace(/ \(y\)$| \(p\)$| \(esc\)$/,''):choice.label;
-        if(choice.description)choiceCopy.title=choice.description;
+        if(choice.description){
+          const description=document.createElement('span');description.className='reader-approval-choice-description';
+          description.textContent=choice.description;choiceCopy.append(description);
+        }
+        if(choice.input){
+          const typed=document.createElement('div');typed.className='reader-approval-choice-input';typed.setAttribute('aria-disabled','true');
+          const hint=document.createElement('span');hint.className='reader-approval-choice-hint';hint.textContent='Needs typed input';
+          typed.append(key,choiceCopy,hint);typed.title=choice.description||choice.label;choices.append(typed);continue;
+        }
+        const button=document.createElement('button');button.type='button';
         button.append(key,choiceCopy);button.title=choice.description||choice.label;
         button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text reader-approval-choice';button.dataset.choice=String(choice.id);
         if(choice.id===data.default){button.classList.add('is-once');if(data.kind!=='question')button.setAttribute('aria-label',choice.label+' · Allow once');}
@@ -121,7 +137,10 @@
             if(on)row.selection.delete(choice.id);else row.selection.add(choice.id);
             paint();if(choice.other&&!on)focusPrompt?.();
           };
-        }else button.onclick=()=>choice.other?focusPrompt?.():answer(row,choice.id);
+        }else button.onclick=()=>{
+          if(choice.other)focusPrompt?.();
+          else{row.focusAfterSend=Boolean(choice.tell);answer(row,choice.id);}
+        };
         choices.append(button);
       }
       if(row.open&&row.state==='ready'&&data.multiple&&data.mode==='choice'){
@@ -207,10 +226,11 @@
       clearTimeout(row.timer);const resolve=row.pending.resolve;row.pending=null;
       const previous=row.state;
       if(message.state==='ready'&&message.token!==row.data.token){
-        row.open=message.kind==='question';row.wantDefaultFocus=false;row.data={};
+        row.open=message.kind==='question'||message.kind==='permission';row.wantDefaultFocus=false;row.data={};
         row.selection=new Set((message.choices||[]).filter(choice=>choice.checked).map(choice=>choice.id));
       }
       row.state=message.state==='none'&&['sent','closed'].includes(previous)?'closed':message.state==='none'&&previous==='unknown'?'unknown':message.state;
+      if(row.state==='terminal'&&message.kind==='permission')row.open=true;
       if(row.state!=='closed')clearCloseTimer(row);
       if(['none','terminal','unavailable','changed'].includes(row.state))row.data={};
       row.data={...row.data,...message};
@@ -223,6 +243,7 @@
       dismissUnavailable(row);
       paint();
       if(row.state==='sent'){
+        if(row.focusAfterSend){row.focusAfterSend=false;focusPrompt?.();}
         row.timer=setTimeout(()=>{
           if(row.state!=='sent')return;
           row.data={...row.data,message:'Response sent — check terminal'};paint();

@@ -134,6 +134,29 @@ def run_js(script):
 
 
 class NetworkConnectivityTests(unittest.TestCase):
+    def test_live_roster_lineage_recovers_missing_graph_and_overrides_stale_parent(self):
+        result = run_js("""
+          lineageParent=new Map([['Child','Old'],['Root','Old'],['Legacy','Root']]);
+          const agents=[
+            {name:'Root',parent_state:'top'},
+            {name:'Child',parent_state:'child',parent_agent:'Root'},
+            {name:'Legacy'},
+            {name:'Old',parent_state:'top'},
+          ];
+          currentAgents=agents;
+          document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents}}));
+          const subset=()=>[...telemetryNetworkSubset(liveAgents,'Root',2).distances.keys()].sort();
+          const before={spawn:spawnLines(),subset:subset()};
+          reply={spawn:[],edges:[]};await pollGraph();
+          return {before,after:{spawn:spawnLines(),subset:subset()}};
+        """)
+        assert {(x["parent"], x["child"]) for x in result["before"]["spawn"]} == {
+            ("Root", "Child"), ("Root", "Legacy")}
+        assert result["before"]["subset"] == ["Child", "Legacy", "Root"]
+        assert [(x["parent"], x["child"]) for x in result["after"]["spawn"]] == [
+            ("Root", "Child")]
+        assert result["after"]["subset"] == ["Child", "Root"]
+
     def test_live_six_agents_share_a_component_without_inventing_parents(self):
         result = run_js("""
           lineageParent=new Map([['LivelyCurie','PlumEdison'],['MistyPauling','PlumEdison']]);
@@ -149,6 +172,30 @@ class NetworkConnectivityTests(unittest.TestCase):
             self.assertEqual(len({p["component"] for p in surface["positions"]}), 1)
         self.assertEqual(len(result["lines"]), 3)
         self.assertEqual(len(result["spawn"]), 2)
+
+    def test_hierarchy_keeps_lineage_ranks_and_isolated_roots_when_mail_changes(self):
+        result = run_js("""
+          lineageParent=new Map([['Flow','Opus'],['Input','Opus'],['Memory','Opus'],['Grandchild','Input']]);
+          roster(['Audit','Opus','Reviewer','Flow','Input','Memory','Grandchild']);
+          const coords=()=>Object.fromEntries([...layoutHierarchyAgents(liveAgents,MINI).positions].map(([name,{x,y}])=>[name,[x,y]]));
+          const before=coords();
+          communicationEdges=[{source:'Audit',target:'Opus'},{source:'Reviewer',target:'Opus'},
+            {source:'Input',target:'Memory'}];
+          const after=coords();
+          const d={...MINI,width:400,height:300,captionWidths:new Map(),nodeScale:1};
+          const focused=rankedMiniLayout(liveAgents,d);
+          return {before,after,ranks:Object.fromEntries([...focused.positions].map(([name,p])=>[name,p.rank]))};
+        """)
+        self.assertEqual(result["before"], result["after"])
+        xy = result["after"]
+        self.assertEqual(xy["Flow"][1], xy["Input"][1])
+        self.assertEqual(xy["Memory"][1], xy["Input"][1])
+        self.assertLess(xy["Opus"][1], xy["Input"][1])
+        self.assertLess(xy["Input"][1], xy["Grandchild"][1])
+        self.assertLess(xy["Grandchild"][1], xy["Audit"][1])
+        self.assertEqual(xy["Audit"][1], xy["Reviewer"][1])
+        self.assertEqual(result["ranks"], dict(Audit=0, Opus=0, Reviewer=0, Flow=1,
+                                               Input=1, Memory=1, Grandchild=2))
 
     def test_activity_expiry_keeps_connection_line_component_and_position(self):
         result = run_js("""

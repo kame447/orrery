@@ -139,37 +139,17 @@
     });
   }
 
-  const replyMarker=' | Reply: ';
-  const quoteField=text=>JSON.stringify(text).replace(/[|\p{Cc}\p{Cs}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
-    character=>'\\u'+character.charCodeAt(0).toString(16).padStart(4,'0'));
-
-  function formatQuote({agent,path,heading,text,shortened=false},reply){
-    if(!text.trim())return null;
-    const encoder=new TextEncoder(),size=value=>encoder.encode(value).length;
-    const title='Reference: '+agent+' · document | File: '+quoteField(path)+
-      (heading?' | Heading: '+quoteField(heading):'')+' | Quote: ';
-    const limit=4096-size(reply);
-    const complete=title+quoteField(text)+(shortened?' (shortened)':'')+replyMarker;
-    if(size(complete)<=limit)return {prefix:complete,text,shortened};
-    const characters=[...text];
-    let left=1,right=Math.min(characters.length,4096),result=null;
-    while(left<=right){
-      const length=Math.floor((left+right)/2);
-      const clipped=characters.slice(0,length).join('');
-      const candidate=title+quoteField(clipped)+' (shortened)'+replyMarker;
-      if(size(candidate)>limit)right=length-1;
-      else{result={prefix:candidate,text:clipped,shortened:true};left=length+1;}
-    }
-    return result;
+  function formatQuote(quote,reply){
+    return root.OrreryDocumentQuote.formatQuote(quote,reply);
   }
 
   function quoteSelection({doc,view,host,path,canReply,reply,signal}){
     const button=create('button','oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text document-quote-button');
     button.type='button';button.title='Reply with quote';button.setAttribute('aria-label',button.title);
     button.innerHTML=(root.OrreryIcons?.markup('reply')||'')+'<span>Quote</span>';
-    host.append(button);button.hidden=true;view.classList.add('has-document-quote');
+    host.append(button);button.hidden=true;
     let selected=null,frame=0;
-    function hide(){selected=null;button.hidden=true;}
+    function hide(){selected=null;button.hidden=true;view.classList.remove('has-document-quote');}
     function inspect(){
       frame=0;
       const selection=root.getSelection();
@@ -183,7 +163,7 @@
         if(!item.contains(range.startContainer)&&!(item.compareDocumentPosition(range.startContainer)&Node.DOCUMENT_POSITION_FOLLOWING))break;
         heading=item.textContent.trim();
       }
-      selected={path,heading,text};button.hidden=false;
+      selected={path,heading,text};button.hidden=false;view.classList.add('has-document-quote');
       const line=[...range.getClientRects()].find(rect=>rect.height&&rect.bottom>area.top)||bounds;
       const top=Math.max(area.top,Math.min(line.top-4,area.bottom-button.offsetHeight));
       const gutter=area.right-button.offsetWidth-5;

@@ -250,7 +250,8 @@ def tour_browser(request):
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     endpoint = os.environ.get('ORRERY_TEST_CDP_URL')
     if not endpoint:
-        pytest.skip('set ORRERY_TEST_CDP_URL to an existing CDP browser')
+        pytest.skip('set ORRERY_TEST_CDP_URL to an existing CDP browser '
+                    '(or run scripts/test-browser.sh start and export its output)')
     sys.path.insert(0, str(BRIDGE.parent))
     from tools.theme_axis_browser_test import _WebSocket
 
@@ -291,7 +292,13 @@ def tour_browser(request):
                 return
             super().do_GET()
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    class FixtureServer(ThreadingHTTPServer):
+        # Chromium opens several concurrent connections while loading the
+        # static cockpit. The default listen backlog is too small on loaded
+        # hosts and can leave individual vendor scripts missing.
+        request_queue_size = 64
+
+    server = FixtureServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     new_tab = urllib.request.Request(endpoint + '/json/new?about:blank', method='PUT')
     tab = json.load(urllib.request.urlopen(new_tab, timeout=5))
@@ -314,12 +321,23 @@ def tour_browser(request):
             assert 'exceptionDetails' not in result, result
             return result.get('result', {}).get('value')
 
+        readiness = """(()=>({
+          document:document.readyState==='complete',
+          tour:Boolean(window.OrreryTour&&OrreryTour.state),
+          usage:typeof usageData!=='undefined',
+          terminal:typeof Terminal==='function',
+          fit:Boolean(window.FitAddon?.FitAddon),
+          theme:Boolean(window.OrreryColorTheme?.setPreference),
+          graph:Boolean(window.OrreryRail),
+          viewport:innerWidth>0&&innerHeight>0
+        }))()"""
         for _ in range(100):
-            if evaluate("(()=>{try{return Boolean(window.OrreryTour && OrreryTour.state && typeof usageData !== 'undefined');}catch(e){return false;}})()"):
+            state = evaluate(readiness)
+            if all(state.values()):
                 break
             time.sleep(.1)
         else:
-            pytest.fail('tour did not mount')
+            pytest.fail(f'cockpit dependencies did not mount: {state}')
         # Tests that open another page or window need the served address and the browser.
         evaluate.base = f'http://127.0.0.1:{server.server_port}'
         evaluate.endpoint = endpoint
@@ -428,7 +446,6 @@ def test_dom_map_never_draws_crossing_leaders_while_the_window_changes(tour_brow
     """
     client, evaluate = tour_browser
     seen, bad = set(), []
-    evaluate("if(!document.getElementById('orrery').hasAttribute('hidden'))document.getElementById('mailGraphBtn').click()")
 
     def check(width, height):
         client.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
@@ -446,7 +463,7 @@ def test_dom_map_never_draws_crossing_leaders_while_the_window_changes(tour_brow
     # The taller composer reaches the smallest labelled scale below the sweep.
     check(1200, 640)
     # Also exercise the map after expanding the mini graph.
-    evaluate("document.getElementById('helpMapBtn').click();document.getElementById('mailGraphBtn').click()")
+    evaluate("document.getElementById('helpMapBtn').click()")
     check(1200, 600)
     assert bad == []
     assert seen >= {'scale0', 'scale1', 'scale2', 'scale3', 'legend'}, seen
@@ -588,14 +605,17 @@ def test_dom_the_next_control_gets_a_cyan_ring_and_a_here_tag(tour_browser):
     finally:
         client.call('Emulation.setEmulatedMedia', features=[])
     assert (still['ring'], still['pulse']) == (True, 'none')
-    # Search or a roster row takes the space below the button.
-    for layout in (
-        "document.getElementById('rosterSearchBtn').click();",
-        "toggleRosterSearch(false);tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});",
-    ):
-        state = evaluate(layout + "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
-        assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
-        assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
+    # Search now replaces the normal roster header, including New agent.
+    # A guide must not highlight a hidden control, and must return when it reappears.
+    hidden = evaluate("document.getElementById('rosterSearchBtn').click();"
+                      "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
+    assert evaluate("document.getElementById('newAgentBtn').hidden") is True
+    assert hidden == {'ring': False, 'here': False}
+    state = evaluate("toggleRosterSearch(false);"
+                     "tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});"
+                     "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
+    assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
+    assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
 
 
 def test_dom_the_here_arrow_always_matches_the_side_it_is_on(tour_browser):
@@ -664,13 +684,21 @@ def test_dom_the_here_tag_covers_no_control_brand_clock_or_terminal(tour_browser
     assert covered == []
 
 
-@pytest.mark.parametrize('step,target', [('full-planetarium', 'planetariumBtn'), ('full-telemetry', 'networkBtn')])
+@pytest.mark.parametrize('step,target', [('full-planetarium', 'gooAnchor'), ('full-telemetry', 'networkBtn')])
 def test_dom_a_small_header_button_still_gets_its_tag(tour_browser, step, target):
     # Its neighbours are buttons and the clock, and below it is the panel:
     # the tag goes in the panel's empty top strip, clear of its words.
+    import time
     _, evaluate = tour_browser
-    state = evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo(%s);t.show();})();""" % json.dumps(step) + RING_STATE)
+    evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo(%s);t.show();})();""" % json.dumps(step))
+    # The mail-pane origin sits under the checklist, so the panel folds once
+    # its 500ms check notices; wait for that before reading the tag.
+    for _ in range(30):
+        state = evaluate(RING_STATE)
+        if state.get('here'):
+            break
+        time.sleep(.1)
     assert (state['target'], state['here'], state['label'], state['hereClearOfPanel']) == (target, True, '▲ HERE', True)
 
 
@@ -764,7 +792,7 @@ def test_dom_a_band_held_mid_drag_stays_where_it_is_taken(tour_browser):
 def test_dom_the_panel_folds_for_a_marked_control_and_a_reported_drawer(tour_browser):
     _, evaluate = tour_browser
     evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-planetarium');t.show();
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-start');t.show();
       const b=t.el.getBoundingClientRect(),d=document.createElement('button');d.id='qa-keep';d.dataset.tourKeepVisible='';
       Object.assign(d.style,{position:'fixed',left:(b.left+20)+'px',top:(b.top+20)+'px',width:'30px',height:'30px'});
       document.body.appendChild(d);})()""")

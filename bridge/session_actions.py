@@ -42,9 +42,14 @@ def message(value):
     return " ".join(value.split())[:500] if isinstance(value, str) else ""
 
 
+EFFORT = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
+
+
 def valid_action(action, value):
     if action in {"exit", "resume"}:
         return value is None
+    if action == "effort":
+        return value is None or (isinstance(value, str) and EFFORT.fullmatch(value) is not None)
     if action == "computer_use":
         return value in COMPUTER
     if action == "browser_mode":
@@ -88,12 +93,13 @@ def setting(row, key, *, fresh=False, legacy_api=0):
             reason = "Conversation cannot be resumed"
     else:
         reason = "Permission information unavailable"
-    unavailable = (control.get("unavailable") or {}) if key == "browser_use" else {}
+    unavailable = control.get("unavailable") or {}
+    modes = BROWSER if key == "browser_use" else COMPUTER
     return dict(value=value, raw=raw, effect=None if reason else effect, reason=message(reason),
                 observation=message(control.get("observation_reason") or row.get(key + "_reason")),
                 options=list(options) if not reason else [],
                 unavailable={mode: message(detail.get("reason") if isinstance(detail, dict) else detail)
-                             for mode, detail in unavailable.items() if mode in BROWSER})
+                             for mode, detail in unavailable.items() if mode in modes})
 
 
 def start(row):
@@ -230,11 +236,13 @@ class SessionActions:
 
     async def _change(self, row, ref, authorized, changes, api):
         effect = "restart" if row.get("running") is True else "resume"
+        # A same-value change is a restart with the current permissions, not an error.
         for action, value in changes.items():
             current = setting(row, permission_key(action), fresh=self.fresh, legacy_api=api)
+            if value in (current.get("unavailable") or {}):
+                raise Refused(current["unavailable"][value])
             invalid = (action == "browser_mode" and value not in current["options"]
-                       or action == "browser_use" and api >= 54
-                       or value == (current["raw"] if action == "browser_use" else current["value"]))
+                       or action == "browser_use" and api >= 54)
             if current["reason"] or invalid:
                 raise Refused(current["reason"] or "This setting is no longer available")
         combined = len(changes) > 1
@@ -324,6 +332,15 @@ class SessionActions:
                 self.active[name] = "exiting"
                 await self._stop(row, ref, authorized, history=history)
                 result = dict(ok=True, result="exited", stopped=True)
+            elif action == "effort":
+                # A per-request change: no stop, no restart, no resume.
+                if row.get("effort_live") is not True:
+                    raise Refused("This harness uses its launch effort only.")
+                changed = await self._write(authorized, "/api/jump",
+                    {"session": name, "effort": value, "expected_start": start(row)},
+                    stage="effort", timeout=20)
+                result = dict(ok=True, result="effort", value=changed.get("value"),
+                              pending=changed.get("pending") is True)
             elif action == "resume":
                 can_resume, reason = resume_control(row, self.fresh)
                 if not can_resume:

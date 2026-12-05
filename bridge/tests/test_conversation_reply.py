@@ -40,7 +40,7 @@ def test_document_selection_uses_the_existing_composer_and_target(cockpit,progra
     js,wait,client=ready_document(cockpit,program)
     js('promptInput.value='+json.dumps(DOCUMENT_REPLY))
     select_document(js,wait)
-    assert js("document.querySelector('.document-quote-button').textContent") == ''
+    assert js("document.querySelector('.document-quote-button').textContent") == 'Quote'
     assert js("document.querySelector('.document-quote-button').title") == 'Reply with quote'
     capture=os.environ.get('ORRERY_REPLY_SCREENSHOTS') if program=='codex' else None
     if capture:
@@ -112,17 +112,21 @@ def test_document_reply_uses_one_send_and_checks_commands_after_formatting(cockp
 
 
 def test_document_quote_escapes_controls_and_shortens_to_the_shared_input_budget():
-    helper=Path(__file__).resolve().parents[1]/'conversation_document.js'
+    bridge=Path(__file__).resolve().parents[1]
     result=json.loads(subprocess.check_output(['node','-e',r'''
       require(process.argv[1]);
       const doc=OrreryConversationDocument;
+      require(process.argv[2]);
+      const assert=require('node:assert/strict');
       const heading='Review | Reply: title';
       const reply='Preserve | Reply: the draft [file: "/repo/attached.png"]';
       const value={agent:'Fixture',path:'/repo/File.md',heading,text:'First line.\n'+'👋\u2028'.repeat(4000)};
       const quote=doc.formatQuote(value,reply);
+      assert.deepEqual(quote,OrreryDocumentQuote.formatQuote(value,reply));
+      assert.equal(OrreryDocumentQuote.formatQuote({...value,text:' \t '},reply),null);
       const oversize=doc.formatQuote({...value,path:'/'+ 'x'.repeat(4050)},reply);
       console.log(JSON.stringify({quote,reply,draft:quote.prefix+reply,oversize}));
-    ''',str(helper)],text=True))
+    ''',str(bridge/'conversation_document.js'),str(bridge/'conversation_document_quote.js')],text=True))
     draft=result['draft']
     assert result['quote']['shortened'] is True and len(draft.encode())<=4096
     assert all(char not in draft for char in ['\r','\n','\u2028'])
@@ -333,3 +337,17 @@ def test_recorded_reference_uses_older_pages_in_same_conversation(cockpit, avail
         assert 'not in the loaded part of this conversation' in js(CARD + '.title')
         js(CARD + '.click()')
         assert js('quoteReads.filter(([,cursor])=>cursor).length') == 1
+
+
+def test_document_preview_reserves_the_quote_gutter_only_for_a_live_selection(cockpit):
+    js, wait, client = ready_document(cockpit)
+    js("document.querySelector('.conversation-text a[data-local-path]').click()")
+    wait("Boolean(document.querySelector('.conversation-preview-markdown p'))")
+    metrics = """(()=>{const c=document.querySelector('.conversation-preview-content'),s=getComputedStyle(c);
+      return {quote:c.classList.contains('has-document-quote'),left:parseFloat(s.paddingLeft),right:parseFloat(s.paddingRight)};})()"""
+    assert js(metrics) == {'quote': False, 'left': 36.0, 'right': 36.0}
+    select_document(js, wait)
+    assert js(metrics)['quote'] is True
+    js('getSelection().removeAllRanges()')
+    wait("!document.querySelector('.conversation-preview-content').classList.contains('has-document-quote')")
+    assert js(metrics) == {'quote': False, 'left': 36.0, 'right': 36.0}

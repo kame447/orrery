@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="orrery_view.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
+<link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
 <script src="spawn_picker.js"></script>
@@ -402,12 +403,17 @@
   }
   .agent > .medal{width:34px;height:34px}
   .agent > .medal .ring{inset:-2px}
-  .agent:is(.working,[data-folded-working]) > .medal .ring::after{
-    content:"";position:absolute;inset:-2px;border:1.5px solid transparent;border-radius:50%;
+  .roster-motion-ring{display:none}
+  .agent:is(.working,[data-folded-working]) > .medal .roster-motion-ring{
+    display:block;position:absolute;inset:-2px;border:1.5px solid transparent;border-radius:50%;
     border-top-color:var(--amber);border-right-color:var(--amber);pointer-events:none;
+    animation:spin var(--decode-spin,2.8s) linear infinite;
+    box-shadow:0 0 0 1px rgb(var(--theme-accent-rgb) / var(--decode-glow));
   }
-  @media (prefers-reduced-motion:no-preference){
-    .agent:is(.working,[data-folded-working]) > .medal .ring::after{animation:spin 2.8s linear infinite}
+  @media (prefers-reduced-motion:reduce){
+    .agent:is(.working,[data-folded-working]) > .medal .roster-motion-ring{
+      animation-play-state:paused;box-shadow:none;
+    }
   }
   .agent .pill.eng{display:none}
   .agent-status{
@@ -419,6 +425,7 @@
   .agent.ask .agent-status,.agent.question .agent-status{
     background:var(--theme-status-alert,#ff6a5d);border-color:var(--theme-status-alert,#ff6a5d)
   }
+  .agent.stalled .agent-status{background:var(--amber);border-color:var(--amber)}
   .agent:not(.pinned):is(:hover,:focus-within) .agent-status,.agent.pinned .agent-status,
   .roster.select-mode .agent-status{opacity:0}
   .agent .crow1{align-items:center;gap:2px}
@@ -442,6 +449,9 @@
     min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
   .roster-role[hidden]{display:none}
+  .roster-stall{font:calc(var(--left-text-size,13px) * 9.5 / 13)/1.3 var(--mono);
+    color:var(--amber);letter-spacing:.08em}
+  .roster-stall[hidden]{display:none}
   .roster-runtime{
     display:flex;align-items:center;gap:7px;min-width:0;
     font:calc(var(--left-text-size,13px) * 11 / 13)/1.3 var(--rail-sans);color:var(--ink-dim);
@@ -453,6 +463,14 @@
     font-variant-numeric:tabular-nums;white-space:nowrap;
   }
   .roster-context .agent-detail-meter{min-width:16px}
+  .effort-control.is-disabled{opacity:.55;cursor:default}
+  .agent-detail-effort .effort-orbit{height:20px;margin-inline:8px;min-width:96px}
+  .agent-detail-effort .effort-range{position:absolute;inset:0;width:100%;height:20px;margin:0;opacity:0;cursor:ew-resize}
+  .agent-detail-effort .effort-value{display:none}
+  .agent-detail-effort .effort-compact-word{color:var(--ink);font:12px var(--rail-sans);min-width:38px}
+  .agent-detail-effort .effort-reset{width:20px;height:20px}
+  .agent-detail-decode.is-idle{color:var(--ink-dim)}
+
   .pin-toggle{
     position:absolute;right:0;top:50%;translate:0 -50%;width:24px;height:24px;display:grid;place-items:center;
     padding:0;border:0;border-radius:5px;background:transparent;color:var(--ink-faint);
@@ -576,6 +594,7 @@
   .usage-pill .up-p.low{--usage-accent:var(--theme-status-alert,#d2685e)}
   .usage-pill .up-p:is(.warn,.low) b{color:var(--usage-accent)}
   .usage-pill .up-p.none b{color:var(--ink-faint);font-weight:500}
+  .usage-pill .up-history{color:var(--ink-dim);font-size:10px}
   .usage-pill.stale .up-p b{opacity:.55}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
@@ -636,6 +655,7 @@
     border-radius:2px;background:var(--ln-local);transition:width .5s cubic-bezier(.2,.9,.2,1)}
   .usage-popover .up-bar.tier-warn .up-bar-meter b{background:var(--amber)}
   .usage-popover .up-bar.tier-low .up-bar-meter b{background:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-bar-previous .up-bar-meter b{background:var(--ink-faint)}
   .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
@@ -746,6 +766,12 @@
     margin-top:5px;padding:5px 0 0;border:0;border-radius:0;background:transparent;
   }
   .agent-detail[data-mini-dock] .agent-detail-meta + .agent-detail-permissions{border-top:1px solid var(--hair)}
+  /* The effort row has only an icon in the label column; give its control
+     the rest of the narrow dock so the compact slider cannot overflow. */
+  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort{
+    grid-template-columns:auto minmax(0,1fr);
+  }
+  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort .effort-orbit{min-width:0}
   .agent-detail[data-mini-dock] .agent-detail-browser-toggle{justify-self:start}
   .agent-detail[data-mini-dock] .agent-detail-permissions .agent-detail-modes{min-width:0}
   .agent-detail[data-mini-dock] .agent-detail-observed-reason{
@@ -1378,6 +1404,14 @@
   .settings-reset svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .settings-reset:hover,.settings-reset:focus-visible{color:var(--amber);border-color:var(--hair);outline:none}
   .settings-empty{padding:18px 2px;color:var(--ink-faint);font-size:12px}
+  .connections-editor{display:grid;gap:14px;margin-top:8px}
+  .connections-row{display:grid;gap:6px;padding:10px;border:1px solid var(--hair);border-radius:8px;background:var(--panel-2)}
+  .connections-json{width:100%;min-height:118px;resize:vertical;padding:8px;border:1px solid var(--hair);border-radius:6px;
+    background:var(--panel);color:var(--ink);font:12px/1.5 var(--mono);tab-size:2}
+  .connections-json:focus-visible{outline:1px solid var(--amber)}
+  .connections-actions{display:flex;align-items:center;gap:10px}
+  .connections-status{font-size:11px;color:var(--ink-dim)}
+  .connections-status.bad{color:var(--theme-status-alert,#ff6a5d)}
   .settings-section-title{
     display:flex;align-items:center;margin-bottom:4px;color:var(--ink);
     font-family:var(--serif);font-size:16px;font-weight:500;letter-spacing:.005em;
@@ -1644,6 +1678,14 @@
 <link rel="stylesheet" href="cockpit_tour.css">
 </head>
 <body>
+<!-- The goo filter: one SVG filter shared by every droplet. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="goo-filter" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+    <feGaussianBlur id="gooBlur" in="SourceGraphic" stdDeviation="10" result="b"/>
+    <feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10" result="g"/>
+    <feComposite in="SourceGraphic" in2="g" operator="atop"/>
+  </filter>
+</svg>
 <div class="app">
   <header class="cockpit-header">
     <div class="brand">
@@ -1683,8 +1725,6 @@
         <button class="oc-btn oc-btn--standard oc-btn--m" id="settingsBtn" type="button"
                 popovertarget="settingsPopover" aria-haspopup="dialog"
                 aria-label="Open cockpit settings" title="Settings" data-icon="settings"></button>
-        <button class="oc-btn oc-btn--standard oc-btn--m" id="planetariumBtn" type="button"
-                aria-label="Open the planetarium" title="Planetarium" data-icon="planetarium"></button>
         <button class="oc-btn oc-btn--standard oc-btn--m" id="networkBtn" type="button"
                 aria-label="Open telemetry dashboard" title="Telemetry" data-icon="network"></button>
       </span>
@@ -1826,11 +1866,18 @@
         <span>ORRERY Mail</span>
         <span class="tag" id="mailTag" role="status" hidden></span>
         <span class="tag" id="mailStuckTag" role="status" hidden></span>
-        <span class="oc-tray oc-tray--m" data-tray-select="independent">
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailViewBtn" type="button" aria-label="Group by recipient" title="Group by recipient"></button>
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailGraphBtn" type="button" aria-label="Show mini graph" title="Show mini graph" aria-expanded="false" aria-controls="orrery" data-icon="network"></button>
-          <button class="oc-btn oc-btn--standard oc-btn--m" id="mailFilterBtn" type="button" aria-label="Filter agent mail" title="Filter agent mail" aria-expanded="false" aria-controls="mailFilters" data-icon="filter"></button>
-        </span>
+        <div class="goo-wrap" id="gooWrap">
+          <div class="goo" id="gooMenu">
+            <div class="goo-layer" id="gooLayer" aria-hidden="true"></div>
+            <div class="goo-ui" id="gooUI" role="menu" aria-label="Graph and mail tools" aria-hidden="true" inert></div>
+          </div>
+          <button class="oc-btn oc-btn--standard goo-anchor" id="gooAnchor" type="button"
+                  aria-haspopup="menu" aria-expanded="false" aria-controls="gooUI"
+                  aria-label="Graph and mail tools" title="Graph and mail tools" data-icon="more">
+            <span class="goo-toast" aria-hidden="true"></span>
+          </button>
+          <span class="goo-count" id="gooCount" hidden aria-hidden="true"></span>
+        </div>
       </div>
       <div class="mini-graph" id="miniGraphViewport">
         <div class="mini-graph-scroll" role="region" aria-label="Mini graph">
@@ -2023,14 +2070,15 @@
         <div class="settings-choice-row" role="radiogroup" aria-label="Mini orrery view mode">
           <label class="settings-choice"><input id="miniViewOrrery" type="radio" name="miniView" value="orrery">Orrery</label>
           <label class="settings-choice"><input id="miniViewNetwork" type="radio" name="miniView" value="network">Telemetry network</label>
+          <label class="settings-choice"><input id="miniViewHierarchy" type="radio" name="miniView" value="hierarchy">Hierarchy</label>
         </div>
-        <div class="settings-help">Telemetry network centers the active tab and follows lineage and Mail links.</div>
+        <div class="settings-help">Orrery shows the full spawn forest. Telemetry network centers the active tab. Hierarchy keeps independent agents on the root level and groups children by depth.</div>
       </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="miniNetworkDepth">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Network depth</span>
-            <span class="settings-help">Hops from the active tab. Internal lineage and mail edges remain visible.</span>
+            <span class="settings-help">Hops from the active tab in Telemetry network.</span>
           </span>
           <select class="settings-select" id="miniNetworkDepth" aria-label="Telemetry network depth">
             <option value="1">1 hop</option>
@@ -2043,7 +2091,7 @@
         <label class="settings-toggle-row" for="miniMailLinks">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Mail links</span>
-            <span class="settings-help">Recent Mail is highlighted for 90 seconds in both modes.</span>
+            <span class="settings-help">Recent Mail is highlighted for 90 seconds in all modes. Hierarchy distinguishes lineage (solid) and Mail-only links (dashed).</span>
           </span>
           <select class="settings-select" id="miniMailLinks">
             <option value="keep" selected>Keep visible</option>
@@ -2051,6 +2099,11 @@
           </select>
         </label>
       </div>
+    </section>
+    <section data-settings-block="connections" data-settings-label="Connections" aria-labelledby="connectionsTitle">
+      <div class="settings-section-title" id="connectionsTitle">Connections</div>
+      <div class="settings-help">Effort levels for local and OpenCode Go models. Edit the JSON and save; only these four keys of the connection change. Models that are not listed send no effort and show no slider.</div>
+      <div id="connectionsEditor" class="connections-editor"><div class="settings-help">Loading connections…</div></div>
     </section>
       </div>
       <div class="settings-empty" id="settingsFindEmpty" hidden>No setting matches that search.</div>
@@ -2127,10 +2180,20 @@
           <button class="oc-btn oc-btn--standard oc-btn--s" type="button" role="switch" id="spawnBrowserUse" aria-label="Browser" title="Browser" aria-checked="false" data-icon="browser"></button>
         </div>
         <div id="spawnComputerMenu" class="spawn-browser-menu" popover aria-label="Computer use" role="group"></div>
-        <div id="spawnBrowserMenu" class="spawn-browser-menu" popover aria-label="Browser" role="group"></div>
+        <div id="spawnBrowserMenu" class="spawn-browser-menu" popover aria-label="Browser" role="group">
+          <div class="spawn-ego-auth" id="spawnEgoAuth" hidden>
+            <div class="spawn-ego-title">SIGN-IN</div>
+            <button type="button" data-ego-auth="public"><b>No sign-in</b><small>public profile · no logins</small></button>
+            <button type="button" data-ego-auth="login"><b>Sign in</b><small>login profile · acts as you</small></button>
+            <label class="spawn-ego-profile" id="spawnEgoProfileRow" hidden>Profile
+              <select id="spawnEgoProfile" aria-label="Login profile"></select>
+            </label>
+          </div>
+        </div>
         <button class="oc-btn oc-btn--primary oc-btn--l oc-btn--auto oc-btn--text spawn-submit" id="spawnSubmit" type="submit" title="Launch (⌘↵)" disabled>Launch<span id="spawnLaunchFill" aria-hidden="true"></span></button>
       </div>
       <div class="spawn-status" id="spawnStatus" role="alert" hidden></div>
+      <div class="spawn-status spawn-ego-notice" id="spawnEgoNotice" role="status" hidden></div>
     </div>
     <section class="spawn-sheet" id="spawnNameSheet" aria-label="Agent name" hidden>
       <div class="spawn-sheet-in">
@@ -2907,6 +2970,7 @@ const terminalAutoShrinkToggle=document.getElementById('terminalAutoShrink');
 const terminalSettingsReset=document.getElementById('terminalSettingsReset');
 const miniViewOrrery=document.getElementById('miniViewOrrery');
 const miniViewNetwork=document.getElementById('miniViewNetwork');
+const miniViewHierarchy=document.getElementById('miniViewHierarchy');
 const miniNetworkDepthSelect=document.getElementById('miniNetworkDepth');
 const miniMailLinksSelect=document.getElementById('miniMailLinks');
 const tabsEmpty=document.createElement('span');
@@ -3043,7 +3107,7 @@ try{
   if(storedAutoShrink==='true'||storedAutoShrink==='false'){
     terminalAutoShrink=storedAutoShrink==='true';
   }
-  if(localStorage.getItem(MINI_VIEW_STORAGE_KEY)==='orrery')miniViewMode='orrery';
+  miniViewMode=normalizeMiniViewMode(localStorage.getItem(MINI_VIEW_STORAGE_KEY));
   if(localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent')miniMailLinks='recent';
   const storedNetworkDepth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
   if([1,2,3].includes(storedNetworkDepth))miniNetworkDepth=storedNetworkDepth;
@@ -3539,9 +3603,11 @@ function persistTerminalSettings(){
     localStorage.setItem(TERM_FONT_AUTOSHRINK_STORAGE_KEY,String(terminalAutoShrink));
   }catch(_){/* keep the live setting even if persistence is unavailable */}
 }
+function normalizeMiniViewMode(mode){return ['orrery','network','hierarchy'].includes(mode)?mode:'network';}
 function paintMiniViewSettings(){
   miniViewOrrery.checked=miniViewMode==='orrery';
   miniViewNetwork.checked=miniViewMode==='network';
+  miniViewHierarchy.checked=miniViewMode==='hierarchy';
   miniNetworkDepthSelect.value=String(miniNetworkDepth);
   miniMailLinksSelect.value=miniMailLinks;
 }
@@ -3552,7 +3618,7 @@ function announceMiniView(){
   }}));
 }
 function setMiniViewMode(mode){
-  miniViewMode=mode==='orrery'?'orrery':'network';
+  miniViewMode=normalizeMiniViewMode(mode);
   try{localStorage.setItem(MINI_VIEW_STORAGE_KEY,miniViewMode);}catch(_){/* live-only preference */}
   announceMiniView();
 }
@@ -3646,6 +3712,7 @@ terminalAutoShrinkToggle.addEventListener('change',()=>{
 });
 miniViewOrrery.addEventListener('change',()=>{if(miniViewOrrery.checked)setMiniViewMode('orrery');});
 miniViewNetwork.addEventListener('change',()=>{if(miniViewNetwork.checked)setMiniViewMode('network');});
+miniViewHierarchy.addEventListener('change',()=>{if(miniViewHierarchy.checked)setMiniViewMode('hierarchy');});
 miniNetworkDepthSelect.addEventListener('change',()=>setMiniNetworkDepth(miniNetworkDepthSelect.value));
 miniMailLinksSelect.addEventListener('change',()=>{
   miniMailLinks=miniMailLinksSelect.value==='recent'?'recent':'keep';
@@ -3667,7 +3734,7 @@ function noteBackendBoot(id){
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=new Set(event.detail&&event.detail.keys||[]);
   if(keys.has(MINI_VIEW_STORAGE_KEY)||keys.has(MINI_NETWORK_DEPTH_STORAGE_KEY)||keys.has(MINI_MAIL_LINKS_STORAGE_KEY)){
-    const mode=localStorage.getItem(MINI_VIEW_STORAGE_KEY)==='orrery'?'orrery':'network';
+    const mode=normalizeMiniViewMode(localStorage.getItem(MINI_VIEW_STORAGE_KEY));
     const depth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
     miniViewMode=mode;miniNetworkDepth=[1,2,3].includes(depth)?depth:2;
     miniMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent'?'recent':'keep';
@@ -6485,27 +6552,41 @@ function usageBalanceLow(prov){
 function usageBalance(prov){
   return prov.status==='ok'||prov.status==='stale'?prov.balance:null;
 }
-function usageBalanceStaleness(prov){
-  if(!prov.observed_at)return 'stale';
-  const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
-  return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
+function usageObservedAt(ts,separator=', '){
+  if(!ts)return '';
+  const day=new Date(ts*1000).toLocaleDateString('en',{dateStyle:'medium'});
+  return `${separator}observed ${day} ${usageClock(ts)}`;
 }
-function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
+function usageBalanceStaleness(prov){
+  return 'stale'+usageObservedAt(prov.observed_at,' · ');
+}
+function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
 }
-const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'cockpit-assets/google.svg',
+const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'assets/google.svg',
   'opencode-go':OPENCODE_LOGO,dsh:'cockpit-assets/deepseek.svg'};
 function usageVisibleWindows(prov){
-  return prov.windows;
+  return prov.provider==='antigravity'
+    ?prov.windows.filter(w=>w.limit!=='Claude and GPT models')
+    :prov.windows;
 }
 function usageMainWindows(prov){
-  return usageVisibleWindows(prov).filter(w=>!w.extra);
+  return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
+}
+function usageWindowStatus(w){
+  if(w.value_status==='unknown'||!Number.isFinite(w.remaining_percent))return 'unknown';
+  if(w.value_status&&Number.isFinite(w.resets_at)&&w.resets_at<=Date.now()/1000)return 'unknown';
+  return w.value_status==='previous'?'previous':'current';
+}
+function usageCurrentBinding(windows){
+  return windows.filter(w=>usageWindowStatus(w)==='current')
+    .sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;
 }
 function usageBinding(prov){
-  const windows=usageMainWindows(prov);
-  return windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;}
+  return usageCurrentBinding(prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov));
+}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
   const mark=document.createElement('span');mark.className='up-mark';
@@ -6545,20 +6626,39 @@ function renderUsagePill(){
       if(!slot.hidden)values.push(name+' '+b.textContent+(stale?' ('+stale+')':''));
       continue;
     }
+    const visible=prov?usageVisibleWindows(prov):[];
     const bind=prov?usageBinding(prov):null;
+    const otherReadings=visible.filter(w=>w!==bind&&(w.value_status||w.observed_at))
+      .map(w=>usageWindowTitle(w));
+    const hasPrevious=visible.some(w=>usageWindowStatus(w)==='previous');
     slot.classList.toggle('none',!bind);
     for(const t of ['warn','low'])slot.classList.toggle(t,!!bind&&usageTier(bind.remaining_percent)===t);
-    b.textContent=bind?Math.round(bind.remaining_percent)+'%':'—';
+    b.textContent=bind?Math.round(bind.remaining_percent)+'%':hasPrevious?'Previous':'—';
+    const history=slot.querySelector('.up-history');
+    if(bind&&hasPrevious&&!history){
+      const note=document.createElement('span');note.className='up-history';note.textContent='+ previous';
+      note.setAttribute('aria-hidden','true');slot.appendChild(note);
+    }else if(!bind||!hasPrevious)history?.remove();
     setBox(slot,'--usage-left',bind?Math.max(0,Math.min(100,bind.remaining_percent)):0);
     slot.title=bind?`${usageProviderName(prov.provider)} ${bind.limit?bind.limit+' · ':''}${bind.label}: ${Math.round(bind.remaining_percent)}% left`
-      +(bind.resets_at?`, resets in ${usageUntil(bind.resets_at)}`:''):(prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
-    if(!slot.hidden)values.push(name+' '+b.textContent);
+      +(bind.resets_at?`, resets in ${usageUntil(bind.resets_at)}`:'')+usageObservedAt(bind.observed_at)
+      :(otherReadings.length?`${name}: no current reading`:prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
+    if(otherReadings.length)slot.title+='\n'+otherReadings.join('\n');
+    if(!slot.hidden)values.push(name+' '+b.textContent+(bind?usageObservedAt(bind.observed_at):'')
+      +(otherReadings.length?', '+otherReadings.join(', '):''));
   }
   setAttr(pill,'aria-label',values.length?'Usage left. '+values.join(', '):'Usage left');
 }
 function usageWindowLabel(w){return w.limit?`${w.limit} · ${w.label}`:w.label;}
-function usageWindowTitle(w){
-  return `${usageWindowLabel(w)}: ${Math.round(w.remaining_percent)}% left`+(w.resets_at?`, resets ${usageClock(w.resets_at)}`:'');
+function usageWindowTitle(w,resetDetail=false){
+  const status=usageWindowStatus(w),label=usageWindowLabel(w),observed=usageObservedAt(w.observed_at);
+  if(status==='unknown')return `${label}: unknown${observed}`;
+  const amount=`${Math.round(w.remaining_percent)}% left`;
+  if(status==='previous')return `${label}: previous, ${amount}${observed}`;
+  const reset=resetDetail
+    ?(w.resets_at?`, resets at ${usageClock(w.resets_at)} (in ${usageUntil(w.resets_at)})`:', no reset time')
+    :(w.resets_at?`, resets ${usageClock(w.resets_at)}`:'');
+  return `${label}: ${amount}${reset}${observed}`;
 }
 function usageWindowName(w){return w.limit?`${w.limit} ${w.label}`:w.label;}
 /* Arcs and numbers move from what was last drawn: from zero when the popover
@@ -6606,21 +6706,34 @@ function usageEmptyDial(){
 /* A window's own name when it shares the dial's pool; the pool's name only
    when it is another limit. The pool stays in the row's title. */
 function usageBarLabel(w,bind){
-  return !w.limit||w.limit===bind.limit?w.label:`${w.limit} ${w.label}`;}
+  return !w.limit||w.limit===bind?.limit?w.label:`${w.limit} ${w.label}`;}
 /* One line per window, the one on the dial included: name, bar, percent, and
    the countdown in one shared column. */
 function usageBarRow(key,label,w,bind){
-  const left=Math.max(0,Math.min(100,w.remaining_percent)),pct=Math.round(left);
+  const status=usageWindowStatus(w),unknown=status==='unknown';
   const row=document.createElement('div');
-  row.className='up-bar tier-'+usageTier(left)+(bind?' up-bar-bind':'');
-  row.title=`${usageWindowLabel(w)}: ${pct}% left`
-    +(w.resets_at?`, resets at ${usageClock(w.resets_at)} (in ${usageUntil(w.resets_at)})`:', no reset time');
-  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"><b></b></span>`
+  row.className='up-bar';
+  row.title=usageWindowTitle(w,true);
+  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter">${unknown?'':'<b></b>'}</span>`
     +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
   row.querySelector('.up-bar-name').textContent=label;
-  row.querySelector('.up-bar-pct').textContent=pct+'%';
-  row.querySelector('.up-bar-when').textContent=w.resets_at?usageUntil(w.resets_at):'';
-  usageGrow(row.querySelector('b'),usageFrom('bar:'+key,left),left);
+  const when=row.querySelector('.up-bar-when');
+  if(unknown){
+    row.querySelector('.up-bar-pct').textContent='—';
+    when.textContent='Unknown';
+  }else{
+    const left=Math.max(0,Math.min(100,w.remaining_percent));
+    row.querySelector('.up-bar-pct').textContent=Math.round(left)+'%';
+    if(status==='previous'){
+      row.classList.add('up-bar-previous');
+      when.textContent='Previous';
+    }else{
+      row.classList.add('tier-'+usageTier(left));
+      when.textContent=w.resets_at?usageUntil(w.resets_at):'';
+    }
+    usageGrow(row.querySelector('b'),usageFrom('bar:'+key,left),left);
+  }
+  if(bind)row.classList.add('up-bar-bind');
   return row;}
 /* A stale reading names the minute it came from; a fresh one says nothing. */
 function usageAsOfEl(prov){
@@ -6632,8 +6745,9 @@ function usageAsOfEl(prov){
 function usageProviderRow(prov){
   const sec=document.createElement('section');sec.className='up-prov';
   const providerName=usageProviderName(prov.provider);
+  const shown=prov.provider==='antigravity'?'Antigravity':providerName;
   const stale=prov.status==='stale';
-  const name=document.createElement('span');name.className='up-name';name.textContent=providerName;
+  const name=document.createElement('span');name.className='up-name';name.textContent=shown;
   name.classList.toggle('stale',stale);
   name.title=providerName+(stale?' · stale'+(prov.observed_at?' · observed '+usageClock(prov.observed_at):''):'');
   const logo=USAGE_LOGO[prov.provider];
@@ -6659,7 +6773,7 @@ function usageProviderRow(prov){
     note.textContent=(balance?(balance.is_available?'Account available':'Account unavailable'):'Balance unavailable')+'.';
     body.appendChild(note);
     sec.append(mark,body);
-    sec.setAttribute('aria-label',`${providerName}, balance ${amountText}${warn?', account unavailable':''}`);
+    sec.setAttribute('aria-label',`${shown}, balance ${amountText}${warn?', account unavailable':''}`);
     return sec;}
 
   const main=usageMainWindows(prov),visible=usageVisibleWindows(prov);
@@ -6675,21 +6789,25 @@ function usageProviderRow(prov){
     note.textContent=reason+'.'+(prov.observed_at&&!stale?' Last read at '+usageClock(prov.observed_at)+'.':'');
     body.appendChild(note);
     sec.append(dial,body);
-    sec.setAttribute('aria-label',`${providerName}, not reported. ${reason}.`);
+    sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
     return sec;}
 
-  const bind=windows.slice().sort((a,b)=>a.remaining_percent-b.remaining_percent)[0];
-  const tier=usageTier(bind.remaining_percent);
-  const {dial,num,arc}=usageDialEl(null,usageWindowTitle(bind));
+  const bind=usageCurrentBinding(windows);
+  const {dial,num,arc}=bind?usageDialEl(null,usageWindowTitle(bind)):usageDialEl('?',`${providerName}: no current reading`);
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
-  sec.classList.add('tier-'+tier);
-  sec.setAttribute('aria-label',`${providerName}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
-    +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')
-    +(stale?', last read '+usageClock(prov.observed_at):''));
-  usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
-  usageCount(num,usageFrom('num:'+prov.provider+':'+bind.id,Math.round(bind.remaining_percent)),
-    Math.round(bind.remaining_percent));
+  if(bind){
+    sec.classList.add('tier-'+usageTier(bind.remaining_percent));
+    sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
+      +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')+usageObservedAt(bind.observed_at)
+      +(stale?', last read '+usageClock(prov.observed_at):''));
+    usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
+    usageCount(num,usageFrom('num:'+prov.provider+':'+bind.id,Math.round(bind.remaining_percent)),
+      Math.round(bind.remaining_percent));
+  }else{
+    sec.classList.add('up-missing');
+    sec.setAttribute('aria-label',`${shown}, no current reading`);
+  }
 
   const bars=document.createElement('div');bars.className='up-bars';
   for(const w of windows)
@@ -6698,15 +6816,15 @@ function usageProviderRow(prov){
      the same bar column, under their own name, and show a dash where the
      countdown would be when nothing has drawn on them. */
   const groups=new Map();
-  for(const w of prov.windows){
-    if(!w.extra||windows.includes(w))continue;
+  for(const w of visible){
+    if(prov.provider==='antigravity'||!w.extra||windows.includes(w))continue;
     const label=w.limit||w.label;
     if(!groups.has(label))groups.set(label,[]);
     groups.get(label).push(w);}
   for(const [label,ws] of groups){
-    if(ws.every(w=>w.remaining_percent>=100)){
+    if(ws.every(w=>usageWindowStatus(w)==='current'&&w.remaining_percent>=100)){
       const row=document.createElement('div');row.className='up-bar tier-ok up-bar-extra';
-      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at 100% left').join(', ')}`;
+      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at 100% left'+usageObservedAt(w.observed_at)).join(', ')}`;
       row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"><b style="--v:100"></b></span>`
         +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
       row.querySelector('.up-bar-name').textContent=label;
@@ -6716,6 +6834,8 @@ function usageProviderRow(prov){
       bars.appendChild(row);continue;}
     for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false));}
   if(bars.childElementCount)body.appendChild(bars);
+  if(prov.provider==='antigravity')
+    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w);
   sec.append(dial,body);
   return sec;}
 function renderUsagePopover(opening=false){
@@ -6729,10 +6849,18 @@ function renderUsagePopover(opening=false){
   kicker.textContent=observed?'Read at '+usageClock(observed)+'.':'Not read yet.';
   /* The prose that used to sit under the rows is a tooltip now. */
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
+    +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
   const rows=providers.map(prov=>usageProviderRow(prov));
   body.replaceChildren(...rows);}
 
+function usageRetainProvider(prov){
+  if(prov.status!=='ok')return prov;
+  const stale={...prov,status:'stale',reason:'telemetry_unavailable'};
+  if(prov.measurement_kind==='balance')return prov.balance?stale:prov;
+  if(!prov.windows.some(w=>w.value_status))return prov;
+  return {...stale,windows:prov.windows.map(w=>w.value_status==='current'?{...w,value_status:'previous'}:w)};
+}
 async function pollUsage(force){
   const previous=usageData;
   try{
@@ -6743,8 +6871,7 @@ async function pollUsage(force){
     usageData=next;
   }catch(e){
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
-        ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
+      usageData={...previous,providers:previous.providers.map(usageRetainProvider)};
     }
   }
   renderUsageSettings();renderUsagePill();
@@ -6752,6 +6879,79 @@ async function pollUsage(force){
 }
 document.getElementById('settingsPopover').addEventListener('toggle',e=>{
   if(e.newState==='open')renderUsageSettings();
+});
+/* Connections: one JSON block per local / OpenCode Go connection. This is the
+   deliberately small editor; the picker still reads the same manifest. */
+const connectionsEditor=document.getElementById('connectionsEditor');
+let connectionsLoaded=false;
+function setConnectionStatus(row,text,bad=false){
+  const status=row.querySelector('.connections-status');
+  if(!status)return;
+  status.textContent=text;
+  status.classList.toggle('bad',Boolean(bad));
+}
+function renderConnections(rows){
+  connectionsEditor.replaceChildren();
+  if(!Array.isArray(rows)||!rows.length){
+    const empty=document.createElement('div');empty.className='settings-help';
+    empty.textContent='No local or OpenCode Go connection is configured.';
+    connectionsEditor.append(empty);return;
+  }
+  for(const entry of rows){
+    const block=document.createElement('div');block.className='connections-row';
+    const head=document.createElement('div');head.className='settings-row-name';
+    head.textContent=(entry.label||entry.id)+' · '+entry.id;
+    const models=document.createElement('div');models.className='settings-help';
+    models.textContent='models: '+((entry.models||[]).join(', ')||'discovered');
+    const area=document.createElement('textarea');area.className='connections-json';
+    area.spellcheck=false;area.setAttribute('aria-label','Effort levels for '+entry.id);
+    area.value=JSON.stringify({efforts:entry.efforts||[],default_effort:entry.default_effort??null,
+      model_efforts:entry.model_efforts||{},model_effort_defaults:entry.model_effort_defaults||{}},null,2);
+    const actions=document.createElement('div');actions.className='connections-actions';
+    const save=document.createElement('button');save.type='button';
+    save.className='oc-btn oc-btn--quiet oc-btn--s';save.textContent='Save';
+    const status=document.createElement('span');status.className='connections-status';
+    save.onclick=async()=>{
+      let value;
+      try{value=JSON.parse(area.value);}catch(_){setConnectionStatus(block,'Not valid JSON',true);return;}
+      if(!value||typeof value!=='object'||Array.isArray(value)){setConnectionStatus(block,'Expected a JSON object',true);return;}
+      save.disabled=true;setConnectionStatus(block,'Saving…');
+      try{
+        const response=await fetch('/telemetry/connection-efforts',{method:'POST',
+          headers:{'Content-Type':'application/json'},cache:'no-store',
+          body:JSON.stringify({connection:entry.id,efforts:value.efforts??[],
+            default_effort:value.default_effort??null,model_efforts:value.model_efforts??{},
+            model_effort_defaults:value.model_effort_defaults??{}})});
+        const result=await response.json().catch(()=>null);
+        if(!response.ok||!result?.ok)throw new Error(result?.error||('HTTP '+response.status));
+        Object.assign(entry,result.connection||{},value);
+        setConnectionStatus(block,'Saved · previous file kept as a backup');
+      }catch(error){
+        setConnectionStatus(block,String(error.message||error),true);
+      }finally{save.disabled=false;}
+    };
+    actions.append(save,status);
+    block.append(head,models,area,actions);
+    connectionsEditor.append(block);
+  }
+}
+async function loadConnections(force=false){
+  if(connectionsLoaded&&!force)return;
+  try{
+    const response=await fetch('/telemetry/connections',{cache:'no-store'});
+    const result=await response.json().catch(()=>null);
+    connectionsLoaded=response.ok;
+    renderConnections(result?.connections||[]);
+    if(!response.ok)connectionsEditor.firstChild?.append?.(' ('+(result?.error||response.status)+')');
+  }catch(_){
+    connectionsEditor.replaceChildren();
+    const failed=document.createElement('div');failed.className='settings-help';
+    failed.textContent='Telemetry is offline; connections cannot be read.';
+    connectionsEditor.append(failed);
+  }
+}
+document.getElementById('settingsPopover').addEventListener('toggle',e=>{
+  if(e.newState==='open')loadConnections();
 });
 document.getElementById('usagePopover').addEventListener('toggle',e=>{
   // Read what is left checks off once the numbers were open and are closed again.
@@ -6884,7 +7084,7 @@ function paintPaneHeading(heading,session,status,active=false){
   const working=Boolean(active&&agent&&agent.running===true&&agent.act_state==='work');
   logo.classList.toggle('is-working',working);
   const state=agent&&agent.running===true?agent.act_state:null;
-  const activity=state==='work'?'Working':state==='ask'||state==='question'?'Waiting for you':state==='wait'?'Waiting':'';
+  const activity=state==='work'?'Working':state==='ask'||state==='question'?'Waiting for you':state==='wait'?'Waiting':state==='stalled'?(agent.stall_reason||'Stalled'):'';
   logo.title=logo.ariaLabel=[provider?provider.label:'Agent',local?'Local':'',activity,status].filter(Boolean).join(' · ');
   const label=paneHeadingModel(agent);model.hidden=!label.text;model.textContent=label.text;model.title=label.title;
 }
@@ -7355,7 +7555,7 @@ function renderCrewCounts(live){
   const need=running.filter(agentNeedsYou).length;
   setText(document.getElementById('needCount'),need);
   setText(document.getElementById('crewWork'),running.filter(a=>a.act_state==='work').length);
-  setText(document.getElementById('crewWait'),running.filter(a=>a.act_state==='wait').length);
+  setText(document.getElementById('crewWait'),running.filter(a=>a.act_state==='wait'||a.act_state==='stalled').length);
   const chip=document.getElementById('needChip');
   setHidden(chip,need===0);
   if(!need&&needOnly){needOnly=false;chip.setAttribute('aria-pressed','false');}
@@ -7494,6 +7694,7 @@ const AGENT_DETAIL_ICONS={
   browser:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01m3 0h.01"/>',
   model:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="10" y="10" width="4" height="4" rx=".5"/>',
   effort:'<path d="m13 2-8 12h7l-1 8 8-12h-7l1-8Z"/>',
+  decode:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   harness:'<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   context:'<rect x="3" y="6" width="17" height="12" rx="2"/><path d="M22 10v4M7 10v4m4-4v4m4-4v4"/>',
   directory:'<path d="M2.5 17.5v-11a1 1 0 0 1 1-1h5l2 2h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-17a1 1 0 0 1-1-1Z"/>'
@@ -7573,6 +7774,13 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     permissions:Boolean(a.harness_kind||a.lifecycle==='persistent'||a.surface==='codex-app'||permissionConversationOnly(a)||
       a.computer_use||typeof a.browser_use==='boolean'||a.permission_controls),
     model:text(a.model_id),harness:AGENT_DETAIL_HARNESSES.get(a.harness_kind)??null,effort:text(a.effort),
+    efforts:Array.isArray(a.efforts)&&a.efforts.length?a.efforts:null,
+    effort_default:text(a.effort_default),effort_live:a.effort_live===true,
+    effort_source:text(a.effort_source),
+    decode_tps:Number.isFinite(a.decode_tps)&&a.decode_tps>0?a.decode_tps:null,
+    decode_avg_tps:Number.isFinite(a.decode_avg_tps)?a.decode_avg_tps:null,
+    decode_source:text(a.decode_source),decode_at:Number.isFinite(a.decode_at)?a.decode_at:null,
+    decode_active:a.decode_active===true,decode_estimated:a.decode_estimated===true,
     tokens:Number.isSafeInteger(a.ctx_window_tokens)&&a.ctx_window_tokens>0?a.ctx_window_tokens:null,
     used:agentContextUsed(a),
     directory,cwd,hiddenChildren
@@ -7609,7 +7817,7 @@ function agentDetailPermissions(detail,mini=false){
       ${[...new Set([setting.observation,setting.reason])].filter(value=>!shared.includes(value)).map(note).join('')}</span>`,
     null,icon==='computer'?computerMark:browserMark);
   const choices=(field,label,modes,current,available=null,unavailable=null)=>`<span class="agent-detail-modes">${[...modes].map(([value,text])=>{
-    const disabled=available&&!available.includes(value);
+    const disabled=(available&&!available.includes(value))||Boolean(unavailable?.[value]);
     const title=esc(`${label}: ${text}${disabled?` (${unavailable?.[value]?.reason||'unavailable for this agent'})`:''}`);
     const compact=field==='browser'?(AGENT_DETAIL_BROWSER_SHORT.get(value)||text):text;
     return `<button type="button" data-${field}="${value}" aria-pressed="${value===current}"
@@ -7622,7 +7830,7 @@ function agentDetailPermissions(detail,mini=false){
   return `<div class="agent-detail-permissions${readOnly?' agent-detail-observed':''}" role="group"
     aria-label="${readOnly?'Read-only permissions':'Permissions'}">
     ${computer.action?agentDetailItem('computer',description('Computer use',computerValue,computer.observation),
-      choices('computer','Computer use',AGENT_DETAIL_COMPUTER,computer.value),null,computerMark):mark('computer','Computer use',computerValue,computer)}
+      choices('computer','Computer use',AGENT_DETAIL_COMPUTER,computer.value,null,computer.unavailable),null,computerMark):mark('computer','Computer use',computerValue,computer)}
     ${browser.action?(browser.options.length?agentDetailItem('browser',description('Browser use',browserValue,browser.observation),
       choices('browser','Browser use',AGENT_DETAIL_BROWSER,browser.mode,browser.options,browser.unavailable),null,browserMark):`<div class="agent-detail-item" title="${browserTitle}">
       ${browserMark}<button class="agent-detail-browser-toggle" type="button" data-browser
@@ -7630,6 +7838,7 @@ function agentDetailPermissions(detail,mini=false){
         aria-label="${browser.value===null||browser.observation?browserTitle:'Browser use'}" title="${browserTitle}">
         <span class="agent-detail-switch${switchState}" aria-hidden="true"></span></button></div>`):
       mark('browser','Browser use',browserValue,browser)}
+    ${(()=>{const entries=Object.entries(computer.unavailable||{}).filter(([,detail])=>detail?.reason||typeof detail==='string');if(!entries.length)return'';const reasons=[...new Set(entries.map(([,detail])=>detail?.reason||detail))];if(reasons.length===1)return `<small class="agent-detail-observed-reason">${entries.map(([mode])=>AGENT_DETAIL_COMPUTER.get(mode)||mode).join(' / ')}: ${esc(reasons[0])}</small>`;return entries.map(([mode,detail])=>`<small class="agent-detail-observed-reason">${esc(AGENT_DETAIL_COMPUTER.get(mode)||mode)}: ${esc(detail?.reason||detail)}</small>`).join('')})()}
     ${shared.map(value=>`<small class="agent-detail-observed-reason">${esc(value)}</small>`).join('')}
     ${temporary?.reason?`<small class="agent-detail-observed-reason">${esc(temporary.reason)}
       ${temporary.instruction?esc(temporary.instruction):''}
@@ -7659,8 +7868,16 @@ function agentDetailHTML(detail,mini=false){
   const model=text('model','Model',detail.model,'Model');
   const harness=text('harness','Harness',detail.harness,'Harness');
   const directory=text('directory','Working directory',detail.directory,'Folder');
-  if(mini)return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-    ${group('meta',model+harness+directory)}${agentDetailPermissions(detail,true)}`;
+  if(mini){
+    // The right dock reuses the left card's effort control: the same slider
+    // when the harness declares levels, otherwise the same text row.
+    const effort=detail.efforts?`<div class="agent-detail-item agent-detail-effort" role="group"
+      title="${esc('Effort'+(detail.effort?': '+detail.effort:'')+(detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:''))}">
+      ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
+      :text('effort','Effort',detail.effort);
+    return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
+      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}`;
+  }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
   if(detail.used!==null)context.push(detail.used+'% used');
@@ -7669,12 +7886,34 @@ function agentDetailHTML(detail,mini=false){
       ${detail.tokens===null?'':`<span>${AGENT_DETAIL_TOKENS.format(detail.tokens)}</span>`}
       ${detail.used===null?'':`<span class="agent-detail-meter${detail.used>CONTEXT_HOT_PERCENT?' hot':''}" aria-hidden="true"><i style="width:${detail.used}%"></i></span><strong>${detail.used}%</strong>`}
     </span>`):'';
-  const runtime=harness+text('effort','Effort',detail.effort);
+  const effortSource=detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:'';
+  const effortRow=detail.efforts?`<div class="agent-detail-item agent-detail-effort" role="group"
+    title="${esc('Effort'+(detail.effort?': '+detail.effort:'')+effortSource)}">
+    ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`:'';
+  let decodeRow='';
+  if(Number.isFinite(detail.decode_tps)&&detail.decode_tps>0){
+    const formatRate=tps=>tps<1?tps.toFixed(1):String(Math.round(tps));
+    const value=formatRate(detail.decode_tps);
+    const avg=detail.decode_avg_tps!==null?formatRate(detail.decode_avg_tps):null;
+    const when=detail.decode_at?new Date(detail.decode_at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):'';
+    const source=detail.decode_source==='request'?' · one request':detail.decode_source==='engine'?' · engine':' · stream';
+    const average=avg!==null?(detail.decode_source==='request'
+      ?', average '+avg+' over recent requests':', average '+avg+' since launch'):'';
+    const title='Decode: '+value+' tok/s ('+(detail.decode_active===true?'live':'last')
+      +(detail.decode_estimated===true?' · estimated':'')+average+')'+(when?' · '+when:'')+source;
+    decodeRow=agentDetailItem('decode',title,
+      `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
+  }
+  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
   return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
-  if(isMiniDetailAnchor(el))return;
+  if(isMiniDetailAnchor(el)){
+    agentDetail.style.removeProperty('left');
+    agentDetail.style.removeProperty('top');
+    return;
+  }
   const gap=10,edge=12,anchor=el.getBoundingClientRect();
   const card=agentDetail.getBoundingClientRect();
   let left=anchor.right+gap,top=anchor.top;
@@ -7692,7 +7931,8 @@ function positionAgentDetail(el){
   setBox(agentDetail,'top',top+'px');
 }
 function showAgentDetail(el){
-  const a=currentAgentNamed(el&&el.dataset.agent);if(!a)return;
+  const a=currentAgentNamed(el&&el.dataset.agent);
+  if(!a){hideAgentDetail(el,true);return;}
   const mini=isMiniDetailAnchor(el);
   if(mini&&(!el.isConnected||detailGraph.hasAttribute('hidden')))return;
   if(rosterEditor.isEditing(a.name)||el.matches('.filtered-out,.folded-out')){hideAgentDetail(el);return;}
@@ -7700,17 +7940,28 @@ function showAgentDetail(el){
   detailAnchor=el;
   const row=rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
-  const html=agentDetailHTML(agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
-    bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name)),mini);
+  const detailModel=agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
+    bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
+  const effortFocus=focused?.closest('.agent-detail-effort')
+    ?(focused.matches('.effort-reset')?'reset':'range'):null;
   const mount=mini?detailGraphDivider:el;
   agentDetail.toggleAttribute('data-mini-dock',mini);
   if(mount.nextElementSibling!==agentDetail)mount.after(agentDetail);
-  if(detailRendered!==html){
+  // Move the anchor/card above, but keep the live range node when a pointer
+  // drag is in progress. Replacing it would emit a premature change.
+  const dragging=Boolean(agentDetail.querySelector('.effort-control[data-effort-dragging]'));
+  if(detailRendered!==html&&!dragging){
     agentDetail.innerHTML=html;detailRendered=html;
+    const effortHost=agentDetail.querySelector('.effort-detail-host');
+    if(effortHost)mountEffort(effortHost,detailModel,true);
     const replacement=focused?.matches('[data-browser]')?agentDetail.querySelector(`[data-browser="${focused.dataset.browser}"]`):
       focused?.matches('[data-computer]')?agentDetail.querySelector(`[data-computer="${focused.dataset.computer}"]`):null;
-    if(focused&&focused!==agentDetail&&(!replacement||replacement.disabled))el.focus({preventScroll:true});
+    const effortTarget=effortFocus==='reset'?agentDetail.querySelector('.agent-detail-effort .effort-reset'):
+      effortFocus==='range'?agentDetail.querySelector('.agent-detail-effort .effort-range'):null;
+    if(effortTarget)effortTarget.focus({preventScroll:true});
+    else if(focused&&focused!==agentDetail&&(!replacement||replacement.disabled))el.focus({preventScroll:true});
     else replacement?.focus({preventScroll:true});
   }
   const portrait=mini&&agentDetail.querySelector('.agent-detail-dock-portrait');
@@ -7722,9 +7973,27 @@ function showAgentDetail(el){
   setHidden(agentDetail,false);positionAgentDetail(el);
   if(a.permission_controls||permissionCli(a))loadPermissionApi();
 }
-function hideAgentDetail(el){
+function hideAgentDetail(el,force=false){
   if(detailAnchor!==el)return;
+  // A valid drag keeps the card open, but a target that disappeared must
+  // close even while the pointer is down.
+  if(!force&&agentDetail.querySelector('.effort-control[data-effort-dragging]'))return;
+  if(force){
+    // A removed target cancels the drag: no change from the blur may commit.
+    for(const control of agentDetail.querySelectorAll('.effort-control')){
+      if(control.hasAttribute('data-effort-dragging')){
+        control.removeAttribute('data-effort-dragging');
+        control.setAttribute('data-effort-cancelled','');
+      }
+    }
+    // The next open must mount a fresh control instead of reusing the
+    // cancelled range when the same agent comes back.
+    detailRendered='';
+    const name=el&&el.dataset.agent,state=name&&effortControllers.get(name);
+    if(state)state.editingUntil=0;
+  }
   clearTimeout(detailHideTimer);
+  if(agentDetail.contains(document.activeElement))document.activeElement.blur();
   detailAnchor=null;agentDetail.hidden=true;
 }
 function agentDetailHasFocus(el){
@@ -7735,6 +8004,8 @@ function agentDetailHasFocus(el){
 function scheduleAgentDetailHide(el){
   clearTimeout(detailHideTimer);
   detailHideTimer=setTimeout(()=>{
+    if(!currentAgentNamed(el&&el.dataset.agent)){hideAgentDetail(el,true);return;}
+    if(agentDetail.querySelector('.effort-control[data-effort-dragging]'))return;
     if(!agentDetailHasFocus(el)&&!el.matches(':hover')&&!agentDetail.matches(':hover'))hideAgentDetail(el);
   },160);
 }
@@ -7744,7 +8015,7 @@ function syncMiniAgentDetail(nodes,focusedName){
     const node=nodes.get(previous.dataset.agent);
     if(node)showAgentDetail(node);
     if(node&&detailAnchor===node)scheduleAgentDetailHide(node);
-    else hideAgentDetail(previous);
+    else hideAgentDetail(previous,true);
   }
   const focused=nodes.get(focusedName);
   if(focused){
@@ -7850,13 +8121,28 @@ const permissionApply=permissionConfirm.querySelector('[value="apply"]');
 let pendingPermissionChange=null;
 function selectedPermissionChanges(change){
   const changes={};
-  if(permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
-  if(permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
+  if(!permissionComputer.disabled&&permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
+  if(!permissionBrowser.disabled&&permissionBrowser.value&&permissionBrowser.value!==change.currentBrowser)changes.browser_mode=permissionBrowser.value;
   return changes;
 }
 function syncPermissionSubmit(){
   const change=pendingPermissionChange;
-  permissionApply.disabled=Boolean(change?.combined&&!Object.keys(selectedPermissionChanges(change)).length);
+  if(!change)return;
+  const {agent:a,combined,key,modes,currentComputer,currentBrowser,currentBrowserValue}=change;
+  const restart=a.running===true;
+  const unchanged=combined?!Object.keys(selectedPermissionChanges(change)).length:
+    key==='computer_use'?Boolean(permissionComputer.value)&&permissionComputer.value===currentComputer:
+    Boolean(permissionBrowser.value)&&(modes?permissionBrowser.value===currentBrowser:(permissionBrowser.value==='on')===currentBrowserValue);
+  const unavailable=[permissionComputer,permissionBrowser].some(field=>!field.disabled&&field.selectedOptions[0]?.disabled);
+  permissionApply.disabled=unavailable||Boolean(combined&&unchanged&&!restart);
+  const name=OrreryDemo.mask(a.name);
+  const permissions=combined?'the selected permissions':'this permission change';
+  const description=restart?
+    (unchanged?`Restart ${name} in the same conversation with its current permissions? Any work in progress will be interrupted.`
+      :`Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`):
+    `Resume ${name} in the same conversation with ${permissions}?`;
+  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
+  setText(permissionConfirm.querySelector('p'),description+managed);
 }
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
 permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
@@ -7868,7 +8154,7 @@ agentDetail.addEventListener('click',event=>{
   const browserMode=button.dataset.browser;
   const key=computer?'computer_use':'browser_use';
   const setting=agentPermissionSetting(a,key,permissionApi);
-  if(!setting.action||computer&&computer===setting.value
+  if(!setting.action
     ||browserMode&&(browserMode===setting.mode||!setting.options.includes(browserMode)))return;
   const computerSetting=agentPermissionSetting(a,'computer_use',permissionApi);
   const browserSetting=agentPermissionSetting(a,'browser_use',permissionApi);
@@ -7879,6 +8165,7 @@ agentDetail.addEventListener('click',event=>{
   permissionBrowser.required=!combined;
   for(const field of [permissionComputer,permissionBrowser])field.parentElement.querySelector('label').hidden=!combined;
   permissionComputer.options[0].textContent=combined?'No change':'Choose a level';
+  for(const option of permissionComputer.options)option.disabled=Boolean(computerSetting.unavailable?.[option.value]);
   permissionComputer.value=computer||(combined?computerSetting.value||'':'');
   const modes=(combined||key==='browser_use')&&browserSetting.options.length>0;
   if(!permissionBrowser.disabled){
@@ -7888,19 +8175,13 @@ agentDetail.addEventListener('click',event=>{
       [['off','Off'],['on','On']];
     permissionBrowser.replaceChildren(new Option(combined?'No change':'Choose a setting',''),
       ...options.map(([value,label])=>new Option(label,value)));
+    for(const option of permissionBrowser.options)option.disabled=Boolean(browserSetting.unavailable?.[option.value]);
     permissionBrowser.value=modes?(browserMode||(combined?browserSetting.mode||'':'')):
       typeof setting.value==='boolean'?(setting.value?'off':'on'):'';
   }
-  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode};
-  syncPermissionSubmit();
-  const name=OrreryDemo.mask(a.name);
+  pendingPermissionChange={agent:a,key,modes,combined,currentComputer:computerSetting.value,currentBrowser:browserSetting.mode,currentBrowserValue:browserSetting.value};
   setText(permissionApply,a.running?'Restart':'Resume');
-  const permissions=combined?'the selected permissions':'this permission change';
-  const description=a.running?
-    `Restart ${name} in the same conversation with ${permissions}? Any work in progress will be interrupted.`:
-    `Resume ${name} in the same conversation with ${permissions}?`;
-  const managed=a.permission_managed_launch===true?' ORRERY will use a managed launch to apply the permission.':'';
-  setText(permissionConfirm.querySelector('p'),description+managed);
+  syncPermissionSubmit();
   permissionConfirm.showModal();
 });
 permissionConfirm.addEventListener('cancel',()=>{pendingPermissionChange=null;});
@@ -7910,7 +8191,7 @@ permissionConfirm.addEventListener('submit',event=>{
   pendingPermissionChange=null;
   permissionConfirm.close();
   if(change&&event.submitter===permissionApply){
-    const {agent,key,modes,combined}=change;
+    const {agent,key,modes,combined,currentComputer,currentBrowser}=change;
     if(combined){
       const changes=selectedPermissionChanges(change);
       const entries=Object.entries(changes);
@@ -7918,11 +8199,15 @@ permissionConfirm.addEventListener('submit',event=>{
       else if(entries.length===1){
         const [action,value]=entries[0];
         changeAgentPermission(agent,action==='browser_mode'?'browser_use':action,value);
+      }else if(agent.running===true&&currentComputer){
+        changeAgentPermission(agent,'computer_use',currentComputer,true);
+      }else if(agent.running===true&&currentBrowser){
+        changeAgentPermission(agent,'browser_use',currentBrowser,true);
       }
       return;
     }
     const value=key==='computer_use'?permissionComputer.value:modes?permissionBrowser.value:permissionBrowser.value==='on';
-    changeAgentPermission(agent,key,value);
+    changeAgentPermission(agent,key,value,agent.running===true&&value===(key==='computer_use'?currentComputer:currentBrowser));
   }
 });
 function samePermissionConversation(a,b){
@@ -8027,11 +8312,11 @@ function reconnectPermissionRestartTab(session,restart){
   };
   retry();
 }
-async function changeAgentPermission(original,key,value){
+async function changeAgentPermission(original,key,value,sameValue=false){
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(name))return;
-  if(key!=='permissions'){
+  if(key!=='permissions'&&!sameValue){
     const setting=agentPermissionSetting(original,key,permissionApi);
     if(value===(browserMode?setting.mode:setting.value))return;
   }
@@ -8060,7 +8345,8 @@ async function changeAgentPermission(original,key,value){
     });
     if(tab){tab.accepted=true;reconnectPermissionRestartTab(name,tab);}
     const warning=typeof result.warning==='string'?OrreryDemo.mask(result.warning):'';
-    showToast(`Resume accepted for ${label} with updated permissions.${warning?' · '+warning:''}`,false,warning?12000:undefined);
+    showToast(sameValue?`Restart accepted for ${label} with its current permissions.${warning?' · '+warning:''}`
+      :`Resume accepted for ${label} with updated permissions.${warning?' · '+warning:''}`,false,warning?12000:undefined);
     if(warning)toastEl.classList.add('multiline');
   }catch(error){
     if(tab)finishPermissionRestart(name,{failed:true});
@@ -8102,12 +8388,13 @@ function tileFor(a){
     el=document.createElement('div');
     el.className='agent';el.dataset.name=a.name;
     el.innerHTML=`
-      <div class="medal"><div class="ring"></div>
+      <div class="medal"><div class="ring"><span class="roster-motion-ring" aria-hidden="true"></span></div>
         <div class="face"><span class="ini"></span><img alt="" referrerpolicy="no-referrer"></div><span class="provider-badge" hidden><img class="provider-logo" alt=""></span></div>
       <span class="pill eng" hidden></span>
       <div class="cbody">
         <div class="crow1"><span class="cname"></span><button class="oc-btn oc-btn--quiet oc-btn--s roster-fold" type="button" aria-label="Expand agent" title="Expand agent" hidden>${window.OrreryIcons?.markup('chevron-right')||''}<span class="roster-fold-count" aria-hidden="true"></span></button><button class="oc-btn oc-btn--quiet oc-btn--s name-copy" type="button" aria-label="Copy name" title="Copy name">${window.OrreryIcons?.markup('copy')||''}</button></div>
         <span class="roster-role" hidden></span>
+        <span class="roster-stall" hidden>STALLED</span>
         <span class="roster-runtime" hidden><span class="roster-model" hidden></span>
           <span class="roster-context" role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax="100" hidden>
             <span class="agent-detail-meter" aria-hidden="true"><i></i></span><span aria-hidden="true"></span>
@@ -8145,9 +8432,13 @@ function paintTile(el,a){
   el.classList.toggle('working',a.running&&a.act_state==='work');
   el.classList.toggle('ask',a.running&&a.act_state==='ask');
   el.classList.toggle('question',a.running&&a.act_state==='question');
+  el.classList.toggle('stalled',a.running&&a.act_state==='stalled');
   el.classList.toggle('sel',a.name===selectedAgent);
   const label=action?`${action} ${OrreryDemo.mask(a.name)}…`:'';
-  const status=label||starting||(!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':'Waiting');
+  const status=label||starting||(!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
+  const stall=el.querySelector('.roster-stall');
+  setHidden(stall,!(a.running&&a.act_state==='stalled'));
+  setTitle(stall,a.stall_reason||'Stalled');
   const dot=el.querySelector('.agent-status');
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
@@ -8162,9 +8453,135 @@ function paintTile(el,a){
   setHidden(role,!value);
   setText(role,value);
   setTitle(role,value);
+  paintDecode(el,a);
   paintRosterRuntime(el,a,action==='Restarting'?`${action}…`:starting);
   paintPinnedTileState(el,a.name);
   paintBulkTileState(el,a);
+}
+/* ── per-agent effort: one value, two cards ───────────────────────────
+   The left card and the detail card mount the same control. A drag updates
+   both immediately; only the release (onCommit) sends one request. */
+const effortControllers=new Map();
+const effortBusy=new Set();
+let effortChangeSupported=null;
+async function effortChangeAvailable(){
+  if(effortChangeSupported!==null)return effortChangeSupported;
+  try{
+    const response=await fetch('/api/version',{cache:'no-store'});
+    const value=await response.json();
+    effortChangeSupported=response.ok&&value?.effort_change===true
+      &&value?.session_action_revision===true;
+  }catch(_){effortChangeSupported=false;}
+  return effortChangeSupported;
+}
+function effortInfoOf(agent){
+  const levels=Array.isArray(agent?.efforts)&&agent.efforts.length?agent.efforts:null;
+  return {levels,value:typeof agent?.effort==='string'?agent.effort:null,
+    fallback:typeof agent?.effort_default==='string'?agent.effort_default:null,
+    live:agent?.effort_live===true,source:typeof agent?.effort_source==='string'?agent.effort_source:'unknown'};
+}
+function effortController(agent){
+  const info=effortInfoOf(agent);
+  let state=effortControllers.get(agent.name);
+  if(!state){state={name:agent.name,views:new Set(),saved:info.value,
+    requested:info.value};effortControllers.set(agent.name,state);}
+  state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
+  if(!effortBusy.has(agent.name)&&performance.now()>(state.editingUntil||0)){
+    state.value=info.value;
+    // Both a pending request and a confirmed external change become the new
+    // baseline for the dedupe, so a later revert to the old detent is sent.
+    state.requested=info.value;
+    if(info.source!=='pending')state.saved=info.value;
+  }
+  return state;
+}
+function effortReason(state){
+  if(state.live)return '';
+  return 'This harness uses its launch effort only.';
+}
+function syncEffortViews(name){
+  const state=effortControllers.get(name);if(!state)return;
+  for(const view of state.views){
+    if(!view.host.isConnected){state.views.delete(view);continue;}
+    view.setValue(state.value);
+    view.setDisabled(!state.live,effortReason(state));
+  }
+}
+function mountEffort(host,agent,compact){
+  const state=effortController(agent);
+  const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
+    compact,disabled:!state.live,reason:effortReason(state),
+    onChange:value=>{state.value=value;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
+    onCommit:value=>commitEffort(state.name,value)});
+  if(!view)return null;
+  view.host=host;state.views.add(view);
+  return view;
+}
+function effortExpected(agent){
+  const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
+    'created','running','category','program','session_action_revision'];
+  return Object.fromEntries(fields.filter(field=>agent[field]!==undefined).map(field=>[field,agent[field]]));
+}
+async function commitEffort(name,value){
+  const state=effortControllers.get(name);
+  const agent=currentAgentNamed(name);
+  if(!state||!agent||!state.live||effortBusy.has(name))return;
+  // The slider preview (state.value) has already changed in onChange. Send
+  // only when the release value differs from the last requested value, so a
+  // drag sends once and a pending value can be reverted.
+  if(value===state.requested)return;
+  const previous=state.saved;
+  effortBusy.add(name);
+  try{
+    const api=permissionApi??await loadPermissionApi(true);
+    if(!(api>=45)||!(await effortChangeAvailable()))
+      throw new Error('Update Telemetry to change effort from the card');
+    const result=await postBulkAgentAction('session-action',{
+      session:name,action:'effort',value,api,expected:effortExpected(agent)});
+    state.value=result.value??value;
+    state.requested=state.value;
+    if(result.pending===true){
+      // Keep the chosen value on the slider until the plugin acknowledges it.
+      state.source='pending';
+    }else{
+      state.saved=state.value;
+    }
+    syncEffortViews(name);
+    const label=OrreryDemo.mask(name);
+    const pending=result.pending===true?' (pending — applied from the next request)':'';
+    const effective=result.value??null;
+    showToast(effective!==null?`${label} will use ${effective} from the next request.${pending}`
+      :`${label} will use the adapter default from the next request.${pending}`,false);
+  }catch(error){
+    state.value=previous;
+    syncEffortViews(name);
+    showToast(OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim()),true);
+  }finally{effortBusy.delete(name);}
+}
+function decodeRingValues(tps){
+  if(!Number.isFinite(tps)||tps<=0)return null;
+  const u=Math.min(1,Math.max(0,Math.log2(tps/4)/8));
+  return {spin:(5.0-4.55*u).toFixed(2)+'s',glow:(0.04+0.30*u).toFixed(3)};
+}
+function paintDecode(el,agent){
+  const working=el.classList.contains('working');
+  const decode=working?decodeRingValues(agent.decode_tps):null;
+  const spin=decode?.spin||'';
+  const previousSpin=el.style.getPropertyValue('--decode-spin');
+  const ringWorking=working||el.hasAttribute('data-folded-working');
+  const arc=ringWorking&&spin!==previousSpin?el.querySelector('.roster-motion-ring'):null;
+  // Keep the same fraction of a turn when CSS changes the duration. Query
+  // the real arc element so this also works in WebKit, including while paused.
+  const spinAnimation=()=>arc.getAnimations().find(animation=>animation.animationName==='spin');
+  const previous=arc&&spinAnimation();
+  const time=previous?.currentTime;
+  const duration=previous?.effect.getTiming().duration;
+  setBox(el,'--decode-spin',spin);
+  setBox(el,'--decode-glow',decode?.glow||'');
+  if(Number.isFinite(time)&&duration>0){
+    const animation=spinAnimation();
+    if(animation)animation.currentTime=time*animation.effect.getTiming().duration/duration;
+  }
 }
 function paintRosterRuntime(el,agent,starting){
   const runtime=el.querySelector('.roster-runtime'),model=runtime.firstElementChild,context=runtime.lastElementChild;
@@ -8522,7 +8939,7 @@ function renderRoster(){
   const displayed=agents.filter(visible);
   const displayedNames=new Set(displayed.map(agent=>agent.name));
   displayed.forEach(tileFor);
-  tiles.forEach((el,name)=>{if(!displayedNames.has(name)){hideAgentDetail(el);el.remove();tiles.delete(name);}});
+  tiles.forEach((el,name)=>{if(!displayedNames.has(name)){hideAgentDetail(el,true);el.remove();tiles.delete(name);}});
   for(const row of pendingSpawnRows.children)row.hidden=tiles.has(row.dataset.spawnName);
   reconcileBulkSelection(agents);
   noteActivity(liveRosterAgents);
@@ -8993,7 +9410,7 @@ function assignLineageHues(live){
    They subscribe to 'oc:agents' / 'oc:mail' document events for updates. */
 window.OC=Object.freeze({
   esc,relTime,jumpToAgent,rootOf,providerPresentation,providerLogoSrc,
-  pendingAgentAction,paintActionText,
+  pendingAgentAction,paintActionText,decodeRingValues,
   graphPendingAgents:()=>[...permissionRestarts.values(),...pendingAgentExits.values()].map(action=>action.original),
   bindMiniAgentDetail:node=>bindAgentDetail(node,true),syncMiniAgentDetail,
   railPositions,railMoveRows,railArrive,railRevealRows,
@@ -9004,6 +9421,7 @@ window.OC=Object.freeze({
   agents:()=>currentAgents,
   activeAgent:()=>activeSession(),
   miniView:()=>({mode:miniViewMode,depth:miniNetworkDepth,mailLinks:miniMailLinks}),
+  setMiniView:mode=>setMiniViewMode(mode),
   mailBacklog:()=>mailBacklog.slice(),  // live-window messages seen so far (≤100)
 });
 
@@ -9100,6 +9518,7 @@ const spawnDiscardDraft=document.getElementById('spawnDiscardDraft');
 const spawnRole=document.getElementById('spawnRole');
 const spawnSubmit=document.getElementById('spawnSubmit');
 const spawnStatus=document.getElementById('spawnStatus');
+const spawnEgoNotice=document.getElementById('spawnEgoNotice');
 const toastEl=document.getElementById('toast');
 const spawnLauncher=document.getElementById('spawnLauncher');
 const spawnNameButton=document.getElementById('spawnNameButton');
@@ -9328,11 +9747,13 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome'};
+const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome',ego:'ego lite'};
 let spawnComputerMode='off';
 let spawnComputerChosen=false;
 let spawnBrowserMode='off';
 let spawnBrowserChosen=false;
+let spawnBrowserAuth='';
+let spawnBrowserProfile='';
 function spawnModeChoices(menu,control,labels,select){
   return Object.entries(labels).map(([mode,label])=>{
     const button=document.createElement('button');
@@ -9350,8 +9771,48 @@ function spawnModeChoices(menu,control,labels,select){
 const spawnComputerChoices=spawnModeChoices(spawnComputerMenu,spawnComputerUse,spawnComputerLabels,mode=>{
   spawnComputerMode=mode;spawnComputerChosen=true;paintSpawnComputer(spawnComputerModes());
 });
-const spawnBrowserChoices=spawnModeChoices(spawnBrowserMenu,spawnBrowserUse,spawnBrowserLabels,mode=>{
-  spawnBrowserMode=mode;spawnBrowserChosen=true;paintSpawnBrowser(spawnBrowserModes());
+const spawnBrowserChoices=Object.entries(spawnBrowserLabels).map(([mode,label])=>{
+  const button=document.createElement('button');
+  button.type='button';button.textContent=label;
+  button.onclick=()=>{
+    if(spawnFormIsBusy())++spawnFormRevision;
+    spawnBrowserMode=mode;spawnBrowserChosen=true;spawnProblem='';
+    if(mode==='ego'){
+      if(!spawnBrowserAuth&&selProvider==='opencode-go')spawnBrowserAuth='public';
+      spawnBrowserProfile='';
+      paintSpawnBrowser(spawnBrowserModes());
+      requestAnimationFrame(()=>{
+        placeSpawnBrowserMenu();
+        spawnEgoAuth.querySelector('[data-ego-auth][aria-pressed="true"]')?.focus({preventScroll:true});
+      });
+      updateSpawnAvailability();saveSpawnDraft();
+      return;
+    }
+    spawnBrowserAuth='';spawnBrowserProfile='';
+    spawnBrowserMenu.hidePopover();spawnBrowserUse.focus({preventScroll:true});
+    paintSpawnBrowser(spawnBrowserModes());
+    updateSpawnAvailability();saveSpawnDraft();
+  };
+  spawnBrowserMenu.append(button);
+  return [mode,button];
+});
+const spawnEgoAuth=document.getElementById('spawnEgoAuth');
+spawnBrowserMenu.append(spawnEgoAuth);
+const spawnEgoProfileRow=document.getElementById('spawnEgoProfileRow');
+const spawnEgoProfile=document.getElementById('spawnEgoProfile');
+for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
+  button.addEventListener('click',()=>{
+    if(spawnFormIsBusy())++spawnFormRevision;
+    spawnBrowserAuth=button.dataset.egoAuth;
+    spawnBrowserProfile='';
+    paintSpawnEgoAuth();
+    updateSpawnAvailability();saveSpawnDraft();
+    placeSpawnBrowserMenu();
+  });
+}
+spawnEgoProfile.addEventListener('change',()=>{
+  spawnBrowserProfile=spawnEgoProfile.value;
+  updateSpawnAvailability();saveSpawnDraft();
 });
 const spawnToolSwitches=[spawnComputerUse,spawnBrowserUse];
 const CODEX_BROWSER_REQUIREMENT='Codex Browser requires [mcp_servers.chrome-devtools] or a chrome-devtools-mcp server in config.toml.';
@@ -9635,7 +10096,63 @@ function paintSpawnBrowser(modes){
     button.setAttribute('aria-pressed',String(mode===spawnBrowserMode));
   }
   if(!modes.length&&spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
+  paintSpawnEgoAuth();
 }
+function spawnEgoCatalog(){
+  const browser=(spawnCatalog&&spawnCatalog.browser)||{};
+  return {...(browser.ego||{}),public_profile:browser.public_profile||null,
+    login_profiles:Array.isArray(browser.login_profiles)?browser.login_profiles:[]};
+}
+function spawnLoginProfiles(){
+  const list=spawnEgoCatalog().login_profiles;
+  return Array.isArray(list)?list.filter(entry=>entry&&entry.id):[];
+}
+function paintSpawnEgoAuth(){
+  const ego=spawnBrowserMode==='ego';
+  spawnEgoAuth.hidden=!ego;
+  for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
+    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===spawnBrowserAuth));
+  }
+  const profiles=spawnLoginProfiles();
+  const show=ego&&spawnBrowserAuth==='login'&&profiles.length>=2;
+  spawnEgoProfileRow.hidden=!show;
+  if(!show)return;
+  const ids=profiles.map(entry=>entry.id).join('\u0000');
+  if(spawnEgoProfile.dataset.ids!==ids){
+    spawnEgoProfile.replaceChildren(...profiles.map(entry=>{
+      const option=document.createElement('option');option.value=entry.id;
+      option.textContent=entry.name||entry.id;return option;
+    }));
+    spawnEgoProfile.dataset.ids=ids;
+  }
+  if(!profiles.some(entry=>entry.id===spawnBrowserProfile))spawnBrowserProfile=profiles[0].id;
+  spawnEgoProfile.value=spawnBrowserProfile;
+}
+function placeSpawnBrowserMenu(){
+  if(!spawnBrowserMenu.matches(':popover-open'))return;
+  if(innerWidth<=620){
+    spawnBrowserMenu.classList.add('ego-sheet');
+    Object.assign(spawnBrowserMenu.style,{left:'8px',right:'8px',top:'auto',bottom:'8px',
+      width:'auto',minWidth:'0',maxHeight:'min(62vh,540px)',overflow:'auto'});
+    return;
+  }
+  spawnBrowserMenu.classList.remove('ego-sheet');
+  const anchor=spawnBrowserUse.getBoundingClientRect(),box=spawnBrowserMenu.getBoundingClientRect();
+  const submit=spawnSubmit.getBoundingClientRect();
+  let left=Math.max(12,Math.min(anchor.left,innerWidth-box.width-12));
+  let top=anchor.bottom+box.height+18<innerHeight?anchor.bottom+6:Math.max(12,anchor.top-box.height-6);
+  if(left+box.width>submit.left-8){
+    const shifted=submit.left-box.width-8;
+    if(shifted>=12)left=shifted;
+    else top=Math.max(12,anchor.top-box.height-6);
+  }
+  Object.assign(spawnBrowserMenu.style,{left:left+'px',top:top+'px',right:'auto',bottom:'auto',
+    width:'',minWidth:'',maxHeight:'',overflow:''});
+}
+spawnBrowserMenu.addEventListener('toggle',()=>{
+  if(spawnBrowserMenu.matches(':popover-open'))requestAnimationFrame(placeSpawnBrowserMenu);
+});
+window.addEventListener('resize',()=>{if(spawnBrowserMenu.matches(':popover-open'))placeSpawnBrowserMenu();});
 function renderSpawnTools(){
   const harness=SpawnPicker.harnessKey(selHarness);
   const modes=spawnBrowserModes(),computerModes=spawnComputerModes();
@@ -9655,6 +10172,7 @@ function renderSpawnTools(){
     spawnComputerMode=computerOn?'control':'off';
     spawnComputerChosen=false;
     spawnBrowserChosen=false;
+    spawnBrowserAuth='';spawnBrowserProfile='';
     spawnBrowserMode=route&&!modes&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
   }
   spawnToolsRoute=route;
@@ -9688,7 +10206,10 @@ function spawnToolOptions(){
   const relayed=providerById(selProvider)?.relayed===true;
   if(relayed&&!computer&&!screen.screen)screen={screen_off:true};
   if(modes||selProvider==='gemini')return {tools:{...screen,...(computer&&!managedScreen?{mcp:['cua-driver']}:{}),
-    ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{})}};
+    ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{}),
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth?{browser_auth:spawnBrowserAuth}:{}),
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth==='login'&&spawnLoginProfiles().length>=2&&spawnBrowserProfile
+      ?{browser_profile:spawnBrowserProfile}:{})}};
   const browser=spawnBrowserUse.getAttribute('aria-checked')==='true';
   const supportsBrowserOff=spawnCatalog?.supports_browser_off===true;
   const mcp=[];
@@ -9826,14 +10347,24 @@ function updateSpawnAvailability(){
     SpawnPicker.harnessKey(selHarness)==='codex'&&spawnBrowserUse.getAttribute('aria-checked')==='true'?CODEX_BROWSER_REQUIREMENT:'';
   const computerReason=!spawnTools.hidden&&!spawnComputerUse.hidden&&spawnComputerReason();
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
+  const egoCatalog=spawnEgoCatalog();
+  const ego=!spawnTools.hidden&&spawnBrowserMode==='ego';
+  const egoMissing=ego&&(!spawnBrowserAuth
+    ||(spawnBrowserAuth==='public'&&!egoCatalog.public_profile)
+    ||(spawnBrowserAuth==='login'&&!(egoCatalog.login_profiles||[]).length));
+  const egoNotice=egoMissing?(spawnBrowserAuth==='login'
+    ?'Set a login profile in Settings.':'Set the public profile in Settings, or choose Sign in.'):'';
   const workspaceDenied=spawnWorkspaceDenied(provider);
   const workspaceNotice=workspaceDenied?'This connection cannot launch in that folder. Choose an allowed workspace.':'';
-  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice].filter(Boolean).join(' ');
+  const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
+  const egoBlocked=spawnEgoNotice;
+  egoBlocked.hidden=!egoState.reason;egoBlocked.textContent=egoState.reason||'';
+  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
   const busy=spawnFormIsBusy();
   if(busy)spawnForm.setAttribute('aria-busy','true');
   else spawnForm.removeAttribute('aria-busy');
   spawnTask.readOnly=busy;
-  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied
+  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
@@ -9968,9 +10499,14 @@ function renderModels(){
 function effortsForModel(provider,model){
   const selected=provider&&(provider.models||[]).find(m=>m.id===model&&(!Number.isInteger(m.url_index)||m.url_index===selUrlIndex)&&(!m.url_key||m.url_key===selUrlKey));
   const harness=provider&&selected&&SpawnPicker.harnesses(provider,selected).find(h=>h.id===selHarness);
-  if(harness&&Object.hasOwn(harness,'efforts'))return {
-    efforts:Array.isArray(harness.efforts)&&harness.efforts.length?harness.efforts:null,
-    fallback:harness.default_effort||null,source:harness.effort_source||'unknown'};
+  if(harness&&Object.hasOwn(harness,'efforts')){
+    if(harness.efforts!==null)return {
+      efforts:Array.isArray(harness.efforts)&&harness.efforts.length?harness.efforts:null,
+      fallback:harness.default_effort||null,source:harness.effort_source||'unknown'};
+    // An unreported harness falls to the model's declared list only; a model
+    // with no list must not inherit the provider-level guess.
+    if(!Object.hasOwn(selected,'efforts'))return {efforts:null,fallback:null,source:'unknown'};
+  }
   const levels=value=>Array.isArray(value)&&value.length?value:null;
   const providerDefault=provider&&provider.effort_default||null;
   const ownDefault=selected&&Object.hasOwn(selected,'effort_default');
@@ -10268,6 +10804,8 @@ function saveSpawnDraft(){
     ...(providerById(selProvider)?.relayed&&spawnComputerChosen?{computerChosen:true}:{}),
     browserMode:spawnTools.hidden?null:spawnBrowserMode,
     browserChosen:!spawnTools.hidden&&spawnBrowserChosen,
+    browserAuth:spawnTools.hidden?null:spawnBrowserAuth,
+    browserProfile:spawnTools.hidden?null:spawnBrowserProfile,
     ...(spawnUsesManagedScreen()?{computerTransport:'orrery-screen'}:{}),
   };
   // Keep only editable draft fields in this viewer's storage.
@@ -10296,6 +10834,8 @@ function restoreSpawnSelection(){
     if(saved.browserChosen){
       spawnBrowserMode=saved.browserMode||(saved.tools[1]?'personal':'off');
       spawnBrowserChosen=true;
+      spawnBrowserAuth=saved.browserAuth||'';
+      spawnBrowserProfile=saved.browserProfile||'';
     }
     renderSpawnTools();
     updateSpawnAvailability();
@@ -10316,6 +10856,8 @@ function prepareSpawnForm(raw,task=''){
     computerChosen:saved.computerChosen===true,
     browserMode:Object.hasOwn(spawnBrowserLabels,saved.browserMode)?saved.browserMode:null,
     browserChosen:saved.browserChosen!==false,
+    browserAuth:saved.browserAuth==='public'||saved.browserAuth==='login'?saved.browserAuth:null,
+    browserProfile:opt(saved.browserProfile),
     computerTransport:saved.computerTransport==='orrery-screen'?'orrery-screen':null,
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
@@ -10332,6 +10874,7 @@ function prepareSpawnForm(raw,task=''){
   spawnBrowserChosen=false;
   spawnComputerChosen=false;
   spawnBrowserMode='off';
+  spawnBrowserAuth='';spawnBrowserProfile='';
   spawnModelSearch.value='';
   renderSpawnTools();renderSpawnModelChip();updateNameCard();
 }
@@ -10664,10 +11207,6 @@ function closeNetwork(){
    here", and once panes are open that corner is the last place they look.
    Same view, said by name. orrery_view.js loads after this file, so resolve
    it at click time rather than at wire-up. */
-document.getElementById('planetariumBtn').addEventListener('click',()=>{
-  const rail=window.OrreryRail;
-  if(rail&&rail.openPlanetarium){rail.openPlanetarium();document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'planetarium'}}));}
-});
 document.getElementById('networkBtn').addEventListener('click',openNetwork);
 document.addEventListener('oc:open-telemetry',event=>openNetwork(event.detail||{}));
 document.getElementById('networkClose').addEventListener('click',closeNetwork);
@@ -11728,6 +12267,7 @@ function loadCockpitMarkdown(){
   return Promise.all([loadCockpitAsset('link','href','conversation_view.css'),
     loadCockpitAsset('script','src','conversation_source.js'),
     loadCockpitAsset('script','src','conversation_markdown.js'),
+    loadCockpitAsset('script','src','conversation_document_quote.js'),
     loadCockpitAsset('script','src','conversation_document.js')]);
 }
 const openMailFilePreview=(()=>{
@@ -11762,6 +12302,7 @@ const openMailFilePreview=(()=>{
 <script src="mail_graph_effects.js"></script>
 <script src="orrery_view.js"></script>
 <script src="mail_view.js"></script>
+<script src="goo_menu.js"></script>
 <script src="cockpit_tour.js"></script>
 <script src="cockpit_full_tour.js"></script>
 <script src="phone_settings.js"></script>

@@ -44,7 +44,7 @@ EDITOR_EXECUTABLES = {
     'dsh': {'dsh'},
     'hermes': {'hermes'},
 }
-PROMPT = re.compile(r'^(\s*(?:(?:[⌸│☤]|[\w.-]+)\s+)?)([❯›»>⌘☤])(?:[ \u00a0]+|$)(.*)')
+PROMPT = re.compile(r'^(\s*(?:(?:[⌸│☤]|[\w.-]+)\s+)?)([❯›»>⌘☤!])(?:[ \u00a0]+|$)(.*)')
 BORDER = re.compile(r'^[╭╰]?[─━]{8,}[╮╯]?$')
 CLAUDE_NAMED_BORDER = re.compile(r'^[─━]{8,}[ \t]+\S(?:.*\S)?[ \t]+[─━]+$')
 CLAUDE_SCROLLED_BORDER = re.compile(
@@ -141,6 +141,7 @@ class Frame:
     paste_lines: int | None = None
     command_ends_at_cursor: bool = False
     mcp_preparing: bool = False
+    bash_mode: bool = False
 
     @property
     def identity(self):
@@ -167,8 +168,14 @@ class Frame:
 
 
 def needs_wrapped_editor(view, text):
-    return (text is not None and view is not None and view.bracketed is None
-            and view.foreground_command in SHELLS and view.editor in EDITOR_EXECUTABLES
+    if text is None or view is None:
+        return False
+    # The launcher wraps Claude in a non-interactive shell, and a wrapped
+    # shell-mode draft must be checked against the live foreground editor.
+    if view.bash_mode and view.foreground_command in SHELLS:
+        return True
+    return (view.bracketed is None and view.foreground_command in SHELLS
+            and view.editor in EDITOR_EXECUTABLES
             and CONTROL_BYTES.search(text) is not None and not MULTILINE_CONTROLS.search(text))
 
 
@@ -264,7 +271,7 @@ def _editor_has_terminal_input(pid, terminal):
     return stat.S_ISCHR(stdin.st_mode) and stdin.st_rdev == tty.st_rdev
 
 
-def confirm_wrapped_editor(view):
+def _foreground_editors(pane_pid, editor, *, terminal=None):
     # WSL can report the shell as the foreground group leader even while its
     # agent is reading. Require that editor in this pane's live foreground group.
     processes = {}
@@ -280,25 +287,84 @@ def confirm_wrapped_editor(view):
         tty, state, command = parts[4:]
         processes[pid] = (group, foreground, tty, state, Path(command).name.lower())
         children.setdefault(parent, []).append(pid)
-    if view.process not in processes:
-        return view
-    _, foreground, tty, _, _ = processes[view.process]
-    if foreground <= 0 or tty == '?':
-        return view
-    pending = children.get(view.process, [])[:]
-    seen = {view.process}
+    if pane_pid not in processes:
+        return
+    _, foreground, tty, _, _ = processes[pane_pid]
+    if foreground <= 0 or tty == '?' or (terminal is not None and tty != terminal):
+        return
+    pending = children.get(pane_pid, [])[:]
+    seen = {pane_pid}
     while pending:
         pid = pending.pop()
         if pid in seen:
             continue
         seen.add(pid)
         pending.extend(children.get(pid, ()))
-        group, active, terminal, state, executable = processes[pid]
-        if (group == foreground == active and terminal == tty and state[0] not in 'TtXZ'
-                and _editor_process(view.editor, pid, executable)
+        group, active, child_tty, state, executable = processes[pid]
+        if (group == foreground == active and child_tty == tty and state[0] not in 'TtXZ'
+                and _editor_process(editor, pid, executable)
                 and _editor_has_terminal_input(pid, tty)):
-            return replace(view, wrapped_editor=True)
+            yield pid
+
+
+def confirm_wrapped_editor(view):
+    if next(_foreground_editors(view.process, view.editor), None) is not None:
+        return replace(view, wrapped_editor=True)
     return view
+
+
+def wrapped_claude_identity(pane_pid, pane_tty):
+    """Bind an unambiguous foreground Claude to the tmux pane and its shell."""
+    from mobile_input import OSObserver
+
+    if not pane_tty.startswith('/dev/') or len(pane_tty) <= len('/dev/'):
+        return None
+    observer = OSObserver()
+    shell = observer.process(pane_pid)
+    if not shell or shell['uid'] != os.getuid() or shell['comm'] not in SHELLS:
+        return None
+    matches = list(_foreground_editors(pane_pid, 'claude', terminal=pane_tty.removeprefix('/dev/')))
+    if len(matches) != 1:
+        return None
+    child = observer.process(matches[0])
+    if not child or child['uid'] != shell['uid']:
+        return None
+    return (pane_pid, pane_tty, shell['birth'], child['pid'], child['birth'])
+
+
+def wrapped_claude_foreground(identity):
+    """Recheck a previously identified editor without scanning the process table."""
+    from mobile_input import OSObserver
+
+    pane_pid, pane_tty, shell_birth, child_pid, child_birth = identity
+    observer = OSObserver()
+    shell = observer.process(pane_pid, terminal=True)
+    child = observer.process(child_pid, terminal=True)
+    if (not shell or not child or shell['birth'] != shell_birth or child['birth'] != child_birth
+            or shell['uid'] != os.getuid() or child['uid'] != shell['uid'] or shell['comm'] not in SHELLS
+            or not 0 < shell['foreground'] < 2**31
+            or shell['foreground'] != child['group'] or child['group'] != child['foreground']):
+        return None
+    try:
+        tty = os.stat(pane_tty)
+    except OSError:
+        return None
+    if (not stat.S_ISCHR(tty.st_mode) or shell['tty'] != child['tty']
+            or shell['tty'] != (tty.st_rdev & 0xffffffff)
+            or not _editor_has_terminal_input(child_pid, pane_tty.removeprefix('/dev/'))):
+        return None
+
+    parent = child['ppid']
+    ancestors = []
+    for _ in range(16):
+        if parent == pane_pid:
+            return shell, child, ancestors
+        ancestor = observer.process(parent)
+        if not ancestor or ancestor['uid'] != shell['uid'] or parent in (0, 1):
+            return None
+        ancestors.append((parent, ancestor['birth']))
+        parent = ancestor['ppid']
+    return None
 
 
 def _slash_selection(lines, plain, start, *, codex):
@@ -556,10 +622,23 @@ def _frame(fields, lines, pane):
         left=prefix.strip()
         top=plain[start-1].strip() if start>0 else ''
         upper=bool(BORDER.fullmatch(top) or
-                   (glyph=='❯' and not left and CLAUDE_NAMED_BORDER.fullmatch(top)))
+                   (glyph in ('❯','!') and not left and CLAUDE_NAMED_BORDER.fullmatch(top)))
         tail=[row.strip() for row in plain[cursor+1:] if row.strip()]
         lower=bool(tail and BORDER.fullmatch(tail[0]))
         framed=upper and lower
+        # Claude Code draws shell mode as a colored "!" prompt glyph and
+        # stores only the command after it, so the draft lacks the marker.
+        # The launcher is either "claude", its version-named binary, or a
+        # shell when the launcher wraps it. Other harnesses can draw a similar
+        # line, so do not infer shell mode there; a shell-wrapped frame is
+        # confirmed against its foreground process before Enter.
+        bash_mode = glyph == '!' and (
+            command == 'claude' or command in SHELLS
+            or re.fullmatch(r'\d+\.\d+\.\d+', command) is not None)
+        if glyph == '!' and not bash_mode:
+            continue
+        if bash_mode and not (framed and not left and not prefix):
+            continue
         # Narrow Hermes hides the lower rule. Its status bar still sits
         # directly above the top rule, and its busy glyph stands alone.
         compact_hermes = (not lower and _hermes_framed_top(plain, start)
@@ -678,7 +757,7 @@ def _frame(fields, lines, pane):
         if dsh_paste:
             paste_lines, paste_chars = map(int, dsh_paste.groups())
         selected_command = None
-        if editor is not None and (draft.startswith('/') or hermes):
+        if editor is not None and not bash_mode and (draft.startswith('/') or hermes):
             near_menu, selected_command = SLASH_PICKERS[editor](lines, plain, start, cursor)
             menu = menu or near_menu
             footer = footer or (compact_hermes and near_menu)
@@ -708,7 +787,9 @@ def _frame(fields, lines, pane):
                      running=running, slash_view=slash_view, scrolled=scrolled,
                      draft_continues=more_below or bool(tail and not (lower or footer)),
                      paste_chars=paste_chars, codex_queue_hint=codex_queue_hint, paste_lines=paste_lines,
-                     command_ends_at_cursor=(cursor == start and SLASH_NAME.fullmatch(draft) is not None
+                     bash_mode=bash_mode,
+                     command_ends_at_cursor=(not bash_mode and cursor == start
+                                             and SLASH_NAME.fullmatch(draft) is not None
                                              and column == _row_width(line[:match.start(3)] + draft)))
     return replace(unavailable, slash_view=slash_view)
 
@@ -822,6 +903,22 @@ def ready(observed, text, *, operator=False):
     command = bare_slash(text)
     if command is not None or observed.selected:
         return command is not None and command!='/' and command==observed.draft==observed.selected_command
+    if observed.bash_mode:
+        # Shell whitespace changes the command. Never use the normal prompt's
+        # whitespace folding, suffix matching or collapsed-paste proof here.
+        if not text.startswith('!') or not text[1:].strip():
+            return False
+        if observed.foreground_command in SHELLS and not observed.wrapped_editor:
+            return False
+        if (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
+                or text[-1].isspace()):
+            return False
+        # A visible wrap contributes no command character. If capture trimmed
+        # a space at a wrap boundary, the comparison fails closed.
+        return observed.draft.replace('\n', '') == text[1:].lstrip(' ')
+    if observed.editor == 'claude' and text.startswith('!'):
+        # A hidden or unrecognized shell prompt cannot prove its full draft.
+        return False
     shown = ''.join(observed.draft.split())
     expected = ''.join(text.split())
     if observed.scrolled:
@@ -1000,6 +1097,10 @@ def submit(command,admit,pane,text,*,deadline=None,on_wait=None,claim_handoff=No
             return defer('refused', 'input_not_found')
         if before.waiting:
             return defer('refused', 'editor_waiting')
+        if before.bash_mode:
+            # An empty shell editor accepts a paste, but the next terminal
+            # Enter would run it as a command. Refuse before loading a buffer.
+            return defer('refused', 'editor_shell_mode')
         resuming=not before.empty
         digest = _notice_paste_digest(before, text)
 

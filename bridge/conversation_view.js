@@ -294,9 +294,9 @@
       if(process.hidden===compacting)process.hidden=!compacting;
       const phaseTime=compacting&&typeof current.reader_phase_elapsed==='string'?current.reader_phase_elapsed:'';
       if(processTime.textContent!==phaseTime)processTime.textContent=phaseTime;
-      const state=opened&&presented&&current.running===true&&['work','wait','ask','question'].includes(current.act_state)?
+      const state=opened&&presented&&current.running===true&&['work','wait','ask','question','stalled'].includes(current.act_state)?
         (current.act_state==='ask'?'question':current.act_state):'';
-      const label=state==='work'?'Working':state==='wait'?'Idle':state?'Waiting for you':'';
+      const label=state==='work'?'Working':state==='wait'?'Idle':state==='stalled'?'Stalled':state?'Waiting for you':'';
       const elapsed=state==='work'&&typeof current.work_disp==='string'?current.work_disp.trim():'';
       activityEl.classList.toggle('activity-paused',document.hidden||!presented||!opened);
       panel.classList.toggle('conversation-inactive',document.hidden||!presented||!opened);
@@ -304,12 +304,13 @@
       const speaking=state==='work'&&!hidden;
       workingByline.hidden=!speaking;
       if(speaking)root.OrreryConversationSpeaker?.paint(workingSpeaker,{name:agent,model:'',harness:providerLabel,context:current,renderAvatar,configureAgentButton});
+      const title=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
+      if(activityEl.title!==title)activityEl.title=title;
       if(activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:''))return;
       const atBottom=nearBottom();
       activityEl.hidden=hidden;activityEl.dataset.state=state;
       if(activityLabel.textContent!==label)activityLabel.textContent=label;
       activityTime.textContent=elapsed?'· '+elapsed:'';
-      activityEl.title=label+(elapsed?' · '+elapsed:'');
       if(maintainPosition&&opened&&presented){
         if(atBottom)scroll.scrollTop=scroll.scrollHeight;
         position();if(atBottom)remember(true);
@@ -506,27 +507,36 @@
       const landings=[];
       if(!submissions.length)return landings;
       let repairedRows=false;
+      // A cursor page is append-only: a record it returns at a cursor is new
+      // to this reader even when the poll that carried it began before Enter.
+      // A snapshot repeats its whole window, so the same whole-second
+      // timestamp there may still name a record written before the send.
+      const appendOnly=mode==='cursor';
       for(let event of incoming){
         if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice||matchedSubmissions.has(event.id))continue;
         const ts=Date.parse(event.ts),text=normalizePrompt(event.text),imageText=imagePromptText(event);
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
         const secondsOnly=!fraction||!/[1-9]/.test(fraction[1]);
         for(const item of submissions){
+          const coarseSameSecond=secondsOnly&&Number.isFinite(ts)&&ts===Math.floor(item.at/1000)*1000;
           // A response begun before this send cannot later promote its old
           // user IDs just because Hermes repeats them in a newer snapshot.
           if(direction==='older')item.known.add(event.id);
           else if(sequence<item.nextRead&&!item.known.has(event.id)){
-            const ambiguous=secondsOnly&&Number.isFinite(ts)&&ts===Math.floor(item.at/1000)*1000;
-            if(ambiguous){
+            if(coarseSameSecond&&!appendOnly){
               item.uncertain.add(event.id);
               if(item.text===text||item.text===imageText||event.truncated&&text.length>=256&&item.text.startsWith(text))item.unmatched=true;
-            }else if(!(Number.isFinite(ts)&&ts>=item.at))item.known.add(event.id);
+            }else if(!(Number.isFinite(ts)&&(ts>=item.at||appendOnly&&coarseSameSecond)))item.known.add(event.id);
           }
         }
         if(direction==='older')continue;
-        const eligible=submissions.filter(item=>!item.known.has(event.id)&&!item.uncertain.has(event.id)&&
-          (Number.isFinite(ts)?ts>=item.at||ts>=(secondsOnly?Math.floor(item.at/1000)*1000:item.at)&&sequence>=item.nextRead:
-            sequence>=item.nextRead&&direction==='newer'));
+        const eligible=submissions.filter(item=>{
+          if(item.known.has(event.id)||item.uncertain.has(event.id))return false;
+          if(!Number.isFinite(ts))return sequence>=item.nextRead&&direction==='newer';
+          if(ts>=item.at)return true;
+          const coarseSameSecond=secondsOnly&&ts===Math.floor(item.at/1000)*1000;
+          return coarseSameSecond&&(appendOnly||sequence>=item.nextRead);
+        });
         let candidates=event.kind==='text'?eligible.filter(item=>item.matchable&&!event.truncated&&item.text===text):[];
         // Prefer a literal exact match before trying a known attachment wrapper.
         if(!candidates.length&&event.kind==='text'&&imageText!==text)candidates=eligible.filter(item=>item.matchable&&!event.truncated&&item.text===imageText);

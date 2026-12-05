@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from itertools import chain
 import base64
 import collections
 import contextlib
@@ -302,6 +303,7 @@ PROXY_ROUTES = {
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
     "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
+    "/telemetry/connections": ("/api/connections", ()),
     "/telemetry/spawn-workspace": ("/api/spawn-workspace", ("provider", "dir")),
     "/telemetry/suggest-name": ("/api/suggest-name", ("scientist", "choices")),
     "/telemetry/spawn-status": ("/api/spawn-status", ("name", "attempt_id", "mail_instance_id", "mail_agent_id")),
@@ -688,10 +690,23 @@ class BackendActivity:
         self.drain_token = None
         self.drain_until = 0.0
         self.websockets = weakref.WeakSet()
+        self.shutting_down = False
 
     @property
     def draining(self):
         return self.drain_token is not None and time.monotonic() < self.drain_until
+
+    async def prepare_websocket(self, request: web.Request, ws: web.WebSocketResponse) -> bool:
+        if self.shutting_down:
+            raise web.HTTPServiceUnavailable()
+        await ws.prepare(request)
+        if self.shutting_down:
+            # The upgrade may have yielded while shutdown took its socket snapshot.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.close(code=1001), timeout=3)
+            return False
+        self.websockets.add(ws)
+        return True
 
     @contextlib.contextmanager
     def track(self, operation):
@@ -719,8 +734,8 @@ async def backend_operation(request: web.Request) -> web.WebSocketResponse:
     # abandoned window, releases the reservation.
     with activity.track(operation):
         ws = web.WebSocketResponse(heartbeat=15, max_msg_size=1024)
-        await ws.prepare(request)
-        activity.websockets.add(ws)
+        if not await activity.prepare_websocket(request, ws):
+            return ws
         await ws.send_str("ready")
         async for _ in ws:
             pass
@@ -728,7 +743,9 @@ async def backend_operation(request: web.Request) -> web.WebSocketResponse:
 
 
 async def close_backend_websockets(app: web.Application) -> None:
-    sockets = list(app[BACKEND_ACTIVITY_KEY].websockets)
+    activity = app[BACKEND_ACTIVITY_KEY]
+    activity.shutting_down = True
+    sockets = list(activity.websockets)
     await asyncio.gather(*(asyncio.wait_for(ws.close(code=1001), timeout=3) for ws in sockets),
                          return_exceptions=True)
 
@@ -1012,13 +1029,17 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             snapshot = provider_from_quota_payload(entry)
             if provider == "dsh" and snapshot.balance is None:
                 USAGE_LOG.warning("Telemetry /api/quotas reported no DeepSeek balance")
-            snapshots.append(cache.put(snapshot, time.time()))
+            snapshots.append(cache.put(snapshot, time.time(), from_dashboard=True))
             continue
         last = cache.last(provider, balance_reason=reason)
-        snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
-        # Replace old observations so an ordinary request cannot revive them
-        # as current. With nothing observed yet, let the next request retry.
-        snapshots.append(cache.put(snapshot, time.time()) if last is not None else snapshot)
+        if last is None:
+            # With nothing observed yet, let the next request retry.
+            snapshots.append(ProviderUsage(provider, "unavailable", None, reason=reason))
+        elif isinstance(entries, list) and provider != "dsh":
+            missing = ProviderUsage(provider, "unavailable", None, reason=reason)
+            snapshots.append(cache.put(missing, time.time(), from_dashboard=True))
+        else:
+            snapshots.append(cache.put(last, time.time()))
     return snapshots
 
 
@@ -1344,6 +1365,8 @@ class SessionBridgeManager:
         self._lock = asyncio.Lock()
         self._closed = False
         self._roster_task: asyncio.Task[None] | None = None
+        self._fresh_retiring: dict[str, tuple[SessionState, asyncio.Task[None] | None]] = {}
+        self._legacy_stale: dict[str, tuple[SessionState, asyncio.Task[None] | None]] = {}
         self._legacy_epoch = 0
         self._legacy_peers: dict[WebSocketPeer, int] = {}
         self._legacy_retiring: list[tuple[SessionState, subprocess.Popen | None]] | None = None
@@ -1391,6 +1414,18 @@ class SessionBridgeManager:
                         self.states.clear()
                         invalidate_shared_session_list(boundary)
 
+                # Do not rebind until old-socket retirement tasks finish.
+                async with self._lock:
+                    pending = {task for _, task in self._legacy_stale.values() if task is not None}
+                if pending:
+                    await asyncio.gather(*(asyncio.shield(task) for task in pending), return_exceptions=True)
+                async with self._lock:
+                    if self._closed:
+                        return False
+                    self._legacy_retiring.extend((state, state.bridge.process)
+                                                 for state, _ in self._legacy_stale.values())
+                    self._legacy_stale.clear()
+
                 peers = {peer for peer, epoch in self._legacy_peers.items()
                          if epoch != self._legacy_epoch}
                 for state, _ in self._legacy_retiring:
@@ -1402,7 +1437,7 @@ class SessionBridgeManager:
                                                return_exceptions=True)
                 self._legacy_retiring = [
                     (state, process) for (state, process), result in zip(self._legacy_retiring, retired)
-                    if isinstance(result, BaseException) or (process is not None and process.poll() is None)
+                    if isinstance(result, BaseException) or state.bridge.process is not None
                 ]
                 if self._legacy_retiring:
                     raise TargetRefused("TMUX_CONTROL_RETIRE_FAILED")
@@ -1472,30 +1507,48 @@ class SessionBridgeManager:
             for item in sessions
         }
 
+        retirement = None
         async with self._lock:
-            if self._closed:
+            if self._closed or self._legacy_retiring is not None:
                 return
-            stale_states = [
-                self.states.pop(session)
-                for session, state in list(self.states.items())
-                if session not in live_sessions
-                or (state.bridge.config.session_created is not None
-                    and state.bridge.config.session_created != live_sessions[session])
-                or state.bridge.process is None
-                or state.bridge.process.poll() is not None
-            ]
-
-        if stale_states:
-            await asyncio.gather(
-                *(self._stop_bridge(state) for state in stale_states),
-                return_exceptions=True,
-            )
+            # Live but changed/dead recorders are replaced by _ensure_bridge,
+            # which preserves window claims and refuses an unreaped guard.
+            stale_states = {
+                session: self.states.pop(session)
+                for session in tuple(self.states) if session not in live_sessions
+            }
+            stale_states.update((session, state) for session, (state, task)
+                                in self._legacy_stale.items()
+                                if task is None and session not in live_sessions)
+            if stale_states:
+                retirement = asyncio.create_task(self._retire_legacy_bridges(stale_states))
+                self._legacy_stale.update({session: (state, retirement)
+                                           for session, state in stale_states.items()})
+        if retirement is not None:
+            await asyncio.shield(retirement)
 
         for session, session_created in sorted(live_sessions.items()):
             try:
                 await self._ensure_bridge(session, session_created)
             except Exception as exc:
                 self._log_attach_error(session, exc)
+
+    async def _retire_legacy_bridges(self, states: dict[str, SessionState]) -> None:
+        async def retire(session: str, state: SessionState) -> None:
+            try:
+                await self._stop_bridge(state)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "ORRERY stale recorder cleanup failed for %r", session,
+                )
+            finally:
+                async with self._lock:
+                    if state.bridge.process is None:
+                        self._legacy_stale.pop(session, None)
+                    else:
+                        self._legacy_stale[session] = (state, None)
+
+        await asyncio.gather(*(retire(session, state) for session, state in states.items()))
 
     async def _ensure_bridge(
         self,
@@ -1511,9 +1564,26 @@ class SessionBridgeManager:
                 return None
             if self._legacy_retiring is not None or (legacy_epoch is not None and legacy_epoch != self._legacy_epoch):
                 raise TargetRefused("TMUX_SOCKET_CHANGED")
+            retiring = self._legacy_stale.get(session)
+            if retiring is not None:
+                retired, task = retiring
+                if task is not None:
+                    raise RuntimeError("previous tmux control guard is still retiring")
+                await self._stop_bridge(retired)
+                if retired.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
+                self._legacy_stale.pop(session)
             state = self.states.get(session)
             if state is not None:
-                return state
+                old = state.bridge
+                same_creation = (session_created is None or old._session_created is None
+                                 or session_created == old._session_created)
+                if (same_creation and not old._closed and old.master_fd is not None
+                        and old.process is not None and old._guard_exit_state(old.process) is False):
+                    return state
+                await self._stop_bridge(state)
+                if old.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
 
             target = self.tmux_bin
             if isinstance(target, LegacyTargetBoundary):
@@ -1533,7 +1603,11 @@ class SessionBridgeManager:
             try:
                 await bridge.start()
             except BaseException:
-                await bridge.stop()
+                try:
+                    await bridge.stop()
+                finally:
+                    if bridge.process is not None:
+                        self.states[session] = SessionState(bridge=bridge)
                 raise
             state = SessionState(bridge=bridge)
             self.states[session] = state
@@ -1543,14 +1617,62 @@ class SessionBridgeManager:
         async with self._lock:
             if self._closed:return None
             state=self.states.get(target.key)
-            if state is not None:return state
+            retiring = self._fresh_retiring.get(target.key)
+            if retiring is not None and retiring[1] is not None:
+                raise RuntimeError("previous tmux control guard is still retiring")
+            other_recorders = chain(
+                self.states.items(),
+                ((key, record) for key, (record, _) in self._fresh_retiring.items()),
+            )
+            for other_key, other in other_recorders:
+                if other_key == target.key or other.bridge.process is None:
+                    continue
+                old_target = other.bridge.config.tmux_bin
+                if old_target.pane_id == target.pane_id and old_target.prefix == target.prefix:
+                    raise RuntimeError("previous tmux control guard still owns this pane")
+            if retiring is not None:
+                record, _ = retiring
+                await self._stop_bridge(record)
+                if record.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
+                self._fresh_retiring.pop(target.key)
+            if state is not None:
+                if not state.bridge._closed:return state
+                await self._stop_bridge(state)
+                if state.bridge.process is not None:
+                    raise RuntimeError("previous tmux control guard is still running")
             bridge=SessionTmuxBridge(ControlConfig(host=DEFAULT_HOST,port=0,session=target.name,
                 tmux_bin=target,history_dir=self.history_dir))
-            try:await bridge.start()
+            try:
+                await bridge.start()
             except BaseException:
-                await bridge.stop();raise
+                try:
+                    await bridge.stop()
+                finally:
+                    if bridge.process is not None:
+                        self.states[target.key]=SessionState(bridge=bridge)
+                raise
             state=SessionState(bridge=bridge);self.states[target.key]=state
             return state
+
+    async def _retire_fresh_bridges(self, states: dict[str, SessionState]) -> None:
+        for key, state in states.items():
+            try:
+                await self._stop_bridge(state)
+                if not self._closed and state.bridge.clients:
+                    # A replacement route can reattach the affected tab.
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(state.bridge._broadcast_closed(), timeout=2)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "ORRERY stale recorder cleanup failed for %r", state.bridge.config.session,
+                )
+            finally:
+                async with self._lock:
+                    if state.bridge.process is None:
+                        self._fresh_retiring.pop(key)
+                    else:
+                        self._fresh_retiring[key] = (state, None)
 
     async def _reconcile_fresh(self):
         targets={}
@@ -1572,18 +1694,20 @@ class SessionBridgeManager:
                         targets[target.key]=target
                     except TargetRefused:pass
         except TargetRefused:pass
+        retirement = None
         async with self._lock:
             if self._closed:return
-            stale=[self.states.pop(key) for key in list(self.states) if key not in targets]
-        if stale:
-            invalidate_shared_session_list(self.tmux_bin)
-        for state in stale:
-            await self._stop_bridge(state)
-            if state.bridge.clients:
-                # A new route may be published later. Keep the affected tab
-                # ready to reattach through the same trusted host.
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(state.bridge._broadcast_closed(), timeout=2)
+            stale = {key: self.states.pop(key) for key in tuple(self.states) if key not in targets}
+            stale.update((key, state) for key, (state, task) in self._fresh_retiring.items()
+                         if task is None and (key not in targets
+                                              or getattr(targets[key], "proof", {}).get("ended") is True))
+            if stale:
+                invalidate_shared_session_list(self.tmux_bin)
+                # Transfer ownership before close() can snapshot the registry.
+                retirement = asyncio.create_task(self._retire_fresh_bridges(stale))
+                self._fresh_retiring.update({key: (state, retirement) for key, state in stale.items()})
+        if retirement is not None:
+            await asyncio.shield(retirement)
         for target in targets.values():
             if getattr(target,'proof',{}).get('ended') is True:
                 # Finished recorders have no automatic lifetime after the
@@ -1591,8 +1715,9 @@ class SessionBridgeManager:
                 async with self._lock:
                     state=self.states.get(target.key)
                     if state is not None and not state.bridge.clients:
-                        self.states.pop(target.key)
                         await self._stop_bridge(state)
+                        if state.bridge.process is None:
+                            self.states.pop(target.key)
                 continue
             try:await self._ensure_fresh_bridge(target)
             except (OSError,RuntimeError):continue
@@ -1738,8 +1863,9 @@ class SessionBridgeManager:
             if getattr(current,'proof',{}).get('ended') is not True or any(current.proof.get(k)!=old.proof.get(k) for k in fields):return
             async with self._lock:
                 if self.states.get(session) is state and not state.bridge.clients:
-                    self.states.pop(session)
                     await self._stop_bridge(state)
+                    if state.bridge.process is None:
+                        self.states.pop(session)
             return
         async with self._lock:
             if state is not None and self.states.get(session) is state:
@@ -1753,10 +1879,17 @@ class SessionBridgeManager:
         self,
         peer: WebSocketPeer,
         attached: set[str],
+        *,
+        activity: BackendActivity | None = None,
     ) -> None:
-        for session in list(attached):
-            await self.detach(peer, attached, session)
-        self._legacy_peers.pop(peer, None)
+        try:
+            for session in list(attached):
+                # Shutdown restores remaining claims and stops recorders in parallel.
+                if activity is not None and activity.shutting_down:
+                    break
+                await self.detach(peer, attached, session)
+        finally:
+            self._legacy_peers.pop(peer, None)
 
     async def handle_message(
         self,
@@ -2035,16 +2168,18 @@ class SessionBridgeManager:
     @staticmethod
     async def _stop_bridge(state: SessionState) -> None:
         # Restore only ORRERY-owned windows while the control client is alive.
-        await SessionBridgeManager._restore_claimed_windows(state)
-        if state.claimed_windows:
-            remaining = ", ".join(sorted(state.claimed_windows))
-            print(
-                f"ORRERY window-size restore incomplete for "
-                f"{state.bridge.config.session!r}: {remaining}",
-                file=sys.stderr,
-                flush=True,
-            )
-        await state.bridge.stop()
+        try:
+            await SessionBridgeManager._restore_claimed_windows(state)
+            if state.claimed_windows:
+                remaining = ", ".join(sorted(state.claimed_windows))
+                print(
+                    f"ORRERY window-size restore incomplete for "
+                    f"{state.bridge.config.session!r}: {remaining}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        finally:
+            await state.bridge.stop()
 
     async def close(self) -> None:
         async with self._lock:
@@ -2052,16 +2187,29 @@ class SessionBridgeManager:
             roster_task = self._roster_task
             self._roster_task = None
             states = list(self.states.values()) + [state for state, _ in (self._legacy_retiring or [])]
+            retirements = {task for registry in (self._fresh_retiring, self._legacy_stale)
+                           for _, task in registry.values() if task is not None}
             self.states.clear()
             self._legacy_peers.clear()
-        if roster_task is not None:
-            roster_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await roster_task
-        await asyncio.gather(
-            *(self._stop_bridge(state) for state in states),
-            return_exceptions=True,
-        )
+        try:
+            if roster_task is not None:
+                roster_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await roster_task
+        finally:
+            await asyncio.gather(
+                *(self._stop_bridge(state) for state in states),
+                *(asyncio.shield(retirement) for retirement in retirements),
+                return_exceptions=True,
+            )
+            async with self._lock:
+                remaining = [state for registry in (self._fresh_retiring, self._legacy_stale)
+                             for state, task in registry.values() if task is None]
+                self._fresh_retiring.clear()
+                self._legacy_stale.clear()
+            if remaining:
+                await asyncio.gather(*(self._stop_bridge(state) for state in remaining),
+                                     return_exceptions=True)
 
 
 BRIDGE_MANAGER_KEY = web.AppKey("bridge_manager", SessionBridgeManager)
@@ -2369,6 +2517,27 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         )
 
 
+async def connection_efforts(request: web.Request) -> web.Response:
+    """Save only the declared effort keys of one connection."""
+    try:
+        if request.content_length is None or not 0 < request.content_length <= 65536:
+            raise ValueError
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+    except (ValueError, TypeError):
+        return web.json_response({"ok": False, "error": "Invalid connection settings"}, status=400)
+    http_session = request.app[HTTP_SESSION_KEY]
+    try:
+        async with http_session.post(DASHBOARD_URL + "/api/connection-efforts", json=body,
+                                     headers={"Cache-Control": "no-store"}) as response:
+            payload = await response.read()
+            return web.Response(body=payload, status=response.status,
+                                content_type="application/json")
+    except (ClientError, TimeoutError, OSError):
+        return web.json_response({"ok": False, "error": "dashboard offline"}, status=502)
+
+
 CONVERSATION_DASHBOARD_KEY = web.AppKey("conversation_dashboard", dict)
 CONVERSATION_UNCHANGED_KEY = web.AppKey("conversation_unchanged", UnchangedPolls)
 # Which Mail scope the dashboard reports. A successful answer is trusted for a
@@ -2553,8 +2722,94 @@ def approval_coordinator(request, bridge):
     if coordinator is None:
         async def harness(pane):
             return await approval_harness(request, bridge, pane)
-        coordinator = bridge._approval_coordinator = ApprovalCoordinator(bridge, harness_resolver=harness)
+        coordinator = bridge._approval_coordinator = ApprovalCoordinator(
+            bridge, harness_resolver=harness,
+            record_resolver=lambda pane, partial: approval_record(request, bridge, pane))
     return coordinator
+
+
+async def approval_record(request, bridge, pane):
+    """The sole pending tool call behind a folded Claude Bash dialog.
+
+    It reads the same bound transcript as the History reader. A non-primary
+    pane, a stale binding, a hidden argument or more than one pending call
+    yields no body, so the dialog stays on the terminal path.
+    """
+    if request is None or pane not in bridge.panes:
+        return None
+    primary = min(bridge.panes.values(), key=lambda item: (item.window_index, item.pane_index))
+    if pane != primary.pane_id:
+        return None
+    try:
+        async with asyncio.timeout(3):
+            row = await conversation_bound_row(request, bridge.config.session)
+            manager = await asyncio.to_thread(open_reader, row)
+            reader = await asyncio.to_thread(manager.__enter__)
+            try:
+                def source_version(info):
+                    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+                observed = source_version(os.fstat(reader.fileno()))
+                path = reader.path
+                events = (await asyncio.to_thread(reader.read_page, limit=200)).get('events', [])
+                pending, results = [], set()
+                for event in reversed(events):
+                    step = event.get('step') if isinstance(event, dict) else None
+                    if not isinstance(step, dict):
+                        if event.get('kind') == 'text' and event.get('role') in ('user', 'assistant'):
+                            break
+                        continue
+                    if step.get('phase') == 'result':
+                        results.add(step.get('id'))
+                    elif step.get('phase') == 'call' and event.get('kind') == 'tool' and step.get('id') not in results:
+                        pending.append(event)
+                if len(pending) != 1:
+                    return {'state': 'multiple' if pending else 'none'}
+                event = pending[0]
+                call_id = event['step'].get('id')
+                if not isinstance(call_id, str) or not call_id:
+                    return None
+                artifact, raw_digest = await asyncio.to_thread(reader.record_at, event['id'])
+                payload = artifact.get('payload') if isinstance(artifact, dict) else None
+                if not isinstance(payload, dict) or payload.get('type') != 'function_call':
+                    return None
+                tool, arguments = payload.get('name'), payload.get('arguments')
+                if isinstance(arguments, str):
+                    arguments = json.loads(arguments)
+                command = arguments.get('command') if isinstance(arguments, dict) else None
+                if not isinstance(tool, str) or not isinstance(arguments, dict):
+                    return None
+                body = command if tool == 'Bash' and isinstance(command, str) and command.strip() else \
+                    json.dumps(arguments, ensure_ascii=False, indent=2)
+                if not body.strip() or len(body.encode('utf-8')) > 65536:
+                    return None
+                if source_version(os.fstat(reader.fileno())) != observed:
+                    return None
+
+                def still_current():
+                    try:
+                        current = os.stat(path, follow_symlinks=False)
+                        return stat.S_ISREG(current.st_mode) and source_version(current) == observed
+                    except OSError:
+                        return False
+
+                first = next((line.strip() for line in body.splitlines() if line.strip()), '')
+                binding = (conversation_binding(row), observed[:2], event['id'], call_id, raw_digest.hex())
+                digest = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
+                record = dict(state='ready', name=tool, body=body, digest=digest, still_current=still_current,
+                              summary=tool + (' · ' + first[:120] if first else ''))
+                description = arguments.get('description') if tool == 'Bash' else None
+                if isinstance(description, str) and description.strip():
+                    description = description.strip()
+                    if (len(description.encode('utf-8')) <= 4096
+                            and '\x00' not in description and '\ufffd' not in description):
+                        record['description'] = description
+                return record
+            finally:
+                await asyncio.to_thread(manager.__exit__, None, None, None)
+    except (HistoryUnavailable, OSError, sqlite3.Error, ClientError, asyncio.TimeoutError,
+            ValueError, TypeError, KeyError):
+        return None
 
 
 async def conversation_bound_row(request: web.Request, name: str, not_before: float | None = None) -> dict:
@@ -3448,10 +3703,22 @@ def inject_telemetry_light(payload: bytes, content_type: str) -> bytes:
 SKILL_SOURCES = {
     "claude": {"dir": os.path.expanduser("~/.claude/skills"), "prefix": "/"},
     "codex": {"dir": os.path.expanduser("~/.codex/skills"), "prefix": "$"},
+    # dsh links the product skills and, when available, the Claude personal
+    # skills into its native profile. The personal name wins.
+    "dsh": {"dir": os.path.expanduser("~/.agentstack/skills"),
+            "extra": [os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude") + "/skills"],
+            "prefix": "/"},
+    # Hermes projects only the product skills into its private profile.
+    "hermes": {"dir": os.path.expanduser("~/.agentstack/skills"), "prefix": "/"},
     # Gemini CLI keeps Agent Skills as ~/.gemini/skills/<name>/SKILL.md and
     # runs them with the same slash as Claude.
     "gemini": {"dir": os.path.expanduser("~/.gemini/skills"), "prefix": "/"},
-    "agy": {"dir": os.path.expanduser("~/.gemini/antigravity-cli/skills"), "prefix": "/"},
+    # https://antigravity.google/docs/skills/ and /docs/customization-discovery/
+    # App-wide config first; the two CLI-only roots win on a duplicate name.
+    "agy": {"dir": os.path.expanduser("~/.gemini/config/skills"),
+            "extra": [os.path.expanduser("~/.gemini/skills"),
+                      os.path.expanduser("~/.gemini/antigravity-cli/skills")],
+            "prefix": "/"},
 }
 SKILLS_DIR = SKILL_SOURCES["claude"]["dir"]  # kept: older callers import this
 # Composer autocomplete: REPL builtins each TUI understands besides skills.
@@ -3912,6 +4179,41 @@ CODEX_SKILLS_KEY = web.AppKey('codex_skill_catalog', dict)
 CODEX_SKILLS_LIMIT = web.AppKey('codex_skill_limit', asyncio.Semaphore)
 
 
+async def codex_user_skills(request, name):
+    """Read CODEX_HOME/skills without trusting a browser-supplied path.
+
+    The verified transcript supplies the home when it is available. An
+    unknown transcript falls back to the configured CODEX_HOME or ~/.codex.
+    Only user-level skills are returned; repo-level skills still need the
+    exact workspace match from the native catalog.
+    """
+    from codex_skill_catalog import codex_home
+    home = None
+    if name:
+        try:
+            row = await conversation_bound_row(request, name)
+            path = row.get('transcript_path')
+            if row.get('program') in {'codex', 'codex-cli'} and isinstance(path, str):
+                home = codex_home(path)
+        except (ClientError, HistoryUnavailable, OSError, KeyError, ValueError,
+                TypeError, asyncio.TimeoutError):
+            home = None
+    if home is None:
+        configured = os.environ.get('CODEX_HOME')
+        home = Path(configured).expanduser() if configured else Path.home() / '.codex'
+    found = _collect_skills(str(Path(home) / 'skills'))
+    return [dict(item, kind='skill') for item in found if item.get('kind') == 'skill']
+
+
+def _collect_skill_dirs(roots):
+    found = {}
+    for root in roots:
+        for item in _collect_skills(root):
+            if item.get('kind') == 'skill':
+                found[item['name']] = item
+    return list(found.values())
+
+
 async def serve_skills(request: web.Request) -> web.Response:
     """A scoped native catalog for Codex. Other programs keep their own catalog."""
     from codex_skill_catalog import list_skills
@@ -3925,10 +4227,11 @@ async def serve_skills(request: web.Request) -> web.Response:
     if source is None:
         return web.json_response({"program": program, "prefix": "/", "skills": []})
 
-    items = [dict(entry) for entry in _BUILTIN_SLASH[program]]
+    items = [dict(entry) for entry in _BUILTIN_SLASH.get(program, ())]
     if program == "codex":
         name, pane, instance = (request.query.get(key, '') for key in ('agent', 'paneId', 'incarnation'))
         if not name and not pane and not instance:
+            items.extend(await codex_user_skills(request, None))
             return web.json_response(dict(program=program, prefix='$', skills=items))
         if (not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,95}', name)
                 or not re.fullmatch(r'(?:%[0-9]+|fresh-[a-f0-9]{64}-[0-9]+)', pane)
@@ -3955,9 +4258,11 @@ async def serve_skills(request: web.Request) -> web.Response:
                         cache[key] = (time.monotonic(), context, skills)
                     items.extend(skills)
         except (ClientError, HistoryUnavailable, OSError, KeyError, ValueError, RuntimeError, asyncio.TimeoutError):
-            # Keep builtins available but allow the browser to retry the native
-            # catalog on the next request.
-            return web.json_response(dict(program=program, prefix='$', skills=items), status=503,
+            # The exact workspace match failed. User-level skills do not depend
+            # on cwd, so keep them available; repo-level skills still wait for
+            # the exact native catalog.
+            items.extend(await codex_user_skills(request, name))
+            return web.json_response(dict(program=program, prefix='$', skills=items),
                                      headers={'Cache-Control': 'no-store'})
     else:
         now = time.monotonic()
@@ -3965,7 +4270,7 @@ async def serve_skills(request: web.Request) -> web.Response:
         if cached and now - cached[0] < _SKILLS_CACHE_SECONDS:
             items = cached[1]
         else:
-            items.extend(await asyncio.to_thread(_collect_skills, source["dir"]))
+            items.extend(await asyncio.to_thread(_collect_skill_dirs, [source["dir"], *source.get("extra", [])]))
             _skills_cache[program] = (now, items)
     return web.json_response(dict(program=program, prefix=source["prefix"], skills=items),
                              headers={'Cache-Control': 'no-store'})
@@ -5102,7 +5407,7 @@ def stage_prompt_attachment_path(workspace, source, *, label=None):
 
 async def serve_prompt_attachment(request: web.Request) -> web.Response:
     """Place a selected attachment in the bound pane's workspace."""
-    from conversation_preview import root_path
+    from conversation_preview import attachment_root_path
     from mobile_file import MAX_FILE_BYTES, MAX_FILE_JSON, save_file
     from mobile_image import save_image
     from mobile_input import InputRefused, decode_json
@@ -5146,7 +5451,7 @@ async def serve_prompt_attachment(request: web.Request) -> web.Response:
         return reject('attachment_target_changed', 409)
     try:
         cwd = await pane_probe_cwd(request.app, name, pane)
-        workspace = root_path(str(cwd)) if cwd is not None else None
+        workspace = attachment_root_path(str(cwd)) if cwd is not None else None
         if workspace is None:
             return reject('attachment_workspace_unavailable', 409)
         if kind == 'path':
@@ -6042,13 +6347,13 @@ async def _session_list_refresher(
 
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     response = web.WebSocketResponse(heartbeat=30)
-    await response.prepare(request)
+    activity = request.app.get(BACKEND_ACTIVITY_KEY) or BackendActivity()
+    if not await activity.prepare_websocket(request, response):
+        return response
     peer = WebSocketPeer(response)
     attached: set[str] = set()
     manager = request.app[BRIDGE_MANAGER_KEY]
     tmux_bin = request.app[TMUX_BIN_KEY]
-    activity = request.app.get(BACKEND_ACTIVITY_KEY) or BackendActivity()
-    activity.websockets.add(response)
     action_peers = request.app.get(SESSION_ACTION_PEERS_KEY)
     if action_peers is not None:
         action_peers.add(peer)
@@ -6116,26 +6421,30 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     finally:
         if action_peers is not None:
             action_peers.discard(peer)
-        if refresher is not None:
-            refresher.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await refresher
-        await manager.disconnect(peer, attached)
+        try:
+            if refresher is not None:
+                refresher.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await refresher
+        finally:
+            await manager.disconnect(peer, attached, activity=activity)
     return response
 
 
 async def app_resources(app: web.Application):
     async with ClientSession(timeout=ClientTimeout(total=6)) as session:
         app[HTTP_SESSION_KEY] = session
-        app[BRIDGE_MANAGER_KEY] = SessionBridgeManager(app[TMUX_BIN_KEY])
-        await app[BRIDGE_MANAGER_KEY].start()
+        manager = app[BRIDGE_MANAGER_KEY] = SessionBridgeManager(app[TMUX_BIN_KEY])
         catalog = app[SPAWN_CATALOG_KEY] = SpawnCatalogCache(session, app[TMUX_BIN_KEY])
-        catalog.refresh()
         try:
+            await manager.start()
+            catalog.refresh()
             yield
         finally:
-            await catalog.close()
-            await app[BRIDGE_MANAGER_KEY].close()
+            try:
+                await catalog.close()
+            finally:
+                await manager.close()
 
 
 @web.middleware
@@ -6228,20 +6537,21 @@ async def json_writes_only(request: web.Request, handler):
 
 PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
-    "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "spawn_picker.css", "theme_light.css", "fonts.css",
+    "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
     "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
     "protected_folders.js",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
-    "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "cockpit_tour.js",
+    "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_motion.js",
     "conversation_steps.js", "conversation_steps.css",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
+    "conversation_document_quote.js",
     "reader_approval.js", "reader_approval.css", "reader_activity.js",
     "vendor/xterm-5.5.0/xterm.js", "vendor/xterm-5.5.0/xterm.css",
     "vendor/addon-fit-0.10.0/addon-fit.js",
@@ -6304,13 +6614,13 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
         # this exact pane's current directory against the bound workspace.
         bridge=choice['bridge']
         from types import SimpleNamespace
-        from conversation_preview import workspace, root_path
+        from conversation_preview import workspace, attachment_root_path
         request=SimpleNamespace(app=app)
         try:
             row=await asyncio.wait_for(conversation_bound_row(request,choice['name']),3)
             if choice['ref'] and any(row.get(k)!=v for k,v in choice['ref'].items()):return None
             with open_reader(row) as reader:
-                root=workspace(reader)
+                root=workspace(reader,allow_home=True)
                 if root is None:return None
                 # Do not adopt a transcript that changed bindings while opened.
                 current=await asyncio.wait_for(conversation_bound_row(request,choice['name'],asyncio.get_running_loop().time()),3)
@@ -6319,7 +6629,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
                 location=await bridge.send_command(['display-message','-p','-t',choice['pane_id'],
                                                    '#{pane_current_path}'],timeout=3)
                 if (location is None or not location.ok or location.overflow or len(location.lines)!=1
-                        or root_path(location.lines[0])!=root):return None
+                        or attachment_root_path(location.lines[0])!=root):return None
                 return root
         except (HistoryUnavailable,PreviewUnavailable,OSError,ValueError,RuntimeError,ClientError,asyncio.TimeoutError):return None
     from types import SimpleNamespace
@@ -6372,6 +6682,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/portrait", serve_portrait)
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
+    app.router.add_get("/telemetry/connections", proxy_dashboard)
+    app.router.add_post("/telemetry/connection-efforts", connection_efforts)
     app.router.add_get("/telemetry/spawn-workspace", proxy_dashboard)
     app.router.add_get("/telemetry/suggest-name", proxy_dashboard)
     app.router.add_get("/telemetry/spawn-status", proxy_dashboard)

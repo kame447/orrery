@@ -19,7 +19,7 @@ var ORDER_KEY='oc-settings-order';
 // Draw order for a sheet with no saved order. A block missing from a saved
 // order (an older cockpit, or one whose script mounts late) is appended after
 // the saved ones rather than dropped.
-var BLOCKS=Object.freeze(['text-size','getting-started','appearance','phone','usage','protected-folders','terminal','orrery']);
+var BLOCKS=Object.freeze(['text-size','getting-started','appearance','phone','usage','protected-folders','connections','terminal','orrery']);
 var LABELS=Object.freeze({
   'text-size':'Text size',
   'getting-started':'Getting started',
@@ -27,6 +27,7 @@ var LABELS=Object.freeze({
   'phone':'Phone',
   'usage':'Usage',
   'protected-folders':'Protected folders',
+  'connections':'Connections',
   'terminal':'Terminal',
   'orrery':'Orrery',
 });
@@ -38,7 +39,7 @@ function savedList(value){
 }
 
 /* Saved order first (known ids only, once each), then every block the sheet
-   has today in the order the page draws it. Never loses or invents a block. */
+   has today in the canonical draw order. Never loses or invents a block. */
 function normalizeOrder(value,ids){
   var known=ids||BLOCKS,seen=Object.create(null),out=[];
   (savedList(value)||[]).forEach(function(id){
@@ -108,7 +109,14 @@ function mount(){
   function sectionFor(id){
     return sections().filter(function(s){return s.dataset.settingsBlock===id;})[0]||null;
   }
-  function blockIds(){return sections().map(function(s){return s.dataset.settingsBlock;});}
+  /* The sheet's blocks in canonical draw order, limited to the sections it
+     actually has; a block the page adds on its own keeps its place after. */
+  function blockIds(){
+    var ids=sections().map(function(s){return s.dataset.settingsBlock;});
+    var out=BLOCKS.filter(function(id){return ids.indexOf(id)>=0;});
+    ids.forEach(function(id){if(out.indexOf(id)<0)out.push(id);});
+    return out;
+  }
   function labels(){
     var map=Object.create(null);
     sections().forEach(function(s){

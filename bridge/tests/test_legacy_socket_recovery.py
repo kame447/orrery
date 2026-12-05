@@ -263,6 +263,8 @@ def test_retirement_retries_before_repinning(monkeypatch, tmp_path, retirement_f
             await release.wait()
             if retirement_failure == "stop-error" and not can_stop:
                 raise OSError("stop interrupted")
+            if can_stop:
+                bridge.process = None
 
         monkeypatch.setattr(boundary, "socket_replaced", lambda: True)
         monkeypatch.setattr(boundary, "rebind_server", rebind)
@@ -290,6 +292,71 @@ def test_retirement_retries_before_repinning(monkeypatch, tmp_path, retirement_f
         finally:
             release.set()
             await recovery
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_socket_rebind_waits_for_roster_retirement_guard(monkeypatch, tmp_path):
+    async def scenario():
+        boundary = object.__new__(LegacyTargetBoundary)
+        boundary.generation = 0
+        replaced = False
+        events = []
+        stopping, release, recovery_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        def rebind():
+            events.append("rebound")
+            boundary.generation += 1
+            return True
+
+        async def stop():
+            events.append("stop")
+            if len(events) == 1:
+                stopping.set()
+                await release.wait()
+            else:
+                bridge.process = None
+
+        async def empty_roster(_target):
+            return []
+
+        monkeypatch.setattr(boundary, "socket_replaced", lambda: replaced)
+        monkeypatch.setattr(boundary, "rebind_server", rebind)
+        monkeypatch.setattr(ob, "shared_session_list", empty_roster)
+        monkeypatch.setattr(ob, "invalidate_shared_session_list", lambda _target: recovery_started.set())
+        manager = SessionBridgeManager(boundary, history_dir=tmp_path)
+        bridge = SimpleNamespace(stop=stop, process=object(), clients=set())
+        state = ob.SessionState(bridge=bridge)
+        manager.states["stale"] = state
+
+        async def retire(record):
+            assert record is state
+            await bridge.stop()
+
+        monkeypatch.setattr(manager, "_stop_bridge", retire)
+        roster = asyncio.create_task(manager._reconcile_sessions())
+        recovery = None
+        try:
+            await asyncio.wait_for(stopping.wait(), 2)
+            assert manager._legacy_stale["stale"][0] is state
+            replaced = True
+            recovery = asyncio.create_task(manager._recover_legacy_socket())
+            await asyncio.wait_for(recovery_started.wait(), 2)
+            assert boundary.generation == 0
+            assert not recovery.done()
+            with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
+                await manager._ensure_bridge("stale")
+            release.set()
+            assert await asyncio.wait_for(recovery, 2)
+            await asyncio.wait_for(roster, 2)
+            assert events == ["stop", "stop", "rebound"]
+            assert not manager._legacy_stale
+            assert bridge.process is None
+        finally:
+            release.set()
+            await asyncio.gather(roster, *([recovery] if recovery is not None else []),
+                                 return_exceptions=True)
             await manager.close()
 
     asyncio.run(scenario())

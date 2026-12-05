@@ -1,4 +1,4 @@
-"""Three complete approval menus, observed and answered on the existing bridge."""
+"""Approval menus, including a folded Claude Bash dialog, on the bridge."""
 from __future__ import annotations
 
 import asyncio
@@ -9,8 +9,11 @@ import secrets
 import time
 from pathlib import Path
 
-from question_screen import (panel_candidate, parse_numbered_choice, parse_question,
-                             question_candidate, same_question, valid_choice)
+from pane_submission import SHELLS
+from question_screen import (NUMBERED_HINT, NUMBERED_ROW, SGR, ask_user_frame_candidate, command_matches, join_wrapped_hint, panel_candidate,
+                             parse_ask_user_question, parse_cancel_only,
+                             parse_numbered_choice, parse_question, question_candidate,
+                             same_question, valid_choice)
 
 MAX_BYTES = 65536
 HEADINGS = ('Allow the ', 'Would you like to run the following command?', 'Read outside the working directories')
@@ -20,10 +23,309 @@ READ_CHOICES = ['Yes, and keep allowing any reads outside the working directorie
                 'No, and ask again next time', 'Yes, but ask again next time']
 COMMAND_CHOICES = ['Yes, proceed (y)', None, 'No, and tell Codex what to do differently (esc)']
 OPTION = re.compile(r'^ {0,4}([›❯] )?([1-4])\. (.+)$')
+READ_RULE = re.compile(r'^[─╌]{3,}$')
+READ_LINE = re.compile(r'^Read\((?:~/|/)[^\r\n]+\)$')
+PERMISSION_HEADER = 'Bash command'
+PERMISSION_OPTION = re.compile(r'^( {0,6})([›❯])? ?([1-9])\. (\S.*)$')
+PERMISSION_FOLD = re.compile(r'^ {0,6}[↑↓] ([0-9]+) more lines?$')
+PERMISSION_RULE = re.compile(r'^[─╌\-—_]{3,}$')
+PERMISSION_FOOTER = 'Esc to cancel · Tab to amend'
+AUTO_MODE_RULE = re.compile(r'^Rule .+ overrides auto mode\.$')
+AUTO_MODE_HINT = '/permissions to let auto mode decide'
+HOOK_HEADER = re.compile(r'^\s*[|│]?\s*Hook PreToolUse:([\w.-]+) requires confirmation for this command:\s*$')
+HOOK_TAG = re.compile(r'^\s*\[[^\]]+\]')
+HOOK_TAG_END = re.compile(r'\s*\[[^\]]+\]\s*$')
+COMMAND_PREFIX = re.compile(r'^\s*(?:[|│]\s?)?')
+
+
+STARTUP_HEADER = re.compile(
+    r'^\s*(?:[▐▝▛▜]|Claude Code v\d|Codex(?: CLI)? v?\d|\S+ \d+(?:\.\d+)? · )'
+    r'|^[~/].*$')
+
+
+def _strip_startup_header(lines):
+    index = 0
+    while index < len(lines) and STARTUP_HEADER.match(lines[index]):
+        index += 1
+    return lines[index:]
+
+
+PERMISSION_HEADING = re.compile(
+    r'(?i)^\s*(?:Bash command|Bash|Edit file|Edit|Write file|Write|Read file|Read'
+    r'|Create file|Create|MCP tool|MCP|WebFetch|Fetch|Network request.*'
+    r'|Plan approval|Plan|Do you trust the files in this folder\?)\s*$')
+
+
+def _tool_permission(text, harness):
+    """Check the heading above the same bottom menu that the parser accepted."""
+    if harness != 'claude':
+        return False
+    rows = [line.rstrip() for line in SGR.sub('', text).splitlines()[-96:]]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    end = len(rows)
+    for _ in range(2):
+        if end and NUMBERED_HINT.fullmatch(rows[end - 1]):
+            end -= 1
+    first = end
+    while first and NUMBERED_ROW.fullmatch(rows[first - 1]):
+        first -= 1
+    if first == end:
+        return False
+    window = [line.strip() for line in rows[max(0, first - 12):first] if line.strip()]
+    return any(PERMISSION_HEADING.match(line) for line in window)
+
+
+def _cut_text(value):
+    parts = [value.get('body', '') or '', value.get('context') or '']
+    parts += [str(choice.get('label', '')) for choice in value.get('choices', [])]
+    return any('…' in part or '...' in part for part in parts)
+
+
+def _parse_read_menu(lines, text):
+    """The Claude read menu, including its ruled, explained and wrapped form."""
+    opt = next((i for i, line in enumerate(lines) if OPTION.fullmatch(line)), None)
+    if opt is None:
+        return None
+    blocks = []
+    for row in lines[opt:]:
+        if not row:
+            continue
+        if match := OPTION.fullmatch(row):
+            if int(match[2]) != len(blocks) + 1:
+                return None
+            blocks.append(dict(match=match, label=match[3].strip()))
+        elif blocks and len(row) - len(row.lstrip(' ')) >= blocks[-1]['match'].start(3):
+            blocks[-1]['label'] += ' ' + row.strip()
+        else:
+            return None
+    if not 3 <= len(blocks) <= 4:
+        return None
+    selected = [int(block['match'][2]) for block in blocks if block['match'][1]]
+    if len(selected) != 1:
+        return None
+    labels = [block['label'] for block in blocks]
+    if labels != READ_CHOICES:
+        return None
+    body = [line.strip() for line in lines[:opt] if line.strip()]
+    if not body or body[0] != HEADINGS[2]:
+        return None
+    reads = [line for line in body if READ_LINE.fullmatch(line)]
+    if len(reads) != 1 or body[-1] != 'Allow this read outside the working directories?':
+        return None
+    context = [line for line in body[1:-1] if line != reads[0] and not READ_RULE.fullmatch(line)]
+    if any(not line or '│' in line or len(line) > 500 for line in context):
+        return None
+    heading, read, question = HEADINGS[2], reads[0], body[-1]
+    return dict(kind='read', text=text.strip(), body='\n'.join([heading, read, question]),
+                selected=selected[0], default=4, summary=read,
+                context='\n'.join(context) or None,
+                choices=[dict(id=i + 1, label=label) for i, label in enumerate(labels)])
+
+
+def _rows(text):
+    return [line.rstrip() for line in re.sub(r'\x1b\[[0-9;:]*m', '', text).splitlines()]
+
+
+def _visible(row):
+    value = COMMAND_PREFIX.sub('', row).strip()
+    return '' if value in ('…', '...') else value
+
+
+def _without_auto_mode_notice(rows):
+    """Drop each two-line auto mode note that a rule introduces.
+
+    The note explains why auto mode asked; it belongs to neither the command
+    nor a hook reason, and it may sit before or after the hook block. Only
+    this exact shape is removed, so an unknown note keeps the fail-closed path.
+    """
+    result, after_rule, index = [], False, 0
+    while index < len(rows):
+        row = rows[index]
+        if not row.strip():
+            result.append(row)
+            index += 1
+            continue
+        if (after_rule and AUTO_MODE_RULE.fullmatch(row.strip())
+                and index + 1 < len(rows) and rows[index + 1].strip() == AUTO_MODE_HINT):
+            index += 2
+            continue
+        result.append(row)
+        after_rule = bool(PERMISSION_RULE.fullmatch(row.strip()))
+        index += 1
+    return result
+
+
+def parse_permission_screen(text, harness, command):
+    """Read a Claude Bash dialog. Only a folded dialog needs the record.
+
+    Codex elides arguments and has no call phase; dsh and Hermes have records
+    but different dialog shapes without a parser yet; Antigravity publishes
+    no pending call.
+    """
+    if harness is None and command in ('claude', 'codex'):
+        harness = command
+    if (harness != 'claude' or not command_matches(command, harness)
+            or not isinstance(text, str) or len(text.encode('utf-8')) > MAX_BYTES
+            or '\x00' in text or '\ufffd' in text):
+        return None
+    rows = _rows(text)
+    while rows and not rows[-1].strip():
+        rows.pop()
+    if not rows or rows[-1].strip() != PERMISSION_FOOTER:
+        return None
+    end = len(rows) - 1
+    while end and (not rows[end - 1].strip() or PERMISSION_FOLD.fullmatch(rows[end - 1])):
+        end -= 1
+    options, index = [], end - 1
+    while index >= 0 and (match := PERMISSION_OPTION.fullmatch(rows[index])):
+        options.insert(0, match);index -= 1
+    selected = [int(m[3]) for m in options if m[2]]
+    if (not 2 <= len(options) <= 4 or [int(m[3]) for m in options] != list(range(1, len(options) + 1))
+            or len(selected) != 1):
+        return None
+    prompt = index
+    while prompt >= 0 and not rows[prompt].strip():
+        prompt -= 1
+    if prompt < 0 or rows[prompt].strip() != 'Do you want to proceed?':
+        return None
+    header = next((row for row in range(prompt - 1, -1, -1) if rows[row].strip() == PERMISSION_HEADER), None)
+    if header is not None and header and rows[header - 1].strip() and not PERMISSION_RULE.fullmatch(rows[header - 1].strip()):
+        return None
+    block = rows[(header + 1 if header is not None else 0):prompt]
+    block = _without_auto_mode_notice(block)
+    hook_at, hook_match, after_rule = None, None, False
+    for index, row in enumerate(block):
+        if PERMISSION_RULE.fullmatch(row.strip()):
+            after_rule = True
+        elif after_rule and (match := HOOK_HEADER.match(row)):
+            hook_at, hook_match = index, match;break
+        elif row.strip():
+            after_rule = False
+    command_rows = block if hook_at is None else block[:hook_at]
+    hook_rows = [] if hook_at is None else block[hook_at + 1:]
+    command = [_visible(row) for row in command_rows if not PERMISSION_RULE.fullmatch(row.strip())]
+    hook = '\n'.join(line for line in (HOOK_TAG_END.sub('', _visible(row)).strip() for row in hook_rows
+                                       if not HOOK_TAG.match(row.strip()) and not PERMISSION_RULE.fullmatch(row.strip()))
+                      if line) or None
+    command = [line for line in command if line]
+    if not command or header is None and (hook_match is None or hook_match[1] != 'Bash'):
+        return None
+    split = {}
+    if header is not None:
+        # A Bash dialog prints the description above the first rule and the
+        # command below it. Keep both halves only when each one is visible.
+        rule = next((index for index, row in enumerate(command_rows)
+                     if PERMISSION_RULE.fullmatch(row.strip())), None)
+        if rule is not None:
+            description_lines = [line for line in (_visible(row) for row in command_rows[:rule]) if line]
+            command_lines = [line for line in (_visible(row) for row in command_rows[rule + 1:]
+                                               if not PERMISSION_RULE.fullmatch(row.strip())) if line]
+            if description_lines and command_lines:
+                split = dict(description_lines=description_lines, command_lines=command_lines)
+    labels = [match[4].strip() for match in options]
+    fold = next((int(match[1]) for row in rows if (match := PERMISSION_FOLD.fullmatch(row))), None)
+    return dict(kind='permission', harness='claude', tool='Bash', title=PERMISSION_HEADER,
+                header=header is not None, fold=fold,
+                prompt='Do you want to proceed?', selected=selected[0], default=1,
+                folded=fold is not None,
+                hook=hook, visible=command, body='\n'.join(command),
+                summary='Bash · ' + command[0],
+                choices=[dict(id=index + 1, label=label,
+                              **({'tell': True} if 'tell Claude' in label else {}))
+                         for index, label in enumerate(labels)],
+                **split)
+
+
+def _grow(record, lines, start, step):
+    limit = len(lines) - start if step > 0 else start
+    for count in range(1, min(8, limit) + 1):
+        part = lines[start:start + count] if step > 0 else lines[start - count:start]
+        if record in (''.join(part), ' '.join(part)):
+            return count
+    return 0
+
+
+def _complete(recorded, visible):
+    ri = vi = 0
+    while vi < len(visible) and ri < len(recorded):
+        count = _grow(recorded[ri], visible, vi, 1)
+        if not count:
+            return False
+        vi += count;ri += 1
+    return vi == len(visible) and ri == len(recorded)
+
+
+def _pinned(partial, recorded, visible):
+    """Compare the recorded lines with the visible ones at a fixed end."""
+    if not recorded or not visible:
+        return False
+    if not partial.get('header'):
+        # The hidden rows are above the screen: visible is a suffix. The
+        # fold count also bounds the hidden command lines (header/rules = 4).
+        hidden = len(recorded) - len(visible)
+        if hidden != (partial.get('fold') or 0) - 4 or hidden < 0:
+            return False
+        return any(_complete(recorded[start:], visible) for start in range(len(recorded)))
+    ri = vi = 0
+    while vi < len(visible) and ri < len(recorded):
+        count = _grow(recorded[ri], visible, vi, 1)
+        if not count:
+            break
+        vi += count;ri += 1
+    if vi == len(visible):
+        return ri == len(recorded)
+    rj, vj = len(recorded) - 1, len(visible)
+    while vj > 0 and rj >= 0:
+        count = _grow(recorded[rj], visible, vj, -1)
+        if not count:
+            break
+        vj -= count;rj -= 1
+    return vj == vi and ri >= 1 and rj < len(recorded) - 1 and rj + 1 >= ri
+
+
+def permission_matches(partial, record):
+    """A visible dialog must pin the recorded command at a fixed end."""
+    if not isinstance(record, dict):
+        return False
+    body = record.get('body')
+    if record.get('name') != partial['tool'] or not isinstance(body, str):
+        return False
+    recorded = [line.strip() for line in body.splitlines() if line.strip()]
+    visible = [line.strip() for line in partial['visible'] if line.strip()]
+    if _pinned(partial, recorded, visible):
+        return True
+    # The screen prints the Bash description above the first rule while the
+    # record keeps it apart from the command. Split the frame only when the
+    # record carries a description, and pin both halves.
+    description = record.get('description')
+    description_lines = [line.strip() for line in partial.get('description_lines') or [] if line.strip()]
+    command_lines = [line.strip() for line in partial.get('command_lines') or [] if line.strip()]
+    if (not isinstance(description, str) or not description.strip()
+            or not description_lines or not command_lines):
+        return False
+    if not _complete([description.strip()], description_lines):
+        return False
+    return _pinned(partial, recorded, command_lines)
 
 
 class ApprovalNotSent(RuntimeError):
     """Admission failed before the first possible key byte."""
+
+    @property
+    def reason(self):
+        code = str(self)
+        if code in {'target_unavailable', 'admission_refused', 'foreground_metadata_unavailable',
+                    'foreground_changed', 'screen_revision_changed'}:
+            return code
+        return None
+
+
+def _cancel_only(text, harness, command):
+    value = parse_cancel_only(text, harness, command)
+    if value:
+        value['default'] = 0
+    return value
 
 
 def parse_screen(text, command, harness=None):
@@ -37,42 +339,69 @@ def parse_screen(text, command, harness=None):
         return None
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
+    if ask_user_frame_candidate(text):
+        if harness != "claude" or not command_matches(command, harness):
+            return None
+        numbered = parse_ask_user_question(text, harness)
+        if not numbered:
+            return _cancel_only(text, harness, command)
+        numbered.update(default=numbered["selected"], summary=numbered["body"])
+        return numbered
     numbered = parse_numbered_choice(text, harness)
     if numbered:
+        if _tool_permission(text, harness) or _cut_text(numbered):
+            return _cancel_only(text, harness, command)
         numbered.update(default=numbered['selected'], summary=numbered['body'])
         return numbered
     lines = [line.rstrip() for line in text.splitlines()]
-    if len(lines) > 256 or any(c in text for c in ('…', '...', '\ufffd', '\x00')):
+    if len(lines) > 256 or any(c in text for c in ('\ufffd', '\x00')):
         return None
     starts = [i for i, line in enumerate(lines) if len(line)-len(line.lstrip(' '))<=2 and line.lstrip(' ').startswith(HEADINGS)]
     if len(starts) != 1:
-        return None
-    prefix = [line.strip() for line in lines[:starts[0]] if line.strip()]
+        return _cancel_only(text, harness, command)
+    prefix = _strip_startup_header([line.strip() for line in lines[:starts[0]] if line.strip()])
     lines = lines[starts[0]:]
     while lines and not lines[-1]:
         lines.pop()
     if not lines:
         return None
-    footer = lines.pop().strip()
-    if harness not in ('codex', 'claude') or command not in (harness, 'node'):
+    # The startup header above the heading may shorten a path with "...";
+    # anything cut inside the menu itself cannot be reviewed safely.
+    if any(c in line for line in lines for c in ('…', '...')):
         return None
+    join_wrapped_hint(lines)
+    footer = lines.pop().strip()
+    if harness not in ('codex', 'claude') or not command_matches(command, harness):
+        return None
+    rules = []
+    for line in reversed(prefix):
+        if not READ_RULE.fullmatch(line):
+            break
+        rules.append(line)
+    if (harness == 'claude' and rules
+            and footer == 'Esc to cancel · Tab to amend' and lines[0].strip() == HEADINGS[2]):
+        read = _parse_read_menu(lines, text)
+        if read:
+            return read
     options = [(i, OPTION.fullmatch(line)) for i, line in enumerate(lines)]
     options = [(i, m) for i, m in options if m]
     if len(options) not in (3, 4):
-        return None
+        return _cancel_only(text, harness, command)
     if [int(m[2]) for _, m in options] != list(range(1, len(options) + 1)):
-        return None
+        return _cancel_only(text, harness, command)
     # Unknown text between or after options may be a hidden item or a new prompt.
     allowed = {i for i, _ in options}
     if any(line and i not in allowed for i, line in enumerate(lines) if i >= options[0][0]):
-        return None
+        return _cancel_only(text, harness, command)
     selected = [int(m[2]) for _, m in options if m[1]]
     if len(selected) != 1:
-        return None
+        return _cancel_only(text, harness, command)
     labels = [m[3] for _, m in options]
+    if any(c in label for label in labels for c in ('…', '...')):
+        return None
     body = [line.lstrip(' ') for line in lines[:options[0][0]] if line]
     if not body:
-        return None
+        return _cancel_only(text, harness, command)
     kind = None
     if (harness == 'codex' and prefix == ['Field 1/1'] and footer == 'enter to submit | esc to cancel'
             and re.fullmatch(r'Allow the [\w.-]+ MCP server to run tool "[\w.-]+"\?', body[0])):
@@ -100,7 +429,7 @@ def parse_screen(text, command, harness=None):
                 and body[2] == 'Allow this read outside the working directories?' and labels == READ_CHOICES):
             kind = 'read'
     if kind is None:
-        return None
+        return _cancel_only(text, harness, command)
     return dict(kind=kind, text=text.strip(), body='\n'.join(body), selected=selected[0], default=4 if kind == 'read' else 1,
                 summary=body[1] if kind == 'read' else body[3][2:] if kind == 'command' else re.search(r'tool "([^"]+)"', body[0])[1]+'('+', '.join(body[1:])+')',
                 choices=[dict(id=i + 1, label=label) for i, label in enumerate(labels)])
@@ -108,9 +437,10 @@ def parse_screen(text, command, harness=None):
 
 class ApprovalCoordinator:
     """Tokens and receipts belong to one bridge incarnation, across its tabs."""
-    def __init__(self, bridge, *, harness_resolver=None):
+    def __init__(self, bridge, *, harness_resolver=None, record_resolver=None):
         self.bridge = bridge
         self.harness_resolver = harness_resolver
+        self.record_resolver = record_resolver
         self.screens = {}
         self.tokens = {}
         self.receipts = {}
@@ -120,13 +450,20 @@ class ApprovalCoordinator:
         b = self.bridge
         return pane in b.panes and not b._closed and b.master_fd is not None
 
-    def _digest(self, snapshot):
+    def _digest(self, snapshot, parsed=None):
         b = self.bridge
         fields = snapshot
-        if (question := self._parse(snapshot)) and question['kind'] == 'question':
+        parsed = parsed if parsed is not None else self._parse(snapshot)
+        if parsed and parsed['kind'] == 'question':
             # The countdown and unrelated history can redraw without changing
             # the current question. The identity, options and draft still bind it.
-            fields = [snapshot['identity'], question]
+            fields = [snapshot['identity'], parsed]
+        elif parsed and parsed['kind'] == 'permission':
+            # The folded screen may not change while another pending call
+            # becomes the one a fresh inspect would use.
+            fields = [snapshot['identity'], parsed['body'], parsed.get('record_digest'),
+                      parsed['selected'], tuple(c['label'] for c in parsed['choices']),
+                      parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
     async def _capture(self, pane):
@@ -137,10 +474,17 @@ class ApprovalCoordinator:
             snapshot = await self.bridge.approval_capture_locked(pane)
             if harness in ('codex', 'dsh', 'agy', 'claude') and panel_candidate(snapshot['text']):
                 snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
+        if (harness == 'claude' and snapshot['command'] in SHELLS
+                and parse_permission_screen(snapshot['text'], harness, harness)):
+            # The screen selects the proof to request; only a live foreground
+            # process can authorize using the Claude parser for this shell.
+            snapshot = await self.bridge.approval_capture_locked(pane, wrapped_claude=True)
         return dict(snapshot, harness=harness)
 
     @staticmethod
     def _parse(snapshot):
+        if parse_permission_screen(snapshot['text'], snapshot.get('harness'), snapshot['command']):
+            return None
         return parse_screen(snapshot['text'], snapshot['command'], snapshot.get('harness'))
 
     @staticmethod
@@ -148,24 +492,58 @@ class ApprovalCoordinator:
         # Numbered dialogs can share a prompt and options but identify a
         # different resource in their detail lines. Keep those details bound
         # to the receipt without treating focus or redraws as new requests.
-        return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
-                parsed.get('position'), parsed.get('context'))
+        descriptions = (tuple(c.get("description") for c in parsed["choices"])
+                        if parsed["kind"] == "question" and parsed.get("harness") == "claude" else ())
+        return (parsed["kind"], parsed["body"], tuple(c["label"] for c in parsed["choices"]),
+                parsed.get("position"), parsed.get("context"), descriptions, parsed.get("record_digest"))
 
     @staticmethod
     def _ready(token, parsed):
-        result = dict(state='ready', token=token, **{k: v for k, v in parsed.items() if k != 'draft'})
+        result = dict(state='ready', token=token, **{k: v for k, v in parsed.items()
+                                                   if k not in {'draft', '_record_current'}})
         if parsed['kind'] == 'question':
             result['draft_empty'] = not parsed['draft']
         return result
 
-    def _view(self, pane, owner, snapshot):
-        digest = self._digest(snapshot)
+    async def _permission(self, pane, snapshot):
+        """A complete dialog needs no record; a folded one needs its head/tail."""
+        partial = parse_permission_screen(snapshot['text'], snapshot.get('harness'), snapshot.get('command'))
+        if partial is None:
+            return None, None
+        record = None
+        if self.record_resolver is not None:
+            try:
+                record = await self.record_resolver(pane, partial)
+            except (Exception, asyncio.CancelledError):
+                record = None
+        state = record.get('state') if isinstance(record, dict) else None
+        if state == 'ready':
+            if (isinstance(record.get('digest'), str) and record['digest']
+                    and permission_matches(partial, record)):
+                return dict(partial, body=record['body'], reason=partial['hook'],
+                            record_digest=record.get('digest'),
+                            _record_current=record.get('still_current'),
+                            summary=record.get('summary') or partial['summary']), None
+            message = 'the recorded command does not match this screen'
+        else:
+            message = {'multiple': 'more than one tool call is waiting',
+                       'none': 'no pending tool call is recorded'}.get(state, 'the recorded command is unavailable')
+        return None, dict(partial, state='terminal', reason=partial['hook'], body='',
+                         message='Approval needs terminal review — ' + message, choices=[])
+
+    async def _view(self, pane, owner, snapshot):
         row = self.screens.get(pane)
+        parsed = self._parse(snapshot)
+        failed = None
+        if parsed is None:
+            parsed, failed = await self._permission(pane, snapshot)
+        digest = self._digest(snapshot, parsed)
         if row is None or row['digest'] != digest:
             row = dict(digest=digest, snapshot=snapshot, used=False, result=None)
             self.screens[pane] = row
-        parsed = self._parse(snapshot)
-        if not parsed:
+        if parsed is None:
+            if failed is not None:
+                return failed
             candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', snapshot['text'])
             candidate = candidate or question_candidate(snapshot['text'])
             if not candidate:
@@ -179,6 +557,7 @@ class ApprovalCoordinator:
             return dict(previous[1]['result'] or dict(state='unknown', message='Outcome unknown — check terminal'))
         if row['used']:
             return dict(row['result'] or dict(state='unknown', message='Outcome unknown — check terminal'))
+        row['parsed'] = parsed
         # Re-inspecting a stable screen must not invalidate another tab's token.
         for token, item in self.tokens.items():
             if item['row'] is row and item['owner'] is owner:
@@ -196,11 +575,11 @@ class ApprovalCoordinator:
                     if not self._valid(pane):
                         return dict(state='unavailable', message='Pane unavailable')
                     snapshot = await self._capture(pane)
-                    return self._view(pane, owner, snapshot)
+                    return await self._view(pane, owner, snapshot)
         except (Exception, asyncio.CancelledError):
             return dict(state='unavailable', message='Pane unavailable')
 
-    def _log(self, pane, operation, choice, keys, state):
+    def _log(self, pane, operation, choice, keys, state, record_digest=None, *, refusal_reason=None):
         try:
             folder = self.bridge.config.history_dir
             if folder is None:
@@ -209,6 +588,10 @@ class ApprovalCoordinator:
             folder = Path(folder);folder.mkdir(parents=True, exist_ok=True)
             row = dict(ts=time.time(), pane=pane, incarnation=self.bridge._incarnation,
                        operation=operation, choice=choice, keys=keys, state=state)
+            if record_digest:
+                row['record_digest'] = record_digest
+            if refusal_reason:
+                row['refusal_reason'] = refusal_reason
             with (folder / 'approval-actions.jsonl').open('a', encoding='utf-8') as out:
                 out.write(json.dumps(row) + '\n')
             return False
@@ -315,13 +698,34 @@ class ApprovalCoordinator:
                 raise
             raise RuntimeError('question input already started') from None
 
+    async def _redrawn_permission_keys(self, pane, keys, snapshot, row, *, proof, check, current):
+        if self.harness_resolver and await self.harness_resolver(pane) != snapshot['harness']:
+            raise ApprovalNotSent('admission_refused')
+        if check is not None and not await check():
+            raise ApprovalNotSent('admission_refused')
+        refreshed, _ = await self._permission(pane, snapshot)
+        if (not refreshed or not refreshed['record_digest'] or not callable(refreshed['_record_current'])
+                or self._digest(snapshot, refreshed) != row['digest']):
+            raise ApprovalNotSent('screen_revision_changed')
+        expected = parse_permission_screen(snapshot['text'], snapshot['harness'], snapshot['command'])
+
+        def screen_matches(text):
+            return parse_permission_screen(text, snapshot['harness'], snapshot['command']) == expected
+
+        def still_current():
+            return current() and refreshed['_record_current']()
+
+        await self.bridge.approval_keys_locked(
+            pane, keys, proof=proof, redraw=(snapshot['identity'], screen_matches, still_current))
+
     async def answer(self, pane, owner, token, choice, operation, *, proof=None, text=None,
                      check=None, claim=None, valid=None):
         if (not isinstance(operation, str) or not re.fullmatch(r'[\w-]{1,96}', operation)
                 or not isinstance(token, str) or not valid_choice(choice)):
             return dict(state='refused', message='Response not sent — invalid request')
         receipt_key = (owner, operation)
-        started = False;row = None;keys = []
+        started = False;row = None;keys = [];record_digest = None
+        refusal_reason = None
         try:
             async with asyncio.timeout(5):
                 async with self.bridge._write_lock:
@@ -337,12 +741,15 @@ class ApprovalCoordinator:
                     if not self._valid(pane):
                         return dict(state='unavailable', message='Pane unavailable')
                     snapshot = await self._capture(pane)
-                    if self._digest(snapshot) != row['digest']:
-                        self._view(pane, owner, snapshot)
-                        return dict(state='changed', message='Approval changed — review again')
                     parsed = self._parse(snapshot)
+                    if parsed is None:
+                        parsed, _ = await self._permission(pane, snapshot)
+                    if self._digest(snapshot, parsed) != row['digest']:
+                        await self._view(pane, owner, snapshot)
+                        return dict(state='changed', message='Approval changed — review again')
                     if not parsed:
                         return dict(state='refused', message='Response not sent — panel changed')
+                    record_digest = parsed.get('record_digest')
                     is_question = parsed['kind'] == 'question'
                     freeform = is_question and parsed['mode'] == 'other'
                     multiple = is_question and parsed['multiple'] and not freeform
@@ -351,6 +758,8 @@ class ApprovalCoordinator:
                     if (multiple != isinstance(choice, list) or
                             (choice != 0 if freeform else len(options) != len(requested))):
                         return dict(state='refused', message='Response not sent — invalid choice')
+                    if any(option.get('input') for option in options):
+                        return dict(state='refused', message='This choice needs text — answer in Terminal')
                     raw = None
                     if is_question:
                         if parsed['draft']:
@@ -368,6 +777,8 @@ class ApprovalCoordinator:
                         return dict(state='refused', message='This approval only accepts a choice')
                     elif parsed['kind'] == 'command':
                         keys = [['y'], ['p'], ['Escape']][choice - 1]
+                    elif parsed['kind'] == 'cancel':
+                        keys = ['Escape']
                     else:
                         keys = self._move(parsed['selected'], choice) + ['Enter']
                     # Consume across tabs before the first possible key write.
@@ -376,27 +787,47 @@ class ApprovalCoordinator:
                     if claim is not None and not claim():
                         return dict(state='refused', message='Response not sent — input expired')
                     row['used'] = True
-                    warning = self._log(pane, operation, choice, keys, 'dispatching')
+                    warning = self._log(pane, operation, choice, keys, 'dispatching', record_digest)
                     started = True
                     if is_question:
                         await self._question_keys(pane, snapshot, parsed, choice, keys, raw, proof, valid)
                     else:
-                        await self.bridge.approval_keys_locked(pane, keys, proof=proof)
+                        def current():
+                            return (self._valid(pane) and self.screens.get(pane) is row
+                                    and self.tokens.get(token) is item and row['used']
+                                    and self.bridge._incarnation == item['incarnation']
+                                    and (valid is None or valid()))
+
+                        record_current = parsed.get('_record_current')
+                        guard = ({'authorize': lambda: current() and record_current()}
+                                 if callable(record_current) else {})
+                        try:
+                            await self.bridge.approval_keys_locked(pane, keys, proof=proof, **guard)
+                        except ApprovalNotSent as exc:
+                            if (exc.reason != 'screen_revision_changed' or parsed['kind'] != 'permission'
+                                    or not isinstance(snapshot['identity'][-1], tuple)):
+                                raise
+
+                            await self._redrawn_permission_keys(
+                                pane, keys, snapshot, row, proof=proof, check=check, current=current)
                     result = dict(state='sent', message='Response sent · Waiting for terminal', logWarning=warning)
-        except ApprovalNotSent:
+        except ApprovalNotSent as exc:
             # Admission/revision checks failed before any possible key byte.
             # A fresh inspect may offer this unchanged approval again.
             if row is not None:
                 row['used'] = False
+            refusal_reason = exc.reason
             result = dict(state='refused', message='Response not sent — terminal changed or input refused', retryable=True)
         except (Exception, asyncio.CancelledError):
             result = dict(state='unknown' if started else 'refused',
                           message='Outcome unknown — check terminal' if started else 'Response not sent', retryable=not started)
         if row is not None and started:
-            result['logWarning'] = self._log(pane, operation, choice, keys, result['state']) or result.get('logWarning', False)
+            log_warning = self._log(pane, operation, choice, keys, result['state'], record_digest,
+                                    refusal_reason=refusal_reason)
+            result['logWarning'] = log_warning or result.get('logWarning', False)
         if row is not None and row['used']:
             row['result'] = result
-            parsed = self._parse(row['snapshot'])
+            parsed = row.get('parsed')
             content = self._content(parsed)
             self.answered[pane] = (content, row)
         if len(self.receipts) >= 512:
