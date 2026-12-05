@@ -32,6 +32,7 @@ import sys
 import time
 import weakref
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
@@ -3578,6 +3579,44 @@ async def log_unrouted_prompt(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
+async def proxy_travel_mode(request: web.Request) -> web.Response:
+    """Forward the local cockpit's fixed power control to local Telemetry."""
+    def reply(payload, status):
+        return web.json_response(payload, status=status, headers={'Cache-Control': 'no-store'})
+
+    posting = request.method == 'POST'
+    if (not request.remote or not ip_address(request.remote).is_loopback
+            or not request_from_own_page(request, allow_navigation=False)
+            or posting and request.headers.get('Origin') != f'http://{request.host}'):
+        return reply({'ok': False, 'error': 'local_browser_required'}, 403)
+    if request.query_string:
+        return reply({'ok': False, 'error': 'invalid_request'}, 400)
+    unavailable = {'ok': False, 'error': 'telemetry_unavailable'}
+    # Match only local bases. Never send the write through a redirect or to a
+    # configured LAN/VPN dashboard.
+    if not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}', DASHBOARD_URL):
+        return reply(unavailable, 503)
+    options = {'headers': {'Origin': DASHBOARD_URL}}
+    if posting:
+        if (request.content_length is None or not 0 < request.content_length <= 128
+                or 'Transfer-Encoding' in request.headers):
+            return reply({'ok': False, 'error': 'invalid_request'}, 400)
+        options['data'] = await request.read()
+        options['headers']['Content-Type'] = 'application/json'
+    try:
+        async with request.app[HTTP_SESSION_KEY].request(
+                request.method, DASHBOARD_URL + '/api/travel-mode',
+                timeout=ClientTimeout(total=15 if posting else 6), allow_redirects=False,
+                **options) as response:
+            if response.status in {200, 400, 409}:
+                payload = await response.json()
+                if isinstance(payload, dict):
+                    return reply(payload, response.status)
+    except (ClientError, ValueError, asyncio.TimeoutError):
+        pass
+    return reply(unavailable, 503)
+
+
 async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     """Same-origin embed support: forward /network/*, /api/*, /assets/* to :8770.
 
@@ -3590,6 +3629,8 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
         target = "/" + tail
     else:
         target = request.path
+    if target == '/api/travel-mode':
+        return web.json_response({'ok': False, 'error': 'not_found'}, status=404)
     url = DASHBOARD_URL + target
     if request.query_string:
         url += "?" + request.query_string
@@ -6542,7 +6583,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
-    "protected_folders.js",
+    "protected_folders.js", "travel_mode.js",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
@@ -6683,6 +6724,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
     app.router.add_get("/telemetry/connections", proxy_dashboard)
+    app.router.add_get("/telemetry/travel-mode", proxy_travel_mode, allow_head=False)
+    app.router.add_post("/telemetry/travel-mode", proxy_travel_mode)
     app.router.add_post("/telemetry/connection-efforts", connection_efforts)
     app.router.add_get("/telemetry/spawn-workspace", proxy_dashboard)
     app.router.add_get("/telemetry/suggest-name", proxy_dashboard)
