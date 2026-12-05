@@ -2013,6 +2013,29 @@
       <div class="settings-section-title" id="phoneSettingsTitle">Phone<span class="phone-badge" id="phoneBadge" hidden></span></div>
       <div id="phoneSettings"><div class="settings-help">Checking phone access…</div></div>
     </section>
+    <section data-settings-block="power" data-settings-label="Power" aria-labelledby="powerSettingsTitle">
+      <div class="settings-section-title" id="powerSettingsTitle">Power</div>
+      <div class="settings-row">
+        <div class="settings-row-name">Keep awake</div>
+        <div id="travelModeState" class="settings-row-name" role="status">Checking Telemetry…</div>
+        <div id="travelModePower" class="settings-help"></div>
+        <div id="travelModeRemaining" class="settings-help"></div>
+        <div id="travelModeReason" class="settings-help" role="status"></div>
+      </div>
+      <div class="settings-row">
+        <label class="settings-row-name" for="travelModeMinutes">Duration (minutes)</label>
+        <input class="settings-select" id="travelModeMinutes" type="number" min="1" max="120" step="1" value="60" disabled>
+        <div class="settings-choice-row">
+          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStart" type="button" disabled>Prevent idle sleep</button>
+          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStop" type="button" disabled>Stop now</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-row-name">Closed-display on battery</div>
+        <div class="settings-help" id="travelModeClosedInfo">Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.</div>
+        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeClosed" type="button" hidden disabled>Start closed-display simulation</button>
+      </div>
+    </section>
     <section data-settings-block="usage" data-settings-label="Usage" aria-labelledby="usageSettingsTitle">
       <div class="settings-section-title" id="usageSettingsTitle">Usage</div>
       <div class="settings-help">Choose which providers appear in the header and its usage details.</div>
@@ -12309,6 +12332,7 @@ const openMailFilePreview=(()=>{
 <script src="protected_folders.js"></script>
 <script src="tooltip.js"></script>
 <script src="settings_rail.js"></script>
+<script src="travel_mode.js"></script>
 <script>
 /* The Reader loads its view and starts history reads only when enabled. */
 const conversationView=(()=>{
