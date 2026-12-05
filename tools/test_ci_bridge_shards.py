@@ -103,3 +103,33 @@ def test_profile_is_advisory_and_rejects_invalid_values(tmp_path):
         path.write_text(json.dumps({"files": {"test_a.py": value}}))
         with pytest.raises(ValueError, match="profile"):
             load_profile(path)
+
+
+@pytest.mark.parametrize("fault, message", [
+    ("missing", "missing or duplicate shard evidence"),
+    ("revision", "revision mismatch"),
+    ("failed", "collection mismatch or pytest failure"),
+    ("overlap", "shards overlap or fail to cover"),
+    ("collection", "collection mismatch"),
+])
+def test_aggregate_fails_closed(monkeypatch, fault, message):
+    monkeypatch.setenv("GITHUB_SHA", "expected")
+    records = [
+        {"index": i, "count": 2, "sha": "expected",
+         "collected": ["a", "b"], "selected": [node],
+         "terminal": [[node, "passed"]], "exitstatus": 0, "seconds": 1}
+        for i, node in enumerate(["a", "b"])
+    ]
+    if fault == "missing":
+        records.pop()
+    elif fault == "revision":
+        records[1]["sha"] = "different"
+    elif fault == "failed":
+        records[1]["exitstatus"] = 1
+    elif fault == "overlap":
+        records[1]["selected"] = ["a"]
+        records[1]["terminal"] = [["a", "passed"]]
+    elif fault == "collection":
+        records[1]["collected"] = ["a", "c"]
+    with pytest.raises(ValueError, match=message):
+        verify(records, 2)
