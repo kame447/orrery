@@ -372,7 +372,6 @@ jobs:
             "$DESCRIPTOR" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify test coverage and results
-        shell: bash
         if: ${{ !cancelled() }}
         shell: bash
         env:
