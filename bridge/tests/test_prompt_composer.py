@@ -165,6 +165,24 @@ def test_a_refusal_shows_why_beside_the_composer(cockpit):
     assert js('promptRefusal.hidden')
 
 
+def test_existing_terminal_draft_can_be_inspected_without_resending(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js("""window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:'refused',reason:'editor-not-empty'}));
+        return true;
+      };
+      promptInput.value='Draft to inspect';sendPrompt();""")
+    wait('!promptBusy')
+    assert js('promptRefusalText.textContent') == 'draft in terminal'
+    assert not js('promptRefusalInspect.hidden')
+    assert js('promptRecoveryTarget.session') == 'ReviewFixture'
+    js('packets.length=0;promptRefusalInspect.click()')
+    assert js('promptInput.value') == 'Draft to inspect'
+    assert js("packets.filter(packet=>['submit-prompt','input'].includes(packet.type))") == []
+
+
 def test_an_unknown_refusal_reason_is_named_in_the_operators_words(cockpit):
     js, wait, _ = terminal(cockpit)
     js("""window.send=packet=>{

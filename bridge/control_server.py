@@ -2076,6 +2076,11 @@ class TmuxControlBridge:
                         return outcome('paste-unavailable' if multiline else 'refused', 'paste-unavailable')
                     if not current.empty or (claim is not None and not claim()):
                         return outcome('refused', 'editor-changed')
+                    # Antigravity can spend most of the initial budget drawing
+                    # its composer. Give the verified paste its own observation
+                    # window; keep externally bounded mobile deadlines intact.
+                    if ordinary_deadline and before.editor == 'agy':
+                        deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                     wrote = True
                     await begin_command(paste)
                 # The target admission covers the write. Wait for its ACK
@@ -2108,6 +2113,10 @@ class TmuxControlBridge:
                                         and (view.draft, view.selected_command) == choice):
                                     if confirmed and time.monotonic() < deadline:
                                         problem = None
+                                        # Do not let a slow paste consume the
+                                        # window for observing Enter's effect.
+                                        if ordinary_deadline and before.editor == 'agy':
+                                            deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                                         await begin_command(['send-keys', '-t', pane_id, 'C-m'])
                                         entered_from = view
                                     elif submission.mismatched_command(view, text, operator=True):
