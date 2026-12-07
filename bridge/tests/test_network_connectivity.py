@@ -38,6 +38,8 @@ let reply={spawn:[],edges:[]},responseOK=true,responseError=false;
 const OC={lineageHue:new Map(),get lineageParent(){return lineageParent;},
   get communicationEdges(){return communicationEdges;}};
 const window={OC};
+const miniMode="orrery";
+function peerPreviewEnabled(){return false;}
 class Element{
   constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.dataset={};
     this.classList={contains:name=>(this.attrs.class||'').split(' ').includes(name),
@@ -117,7 +119,7 @@ def run_js(script):
         section(view, "const MINI=", "const MINI_HEIGHT_KEY="),
         section(view, "const PLANET=", "const MAX_QUEUED_COMETS="),
         section(view, "function svgEl(", "function stateOf("),
-        section(view, "function buildForest(", "function fitMiniTree("),
+        section(view, "function parentNameOf(", "function fitMiniTree("),
         section(view, "function recipientNames(", "function rememberEdgeSubjects("),
         section(view, "function recordMessages(", "function renderMailHistory("),
         section(view, "function isLineagePair(", "async function seedRecentMail("),

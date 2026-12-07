@@ -478,7 +478,9 @@ class UsageCache:
             return replace(kept, status="stale", reason=reason)
         return kept
 
-    def put(self, snapshot: ProviderUsage, now: float, *, telemetry_checked_at: float | None = None) -> ProviderUsage:
+    def put(self, snapshot: ProviderUsage, now: float, *, telemetry_checked_at: float | None = None, from_dashboard: bool = False) -> ProviderUsage:
+        if from_dashboard and telemetry_checked_at is None:
+            telemetry_checked_at = now
         with self.lock:
             previous = self.entries.get(snapshot.provider)
             if snapshot.status == "unavailable" and (telemetry_checked_at is not None or (
@@ -490,7 +492,13 @@ class UsageCache:
                 return snapshot
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
-            if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
+            authoritative_catalog = (
+                telemetry_checked_at is not None and snapshot.status == "stale"
+                and previous is not None and snapshot.windows
+                and all(w.value_status is not None for w in snapshot.windows)
+                and {w.id for w in snapshot.windows} != {w.id for w in previous.snapshot.windows}
+            )
+            if (not authoritative_catalog and snapshot.measurement_kind != "balance" and snapshot.status != "ok"
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
                 observed = snapshot.observed_at

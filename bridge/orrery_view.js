@@ -171,6 +171,8 @@ function makeInteractive(group,agent,status=stateOf(agent)){
 
 function parentNameOf(agent){
   if(!agent||!agent.name)return '';
+  if(agent.parent_state==='top')return '';
+  if(agent.parent_state==='child'&&typeof agent.parent_agent==='string'&&agent.parent_agent.trim())return agent.parent_agent;
   const fromMap=OC.lineageParent&&OC.lineageParent.get(agent.name);
   if(fromMap)return fromMap;
   return typeof agent.parent_agent==='string'?agent.parent_agent:'';

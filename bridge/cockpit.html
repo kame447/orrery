@@ -6858,12 +6858,13 @@ function renderUsagePill(){
       label.textContent='Prev';slot.appendChild(label);
     }else if(!previous&&flag)flag.remove();
     for(const t of ['warn','low'])slot.classList.toggle(t,!!bind&&usageTier(bind.remaining_percent)===t);
-    b.textContent=bind?Math.round(bind.remaining_percent)+'%':hasPrevious?'Previous':'—';
+    b.textContent=bind?Math.round(bind.remaining_percent)+'%':'—';
     const history=slot.querySelector('.up-history');
-    if(bind&&hasPrevious&&!history){
+    const hasPrevious=windows.some(w=>w!==bind&&usagePrevious(w,stale));
+    if(bind&&!previous&&hasPrevious&&!history){
       const note=document.createElement('span');note.className='up-history';note.textContent='+ previous';
       note.setAttribute('aria-hidden','true');slot.appendChild(note);
-    }else if(!bind||!hasPrevious)history?.remove();
+    }else if(!bind||previous||!hasPrevious)history?.remove();
     setBox(slot,'--usage-left',bind?Math.max(0,Math.min(100,bind.remaining_percent)):0);
     slot.title=bind?`${name} ${usageWindowLabel(bind)}: ${usageWindowReading(bind,stale)}`
       +(countdown?`, resets in ${countdown}`:'')
