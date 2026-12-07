@@ -309,19 +309,11 @@ jobs:
           PREPLAN_RESULT: ${{ needs.plan.result }}
           PREPLAN_MODE: ${{ needs.plan.outputs.mode }}
           PREPLAN_SCOPE: ${{ needs.plan.outputs.scope }}
-          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
-          SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
         run: |
           set -euo pipefail
           plan=$(python3 -m scripts.ci_test_plan)
           test "$PREPLAN_RESULT" = success
-          test "$SUPPLEMENTAL_RESULT" = success
           test "$plan" = "$(printf 'mode=%s\nscope=%s' "$PREPLAN_MODE" "$PREPLAN_SCOPE")"
-          if [[ "$PREPLAN_MODE" == selected ]]; then
-            test "$SHARDS_RESULT" = skipped
-          else
-            test "$SHARDS_RESULT" = success
-          fi
           printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-python@v5
@@ -375,6 +367,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
+          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
+          SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
           MODE: ${{ steps.scope.outputs.mode }}
           SCOPE: ${{ steps.scope.outputs.scope }}
           STEP_CHECKOUT: ${{ needs.supplemental.outputs.checkout }}
@@ -397,3 +391,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m scripts.ci_test_plan --verify | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$SUPPLEMENTAL_RESULT" = success
+          if [[ "$MODE" == selected ]]; then
+            test "$SHARDS_RESULT" = skipped
+          else
+            test "$SHARDS_RESULT" = success
+          fi
