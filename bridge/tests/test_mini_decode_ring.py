@@ -56,6 +56,18 @@ const angle=name=>{
 };
 """
 
+ANIMATION_DEADLINE = """
+const withAnimationDeadline=async measure=>{
+  const limit=1500,deadline=performance.now()+limit;
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error('Animation did not advance before the test deadline')),limit);
+  });
+  try{return await Promise.race([measure(deadline),timeout]);}
+  finally{clearTimeout(timer);}
+};
+"""
+
 
 def _angle_error(a, b):
     return abs((a - b + 180) % 360 - 180)
@@ -97,11 +109,11 @@ def test_decode_throughput_shapes_the_mini_motion_ring(decode_browser):
     for ring in (t16, t100, t800):
         assert ring['decode'] and ring['spin'] and ring['glow']
     assert t16['filter'].startswith('drop-shadow')
-    # All three rates are within the 4–1024 tok/s scale and should differ.
-    assert [round(ring['duration'], 2) for ring in (t16, t100, t800)] == [3.86, 2.36, 0.65]
-    assert [ring['glow'] for ring in (t16, t100, t800)] == ['0.115', '0.214', '0.327']
-    assert rings['T4']['duration'] == 5.0
-    assert rings['T1024']['duration'] == .45
+    # Higher rates clamp at the 256 tok/s end of the scale.
+    assert [round(ring['duration'], 2) for ring in (t16, t100, t800)] == [3.23, 1.43, 0.5]
+    assert [ring['glow'] for ring in (t16, t100, t800)] == ['0.140', '0.272', '0.340']
+    assert rings['T4']['duration'] == 4.6
+    assert rings['T1024']['duration'] == .5
     assert rings['RequestCodex'] == t800
     assert rings['RequestClaude'] == t100
     assert all(ring['stroke'] == 1.6 for ring in rings.values())
@@ -109,7 +121,7 @@ def test_decode_throughput_shapes_the_mini_motion_ring(decode_browser):
     fallback = rings['Default']
     assert not fallback['decode']
     assert fallback['spin'] == fallback['glow'] == ''
-    assert fallback['duration'] == 1.5
+    assert fallback['duration'] == 2.8
 
 
 def test_idle_agent_with_stale_decode_does_not_spin(decode_browser):
@@ -130,50 +142,36 @@ def test_rebuild_keeps_the_decode_ring_animating(decode_browser):
       const ring=document.querySelector('#orrery [data-agent="T16"] .mini-motion-ring');
       return {duration:parseFloat(getComputedStyle(ring).animationDuration)};
     })()""")
-    evaluate("""(()=>{
+    after = evaluate("""(async()=>{%s
       currentAgents=currentAgents.map(agent=>agent.name==='T16'
         ?{...agent,decode_tps:20}:agent);
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
-      return true;
-    })()""")
-    after = evaluate("""(async()=>{
+      const now=performance.now();
       const ring=document.querySelector('#orrery [data-agent="T16"] .mini-motion-ring');
       const animation=ring.getAnimations()[0];
-      const now=performance.now();
       const cs=getComputedStyle(ring);
-      const delay=parseFloat(cs.animationDelay)*1000;
-      // A new CSSAnimation can be pending until the browser commits its
-      // first frame. Wait for that handshake, not a fixed wall-clock delay.
-      const ready=animation&&await new Promise(resolve=>{
-        const timer=setTimeout(()=>resolve(false),2000);
-        animation.ready.then(()=>{clearTimeout(timer);resolve(true);},
-          ()=>{clearTimeout(timer);resolve(false);});
+      const phase={duration:parseFloat(cs.animationDuration),now,delay:parseFloat(cs.animationDelay)*1000};
+      if(!animation)return {...phase,spinning:false};
+      const samples=await withAnimationDeadline(async deadline=>{
+        await animation.ready;
+        const start=animation.currentTime,transform=getComputedStyle(ring).transform;
+        let end,afterTransform;
+        do{
+          await new Promise(requestAnimationFrame);
+          end=animation.currentTime;
+          afterTransform=getComputedStyle(ring).transform;
+        }while((!(end>start)||afterTransform===transform)&&performance.now()<deadline);
+        return {start,end,transform,afterTransform,spinning:animation.playState==='running'};
       });
-      const start=animation&&animation.currentTime;
-      const beforeTransform=getComputedStyle(ring).transform;
-      const deadline=performance.now()+2000;
-      let afterTransform=beforeTransform;
-      while(ready&&ring.isConnected&&performance.now()<deadline){
-        await new Promise(resolve=>setTimeout(resolve,20));
-        afterTransform=getComputedStyle(ring).transform;
-        if(animation.currentTime>start&&afterTransform!==beforeTransform)break;
-      }
-      return {duration:parseFloat(cs.animationDuration),start,now,delay,
-        end:animation&&animation.currentTime,transform:beforeTransform,
-        afterTransform,ready:Boolean(ready),connected:ring.isConnected,
-        spinning:Boolean(animation)&&animation.playState==='running'};
-    })()""")
+      return {...phase,...samples};
+    })()""" % ANIMATION_DEADLINE)
 
     assert after['duration'] != before['duration']
     assert after['ready'] and after['connected'], after
     assert after['spinning']
     assert after['start'] is not None and after['end'] > after['start']
-    # renderMini rebuilds the SVG and supplies a negative animation-delay, so
-    # the new ring starts at the document's phase instead of jumping to 0deg.
-    # Do not bound the delay itself: it is -performance.now(), which is only
-    # relative to whenever this page loaded.
-    assert after['delay'] < 0, after
-    assert abs(-after['delay'] - after['now']) < 2000, after
+    # A per-agent negative delay carries the previous turn fraction forward.
+    assert -after['duration'] * 1000 <= after['delay'] <= 0, after
     assert after['transform'] != 'none'
     assert after['afterTransform'] != after['transform'], after
 
@@ -206,11 +204,11 @@ def test_planetarium_ring_uses_the_same_decode_values(decode_browser):
         evaluate('OrreryRail.closePlanetarium()')
 
     assert [rings[name]['duration'] for name in ('T4', 'T16', 'T100', 'T800', 'T1024')] == [
-        5.0, 3.86, 2.36, .65, .45]
+        4.6, 3.23, 1.43, .5, .5]
     assert all(ring['stroke'] == 2.0 for ring in rings.values())
     assert rings['RequestCodex'] == rings['T800']
     assert rings['RequestClaude'] == rings['T100']
-    assert rings['Default']['duration'] == 1.5
+    assert rings['Default']['duration'] == 2.8
     assert rings['Idle']['animation'] == 'none'
     assert not rings['Idle']['decode']
 
@@ -228,7 +226,7 @@ def test_left_pane_ring_uses_fresh_working_rates_and_static_width(decode_browser
     })()""" % ROSTER_RING)
 
     assert [rings[name]['duration'] for name in ('T4', 'T16', 'T100', 'T800', 'T1024')] == [
-        5.0, 3.86, 2.36, .65, .45]
+        4.6, 3.23, 1.43, .5, .5]
     assert rings['RequestCodex'] == rings['T800']
     assert rings['RequestClaude'] == rings['T100']
     assert rings['Default']['duration'] == 2.8
@@ -243,31 +241,40 @@ def test_left_pane_ring_uses_fresh_working_rates_and_static_width(decode_browser
 
 def test_left_pane_ring_rate_change_keeps_angle_and_changes_velocity(decode_browser):
     _, evaluate = decode_browser
-    result = evaluate("""(async()=>{%s
+    result = evaluate("""(async()=>{%s%s
       const name='T4';
       const animation=spin(name);
       await animation.ready;
       const sample=()=>({angle:angle(name),time:document.timeline.currentTime});
-      const wait=()=>new Promise(resolve=>setTimeout(resolve,90));
+      const wait=(from,period)=>withAnimationDeadline(async deadline=>{
+        let elapsed;
+        do{
+          await new Promise(requestAnimationFrame);
+          elapsed=document.timeline.currentTime-from.time;
+          // A full turn can look identical to a stopped ring.
+        }while((elapsed<90||Math.abs(elapsed-Math.round(elapsed/period)*period)<30)
+          &&performance.now()<deadline);
+      });
       const start=sample();
-      await wait();
+      await wait(start,4600);
       const slow=sample();
-      animation.currentTime=1250;
+      animation.currentTime=1150;
       const before=sample();
       liveRosterAgents=liveRosterAgents.map(agent=>agent.name===name?{...agent,decode_tps:1024}:agent);
       renderRoster();
       const after=sample();
-      await wait();
+      await wait(after,500);
       return {start,slow,before,after,fast:sample(),sameAnimation:spin(name)===animation};
-    })()""" % ROSTER_RING)
+    })()""" % (ROSTER_RING, ANIMATION_DEADLINE))
 
     assert result['sameAnimation']
     assert _angle_error(result['before']['angle'], 90) < 1
     assert _angle_error(result['after']['angle'], result['before']['angle']) < 1
-    for start, end, duration in [('start', 'slow', 5000), ('after', 'fast', 450)]:
+    for start, end, duration in [('start', 'slow', 4600), ('after', 'fast', 500)]:
         initial, final = result[start], result[end]
         elapsed = final['time'] - initial['time']
         assert elapsed >= 30
+        assert _angle_error(final['angle'], initial['angle']) > 2, result
         expected = initial['angle'] + 360 * elapsed / duration
         assert _angle_error(final['angle'], expected) < 2, result
 
@@ -284,7 +291,7 @@ def test_folded_parent_ring_keeps_its_angle_when_own_work_ends(decode_browser):
       patch({decode_tps:4});
       const animation=spin(name);
       await animation.ready;
-      animation.currentTime=1250;
+      animation.currentTime=1150;
       const before=angle(name);
       patch({act_state:'wait'});
       const style=getComputedStyle(arc(name));
@@ -303,38 +310,51 @@ def test_folded_parent_ring_keeps_its_angle_when_own_work_ends(decode_browser):
 
 def test_left_pane_ring_pauses_and_resumes_at_the_same_angle_with_css(decode_browser):
     client, evaluate = decode_browser
-    state = """(()=>{%s
+    reader = ROSTER_RING + """
+    const sample=()=>{
       const name='T4';
       const style=getComputedStyle(arc(name));
       return {angle:angle(name),shadow:style.boxShadow,playState:style.animationPlayState,
         time:spin(name).currentTime};
-    })()""" % ROSTER_RING
+    };
+    """
     evaluate("""(async()=>{%s
       await spin('T4').ready;
       spin('T4').currentTime=1250;
       return true;
     })()""" % ROSTER_RING)
-    before = evaluate(state)
+    before = evaluate("""(()=>{%s return sample();})()""" % reader)
     assert before['playState'] == 'running' and before['shadow'] != 'none'
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
     try:
-        immediate = evaluate(state)
         # The CSS and glow change immediately. The Web Animations pause
         # finishes when the compositor reaches its next frame.
-        evaluate("""(async()=>{%s
-          await spin('T4').ready;
-          return true;
-        })()""" % ROSTER_RING)
-        frozen = evaluate(state)
-        time.sleep(.1)
-        still_frozen = evaluate(state)
+        immediate, frozen, still_frozen = evaluate("""(async()=>{%s%s
+          const immediate=sample();
+          return await withAnimationDeadline(async()=>{
+            await spin('T4').ready;
+            const frozen=sample(), start=document.timeline.currentTime;
+            while(document.timeline.currentTime-start<100)
+              await new Promise(requestAnimationFrame);
+            return [immediate,frozen,sample()];
+          });
+        })()""" % (reader, ANIMATION_DEADLINE))
     finally:
         client.call('Emulation.setEmulatedMedia', features=[
             {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
-    resumed = evaluate(state)
-    time.sleep(.1)
-    moving = evaluate(state)
+    resumed, moving = evaluate("""(async()=>{%s%s
+      const resumed=sample();
+      return await withAnimationDeadline(async deadline=>{
+        await spin('T4').ready;
+        let moving;
+        do{
+          await new Promise(requestAnimationFrame);
+          moving=sample();
+        }while(!(moving.time>resumed.time)&&performance.now()<deadline);
+        return [resumed,moving];
+      });
+    })()""" % (reader, ANIMATION_DEADLINE))
 
     assert immediate['playState'] == 'paused' and immediate['shadow'] == 'none'
     assert frozen == still_frozen

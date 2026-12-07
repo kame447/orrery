@@ -361,23 +361,23 @@ def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser
       renderProviderTabs();
       const initial=spawnToolOptions();
       spawnBrowserUse.click();
-      const choices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      const choices=[...spawnBrowserMenu.querySelectorAll(':scope > button:not([hidden])')].map(b=>b.textContent);
       const opened=spawnBrowserMenu.matches(':popover-open');
       spawnBrowserChoices[1][1].click();
       const chosen=spawnToolOptions(),caption=spawnBrowserUse.getAttribute('aria-label');
       selProvider='gemini';selHarness='antigravity';renderSpawnTools();
       const limited=spawnBrowserUse.getAttribute('aria-disabled'),reason=spawnBrowserUse.title;
       spawnCatalog.browser_modes.antigravity=['off','temporary'];renderSpawnTools();
-      const agyChoices=[...spawnBrowserMenu.querySelectorAll('button:not([hidden])')].map(b=>b.textContent);
+      const agyChoices=[...spawnBrowserMenu.querySelectorAll(':scope > button:not([hidden])')].map(b=>b.textContent);
       spawnBrowserChoices[1][1].click();
       return {initial,choices,opened,chosen,caption,limited,reason,agyChoices,
         agyPayload:spawnToolOptions(),hasText:spawnBrowserUse.textContent.trim()!==''};
     })()''')
     assert result['opened'] and not result['hasText']
-    assert result['choices'] == ['Off','Temporary Chrome','My Chrome']
+    assert result['choices'] == ['Off','Temporary Chrome','My Browser']
     assert result['initial']['tools']['browser_mode'] == 'personal'
     assert result['chosen']['tools']['browser_mode'] == 'temporary'
-    assert result['caption'] == 'Browser: Temporary Chrome'
+    assert result['caption'].startswith('Browser: Temporary Chrome')
     assert result['limited'] == 'true' and 'Antigravity' in result['reason']
     assert result['agyChoices'] == ['Off', 'Temporary Chrome']
     assert result['agyPayload'] == {'tools': {'browser_mode': 'temporary'}}
@@ -460,8 +460,7 @@ def test_new_agent_explains_unavailable_my_chrome_and_uses_fallback(tour_browser
       return {fallback,notice,disabled,ready:spawnToolOptions().tools.browser_mode,
               readyNotice:spawnStatus.textContent};
     })()'''.replace('CATALOG', json.dumps(catalog)))
-    assert result == {'fallback':fallback, 'disabled':True, 'ready':'personal', 'readyNotice':'',
-                      'notice':'My Chrome: Chrome is not running on Windows. Start Google Chrome.'}
+    assert result == {'fallback':fallback, 'disabled':True, 'ready':'personal', 'readyNotice':'', 'notice':''}
 
 
 @pytest.mark.parametrize(('modes', 'fallback'), [
@@ -504,13 +503,13 @@ def test_my_chrome_probe_timeout_updates_the_default_but_respects_manual_choice(
         return {initial,ready,timedOut,manual,blocked,manualOff,sameRoute:route===spawnToolsRoute};
       }finally{window.fetch=original;closeSpawnModal();}
     })()'''.replace('CATALOG', json.dumps(catalog)))
-    unknown = {'mode': fallback, 'disabled': False, 'launch': True,
-               'notice': 'My Chrome: ORRERY cannot check Windows Chrome from WSL.'}
+    unknown = {'mode': fallback, 'disabled': False, 'launch': True, 'notice': ''}
     ready = {'mode': 'personal', 'disabled': False, 'launch': True, 'notice': ''}
     assert result == {
-        'initial': unknown, 'timedOut': unknown, 'ready': ready, 'manual': {**unknown, 'mode': 'personal'},
+        'initial': unknown, 'timedOut': unknown, 'ready': ready,
+        'manual': {**ready, 'notice': 'My Browser · ORRERY cannot check Windows Chrome from WSL.'},
         'blocked': {'mode': 'personal', 'disabled': True, 'launch': False,
-                    'notice': 'My Chrome: Chrome is not running on Windows.'},
+                    'notice': 'My Browser · Chrome is not running on Windows.'},
         'manualOff': {**ready, 'mode': 'off'}, 'sameRoute': True,
     }
 

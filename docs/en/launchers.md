@@ -189,7 +189,7 @@ Conversation-only resume returns `resume_mode: conversation_only`, `mail_status:
 
 This mode uses an empty `--strict-mcp-config` and `--settings '{"disableAllHooks":true}'` to suppress ordinary user/project/plugin MCP and hooks. Other MCP servers and hooks are also unavailable for this launch. A tmux-session `AGENTSTACK_MAIL_DISABLED=1` prevents product automatic registration, cleanup, reservation hooks and watcher notifications. State/token files are not migrated, removed or overwritten, and Mail registration, claim, unretire and retire do not run. Notification signals remain unread. Ordinary registration is never substituted for existing-owner authentication on older Mail.
 
-Before classifying absence or expiry, existing material is checked for UID, mode, regular-file type, identity, token agreement and pending attempts. Empty/invalid tokens, authentication rejection, mismatch, unsafe files/symlinks, corrupt state/config, another identity, pending attempts and explicit purge refuse startup. A failed schema request is not evidence of older Mail. Resuming an expired conversation does not renew Mail retention. Restoring Mail requires the [Mail update procedure](../agentstack-mail-update.md) or an operator credential-recovery decision; do not substitute registration or enrollment from the conversation.
+Before classifying absence or expiry, existing material is checked for UID, mode, regular-file type, identity, token agreement and pending attempts. Empty/invalid tokens, authentication rejection, mismatch, unsafe files/symlinks, corrupt state/config, another identity, pending attempts and explicit purge refuse startup. A failed schema request is not evidence of older Mail. Resuming an expired conversation does not renew Mail retention. Restoring Mail requires the [Mail update procedure](agentstack-mail-update.md) or an operator credential-recovery decision; do not substitute registration or enrollment from the conversation.
 
 ## Reregistration
 
@@ -240,14 +240,22 @@ On macOS, use Computer use in NEW AGENT or choose `--tools screen:read` (View), 
 
 ## Codex-specific startup
 
-`agent-start-codex` performs the following steps.
+The legacy `agent-start-codex` loads the installed `env.sh` and performs the following steps.
 
 - source `agentstack-codex-bootstrap` for registration and renaming
 - fix the working directory with `codex -C <dir>`
 - pass `--sandbox ${AGENTSTACK_CODEX_SANDBOX:-workspace-write}`
-- pass `--ask-for-approval ${AGENTSTACK_CODEX_APPROVAL:-on-request}`
+- pass `--ask-for-approval ${AGENTSTACK_CODEX_APPROVAL:-on-request}`, using `never` in Full Access (`danger-full-access`) mode
 - pass `--add-dir` only when `AGENTSTACK_VAULT` exists
 - remove `OPENAI_API_KEY` and prefer ChatGPT OAuth
+
+Legacy parented Codex launches and resumes read `AGENTSTACK_CHILD_SANDBOX` from the environment first, then from the saved `env.sh`. The default `off` uses `danger-full-access`, and `on` uses `workspace-write`. The installer option `--child-sandbox on` saves `on`. Both modes use `AGENTSTACK_CODEX_CHILD_APPROVAL`, which defaults to `never`.
+
+The legacy dashboard omits the approval flag when starting or resuming a managed standalone session in `workspace-write`, so Codex's approval settings apply. When the dashboard resumes a directly launched standalone session through its top-level route in `workspace-write`, it passes `AGENTSTACK_CODEX_CHILD_APPROVAL`. Both standalone dashboard routes pass `never` in Full Access mode.
+
+Explicit fresh mode reads the launch process environment. Standalone sandboxing uses `AGENTSTACK_CODEX_SANDBOX` (default `workspace-write`), and parented sandboxing uses `AGENTSTACK_CHILD_SANDBOX` (default `off`). Both use `AGENTSTACK_CODEX_APPROVAL`, which defaults to `on-request`.
+
+Selecting **Temporary Chrome** on the legacy route individually approves the Chrome DevTools tools ORRERY recognizes. [Child sandbox and approval settings](telemetry-configuration.md#child-spawn)
 
 Dashboard Codex resume also always sources the same installer-distributed `agentstack-codex-bootstrap`, re-registers the reserved identity, and creates a fresh resume launch before it execs `codex resume`. It does not depend on a personal wrapper under `~/.codex/bin`; a bootstrap, prepare, or unretire failure prevents resume from starting. Top-level resumes also call unretire.
 

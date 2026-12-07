@@ -465,10 +465,9 @@
   .roster-context .agent-detail-meter{min-width:16px}
   .effort-control.is-disabled{opacity:.55;cursor:default}
   .agent-detail-effort .effort-orbit{height:20px;margin-inline:8px;min-width:96px}
-  .agent-detail-effort .effort-range{position:absolute;inset:0;width:100%;height:20px;margin:0;opacity:0;cursor:ew-resize}
+  .agent-detail-effort .effort-range{position:absolute;inset:0 -6px;width:calc(100% + 12px);height:20px;margin:0;opacity:0;cursor:ew-resize}
   .agent-detail-effort .effort-value{display:none}
   .agent-detail-effort .effort-compact-word{color:var(--ink);font:12px var(--rail-sans);min-width:38px}
-  .agent-detail-effort .effort-reset{width:20px;height:20px}
   .agent-detail-decode.is-idle{color:var(--ink-dim)}
 
   .pin-toggle{
@@ -594,8 +593,9 @@
   .usage-pill .up-p.low{--usage-accent:var(--theme-status-alert,#d2685e)}
   .usage-pill .up-p:is(.warn,.low) b{color:var(--usage-accent)}
   .usage-pill .up-p.none b{color:var(--ink-faint);font-weight:500}
-  .usage-pill .up-history{color:var(--ink-dim);font-size:10px}
-  .usage-pill.stale .up-p b{opacity:.55}
+  .usage-pill .up-p.stale,.usage-pill .up-p.previous{--usage-accent:var(--ink-dim)}
+  .usage-pill .up-p.stale b,.usage-pill .up-p.previous b{color:var(--ink-dim)}
+  .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -622,6 +622,7 @@
     stroke-dasharray:var(--arc,0) 100;transition:stroke-dasharray .55s cubic-bezier(.2,.9,.2,1)}
   .usage-popover .tier-warn .up-arc{stroke:var(--amber)}
   .usage-popover .tier-low .up-arc{stroke:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-dial.up-previous .up-arc{stroke:var(--ink-dim)}
   .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--ink);
     font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum","tnum"}
   .usage-popover .up-num i{font-style:normal;font-size:9px;color:var(--ink-dim);margin-left:1px}
@@ -655,9 +656,10 @@
     border-radius:2px;background:var(--ln-local);transition:width .5s cubic-bezier(.2,.9,.2,1)}
   .usage-popover .up-bar.tier-warn .up-bar-meter b{background:var(--amber)}
   .usage-popover .up-bar.tier-low .up-bar-meter b{background:var(--theme-status-alert,#d2685e)}
-  .usage-popover .up-bar-previous .up-bar-meter b{background:var(--ink-faint)}
+  .usage-popover .up-bar.up-previous .up-bar-meter b{background:var(--ink-dim)}
   .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
+  .usage-popover .up-bar:is(.up-previous,.up-unknown) .up-bar-when{color:var(--ink-dim)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
   .usage-popover .up-missing .up-track{stroke-dasharray:3 3}
   .usage-popover .up-missing .up-num{color:var(--ink-dim)}
@@ -691,6 +693,8 @@
   .agent-detail-meta{display:grid;gap:6px;margin-top:9px}
   .agent-detail-item{display:flex;align-items:flex-start;gap:6px;min-width:0;max-width:100%}
   .agent-detail-icon{flex:none;width:15px;height:15px;margin-top:1px;color:var(--ink-dim)}
+  .agent-detail-effort{align-items:center}
+  .agent-detail-effort > .agent-detail-icon{margin-top:0}
   .agent-detail-value{min-width:0;overflow-wrap:anywhere}
   .agent-detail-model{font-weight:500}
   .agent-detail-directory{color:var(--ink-dim)}
@@ -703,6 +707,17 @@
   .agent-detail-permissions .agent-detail-icon{margin-top:0}
   .agent-detail-permissions .agent-detail-item+.agent-detail-item{padding-left:10px;border-left:1px solid var(--hair)}
   .agent-detail-permissions:has([data-browser="temporary"]) > .agent-detail-item+.agent-detail-item{padding-left:0;border-left:0}
+  .agent-detail-notify{margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)}
+  .agent-detail-notify-head,.agent-detail-notify-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .agent-detail-notify-head{flex-wrap:wrap;color:var(--ink);font:500 11px var(--mono)}
+  .agent-detail-notify-status{color:var(--ink-dim);font:10px var(--mono)}
+  .agent-detail-notify-help{display:block;margin-top:6px;color:var(--ink-dim);font:10px var(--mono)}
+  .agent-detail-notify-row{margin-top:6px;color:var(--ink);font:11px var(--mono)}
+  .agent-detail-notify-row button{flex:none;min-width:40px;padding:3px 7px;border:1px solid var(--hair);
+    border-radius:6px;color:var(--ink-dim);background:var(--panel);font:10px var(--mono);cursor:pointer}
+  .agent-detail-notify-row button[aria-pressed="true"]{color:var(--amber);border-color:var(--amber)}
+  .agent-detail-notify-row button[aria-disabled="true"]{opacity:.65;cursor:default}
+  .agent-detail-notify-row button:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
   .agent-detail-observed{
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
     border-color:var(--hair);background:var(--panel-2);
@@ -957,8 +972,8 @@
     --prompt-soft:color-mix(in srgb,var(--ink) 5%,var(--prompt-fill));
     --prompt-middle:color-mix(in srgb,var(--ink) 9%,var(--prompt-fill));
     --prompt-strong:color-mix(in srgb,var(--ink) 17%,var(--prompt-fill))}
-  .prompt-card{display:flex;flex-direction:column;gap:4px;min-width:0;
-    border-radius:16px;padding:14px 16px 12px;background:var(--prompt-fill)}
+  .prompt-card{--prompt-card-inset:16px;position:relative;display:flex;flex-direction:column;gap:4px;min-width:0;
+    border-radius:16px;padding:14px var(--prompt-card-inset) 12px;background:var(--prompt-fill)}
   .prompt-footer{display:flex;align-items:center;gap:6px;min-height:34px}
   .prompt-meta{display:flex;align-items:center;gap:6px;min-width:0;max-width:72%;min-height:27px;
     padding:3px 8px 3px 4px;border-radius:7px;background:var(--prompt-soft)}
@@ -977,8 +992,36 @@
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
     font:15px/28px var(--rail-sans);outline:none}
   #promptInput::placeholder{color:var(--ink-dim);opacity:1}
+  .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
+    .promptbar.reader-send-pending #promptInput{opacity:0}
+  .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
+    .promptbar.reader-send-pending .conversation-reply-reference{visibility:hidden}
   .prompt-card:has(#promptInput:focus-visible){background:color-mix(in srgb,var(--ink) 2%,var(--prompt-fill))}
-  #promptSend{display:inline-grid;place-items:center;flex:none;margin-left:auto}
+  .prompt-send-actions{display:flex;align-items:center;gap:5px;flex:none;margin-left:auto}
+  #promptSend{display:inline-grid;place-items:center;flex:none}
+  #promptSendOptions[hidden],.prompt-send-menu[hidden]{display:none}
+  #promptSendOptions{border:1px solid var(--theme-border-control,var(--prompt-strong));border-radius:50%;
+    background:transparent;color:var(--ink)}
+  #promptSendOptions:hover:not(:disabled,[aria-disabled="true"]){background:var(--prompt-middle)}
+  #promptSendOptions[aria-disabled="true"]:not(:disabled){opacity:.42;cursor:not-allowed}
+  #promptSendOptions:is([aria-expanded="true"],[data-current-turn]){
+    background:var(--panel-2);border-color:var(--amber);color:var(--amber)}
+  .prompt-send-chevron{width:9px;height:9px;border:solid currentColor;border-width:0 2px 2px 0;
+    transform:translateY(-2px) rotate(45deg)}
+  #promptSendOptions:is([aria-expanded="true"],[data-current-turn]) .prompt-send-chevron{
+    transform:translateY(2px) rotate(-135deg)}
+  #promptSendOptions[data-pending]{opacity:.65}
+  .prompt-send-menu{position:absolute;right:var(--prompt-card-inset);bottom:calc(100% + 6px);z-index:4;
+    display:grid;gap:2px;min-width:154px;padding:5px;border:1px solid var(--prompt-strong);
+    border-radius:10px;background:var(--elev);color:var(--ink);transform-origin:bottom right;
+    box-shadow:0 8px 24px var(--theme-shadow-low,rgb(0 0 0 / .2))}
+  .prompt-send-menu button{justify-content:flex-start;text-align:left}
+  .prompt-send-menu button[aria-pressed="true"]{background:var(--prompt-middle)}
+  @media(prefers-reduced-motion:no-preference){
+    .prompt-send-chevron{transition:transform .18s ease}
+    .prompt-send-menu:not([hidden]){animation:prompt-send-menu-open .23s cubic-bezier(.2,.85,.35,1.18) both}
+    @keyframes prompt-send-menu-open{from{opacity:0;transform:translateY(5px) scale(.94)}to{opacity:1;transform:none}}
+  }
   #promptSend:disabled{cursor:default}
   #promptSend>*{grid-area:1/1}
   .prompt-send-icon{display:grid;place-items:center;grid-area:1/1;width:18px;height:18px}
@@ -1213,6 +1256,7 @@
   .termhost::-webkit-scrollbar{display:none}
   .termhost.on{opacity:1;visibility:visible;pointer-events:auto}
   .termhost .xterm{height:100%}
+  .termhost[data-snapshot="pending"] .xterm-screen{visibility:hidden}
   /* Style xterm's actual viewport, so the native thumb describes only the
      locally available scrollback and dragging uses xterm's existing path.
      An explicit WebKit width keeps a persistent grab area on macOS too.
@@ -1418,10 +1462,19 @@
   }
   .settings-body>section>.settings-section-title{margin-bottom:16px}
   .settings-row{display:flex;flex-direction:column;gap:8px}
-  .settings-row+.settings-row{margin-top:16px;padding-top:14px;border-top:1px solid var(--hair-2)}
+  .settings-row+.settings-row,.settings-row+[data-settings-rows-host]>.settings-row:first-child,.settings-row+#peerPreviewSettings>.settings-row:first-child,#phoneSettings>.settings-row~.settings-row{margin-top:16px;padding-top:14px;border-top:1px solid var(--hair-2)}
   .settings-row-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
   .settings-row-name{color:var(--ink);font-size:12px;letter-spacing:.008em}
   .settings-value{color:var(--amber);font-size:11.5px;font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .spawn-browser-settings{
+    margin:0 22px 12px;padding:0;color:var(--amber);font:inherit;font-size:12px;
+    background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px;
+  }
+  .spawn-browser-settings:focus-visible{outline:1px solid var(--amber);outline-offset:3px}
+  #spawnStatus.spawn-browser-approval{color:var(--amber)}
+  #browserSettingsReadiness[data-approval="true"]{color:var(--amber)}
+  .settings-login-profiles{margin:0;padding:0;list-style:none}
+  .settings-login-profiles li{display:flex;align-items:center;justify-content:space-between;gap:12px}
   .settings-help{color:var(--ink-faint);font-size:10.5px;line-height:1.5;letter-spacing:.012em}
   .settings-body .modal-btn{
     padding:7px 12px;border-radius:7px;font-size:11.5px;letter-spacing:.01em;text-transform:none;
@@ -1468,6 +1521,15 @@
   }
   .settings-select:focus-visible{border-color:rgb(var(--theme-accent-rgb) / .45);outline:none}
   .settings-select:disabled{opacity:.45;cursor:not-allowed}
+  #contextRotationThreshold{width:6em;min-width:0}
+  #contextRotationCandidates{display:flex;flex-wrap:wrap;gap:6px}
+  #contextRotationPacket{color:var(--ink);font-size:11.5px;overflow-wrap:anywhere}
+  #contextRotationPacket:not(:empty){margin-top:12px}
+  #contextRotationPacket dl{display:grid;grid-template-columns:minmax(6.5em,1fr) minmax(0,2fr);
+    gap:5px 12px;margin:8px 0 12px}
+  #contextRotationPacket dt{color:var(--ink-dim)}
+  #contextRotationPacket dd{margin:0}
+  #contextRotationPacket ul{padding-inline-start:16px}
   /* Settings → Protected folders: the Telemetry ledger, listed and edited.
      A row enters like a tag (designbookmark.com/motion "Tag input"): a short
      spring from 98.5% and 2px down, no bounce past 100%. */
@@ -1636,7 +1698,7 @@
   @media(max-width:480px){
     .cockpit-header .header-actions{grid-column:1/-1;grid-row:3;justify-self:end}
     .promptbar:has(.prompt-visibility:not([hidden])){padding-inline:10px}
-    .prompt-card:has(.prompt-visibility:not([hidden])){padding-inline:12px}
+    .prompt-card:has(.prompt-visibility:not([hidden])){--prompt-card-inset:12px}
     .prompt-chosen:has(.prompt-visibility:not([hidden])){gap:4px}
     .prompt-chosen:has(.prompt-visibility:not([hidden])) .prompt-target{flex:none}
     .prompt-chosen:has(.prompt-visibility:not([hidden])) .prompt-ava{width:18px;height:18px}
@@ -1671,6 +1733,12 @@
   .tmux-restart-notice:not(:empty){
     padding:8px 14px;border-bottom:1px solid var(--hair);
     background:var(--panel);color:var(--amber);font-size:12px;line-height:1.4;
+  }
+  /* Suppress the right-rail Goo layer's floating drop-shadow while closed on
+     Warm Paper during multi-machine preview so no grey blur bleeds past the
+     header divider into the graph; normal Light mode keeps the default shadow. */
+  html[data-color-theme="light"][data-peer-preview="1"] #gooWrap:not(.is-open):not(:has(.goo-anchor.toasting)) .goo-layer{
+    filter:url(#goo-filter);
   }
 </style>
 <link rel="stylesheet" href="theme_light.css">
@@ -1827,10 +1895,20 @@
               </span>
               <input id="promptFilePicker" type="file" multiple hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s prompt-clip" id="promptClip" type="button" title="Attach files" aria-label="Attach files" data-icon="paperclip"></button>
-              <button class="oc-btn oc-btn--primary oc-btn--l prompt-send" id="promptSend" type="button" title="Send message" aria-label="Send message" disabled>
-                <span class="prompt-send-icon prompt-arrow" data-icon="send"></span>
-                <span class="prompt-square" aria-hidden="true"></span>
-              </button>
+              <div class="prompt-send-actions">
+                <button class="oc-btn oc-btn--l" id="promptSendOptions" type="button"
+                        title="Send options" aria-label="Send options" aria-expanded="false" aria-controls="promptSendMenu" hidden>
+                  <span class="prompt-send-chevron" aria-hidden="true"></span>
+                </button>
+                <button class="oc-btn oc-btn--primary oc-btn--l prompt-send" id="promptSend" type="button" title="Send message" aria-label="Send message" disabled>
+                  <span class="prompt-send-icon prompt-arrow" data-icon="send"></span>
+                  <span class="prompt-square" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <div class="prompt-send-menu" id="promptSendMenu" role="group" aria-label="Send options" hidden>
+              <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" id="promptSendQueue" type="button">Queue</button>
+              <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" id="promptSendCurrent" type="button">Current turn</button>
             </div>
           </div>
           <div class="slashmenu" id="slashMenu" hidden></div>
@@ -2009,6 +2087,30 @@
         <div class="settings-help" id="demoMaskWordsHelp">Comma-separated, kept in this browser. A word of Latin letters is masked as a whole word in any case; a word in another script (日本語) wherever it appears. In demo mode this field shows its own words masked too.</div>
       </div>
     </section>
+    <section data-settings-block="browser" data-settings-label="Browser" aria-labelledby="browserSettingsTitle">
+      <div class="settings-section-title" id="browserSettingsTitle">Browser</div>
+      <p class="settings-help" id="browserSettingsStatus" role="status"></p>
+      <div class="settings-row" id="personalBrowserSetting" hidden>
+        <label class="settings-toggle-row" for="personalBrowserSelect">
+          <span class="settings-row-name">My Browser</span>
+          <select class="settings-select" id="personalBrowserSelect"></select>
+        </label>
+        <p class="settings-help" id="browserSettingsReadiness" role="status"></p>
+      </div>
+      <div class="settings-row" id="browserEgoSettings" hidden>
+        <div class="settings-row-name">ego lite profiles</div>
+        <label class="settings-toggle-row" for="browserPublicProfile"><span>Public profile</span>
+          <select class="settings-select" id="browserPublicProfile"></select></label>
+        <span id="browserLoginProfilesLabel">Login profiles</span>
+        <ul class="settings-login-profiles" id="browserLoginProfiles" aria-labelledby="browserLoginProfilesLabel"></ul>
+        <div class="settings-toggle-row">
+          <select class="settings-select" id="browserLoginProfile" aria-label="Choose a login profile"></select>
+          <button type="button" class="modal-btn" id="browserLoginAdd">Add login profile</button>
+        </div>
+        <button type="button" class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="browserEgoSave">Save profiles</button>
+        <p class="settings-help" id="browserEgoStatus" role="status"></p>
+      </div>
+    </section>
     <section data-settings-block="phone" data-settings-label="Phone" aria-labelledby="phoneSettingsTitle">
       <div class="settings-section-title" id="phoneSettingsTitle">Phone<span class="phone-badge" id="phoneBadge" hidden></span></div>
       <div id="phoneSettings"><div class="settings-help">Checking phone access…</div></div>
@@ -2062,12 +2164,24 @@
           <span class="settings-switch"><input id="terminalAutoShrink" type="checkbox" checked></span>
         </label>
       </div>
+      <div class="settings-row">
+        <label class="settings-toggle-row" for="composerSendBehavior">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Composer send options</span>
+            <span class="settings-help">Send once, or keep the selected mode until the turn ends.</span>
+          </span>
+          <select class="settings-select" id="composerSendBehavior">
+            <option value="one-shot">One-shot</option>
+            <option value="mode-toggle">Mode toggle</option>
+          </select>
+        </label>
+      </div>
     </section>
     <section data-settings-block="orrery" data-settings-label="Orrery" aria-labelledby="orrerySettingsTitle">
       <div class="settings-section-title" id="orrerySettingsTitle">Orrery</div>
       <div class="settings-row">
         <span class="settings-row-name">Mini view</span>
-        <div class="settings-choice-row" role="radiogroup" aria-label="Mini orrery view mode">
+        <div class="settings-choice-row" role="radiogroup" aria-label="Mini graph view mode">
           <label class="settings-choice"><input id="miniViewOrrery" type="radio" name="miniView" value="orrery">Orrery</label>
           <label class="settings-choice"><input id="miniViewNetwork" type="radio" name="miniView" value="network">Telemetry network</label>
           <label class="settings-choice"><input id="miniViewHierarchy" type="radio" name="miniView" value="hierarchy">Hierarchy</label>
@@ -2099,6 +2213,28 @@
           </select>
         </label>
       </div>
+      <div class="settings-row">
+        <label class="settings-toggle-row" for="contextRotationEnabled">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Context rotation dry run</span>
+            <span class="settings-help">Preview a handoff for eligible managed child agents.</span>
+          </span>
+          <span class="settings-switch"><input id="contextRotationEnabled" type="checkbox"></span>
+        </label>
+      </div>
+      <div class="settings-row">
+        <label class="settings-toggle-row" for="contextRotationThreshold">
+          <span class="settings-row-name">Context rotation threshold (%)</span>
+          <input id="contextRotationThreshold" class="settings-select" type="number"
+                 min="70" max="95" step="1" value="80" required disabled>
+        </label>
+        <div id="contextRotationResults" hidden>
+          <div id="contextRotationStatus" class="settings-help" role="status"></div>
+          <div id="contextRotationCandidates"></div>
+          <div id="contextRotationPacket" aria-live="polite"></div>
+        </div>
+      </div>
+      <div id="peerPreviewSettings"></div>
     </section>
     <section data-settings-block="connections" data-settings-label="Connections" aria-labelledby="connectionsTitle">
       <div class="settings-section-title" id="connectionsTitle">Connections</div>
@@ -2193,6 +2329,7 @@
         <button class="oc-btn oc-btn--primary oc-btn--l oc-btn--auto oc-btn--text spawn-submit" id="spawnSubmit" type="submit" title="Launch (⌘↵)" disabled>Launch<span id="spawnLaunchFill" aria-hidden="true"></span></button>
       </div>
       <div class="spawn-status" id="spawnStatus" role="alert" hidden></div>
+      <button type="button" class="spawn-browser-settings" id="spawnBrowserSettings" hidden>Browser Settings ↗</button>
       <div class="spawn-status spawn-ego-notice" id="spawnEgoNotice" role="status" hidden></div>
     </div>
     <section class="spawn-sheet" id="spawnNameSheet" aria-label="Agent name" hidden>
@@ -2259,6 +2396,7 @@
 <script src="roster_edit.js"></script>
 <script src="demo_mask.js"></script>
 <script src="demo_mode.js"></script>
+<script src="peer_fixture.js"></script>
 <script src="prompt_spring.js"></script>
 <script src="exit_dust.js"></script>
 <script src="prompt_composer.js"></script>
@@ -3568,7 +3706,7 @@ let readerApproval=null;
 let readerActivity=null;
 function send(payload){
   if(!socket||socket.readyState!==WebSocket.OPEN)return false;
-  if(['input','submit-prompt','interrupt','codex-page'].includes(payload.type)
+  if(['input','submit-prompt','steer-prompt','interrupt','codex-page'].includes(payload.type)
     &&pendingAgentAction(panes.get(payload.paneId)?.session))return false;
   socket.send(JSON.stringify(payload));return true;
 }
@@ -3863,6 +4001,7 @@ function ensureSessionGroup(session){
     if(paneTabDragJustEnded(label)){event.preventDefault();event.stopPropagation();return;}
     if(event.target===detach){event.stopPropagation();detachSession(session,true);return;}
     if(isSplitToggle(event)){event.preventDefault();toggleSplitSession(session,{forceFocus:true});return;}
+    if(sessionGroups.get(session)?.snapshotPaused){requestAttach(session,true,{}, {retrySnapshot:true});return;}
     const paneId=paneIdForSession(session);
     if(paneId&&activeId===paneId)jumpPaneToBottom(paneId);
     else focusSession(session,{forceFocus:true});
@@ -4324,6 +4463,21 @@ function jumpPaneToBottom(paneId,{focus=true}={}){
   if(focus)pane.term.focus();
   return true;
 }
+function restoreTerminalAfterReader({terminalPaneId},panel){
+  const pane=panes.get(terminalPaneId);if(!pane)return;
+  const buffer=pane.term.buffer.active;
+  const canFollow=()=>!pane._readerScrolled&&pane._followStick!==false;
+  if(!canFollow()||buffer.viewportY!==buffer.baseY)return;
+  // The buffer can be at the bottom while the outer host still has the old
+  // scroll offset. Closing Reader need not resize the tmux grid (FOLLOW), so
+  // wait for the revealed layout and xterm's viewport refresh before pinning both.
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(panes.get(terminalPaneId)!==pane||!panel.isConnected||!panel.hidden||
+       !pane.host.classList.contains('on')||!pane.host.clientHeight||
+       !canFollow()||hostSnapshotPending(pane.host))return;
+    jumpPaneToBottom(terminalPaneId,{focus:false});
+  }));
+}
 function jumpConversationEvent({agent,event,context}){
   const paneId=context.terminalPaneId,pane=panes.get(paneId);
   if(!pane||pane.session!==agent||!pane.host.isConnected||hostSnapshotPending(pane.host)||!window.OrreryConversationTerminal)return {state:'changed'};
@@ -4341,23 +4495,11 @@ function jumpConversationEvent({agent,event,context}){
   pane.host.scrollTop=0;pane.host.scrollLeft=0;paintPaneBottomJump(pane);
   return result;
 }
-/* While a pane is "pending" its scroll position is not preserved — see
-   captureHostScrollState. The window is opened when the pane is created (the
-   snapshot is on its way) and again, exactly, around the write of the output
-   the backend marked `snapshot`. The backend adds the peer to its client set
-   before it captures, so a live broadcast can arrive AHEAD of the snapshot:
-   "the first output is the snapshot" would be wrong. */
+/* A snapshot suspends scroll restoration until xterm parses it and lands on
+   the prompt. The watchdog also releases the pane if no callback arrives.
+   Each window has a token so a late callback cannot release a newer one. */
 const SNAPSHOT_PENDING_TIMEOUT_MS=4000;
 let snapshotEpochSeq=0;
-/* Two kinds of window, and only one of them may time out.
-   - speculative (pane just created, a capture is presumably on its way): a pane
-     whose capture came back empty is sent no output at all, so this one needs a
-     release valve or the pane would never preserve a scroll position again.
-   - write-owned (the backend marked this output a snapshot): the write is what
-     closes it, however long xterm takes to parse it. A timeout here would drop
-     the guard mid-parse and reopen the very bug it exists for.
-   The token makes the close explicit: a window only closes itself, never a
-   newer one that took over the pane in the meantime. */
 function beginPaneSnapshot(pane,{timeout=true}={}){
   if(!pane)return null;
   pane.host.dataset.snapshot='pending';
@@ -4370,19 +4512,20 @@ function beginPaneSnapshot(pane,{timeout=true}={}){
   }
   return token;
 }
-/* Only a marked snapshot opens and closes a window. Live output that
-   interleaves ahead of it (the backend adds the peer to its client set before
-   it captures) must not close a window it did not open. */
+/* Live output does not take ownership of a snapshot window. */
 function writePaneOutput(pane,msg){
-  const token=msg.snapshot?beginPaneSnapshot(pane,{timeout:false}):null;
-  pane.term.write(msg.data||"",()=>{
-    // The snapshot ends at the prompt, not wherever the pane happened to sit
-    // mid-write. Land on the bottom before normal follow resumes.
+  const token=msg.snapshot?beginPaneSnapshot(pane):null;
+  try{
+    pane.term.write(msg.data||"",()=>{
+      if(token!==null)endPaneSnapshot(pane,token);
+      else stickFollowHost(pane);
+      relandAfterBufferReset(pane);
+      readerActivity?.observe(pane);
+    });
+  }catch(_){
     if(token!==null)endPaneSnapshot(pane,token);
-    else stickFollowHost(pane);
-    relandAfterBufferReset(pane);
-    readerActivity?.observe(pane);
-  });
+    console.warn('Terminal output could not be written.');
+  }
 }
 /* A CLI that reflows after a resize clears the buffer and reprints its whole
    transcript. The viewport element shrinks with the buffer, the browser CLAMPS
@@ -4410,13 +4553,14 @@ function relandAfterBufferReset(pane){
 function endPaneSnapshot(pane,token=null){
   if(!pane)return;
   if(token!==null&&paneSnapshotEpoch(pane.host)!==token)return;
-  if(pane._snapshotTimer){clearTimeout(pane._snapshotTimer);pane._snapshotTimer=null;}
   if(!hostSnapshotPending(pane.host))return;
-  delete pane.host.dataset.snapshot;
-  // The token protects one pane object from its own older windows; landing the
-  // pane OBJECT (rather than looking it up by id) is what keeps a held
-  // callback from the pane a reset has already replaced out of the new one.
-  landPaneOnBottom(pane);
+  // This pane object owns the pending write, even if a reset replaced it.
+  try{
+    landPaneOnBottom(pane);
+  }finally{
+    delete pane.host.dataset.snapshot;
+    if(pane._snapshotTimer){clearTimeout(pane._snapshotTimer);pane._snapshotTimer=null;}
+  }
   const restart=permissionRestarts.get(pane.session);
   if(restart?.attached&&panes.get(paneIdForSession(pane.session))===pane){
     maybeFinishPermissionRestart(pane.session,restart);
@@ -4447,6 +4591,10 @@ function markReaderScroll(pane,{assume=false}={}){
     if(!pane.host.isConnected)return;
     const buffer=pane.term.buffer.active;
     pane._readerScrolled=buffer.viewportY<buffer.baseY;
+    if(pane._followStick===false&&!pane._readerScrolled&&
+       pane.host.scrollTop>=pane.host.scrollHeight-pane.host.clientHeight-2){
+      pane._followStick=true;
+    }
   });
 }
 function landPaneOnBottom(pane){
@@ -4943,13 +5091,13 @@ function installCodexWheel(p){
 }
 /* <<< codex-wheel */
 
-function createPane(session,meta){
+function createPane(session,meta,{render=true,readerOwner=Symbol()}={}){
   if(!session||!meta||!meta.paneId)return;
   const normalized={...meta,session};
   const previous=panes.get(meta.paneId);
   if(previous){
     if(previous.session===session){updatePane(session,normalized);return;}
-    closePane(meta.paneId,true);
+    closePane(meta.paneId,true,{render});
   }
   const group=ensureSessionGroup(session);
   const host=document.createElement('div');
@@ -4957,6 +5105,8 @@ function createPane(session,meta){
   stageEl.appendChild(host);
   const activateWebLink=(event,uri)=>{event.preventDefault();openExternalUrl(uri);};
   const term=new Terminal({
+    cols:Number.isInteger(meta.width)&&meta.width>0?meta.width:80,
+    rows:Number.isInteger(meta.height)&&meta.height>0?meta.height:24,
     cursorBlink:true,
     fontFamily:'"IBM Plex Mono", Menlo, Monaco, "DejaVu Sans Mono", monospace',
     fontSize:currentTerminalFontSize(),lineHeight:1.15,scrollback:6000,theme:currentTerminalTheme(),
@@ -5083,7 +5233,7 @@ function createPane(session,meta){
     else setActive(meta.paneId,'auto',{forceFocus:true});
   });
   group.paneTabs.appendChild(tab);
-  const paneRec={session,meta:normalized,term,fit,host,tab,bottomJump,_xtermAtBottom:true};
+  const paneRec={session,meta:normalized,term,fit,host,tab,bottomJump,readerOwner,_xtermAtBottom:true};
   term.onWriteParsed(()=>queueMicrotask(()=>{readerApproval?.observe(paneRec,true);readerActivity?.observe(paneRec);}));
   panes.set(meta.paneId,paneRec);
   terminalHostResizeObserver.observe(host);
@@ -5104,9 +5254,10 @@ function createPane(session,meta){
   // A gesture that is unambiguously a scroll protects the reader immediately;
   // the rest wait for the sample. Without that, a line of output arriving
   // before the sample lands still yanks a reader who has just paged up.
+  // Capture paging keys before xterm consumes them.
   host.addEventListener('keydown',event=>{
     markReaderScroll(paneRec,{assume:isReaderScrollKey(event)});
-  },{passive:true});
+  },{capture:true,passive:true});
   host.addEventListener('mousedown',event=>{
     markReaderScroll(paneRec,{assume:eventTargetsXtermScrollbar(event)});
   },{passive:true});
@@ -5120,13 +5271,15 @@ function createPane(session,meta){
     paintPaneBottomJump(paneRec);
   });
   updatePane(session,normalized);
-  refreshSessionGroup(session);renderStage();
+  if(render){refreshSessionGroup(session);renderStage();}
 }
 function updatePane(session,meta){
   if(!session||!meta||!meta.paneId)return;
   const p=panes.get(meta.paneId);
   if(!p){createPane(session,meta);return;}
   if(p.session!==session)return;
+  if(p.meta.width!==meta.width||p.meta.height!==meta.height||p.meta.windowId!==meta.windowId)
+    p.lastResizeRequest=null;
   p.meta={...meta,session};
   setCodexWheelModes(p,p.meta);
   resizePaneToFollow(p);
@@ -5174,6 +5327,7 @@ function paintHead(meta){
 }
 function setActive(paneId,mode='auto',{forceFocus=false}={}){
   const p=panes.get(paneId);if(!p)return false;
+  if(activeId!==paneId)closePromptSendMenu();
   terminalLessAgent=null;
   paneWindowSelection=null;
   pendingStageSession=null;
@@ -5227,7 +5381,7 @@ function focusStageFallback(preferredSession=null){
   if(!next.done){setActive(next.value,'single');return true;}
   activeId=null;resetHead();renderStage();return false;
 }
-function closePane(paneId,deferFocus=false){
+function closePane(paneId,deferFocus=false,{render=true}={}){
   const p=panes.get(paneId);if(!p)return;
   const session=p.session;
   if(p._snapshotTimer){clearTimeout(p._snapshotTimer);p._snapshotTimer=null;}
@@ -5238,14 +5392,16 @@ function closePane(paneId,deferFocus=false){
     activeId=null;
     if(!deferFocus)focusStageFallback();
   }
-  refreshSessionGroup(session);renderStage();
+  if(render){refreshSessionGroup(session);renderStage();}
 }
-function closeSessionPanes(session,deferFocus=false){
+function closeSessionPanes(session,deferFocus=false,{render=true}={}){
   const ids=[...panes.entries()].filter(([,p])=>p.session===session).map(([id])=>id);
   const lostActive=ids.includes(activeId);
-  ids.forEach(id=>closePane(id,true));
+  ids.forEach(id=>closePane(id,true,{render}));
   selectedPaneBySession.delete(session);
-  if(lostActive&&!deferFocus)focusStageFallback();else renderStage();
+  if(render){
+    if(lostActive&&!deferFocus)focusStageFallback();else renderStage();
+  }
   return lostActive;
 }
 function forgetSession(session,{removeGroup=true,preserveAction=false}={}){
@@ -5280,6 +5436,23 @@ function freshOutputIncomplete(msg){
   refreshHeaderStats();
   return true;
 }
+function terminalSnapshotOverflow(msg){
+  if(msg.code!=='TERMINAL_SNAPSHOT_OVERFLOW'||!msg.session)return false;
+  const session=msg.session;
+  const group=ensureSessionGroup(session);
+  const wasRequesting=requestedSessions.has(session);
+  group.snapshotPaused=true;
+  closedByBackend.delete(session);
+  claimedSessions.delete(session);autoClaimed.delete(session);
+  forgetSession(session,{removeGroup:false,preserveAction:true});
+  setGroupState(session,'error');
+  group.empty.textContent='Terminal output was too fast to attach. Select this session to retry.';
+  group.empty.style.display='block';
+  if(wasRequesting)document.dispatchEvent(new CustomEvent('oc:terminal-attach-error',{detail:{session,message:msg.message}}));
+  showToast(group.empty.textContent,true);
+  refreshHeaderStats();
+  return true;
+}
 function detachSession(session,remember=false,{keepTab=false,preserveAction=false}={}){
   if(attachedSessions.has(session)||requestedSessions.has(session)){
     releaseSessionClaim(session,{resize:false});
@@ -5293,7 +5466,8 @@ function detachSession(session,remember=false,{keepTab=false,preserveAction=fals
   forgetSession(session,{removeGroup:!keepTab,preserveAction});
   if(restart)maybeFinishPermissionRestart(session,restart);
 }
-function requestAttach(session,priority=false,reference={}){
+function requestAttach(session,priority=false,reference={}, {retrySnapshot=false}={}){
+  if(sessionGroups.get(session)?.snapshotPaused&&!retrySnapshot)return false;
   if(!paneSessionAllowed(session))return false;
   if(pendingAgentExits.has(session))return false;
   const restart=permissionRestarts.get(session);
@@ -5311,6 +5485,7 @@ function requestAttach(session,priority=false,reference={}){
   }
   const group=ensureSessionGroup(session);group.empty.textContent='waiting…';
   if(!send({type:"attach",session,...reference})){setGroupState(session,'closed');return false;}
+  group.snapshotPaused=false;
   requestedSessions.add(session);setGroupState(session,'connecting');refreshHeaderStats();return true;
 }
 function resetSession(msg){
@@ -5329,14 +5504,28 @@ function resetSession(msg){
   }
   const wasActive=activeSession()===session;
   const wasSplitFocus=splitVisible&&focusedSplitSession===session;
-  closeSessionPanes(session);
+  const previousActive=wasActive?activeId:null;
+  const selected=selectedPaneBySession.get(session);
+  const previous=new Map(panesInSession(session).map(p=>[p.meta.paneId,p]));
   const group=ensureSessionGroup(session);
+  const sameLaunch=Number.isSafeInteger(msg.sessionCreated)&&msg.sessionCreated>0&&
+    group.sessionCreated===msg.sessionCreated;
+  // A reset replaces the terminal objects in one turn. An intermediate stage
+  // event would dispose the Reader and lose its pending send receipt.
+  closeSessionPanes(session,true,{render:false});
   group.incarnation=typeof msg.incarnation==='string'?msg.incarnation:null;
+  group.sessionCreated=msg.sessionCreated;
   group.attachGeneration=typeof msg.attachGeneration==='string'?msg.attachGeneration:null;
   closedByBackend.delete(session);
   requestedSessions.delete(session);attachedSessions.add(session);
   setGroupState(session,'live');
-  (Array.isArray(msg.panes)?msg.panes:[]).forEach(meta=>createPane(session,meta));
+  (Array.isArray(msg.panes)?msg.panes:[]).forEach(meta=>{
+    const old=previous.get(meta?.paneId);
+    const same=sameLaunch&&old&&/^\$[0-9]+$/.test(old.meta.sessionId)&&old.meta.sessionId===meta.sessionId;
+    createPane(session,meta,{render:false,readerOwner:same?old.readerOwner:undefined});
+    if(same&&meta.paneId===selected)selectedPaneBySession.set(session,selected);
+    if(same&&meta.paneId===previousActive)activeId=previousActive;
+  });
   refreshSessionGroup(session);
   const background=composerAttaching.has(session)&&pendingJump!==session;
   if(background)renderStage();
@@ -5348,7 +5537,9 @@ function resetSession(msg){
   else if(restart?.attached)renderStage();
   else if(wasSplitFocus)focusSplitSession(session);
   else if(!splitVisible&&(wasActive||pendingStageSession===session||
-    (activeId===null&&!paneWindowSelection&&!pendingStageSession)))focusSession(session);
+    (activeId===null&&!paneWindowSelection&&!pendingStageSession))){
+    if(!focusSession(session))focusStageFallback();
+  }
   else renderStage();
   document.dispatchEvent(new CustomEvent('oc:terminal-ready',{detail:session}));
 }
@@ -5515,7 +5706,7 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
     else focusSession(name,{forceFocus});
     if(reader)conversationView.open(name);
   }
-  else if(decision.kind==='attach')requestAttach(name,true);
+  else if(decision.kind==='attach')requestAttach(name,true,{}, {retrySnapshot:true});
 }
 function jumpToAgent(name,event=null){
   selectAgent(name);
@@ -5579,8 +5770,21 @@ function fitPane(paneId){
   const scrollState=captureHostScrollState(p.host);
   try{p.fit.fit();}catch(_){return;}
   restoreHostScrollState(p.host,scrollState);
+  if(scrollState&&!scrollState.pending&&scrollState.viewportAtBottom&&!p._readerScrolled&&!hostSnapshotPending(p.host)){
+    try{p.term.scrollToBottom();}catch(_){}
+    p.host.scrollTop=p.host.scrollHeight;
+    requestAnimationFrame(()=>{
+      if(!p.host.isConnected||p._readerScrolled||hostSnapshotPending(p.host))return;
+      try{p.term.scrollToBottom();}catch(_){}
+      p._xtermAtBottom=true;
+      p.host.scrollTop=p.host.scrollHeight;
+      paintPaneBottomJump(p);
+    });
+  }
   paintPaneBottomJump(p);
-  send({type:"resize",paneId,cols:p.term.cols,rows:p.term.rows});
+  const {cols,rows}=p.term;
+  const grid=cols+'x'+rows;
+  if(p.lastResizeRequest!==grid&&send({type:"resize",paneId,cols,rows}))p.lastResizeRequest=grid;
 }
 function fitVisible(){
   if(!dividerDragActive()&&!stageEl.parentElement.hasAttribute('data-prompt-resizing'))visiblePaneIds().forEach(fitPane);
@@ -5593,6 +5797,7 @@ function releaseSessionClaim(session,{resize=true}={}){
   panesInSession(session).forEach(pane=>{
     const paneId=pane&&pane.meta&&pane.meta.paneId;
     if(!paneId)return;
+    pane.lastResizeRequest=null;
     const windowId=pane.meta.windowId||paneId;
     if(releasedWindows.has(windowId))return;
     releasedWindows.add(windowId);
@@ -6353,7 +6558,7 @@ function handle(msg){
      (msg.type==='reset'||msg.type==='add'||msg.type==='update'))return;
   switch(msg.type){
     case 'input-ack':receiveComposerAck(msg);break;
-    case 'approval':readerApproval?.receive(msg);break;
+    case 'approval':readerApproval?.receive(msg);promptCard.refresh();break;
     case 'session-action-restart':{
       if(typeof msg.session!=='string'||typeof msg.operation!=='string')break;
       if(msg.state==='starting')beginSharedPermissionRestart(msg.session,msg.operation);
@@ -6409,14 +6614,22 @@ function handle(msg){
         const restart=permissionRestarts.get(msg.session);
         if(restart?.keepTab&&restart.waiting&&msg.incarnation&&msg.incarnation===restart.incarnation)break;
         const sessionGone=msg.sessionGone===true;
+        if(!sessionGone&&sessionGroups.get(msg.session)?.snapshotPaused)break;
         const exiting=pendingAgentExits.has(msg.session);
+        if(msg.recoverable===true&&!sessionGone&&!restart?.keepTab&&!exiting&&
+          (activeSession()===msg.session||splitSessions.includes(msg.session)||requestedSessions.has(msg.session))){
+          attachedSessions.delete(msg.session);
+          if(requestedSessions.has(msg.session)||requestAttach(msg.session,true))break;
+        }
         if(!sessionGone&&!restart?.keepTab&&!exiting)noteBackendClosed(msg.session);
         forgetSession(msg.session,{removeGroup:sessionGone&&!exiting,preserveAction:true});
       }
       break;
     case "error":
-      if(freshOutputIncomplete(msg))break;
+      if(terminalSnapshotOverflow(msg)||freshOutputIncomplete(msg))break;
       if(msg.session){
+        if(msg.message==='failed to claim tmux window')
+          panesInSession(msg.session).forEach(pane=>{pane.lastResizeRequest=null;});
         const wasRequesting=requestedSessions.delete(msg.session);
         const restart=permissionRestarts.get(msg.session);
         if(wasRequesting&&restart?.accepted&&typeof msg.message==='string')restart.attachError=msg.message;
@@ -6435,6 +6648,7 @@ function handle(msg){
 
 function connect(){
   setLink('connecting','connecting');
+  closePromptSendMenu();
   const nextSocket=new WebSocket(wsUrl);socket=nextSocket;
   nextSocket.addEventListener('open',()=>{if(socket===nextSocket){
     setLink('open','live');scheduleFit();document.dispatchEvent(new Event('oc:reader-connection'));
@@ -6483,6 +6697,7 @@ const USAGE_WARN=50,USAGE_LOW=20; /* % left: > warn emerald, ≤ warn amber, ≤
 function usageTier(pct){return pct<=USAGE_LOW?'low':pct<=USAGE_WARN?'warn':'ok';}
 const USAGE_POLL_MS=60000;
 let usageData=null;
+let usagePollGeneration=0;
 // Store hidden providers so providers added later are shown by default.
 const USAGE_PREF_KEY='orrery.usageHidden';
 function usageReadHidden(){
@@ -6529,10 +6744,13 @@ window.addEventListener('storage',e=>{
 });
 
 function usageUntil(ts){          /* "6m" / "3d 11h" until a unix reset, '' when unknown */
-  if(!ts)return'';const s=Math.max(0,Math.floor(ts-Date.now()/1000));
+  if(!Number.isFinite(ts))return'';
+  const seconds=ts-Date.now()/1000;
+  if(seconds<=0)return'';
+  const s=Math.floor(seconds);
   const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
   if(d)return h?`${d}d ${h}h`:`${d}d`;if(h)return m?`${h}h ${m}m`:`${h}h`;return `${Math.max(1,m)}m`;}
-function usageClock(ts){if(!ts)return'';const d=new Date(ts*1000);
+function usageClock(ts){if(ts==null)return'';const d=new Date(ts*1000);
   return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
 const USAGE_REASON={sign_in_required:'sign in to Claude Code',codex_not_found:'codex not on PATH',
   probe_failed:'not reachable',rate_limited:'rate limited, retrying later',no_windows_returned:'no windows returned',
@@ -6575,18 +6793,16 @@ function usageVisibleWindows(prov){
 function usageMainWindows(prov){
   return usageVisibleWindows(prov).filter(w=>!w.extra||(prov.provider==='antigravity'&&w.limit==='Gemini Models'));
 }
-function usageWindowStatus(w){
-  if(w.value_status==='unknown'||!Number.isFinite(w.remaining_percent))return 'unknown';
-  if(w.value_status&&Number.isFinite(w.resets_at)&&w.resets_at<=Date.now()/1000)return 'unknown';
-  return w.value_status==='previous'?'previous':'current';
-}
-function usageCurrentBinding(windows){
-  return windows.filter(w=>usageWindowStatus(w)==='current')
-    .sort((a,b)=>a.remaining_percent-b.remaining_percent)[0]||null;
+function usageHasValue(w){return w.value_status!=='unknown'&&Number.isFinite(w.remaining_percent);}
+function usagePrevious(w,stale){return usageHasValue(w)&&(stale||w.value_status==='previous');}
+function usageBestWindow(windows){
+  return windows.filter(usageHasValue).sort((a,b)=>
+    Number(a.value_status==='previous')-Number(b.value_status==='previous')
+    ||a.remaining_percent-b.remaining_percent)[0]||null;
 }
 function usageBinding(prov){
-  return usageCurrentBinding(prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov));
-}
+  const windows=prov.provider==='antigravity'?usageVisibleWindows(prov):usageMainWindows(prov);
+  return usageBestWindow(windows);}
 function usageHeaderSlot(provider){
   const slot=document.createElement('span');slot.className='up-p none';slot.dataset.provider=provider;
   const mark=document.createElement('span');mark.className='up-mark';
@@ -6615,6 +6831,7 @@ function renderUsagePill(){
     slot.hidden=usageHidden.has(slot.dataset.provider);
     const b=slot.querySelector('b');
     const name=usageProviderName(slot.dataset.provider);
+    slot.classList.toggle('stale',prov?.status==='stale');
     if(prov&&prov.measurement_kind==='balance'){
       const balance=usageBalance(prov);
       const stale=prov.status==='stale'?usageBalanceStaleness(prov):'';
@@ -6628,10 +6845,18 @@ function renderUsagePill(){
     }
     const visible=prov?usageVisibleWindows(prov):[];
     const bind=prov?usageBinding(prov):null;
-    const otherReadings=visible.filter(w=>w!==bind&&(w.value_status||w.observed_at))
-      .map(w=>usageWindowTitle(w));
-    const hasPrevious=visible.some(w=>usageWindowStatus(w)==='previous');
+    const stale=prov?.status==='stale';
+    const previous=!!bind&&usagePrevious(bind,stale);
+    const countdown=bind?usageWindowCountdown(bind,stale):'';
+    const windows=prov?usageVisibleWindows(prov):[];
+    const unknown=windows.some(w=>!usageHasValue(w));
     slot.classList.toggle('none',!bind);
+    slot.classList.toggle('previous',previous);
+    const flag=slot.querySelector('.up-prev-label');
+    if(previous&&!flag){
+      const label=document.createElement('span');label.className='up-prev-label';
+      label.textContent='Prev';slot.appendChild(label);
+    }else if(!previous&&flag)flag.remove();
     for(const t of ['warn','low'])slot.classList.toggle(t,!!bind&&usageTier(bind.remaining_percent)===t);
     b.textContent=bind?Math.round(bind.remaining_percent)+'%':hasPrevious?'Previous':'—';
     const history=slot.querySelector('.up-history');
@@ -6640,25 +6865,35 @@ function renderUsagePill(){
       note.setAttribute('aria-hidden','true');slot.appendChild(note);
     }else if(!bind||!hasPrevious)history?.remove();
     setBox(slot,'--usage-left',bind?Math.max(0,Math.min(100,bind.remaining_percent)):0);
-    slot.title=bind?`${usageProviderName(prov.provider)} ${bind.limit?bind.limit+' · ':''}${bind.label}: ${Math.round(bind.remaining_percent)}% left`
-      +(bind.resets_at?`, resets in ${usageUntil(bind.resets_at)}`:'')+usageObservedAt(bind.observed_at)
-      :(otherReadings.length?`${name}: no current reading`:prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
-    if(otherReadings.length)slot.title+='\n'+otherReadings.join('\n');
-    if(!slot.hidden)values.push(name+' '+b.textContent+(bind?usageObservedAt(bind.observed_at):'')
-      +(otherReadings.length?', '+otherReadings.join(', '):''));
+    slot.title=bind?`${name} ${usageWindowLabel(bind)}: ${usageWindowReading(bind,stale)}`
+      +(countdown?`, resets in ${countdown}`:'')
+      +(prov.status==='stale'&&bind.value_status!=='previous'?`, stale${prov.observed_at?', last read '+usageClock(prov.observed_at):''}`:'')
+      :(unknown?'current value unknown':prov?USAGE_REASON[prov.reason]||'unavailable':'waiting for update');
+    for(const w of windows){
+      if(w!==bind&&(usagePrevious(w,stale)||!usageHasValue(w)))slot.title+='\n'+usageWindowTitle(w,stale);
+    }
+    if(!slot.hidden)values.push(name+' '+(unknown&&!bind?'current value unknown':b.textContent)
+      +(previous?', previous value':''));
   }
   setAttr(pill,'aria-label',values.length?'Usage left. '+values.join(', '):'Usage left');
 }
 function usageWindowLabel(w){return w.limit?`${w.limit} · ${w.label}`:w.label;}
-function usageWindowTitle(w,resetDetail=false){
-  const status=usageWindowStatus(w),label=usageWindowLabel(w),observed=usageObservedAt(w.observed_at);
-  if(status==='unknown')return `${label}: unknown${observed}`;
-  const amount=`${Math.round(w.remaining_percent)}% left`;
-  if(status==='previous')return `${label}: previous, ${amount}${observed}`;
-  const reset=resetDetail
-    ?(w.resets_at?`, resets at ${usageClock(w.resets_at)} (in ${usageUntil(w.resets_at)})`:', no reset time')
-    :(w.resets_at?`, resets ${usageClock(w.resets_at)}`:'');
-  return `${label}: ${amount}${reset}${observed}`;
+function usageWindowObserved(w){
+  if(!Number.isFinite(w.observed_at))return '';
+  const day=new Date(w.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
+  return `observed ${day} ${usageClock(w.observed_at)}`;
+}
+function usageWindowReading(w,stale){
+  const value=usageHasValue(w)?`${Math.round(w.remaining_percent)}% left`:'current value unknown';
+  const detail=[usagePrevious(w,stale)?'previous value':'',usageWindowObserved(w)].filter(Boolean);
+  return value+(detail.length?` (${detail.join(', ')})`:'');
+}
+function usageWindowCountdown(w,stale){
+  return usageHasValue(w)&&!usagePrevious(w,stale)?usageUntil(w.resets_at):'';
+}
+function usageWindowTitle(w,stale){
+  return `${usageWindowLabel(w)}: ${usageWindowReading(w,stale)}`
+    +(usageWindowCountdown(w,stale)?`, resets ${usageClock(w.resets_at)}`:'');
 }
 function usageWindowName(w){return w.limit?`${w.limit} ${w.label}`:w.label;}
 /* Arcs and numbers move from what was last drawn: from zero when the popover
@@ -6709,31 +6944,24 @@ function usageBarLabel(w,bind){
   return !w.limit||w.limit===bind?.limit?w.label:`${w.limit} ${w.label}`;}
 /* One line per window, the one on the dial included: name, bar, percent, and
    the countdown in one shared column. */
-function usageBarRow(key,label,w,bind){
-  const status=usageWindowStatus(w),unknown=status==='unknown';
+function usageBarRow(key,label,w,bind,stale){
+  const known=usageHasValue(w),previous=usagePrevious(w,stale);
+  const left=known?Math.max(0,Math.min(100,w.remaining_percent)):null,countdown=usageWindowCountdown(w,stale);
   const row=document.createElement('div');
-  row.className='up-bar';
-  row.title=usageWindowTitle(w,true);
-  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter">${unknown?'':'<b></b>'}</span>`
+  row.className='up-bar'+(known?' tier-'+usageTier(left):'')+(bind?' up-bar-bind':'')
+    +(!known?' up-unknown':previous?' up-previous':'');
+  row.title=`${usageWindowLabel(w)}: ${usageWindowReading(w,stale)}`
+    +(countdown?`, resets at ${usageClock(w.resets_at)} (in ${countdown})`
+      :known&&!previous&&!Number.isFinite(w.resets_at)?', no reset time':'');
+  row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"></span>`
     +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
   row.querySelector('.up-bar-name').textContent=label;
-  const when=row.querySelector('.up-bar-when');
-  if(unknown){
-    row.querySelector('.up-bar-pct').textContent='—';
-    when.textContent='Unknown';
-  }else{
-    const left=Math.max(0,Math.min(100,w.remaining_percent));
-    row.querySelector('.up-bar-pct').textContent=Math.round(left)+'%';
-    if(status==='previous'){
-      row.classList.add('up-bar-previous');
-      when.textContent='Previous';
-    }else{
-      row.classList.add('tier-'+usageTier(left));
-      when.textContent=w.resets_at?usageUntil(w.resets_at):'';
-    }
-    usageGrow(row.querySelector('b'),usageFrom('bar:'+key,left),left);
+  row.querySelector('.up-bar-pct').textContent=known?Math.round(left)+'%':'—';
+  row.querySelector('.up-bar-when').textContent=!known?'Unknown':previous?'Previous':countdown;
+  if(known){
+    const fill=document.createElement('b');row.querySelector('.up-bar-meter').appendChild(fill);
+    usageGrow(fill,usageFrom('bar:'+key,left),left);
   }
-  if(bind)row.classList.add('up-bar-bind');
   return row;}
 /* A stale reading names the minute it came from; a fresh one says nothing. */
 function usageAsOfEl(prov){
@@ -6792,26 +7020,31 @@ function usageProviderRow(prov){
     sec.setAttribute('aria-label',`${shown}, not reported. ${reason}.`);
     return sec;}
 
-  const bind=usageCurrentBinding(windows);
-  const {dial,num,arc}=bind?usageDialEl(null,usageWindowTitle(bind)):usageDialEl('?',`${providerName}: no current reading`);
+  const bind=usageBestWindow(windows);
+  const previous=!!bind&&usagePrevious(bind,stale);
+  const {dial,num,arc}=bind?usageDialEl(null,usageWindowTitle(bind,stale))
+    :usageDialEl('?',`${providerName}: current value unknown`);
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
   if(bind){
-    sec.classList.add('tier-'+usageTier(bind.remaining_percent));
+    sec.classList.add('tier-'+(previous?'ok':usageTier(bind.remaining_percent)));
+    dial.classList.toggle('up-previous',previous);
+    const observed=usageWindowObserved(bind)||(stale&&prov.observed_at?'last read '+usageClock(prov.observed_at):'');
+    const countdown=usageWindowCountdown(bind,stale);
     sec.setAttribute('aria-label',`${shown}, ${usageWindowName(bind)} at ${Math.round(bind.remaining_percent)} percent left`
-      +(bind.resets_at?', resets in '+usageUntil(bind.resets_at):'')+usageObservedAt(bind.observed_at)
-      +(stale?', last read '+usageClock(prov.observed_at):''));
+      +(countdown?', resets in '+countdown:'')
+      +(previous?', previous value'+(observed?', '+observed:''):''));
     usageSweep(arc,usageFrom('arc:'+prov.provider+':'+bind.id,bind.remaining_percent),bind.remaining_percent);
     usageCount(num,usageFrom('num:'+prov.provider+':'+bind.id,Math.round(bind.remaining_percent)),
       Math.round(bind.remaining_percent));
   }else{
     sec.classList.add('up-missing');
-    sec.setAttribute('aria-label',`${shown}, no current reading`);
+    sec.setAttribute('aria-label',`${shown}, current value unknown`);
   }
 
   const bars=document.createElement('div');bars.className='up-bars';
   for(const w of windows)
-    bars.appendChild(usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,bind),w,w===bind));
+    bars.appendChild(usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,bind),w,w===bind,stale));
   /* Named additional limits (Codex Spark …) are a separate pool: they sit in
      the same bar column, under their own name, and show a dash where the
      countdown would be when nothing has drawn on them. */
@@ -6822,9 +7055,9 @@ function usageProviderRow(prov){
     if(!groups.has(label))groups.set(label,[]);
     groups.get(label).push(w);}
   for(const [label,ws] of groups){
-    if(ws.every(w=>usageWindowStatus(w)==='current'&&w.remaining_percent>=100)){
+    if(!stale&&ws.every(w=>usageHasValue(w)&&w.value_status!=='previous'&&w.remaining_percent>=100)){
       const row=document.createElement('div');row.className='up-bar tier-ok up-bar-extra';
-      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at 100% left'+usageObservedAt(w.observed_at)).join(', ')}`;
+      row.title=`${label}: untouched, ${ws.map(w=>w.label+' at '+usageWindowReading(w)).join(', ')}`;
       row.innerHTML=`<span class="up-bar-name"></span><span class="up-bar-meter"><b style="--v:100"></b></span>`
         +`<span class="up-bar-pct"></span><span class="up-bar-when"></span>`;
       row.querySelector('.up-bar-name').textContent=label;
@@ -6832,10 +7065,10 @@ function usageProviderRow(prov){
       row.querySelector('.up-bar-when').textContent='—';
       row.querySelector('.up-bar-when').title='untouched';
       bars.appendChild(row);continue;}
-    for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false));}
+    for(const w of ws)bars.appendChild(usageBarRow(prov.provider+':'+w.id,`${label} ${w.label}`,w,false,stale));}
   if(bars.childElementCount)body.appendChild(bars);
   if(prov.provider==='antigravity')
-    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w);
+    for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w,stale);
   sec.append(dial,body);
   return sec;}
 function renderUsagePopover(opening=false){
@@ -6862,14 +7095,17 @@ function usageRetainProvider(prov){
   return {...stale,windows:prov.windows.map(w=>w.value_status==='current'?{...w,value_status:'previous'}:w)};
 }
 async function pollUsage(force){
+  const generation=++usagePollGeneration;
   const previous=usageData;
   try{
     const r=await fetch('/telemetry/usage'+(force?'?refresh=1':''),{cache:'no-store'});
     if(!r.ok)throw new Error(String(r.status));
     const next=await r.json();
+    if(generation!==usagePollGeneration)return;
     if(!Array.isArray(next?.providers))throw new Error('Invalid provider list');
     usageData=next;
   }catch(e){
+    if(generation!==usagePollGeneration)return;
     if(usageData===previous&&previous){
       usageData={...previous,providers:previous.providers.map(usageRetainProvider)};
     }
@@ -7211,6 +7447,12 @@ const BULK_ACTION_ARM_MS=3000;
 let rosterSelectMode=false,bulkActionArmed=null,bulkActionBusy=null,bulkActionArmTimer=null;
 let liveRosterAgents=[],finishedSelectAgents=[],finishedSelectRequest=null;
 let liveRetiredNames=new Set();
+/* A spawn is an action, and the dashboard's roster answer can be an empty or
+   unobserved transition while it runs. Keep the last verified rows only for
+   that marked window; a completed launch clears it and the next poll applies
+   the roster as usual, so a truly exited agent does not stay. */
+let spawnLaunching=false;
+let spawnLaunchName='';
 /* The Morph Header's one open layer and the past roster it fetches on demand.
    `rosterLayer` is 'normal' | 'search' | 'select'; the 3 s poll never reads it. */
 let rosterLayer='normal',pastPeriod='live',pastAgents=[],pastRequest=null;
@@ -7233,7 +7475,14 @@ function selectAgent(name){selectedAgent=name;tiles.forEach((el,n)=>el.classList
   // used to follow only an activated terminal pane (2026-09-25).
   document.dispatchEvent(new CustomEvent('oc:filter-agent',{detail:{agent:name}}));}
 function currentAgentNamed(name){return currentAgents.find(agent=>agent&&agent.name===name)||null;}
-function configureReaderAgentButton(button,name){
+function configureReaderAgentButton(button,name,options){
+  if(options?.isRemote===true||options?.party?.isLocal===false||button?.dataset?.peerRemote==='1'){
+    button.type='button';
+    button.classList.remove('reader-agent-link');
+    button.disabled=true;
+    button.onclick=null;
+    return;
+  }
   const known=Boolean(name&&(!soloSession||name===soloSession)&&currentAgentNamed(name)&&!agentHasNoTerminal(name));
   let enabled=false;
   try{enabled=localStorage.getItem('oc-term-conversation-enabled')!=='0';}catch(_){}
@@ -7350,6 +7599,7 @@ function toggleBulkAgent(name){
   refreshBulkTileStates();updateRosterBulkUI();
 }
 function handleRosterTileClick(name,event){
+  if(event?.currentTarget?.dataset?.peerRemote==='1')return;
   if(rosterSelectMode){
     if(event&&typeof event.preventDefault==='function')event.preventDefault();
     toggleBulkAgent(name);return;
@@ -7681,7 +7931,7 @@ rosterBulkReboot.addEventListener('click',runBulkReboot);
 
 const AGENT_DETAIL_HARNESSES=new Map([['claude','Claude Code'],['codex','Codex CLI'],['dsh','dsh'],['hermes','Hermes'],['antigravity','Antigravity']]);
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
-const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Chrome']]);
+const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Browser']]);
 const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
 const STANDALONE_PERMISSION_API=46;
 const PERMISSION_CONTROLS_API=54;
@@ -7769,6 +8019,7 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
   };
   return {
     name:a.name,role:text(a.annot?.role),pendingAction,
+    desktopNotify:a.running===true&&a.retired!==true&&a.category!=='retired',
     parent:a.parent_state==='child'?text(a.parent_agent):null,
     computer:setting('computer_use'),browser:setting('browser_use'),
     permissions:Boolean(a.harness_kind||a.lifecycle==='persistent'||a.surface==='codex-app'||permissionConversationOnly(a)||
@@ -7845,6 +8096,187 @@ function agentDetailPermissions(detail,mini=false){
       ${temporary.command?`<br><code>${esc(temporary.command)}</code>`:''}</small>`:''}
   </div>`;
 }
+const desktopNotifySettings=new Map();
+const desktopNotifyKinds=['reply','finished'];
+const desktopNotifyMinApi=68;
+let desktopNotifyCursor=null,desktopNotifyPolling=false,desktopNotifyId=null;
+let desktopNotifyGeneration=null,desktopNotifyMissingGeneration=null;
+function updateDesktopNotifyGeneration(value){
+  const generation=typeof value==='string'&&/^[a-f0-9]{32}$/.test(value)?value:null;
+  if(generation===desktopNotifyGeneration)return;
+  desktopNotifyGeneration=generation;
+  if(generation!==null&&generation!==desktopNotifyMissingGeneration)desktopNotifyMissingGeneration=null;
+  desktopNotifyCursor=null;
+  desktopNotifySettings.clear();
+}
+function desktopNotifySupported(){
+  return permissionApi>=desktopNotifyMinApi&&desktopNotifyGeneration!==null
+    &&desktopNotifyGeneration!==desktopNotifyMissingGeneration;
+}
+function desktopNotificationAPI(){
+  if(typeof window==='undefined')return null;
+  const app=window.__TAURI__;
+  const api=app?.notification;
+  if(typeof api?.sendNotification!=='function'||typeof api.isPermissionGranted!=='function')return null;
+  try{return app.window?.getCurrentWindow?.()?.label==='main'?api:null;}
+  catch(_){return null;}
+}
+function refreshDesktopNotifyCard(name){
+  if(detailAnchor?.dataset.agent===name&&detailAnchor.isConnected)showAgentDetail(detailAnchor);
+}
+async function desktopNotifyRequest(path='',options={}){
+  const generation=desktopNotifyGeneration;
+  if(!desktopNotifySupported())throw Error('unavailable');
+  const nativeTimeout=typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function';
+  const controller=nativeTimeout?null:new AbortController();
+  const signal=controller?controller.signal:AbortSignal.timeout(5000);
+  const timer=controller?setTimeout(()=>controller.abort(),5000):null;
+  try{
+    const response=await fetch('/api/desktop-notify'+path,{cache:'no-store',signal,...options});
+    if(response.status===404&&generation===desktopNotifyGeneration){
+      desktopNotifyMissingGeneration=generation;
+      desktopNotifyCursor=null;
+      desktopNotifySettings.clear();
+      if(detailAnchor?.isConnected)showAgentDetail(detailAnchor);
+    }
+    if(!response.ok)throw Error('unavailable');
+    const value=await response.json();
+    if(value?.ok!==true||generation!==desktopNotifyGeneration||!desktopNotifySupported())throw Error('unavailable');
+    return value;
+  }finally{
+    if(timer!==null)clearTimeout(timer);
+  }
+}
+async function loadDesktopNotify(name){
+  if(!desktopNotificationAPI())return;
+  if(!desktopNotifySupported()){
+    if(permissionApi===null)void loadPermissionApi();
+    return;
+  }
+  const state=desktopNotifySettings.get(name);
+  if(state?.busy||state&&Date.now()-state.at<15000)return;
+  const pending={...state,busy:true};
+  desktopNotifySettings.set(name,pending);
+  try{
+    const value=await desktopNotifyRequest('?agent='+encodeURIComponent(name));
+    if(desktopNotifySettings.get(name)!==pending)return;
+    desktopNotifySettings.set(name,{at:Date.now(),ready:true,reply:value.reply===true,finished:value.finished===true});
+  }catch(_){
+    if(desktopNotifySettings.get(name)!==pending)return;
+    desktopNotifySettings.set(name,{at:Date.now(),error:'Unavailable'});
+  }
+  refreshDesktopNotifyCard(name);
+}
+function agentDetailNotify(detail){
+  if(!detail.desktopNotify||!desktopNotificationAPI())return '';
+  const state=desktopNotifySettings.get(detail.name);
+  const supported=desktopNotifySupported();
+  const status=supported?(state?.error||(state?.busy?'Loading…':''))
+    :permissionApi===null?'Checking Telemetry…':permissionApi===0?'Unavailable in this runtime mode'
+    :permissionApi>=desktopNotifyMinApi?'Update Telemetry to enable notifications'
+    :`Requires Telemetry API ${desktopNotifyMinApi}`;
+  const row=(key,label)=>`<div class="agent-detail-notify-row"><span>${label}</span><button type="button"
+    data-desktop-notify="${key}" aria-label="${label}" aria-pressed="${state?.[key]===true}"
+    aria-disabled="${!state?.ready||state.busy===true}">${state?.[key]?'On':'Off'}</button></div>`;
+  return `<div class="agent-detail-notify" role="group" aria-label="Desktop notifications">
+    <div class="agent-detail-notify-head">Desktop notifications<span class="agent-detail-notify-status" role="status">${status}</span></div>
+    ${supported?row('reply','Reply needed')+row('finished','Work finished')+
+      '<small class="agent-detail-notify-help">If alerts do not appear, check your OS notification settings.</small>':''}</div>`;
+}
+async function saveDesktopNotify(name,key){
+  const api=desktopNotificationAPI(),state=desktopNotifySettings.get(name);
+  if(!api||!desktopNotifySupported()||!state?.ready||state.busy||!desktopNotifyKinds.includes(key))return;
+  const next={reply:state.reply,finished:state.finished,[key]:!state[key]};
+  state.busy=true;state.error='';
+  refreshDesktopNotifyCard(name);
+  try{
+    if(next[key]&&!await api.isPermissionGranted()&&await api.requestPermission?.()!=='granted'){
+      state.error='OS notifications blocked';
+      return;
+    }
+    if(desktopNotifySettings.get(name)!==state||!desktopNotifySupported())return;
+    const value=await desktopNotifyRequest('',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({agent:name,...next})});
+    Object.assign(state,{reply:value.reply===true,finished:value.finished===true});
+  }catch(_){state.error='Could not save';}
+  finally{state.busy=false;state.at=Date.now();refreshDesktopNotifyCard(name);}
+}
+function nextDesktopNotifyId(){
+  // The signed 32-bit OS ID is independent of the relay cursor, which resets
+  // when the relay restarts. Only the main window allocates IDs.
+  if(desktopNotifyId===null){
+    let saved=null;
+    try{saved=window.localStorage.getItem('orrery.desktop-notification-id');}catch(_){}
+    const previous=Number(saved);
+    desktopNotifyId=saved!==null&&Number.isInteger(previous)&&previous>=0&&previous<=0x7fffffff
+      ?previous:crypto.getRandomValues(new Uint32Array(1))[0]%0x7fffffff;
+  }
+  if(desktopNotifyId>=0x7fffffff)desktopNotifyId=0;
+  const id=++desktopNotifyId;
+  try{window.localStorage.setItem('orrery.desktop-notification-id',String(id));}catch(_){}
+  return id;
+}
+function desktopNotifyCursorFrom(value){
+  return typeof value.epoch==='string'&&/^[a-f0-9]{32}$/.test(value.epoch)&&Number.isSafeInteger(value.after)&&value.after>=0
+    ? {epoch:value.epoch,after:value.after} : null;
+}
+async function pollDesktopNotify(){
+  const api=desktopNotificationAPI();
+  if(!api||desktopNotifyPolling)return;
+  desktopNotifyPolling=true;
+  try{
+    const version=await loadPermissionApi();
+    if(!desktopNotifySupported()){
+      if(version!==null)desktopNotifyCursor=null;
+      return;
+    }
+    if(!desktopNotifyCursor){
+      desktopNotifyCursor=desktopNotifyCursorFrom(await desktopNotifyRequest());
+      return;
+    }
+    const previous=desktopNotifyCursor;
+    const value=await desktopNotifyRequest('/events?'+new URLSearchParams(previous));
+    const cursor=desktopNotifyCursorFrom(value);
+    if(!cursor||!Array.isArray(value.events)||cursor.epoch===previous.epoch&&cursor.after<previous.after)return;
+    desktopNotifyCursor=cursor;
+    if(cursor.epoch!==previous.epoch||!value.events.length||!await api.isPermissionGranted()
+        ||desktopNotifyCursor!==cursor||!desktopNotifySupported())return;
+    let last=previous.after;
+    for(const event of value.events){
+      if(typeof event?.agent!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(event.agent)
+          ||!desktopNotifyKinds.includes(event.kind)||!Number.isSafeInteger(event.seq)
+          ||event.seq<=last||event.seq>cursor.after)continue;
+      last=event.seq;
+      const settings=desktopNotifySettings.get(event.agent);
+      // The observer has already applied the subscription. An older card
+      // setting can be refreshed, but cannot veto a server delivery.
+      if(settings?.ready&&!settings.busy&&settings[event.kind]!==true){
+        settings.at=-Infinity;
+        if(detailAnchor?.dataset.agent===event.agent&&detailAnchor.isConnected)
+          void loadDesktopNotify(event.agent);
+      }
+      const label=event.kind==='finished'?'Work finished':event.state==='ask'?'Approval requested':'Reply needed';
+      const name=window.OrreryDemo?.on?'An agent':event.agent;
+      api.sendNotification({id:nextDesktopNotifyId(),title:label,body:name,extra:{agent:event.agent}});
+    }
+  }catch(_){}
+  finally{desktopNotifyPolling=false;}
+}
+async function startDesktopNotify(){
+  const api=desktopNotificationAPI();
+  if(!api)return;
+  try{
+    await api.onAction?.(async event=>{
+      const name=event?.notification?.extra?.agent;
+      if(typeof name!=='string'||!currentAgentNamed(name))return;
+      const win=window.__TAURI__.window.getCurrentWindow();
+      try{await win.unminimize();await win.show();await win.setFocus();}catch(_){}
+      jumpToAgent(name);
+    });
+  }catch(_){}
+  void pollDesktopNotify();
+  setInterval(pollDesktopNotify,5000);
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -7876,7 +8308,7 @@ function agentDetailHTML(detail,mini=false){
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}`;
+      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -7905,7 +8337,7 @@ function agentDetailHTML(detail,mini=false){
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
   const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
-  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}`;
+  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
@@ -7956,7 +8388,10 @@ function showAgentDetail(el){
     agentDetail.innerHTML=html;detailRendered=html;
     const effortHost=agentDetail.querySelector('.effort-detail-host');
     if(effortHost)mountEffort(effortHost,detailModel,true);
-    const replacement=focused?.matches('[data-browser]')?agentDetail.querySelector(`[data-browser="${focused.dataset.browser}"]`):
+    const notifyKey=focused?.dataset.desktopNotify;
+    const replacement=desktopNotifyKinds.includes(notifyKey)
+      ?agentDetail.querySelector('[data-desktop-notify="'+notifyKey+'"]'):
+      focused?.matches('[data-browser]')?agentDetail.querySelector(`[data-browser="${focused.dataset.browser}"]`):
       focused?.matches('[data-computer]')?agentDetail.querySelector(`[data-computer="${focused.dataset.computer}"]`):null;
     const effortTarget=effortFocus==='reset'?agentDetail.querySelector('.agent-detail-effort .effort-reset'):
       effortFocus==='range'?agentDetail.querySelector('.agent-detail-effort .effort-range'):null;
@@ -7971,6 +8406,7 @@ function showAgentDetail(el){
   }
   if(agentDetail.contains(focused)&&focused!==document.activeElement)focused.focus({preventScroll:true});
   setHidden(agentDetail,false);positionAgentDetail(el);
+  if(detailModel.desktopNotify)void loadDesktopNotify(a.name);
   if(a.permission_controls||permissionCli(a))loadPermissionApi();
 }
 function hideAgentDetail(el,force=false){
@@ -8079,8 +8515,10 @@ function loadPermissionApi(refresh=false){
   permissionApiRequest??=fetch('/api/version',{cache:'no-store'})
     .then(response=>response.ok?response.json():null)
     .then(version=>{
-      return Number.isInteger(version?.api)?
-        (version.runtime_mode&&version.runtime_mode!=='legacy'?0:version.api):null;
+      if(!Number.isInteger(version?.api))return null;
+      const api=version.runtime_mode&&version.runtime_mode!=='legacy'?0:version.api;
+      updateDesktopNotifyGeneration(api>=desktopNotifyMinApi?version.desktop_notify_generation:null);
+      return api;
     }).catch(()=>null).then(api=>{
       permissionApi=api;permissionApiCheckedAt=performance.now();
       if(detailAnchor)showAgentDetail(detailAnchor);
@@ -8147,6 +8585,12 @@ function syncPermissionSubmit(){
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
 permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
 agentDetail.addEventListener('click',event=>{
+  const notify=event.target.closest('[data-desktop-notify]');
+  if(notify){
+    const name=detailAnchor?.dataset.agent;
+    if(name)void saveDesktopNotify(name,notify.dataset.desktopNotify);
+    return;
+  }
   const button=event.target.closest('[data-computer],[data-browser]');
   const a=currentAgentNamed(detailAnchor?.dataset.agent);
   if(!button||button.disabled||!a||permissionConfirm.open||bulkActionBusy||permissionChangeBusy)return;
@@ -8340,8 +8784,18 @@ async function changeAgentPermission(original,key,value,sameValue=false){
     const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
       'created','running','category','program','session_action_revision','computer_use','browser_use','browser_mode','permission_batch'];
     const expected=Object.fromEntries(fields.filter(field=>original[field]!==undefined).map(field=>[field,original[field]]));
+    const newPersonal=!sameValue&&(browserMode&&value==='personal'||key==='permissions'&&value?.browser_mode==='personal');
+    let personal_browser;
+    if(api>=72&&newPersonal){
+      const prefs=await fetchBrowserSettings('/telemetry/browser-prefs');
+      if(prefs.managed_personal_browser===true){
+        if(!isCockpitBrowserId(prefs.personal_browser))throw new Error('Choose My Browser in Settings first');
+        personal_browser=prefs.personal_browser;
+      }
+    }
     const result=await postBulkAgentAction('session-action',{
       session:name,action:browserMode?'browser_mode':key,value,api,expected,
+      ...(personal_browser?{personal_browser}:{}),
     });
     if(tab){tab.accepted=true;reconnectPermissionRestartTab(name,tab);}
     const warning=typeof result.warning==='string'?OrreryDemo.mask(result.warning):'';
@@ -8560,8 +9014,8 @@ async function commitEffort(name,value){
 }
 function decodeRingValues(tps){
   if(!Number.isFinite(tps)||tps<=0)return null;
-  const u=Math.min(1,Math.max(0,Math.log2(tps/4)/8));
-  return {spin:(5.0-4.55*u).toFixed(2)+'s',glow:(0.04+0.30*u).toFixed(3)};
+  const u=Math.min(1,Math.max(0,Math.log2(tps/4)/6));
+  return {spin:(4.60-4.10*u).toFixed(2)+'s',glow:(0.04+0.30*u).toFixed(3)};
 }
 function paintDecode(el,agent){
   const working=el.classList.contains('working');
@@ -8907,7 +9361,10 @@ function reorderRoster(live,positions=null){
   }
 }
 function prepareRosterRow(agent){
-  agent.registered_task=agent.task||'';
+  // A row carried across an incomplete answer is already prepared; keep its
+  // original registered task instead of treating the edited task as one.
+  if(!Object.prototype.hasOwnProperty.call(agent,'registered_task'))
+    agent.registered_task=agent.task||'';
   agent.task=OrreryRosterEdit.effectiveTask(agent);
   return agent;
 }
@@ -8935,6 +9392,7 @@ function renderRoster(){
   descriptorStore.retain(agents.map(agent=>agent.name));
   agents.forEach(agent=>{agent.descriptor=descriptorStore.get(agent,agents);});
   currentAgents=agents;
+  peerObservedAgents=liveRosterAgents;
   assignLineageHues(agents);
   const displayed=agents.filter(visible);
   const displayedNames=new Set(displayed.map(agent=>agent.name));
@@ -8953,6 +9411,9 @@ function renderRoster(){
     }
   }
   if(detailAnchor)showAgentDetail(detailAnchor);
+  if(peerAgentsRenderer&&typeof peerAgentsRenderer.render==='function'){
+    peerAgentsRenderer.render({localAgents:agents,rosterEl,beforeNode:rosterPast});
+  }
   document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:liveRosterAgents}}));
   if(paletteOverlay.classList.contains('on'))renderPalette();
 }
@@ -9258,6 +9719,42 @@ function observeSharedSessionActions(progress){
     else clearAgentExit(name,action,{repaint:false});
   }
 }
+function rosterAnswerIncomplete(answer){
+  // Telemetry marks a bounded or unfinished roster on the answer itself; an
+  // unobserved row carries `running:null` instead (see the merge below).
+  return answer?.observation_truncated===true;
+}
+function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=false}={}){
+  const previousByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
+  const next=[],seen=new Set();
+  for(const agent of incoming){
+    if(!agent||typeof agent.name!=='string')continue;
+    seen.add(agent.name);
+    const previous=previousByName.get(agent.name);
+    // `running:null` is Telemetry's display-only "not observed this pass"
+    // mark. It does not say the agent exited, so keep the last observed row
+    // until a pass actually observes it. A retired row is not unknown: it is
+    // gone and must fall out of the live list.
+    const retired=agent.retired===true||agent.state==='retired'||
+      agent.category==='retired'||agent.category==='gone';
+    if(agent.running===null&&!retired){
+      if(previous)next.push(previous);
+      continue;
+    }
+    next.push(agent);
+  }
+  // An answer can also omit rows while it is truncated or while a spawn is
+  // still launching. The spawn marker comes from `/telemetry/spawn`'s
+  // `pending:true`; once the launch settles, the next ordinary poll owns the
+  // list again, so a truly exited agent is removed then.
+  if(incomplete||pendingLaunch){
+    for(const [name,previous] of previousByName){
+      if(seen.has(name)||liveRetiredNames.has(name)||previous.running===false)continue;
+      next.push(previous);
+    }
+  }
+  return next;
+}
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
   // A poll already in flight when Resume returned can still describe the old launch.
@@ -9277,6 +9774,7 @@ async function pollAgents(){
     // gave up after 6 s ("dashboard slow"), or the dashboard itself said it is
     // busy (503 {"error":"busy"}); either way the next tick asks again
     if(!response.ok){
+      document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
       if(why&&(why.error==='dashboard slow'||why.error==='busy')){
         rosterTag.hidden=false;rosterTag.textContent='dashboard slow';return false;}
@@ -9284,11 +9782,18 @@ async function pollAgents(){
     }
     const d=await response.json();
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
+    document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
     liveRetiredNames=pruneRetiredPins(d);
     // warmup(warm-*/pending-*) はプール予熱でありエージェントではない。
     // 従来は名前順で最下部に沈んで見えなかったが、recency ソート導入で
     // 浮上するようになったため明示除外（claim され改名された時点で現れる）。
-    liveRosterAgents=d.agents.filter(a=>
+    const rosterRows=reconcileIncompleteRoster(d.agents,{
+      incomplete:rosterAnswerIncomplete(d),
+      // The launch marker holds the old rows only until the child is visible:
+      // from that answer on, the list is the authority on who is still here.
+      pendingLaunch:spawnLaunching&&!(spawnLaunchName&&
+        d.agents.some(agent=>agent&&agent.name===spawnLaunchName))});
+    liveRosterAgents=rosterRows.filter(a=>
       (a.running||a.category==='agent')&&a.category!=='warmup').map(prepareRosterRow);
     observeSharedSessionActions(d.session_actions);
     const liveByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
@@ -9314,7 +9819,10 @@ async function pollAgents(){
       maybeFinishPermissionRestart(name,restart);
     }
     rosterTag.hidden=true;rosterTag.textContent='';agentDot.className='dot open';
-  }catch(e){rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;}
+  }catch(e){
+    document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
+    rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;
+  }
 }
 
 /* ── live mail poller (thin) ──
@@ -9405,9 +9913,147 @@ function assignLineageHues(live){
 }
 
 /* ── shared context for the right-rail view modules ──
-   orrery_view.js (mini-orrery) and mail_view.js (mail rail) are loaded after
-   this script and read the live cockpit state through this frozen surface.
-   They subscribe to 'oc:agents' / 'oc:mail' document events for updates. */
+   orrery_view.js (mini-orrery), mail_view.js (mail rail), and peer_agents.js
+   are loaded after this script and read live cockpit state through this frozen
+   surface. They subscribe to 'oc:agents' / 'oc:mail' / 'oc:peer-*' events. */
+let peerAgentsRenderer=null;
+let peerObservedAgents=null;
+function peerHasLiveLocalAgents(){
+  if(Array.isArray(peerObservedAgents)&&peerObservedAgents.some(agent=>agent&&agent.name))return true;
+  if(Array.isArray(currentAgents)&&currentAgents.some(agent=>agent&&agent.name&&agent.running!==false))return true;
+  if(Array.isArray(currentAgents)&&currentAgents.some(agent=>agent&&agent.name)&&peerObservedAgents===null)return true;
+  return [...permissionRestarts.values(),...pendingAgentExits.values()]
+    .some(action=>action&&action.original&&action.original.name);
+}
+function peerLocalMachineName(fallback='Studio'){
+  return peerHasLiveLocalAgents()?'This machine':String(fallback||'Studio');
+}
+function openPeerMailForParty(party){
+  if(!party||typeof party!=='object')return;
+  document.dispatchEvent(new CustomEvent('oc:peer-open-mail',{detail:{party}}));
+  if(party.name){
+    document.dispatchEvent(new CustomEvent('oc:filter-agent',{detail:{agent:party.name,party}}));
+  }
+}
+function composePeerMailToParty(party,options){
+  if(!party||typeof party!=='object')return;
+  if(promptRecipients&&typeof promptRecipients.setParty==='function'){
+    promptRecipients.setParty(party,options);
+  }
+  document.dispatchEvent(new CustomEvent('oc:peer-compose-mail',{detail:{party,options:options||null}}));
+  if(promptInput&&typeof promptInput.focus==='function'){
+    promptInput.focus({preventScroll:true});
+  }
+}
+function handleRemoteDraftSend({draft,entries,documentQuote,recipients,replyContext=null,confirmed=false}){
+  const fixture=window.OrreryPeerFixture;
+  const reject=message=>{
+    promptRecipients?.clearPendingConfirm?.();
+    showToast(message,true);
+  };
+  if(!fixture||!fixture.isEnabled()){
+    reject('Multi-machine Mail preview is off. Draft kept.');
+    return;
+  }
+  if(entries&&entries.length){
+    reject('Attachments are not supported for remote Mail. Draft kept.');
+    return;
+  }
+  if(documentQuote){
+    reject('Document quotes are limited to local sessions. Draft kept.');
+    return;
+  }
+  if(/^\s*\//.test(draft)){
+    reject('Slash commands are limited to local sessions. Draft kept.');
+    return;
+  }
+  if(!String(draft||'').trim()){
+    reject('Remote Mail requires message text. Draft kept.');
+    return;
+  }
+  const list=Array.isArray(recipients)?recipients:[];
+  if(list.length!==1||!fixture.isRemoteParty(list[0])){
+    reject('Remote Mail currently requires a single remote recipient. Draft kept.');
+    return;
+  }
+  const event=new CustomEvent('oc:peer-send-draft',{
+    cancelable:true,
+    detail:{
+      recipients:list,
+      text:draft,
+      attachments:entries||[],
+      documentQuote:documentQuote||null,
+      replyContext:replyContext||null,
+      confirmed:Boolean(confirmed),
+    },
+  });
+  document.dispatchEvent(event);
+  if(event.defaultPrevented)return;
+  const threadKey=replyContext&&replyContext.thread_key?replyContext.thread_key:null;
+  const result=fixture.applySyntheticAction('send_draft',{
+    recipient:list[0],
+    text:draft,
+    attachments:entries||[],
+    thread_key:threadKey,
+    origin_thread_id:threadKey&&threadKey.origin_thread_id?threadKey.origin_thread_id:undefined,
+    reply_to:replyContext&&replyContext.reply_to?replyContext.reply_to:undefined,
+    subject:replyContext&&replyContext.subject?replyContext.subject:undefined,
+    sender_party:replyContext&&replyContext.sender_party?replyContext.sender_party:undefined,
+  });
+  if(!result||!result.ok){
+    const reasonMap={
+      address_confirmation_pending:'Waiting for address confirmation and receive approval. Draft kept.',
+      address_confirmation_expired:'Address confirmation expired. Reconfirm before sending. Draft kept.',
+      recipient_unconfirmed:'Recipient could not be confirmed. Draft kept.',
+      attachments_unsupported_for_remote:'Attachments are not supported for remote Mail. Draft kept.',
+    };
+    showToast(reasonMap[result?.reason]||'Could not queue remote Mail. Draft kept.',true);
+    return;
+  }
+  const label=fixture.formatRecipientLabel(list[0]).qualified;
+  showToast('Queued synthetic Mail for '+label);
+  peerDraftActive=false;
+  try{localStorage.removeItem(PROMPT_PEER_DRAFT_KEY);}catch(_){}
+  if(promptRecipients&&typeof promptRecipients.set==='function')promptRecipients.set([]);
+  clearSentDraft(draft,{recordHistory:false});
+}
+function syncPeerPreviewAttr(){
+  if(window.OrreryPeerFixture?.isEnabled()){
+    document.documentElement.setAttribute('data-peer-preview','1');
+  }else{
+    document.documentElement.removeAttribute('data-peer-preview');
+  }
+}
+syncPeerPreviewAttr();
+function syncPeerAgentsRoster(localList){
+  syncPeerPreviewAttr();
+  if(peerAgentsRenderer&&typeof peerAgentsRenderer.render==='function'){
+    const locals=Array.isArray(localList)?localList:currentAgents;
+    peerAgentsRenderer.render({localAgents:locals,rosterEl,beforeNode:rosterPast});
+  }
+}
+document.addEventListener('oc:agents',event=>{
+  const incoming=event&&event.detail&&Array.isArray(event.detail.agents)
+    ?event.detail.agents:null;
+  peerObservedAgents=incoming;
+  syncPeerAgentsRoster(incoming||currentAgents);
+});
+document.addEventListener('oc:peer-preview-changed',()=>{
+  syncPeerAgentsRoster();
+  if(window.OrreryPeerFixture?.isEnabled()&&typeof restorePeerDraftIfEmpty==='function'){
+    restorePeerDraftIfEmpty();
+  }
+  if(typeof promptRecipients!=='undefined'&&promptRecipients&&typeof promptRecipients.update==='function')promptRecipients.update();
+});
+document.addEventListener('oc:prefs-changed',event=>{
+  const keys=event.detail&&event.detail.keys;
+  if(!keys||keys.some(k=>String(k).startsWith('oc-settings-peer-'))){
+    syncPeerAgentsRoster();
+  }
+});
+document.addEventListener('oc:peer-preview-data',()=>{
+  syncPeerAgentsRoster();
+});
 window.OC=Object.freeze({
   esc,relTime,jumpToAgent,rootOf,providerPresentation,providerLogoSrc,
   pendingAgentAction,paintActionText,decodeRingValues,
@@ -9423,6 +10069,23 @@ window.OC=Object.freeze({
   miniView:()=>({mode:miniViewMode,depth:miniNetworkDepth,mailLinks:miniMailLinks}),
   setMiniView:mode=>setMiniViewMode(mode),
   mailBacklog:()=>mailBacklog.slice(),  // live-window messages seen so far (≤100)
+  peer:Object.freeze({
+    enabled:()=>Boolean(window.OrreryPeerFixture?.isEnabled()),
+    prefs:()=>window.OrreryPeerFixture?.getPreferences()||null,
+    snapshot:()=>window.OrreryPeerFixture?.visibleSnapshot()||null,
+    hasLiveLocalAgents:()=>peerHasLiveLocalAgents(),
+    localMachineName:(fallback='Studio')=>peerLocalMachineName(fallback),
+    rosterHost:()=>rosterEl,
+    rosterBeforeNode:()=>rosterPast,
+    openMailForParty:party=>openPeerMailForParty(party),
+    composeMailToParty:(party,options)=>composePeerMailToParty(party,options),
+    registerAgentsRenderer:renderer=>{
+      peerAgentsRenderer=renderer||null;
+      if(peerAgentsRenderer&&typeof peerAgentsRenderer.render==='function'){
+        peerAgentsRenderer.render({localAgents:currentAgents,rosterEl,beforeNode:rosterPast});
+      }
+    },
+  }),
 });
 
 async function showMailConfigurationState(){
@@ -9628,14 +10291,14 @@ const spawnDirResults=document.getElementById('spawnDirResults');
 const spawnDirSearchStatus=document.getElementById('spawnDirSearchStatus');
 let spawnDirPath='',spawnDirHome='',spawnDirBrowsePath='',spawnDirBrowseEpoch=0,spawnDirDefaultEpoch=0;
 let spawnDirChildren=[],spawnDirSearchEpoch=0,spawnDirSearchTimer,spawnDirActive=-1;
+const spawnDirResultPaths=new WeakMap();
 function renderSpawnDirPath(){
   const label=document.getElementById('spawnDirSelected');
   const path=spawnDirPath.replace(/\/+$/,'')||(spawnDirPath?'/':'');
-  label.toggleAttribute('data-demo-path',Boolean(path));
-  label.textContent=path&&path===spawnDirHome?'~':path.split('/').at(-1)||path||'Folder';
-  spawnDirButton.dataset.demoPathValue=spawnDirPath;
-  spawnDirButton.title=spawnDirPath||'Folder';
-  spawnDirButton.setAttribute('aria-label',spawnDirPath?'Folder: '+spawnDirPath:'Folder');
+  const demo=globalThis.OrreryDemo?.on&&Boolean(path);
+  label.textContent=demo?'Workspace':path&&path===spawnDirHome?'~':path.split('/').at(-1)||path||'Folder';
+  spawnDirButton.title=demo?'Workspace':spawnDirPath||'Folder';
+  spawnDirButton.setAttribute('aria-label',demo?'Workspace':spawnDirPath?'Folder: '+spawnDirPath:'Folder');
 }
 function openSpawnDirPicker(){
   if(spawnOpenSheet===spawnDirSheet){dismissSpawnSheet(true);return;}
@@ -9669,11 +10332,12 @@ function renderSpawnDirResults(entries,status='',activePath,select=false){
   spawnDirResults.replaceChildren();
   entries.forEach(({path,label},index)=>{
     const row=document.createElement('button');row.type='button';row.tabIndex=-1;
-    row.id='spawnDirResult'+index;row.className='dir-search-result';row.title=path;
-    row.dataset.demoPathValue=path;
+    const demo=globalThis.OrreryDemo?.on;
+    row.id='spawnDirResult'+index;row.className='dir-search-result';row.title=demo?'Folder '+(index+1):path;
+    spawnDirResultPaths.set(row,path);
     row.setAttribute('role','option');row.dataset.current=String(path===spawnDirPath);
     row.append(spawnIcon('folder'));
-    const name=document.createElement('span');name.dataset.demoPath='';name.textContent=label;row.append(name);
+    const name=document.createElement('span');name.textContent=demo?row.title:label;row.append(name);
     row.addEventListener('mousedown',event=>event.preventDefault());
     row.addEventListener('click',()=>browseDir(path,select));
     spawnDirResults.append(row);
@@ -9691,7 +10355,7 @@ function updateSpawnDirSearch(){
   const query=spawnDirSearch.value.trim(),under=spawnDirBrowsePath;
   spawnDirUse.hidden=Boolean(query);
   if(!query){renderSpawnDirResults(spawnDirChildren);return;}
-  const activePath=spawnDirResults.children[spawnDirActive]?.dataset.demoPathValue;
+  const activePath=spawnDirResultPaths.get(spawnDirResults.children[spawnDirActive]);
   renderSpawnDirResults([]);
   if(!under)return;
   spawnDirSearchTimer=setTimeout(async()=>{
@@ -9747,7 +10411,12 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Chrome',ego:'ego lite'};
+const spawnBrowserLabels={off:'Off',temporary:'Temporary Chrome',personal:'My Browser',ego:'ego lite'};
+const cockpitBrowserNames=Object.freeze({chrome:'Google Chrome',brave:'Brave Browser',edge:'Microsoft Edge'});
+function isCockpitBrowserId(id){
+  return typeof id==='string'&&Object.hasOwn(cockpitBrowserNames,id);
+}
+const spawnBrowserSettings=document.getElementById('spawnBrowserSettings');
 let spawnComputerMode='off';
 let spawnComputerChosen=false;
 let spawnBrowserMode='off';
@@ -9885,6 +10554,199 @@ const spawnCatalogLoader=SpawnCatalogLoader.create({
 function loadSpawnCatalog(){
   return spawnCatalogLoader.refresh();
 }
+spawnBrowserSettings.onclick=()=>{
+  if(spawnFormIsBusy())return;
+  closeSpawnModal();
+  const settings=document.getElementById('settingsPopover');
+  if(!settings.matches(':popover-open'))settings.showPopover();
+  settings.dispatchEvent(new CustomEvent('oc:settings-select',{detail:'browser'}));
+};
+
+async function fetchBrowserSettings(path,options={}){
+  const response=await fetch(path,{cache:'no-store',...options});
+  if(!response.ok){
+    const error=new Error('Browser settings unavailable');
+    error.status=response.status;
+    throw error;
+  }
+  return response.json();
+}
+function managedPersonalChoices(catalog){
+  const choices=catalog?.browser?.personal?.choices;
+  return Array.isArray(choices)?choices.filter(entry=>isCockpitBrowserId(entry?.id)):[];
+}
+function advertisedPersonalBrowser(catalog){
+  const personal=catalog?.browser?.personal;
+  return managedPersonalChoices(catalog).length&&isCockpitBrowserId(personal.id)?personal:null;
+}
+
+(function(){
+  const settings=document.getElementById('settingsPopover');
+  const row=document.getElementById('personalBrowserSetting');
+  const select=document.getElementById('personalBrowserSelect');
+  const status=document.getElementById('browserSettingsStatus');
+  const readiness=document.getElementById('browserSettingsReadiness');
+  const ego=document.getElementById('browserEgoSettings');
+  const publicProfile=document.getElementById('browserPublicProfile');
+  const loginProfile=document.getElementById('browserLoginProfile');
+  const loginList=document.getElementById('browserLoginProfiles');
+  const loginAdd=document.getElementById('browserLoginAdd');
+  const egoSave=document.getElementById('browserEgoSave');
+  const egoStatus=document.getElementById('browserEgoStatus');
+  const catalogPath='/telemetry/spawn-catalog?refresh=1';
+  const prefsPath='/telemetry/browser-prefs';
+  const maxLoginProfiles=8;
+  let prefs,profiles=[],profileNames=new Map(),draftPublic=null,draftLogins=[];
+  let loading=false,saving=false;
+
+  function renderPersonal(catalog){
+    const choices=managedPersonalChoices(catalog);
+    row.hidden=!choices.length;
+    if(row.hidden)return;
+    const personal=advertisedPersonalBrowser(catalog);
+    const selected=prefs.personal_browser;
+    const needsChoice=!choices.some(entry=>entry.id===selected);
+    const placeholder=new Option('Choose a browser','');
+    placeholder.disabled=true;
+    select.replaceChildren(...(needsChoice?[placeholder]:[]),
+      ...choices.map(({id})=>new Option(cockpitBrowserNames[id],id)));
+    select.value=needsChoice?'':selected;
+    const checks=personal?.id===selected?Object.entries(personal.status_by_harness||{}):[];
+    const reasons=new Map();
+    for(const [harness,check] of checks){
+      const label=AGENT_DETAIL_HARNESSES.get(harness==='claude-code'?'claude':harness);
+      if(!label)continue;
+      const reason=personalBrowserReason(check)||(check?.state==='ready'
+        ?'Ready for remote debugging.':'Browser readiness is unavailable.');
+      if(!reasons.has(reason))reasons.set(reason,[]);
+      reasons.get(reason).push(label);
+    }
+    readiness.textContent=needsChoice?'Choose a browser available on this OS.':
+      [...reasons].map(([reason,harnesses])=>reasons.size===1?reason:harnesses.join(', ')+' · '+reason).join(' ')
+      ||'Browser readiness is unavailable.';
+    readiness.dataset.approval=String(!needsChoice&&checks.some(([,check])=>check?.state==='approval'));
+  }
+
+  function profileLabel(profile){
+    return OrreryDemo.on?profileNames.get(profile.id)||'[profile]':profile.name||profile.id;
+  }
+  function readProfileDraft(){
+    draftPublic=prefs.public_profile||null;
+    draftLogins=Array.isArray(prefs.login_profiles)?prefs.login_profiles.slice():[];
+    const ids=new Set([...profiles,...draftLogins,...(draftPublic?[draftPublic]:[])].map(profile=>profile.id));
+    profileNames=new Map([...ids].map((id,index)=>[id,'[profile '+(index+1)+']']));
+  }
+  function renderEgo(){
+    const disabled=loading||saving||!profiles.length;
+    const logins=new Set(draftLogins.map(profile=>profile.id));
+    const publicOptions=profiles.filter(profile=>!logins.has(profile.id));
+    if(draftPublic&&!publicOptions.some(profile=>profile.id===draftPublic.id))publicOptions.push(draftPublic);
+    publicProfile.replaceChildren(new Option('(none)',''),
+      ...publicOptions.map(profile=>new Option(profileLabel(profile),profile.id)));
+    publicProfile.value=draftPublic?.id||'';
+    publicProfile.disabled=egoSave.disabled=disabled;
+    const rows=draftLogins.map((profile,index)=>{
+      const label=document.createElement('span');
+      label.textContent=profileLabel(profile);
+      const remove=document.createElement('button');
+      remove.type='button';remove.className='modal-btn';remove.textContent='Remove';
+      remove.setAttribute('aria-label','Remove '+label.textContent);
+      remove.disabled=disabled;
+      remove.addEventListener('click',()=>{
+        draftLogins.splice(index,1);
+        egoStatus.textContent='';renderEgo();
+      });
+      const entry=document.createElement('li');
+      entry.append(label,remove);
+      return entry;
+    });
+    loginList.replaceChildren(...rows);
+    loginList.hidden=!rows.length;
+    const candidate=loginProfile.value;
+    const available=profiles.filter(profile=>!logins.has(profile.id)&&profile.id!==draftPublic?.id);
+    loginProfile.replaceChildren(new Option('Choose a profile',''),
+      ...available.map(profile=>new Option(profileLabel(profile),profile.id)));
+    loginProfile.value=available.some(profile=>profile.id===candidate)?candidate:'';
+    loginProfile.disabled=disabled||!available.length||draftLogins.length>=maxLoginProfiles;
+    loginAdd.disabled=loginProfile.disabled||!loginProfile.value;
+  }
+
+  async function load(){
+    if(loading||saving)return;
+    loading=true;select.disabled=true;
+    if(prefs)renderEgo();
+    status.textContent='Loading…';
+    try{
+      const [saved,catalog,inventory]=await Promise.all([
+        fetchBrowserSettings(prefsPath),
+        fetchBrowserSettings(catalogPath).catch(()=>null),
+        fetchBrowserSettings('/api/browser-profiles').catch(()=>null),
+      ]);
+      prefs=saved;
+      profiles=Array.isArray(inventory?.profiles)?inventory.profiles:[];
+      renderPersonal(catalog);
+      ego.hidden=false;
+      readProfileDraft();
+      status.textContent='';
+      egoStatus.textContent=profiles.length?'':'Open ego lite to configure its profiles.';
+    }catch{
+      status.textContent='Could not load Browser settings.';
+      row.hidden=ego.hidden=true;
+    }finally{
+      loading=false;select.disabled=false;
+      if(prefs)renderEgo();
+    }
+  }
+  async function save(patch,feedback){
+    if(!prefs||loading||saving)return;
+    saving=true;select.disabled=true;renderEgo();
+    feedback.textContent='Saving…';
+    try{
+      const result=await fetchBrowserSettings(prefsPath,{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
+      if(result.ok!==true)throw new Error('save failed');
+      prefs=result;feedback.textContent='Saved.';
+      spawnCatalogLoader.invalidate();
+      spawnCatalog=null;spawnCatalogSignature=null;
+      if(spawnOverlay.classList.contains('on'))loadSpawnCatalog();
+      if(Object.hasOwn(patch,'personal_browser')){
+        readiness.textContent='Checking browser readiness…';
+        readiness.dataset.approval='false';
+        try{
+          renderPersonal(await fetchBrowserSettings(catalogPath));
+        }catch{
+          readiness.textContent='Could not check browser readiness.';
+        }
+      }else{
+        readProfileDraft();
+      }
+    }catch(error){
+      select.value=isCockpitBrowserId(prefs.personal_browser)?prefs.personal_browser:'';
+      feedback.textContent=error.status===404?'This Telemetry build cannot save Browser settings.':
+        'Could not save Browser settings.';
+    }finally{saving=false;select.disabled=false;renderEgo();}
+  }
+  settings.addEventListener('oc:browser-settings-active',load);
+  select.addEventListener('change',()=>{
+    if(isCockpitBrowserId(select.value))save({personal_browser:select.value},status);
+  });
+  publicProfile.addEventListener('change',()=>{
+    draftPublic=profiles.find(profile=>profile.id===publicProfile.value)||null;
+    egoStatus.textContent='';renderEgo();
+  });
+  loginProfile.addEventListener('change',()=>{
+    loginAdd.disabled=loginProfile.disabled||!loginProfile.value;
+  });
+  loginAdd.addEventListener('click',()=>{
+    const profile=profiles.find(profile=>profile.id===loginProfile.value);
+    if(!profile||loginAdd.disabled)return;
+    draftLogins.push(profile);
+    egoStatus.textContent='';renderEgo();
+  });
+  egoSave.addEventListener('click',()=>{
+    save({public_profile:draftPublic,login_profiles:draftLogins},egoStatus);
+  });
+})();
 function providerById(id){return (spawnCatalog&&spawnCatalog.providers||[]).find(p=>p.id===id)||null;}
 const spawnFamilies=[{id:'claude',asset:'anthropic.svg',label:'Claude'},
   {id:'codex',asset:'openai.svg',label:'Codex'},{id:'gemini',asset:'google.svg',label:'Antigravity',catalogOnly:true},
@@ -10055,13 +10917,27 @@ function paintSpawnComputer(modes){
 function spawnBrowserKey(){
   return selProvider==='gemini'?'antigravity':SpawnPicker.harnessKey(selHarness);
 }
+function spawnManagedBrowser(){
+  return advertisedPersonalBrowser(spawnCatalog);
+}
 function spawnBrowserModes(){
   const modes=spawnCatalog?.browser_modes?.[spawnBrowserKey()];
-  return spawnCatalog?.runtime_mode!=='fresh'&&Array.isArray(modes)?
-    Object.keys(spawnBrowserLabels).filter(mode=>modes.includes(mode)):null;
+  if(spawnCatalog?.runtime_mode==='fresh'||!Array.isArray(modes))return null;
+  const managed=spawnManagedBrowser();
+  return Object.keys(spawnBrowserLabels).filter(mode=>mode==='personal'&&managed
+    ? Boolean(managed.status_by_harness?.[spawnBrowserKey()]) : modes.includes(mode));
 }
 function spawnPersonalBrowserStatus(){
-  return spawnCatalog?.personal_browser_status?.[spawnBrowserKey()];
+  const managed=spawnManagedBrowser();
+  return managed?managed.status_by_harness?.[spawnBrowserKey()]:
+    spawnCatalog?.personal_browser_status?.[spawnBrowserKey()];
+}
+function personalBrowserReason(status){
+  if(!status?.reason)return '';
+  if(!globalThis.OrreryDemo?.on)return status.reason;
+  return ({approval:'Choose Allow when the browser asks to debug.',absent:'The selected browser was not found.',
+    stopped:'Open the selected browser.',debugging:'Enable remote debugging in the selected browser.',
+    timeout:'The selected browser did not respond.'}[status.state]||'Check Browser Settings before launching.');
 }
 function defaultSpawnBrowserMode(modes,status){
   if(providerById(selProvider)?.relayed)return 'off';
@@ -10085,14 +10961,19 @@ function paintSpawnBrowser(modes){
     !modes.includes('temporary')?(spawnUsesManagedScreen()?
       'Install Google Chrome or Chromium and Node.js inside WSL to use Temporary Chrome.':
       'Install Node.js and npx to use Temporary Chrome.'):
-    spawnUsesManagedScreen()?'My Chrome needs Windows Node.js with npm and Chrome remote debugging.':
-    'My Chrome is unavailable for this launch.';
-  spawnBrowserUse.title='Browser: '+spawnBrowserLabels[spawnBrowserMode]+(modes.length<spawnBrowserChoices.length?'. '+limited:'');
+    spawnUsesManagedScreen()?'My Browser needs Windows Node.js with npm and browser remote debugging.':
+    'My Browser is unavailable for this launch.';
+  const managed=spawnManagedBrowser();
+  const personalLabel=managed?'My Browser · '+cockpitBrowserNames[managed.id]:'My Browser';
+  const title=spawnBrowserMode==='personal'?personalLabel:spawnBrowserLabels[spawnBrowserMode];
+  const statusHint=spawnBrowserMode==='personal'?personalBrowserReason(status):'';
+  spawnBrowserUse.title='Browser: '+title+(statusHint?'. '+statusHint:modes.length<spawnBrowserChoices.length?'. '+limited:'');
   spawnBrowserUse.setAttribute('aria-label',spawnBrowserUse.title);
   for(const [mode,button] of spawnBrowserChoices){
     button.hidden=!modes.includes(mode);
     button.disabled=mode==='personal'&&status?.unavailable===true;
-    button.title=mode==='personal'?status?.reason||'':'';
+    if(mode==='personal')button.textContent=personalLabel;
+    button.title=mode==='personal'?personalBrowserReason(status):'';
     button.setAttribute('aria-pressed',String(mode===spawnBrowserMode));
   }
   if(!modes.length&&spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
@@ -10119,9 +11000,9 @@ function paintSpawnEgoAuth(){
   if(!show)return;
   const ids=profiles.map(entry=>entry.id).join('\u0000');
   if(spawnEgoProfile.dataset.ids!==ids){
-    spawnEgoProfile.replaceChildren(...profiles.map(entry=>{
+    spawnEgoProfile.replaceChildren(...profiles.map((entry,index)=>{
       const option=document.createElement('option');option.value=entry.id;
-      option.textContent=entry.name||entry.id;return option;
+      option.textContent=globalThis.OrreryDemo?.on?'[profile '+(index+1)+']':entry.name||entry.id;return option;
     }));
     spawnEgoProfile.dataset.ids=ids;
   }
@@ -10207,6 +11088,8 @@ function spawnToolOptions(){
   if(relayed&&!computer&&!screen.screen)screen={screen_off:true};
   if(modes||selProvider==='gemini')return {tools:{...screen,...(computer&&!managedScreen?{mcp:['cua-driver']}:{}),
     ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{}),
+    ...(spawnBrowserMode==='personal'&&modes?.includes('personal')&&spawnManagedBrowser()
+      ?{personal_browser:spawnManagedBrowser().id}:{}),
     ...(spawnBrowserMode==='ego'&&spawnBrowserAuth?{browser_auth:spawnBrowserAuth}:{}),
     ...(spawnBrowserMode==='ego'&&spawnBrowserAuth==='login'&&spawnLoginProfiles().length>=2&&spawnBrowserProfile
       ?{browser_profile:spawnBrowserProfile}:{})}};
@@ -10342,8 +11225,10 @@ function updateSpawnAvailability(){
     model&&!harness?(unavailable?`${SpawnPicker.unavailableReason(unavailable)}.${SpawnPicker.setupGuide(unavailable)?' Open model settings for setup.':''}`:'No available harness. Choose another model.'):
     !model&&Number.isInteger(selUrlIndex)?'Model unavailable. Choose another model.':
     missingEffort?'Choose an effort in the model sheet.':'';
-  const personal=spawnBrowserModes()?.includes('personal')?spawnPersonalBrowserStatus():null;
-  const browserNotice=spawnTools.hidden?'':personal?.reason?('My Chrome: '+personal.reason):
+  const personal=spawnBrowserMode==='personal'&&spawnBrowserModes()?.includes('personal')?spawnPersonalBrowserStatus():null;
+  const browserName=spawnManagedBrowser()?'My Browser · '+cockpitBrowserNames[spawnManagedBrowser().id]:'My Browser';
+  const browserReason=personalBrowserReason(personal);
+  const browserNotice=spawnTools.hidden?'':browserReason?(browserName+' · '+browserReason):
     SpawnPicker.harnessKey(selHarness)==='codex'&&spawnBrowserUse.getAttribute('aria-checked')==='true'?CODEX_BROWSER_REQUIREMENT:'';
   const computerReason=!spawnTools.hidden&&!spawnComputerUse.hidden&&spawnComputerReason();
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
@@ -10368,6 +11253,9 @@ function updateSpawnAvailability(){
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
+  spawnStatus.classList?.toggle('spawn-browser-approval',message===browserNotice&&personal?.state==='approval');
+  spawnBrowserSettings.hidden=spawnTools.hidden||!spawnManagedBrowser();
+  spawnBrowserSettings.disabled=busy;
 }
 spawnModelSearch.addEventListener('input',()=>{
   if(selFamily==='local'){
@@ -10588,10 +11476,13 @@ async function browseDir(path,confirm=false,initial=false){
 }
 function renderSpawnDirCrumbs(path){
   dirCrumbs.replaceChildren();
+  let folderNumber=0;
   const addCrumb=(label,target,current)=>{
     const button=document.createElement('button');button.type='button';
-    button.className='crumb';button.textContent=label;button.title=target;
-    button.dataset.demoPath='';button.dataset.demoPathValue=target;
+    const demo=globalThis.OrreryDemo?.on;
+    button.className='crumb';
+    button.textContent=demo&&label!=='/'&&label!=='~'?'Folder '+(++folderNumber):label;
+    button.title=demo?button.textContent:target;
     if(current){button.classList.add('here');button.setAttribute('aria-current','location');}
     else button.addEventListener('click',()=>browseDir(target));
     dirCrumbs.append(button);
@@ -11092,7 +11983,7 @@ async function submitSpawn(event){
   const attempt={revision:spawnFormRevision,draft:spawnShownDraft,scientist:selScientist};
   let result;
   dismissSpawnSheet();
-  spawnAttempt=attempt;spawnProblem='';updateSpawnAvailability();
+  spawnAttempt=attempt;spawnProblem='';spawnLaunching=true;updateSpawnAvailability();
   try{
     const response=await fetch('/telemetry/spawn',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...payload,async:true}),
@@ -11101,6 +11992,7 @@ async function submitSpawn(event){
     try{result=await response.json();}catch(_){/* HTTP status is still useful */}
     if(!response.ok||!result.ok)throw new Error(spawnFailureReason(result,`HTTP ${response.status}`));
   }catch(error){
+    spawnLaunching=false;spawnLaunchName='';
     if(attempt.revision===spawnFormRevision){
       spawnProblem=spawnErrorMessage(error);
       if(spawnOverlay.classList.contains('on'))spawnTask.focus({preventScroll:true});
@@ -11110,11 +12002,13 @@ async function submitSpawn(event){
     return;
   }finally{
     spawnAttempt=null;
+    if(!result?.pending){spawnLaunching=false;spawnLaunchName='';}
     updateSpawnAvailability();
   }
   if(SpawnPicker.locality(p,model)==='local')SpawnPicker.remember(spawnViewerStorage,SPAWN_RECENT_STORAGE_KEY,
     JSON.stringify([p.id,model.id,...(Number.isInteger(model.url_index)?[model.url_index]:[]),...(model.url_key?[model.url_key]:[])]));
   const childName=result.child_name||result.tmux_session||payload.name;
+  spawnLaunchName=childName||'';
   const scientist=attempt.scientist||(spawnCatalog?.naming?.scientists||[])
     .find(name=>childName?.toLowerCase().endsWith(name.toLowerCase()));
   const currentForm=attempt.revision===spawnFormRevision;
@@ -11137,8 +12031,10 @@ async function submitSpawn(event){
     }finally{
       row.remove();
       setPendingSpawnStatus(childName,null);
+      spawnLaunching=false;
+      spawnLaunchName='';
     }
-  }
+  }else{spawnLaunching=false;spawnLaunchName='';}
   if(scientist)SpawnPicker.remember(spawnViewerStorage,SPAWN_NAME_RECENT_KEY,scientist);
   if(childName){
     if(!toastEl.matches('.on.error')){
@@ -11329,6 +12225,15 @@ window.addEventListener('keydown',event=>{
 const promptTarget=document.getElementById('promptTarget');
 const promptInput=document.getElementById('promptInput');
 const promptSendBtn=document.getElementById('promptSend');
+const promptSendOptions=document.getElementById('promptSendOptions');
+const promptSendMenu=document.getElementById('promptSendMenu');
+const promptSendQueue=document.getElementById('promptSendQueue');
+const promptSendCurrent=document.getElementById('promptSendCurrent');
+const composerSendBehavior=document.getElementById('composerSendBehavior');
+const COMPOSER_SEND_BEHAVIOR_KEY='oc-settings-composer-send';
+const STEER_PROGRAMS=new Set(['agy','claude','codex','dsh','hermes']);
+let composerSendMode='one-shot',selectedSteerTarget=null,promptSteerPending=false;
+let promptSendMenuBinding=null;
 const slashMenu=document.getElementById('slashMenu');
 const sendGuard=document.getElementById('sendGuard');
 const sendGuardMsg=document.getElementById('sendGuardMsg');
@@ -11354,7 +12259,9 @@ let histIndex=-1,histDraft='';
 const PROMPT_DRAFT_KEY=soloSession?paneDraftKey(paneScope,soloSession):'oc-prompt-draft';
 const PROMPT_RECIPIENTS_KEY=PROMPT_DRAFT_KEY+':recipients';
 const PROMPT_VISIBILITY_KEY=PROMPT_DRAFT_KEY+':recipient-visibility';
-let promptRecipientPins=new Map(),promptDraftRevision=0;
+const PROMPT_PEER_DRAFT_KEY=PROMPT_DRAFT_KEY+':peer-draft';
+let promptRecipientPins=new Map();
+let peerDraftActive=false;
 let savedPromptVisibility;
 try{
   const savedDraft=localStorage.getItem(PROMPT_DRAFT_KEY);
@@ -11363,7 +12270,9 @@ try{
   savedPromptVisibility=localStorage.getItem(PROMPT_VISIBILITY_KEY);
   if(Array.isArray(saved)){
     for(const record of saved.slice(0,256)){
-      if(record&&typeof record.name==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(record.name)){
+      if(record&&record.isLocal!==false&&!record.peerRemote&&
+        !(typeof record.party_key==='string'&&!record.party_key.startsWith('local:'))&&
+        typeof record.name==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(record.name)){
         promptRecipientPins.set(record.name,{name:record.name,created:record.created,
           mail_instance_id:record.mail_instance_id,mail_agent_id:record.mail_agent_id});
       }
@@ -11374,6 +12283,25 @@ function saveDraft(){
   promptDraftRevision++;
   promptCard.refresh();
   try{
+    const hasRemote=typeof promptRecipients!=='undefined'&&promptRecipients&&
+      typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote();
+    if(hasRemote){
+      const payload={
+        text:promptInput.value,
+        recipients:typeof promptRecipients.selectedParties==='function'?promptRecipients.selectedParties():[],
+        replyContext:typeof promptRecipients.getReplyContext==='function'?promptRecipients.getReplyContext():null,
+      };
+      localStorage.setItem(PROMPT_PEER_DRAFT_KEY,JSON.stringify(payload));
+      peerDraftActive=true;
+      localStorage.removeItem(PROMPT_DRAFT_KEY);
+      localStorage.removeItem(PROMPT_RECIPIENTS_KEY);
+      localStorage.removeItem(PROMPT_VISIBILITY_KEY);
+      return;
+    }
+    if(peerDraftActive&&window.OrreryPeerFixture?.isEnabled()){
+      localStorage.removeItem(PROMPT_PEER_DRAFT_KEY);
+      peerDraftActive=false;
+    }
     if(promptInput.value)localStorage.setItem(PROMPT_DRAFT_KEY,promptInput.value);
     else localStorage.removeItem(PROMPT_DRAFT_KEY);
     if(promptRecipientPins.size)localStorage.setItem(PROMPT_RECIPIENTS_KEY,JSON.stringify([...promptRecipientPins.values()]));
@@ -11401,9 +12329,12 @@ function pushPromptHistory(text){
    done the moment the TUI reads them: `/log` at Codex completes to /logout
    and the session is gone before any toast could warn about it. */
 const DESTRUCTIVE_COMMANDS={
-  codex:['logout','quit','exit','new','clear'],
-  claude:['clear','logout','exit','quit'],
-  gemini:['clear','exit','quit'],agy:['clear','exit','quit'],
+  codex:['login','logout','quit','exit','new','clear'],
+  claude:['login','logout','clear','exit','quit'],
+  dsh:['login','logout','clear','exit','quit'],
+  hermes:['login','logout','clear','exit','quit'],
+  gemini:['login','logout','clear','exit','quit'],
+  agy:['login','logout','clear','exit','quit'],
 };
 const OFFLINE_CODEX_COMMANDS=new Set(['compact','model','approvals','permissions','status','skills','help','review','mcp','plan','diff','copy','resume']);
 function skillToken(text){
@@ -11413,14 +12344,17 @@ function skillToken(text){
 function inspectPrompt(text,context=composerVocabulary()){
   const {program}=context;
   const destructiveCommands=DESTRUCTIVE_COMMANDS[program]||[];
-  const destructiveReason=word=>`<code>${esc(word)}</code> can end or reset the ${esc(program)} session.`;
+  const destructiveReason=(word,name)=>['login','logout'].includes(name)
+    ?`<code>${esc(word)}</code> can change the ${esc(program)} account.`
+    :`<code>${esc(word)}</code> can end or reset the ${esc(program)} session.`;
   const token=skillToken(text);
   if(!token){
     // Keep confirmation for commands followed by punctuation. The strict
     // skill token parser must never rewrite a malformed command.
     const word=/^\s*(\/([A-Za-z0-9_]+)\b\S*)/.exec(text);
-    return word&&destructiveCommands.includes(word[2])?
-      {reason:destructiveReason(word[1]),fix:null,fixLabel:null}:null;
+    const name=word?.[2].toLowerCase();
+    return word&&destructiveCommands.includes(name)?
+      {reason:destructiveReason(word[1],name),fix:null,fixLabel:null}:null;
   }
   const items=catalogFor(context).items;
   const name=token.name;
@@ -11429,11 +12363,12 @@ function inspectPrompt(text,context=composerVocabulary()){
     program==='codex'&&OFFLINE_CODEX_COMMANDS.has(name);
   const right=skillPrefix(context);
   const command=token.prefix==='/';
+  const commandName=name.toLowerCase();
   const destructive=destructiveCommands.some(value=>
-    value===name||program==='codex'&&!builtin&&value.startsWith(name));
+    value===commandName||program==='codex'&&!builtin&&value.startsWith(commandName));
   const fix=skill&&token.prefix!==right?text.slice(0,token.start)+right+name+text.slice(token.end):null;
   if(command&&destructive)return {
-    reason:destructiveReason('/'+name),
+    reason:destructiveReason('/'+name,commandName),
     fix,fixLabel:fix?`Use ${right}${name}`:null,
   };
   if(command&&builtin)return null;
@@ -11458,7 +12393,96 @@ function showSendGuard(verdict){
 }
 function captureComposerTarget(paneId=activeId){
   const pane=panes.get(paneId);
-  return pane?{paneId,pane,session:pane.session,socket,incarnation:sessionGroups.get(pane.session)?.incarnation}:null;
+  const group=sessionGroups.get(pane?.session);
+  return pane?{paneId,pane,session:pane.session,socket,tmuxSessionId:pane.meta.sessionId,
+    tmuxSessionCreated:group?.sessionCreated,incarnation:group?.incarnation}:null;
+}
+function sameSteerTarget(a,b){
+  return Boolean(a&&b&&a.pane===b.pane&&a.paneId===b.paneId&&a.session===b.session&&
+    a.incarnation===b.incarnation&&a.socket===b.socket);
+}
+function workingSteerTarget(){
+  const names=promptRecipients.names;
+  const targets=names.length?names.map(namedComposerTarget):[captureComposerTarget()];
+  return targets.find(target=>{
+    if(!target?.incarnation||target.socket?.readyState!==WebSocket.OPEN)return false;
+    const agent=currentAgentNamed(target.session);
+    return agent?.running===true&&agent.act_state==='work'&&(agent.harness||agent.program||agent.cmd)&&
+      STEER_PROGRAMS.has(targetProgram(target.session));
+  })||null;
+}
+function steerBlockReason(target){
+  if(promptRecipients.names.length>1)return 'Current turn requires a single recipient.';
+  if(pendingAgentAction(target.session))return 'Wait for the terminal action to finish before sending to the current turn.';
+  if(readerApproval?.question(target))return 'Answer the terminal question before sending to the current turn.';
+  // An explicit negative signal can disable the control. The host verifies live proof on every send.
+  if(targetProgram(target.session)==='agy'&&currentAgentNamed(target.session)?.agy_steer_available===false){
+    return 'Current turn requires verified Antigravity send settings.';
+  }
+  if(promptFiles.entries.length||promptFiles.pending)return 'Attachments require Queue (normal send).';
+  if(readerReply?.hasReference)return 'Reference Reply requires Queue (normal send).';
+  const text=promptInput.value.trim();
+  if(/^[\x2f!$>]/u.test(text))return 'Current turn accepts plain text only. Commands and quotes require Queue.';
+  if(/[\r\n\p{Zl}\p{Zp}]/u.test(text))return 'Current turn accepts one line. Multiline drafts require Queue.';
+  if(/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text))return 'Current turn cannot send drafts with control or invisible formatting characters.';
+  if(new TextEncoder().encode(text).length>4096)return 'Current turn accepts up to 4,096 bytes.';
+  return '';
+}
+function availableSteerTarget(target=workingSteerTarget()){
+  return target&&promptInput.value.trim()&&!steerBlockReason(target)?target:null;
+}
+function promptSendMenuTarget(delivery){
+  const target=workingSteerTarget();
+  if(delivery==='queue'&&sameSteerTarget(selectedSteerTarget,target)&&steerBlockReason(target))return target;
+  return availableSteerTarget(target);
+}
+function closePromptSendMenu(restoreFocus=false){
+  promptSendMenuBinding=null;
+  if(promptSendMenu.hidden)return;
+  promptSendMenu.hidden=true;promptSendOptions.setAttribute('aria-expanded','false');
+  if(restoreFocus)(promptSendOptions.hidden||promptSendOptions.disabled?promptInput:promptSendOptions).focus({preventScroll:true});
+}
+function promptSendMenuMatches(target){
+  return promptSendMenuBinding?.activeId===activeId&&sameSteerTarget(promptSendMenuBinding?.target,target);
+}
+function refreshPromptSendOptions(pending){
+  const target=workingSteerTarget();
+  const reason=target?steerBlockReason(target):'';
+  const unavailable=reason||(!promptInput.value.trim()?'Enter a message to send to the current turn.':'');
+  const toggle=composerSendMode==='mode-toggle';
+  if(!toggle||!sameSteerTarget(selectedSteerTarget,target))selectedSteerTarget=null;
+  const queueOnly=Boolean(selectedSteerTarget&&reason);
+  const optionsDisabled=pending||Boolean(unavailable&&!queueOnly);
+  promptSendOptions.hidden=!target;
+  // Keep the reason reachable by keyboard and pointer when a draft blocks Steer.
+  promptSendOptions.disabled=pending&&!unavailable;
+  promptSendOptions.setAttribute('aria-disabled',String(optionsDisabled));
+  promptSendOptions.toggleAttribute('data-current-turn',Boolean(selectedSteerTarget));
+  promptSendOptions.toggleAttribute('data-pending',promptSteerPending);
+  const label=promptSteerPending?'Sending to current turn':unavailable||(toggle?
+    `Send options (${selectedSteerTarget?'Current turn':'Queue'})`:'Send options');
+  if(promptSendOptions.dataset.tip!==label){
+    promptSendOptions.title=label;
+    promptSendOptions.setAttribute('aria-label',label);
+    promptSendOptions.dataset.tip=label;
+    if(promptSendOptions.hasAttribute('aria-describedby')){
+      if(target)window.OrreryTooltip?.show(promptSendOptions);
+      else window.OrreryTooltip?.hide();
+    }
+  }
+  if(!promptSendMenu.hidden&&(optionsDisabled||!promptSendMenuMatches(target))){
+    closePromptSendMenu(promptSendMenu.contains(document.activeElement));
+  }
+  const focusQueue=queueOnly&&!promptSendMenu.hidden&&document.activeElement===promptSendCurrent;
+  promptSendQueue.disabled=optionsDisabled;
+  promptSendCurrent.disabled=pending||Boolean(unavailable);
+  if(focusQueue)promptSendQueue.focus({preventScroll:true});
+  for(const [button,selected] of [[promptSendQueue,!selectedSteerTarget],[promptSendCurrent,Boolean(selectedSteerTarget)]]){
+    if(toggle)button.setAttribute('aria-pressed',String(selected));else button.removeAttribute('aria-pressed');
+  }
+  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length);
+  const sendTitle=promptSteerPending?'Sending to current turn':steerBlocked?reason:selectedSteerTarget?'Send to current turn':null;
+  return {sendTitle,steerBlocked};
 }
 function composerTargetPresent(target){
   if(panes.get(target.paneId)===target.pane&&target.pane.session===target.session&&socket===target.socket)return true;
@@ -11466,14 +12490,14 @@ function composerTargetPresent(target){
   return false;
 }
 let promptSubmissionSequence=0,promptAttemptSequence=0,promptAckSequence=0;
-let readerReply=null,promptBusy=false;
+let readerReply=null,promptBusy=false,promptDraftRevision=0,promptRecipientRevision=0;
 const composerAcks=new Map(),composerAttaching=new Map(),lateAcks=new Map();
 /* An answer the cockpit has stopped waiting for is still proof of delivery. */
 const COMPOSER_ACK_GRACE=60000;
 /* A submit the terminal never acknowledged may already be sitting in its
    editor. The text stays (nothing is lost), but it says so, and the identical
    text cannot leave a second time without an explicit decision. */
-let unconfirmedSend=null,latestPromptAttempt=0;
+let unconfirmedSend=null;
 
 function receiveComposerAck(message){
   const pending=composerAcks.get(message.id);
@@ -11499,49 +12523,28 @@ function hideUnconfirmedSend(){
   unconfirmedSend=null;promptUnconfirmed.hidden=true;
   promptUnconfirmed.title='';promptUnconfirmed.removeAttribute('aria-label');
 }
-function markUnconfirmedSend(text,records,attempt){
+function markUnconfirmedSend(text,records,steerTarget){
   for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
-  setUnconfirmedSend(text,records.map(record=>record.name),attempt);
-}
-function setUnconfirmedSend(text,names,attempt){
-  unconfirmedSend={text,names,attempt};
-  const detail=`The prompt may already be in the terminal of ${names.join(', ')}. `+
+  // A late answer may already have proven delivery and emptied the composer.
+  if(text.trim()&&promptInput.value.trim()!==text.trim())return;
+  unconfirmedSend={text,steerTarget,names:records.map(record=>record.name)};
+  // The toast already names the recipient; the composer keeps one word and
+  // puts the sentence behind hover, like the refusal label next to it.
+  const detail=`The prompt may already be in the terminal of ${unconfirmedSend.names.join(', ')}. `+
     'Check it, then send again or dismiss.';
   promptUnconfirmedMsg.textContent='Not confirmed';
   promptUnconfirmed.title=detail;
   promptUnconfirmed.setAttribute('aria-label',detail);
   promptUnconfirmed.hidden=false;
 }
-function composerDraftSnapshot(){
-  return {revision:promptDraftRevision,text:promptInput.value,files:promptFiles.entries,
-    names:promptRecipients.names,visibility:promptRecipients.visibility,target:captureComposerTarget()};
-}
-function sameComposerDraft(snapshot){
-  const current=composerDraftSnapshot(),target=snapshot.target;
-  return !promptFiles.pending&&snapshot.revision===current.revision&&snapshot.text===current.text&&
-    snapshot.files.length===current.files.length&&snapshot.files.every((entry,i)=>entry===current.files[i])&&
-    snapshot.names.length===current.names.length&&snapshot.names.every((name,i)=>name===current.names[i])&&
-    snapshot.visibility===current.visibility&&(snapshot.names.length>0||
-      target?.pane===current.target?.pane&&target?.socket===current.target?.socket&&
-      target?.session===current.target?.session&&target?.incarnation===current.target?.incarnation);
-}
-function reconcileLatePrompt(attempt){
-  // Only the send that owns the current, unedited composer may change it.
-  if(latestPromptAttempt!==attempt.id||unconfirmedSend?.attempt!==attempt||
-      !attempt.snapshot||!sameComposerDraft(attempt.snapshot))return;
-  const delivered=attempt.remaining.filter(record=>record.status==='unknown'&&attempt.late.has(record.name));
-  if(!delivered.length)return;
-  for(const record of delivered)reportPromptOutcome(record.name,'delivered-not-cleared');
-  attempt.remaining=attempt.remaining.filter(record=>!delivered.includes(record));
-  const unknown=attempt.remaining.filter(record=>record.status==='unknown');
-  if(attempt.explicit)promptRecipients.set(attempt.remaining.map(record=>record.name));
-  if(!attempt.remaining.length){
-    hideUnconfirmedSend();hideRefusalNotice();clearSentDraft(attempt.draft);
-  }else{
-    if(unknown.length)setUnconfirmedSend(attempt.draft,unknown.map(record=>record.name),attempt);
-    else hideUnconfirmedSend();
-    attempt.snapshot=composerDraftSnapshot();
-  }
+function clearDeliveredDraft(name,text,ownsDraft){
+  const held=promptInput.value.trim();
+  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length)return false;
+  reportPromptOutcome(name,'delivered-not-cleared');
+  hideUnconfirmedSend();
+  pushPromptHistory(promptInput.value);
+  promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();
+  return true;
 }
 /* Why the terminal refused a prompt, in the operator's words: one short label
    beside the composer, the sentence behind it on hover and in the log. */
@@ -11554,11 +12557,15 @@ const REFUSAL_WORDING={
   'pane-locked':['terminal busy','Another send or read is using this terminal; send again in a moment.'],
   'paste-unavailable':['no multiline paste','This terminal cannot take a multiline paste. Send it as one line.'],
   'terminal-unavailable':['terminal unreachable','The terminal stopped answering. Check the pane, then send again.'],
+  'pane-not-attached':['terminal disconnected','Reopen this terminal before sending again.'],
   'antigravity-mcp-preparing':['still starting','Antigravity is still preparing its MCP servers; send again when it is ready.'],
   'load-buffer-failed':['terminal busy','The prompt could not be loaded into the terminal; send again.'],
   'invalid-pane':['terminal unavailable','The pane is gone or was replaced.'],
   'target-unavailable':['terminal unavailable','The terminal is no longer there.'],
   'target-or-prompt-invalid':['terminal unavailable','The terminal target or the prompt is no longer valid.'],
+  'steer-unavailable':['current turn unavailable','The terminal cannot accept a current-turn message right now.'],
+  'steer-state-changed':['current turn changed','The terminal state changed before the current-turn message was sent.'],
+  'steer-draft-unconfirmed':['draft not confirmed','The terminal did not show the complete current-turn draft.'],
 };
 function refusalWording(code){
   const known=REFUSAL_WORDING[code];
@@ -11584,6 +12591,7 @@ function hideRefusalNotice(){
 }
 function requestComposerInput(target,message,onLate=null){
   return new Promise(resolve=>{
+    const isPrompt=message.type==='submit-prompt'||message.type==='steer-prompt';
     const id=Date.now()+':'+(++promptAckSequence);
     let timer=0,expiry=0;
     const report=status=>['accepted','sent','refused','completion-mismatch','completion-unverified','paste-unavailable'].includes(status)?status:'unknown';
@@ -11600,7 +12608,7 @@ function requestComposerInput(target,message,onLate=null){
       composerAcks.delete(id);
       // Stop waiting, but keep the receipt: a submit that already reached the
       // terminal can still answer late, and that answer is what proves it.
-      if(message.type==='submit-prompt'&&onLate){
+      if(isPrompt&&onLate){
         const entry={paneId:target.paneId,expiry:0,done:(status,reason)=>{
           clearTimeout(entry.expiry);lateAcks.delete(id);onLate(answer(status,reason));
         }};
@@ -11615,7 +12623,7 @@ function requestComposerInput(target,message,onLate=null){
       if(target.pane.meta[key])payload[key]=target.pane.meta[key];
     }
     const dispatchFailed=status=>{
-      if(message.type==='submit-prompt')logUnroutedPrompt(target.session,'dispatch-failed');
+      if(isPrompt)logUnroutedPrompt(target.session,'dispatch-failed');
       done(status);
     };
     try{if(!send(payload))dispatchFailed('refused');}
@@ -11665,8 +12673,11 @@ async function resolveComposerTarget(record,connection){
     composerAttaching.set(name,manualDetached.has(name));
     const reference=typeof record.mail_instance_id==='string'&&Number.isInteger(record.mail_agent_id)?
       {mail_instance_id:record.mail_instance_id,mail_agent_id:record.mail_agent_id}:{};
-    if(!requestAttach(name,false,reference)){composerAttaching.delete(name);return null;}
+    if(!requestAttach(name,false,reference,{retrySnapshot:true})){composerAttaching.delete(name);return null;}
   }
+  return waitForComposerAttach(name,record,connection);
+}
+function waitForComposerAttach(name,record,connection,paneId=null){
   return new Promise((resolve,reject)=>{
     const finish=()=>{
       clearTimeout(timer);
@@ -11676,7 +12687,8 @@ async function resolveComposerTarget(record,connection){
     const ready=event=>{
       if(event.detail!==name)return;
       finish();
-      resolve(sameRecipient(record)&&socket===connection?namedComposerTarget(name):null);
+      const target=paneId===null?namedComposerTarget(name):captureComposerTarget(paneId);
+      resolve(sameRecipient(record)&&socket===connection?target:null);
     };
     const failed=event=>{
       if(event.detail.session!==name)return;
@@ -11687,35 +12699,67 @@ async function resolveComposerTarget(record,connection){
     const timer=setTimeout(()=>{
       finish();
       reject(new ComposerAttachError('terminal-attach-timeout','Terminal connection timed out'));
-    },4500);
+    },paneId===null?4500:10000);
     document.addEventListener('oc:terminal-ready',ready);
     document.addEventListener('oc:terminal-attach-error',failed);
   });
 }
-function trackPrompt(target,text,displayText=text,attachments=[]){
+async function recoverComposerTarget(record,previous,connection,stillValid){
+  // A legacy pane can move to another tmux session without changing its ID.
+  const sessionId=previous.tmuxSessionId;
+  if(typeof sessionId!=='string'||!/^\$[0-9]+$/.test(sessionId)||
+     !/^%[0-9]+$/.test(previous.paneId)||socket!==connection||!stillValid()||!sameRecipient(record))return null;
+  const name=record.name;
+  let target=captureComposerTarget(previous.paneId);
+  if(!attachedSessions.has(name)||!target?.incarnation||target.incarnation===previous.incarnation){
+    if(!requestedSessions.has(name)){
+      attachedSessions.delete(name);
+      if(!requestAttach(name))return null;
+    }
+    target=await waitForComposerAttach(name,record,connection,previous.paneId);
+  }
+  return target?.paneId===previous.paneId&&target.session===name&&target.tmuxSessionId===sessionId&&
+    target.incarnation&&socket===connection&&
+    stillValid(target)&&sameRecipient(record,target)?target:null;
+}
+function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=false){
   const submittedAt=Date.now();
   const attemptId=submittedAt+':attempt:'+(++promptAttemptSequence);
   const notify=(type,detail={})=>document.dispatchEvent(new CustomEvent(type,{detail:{attemptId,name:target.session,...detail}}));
   const {top,right,width}=promptInput.getBoundingClientRect();
-  notify('oc:prompt-sending',{text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width}});
+  const bar=singleDraft?promptInput.closest('.promptbar'):null;
+  // Keep the draft intact until delivery is confirmed. While its Reader
+  // receipt is visible, display that copy instead of duplicating the input.
+  const release=()=>bar?.classList.remove('reader-send-pending');
+  const onPresented=bar?()=>bar.classList.add('reader-send-pending'):null;
+  notify('oc:prompt-sending',{text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width},onPresented});
   return {
-    cancel:()=>notify('oc:prompt-send-cancelled'),
+    cancel:()=>{release();notify('oc:prompt-send-cancelled');},
     publish:count=>{
+      release();
       document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'talk',name:target.session}}));
       notify('oc:prompt-submitted',{text,displayText,submittedAt,id:submittedAt+':'+(++promptSubmissionSequence),broadcastCount:count});
     },
   };
 }
-function clearSentDraft(text){
-  pushPromptHistory(text);
+function clearSentDraft(text,{recordHistory=true}={}){
+  if(recordHistory)pushPromptHistory(text);
+  else{histIndex=-1;histDraft='';}
   promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
 }
-async function sendPreparedPrompt(records,draft,compose,stillValid,entries,explicit,documentQuote){
+async function sendPreparedPrompt(records,draft,compose,stillValid,entries,explicit,documentQuote,steerTarget){
   const clip=document.getElementById('promptClip');
   const connection=socket;
-  const snapshot=composerDraftSnapshot();
-  const attempt={id:++latestPromptAttempt,draft,explicit,late:new Set(),snapshot:null,remaining:[]};
-  promptBusy=true;promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();promptRecipients.close();closeSlashMenu();
+  const draftRevision=promptDraftRevision,referenceVersion=readerReply?.version??0;
+  const recipientRevision=promptRecipientRevision;
+  const recipientsUnchanged=()=>promptRecipientRevision===recipientRevision;
+  const ownsDraft=()=>{
+    const files=promptFiles.entries;
+    return promptInput.value===draft&&promptDraftRevision===draftRevision&&(readerReply?.version??0)===referenceVersion&&
+      recipientsUnchanged()&&(explicit||activeSession()===records[0].name)&&
+      files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
+  };
+  promptBusy=true;promptSteerPending=Boolean(steerTarget);promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();promptRecipients.close();closeSlashMenu();
   hideRefusalNotice();
   const results=[];
   let release;
@@ -11724,8 +12768,9 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     for(const record of records){
       let status='refused',reason=null,receipt=null,problem='',originalPath=false;
       try{
-        const target=await resolveComposerTarget(record,connection);
-        const valid=()=>socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid();
+        let target=await resolveComposerTarget(record,connection);
+        const valid=()=>socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target)&&
+          (!steerTarget||sameSteerTarget(steerTarget,target)&&sameSteerTarget(steerTarget,availableSteerTarget()));
         if(!target){
           const changed=socket!==connection||!sameRecipient(record);
           logUnroutedPrompt(record.name,changed?'target-changed':'target-unavailable');
@@ -11734,7 +12779,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         }
         if(!valid()){
           logUnroutedPrompt(record.name,'target-changed');
-          problem='Terminal or recipient changed';
+          problem=steerTarget?'Current turn is no longer available':'Terminal or recipient changed';
           continue;
         }
         if(readerApproval?.question(target)){
@@ -11774,13 +12819,25 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(documentQuote&&!formatted){problem='The quote and input do not fit';continue;}
         const text=formatted?formatted.prefix+body:compose(body,record).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
         if(formatted&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
-        receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries);
-        const reply=await requestComposerInput(target,{type:'submit-prompt',data:text},late=>{
-          // A late receipt proves only this recipient of this send.
-          if(late.status==='accepted'||late.status==='sent'){
-            attempt.late.add(record.name);reconcileLatePrompt(attempt);
+        receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries,records.length===1);
+        const onLate=late=>{
+          if(records.length!==1||(late.status!=='accepted'&&late.status!=='sent'))return;
+          if(steerTarget){
+            const names=promptRecipients.names;
+            const current=names.length===1?namedComposerTarget(names[0]):names.length?null:captureComposerTarget();
+            if(!sameSteerTarget(steerTarget,current))return;
           }
-        });
+          clearDeliveredDraft(record.name,draft,ownsDraft);
+        };
+        const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text};
+        let reply=await requestComposerInput(target,message,onLate);
+        if(!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
+          const recovered=await recoverComposerTarget(record,target,connection,stillValid);
+          if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
+            target=recovered;
+            if(valid())reply=await requestComposerInput(target,message,onLate);
+          }
+        }
         status=reply.status;reason=reply.reason;
         if(status==='completion-mismatch'){
           status='refused';problem='Terminal selected a different slash command';
@@ -11808,41 +12865,34 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     const sent=results.filter(result=>result.status==='accepted');
     const refused=results.filter(result=>result.status==='refused');
     const unknown=results.filter(result=>result.status==='unknown');
-    sent.forEach(({receipt})=>receipt?.publish(sent.length));
     const names=entries=>entries.map(record=>record.problem?record.name+' ('+record.problem+')':record.name).join(', ');
     const summary=[
-      sent.length?'Sent to '+names(sent):'',
+      sent.length?(steerTarget?'Terminal accepted for ':'Sent to ')+names(sent):'',
       sent.some(result=>result.originalPath)?'Original file path sent (over 50 MiB)':'',
       refused.length?'Not sent to '+names(refused):'',
       unknown.length?'Delivery unconfirmed for '+names(unknown):'',
     ].filter(Boolean).join(' · ');
     showToast(summary,Boolean(refused.length||unknown.length),7000);
     if(summary.length>70)toastEl.classList.add('multiline');
-    if(!sameComposerDraft(snapshot)){
-      // A user edit during a send is a new draft, even when the text is equal.
+    if(refused.length||unknown.length){
+      if(explicit&&recipientsUnchanged())promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
       if(sent.length)pushPromptHistory(draft);
-      for(const record of unknown)reportPromptOutcome(record.name,'delivery-unconfirmed');
-      // A changed draft is never owned by the previous send, but an identical
-      // body (including attachment-only sends) still warrants the retry warning.
-      if(unknown.length&&promptInput.value.trim()===draft.trim())
-        setUnconfirmedSend(draft,unknown.map(record=>record.name),attempt);
-    }else if(refused.length||unknown.length){
-      attempt.remaining=results.filter(record=>record.status!=='accepted');
-      if(explicit)promptRecipients.set(attempt.remaining.map(record=>record.name));
-      if(sent.length)pushPromptHistory(draft);
-      if(unknown.length)markUnconfirmedSend(draft,unknown,attempt);
-      else hideUnconfirmedSend();
+      // Delivery is not "nothing happened": keep the text, but mark it and keep
+      // the same text from going out again by reflex.
+      if(unknown.length)markUnconfirmedSend(draft,unknown,steerTarget);
       if(refused.length)showRefusalNotice(refused);
       attempt.snapshot=composerDraftSnapshot();
       reconcileLatePrompt(attempt);
     }else{
-      hideUnconfirmedSend();hideRefusalNotice();promptRecipients.set([]);clearSentDraft(draft);
+      hideUnconfirmedSend();hideRefusalNotice();
+      if(ownsDraft()){promptRecipients.set([]);clearSentDraft(draft);}
     }
+    sent.forEach(({receipt})=>receipt?.publish(sent.length));
   }catch(error){
     showToast(String(error?.message||error),true);
   }finally{
     release?.();
-    promptBusy=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
+    promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }
 }
 function releaseComposerTarget(name){
@@ -11855,7 +12905,16 @@ function sendPrompt(opts={}){
   const draft=promptInput.value;
   const entries=promptFiles.entries;
   if(!draft.trim()&&!entries.length)return;
-  if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()){
+  if(promptRecipients&&typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote()){
+    return handleRemoteDraftSend({
+      draft,
+      entries,
+      documentQuote:readerReply?.document||null,
+      recipients:typeof promptRecipients.selectedParties==='function'?promptRecipients.selectedParties():[],
+      replyContext:typeof promptRecipients.getReplyContext==='function'?promptRecipients.getReplyContext():null,
+    });
+  }
+  if(unconfirmedSend&&draft.trim()&&draft.trim()===unconfirmedSend.text.trim()){
     // The last submit may already be in the terminal. Repeating it by reflex
     // would deliver the same text twice; make that a deliberate choice.
     promptUnconfirmed.hidden=false;
@@ -11864,17 +12923,27 @@ function sendPrompt(opts={}){
   }
   const target=captureComposerTarget();
   const names=promptRecipients.names;
+  const requestedSteerTarget=opts.expectedSteerTarget||(!opts.delivery?selectedSteerTarget:null);
+  const wantsSteer=opts.delivery==='steer'||(!opts.delivery&&Boolean(selectedSteerTarget));
+  const steerTarget=wantsSteer?availableSteerTarget():null;
+  if(wantsSteer&&(!steerTarget||
+    (requestedSteerTarget&&!sameSteerTarget(requestedSteerTarget,steerTarget)))){
+    promptCard.refresh();showToast('Current turn is no longer available',true);return;
+  }
   const action=!names.length&&pendingAgentAction(target?.session);
   if(action){showToast(`${action} ${OrreryDemo.mask(target.session)}…`);return;}
   if(!target&&!names.length){showToast('Select an agent first.',true);return;}
   const referenceGuard=readerReply?.guard(names);
-  if(referenceGuard&&!referenceGuard(target))return;
+  const referenceTarget=names.length===1?namedComposerTarget(names[0]):target;
+  const stillValid=(selected=referenceTarget)=>!referenceGuard||referenceGuard(names.length>1?referenceTarget:selected);
+  if(!stillValid())return;
   const documentQuote=readerReply?.document;
   if(documentQuote&&!OrreryConversationDocument.formatQuote(documentQuote,draft)){
     showToast('The quote and input do not fit',true);return;
   }
   const records=(names.length?names:[target.session]).map(name=>({
-    ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,vocabulary:composerVocabulary(name),draft,
+    ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,
+    vocabulary:composerVocabulary(name),draft:steerTarget?draft.trim():draft,
   }));
   const verdicts=opts.bypassGuard||documentQuote?[]:records.map(record=>inspectPrompt(draft,record.vocabulary));
   const problem=verdicts.find(Boolean);
@@ -11893,10 +12962,12 @@ function sendPrompt(opts={}){
     const mode=promptRecipients.visibility;
     const recipients=mode==='visible'&&names.length>1?records.filter(record=>sameRecipient(record)).map(record=>record.name):[];
     const compose=(value,record)=>plain+OrreryPromptRecipients.recipientPrefix(mode,recipients,record.name,draft)+value;
-    return sendPreparedPrompt(records,draft,compose,()=>!referenceGuard||referenceGuard(target),entries,Boolean(names.length),documentQuote);
+    return sendPreparedPrompt(records,draft,compose,stillValid,entries,Boolean(names.length),documentQuote,steerTarget);
   }
 }
 async function sendInterrupt(){
+  if(typeof promptRecipients!=='undefined'&&promptRecipients&&
+    typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote())return;
   const target=captureComposerTarget();
   if(!target){showToast('Select an agent first.',true);return;}
   const {status}=await requestComposerInput(target,{type:'interrupt'});
@@ -11915,6 +12986,7 @@ const promptRecipients=OrreryPromptRecipients.mount({
     return image;
   },
   getAgents:()=>currentAgents,
+  getPeerFixture:()=>window.OrreryPeerFixture||null,
   getRole:agent=>String(agent.annot?.role||agent.role||''),
   getRefusal:recipientRefusal,
   getProvider:agent=>{
@@ -11922,18 +12994,60 @@ const promptRecipients=OrreryPromptRecipients.mount({
     return provider?{src:providerLogoSrc(provider.asset),label:provider.label}:null;
   },
   onChange:()=>{
-    promptRecipientPins=new Map(promptRecipients.names.map(name=>{
-      const previous=promptRecipientPins.get(name),agent=currentAgentNamed(name);
-      return [name,previous||{name,created:agent?.created,mail_instance_id:agent?.mail_instance_id,mail_agent_id:agent?.mail_agent_id}];
-    }));
+    promptRecipientRevision++;
+    if(promptRecipients&&typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote()){
+      promptRecipientPins=new Map();
+    }else{
+      const localParties=typeof promptRecipients?.selectedParties==='function'
+        ?promptRecipients.selectedParties().filter(party=>party&&party.isLocal!==false)
+        :promptRecipients.names.map(name=>({name,isLocal:true}));
+      promptRecipientPins=new Map(localParties.map(party=>{
+        const name=party.name;
+        const previous=promptRecipientPins.get(name),agent=currentAgentNamed(name);
+        return [name,previous||{name,created:agent?.created,mail_instance_id:agent?.mail_instance_id,mail_agent_id:agent?.mail_agent_id}];
+      }));
+    }
     saveDraft();refreshComposerVocabulary();
+  },
+  getDraftState:()=>({
+    attachments:typeof promptFiles!=='undefined'&&promptFiles?promptFiles.entries:[],
+    documentQuote:readerReply?.document||null,
+  }),
+  onRemoteRefused:message=>showToast(message,true),
+  onConfirmRemoteSend:payload=>{
+    handleRemoteDraftSend({
+      draft:promptInput.value,
+      entries:typeof promptFiles!=='undefined'&&promptFiles?promptFiles.entries:(payload.attachments||[]),
+      documentQuote:readerReply?.document||null,
+      recipients:typeof promptRecipients?.selectedParties==='function'
+        ?promptRecipients.selectedParties():(payload.recipients||[]),
+      replyContext:typeof promptRecipients?.getReplyContext==='function'
+        ?promptRecipients.getReplyContext():(payload.replyContext||null),
+      confirmed:true,
+    });
+  },
+  onRemoteCleared:()=>{
+    peerDraftActive=false;
+    promptDraftRevision++;
+    promptInput.value='';
+    promptRecipientPins=new Map();
+    readerReply?.clear();
+    if(typeof promptFiles!=='undefined'&&promptFiles)promptFiles.clear();
+    hideSendGuard();
+    closeSlashMenu();
+    try{
+      localStorage.removeItem(PROMPT_DRAFT_KEY);
+      localStorage.removeItem(PROMPT_RECIPIENTS_KEY);
+      localStorage.removeItem(PROMPT_VISIBILITY_KEY);
+    }catch(_){/* private mode */}
+    promptCard.refresh();
   },
   onText:saveDraft,
 });
 const promptFiles=OrreryPromptAttachments.mount({
   host:promptInput.closest('.promptbar'),clip:document.getElementById('promptClip'),
   picker:document.getElementById('promptFilePicker'),list:document.getElementById('promptFiles'),
-  onChange:()=>{promptDraftRevision++;hideSendGuard();promptCard.refresh();},
+  onChange:()=>{hideSendGuard();promptRecipients?.clearPendingConfirm?.();promptCard.refresh();},
   onError:message=>showToast(message,true),mayEdit:()=>!promptBusy,
 });
 const nativePromptWebview=window.__TAURI__?.webview?.getCurrentWebview?.();
@@ -11950,12 +13064,75 @@ const promptCard=OrreryPromptComposer.mount({
     const agent=pane&&currentAgentNamed(pane.session);
     const names=promptRecipients.names;
     const changing=names.length?names.every(name=>pendingAgentAction(name)):Boolean(pendingAgentAction(pane?.session||pendingStageSession));
+    const pending=promptBusy||promptFiles.pending||changing;
+    const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session,
-      count:names.length,explicit:names.length>0,pending:promptBusy||promptFiles.pending||changing,
+      count:names.length,explicit:names.length>0,pending:pending||steerBlocked,sendTitle,
       hasFiles:promptFiles.entries.length>0,
       working:agent?.running===true&&agent.act_state==='work'};
   },
   submit:()=>sendPrompt(),interrupt:sendInterrupt,onHeightSettled:scheduleFit,
+});
+function applyComposerSendBehavior(value){
+  const mode=value==='mode-toggle'?'mode-toggle':'one-shot';
+  if(composerSendMode!==mode){selectedSteerTarget=null;closePromptSendMenu();}
+  composerSendMode=mode;composerSendBehavior.value=mode;promptCard.refresh();
+}
+function restoreComposerSendBehavior(){
+  try{applyComposerSendBehavior(localStorage.getItem(COMPOSER_SEND_BEHAVIOR_KEY));}catch(_){}
+}
+restoreComposerSendBehavior();
+composerSendBehavior.addEventListener('change',()=>{
+  applyComposerSendBehavior(composerSendBehavior.value);
+  try{localStorage.setItem(COMPOSER_SEND_BEHAVIOR_KEY,composerSendMode);}catch(_){}
+});
+document.addEventListener('oc:prefs-changed',event=>{
+  if(!event.detail?.keys||event.detail.keys.includes(COMPOSER_SEND_BEHAVIOR_KEY))restoreComposerSendBehavior();
+});
+window.addEventListener('storage',event=>{
+  if(event.key===COMPOSER_SEND_BEHAVIOR_KEY||event.key===null)restoreComposerSendBehavior();
+});
+document.addEventListener('oc:reader-connection',()=>{
+  closePromptSendMenu(promptSendMenu.contains(document.activeElement));promptCard.refresh();
+});
+new MutationObserver(()=>promptCard.refresh()).observe(promptInput.closest('.promptbar'),{attributes:true,attributeFilter:['class']});
+promptSendOptions.addEventListener('click',()=>{
+  if(promptSendOptions.getAttribute('aria-disabled')==='true')return;
+  if(!promptSendMenu.hidden){closePromptSendMenu();return;}
+  const target=promptSendMenuTarget('queue');
+  if(!target)return;
+  closeSlashMenu();promptRecipients.close();
+  promptSendMenuBinding={activeId,target};
+  promptSendMenu.hidden=false;promptSendOptions.setAttribute('aria-expanded','true');
+  const choice=selectedSteerTarget&&!promptSendCurrent.disabled?promptSendCurrent:promptSendQueue;
+  if(!choice.disabled)choice.focus({preventScroll:true});
+});
+function choosePromptDelivery(delivery){
+  const choice=delivery==='steer'?promptSendCurrent:promptSendQueue;
+  if(choice.disabled)return;
+  const target=promptSendMenuBinding?.target;
+  const matches=promptSendMenuMatches(promptSendMenuTarget(delivery));
+  closePromptSendMenu();
+  if(!matches||promptBusy){promptCard.refresh();return;}
+  promptInput.focus({preventScroll:true});
+  if(composerSendMode==='one-shot')sendPrompt({delivery,expectedSteerTarget:target});
+  else{selectedSteerTarget=delivery==='steer'?target:null;promptCard.refresh();}
+}
+promptSendQueue.addEventListener('click',()=>choosePromptDelivery('queue'));
+promptSendCurrent.addEventListener('click',()=>choosePromptDelivery('steer'));
+document.addEventListener('pointerdown',event=>{
+  if(!promptSendMenu.contains(event.target)&&!promptSendOptions.contains(event.target))closePromptSendMenu();
+});
+promptSendMenu.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closePromptSendMenu(true);}
+  if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+    event.preventDefault();
+    const choice=document.activeElement===promptSendQueue?promptSendCurrent:promptSendQueue;
+    if(!choice.disabled)choice.focus({preventScroll:true});
+  }
+});
+promptSendOptions.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!promptSendMenu.hidden){event.preventDefault();event.stopPropagation();closePromptSendMenu();}
 });
 document.addEventListener('oc:agents',()=>{promptCard.refresh();if(!promptBusy)promptRecipients.update();});
 sendGuardFix.addEventListener('click',()=>{
@@ -11967,11 +13144,11 @@ sendGuardFix.addEventListener('click',()=>{
 sendGuardRaw.addEventListener('click',()=>{hideSendGuard();sendPrompt({bypassGuard:true});});
 sendGuardCancel.addEventListener('click',()=>{hideSendGuard();promptInput.focus();});
 promptUnconfirmedAgain.addEventListener('click',()=>{
-  const text=unconfirmedSend?.text;
+  const text=unconfirmedSend?.text,expectedSteerTarget=unconfirmedSend?.steerTarget;
   hideUnconfirmedSend();
   if(text&&!promptInput.value.trim())promptInput.value=text;
   saveDraft();
-  sendPrompt();
+  sendPrompt({delivery:expectedSteerTarget?'steer':'queue',expectedSteerTarget});
 });
 promptUnconfirmedDismiss.addEventListener('click',()=>{
   hideUnconfirmedSend();
@@ -12125,9 +13302,11 @@ function applySlash(i){
   const token=insertionToken(item,composerVocabulary());
   const suffix=promptInput.value.slice(q.end);
   promptInput.setRangeText(token+(suffix&&/^\s/.test(suffix)?'':' '),q.start,q.end,'end');
+  promptRecipients?.clearPendingConfirm?.();
   saveDraft();closeSlashMenu();promptInput.focus();
 }
 promptInput.addEventListener('input',()=>{
+  promptDraftRevision++;
   histIndex=-1;hideSendGuard();saveDraft();
   if(promptRecipients.update())closeSlashMenu();else updateSlashMenu();
 });
@@ -12149,7 +13328,9 @@ promptInput.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
     if(imeActive)return;                 // let the IME cancel its own composition
     e.preventDefault();
+    if(!promptSendMenu.hidden){closePromptSendMenu();return;}
     if(menuOpen){closeSlashMenu();return;}
+    if(promptRecipients&&typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote())return;
     sendInterrupt();return;
   }
   if(menuOpen&&(e.key==='ArrowDown'||e.key==='ArrowUp')&&!imeActive){
@@ -12168,13 +13349,13 @@ promptInput.addEventListener('keydown',e=>{
     e.preventDefault();
     if(histIndex===-1){histDraft=promptInput.value;histIndex=promptHistory.length-1;}
     else if(histIndex>0)histIndex--;
-    promptInput.value=promptHistory[histIndex];promptDraftRevision++;promptCard.refresh();closeSlashMenu();return;
+    promptInput.value=promptHistory[histIndex];promptRecipients?.clearPendingConfirm?.();promptCard.refresh();closeSlashMenu();return;
   }
   if(e.key==='ArrowDown'&&!imeActive&&histIndex!==-1){
     e.preventDefault();
     if(histIndex<promptHistory.length-1){histIndex++;promptInput.value=promptHistory[histIndex];}
     else{histIndex=-1;promptInput.value=histDraft;}
-    promptDraftRevision++;promptCard.refresh();return;
+    promptRecipients?.clearPendingConfirm?.();promptCard.refresh();return;
   }
   // Enter sends (chat convention); Shift+Enter inserts a newline.
   if(e.key!=='Enter'||e.shiftKey)return;
@@ -12184,7 +13365,61 @@ promptInput.addEventListener('keydown',e=>{
   e.preventDefault();sendPrompt();
 });
 
-if(promptRecipientPins.size)promptRecipients.set([...promptRecipientPins.keys()]);
+function restorePeerDraftIfEmpty(){
+  if(!window.OrreryPeerFixture?.isEnabled())return false;
+  if(typeof promptRecipients==='undefined'||!promptRecipients||typeof promptCard==='undefined'||!promptCard)return false;
+  if(promptInput.value||promptRecipientPins.size||promptRecipients.hasRemote())return false;
+  if(typeof promptFiles!=='undefined'&&promptFiles&&(promptFiles.entries.length||promptFiles.pending))return false;
+  if(readerReply?.hasReference)return false;
+  try{
+    const savedPeer=JSON.parse(localStorage.getItem(PROMPT_PEER_DRAFT_KEY)||'null');
+    const snap=window.OrreryPeerFixture.visibleSnapshot();
+    const visibleRemotes=new Map(((snap&&snap.agents)||[])
+      .filter(a=>a&&a.isLocal===false&&a.shareable!==false)
+      .map(a=>[a.party_key,a]));
+    if(savedPeer&&Array.isArray(savedPeer.recipients)&&savedPeer.recipients.length){
+      const restored=[];
+      let remoteCount=0;
+      for(const r of savedPeer.recipients.slice(0,256)){
+        if(!r||typeof r!=='object')continue;
+        if(r.isLocal===false){
+          if(typeof r.party_key==='string'&&visibleRemotes.has(r.party_key)){
+            restored.push(visibleRemotes.get(r.party_key));
+            remoteCount++;
+          }
+          continue;
+        }
+        if(typeof r.name==='string'&&/^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(r.name)){
+          const localCopy={name:r.name,isLocal:true,shareable:true};
+          if(typeof r.party_key==='string'&&r.party_key)localCopy.party_key=r.party_key;
+          if(r.party&&typeof r.party==='object')localCopy.party=r.party;
+          for(const field of ['created','mail_instance_id','mail_agent_id','machine_id','machine_name',
+            'machine_slug','machine_glyph','machine_glyph_id','machine_pattern_id','qualified_name']){
+            if(r[field]!=null)localCopy[field]=r[field];
+          }
+          if(!localCopy.party_key)localCopy.party_key=OrreryPromptRecipients.partyKeyOf(localCopy,window.OrreryPeerFixture);
+          restored.push(localCopy);
+        }
+      }
+      if(remoteCount>0&&restored.length){
+        peerDraftActive=true;
+        if(typeof savedPeer.text==='string')promptInput.value=savedPeer.text;
+        promptRecipients.set(restored);
+        if(savedPeer.replyContext&&typeof promptRecipients.setReplyContext==='function'){
+          promptRecipients.setReplyContext(savedPeer.replyContext);
+        }
+        promptCard.refresh();
+        return true;
+      }
+    }
+  }catch(_){/* private mode */}
+  return false;
+}
+if(promptRecipientPins.size){
+  promptRecipients.set([...promptRecipientPins.keys()]);
+}else{
+  restorePeerDraftIfEmpty();
+}
 
 /* A poll sends one request at a time. The next starts `ms` after the last one
    started, as setInterval did, or as soon as it answers if it took longer, so a
@@ -12236,6 +13471,7 @@ const agentsPoll=startPoll(pollAgents,3000,{whileHidden:true,hiddenMs:HIDDEN_AGE
 const graphPoll=soloSession?null:startPoll(pollGraph,6000,{whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS});
 const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
+if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
 const backendUpdatePoll=!soloSession&&typeof appInvoke==='function'&&appInvoke()
   ?startPoll(checkBackendUpdate,15000,{whileHidden:true,hiddenMs:60000}):null;
 function kickPolls(){
@@ -12302,6 +13538,7 @@ const openMailFilePreview=(()=>{
 <script src="mail_graph_effects.js"></script>
 <script src="orrery_view.js"></script>
 <script src="mail_view.js"></script>
+<script src="peer_agents.js"></script>
 <script src="goo_menu.js"></script>
 <script src="cockpit_tour.js"></script>
 <script src="cockpit_full_tour.js"></script>
@@ -12309,6 +13546,7 @@ const openMailFilePreview=(()=>{
 <script src="protected_folders.js"></script>
 <script src="tooltip.js"></script>
 <script src="settings_rail.js"></script>
+<script src="context_rotation.js"></script>
 <script>
 /* The Reader loads its view and starts history reads only when enabled. */
 const conversationView=(()=>{
@@ -12385,14 +13623,15 @@ const conversationView=(()=>{
         getContext:(selected)=>{const name=selected||activeSession(),paneId=paneIdForSession(name);
           return {...(currentAgents.find(a=>a.name===name)||{name}),terminalPaneId:paneId,...readerActivity.current(panes.get(paneId))};},
         getSlots:()=>splitVisible?splitSessions.map(name=>({name,host:splitCells.get(name),controlHost:splitCells.get(name)?._actions})).filter(slot=>slot.host?.isConnected):[],
-        getOwner:name=>panes.get(paneIdForSession(name)),
+        getOwner:name=>panes.get(paneIdForSession(name))?.readerOwner,
         activate:name=>focusSplitSession(name),
         jumpToEvent:jumpConversationEvent,
+        onTerminalReveal:restoreTerminalAfterReader,
         openExternalUrl,
         renderPeerAvatar:conversationPeerAvatar,
         renderAvatar:conversationAvatar,
         configureAgentButton:configureReaderAgentButton,
-        onReference:(value,beforeFocus)=>readerReply.add(value,beforeFocus),
+        onReference:(value,beforeFocus)=>{promptRecipients?.clearPendingConfirm?.();return readerReply.add(value,beforeFocus);},
       });
       return instance;
     })().catch(error=>{loading=null;showToast(error.message,true);return null;});

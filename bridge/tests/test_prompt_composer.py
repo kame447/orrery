@@ -26,6 +26,56 @@ def terminal(cockpit):
     return js, wait, client
 
 
+@pytest.mark.parametrize('harness,program,prefix', [
+    ('claude-code', 'claude', '/'), ('codex-cli', 'codex', '$'),
+    ('dsh-tui', 'dsh', '/'), ('hermes', 'hermes', '/'), ('antigravity-cli', 'agy', '/'),
+])
+@pytest.mark.parametrize('name', ['log', 'delegate'])
+def test_composer_routes_a_selected_skill_and_guards_wrong_prefix(cockpit, harness, program, prefix, name):
+    js, wait, _ = terminal(cockpit)
+    fixture = json.dumps(dict(harness=harness, prefix=prefix, name=name))
+    result = js('''(({harness, prefix, name}) => {
+      currentAgents[0].program = harness;
+      const context = composerVocabulary();
+      skillCatalogs.set(context.key, {
+        items:[{name, kind:'skill', description:'Fixture skill.'}], prefix, expires:Infinity,
+      });
+      const token = prefix + name;
+      const wrong = (prefix === '$' ? '/' : '$') + name;
+      promptInput.value = wrong;
+      sendPrompt();
+      const guarded = !sendGuard.hidden && !packets.some(packet => packet.type === 'submit-prompt');
+      const fix = inspectPrompt(wrong, context)?.fix;
+      promptInput.focus();
+      promptInput.value = token;
+      promptInput.setSelectionRange(token.length, token.length);
+      updateSlashMenu(false);
+      const selected = !slashMenu.hidden && slashMenu.querySelector('.sm-it.sel .sm-name')?.textContent;
+      promptInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', bubbles:true, cancelable:true}));
+      const draft = promptInput.value;
+      void sendPrompt();
+      return {program:context.program, guarded, selected, draft, fix};
+    })(FIXTURE)'''.replace('FIXTURE', fixture))
+    token = prefix + name
+    assert result == dict(program=program, guarded=True, selected=token, draft=token + ' ', fix=token)
+    wait("!promptBusy && packets.some(packet => packet.type === 'submit-prompt')")
+    # A trailing space lets Codex submit the literal skill token directly.
+    expected = token + ' ' if prefix == '$' else token
+    assert js("packets.filter(packet => packet.type === 'submit-prompt').map(packet => packet.data)") == [expected]
+
+
+def test_session_and_account_commands_require_confirmation(cockpit):
+    js, _, _ = terminal(cockpit)
+    assert js("""['claude', 'codex', 'dsh', 'hermes', 'agy'].every(program => {
+      const context = {...composerVocabulary(), program};
+      return ['login', 'logout', 'clear', 'exit', 'quit'].every(name =>
+        [name, name.toUpperCase()].every(value =>
+          inspectPrompt('/' + value, context)?.reason?.includes('<code>/' + value + '</code>')));
+    })""")
+    js("currentAgents[0].program='antigravity-cli';promptInput.value='/logout';sendPrompt()")
+    assert js("!sendGuard.hidden && !packets.some(packet => packet.type === 'submit-prompt')")
+
+
 @pytest.mark.parametrize('status,reason', [
     ('accepted', None),
     ('completion-mismatch', 'Terminal selected a different slash command'),
@@ -270,7 +320,9 @@ def test_action_switches_to_stop_only_for_an_empty_working_draft(cockpit, reduce
 
 def test_light_send_keeps_paper_fill_and_marks_only_a_sendable_draft(cockpit):
     js, wait, _ = terminal(cockpit)
-    appearance = """(()=>{const style=getComputedStyle(promptSendBtn);
+    appearance = """(async()=>{
+        await Promise.allSettled(promptSendBtn.getAnimations().map(animation=>animation.finished));
+        const style=getComputedStyle(promptSendBtn);
         return [style.backgroundColor,style.borderColor,style.color,promptSendBtn.title];})()"""
     dark_idle = js(appearance)
     js("OrreryColorTheme.setPreference('light')")
@@ -976,3 +1028,299 @@ def test_late_accept_clears_only_after_every_recipient_is_confirmed(cockpit):
     assert js('promptInput.value') == ''
     assert js('promptRecipients.names') == []
     assert js('promptUnconfirmed.hidden')
+def steer_terminal(cockpit):
+    js, wait, client = terminal(cockpit)
+    js("""socket={readyState:WebSocket.OPEN};
+      sessionGroups.get('ReviewFixture').incarnation='a'.repeat(32);
+      currentAgents[0].act_state='work';
+      window.send=packet=>{
+        packets.push(packet);
+        if(['steer-prompt','submit-prompt'].includes(packet.type))queueMicrotask(()=>{
+          handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'accepted'});
+        });
+        return true;
+      };
+      document.dispatchEvent(new Event('oc:agents'));""")
+    return js, wait, client
+
+
+def test_steer_one_shot_sends_once_and_leaves_button_and_enter_on_normal_send(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    assert js("composerSendBehavior.value") == 'one-shot'
+    assert js("!promptSendOptions.hidden && promptSendOptions.nextElementSibling === promptSendBtn")
+    assert_steer_blocked(js, 'Enter a message')
+    js(r"""promptInput.value=' \tCheck timeout first \n';
+      promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();""")
+    wait("!promptBusy&&packets.some(packet=>packet.type==='steer-prompt')")
+    assert js("""Object.keys(packets.find(packet=>packet.type==='steer-prompt')).sort()""") == [
+        'data', 'incarnation', 'inputAck', 'paneId', 'session', 'type',
+    ]
+    assert js("packets.find(packet=>packet.type==='steer-prompt').data") == 'Check timeout first'
+    assert js("toastEl.textContent.includes('Terminal accepted')")
+    assert js("promptInput.value") == ''
+    js("""promptInput.value=' Follow up normally ';promptInput.dispatchEvent(new Event('input'));promptSendBtn.click()""")
+    wait("!promptBusy&&packets.some(packet=>packet.data===' Follow up normally ')")
+    js("""promptInput.value='Normal keyboard send';
+      promptInput.dispatchEvent(new Event('input'));
+      promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));""")
+    wait("!promptBusy&&packets.some(packet=>packet.data==='Normal keyboard send')")
+    assert js("packets.filter(p=>p.inputAck).map(p=>p.type)") == ['steer-prompt', 'submit-prompt', 'submit-prompt']
+
+
+@pytest.mark.parametrize('change', ['pane', 'connection', 'unannounced-connection'])
+def test_steer_menu_selection_stays_bound_to_its_opening_target(cockpit, change):
+    js, wait, _ = steer_terminal(cockpit)
+    js("""currentAgents.push({name:'OtherFixture',running:true,program:'codex',act_state:'work'});
+      createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
+      sessionGroups.get('OtherFixture').incarnation='b'.repeat(32);
+      promptInput.value='Check the timeout';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();""")
+    assert js("!promptSendMenu.hidden")
+
+    if change == 'pane':
+        js("setActive('%902')")
+    else:
+        js("socket={readyState:WebSocket.OPEN}")
+        if change == 'connection':
+            js("document.dispatchEvent(new Event('oc:reader-connection'))")
+    if change != 'unannounced-connection':
+        assert js("promptSendMenu.hidden&&promptSendOptions.ariaExpanded==='false'")
+
+    js("promptSendCurrent.click()")
+    assert js("promptSendMenu.hidden&&!promptBusy&&!packets.some(p=>p.type==='steer-prompt')")
+    assert js("promptInput.value") == 'Check the timeout'
+
+    js("promptSendOptions.click();promptSendCurrent.click()")
+    wait("!promptBusy&&packets.some(packet=>packet.type==='steer-prompt')")
+    assert js("packets.filter(p=>p.type==='steer-prompt').map(p=>p.paneId)") == [
+        '%902' if change == 'pane' else '%901',
+    ]
+
+
+def test_steer_toggle_persists_pref_but_selection_resets_on_idle_and_on_sync(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    js("""composerSendBehavior.value='mode-toggle';composerSendBehavior.dispatchEvent(new Event('change'));
+      promptInput.value='Focus on the timeout';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();""")
+    assert js("localStorage.getItem('oc-settings-composer-send')") == 'mode-toggle'
+    assert js("packets.filter(p=>p.inputAck).length") == 0
+    assert js("promptSendOptions.hasAttribute('data-current-turn')&&promptSendBtn.ariaLabel==='Send to current turn'")
+    js('promptSendBtn.click()')
+    wait("!promptBusy&&packets.some(packet=>packet.type==='steer-prompt')")
+    assert js("!promptSendOptions.hidden&&promptSendOptions.ariaDisabled==='true'&&promptSendOptions.hasAttribute('data-current-turn')")
+    assert 'Enter a message' in js('promptSendOptions.dataset.tip')
+    js("""promptInput.value='Next current-turn message';promptInput.dispatchEvent(new Event('input'));
+      promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));""")
+    wait("!promptBusy&&packets.some(packet=>packet.data==='Next current-turn message')")
+    js("""currentAgents[0].act_state='wait';document.dispatchEvent(new Event('oc:agents'));""")
+    assert js("promptSendOptions.hidden&&!promptSendOptions.hasAttribute('data-current-turn')")
+    js("""currentAgents[0].act_state='work';document.dispatchEvent(new Event('oc:agents'));
+      promptInput.value='A new turn';promptInput.dispatchEvent(new Event('input'));promptSendBtn.click();""")
+    wait("!promptBusy&&packets.some(packet=>packet.data==='A new turn')")
+    assert js("packets.filter(p=>p.inputAck).map(p=>p.type)") == ['steer-prompt', 'steer-prompt', 'submit-prompt']
+    js("""promptSendOptions.click();promptSendCurrent.click();
+      localStorage.setItem('oc-settings-composer-send','one-shot');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-settings-composer-send']}}));""")
+    assert js("composerSendBehavior.value==='one-shot'&&!promptSendOptions.hasAttribute('data-current-turn')")
+
+
+def assert_steer_blocked(js, reason):
+    assert js("!promptSendOptions.hidden && promptSendOptions.ariaDisabled==='true'")
+    assert reason in js('promptSendOptions.dataset.tip')
+    assert js('promptSendOptions.ariaLabel===promptSendOptions.dataset.tip')
+    js('promptSendOptions.click();promptSendCurrent.click()')
+    assert js("promptSendMenu.hidden&&!promptBusy&&!packets.some(p=>p.type==='steer-prompt')")
+
+
+def test_steer_toggle_survives_temporary_draft_blocks_and_resets_on_target_change(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    js(r"""applyComposerSendBehavior('mode-toggle');
+      promptInput.value='Check the timeout';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();
+      promptInput.value='Check the\ntimeout';promptInput.dispatchEvent(new Event('input'));""")
+    assert js("promptSendOptions.hasAttribute('data-current-turn')&&promptSendBtn.disabled")
+    assert 'Multiline drafts' in js('promptSendOptions.dataset.tip')
+    js("""promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      promptInput.value='Check the timeout';promptInput.dispatchEvent(new Event('input'));
+      promptFiles.add([new File(['Fixture data'],'notes.txt')]);""")
+    assert js("promptSendOptions.hasAttribute('data-current-turn')&&promptSendBtn.disabled")
+    assert 'Attachments require Queue' in js('promptSendOptions.dataset.tip')
+    assert js('packets.filter(p=>p.inputAck).length') == 0
+
+    js("promptFiles.clear();promptSendBtn.click()")
+    wait("!promptBusy&&packets.some(p=>p.type==='steer-prompt')")
+    assert js("packets.filter(p=>p.inputAck).map(p=>[p.type,p.data])") == [
+        ['steer-prompt', 'Check the timeout'],
+    ]
+    js("""currentAgents.push({name:'OtherFixture',running:true,program:'codex',act_state:'work'});
+      createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
+      sessionGroups.get('OtherFixture').incarnation='b'.repeat(32);
+      setActive('%902');
+      promptInput.value='New target';promptInput.dispatchEvent(new Event('input'));promptSendBtn.click();""")
+    wait("!promptBusy&&packets.some(p=>p.data==='New target')")
+    assert js("packets.filter(p=>p.inputAck).map(p=>[p.type,p.paneId])") == [
+        ['steer-prompt', '%901'], ['submit-prompt', '%902'],
+    ]
+
+
+def test_steer_toggle_can_switch_to_queue_without_editing_blocked_draft(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    js(r"""applyComposerSendBehavior('mode-toggle');
+      promptInput.value='Check the timeout';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();
+      promptInput.value='Check the timeout\nRead the attachment';promptInput.dispatchEvent(new Event('input'));
+      promptFiles.add([new File(['Fixture data'],'notes.txt')]);
+      window.uploads=[];
+      const baseFetch=fetch;
+      window.fetch=(url,options)=>{
+        if(url!=='/telemetry/prompt-attachment')return baseFetch(url,options);
+        uploads.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));
+      };""")
+    assert js("promptSendOptions.hasAttribute('data-current-turn')&&promptSendBtn.disabled")
+    assert 'Attachments require Queue' in js('promptSendOptions.dataset.tip')
+    js('promptSendOptions.click()')
+    assert js("!promptSendMenu.hidden&&!promptSendQueue.disabled&&promptSendCurrent.disabled")
+    assert js('document.activeElement===promptSendQueue')
+    js('promptSendQueue.click()')
+    assert js("promptSendMenu.hidden&&!promptSendOptions.hasAttribute('data-current-turn')&&!promptSendBtn.disabled")
+    assert js('packets.filter(p=>p.inputAck).length') == 0
+    assert js('promptInput.value') == 'Check the timeout\nRead the attachment'
+    assert js('promptFiles.entries.map(entry=>entry.name)') == ['notes.txt']
+
+    js('promptSendBtn.click()')
+    wait("!promptBusy&&packets.some(p=>p.type==='submit-prompt')")
+    assert js('uploads.map(({label,data})=>[label,atob(data)])') == [['notes.txt', 'Fixture data']]
+    assert js('packets.filter(p=>p.inputAck).map(p=>[p.type,p.data])') == [
+        ['submit-prompt', 'Check the timeout\nRead the attachment\n\n./.orrery-input-files/' + 'a' * 32 + '.txt'],
+    ]
+
+
+def test_steer_options_hide_for_idle_and_unsupported_harnesses(cockpit):
+    js, _, _ = steer_terminal(cockpit)
+    js("currentAgents[0].act_state='wait';document.dispatchEvent(new Event('oc:agents'))")
+    assert js('promptSendOptions.hidden') is True
+    js("currentAgents[0].act_state='work';currentAgents[0].program='gemini';document.dispatchEvent(new Event('oc:agents'))")
+    assert js('promptSendOptions.hidden') is True
+    js("promptInput.value='Check the timeout';promptInput.dispatchEvent(new Event('input'))")
+    for program in ('claude-code', 'codex-cli', 'dsh-tui', 'hermes', 'antigravity-cli'):
+        js(f"currentAgents[0].program={json.dumps(program)};document.dispatchEvent(new Event('oc:agents'))")
+        assert js("!promptSendOptions.hidden&&promptSendOptions.ariaDisabled==='false'")
+
+
+def test_antigravity_steer_explains_explicit_proof_unavailability(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    js("""Object.assign(currentAgents[0],{program:'antigravity-cli',agy_steer_available:false});
+      document.dispatchEvent(new Event('oc:agents'));
+      promptInput.value='Investigate the guard';promptInput.dispatchEvent(new Event('input'));""")
+    assert_steer_blocked(js, 'verified Antigravity send settings')
+    js('promptSendBtn.click()')
+    wait("!promptBusy&&packets.some(p=>p.type==='submit-prompt')")
+
+
+@pytest.mark.parametrize('status', ['accepted', 'refused'])
+def test_antigravity_steer_defers_proof_to_host(cockpit, status):
+    js, wait, _ = steer_terminal(cockpit)
+    js(f"window.steerReplyStatus={json.dumps(status)};")
+    js("""currentAgents[0].program='antigravity-cli';
+      document.dispatchEvent(new Event('oc:agents'));
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='steer-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:steerReplyStatus,reason:steerReplyStatus==='refused'?'steer-unavailable':null}));
+        return true;
+      };
+      promptInput.value=' Investigate the guard ';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();""")
+    wait("!promptBusy&&packets.some(p=>p.type==='steer-prompt')")
+    assert js("packets.filter(p=>p.inputAck).map(p=>[p.type,p.data])") == [
+        ['steer-prompt', 'Investigate the guard'],
+    ]
+    if status == 'refused':
+        assert js("promptInput.value===' Investigate the guard '&&!promptRefusal.hidden")
+        assert js('promptRefusalText.textContent') == 'current turn unavailable'
+        assert js("promptSendOptions.ariaDisabled==='false'")
+    else:
+        assert js("promptInput.value===''&&promptRefusal.hidden")
+
+
+def test_steer_options_explain_blocked_drafts_and_keep_normal_send(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    for draft, reason in [
+        (' \t\n ', 'Enter a message'),
+        ('  /status ', 'Commands and quotes'), ('!pwd', 'Commands and quotes'),
+        ('$workflow', 'Commands and quotes'), ('> Quote', 'Commands and quotes'),
+        ('Two\nlines', 'Multiline drafts'), ('Two\u2028lines', 'Multiline drafts'),
+        ('Format\u202e mark', 'control or invisible formatting'), ('あ' * 1366, '4,096 bytes'),
+    ]:
+        js(f"promptInput.value={json.dumps(draft)};promptInput.dispatchEvent(new Event('input'))")
+        assert_steer_blocked(js, reason)
+    js("""promptInput.value='/status';promptInput.dispatchEvent(new Event('input'));promptSendBtn.click()""")
+    wait("!promptBusy&&packets.some(packet=>packet.data==='/status')")
+    assert js("packets.find(packet=>packet.data==='/status').type") == 'submit-prompt'
+    js("""promptInput.value='Review together';promptInput.dispatchEvent(new Event('input'));
+      promptRecipients.set(['ReviewFixture','OtherFixture']);""")
+    assert_steer_blocked(js, 'single recipient')
+
+
+def test_steer_options_explain_attachments_and_reference_reply(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    wait('readerReply!==null')
+    js("""promptInput.value='Look at this';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();""")
+    assert js('!promptSendMenu.hidden')
+    js("promptFiles.add([new File(['Fixture data'],'notes.txt')])")
+    assert js('promptSendMenu.hidden&&!promptSendBtn.disabled')
+    assert js('document.activeElement===promptSendOptions')
+    assert_steer_blocked(js, 'Attachments require Queue')
+    js("""promptSendOptions.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}))""")
+    wait("OrreryTooltip.element().textContent.includes('Attachments require Queue')")
+    js('promptFiles.clear()')
+    assert js("promptSendOptions.ariaDisabled==='false'")
+    wait("OrreryTooltip.element().textContent==='Send options'")
+
+    assert js("""readerReply.add({agent:'ReviewFixture',role:'user',eventId:'old',
+      text:'Earlier message',isCurrent:()=>true})""")
+    wait("promptSendOptions.ariaDisabled==='true'")
+    assert_steer_blocked(js, 'Reference Reply requires Queue')
+    assert js('!promptSendBtn.disabled')
+    js('readerReply.clear()')
+    wait("promptSendOptions.ariaDisabled==='false'")
+
+
+def test_steer_refusal_preserves_draft_without_normal_send_fallback(cockpit):
+    js, wait, _ = steer_terminal(cockpit)
+    js("""window.replyToSteer=()=>{};
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='steer-prompt')window.replyToSteer=()=>handle({
+          type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status:'refused',reason:'steer-state-changed'
+        });
+        return true;
+      };
+      promptInput.value=' Investigate the guard ';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();promptSendCurrent.click();""")
+    wait("packets.some(packet=>packet.type==='steer-prompt')")
+    assert js("promptSendOptions.hasAttribute('data-pending') && promptSendBtn.disabled")
+    js('replyToSteer()')
+    wait('!promptBusy')
+    assert js("packets.find(p=>p.type==='steer-prompt').data") == 'Investigate the guard'
+    assert js("promptInput.value===' Investigate the guard '&&!promptRefusal.hidden")
+    assert js('packets.filter(p=>p.inputAck).map(p=>p.type)') == ['steer-prompt']
+
+
+def test_steer_menu_aligns_above_draft_and_respects_reduced_motion(cockpit):
+    js, _, client = steer_terminal(cockpit)
+    js("""promptInput.value='Check the timeout path first.';promptInput.dispatchEvent(new Event('input'));
+      promptSendOptions.click();""")
+    assert js("getComputedStyle(promptSendMenu).animationName") == 'prompt-send-menu-open'
+    assert js("""Promise.all(promptSendMenu.getAnimations().map(animation=>animation.finished)).then(()=>{
+      const menu=promptSendMenu.getBoundingClientRect(),draft=promptInput.getBoundingClientRect();
+      return menu.bottom<draft.top&&Math.abs(menu.right-promptSendBtn.getBoundingClientRect().right)<1;
+    })""")
+    js("""promptSendQueue.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));""")
+    assert js("promptSendMenu.hidden&&document.activeElement===promptSendOptions")
+    client.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    js("promptSendOptions.click()")
+    assert js("getComputedStyle(promptSendMenu).animationName") == 'none'

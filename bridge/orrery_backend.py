@@ -32,6 +32,7 @@ import sys
 import time
 import weakref
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
@@ -51,8 +52,10 @@ from aiohttp import (
     WSMsgType,
     web,
 )
+from yarl import URL
 from control_server import (
     ControlConfig,
+    SnapshotOutputOverflow,
     TmuxControlBridge,
     history_directory,
     prune_history_files,
@@ -71,6 +74,7 @@ from conversation_preview import ReferenceStore, PreviewUnavailable, clicked_pat
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
+from context_rotation import ContextRotation, EVIDENCE_HEADER, PREVIEW_PATH, ROTATION_KEY
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8791
@@ -82,10 +86,14 @@ GHOSTTY_BIN = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 MAX_CLIENT_SESSIONS = 12
+STEER_RECEIPT_LIMIT = 1024
 RECORDER_ROSTER_SECONDS = 5
 SESSION_FORMAT = (
     "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_created}\t#{pid}"
 )
+# A real counter never approaches this; longer strings are corruption and may
+# also trip Python's integer-string conversion limit.
+TMUX_ROSTER_MAX_DIGITS = 20
 CLIENT_CONTROL_MODE_FORMAT = "#{client_control_mode}"
 
 CONFIG_PATH = Path(os.path.expanduser("~/.orrery/config.json"))
@@ -918,6 +926,9 @@ async def serve_prefs(request: web.Request) -> web.Response:
                 await asyncio.to_thread(write_prefs, migrated)
             except OSError:
                 return web.json_response({"error": "write_failed"}, status=500)
+        rotation = request.app.get(ROTATION_KEY)
+        if rotation is not None:
+            rotation.configure(migrated)
     return prefs_response()
 
 
@@ -932,6 +943,9 @@ async def update_prefs(request: web.Request) -> web.Response:
             await asyncio.to_thread(write_prefs, merged)
         except OSError:
             return web.json_response({"error": "write_failed"}, status=500)
+        rotation = request.app.get(ROTATION_KEY)
+        if rotation is not None:
+            rotation.configure(merged)
     return prefs_response()
 USAGE_PROVIDERS = ("claude", "codex")
 
@@ -990,6 +1004,7 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
     http_session = request.app[HTTP_SESSION_KEY]
     payload: Any = None
     received = False
+    requested_at = time.time()
     try:
         async with http_session.get(DASHBOARD_URL + "/api/quotas") as response:
             if response.status == 200:
@@ -1022,6 +1037,7 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
         USAGE_LOG.warning("Telemetry /api/quotas returned an invalid provider list")
 
     reason = "provider_not_reported" if isinstance(entries, list) else "telemetry_unavailable"
+    received_at = time.time()
     snapshots: list[ProviderUsage] = []
     for provider in USAGE_PROVIDERS + cache.reported_providers:
         entry = by_provider.get(provider)
@@ -1029,17 +1045,16 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             snapshot = provider_from_quota_payload(entry)
             if provider == "dsh" and snapshot.balance is None:
                 USAGE_LOG.warning("Telemetry /api/quotas reported no DeepSeek balance")
-            snapshots.append(cache.put(snapshot, time.time(), from_dashboard=True))
+            checked_at = entry.get("checked_at")
+            if type(checked_at) is not int or not 0 <= checked_at <= received_at:
+                checked_at = requested_at
+            snapshots.append(cache.put(snapshot, received_at, telemetry_checked_at=checked_at))
             continue
-        last = cache.last(provider, balance_reason=reason)
-        if last is None:
-            # With nothing observed yet, let the next request retry.
-            snapshots.append(ProviderUsage(provider, "unavailable", None, reason=reason))
-        elif isinstance(entries, list) and provider != "dsh":
-            missing = ProviderUsage(provider, "unavailable", None, reason=reason)
-            snapshots.append(cache.put(missing, time.time(), from_dashboard=True))
-        else:
-            snapshots.append(cache.put(last, time.time()))
+        last = cache.last(provider, reason=reason)
+        snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
+        # Replace old observations so an ordinary request cannot revive them
+        # as current. With nothing observed yet, let the next request retry.
+        snapshots.append(cache.put(snapshot, received_at) if last is not None else snapshot)
     return snapshots
 
 
@@ -1129,32 +1144,61 @@ def list_tmux_sessions(tmux_bin: str) -> list[dict[str, Any]]:
 
     interactive = _interactive_sessions(tmux_bin)
     sessions: list[dict[str, Any]] = []
-    for line in result.stdout.splitlines():
+    lines = result.stdout.splitlines()
+    roster_lines = sum(1 for line in lines if line.strip())
+    malformed_lines = 0
+    for line in lines:
+        if not line.strip():
+            continue
         fields = line.split("\t")
         if len(fields) != 5:
+            malformed_lines += 1
             continue
         session, attached, windows, created, server_pid = fields
-        try:
-            # The normal roster query sees the current PID even when an
-            # inherited TMUX points at the same socket with the old PID.
-            if watch_server:
-                tmux_bin.observe_server_pid(int(server_pid) if server_pid.isdecimal() else None,
-                                            generation=generation)
-            sessions.append(
-                {
-                    "session": session,
-                    "attached": int(attached) > 0,
-                    "windows": int(windows),
-                    "created": int(created),
-                    # AUTO claim signal: without a human terminal attached the
-                    # tmux size is a meaningless default, so the cockpit fits
-                    # the pane to its own viewport; a Ghostty appearing flips
-                    # this and the cockpit auto-releases back to follow.
-                    "interactive": session in interactive,
-                }
-            )
-        except ValueError:
+        # Validate every field before observe_server_pid(): a broken line must
+        # never move the pinned server or produce a half-valid session.
+        if (not session or not all(
+                re.fullmatch(r"[0-9]+", value) and len(value) <= TMUX_ROSTER_MAX_DIGITS
+                for value in (attached, windows, created, server_pid))):
+            malformed_lines += 1
             continue
+        try:
+            attached_count, window_count, created_at, server_pid_value = map(
+                int, (attached, windows, created, server_pid))
+        except ValueError:
+            # Defense in depth for interpreters whose digit limit is lower.
+            malformed_lines += 1
+            continue
+        if server_pid_value <= 0:
+            malformed_lines += 1
+            continue
+        # The normal roster query sees the current PID even when an
+        # inherited TMUX points at the same socket with the old PID.
+        if watch_server:
+            tmux_bin.observe_server_pid(server_pid_value, generation=generation)
+        sessions.append(
+            {
+                "session": session,
+                "attached": attached_count > 0,
+                "windows": window_count,
+                "created": created_at,
+                # AUTO claim signal: without a human terminal attached the
+                # tmux size is a meaningless default, so the cockpit fits
+                # the pane to its own viewport; a Ghostty appearing flips
+                # this and the cockpit auto-releases back to follow.
+                "interactive": session in interactive,
+            }
+        )
+    if malformed_lines:
+        # Keep the normal empty-server contract, but never turn an unreadable
+        # roster into "there are no sessions": that leaves the cockpit blank
+        # with no trace of why. Partial damage is just as invisible.
+        reason = "no_parseable_sessions" if not sessions else "partial_unparseable_sessions"
+        logging.getLogger(__name__).warning(
+            "ORRERY tmux roster unparsed: reason=%s lines=%d parsed=%d malformed=%d "
+            "returncode=%d stderr=%s",
+            reason, roster_lines, len(sessions), malformed_lines, result.returncode,
+            result.stderr.strip().replace("\n", " ")[:200])
     return sessions
 
 
@@ -1349,6 +1393,10 @@ class SessionState:
     bridge: SessionTmuxBridge
     claimed_windows: dict[str, WindowSizeSnapshot] = field(default_factory=dict)
     claim_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # The terminal view can outlive a recorder stream. Track the owners of
+    # window claims separately from current WebSocket output subscriptions.
+    viewers: set[WebSocketPeer] = field(default_factory=set)
+    view_identity: tuple[str, int] | None = None
 
 
 class SessionBridgeManager:
@@ -1372,6 +1420,7 @@ class SessionBridgeManager:
         self._legacy_retiring: list[tuple[SessionState, subprocess.Popen | None]] | None = None
         self._legacy_recovery_lock = asyncio.Lock()
         self._attach_errors: dict[tuple[str | None, str], float] = {}
+        self._steer_receipts: dict[int, dict[str, tuple[tuple, dict | None]]] = {}
 
     def _log_attach_error(self, session: str | None, exc: Exception) -> None:
         reason = str(exc) if isinstance(exc, TargetRefused) else type(exc).__name__
@@ -1607,11 +1656,33 @@ class SessionBridgeManager:
                     await bridge.stop()
                 finally:
                     if bridge.process is not None:
-                        self.states[session] = SessionState(bridge=bridge)
+                        # Keep the failed startup's guard available for the next
+                        # retirement attempt. The previous view owns any claims.
+                        retained = SessionState(bridge=bridge)
+                        if state is not None:
+                            retained.viewers = state.viewers
+                            retained.claimed_windows = state.claimed_windows
+                            retained.claim_lock = state.claim_lock
+                            retained.view_identity = state.view_identity
+                        self.states[session] = retained
                 raise
-            state = SessionState(bridge=bridge)
-            self.states[session] = state
-            return state
+            replacement = SessionState(bridge=bridge)
+            session_ids = {pane.session_id for pane in bridge.panes.values()}
+            if len(session_ids) == 1 and bridge._session_created is not None:
+                replacement.view_identity = (session_ids.pop(), bridge._session_created)
+            if (state is not None and replacement.view_identity is not None
+                    and replacement.view_identity == state.view_identity):
+                replacement.viewers.update(state.viewers)
+                window_ids = {pane.window_id for pane in bridge.panes.values()}
+                async with state.claim_lock:
+                    replacement.claimed_windows.update(
+                        (window, snapshot) for window, snapshot in state.claimed_windows.items()
+                        if window in window_ids
+                    )
+                if not replacement.viewers:
+                    await self._restore_claimed_windows(replacement)
+            self.states[session] = replacement
+            return replacement
 
     async def _ensure_fresh_bridge(self,target):
         async with self._lock:
@@ -1781,53 +1852,66 @@ class SessionBridgeManager:
         # sees it disappear. The peer's set can still contain its old name.
         attached.intersection_update(
             name for name, state in self.states.items()
-            if not state.bridge._closed and peer in state.bridge.clients
+            if peer in state.viewers or (not state.bridge._closed and peer in state.bridge.clients)
         )
-        if session in attached:
-            state = self.states.get(session)
-            if state is not None and peer in state.bridge.clients:
-                await state.bridge.send_snapshot(peer)
+        for attempt in range(2):
+            if session not in attached:
+                if len(attached) >= MAX_CLIENT_SESSIONS:
+                    await refuse(f"maximum {MAX_CLIENT_SESSIONS} attached sessions per client")
+                    return
+                try:
+                    exists = await asyncio.to_thread(tmux_session_exists, self.tmux_bin, session)
+                except OSError:
+                    exists = False
+                if not exists:
+                    await refuse(f"tmux session not found: {session}")
+                    return
+
+            try:
+                state = await self._ensure_bridge(session, legacy_epoch=legacy_epoch)
+            except TargetRefused as exc:
+                await refuse(str(exc))
                 return
-            attached.discard(session)
-
-        if len(attached) >= MAX_CLIENT_SESSIONS:
-            await refuse(f"maximum {MAX_CLIENT_SESSIONS} attached sessions per client")
-            return
-
-        try:
-            exists = await asyncio.to_thread(
-                tmux_session_exists, self.tmux_bin, session
-            )
-        except OSError:
-            exists = False
-        if not exists:
-            await refuse(f"tmux session not found: {session}")
-            return
-
-        try:
-            state = await self._ensure_bridge(session, legacy_epoch=legacy_epoch)
-        except Exception as exc:
-            await refuse(str(exc) if isinstance(exc, TargetRefused)
-                         else f"failed to attach tmux session: {type(exc).__name__}")
-            return
-        if state is None:
-            await refuse("backend is shutting down")
-            return
-
-        async with self._lock:
-            if (self.states.get(session) is not state
-                    or (legacy_epoch is not None and not self._legacy_peer_current(peer))):
-                await refuse(f"tmux session not found: {session}")
+            except (OSError, RuntimeError, TimeoutError) as exc:
+                await refuse(f"failed to attach tmux session: {type(exc).__name__}")
                 return
-            state.bridge.clients.add(peer)
-            state.bridge.client_locks.setdefault(peer, asyncio.Lock())
-            attached.add(session)
+            if state is None:
+                await refuse("backend is shutting down")
+                return
 
-        try:
-            await state.bridge.send_snapshot(peer)
-        except Exception:
-            await self.detach(peer, attached, session)
-            raise
+            bridge = state.bridge
+            async with self._lock:
+                if (self.states.get(session) is not state
+                        or (legacy_epoch is not None and not self._legacy_peer_current(peer))):
+                    await refuse(f"tmux session not found: {session}")
+                    return
+                was_viewer = peer in state.viewers
+                was_subscribed = peer in bridge.clients
+                state.viewers.add(peer)
+                bridge.clients.add(peer)
+                bridge.client_locks.setdefault(peer, asyncio.Lock())
+                attached.add(session)
+
+            try:
+                await bridge.send_snapshot(peer)
+                return
+            except SnapshotOutputOverflow:
+                await self.detach(peer, attached, session)
+                raise
+            except Exception:
+                if not bridge._closed:
+                    if not was_viewer:
+                        await self.detach(peer, attached, session)
+                    elif not was_subscribed:
+                        bridge.clients.discard(peer)
+                        bridge.client_locks.pop(peer, None)
+                    raise
+                # Keep the view's ownership until the socket detaches. A new
+                # recorder has to present a fresh snapshot before it can send.
+                bridge.clients.discard(peer)
+                bridge.client_locks.pop(peer, None)
+                if attempt:
+                    await refuse("terminal-unavailable")
 
     async def detach(
         self,
@@ -1835,45 +1919,49 @@ class SessionBridgeManager:
         attached: set[str],
         session: str,
     ) -> None:
-        if isinstance(self.tmux_bin,FreshTargetBoundary):
-            key=self._fresh_attached_key(attached,session)
-            if key is None:return
-            session=key
-        # The recorder survives browser detach, so restore only windows that
-        # this ORRERY session actually claimed before removing its final peer.
-        async with self._lock:
-            state = self.states.get(session)
-        if (
-            state is not None
-            and peer in state.bridge.clients
-            and len(state.bridge.clients) == 1
-        ):
-            await self._restore_claimed_windows(state)
-
-        attached.discard(session)
-        if state is not None and isinstance(self.tmux_bin,FreshTargetBoundary):
-            await state.bridge.detach_fresh_peer(peer)
-            # Resolve outside the manager lock. Only a fresh host observation
-            # of the same ended run can end this manager-owned consumer.
-            old=state.bridge.config.tmux_bin
-            try:current=await asyncio.to_thread(self.tmux_bin.resolve,old.name,old.ref)
-            except (TargetRefused,OSError,RuntimeError):return
-            fields=('mail_instance_id','mail_agent_id','credential_generation','context_digest',
-                    'current','native_session_id','route')
-            if getattr(current,'proof',{}).get('ended') is not True or any(current.proof.get(k)!=old.proof.get(k) for k in fields):return
+        if not isinstance(self.tmux_bin, FreshTargetBoundary):
             async with self._lock:
-                if self.states.get(session) is state and not state.bridge.clients:
-                    await self._stop_bridge(state)
-                    if state.bridge.process is None:
-                        self.states.pop(session)
-            return
-        async with self._lock:
-            if state is not None and self.states.get(session) is state:
-                proofs=state.bridge._fresh_peer_proofs.pop(peer,None)
-                if proofs is not None:
-                    for proof in proofs:proof.close()
+                state = self.states.get(session)
+                attached.discard(session)
+                if state is None:
+                    return
+                was_viewer = peer in state.viewers or peer in state.bridge.clients
+                state.viewers.discard(peer)
                 state.bridge.clients.discard(peer)
                 state.bridge.client_locks.pop(peer, None)
+                if was_viewer and not state.viewers and not state.bridge.clients:
+                    await self._restore_claimed_windows(state)
+            return
+
+        key = self._fresh_attached_key(attached, session)
+        if key is None:
+            return
+        async with self._lock:
+            state = self.states.get(key)
+        attached.discard(key)
+        if state is None:
+            return
+        if peer in state.bridge.clients and len(state.bridge.clients) == 1:
+            await self._restore_claimed_windows(state)
+        await state.bridge.detach_fresh_peer(peer)
+        # Resolve outside the manager lock. Only a fresh host observation of
+        # the same ended run can end this manager-owned consumer.
+        old = state.bridge.config.tmux_bin
+        try:
+            current = await asyncio.to_thread(self.tmux_bin.resolve, old.name, old.ref)
+        except (TargetRefused, OSError, RuntimeError):
+            return
+        fields = ('mail_instance_id', 'mail_agent_id', 'credential_generation', 'context_digest',
+                  'current', 'native_session_id', 'route')
+        if getattr(current, 'proof', {}).get('ended') is not True or any(
+            current.proof.get(field) != old.proof.get(field) for field in fields
+        ):
+            return
+        async with self._lock:
+            if self.states.get(key) is state and not state.bridge.clients:
+                await self._stop_bridge(state)
+                if state.bridge.process is None:
+                    self.states.pop(key)
 
     async def disconnect(
         self,
@@ -1890,6 +1978,7 @@ class SessionBridgeManager:
                 await self.detach(peer, attached, session)
         finally:
             self._legacy_peers.pop(peer, None)
+            self._steer_receipts.pop(id(peer), None)
 
     async def handle_message(
         self,
@@ -1934,7 +2023,7 @@ class SessionBridgeManager:
                 await state.bridge.refresh_panes(send_captures=True)
             return
 
-        if message_type not in {"input", "submit-prompt", "interrupt", "codex-page", "resize", "release", "split", "close", "approval-inspect", "approval-answer"}:
+        if message_type not in {"input", "submit-prompt", "steer-prompt", "interrupt", "codex-page", "resize", "release", "split", "close", "approval-inspect", "approval-answer"}:
             await send_error(peer, None, "unsupported message type")
             return
 
@@ -1943,18 +2032,24 @@ class SessionBridgeManager:
             await send_error(peer, None, "paneId must be a string")
             return
 
-        submit = message_type == 'submit-prompt'
+        steer = message_type == 'steer-prompt'
+        submit = steer or message_type == 'submit-prompt'
         interrupt = message_type == 'interrupt'
+        if message_type == 'submit-prompt' and 'mode' in payload:
+            await send_error(peer, None, 'unsupported input mode')
+            return
         ack = payload.get('inputAck') if submit or interrupt or message_type == 'input' else None
         if (submit or interrupt or ack is not None) and (not isinstance(ack, str) or not re.fullmatch(r'[0-9]{1,16}:[0-9]{1,12}', ack)):
             await send_error(peer, None, "invalid input receipt request")
             return
         state = self._find_attached_pane(attached, pane_id)
-        if state is None:
+        if state is None or state.bridge._closed or (submit and peer not in state.bridge.clients):
             if ack is not None:
+                reply = dict(type='input-ack', id=ack, paneId=pane_id, status='refused')
                 if submit:
-                    log_agent_action('submit-prompt', payload.get('session'), 'refused', 'pane-not-attached')
-                await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id, status='refused'))
+                    log_agent_action(message_type, payload.get('session'), 'refused', 'pane-not-attached')
+                    reply['reason'] = 'pane-not-attached'
+                await peer.send_json(reply)
                 return
             if message_type in {'approval-inspect', 'approval-answer'}:
                 await peer.send_json(dict(type='approval', paneId=pane_id, session=payload.get('session'),
@@ -1990,6 +2085,37 @@ class SessionBridgeManager:
             data = payload.get('data')
             status = 'refused'
             diagnostics = {'reason': 'target-or-prompt-invalid'}
+            receipts = None
+            if steer:
+                from pane_submission import plain_steer_text
+
+                fields = {'type', 'paneId', 'session', 'incarnation', 'inputAck', 'data',
+                          'mail_instance_id', 'mail_agent_id'}
+                if (set(payload) - fields or payload.get('session') != session
+                        or payload.get('incarnation') != bridge._incarnation or not plain_steer_text(data)):
+                    await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id,
+                                              status='refused', reason='invalid-steer-input'))
+                    return
+                fingerprint = (session, pane_id, bridge._incarnation, hashlib.sha256(data.encode('utf-8')).digest())
+                receipts = self._steer_receipts.setdefault(id(peer), {})
+                if ack in receipts:
+                    original, receipt = receipts[ack]
+                    if original != fingerprint:
+                        receipt = dict(type='input-ack', id=ack, paneId=pane_id, status='refused',
+                                       reason='steer-receipt-reused')
+                    await peer.send_json(receipt or dict(type='input-ack', id=ack, paneId=pane_id, status='unknown'))
+                    return
+                if len(receipts) >= STEER_RECEIPT_LIMIT:
+                    await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id,
+                                              status='refused', reason='steer-receipt-capacity'))
+                    return
+                receipts[ack] = fingerprint, None
+
+            def current():
+                return (payload.get('incarnation') == bridge._incarnation
+                        and self._find_attached_pane(attached, pane_id) is state
+                        and (not isinstance(self.tmux_bin, LegacyTargetBoundary) or self._legacy_peer_current(peer)))
+
             if (payload.get('session') == session and payload.get('incarnation') == bridge._incarnation
                     and (interrupt or isinstance(data, str) and data
                          and len(data.encode('utf-8', errors='replace')) <= 262144)):
@@ -1998,6 +2124,8 @@ class SessionBridgeManager:
                 args = () if interrupt else (data,)
                 diagnostics.clear()
                 options = {'diagnostics': diagnostics} if submit else {} if interrupt else {'acknowledge': True}
+                if steer:
+                    options.update(mode='steer', valid=current)
                 try:
                     if isinstance(target, FreshPaneBoundary):
                         proofs = bridge._fresh_peer_proofs.get(peer)
@@ -2012,12 +2140,14 @@ class SessionBridgeManager:
             reason = None
             if submit:
                 reason = None if status == 'accepted' else diagnostics.get('reason') or status
-                log_agent_action('submit-prompt', session, status, reason)
+                log_agent_action(message_type, session, status, reason)
             ack_payload = dict(type='input-ack', id=ack, paneId=pane_id, status=status)
             # A refusal without its reason reads as silence in the cockpit; the
             # operator needs the same reason the log keeps.
             if reason and isinstance(reason, str):
                 ack_payload['reason'] = reason[:64]
+            if receipts is not None:
+                receipts[ack] = fingerprint, ack_payload
             await peer.send_json(ack_payload)
             return
         if isinstance(state.bridge.config.tmux_bin,FreshPaneBoundary):
@@ -2219,10 +2349,14 @@ async def send_error(
     peer: WebSocketPeer,
     session: str | None,
     message: str,
+    *,
+    code: str | None = None,
 ) -> None:
     payload: dict[str, Any] = {"type": "error", "message": message}
     if session is not None:
         payload["session"] = session
+    if code is not None:
+        payload["code"] = code
     await peer.send_json(payload)
 
 
@@ -2237,7 +2371,7 @@ COALESCED_ROUTES = frozenset({"/telemetry/agents", "/telemetry/graph", "/telemet
 
 
 async def fetch_proxied(
-    http_session: ClientSession, path: str, url: str, tmux_bin="tmux", *, timeout=None,
+    http_session: ClientSession, path: str, url: str, tmux_bin="tmux", *, timeout=None, rotation_evidence=False,
 ) -> tuple[bytes, int, str]:
     """One upstream GET for proxy_dashboard: (body, status, content type).
     Raises ClientError / asyncio.TimeoutError when the dashboard does not answer."""
@@ -2245,6 +2379,8 @@ async def fetch_proxied(
     if path == SPAWN_CATALOG_ROUTE:
         timeout = CATALOG_PROXY_TIMEOUT
     options = {"timeout": ClientTimeout(total=timeout)} if timeout is not None else {}
+    if rotation_evidence:
+        options["headers"] = {EVIDENCE_HEADER: "1"}
     async with http_session.get(url, **options) as response:
         body = await response.read()
         status = response.status
@@ -2292,6 +2428,21 @@ def _retain_catalog_probe_results(catalog, previous):
             else:
                 catalog.pop(key, None)
 
+    browser = catalog.get("browser")
+    old_browser = previous.get("browser")
+    personal = browser.get("personal") if isinstance(browser, dict) else None
+    old_personal = old_browser.get("personal") if isinstance(old_browser, dict) else None
+    if isinstance(personal, dict) and isinstance(personal.get("status_by_harness"), dict):
+        same_browser = isinstance(old_personal, dict) and old_personal.get("id") == personal.get("id")
+        old_status = old_personal.get("status_by_harness", {}) if same_browser else {}
+        for harness, status in personal["status_by_harness"].items():
+            if not isinstance(status, dict) or status.get("state") != "interop":
+                continue
+            checking = True
+            last = old_status.get(harness) if isinstance(old_status, dict) else None
+            if isinstance(last, dict) and last.get("state") not in (None, "unknown", "interop"):
+                personal["status_by_harness"][harness] = last
+
     statuses = catalog.get("personal_browser_status")
     if not isinstance(statuses, dict):
         return checking
@@ -2328,6 +2479,13 @@ class SpawnCatalogCache:
         self._updated_at: float | None = None
         self._retry_at = 0.0
         self._pending: asyncio.Task[tuple[bytes, int, str]] | None = None
+        self._generation = 0
+
+    def invalidate(self):
+        self._generation += 1
+        self._snapshot = None
+        self._updated_at = None
+        self._retry_at = 0.0
 
     def refresh(self) -> asyncio.Task[tuple[bytes, int, str]]:
         if self._pending is None or self._pending.done():
@@ -2343,7 +2501,11 @@ class SpawnCatalogCache:
 
     async def _fetch(self) -> tuple[bytes, int, str]:
         try:
-            result = await fetch_proxied(self._session, SPAWN_CATALOG_ROUTE, self._url, self._tmux_bin)
+            while True:
+                generation = self._generation
+                result = await fetch_proxied(self._session, SPAWN_CATALOG_ROUTE, self._url, self._tmux_bin)
+                if self._generation == generation:
+                    break
             body, status, content_type = result
             if status == 200:
                 try:
@@ -2365,9 +2527,9 @@ class SpawnCatalogCache:
         finally:
             self._retry_at = self._clock() + self.RETRY_SECONDS
 
-    async def read(self) -> tuple[tuple[bytes, int, str], str | None]:
+    async def read(self, *, fresh=False) -> tuple[tuple[bytes, int, str], str | None]:
         now = self._clock()
-        if self._snapshot is None:
+        if fresh or self._snapshot is None:
             result = await asyncio.shield(self.refresh())
             return result, "checking" if self._snapshot is not None and self._updated_at is None else None
         state = ("checking" if self._updated_at is None else
@@ -2386,21 +2548,23 @@ SPAWN_CATALOG_KEY = web.AppKey("spawn_catalog", SpawnCatalogCache)
 
 
 def shared_fetch(
-    inflight: dict[tuple[str, float | None], "asyncio.Task[tuple[bytes, int, str]]"],
+    inflight: dict[tuple[str, float | None, tuple[int, int] | None], "asyncio.Task[tuple[bytes, int, str]]"],
     http_session: ClientSession,
     path: str,
     url: str,
     tmux_bin="tmux",
     *,
     timeout=None,
+    poll_generation=None,
 ) -> "asyncio.Task[tuple[bytes, int, str]]":
     """The fetch for `url` already on its way, or a new one. The task is not
     tied to the request that started it, so a tab that closes mid-request
     does not cancel the answer the others wait for."""
-    key = (url, timeout)
+    key = (url, timeout, poll_generation)
     task = inflight.get(key)
     if task is None:
-        task = asyncio.create_task(fetch_proxied(http_session, path, url, tmux_bin, timeout=timeout))
+        task = asyncio.create_task(fetch_proxied(http_session, path, url, tmux_bin,
+                                                timeout=timeout, rotation_evidence=poll_generation is not None))
         inflight[key] = task
 
         def done(finished: asyncio.Task) -> None:
@@ -2469,6 +2633,17 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         for key in allowed
         if key in request.query and request.query[key]
     }
+    action_check = (request.path == "/telemetry/agents" and kept.get("scope") == "live"
+                    and request.headers.get("X-Orrery-Action-Check") == "1")
+    rotation = None
+    poll_generation = None
+    if request.path == "/telemetry/agents" and kept.get("scope") == "live" and not action_check:
+        rotation = request.app.get(ROTATION_KEY)
+        if rotation is not None:
+            poll_generation = rotation.poll_generation
+    def current_rotation_poll():
+        return poll_generation is not None and rotation.poll_generation == poll_generation
+
     url = DASHBOARD_URL + dash_path
     if kept:
         url += "?" + urlencode(kept)
@@ -2477,15 +2652,15 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
     headers = {"Cache-Control": "no-store"}
     try:
         if request.path == SPAWN_CATALOG_ROUTE:
-            (body, status, content_type), catalog_state = await request.app[SPAWN_CATALOG_KEY].read()
+            (body, status, content_type), catalog_state = await request.app[SPAWN_CATALOG_KEY].read(
+                fresh=request.query.get("refresh") == "1")
             if catalog_state:
                 headers["X-Orrery-Catalog-State"] = catalog_state
         elif request.path in COALESCED_ROUTES:
-            action_check = (request.path == "/telemetry/agents" and kept.get("scope") == "live"
-                            and request.headers.get("X-Orrery-Action-Check") == "1")
             task = shared_fetch(request.app[PROXY_INFLIGHT_KEY], http_session, request.path, url,
                                 request.app[TMUX_BIN_KEY],
-                                timeout=ACTION_ROSTER_PROXY_TIMEOUT if action_check else None)
+                                timeout=ACTION_ROSTER_PROXY_TIMEOUT if action_check else None,
+                                poll_generation=poll_generation)
             body, status, content_type = await asyncio.shield(task)
         else:
             body, status, content_type = await fetch_proxied(http_session, request.path, url, request.app[TMUX_BIN_KEY])
@@ -2494,16 +2669,32 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         if status == 200 and request.path == "/telemetry/agents":
             from session_actions import ACTIONS_KEY
             actions = request.app.get(ACTIONS_KEY)
-            if actions is not None and (actions.active or actions.recent):
+            action_progress = actions is not None and (actions.active or actions.recent)
+            if action_progress or poll_generation is not None:
                 roster = _action_object(body)
-                roster["session_actions"] = actions.progress()
+                if action_progress:
+                    roster["session_actions"] = actions.progress()
+                if poll_generation is not None:
+                    active = actions.changing_sessions() if actions is not None else ()
+                    if current_rotation_poll():
+                        rotation.observe(roster, active)
+                        roster["context_rotation"] = rotation.status(active)
+                    roster.pop("context_rotation_evidence_version", None)
+                    if isinstance(roster.get("agents"), list):
+                        for agent in roster["agents"]:
+                            if isinstance(agent, dict):
+                                agent.pop("context_rotation_evidence", None)
                 body = json.dumps(roster).encode()
+        elif current_rotation_poll():
+            rotation.invalidate()
         return web.Response(
             body=body,
             status=status,
             headers={**headers, "Content-Type": content_type},
         )
     except asyncio.TimeoutError:
+        if current_rotation_poll():
+            rotation.invalidate()
         # it is there but did not answer in time (a heavy graph, many tabs):
         # the cockpit says "slow" rather than sending people to restart it
         return web.json_response(
@@ -2511,10 +2702,26 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
             status=502,
         )
     except ClientError:
+        if current_rotation_poll():
+            rotation.invalidate()
         return web.json_response(
             {"error": "dashboard offline"},
             status=502,
         )
+
+
+async def context_rotation_preview(request: web.Request) -> web.Response:
+    from session_actions import ACTIONS_KEY
+
+    rotation = request.app[ROTATION_KEY]
+    rotation.configure(read_prefs())
+    actions = request.app.get(ACTIONS_KEY)
+    active = actions.changing_sessions() if actions is not None else ()
+    packet = rotation.preview(request.query.get("candidate"), active)
+    headers = {"Cache-Control": "no-store"}
+    if packet is None:
+        return web.json_response({"error": "candidate_unavailable"}, status=404, headers=headers)
+    return web.json_response(packet, headers=headers)
 
 
 async def connection_efforts(request: web.Request) -> web.Response:
@@ -2709,7 +2916,8 @@ async def approval_harness(request, bridge, pane):
             return 'claude'
         if program in ('hermes', 'dsh'):
             return program
-        if program in ('agy', 'antigravity', 'gemini-cli') and provider in ('google', 'gemini', 'agy', 'antigravity'):
+        if (program in ('agy', 'antigravity', 'antigravity-cli', 'antigravity-agent', 'gemini-cli')
+                and provider in ('google', 'gemini', 'agy', 'antigravity')):
             return 'agy'
     except (ClientError, asyncio.TimeoutError, ValueError, TypeError, KeyError):
         pass
@@ -3547,6 +3755,28 @@ ACTION_RESULT_UNKNOWN = (
 )
 
 
+async def proxy_browser_prefs(request: web.Request) -> web.Response:
+    """Keep browser selection in Telemetry, behind Cockpit's own-origin check."""
+    if not request_from_own_page(request, strict_same_origin=True):
+        return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+    if request.method not in {"GET", "POST"}:
+        raise web.HTTPMethodNotAllowed(request.method, {"GET", "POST"})
+    target = "/api/browser-prefs"
+    body, headers = None, {}
+    if request.method == "POST":
+        if request.content_type != "application/json":
+            return web.json_response({"ok": False, "error": "json_required"}, status=415)
+        body = await request.read()
+        headers["Content-Type"] = "application/json"
+    result = await _forward_dashboard_request(
+        request, URL(DASHBOARD_URL + target), body, headers, target=target, allow_redirects=False)
+    if request.method == "POST" and result.status == 200:
+        cache = request.app.get(SPAWN_CATALOG_KEY)
+        if cache is not None:
+            cache.invalidate()
+    return result
+
+
 def log_agent_action(action, recipient, status, reason):
     name = recipient if isinstance(recipient, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', recipient) else None
     record = {'operation': action, 'recipient': name, 'status': status,
@@ -3593,21 +3823,55 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     url = DASHBOARD_URL + target
     if request.query_string:
         url += "?" + request.query_string
+    upstream = URL(url)
+    if upstream.path == "/api/browser-prefs":
+        return await proxy_browser_prefs(request)
+    # Apply the guard to the path that will be sent after rewriting and
+    # normalization. Browser provenance describes the Bridge connection, so
+    # the relay does not forward it to the upstream origin.
+    if upstream.path in DESKTOP_NOTIFY_PATHS and not request_from_own_page(request, strict_same_origin=True):
+        return web.json_response({"ok": False, "error": "request_denied"}, status=403)
     body = await request.read() if request.method == "POST" else None
     headers = {}
     content_type = request.headers.get("Content-Type")
     if content_type:
         headers["Content-Type"] = content_type
+    change = contextlib.nullcontext()
+    if request.method == "POST" and target in {"/api/jump", "/api/kill", "/api/exit", "/api/reactivate"}:
+        from session_actions import ACTIONS_KEY
+
+        actions = request.app.get(ACTIONS_KEY)
+        data = _action_object(body)
+        name = data.get("session")
+        # A jump can focus or resume with the same payload. Fence it before
+        # forwarding, when only Telemetry can determine which action it takes.
+        check_only = target == "/api/jump" and data.get("check_only") is True
+        if actions is not None and isinstance(name, str) and name and not check_only:
+            change = actions.track_forwarded_change(name)
+    with change as mark_pending:
+        return await _forward_dashboard_request(request, upstream, body, headers,
+                                                target=target, mark_pending=mark_pending)
+
+
+async def _forward_dashboard_request(request, upstream, body, headers, *, target, mark_pending=None,
+                                     allow_redirects=True):
     http_session = request.app[HTTP_SESSION_KEY]
     action = request.method == "POST"
     exit_request = action and request.path == '/api/exit'
     recipient = _action_object(body).get('session') if exit_request else None
+    options = {"timeout": ClientTimeout(total=ACTION_PROXY_TIMEOUT)} if action else {}
+    if mark_pending is not None or not allow_redirects:
+        options["allow_redirects"] = False
     try:
         async with http_session.request(
-            request.method, url, data=body, headers=headers,
-            **({"timeout": ClientTimeout(total=ACTION_PROXY_TIMEOUT)} if action else {}),
+            request.method, upstream, data=body, headers=headers, **options,
         ) as response:
             payload = await response.read()
+            if mark_pending is not None:
+                from session_actions import action_outcome_pending
+
+                if action_outcome_pending(response.status, _action_object(payload), path=target):
+                    mark_pending()
             if exit_request:
                 result = _action_object(payload)
                 status = 'accepted' if response.ok and result.get('ok') is True else 'refused'
@@ -3629,6 +3893,8 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
             )
     except asyncio.TimeoutError:
         if action:
+            if mark_pending is not None:
+                mark_pending()
             if exit_request:
                 log_agent_action('exit', recipient, 'unknown', 'dashboard-timeout')
             return web.json_response(
@@ -3650,8 +3916,10 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
             {"ok": False, "error": "dashboard offline"} if action else {"error": "dashboard offline"},
             status=502,
         )
-    except ClientError:
+    except (ClientError, OSError):
         if action:
+            if mark_pending is not None:
+                mark_pending()
             if exit_request:
                 log_agent_action('exit', recipient, 'unknown', 'dashboard-answer-lost')
             # Connected and sent, then the answer was lost (closed, cut short):
@@ -6400,7 +6668,7 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
                         elif kind != 'resize':
                             await send_error(peer, None, "Backend is updating. Try again shortly.")
                     else:
-                        operation = 'send' if kind == 'submit-prompt' else 'terminal action'
+                        operation = 'send' if kind in {'submit-prompt', 'steer-prompt'} else 'terminal action'
                         with activity.track(operation):
                             if kind == 'approval-answer':
                                 await manager.handle_message(peer, attached, payload, approval_request=request)
@@ -6408,10 +6676,12 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
                                 await manager.handle_message(peer, attached, payload)
                 except Exception as exc:
                     session = payload.get("session")
-                    reason = str(exc) if isinstance(exc, TargetRefused) else f"request failed: {type(exc).__name__}"
+                    overflow = isinstance(exc, SnapshotOutputOverflow)
+                    reason = str(exc) if overflow or isinstance(exc, TargetRefused) else f"request failed: {type(exc).__name__}"
                     if payload.get('type') == 'attach':
                         log_agent_action('attach', session, 'refused', reason)
-                    await send_error(peer, session if isinstance(session, str) else None, reason)
+                    await send_error(peer, session if isinstance(session, str) else None, reason,
+                                     **({"code": "TERMINAL_SNAPSHOT_OVERFLOW"} if overflow else {}))
             elif message.type in {
                 WSMsgType.CLOSE,
                 WSMsgType.CLOSED,
@@ -6470,6 +6740,7 @@ async def revalidate_static(request: web.Request, handler):
 
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
+DESKTOP_NOTIFY_PATHS = frozenset(("/api/desktop-notify", "/api/desktop-notify/events"))
 
 
 def _local_port(request: web.Request) -> int | None:
@@ -6479,7 +6750,9 @@ def _local_port(request: web.Request) -> int | None:
     return None
 
 
-def request_from_own_page(request: web.Request, *, allow_navigation: bool = True) -> bool:
+def request_from_own_page(
+    request: web.Request, *, allow_navigation: bool = True, strict_same_origin: bool = False,
+) -> bool:
     """Accept only requests addressed to this loopback port by its own pages.
 
     The backend listens on 127.0.0.1 without credentials, so a web page from
@@ -6501,6 +6774,12 @@ def request_from_own_page(request: web.Request, *, allow_navigation: bool = True
     allowed = {f"{name}:{port}" for name in LOOPBACK_NAMES}
     if hosts[0].lower() not in allowed:
         return False
+    origins = request.headers.getall("Origin", [])
+    if strict_same_origin:
+        sites = request.headers.getall("Sec-Fetch-Site", [])
+        return (not sites or [site.lower() for site in sites] == ["same-origin"]) and (
+            not origins or [origin.lower() for origin in origins] == [f"http://{hosts[0].lower()}"]
+        )
     # An <img>/<script> tag on another site sends no Origin but does send
     # Sec-Fetch-Site.
     site = request.headers.get("Sec-Fetch-Site", "").lower()
@@ -6508,19 +6787,18 @@ def request_from_own_page(request: web.Request, *, allow_navigation: bool = True
         mode = request.headers.get("Sec-Fetch-Mode", "").lower()
         if not allow_navigation or mode != "navigate":
             return False
-    origins = request.headers.getall("Origin", [])
     if not origins:
         return True
     return len(origins) == 1 and origins[0].lower() in {f"http://{host}" for host in allowed}
 
 
-# Reads that walk the user's disk: never opened by a link from another site.
-FILESYSTEM_READ_PREFIXES = ("/telemetry/fs/", "/telemetry/clipboard/")
+# Local filesystem data and handoff packets are available to the cockpit page.
+PRIVATE_READ_PREFIXES = ("/telemetry/fs/", "/telemetry/clipboard/", PREVIEW_PATH)
 
 
 @web.middleware
 async def own_page_only(request: web.Request, handler):
-    allow_navigation = not request.path.startswith(FILESYSTEM_READ_PREFIXES)
+    allow_navigation = not request.path.startswith(PRIVATE_READ_PREFIXES)
     if not request_from_own_page(request, allow_navigation=allow_navigation):
         return web.json_response({"ok": False, "error": "request_denied"}, status=403)
     return await handler(request)
@@ -6542,9 +6820,9 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
-    "protected_folders.js",
+    "protected_folders.js", "context_rotation.js",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
-    "demo_mode.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
+    "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
@@ -6584,6 +6862,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app[USAGE_CACHE_KEY] = UsageCache()
     app[USAGE_LOCKS_KEY] = {}
     app[PREFS_LOCK_KEY] = asyncio.Lock()
+    rotation = app[ROTATION_KEY] = ContextRotation()
+    rotation.configure(read_prefs())
     app[PROXY_INFLIGHT_KEY] = {}
     app[CONVERSATION_DASHBOARD_KEY] = {}
     app[DASHBOARD_SCOPE_KEY] = {}
@@ -6637,7 +6917,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
         return await dashboard_request(app[HTTP_SESSION_KEY], DASHBOARD_URL, log_agent_action,
                                        path, payload, timeout=timeout)
     actions = SessionActions(session_dashboard, fresh=isinstance(app[TMUX_BIN_KEY], FreshTargetBoundary),
-                             announce_restart=lambda event: announce_session_restart(app, event))
+                             announce_restart=lambda event: announce_session_restart(app, event),
+                             on_session_change=rotation.session_changed)
     app[ACTIONS_KEY] = actions
     session_controls = MobileSessions(actions, lambda: coordinator.enabled,
                                      saved_generation=mobile_access.saved_send_generation)
@@ -6648,6 +6929,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     mobile_access.install(app, coordinator, config_path=CONFIG_PATH)
     protected_folders.install(app)
     app.router.add_get("/telemetry/agents", proxy_dashboard)
+    app.router.add_get(PREVIEW_PATH, context_rotation_preview)
     app.router.add_post("/telemetry/session-action", desktop_action)
     app.router.add_get("/telemetry/conversation", serve_conversation)
     app.router.add_get("/telemetry/conversation/stats", serve_conversation_stats)
@@ -6676,6 +6958,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/usage", serve_usage)
     app.router.add_get("/telemetry/prefs", serve_prefs)
     app.router.add_put("/telemetry/prefs", update_prefs)
+    app.router.add_get("/telemetry/browser-prefs", proxy_browser_prefs, allow_head=False)
+    app.router.add_post("/telemetry/browser-prefs", proxy_browser_prefs)
     app.router.add_get("/telemetry/mail/recent", serve_mail_recent)
     app.router.add_get("/telemetry/mail/message", serve_mail_message)
     app.router.add_get("/telemetry/mail/thread", serve_mail_thread)

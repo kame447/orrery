@@ -168,14 +168,16 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 "const readerApproval=null;"
                 "const events=[];const activeId='pane';const socket={};"
                 f"const promptInput={{value:{json.dumps(text)},"
-                "getBoundingClientRect(){return {top:0,right:120,width:120};}};"
+                "closest(){return null;},getBoundingClientRect(){return {top:0,right:120,width:120};}};"
                 f"const panes=new Map({json.dumps([['pane', {'session': 'Test', 'meta': {}}]] if pane else [])});"
-                "const sessionGroups=new Map(),promptRecipientPins=new Map();let promptDraftRevision=0;"
+                "function activeSession(){return panes.get(activeId)?.session??null;}"
+                "const sessionGroups=new Map(),promptRecipientPins=new Map();"
                 f"const permissionRestarts=new Map({json.dumps([['Test', {}]] if restarting else [])});"
                 "const pendingAgentExits=new Map(),OrreryDemo={mask:text=>text};"
                 "const promptFiles={entries:[],clear(){}};"
                 "const promptRecipients={names:[],visibility:'visible',close(){},set(){}};"
                 "const promptCard={refresh(){}};const targetProgram=()=> 'claude';"
+                "let selectedSteerTarget=null,promptSteerPending=false;"
                 # The composer's notice elements: sendPrompt reads them on every send.
                 "const noticeEl=()=>({hidden:true,title:'',textContent:'',setAttribute(){},removeAttribute(){}});"
                 "const promptUnconfirmed=noticeEl(),promptUnconfirmedMsg=noticeEl();"
@@ -332,8 +334,8 @@ def tour_browser(request):
           viewport:innerWidth>0&&innerHeight>0
         }))()"""
         for _ in range(100):
-            state = evaluate(readiness)
-            if all(state.values()):
+            # The tour can mount before the cockpit's final inline script runs.
+            if evaluate("document.readyState !== 'loading' && Boolean(window.OrreryTour && OrreryTour.state)"):
                 break
             time.sleep(.1)
         else:
