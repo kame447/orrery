@@ -189,6 +189,9 @@
   const attributeOriginals=new WeakMap();
   let remasking=false;
   function maskText(node){
+    // Parser characterData updates can arrive before a script has executed.
+    // Never project executable source, even when called directly by the observer.
+    if(SKIP.has(node.parentNode?.nodeName))return;
     // Native operation labels are UI chrome, not paths/commands/recipients.
     // Only this app-created leaf is exempt; its target remains normal text.
     if(node.parentElement?.classList.contains('conversation-step-tool'))return;

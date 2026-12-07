@@ -716,7 +716,7 @@ def test_default_view_setting_is_saved_and_restored(cockpit, view):
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
     js('window.beforeDefaultViewReload=true')
     client.call('Page.reload', ignoreCache=True)
-    wait("!window.beforeDefaultViewReload&&document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
+    wait("!window.beforeDefaultViewReload&&document.readyState==='complete'&&typeof conversationView!=='undefined'&&document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
     js("localStorage.setItem('oc-term-default-view','unknown');document.dispatchEvent(new Event('oc:prefs-changed'))")
     assert js('agentDefaultView.value') == 'reader-full'
 

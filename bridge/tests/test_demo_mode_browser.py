@@ -209,7 +209,8 @@ def start_pane(js, cols=None):
         time.sleep(.1)
 
 
-DEMO_READY = "document.readyState!=='loading' && document.documentElement.dataset.demo==='on'"
+DEMO_READY = ("document.readyState!=='loading' && document.documentElement.dataset.demo==='on'"
+              " && typeof showToast==='function' && Boolean(window.OrreryRail)")
 
 
 def open_demo(go, js, query="demo=1"):

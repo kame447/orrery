@@ -22,6 +22,7 @@ import shutil
 import socket
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -37,7 +38,8 @@ ORRERY_JS = BRIDGE / "orrery_view.js"
 ORRERY_CSS = BRIDGE / "orrery_view.css"
 NODE = shutil.which("node")
 CHROMIUM = (
-    shutil.which("chromium")
+    os.environ.get("ORRERY_CHROME")
+    or shutil.which("chromium")
     or shutil.which("chromium-browser")
     or shutil.which("google-chrome")
 )
@@ -418,49 +420,29 @@ def browser_harness():
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
 
-    user_dir = tempfile.mkdtemp(prefix="orrery-peer-graph-chrome-")
-    proc = subprocess.Popen(
-        [
-            CHROMIUM,
-            "--headless=new",
-            "--disable-gpu",
-            "--no-sandbox",
-            f"--remote-debugging-port={cdp_port}",
-            f"--user-data-dir={user_dir}",
-            "--window-size=1280,820",
-            "about:blank",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    ws_url = None
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1) as resp:
-                targets = json.loads(resp.read().decode("utf-8"))
-                page = next((t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")), None)
-                if page:
-                    ws_url = page["webSocketDebuggerUrl"]
-                    break
-        except Exception:
-            time.sleep(0.15)
-    assert ws_url, "headless chromium did not expose a CDP target"
-    cdp = _MiniCDP(ws_url)
-    cdp.call("Page.enable")
-    cdp.call("Runtime.enable")
+    sys.path.insert(0, str(BRIDGE.parent))
+    from tools import browser_startup
+
     try:
-        yield cdp, f"http://127.0.0.1:{http_port}"
+        with tempfile.TemporaryDirectory(prefix="orrery-peer-graph-chrome-") as user_dir:
+            command = [
+                CHROMIUM, "--headless=new", "--disable-gpu", "--no-sandbox",
+                "--use-mock-keychain", "--password-store=basic",
+                f"--remote-debugging-port={cdp_port}",
+                f"--user-data-dir={user_dir}", "--window-size=1280,820",
+                "about:blank",
+            ]
+            with browser_startup.chrome_page(command, user_dir, cdp_port) as page:
+                cdp = _MiniCDP(page["webSocketDebuggerUrl"])
+                try:
+                    cdp.call("Page.enable")
+                    cdp.call("Runtime.enable")
+                    yield cdp, f"http://127.0.0.1:{http_port}"
+                finally:
+                    cdp.close()
     finally:
-        cdp.close()
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
         httpd.shutdown()
         httpd.server_close()
-        shutil.rmtree(user_dir, ignore_errors=True)
 
 
 def _navigate_and_ready(cdp: _MiniCDP, url: str) -> None:
