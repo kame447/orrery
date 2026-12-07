@@ -972,6 +972,9 @@
   .notice-icon{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;
     stroke-width:1.7;stroke-linecap:round}
   .prompt-refusal>#promptRefusalText{overflow:hidden;text-overflow:ellipsis}
+  .prompt-refusal-inspect{flex:none;padding:0 2px;border:0;background:transparent;color:inherit;
+    font:inherit;text-decoration:underline;cursor:pointer}
+  .prompt-refusal-inspect[hidden]{display:none}
   .prompt-ava{width:21px;height:21px;border-radius:50%;flex:none}
   #promptInput{display:block;resize:none;width:100%;height:32px;max-height:88px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
@@ -1824,6 +1827,8 @@
               <span class="prompt-refusal" id="promptRefusal" hidden role="status">
                 <svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5v.01"/></svg>
                 <span id="promptRefusalText"></span>
+                <button class="prompt-refusal-inspect" id="promptRefusalInspect" type="button" hidden
+                        title="Inspect the existing draft in the terminal" aria-label="Inspect the existing draft in the terminal">Open terminal</button>
               </span>
               <input id="promptFilePicker" type="file" multiple hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s prompt-clip" id="promptClip" type="button" title="Attach files" aria-label="Attach files" data-icon="paperclip"></button>
@@ -11341,6 +11346,8 @@ const promptUnconfirmedAgain=document.getElementById('promptUnconfirmedAgain');
 const promptUnconfirmedDismiss=document.getElementById('promptUnconfirmedDismiss');
 const promptRefusal=document.getElementById('promptRefusal');
 const promptRefusalText=document.getElementById('promptRefusalText');
+const promptRefusalInspect=document.getElementById('promptRefusalInspect');
+let promptRecoveryTarget=null;
 
 /* sent-prompt history: the composer-native equivalent of the TUI's esc-esc
    prompt editing — ↑ recalls a past prompt into the box for editing/resend. */
@@ -11548,7 +11555,7 @@ function reconcileLatePrompt(attempt){
 const REFUSAL_WORDING={
   'input-not-found':['no input box','The terminal is not showing a message box. A selection dialog, a prompt, or a shell may be in front of the agent.'],
   'editor-not-ready':['input not ready','The message box is there but not ready for text yet; send again in a moment.'],
-  'editor-not-empty':['draft in terminal','The terminal message box already has text. Clear it there, then send again.'],
+  'editor-not-empty':['draft in terminal','The terminal already has a draft. Open its terminal to inspect it; press Enter there if it is the intended message, or clear it before sending different text.'],
   'editor-changed':['terminal changed','The terminal changed while the prompt was being prepared; send again.'],
   'pane-changed':['terminal changed','The terminal or its session changed while the prompt was being prepared; send again.'],
   'pane-locked':['terminal busy','Another send or read is using this terminal; send again in a moment.'],
@@ -11576,9 +11583,21 @@ function showRefusalNotice(records){
   const detail=rows.map(row=>`${row.name}: ${row.detail}`).join('\n');
   promptRefusal.title=detail;
   promptRefusal.setAttribute('aria-label',detail);
+  const active=captureComposerTarget();
+  promptRecoveryTarget=records.length===1&&records[0].reason==='editor-not-empty'&&
+    active?.session===records[0].name?active:null;
+  promptRefusalInspect.hidden=!promptRecoveryTarget;
   promptRefusal.hidden=false;
 }
+promptRefusalInspect.addEventListener('click',()=>{
+  const target=promptRecoveryTarget;
+  if(!target||target.paneId!==activeId||!composerTargetPresent(target))return;
+  // Never send Enter automatically: the existing draft may belong to the operator.
+  conversationView.close();
+  jumpPaneToBottom(target.paneId);
+});
 function hideRefusalNotice(){
+  promptRecoveryTarget=null;promptRefusalInspect.hidden=true;
   if(promptRefusal.hidden)return;
   promptRefusal.hidden=true;promptRefusal.title='';promptRefusal.removeAttribute('aria-label');
 }
@@ -11595,7 +11614,8 @@ function requestComposerInput(target,message,onLate=null){
       composerAcks.delete(id);lateAcks.delete(id);
       resolve(answer(status,reason));
     };
-    const timeout=message.type==='submit-prompt'&&targetProgram(target.session)==='agy'?32000:6500;
+    // Antigravity may prepare MCP, then use separate initial, paste and Enter windows.
+    const timeout=message.type==='submit-prompt'&&targetProgram(target.session)==='agy'?45000:6500;
     timer=setTimeout(()=>{
       composerAcks.delete(id);
       // Stop waiting, but keep the receipt: a submit that already reached the
