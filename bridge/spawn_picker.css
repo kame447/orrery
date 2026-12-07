@@ -89,6 +89,11 @@ html[data-color-theme="light"] #spawnOverlay {
 .spawn-pips i:nth-child(5){height:12px}
 .spawn-pips .on {background:var(--amber)}
 .spawn-tools {display:flex;gap:8px;flex:none}
+.spawn-mcp-option {display:flex;align-items:center;gap:6px;padding:0 4px;
+  color:var(--ink-dim);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
+.spawn-mcp-option:has(:checked) {color:var(--ink)}
+.spawn-mcp-option[hidden] {display:none}
+.spawn-mcp-option input {margin:0;accent-color:var(--ink)}
 #spawnForm .spawn-tools button,#spawnForm .spawn-icon-button {
   width:34px;flex:none;padding:0;background:transparent;color:var(--ink-dim);
 }
