@@ -6342,10 +6342,11 @@ class MailScope:
 
     mode: str = SCOPE_PROJECT
     project_key: str | None = None
+    mail_instance_id: str | None = None
 
 
 class MailScopeUnavailable(RuntimeError):
-    """An instance-scope database does not hold exactly one project."""
+    """The configured Mail DB cannot prove the dashboard's reported scope."""
 
 
 def parse_scope_mode(payload: Any) -> str:
@@ -6358,19 +6359,23 @@ def parse_scope_mode(payload: Any) -> str:
     return SCOPE_INSTANCE if mode == SCOPE_INSTANCE else SCOPE_PROJECT
 
 
-async def dashboard_scope_mode(request: web.Request) -> str:
+async def dashboard_scope_mode(request: web.Request) -> MailScope:
     shared = request.app.get(DASHBOARD_SCOPE_KEY)
     now = asyncio.get_running_loop().time()
     cached = shared.get("mode") if shared is not None else None
     if cached and now - cached[0] < DASHBOARD_SCOPE_SECONDS:
         return cached[1]
 
-    async def fetch() -> str:
+    async def fetch() -> MailScope:
         try:
             async with request.app[HTTP_SESSION_KEY].get(
                 DASHBOARD_URL + "/api/version",
                 timeout=ClientTimeout(total=DASHBOARD_SCOPE_TIMEOUT),
             ) as response:
+                if response.status == 503:
+                    error = await response.json()
+                    if isinstance(error, dict) and error.get("error") == "mail_instance_scope_unavailable":
+                        raise MailScopeUnavailable("mail_instance_scope_unavailable")
                 if response.status != 200:
                     raise ValueError("scope_unavailable")
                 payload = await response.json()
@@ -6378,12 +6383,24 @@ async def dashboard_scope_mode(request: web.Request) -> str:
             # No confirmed answer: answer as the historical scope and let the
             # next mail request ask again instead of pinning the guess.
             raise LookupError("scope_unknown") from None
-        return parse_scope_mode(payload)
+        mode = parse_scope_mode(payload)
+        if mode == SCOPE_INSTANCE:
+            identity = payload.get("mail_instance_id")
+            if not isinstance(identity, str) or not re.fullmatch(
+                r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", identity
+            ):
+                identity = None
+            return MailScope(mode=mode, mail_instance_id=identity)
+        return MailScope(mode=SCOPE_PROJECT)
 
     try:
         mode = await fetch()
+    except MailScopeUnavailable:
+        # Explicit instance-scope refusal is not an old dashboard response.
+        # Do not cache the refusal or fall back to a project-key read.
+        return MailScope(mode=SCOPE_INSTANCE)
     except LookupError:
-        return SCOPE_PROJECT
+        return MailScope(mode=SCOPE_PROJECT)
     if shared is not None:
         shared["mode"] = (asyncio.get_running_loop().time(), mode)
     return mode
@@ -6391,8 +6408,9 @@ async def dashboard_scope_mode(request: web.Request) -> str:
 
 async def mail_scope(request: web.Request) -> MailScope | None:
     """The scope for this read; None means the historical key is missing."""
-    if await dashboard_scope_mode(request) == SCOPE_INSTANCE:
-        return MailScope(mode=SCOPE_INSTANCE)
+    scope = await dashboard_scope_mode(request)
+    if scope.mode == SCOPE_INSTANCE:
+        return scope
     if MAIL_PROJECT_KEY is None:
         return None
     return MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
@@ -6408,7 +6426,24 @@ def mail_project_filter(
     guessing one, so two projects can never be mixed into one feed.
     """
     if scope.mode == SCOPE_INSTANCE:
-        ids = [int(row[0]) for row in connection.execute("SELECT id FROM projects")]
+        # Match the advertised instance and cutover marker in the same read
+        # snapshot as the message query, including after a cached version reply.
+        if scope.mail_instance_id is None:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        try:
+            connection.execute("BEGIN")
+            identity = connection.execute(
+                "SELECT instance_id FROM mail_instances WHERE id=1"
+            ).fetchone()
+            mode = connection.execute(
+                "SELECT value FROM namespace_metadata WHERE key='scope_mode'"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable") from exc
+        if (identity is None or identity[0] != scope.mail_instance_id
+                or mode is None or mode[0] != SCOPE_INSTANCE):
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        ids = [int(row[0]) for row in connection.execute("SELECT id FROM projects LIMIT 2")]
         if len(ids) != 1:
             raise MailScopeUnavailable("scope_not_single_project")
         return "p.id = ?", (ids[0],)
@@ -6613,19 +6648,15 @@ def mail_project_not_configured(*, include_messages: bool) -> web.Response:
     return web.json_response(payload)
 
 
-def mail_scope_unavailable(*, include_messages: bool) -> web.Response:
-    """Instance scope, but the Mail database does not hold one project.
-
-    Refusing the read keeps two projects from being blended into one feed; the
-    next request retries rather than guessing a project row.
-    """
+def mail_scope_unavailable(*, include_messages: bool, reason: str) -> web.Response:
+    """Refuse reads when the local Mail DB cannot prove instance scope."""
     payload: dict[str, Any] = {
         "ok": False,
-        "error": "scope_not_single_project",
+        "error": reason,
     }
     if include_messages:
         payload["messages"] = []
-    return web.json_response(payload, status=409)
+    return web.json_response(payload, status=409 if reason == "scope_not_single_project" else 503)
 
 
 async def fresh_mail(request: web.Request, route: str) -> web.Response:
@@ -6709,8 +6740,8 @@ async def serve_mail_recent(request: web.Request) -> web.Response:
     now = int(time.time())
     try:
         messages = await asyncio.to_thread(query_mail_recent, limit, agent, scope)
-    except MailScopeUnavailable:
-        return mail_scope_unavailable(include_messages=True)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=True, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     return web.json_response({"ok": True, "now": now, "messages": messages})
@@ -6732,8 +6763,8 @@ async def serve_mail_message(request: web.Request) -> web.Response:
         return mail_project_not_configured(include_messages=False)
     try:
         message = await asyncio.to_thread(query_mail_message, message_id, scope)
-    except MailScopeUnavailable:
-        return mail_scope_unavailable(include_messages=False)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=False, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     if message is None:
@@ -6763,8 +6794,8 @@ async def serve_mail_thread(request: web.Request) -> web.Response:
     now = int(time.time())
     try:
         messages = await asyncio.to_thread(query_mail_thread, thread_id, limit, scope)
-    except MailScopeUnavailable:
-        return mail_scope_unavailable(include_messages=True)
+    except MailScopeUnavailable as exc:
+        return mail_scope_unavailable(include_messages=True, reason=str(exc))
     except sqlite3.Error as exc:
         return mail_sqlite_error(exc)
     return web.json_response({"ok": True, "now": now, "messages": messages})

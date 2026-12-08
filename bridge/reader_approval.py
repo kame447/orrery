@@ -532,7 +532,7 @@ class ApprovalCoordinator:
         elif parsed and parsed['kind'] == 'permission':
             # The folded screen may not change while another pending call
             # becomes the one a fresh inspect would use.
-            fields = [snapshot['identity'], parsed['body'], parsed.get('record_digest'),
+            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'),
                       parsed['selected'], tuple(c['label'] for c in parsed['choices'])]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
@@ -560,7 +560,7 @@ class ApprovalCoordinator:
     @staticmethod
     def _content(parsed):
         return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
-                parsed.get('position'), parsed.get('record_digest'))
+                parsed.get('position'), parsed.get('context'), parsed.get('record_digest'))
 
     @staticmethod
     def _ready(token, parsed):

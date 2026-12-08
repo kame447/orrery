@@ -479,7 +479,11 @@ class UsageCache:
             previous = self.entries.get(snapshot.provider)
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
+            authoritative_catalog = (telemetry_checked_at is not None and snapshot.status == "stale"
+                                     and bool(snapshot.windows)
+                                     and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
+                    and not authoritative_catalog
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
                 observed = snapshot.observed_at

@@ -255,8 +255,8 @@ def test_authoritative_older_stale_dashboard_catalog_does_not_restore_removed_wi
     latest = up.ProviderUsage("claude", "stale", 900, (
         up.UsageWindow("five_hour", "5h", 86.0, 18000, 3000, value_status="previous", observed_at=900),
     ), reason="fallback_account_usage_disabled")
-    cache.put(initial, now=1000, from_dashboard=True)
-    assert cache.put(latest, now=1010, from_dashboard=True) == latest
+    cache.put(initial, now=1000, telemetry_checked_at=1000)
+    assert cache.put(latest, now=1010, telemetry_checked_at=1000) == latest
     assert cache.get("claude", now=1011) == latest
     unavailable = up.ProviderUsage("claude", "unavailable", None, reason="telemetry_unavailable")
     assert cache.put(unavailable, now=1012).windows == latest.windows
@@ -266,5 +266,5 @@ def test_older_legacy_dashboard_observation_keeps_existing_fallback_policy():
     cache = up.UsageCache()
     initial = up.ProviderUsage("claude", "ok", 1000, (up.UsageWindow("five_hour", "5h", 8.0, 18000, 3000),))
     earlier = up.ProviderUsage("claude", "stale", 900, (up.UsageWindow("five_hour", "5h", 86.0, 18000, 3000),))
-    cache.put(initial, now=1000, from_dashboard=True)
-    assert cache.put(earlier, now=1010, from_dashboard=True).windows == initial.windows
+    cache.put(initial, now=1000, telemetry_checked_at=1010)
+    assert cache.put(earlier, now=1010, telemetry_checked_at=1010).windows == initial.windows
