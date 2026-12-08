@@ -30,7 +30,8 @@ let currentAgents=[],liveAgents=[],miniPositions=new Map(),planetPositions=new M
 const commPairs=new Map(),observedConnections=new Map();
 let commRefreshTimer=null,planetarium=null,planetSvg=null,planetMotion=null;
 const miniMotion={spawnEdges:[]};
-const keepMailLinks=true,historyPairs=new Map();
+const keepMailLinks=true,historyPairs=new Map(),telemetrySim={mounted:false};
+function peerPreviewEnabled(){return false;}
 const miniAppearance={ringGap:4};
 const MINI_PORTRAIT_CLEARANCE=17;
 const requests=[],events=[],handlers=new Map();

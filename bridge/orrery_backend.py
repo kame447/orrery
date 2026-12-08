@@ -309,7 +309,7 @@ ROSTER_DAYS = ("7", "30", "all")
 PROXY_ROUTES = {
     "/telemetry/agents": ("/api/agents", ("scope", "days")),
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
-    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only")),
+    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
     "/telemetry/connections": ("/api/connections", ()),
     "/telemetry/spawn-workspace": ("/api/spawn-workspace", ("provider", "dir")),

@@ -3600,7 +3600,7 @@ try{
     terminalAutoShrink=storedAutoShrink==='true';
   }
   const storedMiniView=localStorage.getItem(MINI_VIEW_STORAGE_KEY);
-  if(storedMiniView==='orrery'||storedMiniView==='network'||storedMiniView==='telemetry')miniViewMode=storedMiniView;
+  if(['orrery','network','telemetry','hierarchy'].includes(storedMiniView))miniViewMode=storedMiniView;
   if(localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent')miniMailLinks='recent';
   const storedNetworkDepth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
   if([1,2,3].includes(storedNetworkDepth))miniNetworkDepth=storedNetworkDepth;
@@ -4103,7 +4103,7 @@ function announceMiniView(){
   }}));
 }
 function setMiniViewMode(mode){
-  miniViewMode=mode==='orrery'||mode==='telemetry'?mode:'network';
+  miniViewMode=['orrery','telemetry','hierarchy'].includes(mode)?mode:'network';
   try{localStorage.setItem(MINI_VIEW_STORAGE_KEY,miniViewMode);}catch(_){/* live-only preference */}
   announceMiniView();
 }
@@ -4216,7 +4216,7 @@ document.addEventListener('oc:prefs-changed',event=>{
   const keys=new Set(event.detail&&event.detail.keys||[]);
   if(keys.has(MINI_VIEW_STORAGE_KEY)||keys.has(MINI_NETWORK_DEPTH_STORAGE_KEY)||keys.has(MINI_MAIL_LINKS_STORAGE_KEY)){
     const storedMode=localStorage.getItem(MINI_VIEW_STORAGE_KEY);
-    const mode=storedMode==='orrery'||storedMode==='network'||storedMode==='telemetry'?storedMode:'telemetry';
+    const mode=['orrery','network','telemetry','hierarchy'].includes(storedMode)?storedMode:'telemetry';
     const depth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
     miniViewMode=mode;miniNetworkDepth=[1,2,3].includes(depth)?depth:2;
     miniMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent'?'recent':'keep';
@@ -4241,7 +4241,7 @@ paintTerminalSettings();
 document.addEventListener('oc:mini-view',event=>{
   const detail=event?.detail||{};
   const rawMode=detail.mode;
-  const normalized=rawMode==='orrery'||rawMode==='telemetry'?rawMode:(rawMode==='network'?'network':miniViewMode);
+  const normalized=['orrery','telemetry','hierarchy'].includes(rawMode)?rawMode:(rawMode==='network'?'network':miniViewMode);
   miniViewMode=normalized;
   if(detail.depth!==undefined){
     const d=Number(detail.depth);
@@ -4260,7 +4260,7 @@ window.addEventListener('storage',event=>{
       storedMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY);
     }catch(_){}
     if(!event||event.key===null||event.key===MINI_VIEW_STORAGE_KEY){
-      if(storedMode==='orrery'||storedMode==='network'||storedMode==='telemetry')miniViewMode=storedMode;
+      if(['orrery','network','telemetry','hierarchy'].includes(storedMode))miniViewMode=storedMode;
       else if(event&&event.key===MINI_VIEW_STORAGE_KEY)miniViewMode='telemetry';
     }
     if(!event||event.key===null||event.key===MINI_NETWORK_DEPTH_STORAGE_KEY){
@@ -8101,6 +8101,7 @@ function paintRosterProvider(el,agent){
 const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9c",
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
+let communicationEdges=[],graphTopologyKey="",graphTopologyRetryAt=0;
 let lineageParent=new Map();       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();
   while(lineageParent.has(cur)&&!seen.has(cur)&&g++<128){seen.add(cur);cur=lineageParent.get(cur);}return cur;}
@@ -11152,22 +11153,45 @@ async function pollMailStalls(){
    Only the parent map is built here; hues are assigned in pollAgents across the
    roots of the *visible* agents, so the small palette never collides on screen. */
 async function pollGraph(){
-  // spawn_only=1 asks for the lineage alone; the cockpit never reads the rest
-  // of the graph, and the full payload runs to ~750KB.  While the telemetry
-  // overlay is up the embedded dashboard polls the graph itself, so stepping
-  // aside here keeps one webview from parsing it twice.  The first call goes
-  // through even then — the lineage has to exist before the first roster paint.
-  // (A hidden tab is not polled at all: startPoll below.)
-  if(lineageParent.size&&
+  // The topology projection skips expensive node details on the dashboard.
+  if(graphTopologyKey&&
      (document.hidden||networkOverlay.classList.contains('on')))return;
   try{
-    const response=await fetch('/telemetry/graph?all=1&spawn_only=1',{cache:'no-store'});
-    if(!response.ok)return false;   // a 502 is no graph: keep the lineage it would have wiped
+    const projection=Date.now()>=graphTopologyRetryAt;
+    let response=await fetch(projection?'/telemetry/graph?all=1&topology_only=1':
+      '/telemetry/graph?all=1',{cache:'no-store'});
+    if(projection&&response.status===400){
+      const failure=await response.json();
+      if(!failure||failure.error!=='invalid_mail_query')return false;
+      // Older fresh dashboards reject the projection. Retry it after an upgrade,
+      // without sending the same rejected request on every six-second poll.
+      graphTopologyRetryAt=Date.now()+60000;
+      response=await fetch('/telemetry/graph?all=1',{cache:'no-store'});
+    }
+    if(!response.ok)return false;
     const g=await response.json();
+    if(!g||g.error||g.degraded||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
+    const valid=edge=>edge&&typeof edge.source==='string'&&edge.source.trim()&&
+      typeof edge.target==='string'&&edge.target.trim();
+    if(!g.spawn.every(valid)||!g.edges.every(valid))return false;
     const parent=new Map();
-    (g.spawn||[]).forEach(s=>{if(s.source&&s.target)parent.set(s.target,s.source);});
+    g.spawn.forEach(edge=>{if(edge.source!==edge.target)parent.set(edge.target,edge.source);});
+    const pairs=new Map();
+    g.edges.forEach(edge=>{
+      if(edge.source===edge.target)return;
+      const pair=[edge.source,edge.target].sort((a,b)=>a.localeCompare(b));
+      pairs.set(JSON.stringify(pair),{source:pair[0],target:pair[1]});
+    });
+    const edges=[...pairs.values()].sort((a,b)=>
+      a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
+    const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
+    if(key===graphTopologyKey)return;
     lineageParent=parent;
-  }catch(e){return false;/* keep last lineage */}
+    communicationEdges=edges;
+    graphTopologyKey=key;
+    assignLineageHues(currentAgents);
+    document.dispatchEvent(new CustomEvent('oc:graph'));
+  }catch(e){return false;/* keep the last successful topology */}
 }
 function assignLineageHues(live){
   const roots=[...new Set(live.map(a=>rootOf(a.name)))].sort();
@@ -12761,6 +12785,7 @@ window.OC=Object.freeze({
   renderPeerAvatar:conversationPeerAvatar,configureReaderAgentButton,
   remotePortraitUrl,localPortraitUrl,portraitUrlForParty,portraitFallbackUrlForParty,applyPortraitSource,handlePortraitError,
   lineageHue,                       // Map: agent name -> lineage hex
+  get communicationEdges(){return communicationEdges;},
   get lineageParent(){return lineageParent;},  // Map: child -> parent
   agents:()=>currentAgents,
   // Agents the Send path would actually accept, using the same checks as the
