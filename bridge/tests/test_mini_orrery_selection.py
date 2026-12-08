@@ -16,6 +16,24 @@ BRIDGE = Path(__file__).resolve().parents[1]
 SELECTED = "[...document.querySelectorAll('#orrery .mini-selection-ring')].map(e=>e.parentElement.dataset.agent)"
 
 
+def _set_mini_appearance(evaluate, values):
+    """Pin the appearance a test measures instead of inheriting the current defaults."""
+    evaluate("""(() => {
+      const values = %s;
+      for (const [name, value] of Object.entries(values)) {
+        const input = document.querySelector(`#miniGraphAppearance input[data-appearance="${name}"]`);
+        if (!input) continue;
+        if (input.type === 'checkbox') input.checked = Boolean(value);
+        else input.value = String(value);
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+    })()""" % json.dumps(values))
+
+
+def _reset_mini_appearance(evaluate):
+    evaluate("document.querySelector('.mini-appearance-reset').click()")
+
+
 @pytest.fixture
 def mini_browser(tour_browser):
     client, evaluate = tour_browser
@@ -183,6 +201,16 @@ def test_open_code_go_badge_wins_over_native_harness_in_graphs_and_lists(serve_c
     assert result == [['cockpit-assets/opencode-go-dark.svg'] * 4] * 2
 
 
+@pytest.fixture
+def pilot_portrait():
+    # The shared browser server returns 404 for unstubbed Telemetry routes.
+    # Give both avatars a valid response so image-error timing cannot change src.
+    return {}, None, {
+        '/telemetry/portrait?v=4&name=Pilot&hi=1': ('image/png', (BRIDGE / 'assets/hermes.png').read_bytes()),
+    }
+
+
+@pytest.mark.parametrize('tour_browser', ['pilot_portrait'], indirect=True)
 def test_mini_node_hover_reuses_the_roster_card_permissions_and_portrait(mini_browser):
     client, evaluate = mini_browser
     before = evaluate("""(()=>{
@@ -367,6 +395,7 @@ def test_theme_static_ring_and_working_arc_coexist(mini_browser, theme, reduced)
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce' if reduced else 'no-preference'}])
     evaluate('OrreryColorTheme.setPreference(' + json.dumps(theme) + ')')
+    _set_mini_appearance(evaluate, {'nodeSize': 100})
     result = evaluate("""(()=>{
       const group=document.querySelector('#orrery [data-agent="Pilot"]');
       const ring=group.querySelector('.mini-selection-ring'),arc=group.querySelector('.orrery-motion-ring');
@@ -385,6 +414,7 @@ def test_theme_static_ring_and_working_arc_coexist(mini_browser, theme, reduced)
         'width': '0.75px', 'animation': 'none', 'animations': 0, 'radius': 19.5,
         'arcRadius': 13.7, 'arcWidth': '1.6px',
         'arcAnimation': 'none' if reduced else 'orrery-spin', 'hit': 'none'}
+    _reset_mini_appearance(evaluate)
 
 
 @pytest.mark.parametrize('mode', ['orrery', 'network'])
@@ -430,7 +460,7 @@ def test_working_arcs_keep_turning_through_roster_redraws(mini_browser, mode):
     for first, second in zip(result['first'], result['second']):
         assert first['name'] == second['name'] == 'orrery-spin'
         assert first['play'] == second['play'] == 'running'
-        assert (second['angle'] - first['angle']) % 360 == pytest.approx(108, abs=4)
+        assert (second['angle'] - first['angle']) % 360 == pytest.approx(450 * .65 / 2800 * 360, abs=4)
     assert result['paused'] == 'paused' and result['resumed'] == 'running'
     assert [(item['name'], item['opacity']) for item in result['stopped']] == [('none', '0')] * 2
 
@@ -892,16 +922,16 @@ def test_hover_and_focus_emphasize_only_incident_mini_edges_and_merge_mail_pairs
         const edge=graph.querySelector(selector),halo=edge.previousElementSibling;
         return [getComputedStyle(edge).strokeWidth,getComputedStyle(halo).strokeWidth];
       });
-    })()""") == [['1px', '7px'], ['1px', '7px']]
+    })()""") == [['0.5px', '7px'], ['0.5px', '7px']]
     expected = {'count': 3, 'incident': 2, 'active': True, 'straight': True, 'merged': True, 'fade': '0.16s'}
     client.call('Input.dispatchMouseEvent', type='mouseMoved', **point)
     assert evaluate('edgeHighlight()') == expected
     for _ in range(20):
         floor = evaluate("getComputedStyle(document.querySelector('.orrery-mail-edge:not(.is-incident) .orrery-mail-edge-core')).strokeOpacity")
-        if floor == '0.5':
+        if floor == '0.56':
             break
         time.sleep(.025)
-    assert floor == '0.5'
+    assert floor == '0.56'
     client.call('Input.dispatchMouseEvent', type='mouseMoved', x=20, y=100)
     assert not evaluate('edgeHighlight().active')
     evaluate("document.querySelector('#orrery [data-agent=Helper]').focus()")
@@ -941,16 +971,17 @@ def test_mini_appearance_panel_previews_and_persists_controls_outside_the_graph(
     })()""")
     before = evaluate('graphAppearance()')
     assert before['open'] and before['outside'] and before['role']
-    assert before['core'] == '1px' and before['font'] == '9px'
+    assert before['core'] == '0.5px' and before['font'] == '11px'
     evaluate("""changedGraphAppearance('coreWidth',1.4);changedGraphAppearance('haloWidth',5);
       changedGraphAppearance('haloOpacity',22);changedGraphAppearance('opacityFloor',61);
-      changedGraphAppearance('nodeSize',135);changedGraphAppearance('nameSize',11);
+      changedGraphAppearance('nodeSize',150);changedGraphAppearance('nameSize',12);
       changedGraphAppearance('ringGap',12);changedGraphAppearance('showRoles',false);""")
     after = evaluate('graphAppearance()')
     assert after['open'] and after['outside'] and not after['role']
-    assert after['core'] == '1.4px' and after['font'] == '11px' and after['portrait'] > before['portrait']
+    assert after['core'] == '1.4px' and after['font'] == '12px' and after['portrait'] > before['portrait']
     expected = {'coreWidth': 1.4, 'haloWidth': 5, 'haloOpacity': 22, 'opacityFloor': 61,
-                'nodeSize': 135, 'nameSize': 11, 'ringGap': 12, 'showRoles': False}
+                'nodeSize': 150, 'nameSize': 12, 'ringGap': 12, 'showRoles': False,
+                'workingRingSpeed': 65, 'workingRingOpacity': 90, 'workingRingWidth': 1.6}
     assert evaluate("JSON.parse(localStorage.getItem('oc-mini-appearance-v1'))") == expected
     assert evaluate("OrreryPrefs.synced('oc-mini-appearance-v1')")
 
@@ -979,8 +1010,9 @@ def test_mini_appearance_panel_previews_and_persists_controls_outside_the_graph(
     evaluate("OrreryRail.openMiniAppearance(document.getElementById('gooAnchor'))")
     evaluate("document.querySelector('.mini-appearance-reset').click()")
     assert evaluate("JSON.parse(localStorage.getItem('oc-mini-appearance-v1'))") == {
-        'coreWidth': 1, 'haloWidth': 7, 'haloOpacity': 12, 'opacityFloor': 50,
-        'nodeSize': 100, 'nameSize': 9, 'ringGap': 4, 'showRoles': True}
+        'coreWidth': 0.5, 'haloWidth': 7, 'haloOpacity': 26, 'opacityFloor': 56,
+        'nodeSize': 135, 'nameSize': 11, 'ringGap': 0, 'showRoles': True,
+        'workingRingSpeed': 65, 'workingRingOpacity': 90, 'workingRingWidth': 1.6}
 
 
 def test_mini_graph_returns_to_fit_after_agent_selection_changes(mini_browser):
@@ -988,6 +1020,10 @@ def test_mini_graph_returns_to_fit_after_agent_selection_changes(mini_browser):
     client.call('Emulation.setFocusEmulationEnabled', enabled=True)
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    _set_mini_appearance(evaluate, {
+        'haloWidth': 7, 'haloOpacity': 12, 'coreWidth': 1, 'opacityFloor': 50,
+        'nodeSize': 100, 'nameSize': 9, 'ringGap': 4,
+    })
     evaluate("""(()=>{
       setMailPaneWidth(380,mailPaneBounds());
       window.setGraphHeight=height=>{
@@ -1045,6 +1081,7 @@ def test_mini_graph_returns_to_fit_after_agent_selection_changes(mini_browser):
     assert overview['focus'] is None and not overview['network'], overview
     assert overview['visible'] == overview['count'] == 16, overview
     assert overview['scale'] == 1 and overview['pan'] == [0, 0], overview
+    _reset_mini_appearance(evaluate)
 
 
 @pytest.mark.parametrize('mode,count', [('network', 16), ('orrery', 24), ('hierarchy', 24)])

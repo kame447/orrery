@@ -94,18 +94,22 @@ def test_focused_cli_lists_tests_relative_to_bridge(scope):
     assert all((bridge / target.split("::", 1)[0]).is_file() for target in targets)
 
 
-def test_uses_the_git_merge_base(isolated_git_repo):
+def test_uses_the_git_merge_base(tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(["git", *args], text=True).strip()
 
     def commit(path, content):
-        file = isolated_git_repo / path
+        file = Path(path)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(content)
         git("add", path)
         git("commit", "-m", "test change")
         return git("rev-parse", "HEAD")
 
+    monkeypatch.chdir(tmp_path)
+    git("init", "-b", "master")
+    git("config", "user.name", "CI Test")
+    git("config", "user.email", "ci-test@example.com")
     graph = "bridge/orrery_view.js"
     ancestor = commit(graph, "// initial")
     base = commit("bridge/cockpit.html", "<!-- base-only change -->")

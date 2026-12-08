@@ -9,7 +9,7 @@ What this pins:
 - a pointer drag shows the drop line and moves the block;
 - the search field keeps only matching rows, across every block, and says so
   when nothing matches;
-- the sheet still holds the same 23 settings items in the same seven blocks.
+- the Settings stage presents every control from the recorded inventory.
 
 Node cases need no browser. The DOM cases use the ``cockpit`` fixture from
 test_conversation_review_regressions: they connect to an existing CDP browser
@@ -39,19 +39,21 @@ import orrery_backend as ob  # noqa: E402
 
 from test_conversation_review_regressions import cockpit  # noqa: E402,F401  (fixture)
 
-# Every settings item the sheet has: 8 blocks, 27 items.
+# Settings inventory, including controls mounted by scripts.
 # Phone's four-step setup and its status lines count as one item each; Usage
 # draws one row per provider the header can show.
 INVENTORY = {
     "text-size": ["Agents text size", "Reader text size", "Terminal font size", "Right pane text size"],
     "getting-started": ["Your first flight", "Show help map", "Full tour"],
     "appearance": ["Reader", "Open agents in", "Color theme", "Demo mode",
-                   "Hide URLs and file paths", "Also mask these words"],
+                   "Hide URLs and file paths", "Also mask these words", "Telemetry screen"],
+    "browser": ["My Browser", "ego lite profiles", "Public profile", "Login profiles",
+                "Add login profile", "Save profiles"],
     "phone": ["Phone access", "Send from phone", "Setup", "Status"],
     "usage": ["Usage providers"],
     "protected-folders": ["Protected folders", "Folder path", "Check a folder", "Add a folder"],
-    "terminal": ["Selected pane actions", "Auto shrink in split"],
-    "orrery": ["Mini view", "Network depth", "Mail links"],
+    "terminal": ["Selected pane actions", "Auto shrink in split", "Composer send options"],
+    "orrery": ["Context rotation dry run", "Context rotation threshold (%)"],
 }
 
 
@@ -151,7 +153,7 @@ def test_the_order_key_is_a_shared_preference():
 
 # ── the sheet itself: blocks, rows, and the 24 items ────────────────────────
 
-def test_the_sheet_has_the_nine_blocks_in_a_rail_and_a_stage():
+def test_the_sheet_has_the_ten_blocks_in_a_rail_and_a_stage():
     markup = settings_markup()
     assert 'class="settings-rail" id="settingsRail"' in markup
     assert 'id="settingsFind"' in markup
@@ -159,7 +161,7 @@ def test_the_sheet_has_the_nine_blocks_in_a_rail_and_a_stage():
     assert 'class="settings-stage"' in markup
     assert 'id="settingsFindEmpty"' in markup
     assert "<script src=\"settings_rail.js\"></script>" in COCKPIT.read_text(encoding="utf-8")
-    assert list(static_blocks()) == ["text-size", "appearance", "phone", "usage",
+    assert list(static_blocks()) == ["text-size", "appearance", "browser", "phone", "usage",
                                         "protected-folders", "terminal", "orrery", "connections"]
     # Getting started is mounted by the tour script, into the same body.
     tour = TOUR.read_text(encoding="utf-8")
@@ -191,14 +193,70 @@ def test_every_settings_item_is_still_here():
             source = blocks[block]
         for item in items:
             assert item in source, (block, item)
-    assert sum(len(items) for items in INVENTORY.values()) == 27
+    assert sum(len(items) for items in INVENTORY.values()) == 34
+
+
+
+def test_mini_graph_mode_labels_keep_the_saved_orrery_value():
+    block = static_blocks()["orrery"]
+    assert 'aria-label="Mini graph view mode"' not in block
+    html = COCKPIT.read_text(encoding="utf-8")
+    menu = (BRIDGE / "goo_menu.js").read_text(encoding="utf-8")
+    graph = (BRIDGE / "orrery_view.js").read_text(encoding="utf-8")
+    assert 'aria-label="Mini graph view mode"' in graph
+    choices = re.findall(r'<input id="[^"]+" type="radio" name="miniView" value="([^"]+)">([^<]+)</label>', graph)
+    assert choices == [("orrery", "Hierarchy"), ("network", "Focus"), ("telemetry", "Telemetry")]
+    declarations = (
+        re.search(r"^const MINI_VIEW_STORAGE_KEY=.*$", html, re.M).group(),
+        re.search(r"^let miniViewMode=.*$", html, re.M).group(),
+        next(line for line in html.splitlines()
+             if line.lstrip().startswith("const storedMiniView=localStorage.getItem(MINI_VIEW_STORAGE_KEY)")),
+        next(line for line in html.splitlines()
+             if line.lstrip().startswith("if(storedMiniView===")),
+        html[html.index("function setMiniViewMode("):html.index("function setMiniNetworkDepth(")],
+        re.search(r"^function mode\(\).*?$", menu, re.M).group(),
+        menu[menu.index("function graphDependent("):menu.index("function checkedFor(")],
+        menu[menu.index("function toastLabel("):menu.index("function actionIcon(")],
+        re.search(r"^const HIERARCHY_GRAPH_LABEL=.*$", graph, re.M).group(),
+    )
+    graph_label = re.search(r"miniSvg\.setAttribute\('aria-label',layout\.networkFocus.*?\);",
+                            graph, re.S).group()
+    assert "'aria-label':HIERARCHY_GRAPH_LABEL" in graph
+    assert node("""
+        const storage=new Map([['oc-mini-view','orrery']]);
+        const localStorage={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)};
+        const announceMiniView=()=>{};
+        const window={OC:{miniView:()=>({mode:miniViewMode})}};
+        const mailState=()=>({});
+    """ + "\n".join(declarations) + """
+        function svgLabel(layout){
+          const miniNetworkDepth=2;
+          let label;
+          const miniSvg={setAttribute:(name,value)=>{if(name==='aria-label')label=value;}};
+    """ + graph_label + """
+          return label;
+        }
+        const initial=[mode(),titleFor('view'),labelFor('view'),toastLabel('view'),svgLabel({})];
+        setMiniViewMode('network');
+        const network=[storage.get('oc-mini-view'),titleFor('view'),toastLabel('view'),svgLabel({networkFocus:'Example'})];
+        setMiniViewMode('telemetry');
+        const telemetry=[storage.get('oc-mini-view'),mode(),titleFor('view'),toastLabel('view')];
+        setMiniViewMode('orrery');
+        console.log(JSON.stringify([initial,network,telemetry,storage.get('oc-mini-view')]));
+    """) == [
+        ["orrery", "Mini graph: Hierarchy", "Mini graph: Hierarchy", "Hierarchy view",
+         "Hierarchy of agent families and Mail links"],
+        ["network", "Mini graph: Focus", "Focus view", "Telemetry network for Example, 2 hops"],
+        ["telemetry", "telemetry", "Mini graph: Telemetry", "Telemetry view"],
+        "orrery",
+    ]
 
 
 def test_every_row_is_still_on_the_settings_stage():
     counts = {block: len(re.findall(r'class="settings-row"', part))
               for block, part in static_blocks().items()}
-    assert counts == {"text-size": 4, "appearance": 6, "phone": 0, "usage": 0,
-                      "protected-folders": 1, "terminal": 2, "orrery": 3, "connections": 0}
+    assert counts == {"text-size": 4, "appearance": 7, "browser": 2, "phone": 0, "usage": 0,
+                      "protected-folders": 1, "terminal": 3, "orrery": 2, "connections": 0}
 
 
 def sheet_css() -> str:
@@ -228,12 +286,12 @@ def test_no_shouting_labels_or_middle_dots_in_the_sheet():
 
 # ── the sheet in a browser (the fixture skips when no CDP browser is set) ───
 
-def test_the_rail_lists_nine_blocks_and_switches_the_stage(cockpit):
+def test_the_rail_lists_ten_blocks_and_switches_the_stage(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.textContent.trim())") == [
-        "Text size", "Getting started", "Appearance", "Phone", "Usage",
+        "Text size", "Getting started", "Appearance", "Browser", "Phone", "Usage",
         "Protected folders", "Connections", "Terminal", "Orrery"]
     js("document.querySelector('.settings-rail-item[data-block=\"phone\"]').click()")
     assert js("[...document.querySelectorAll('#settingsBody > section')]"
@@ -243,7 +301,7 @@ def test_the_rail_lists_nine_blocks_and_switches_the_stage(cockpit):
 
 def test_alt_arrow_reorders_saves_focuses_and_survives_a_reload(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     js("""localStorage.removeItem('oc-settings-order');
       const b=document.querySelector('.settings-rail-item[data-block="text-size"]');
@@ -263,7 +321,7 @@ def test_alt_arrow_reorders_saves_focuses_and_survives_a_reload(cockpit):
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
     js("window.beforeReload=true")
     client.call("Page.navigate", url=address)
-    wait("!window.beforeReload&&document.querySelectorAll('.settings-rail-item').length===9")
+    wait("!window.beforeReload&&document.querySelectorAll('.settings-rail-item').length===10")
     assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.dataset.block)")[:2] == [
         "getting-started", "text-size"]
 
@@ -295,7 +353,7 @@ def order_now(js):
 
 def test_a_drag_shows_the_drop_line_and_moves_the_block(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     before = order_now(js)
     # Orrery (last) onto the top edge of Usage: anywhere above, one place up.
@@ -325,7 +383,7 @@ def test_a_drag_shows_the_drop_line_and_moves_the_block(cockpit):
 
 def test_a_drag_down_one_place_swaps_with_the_next_block(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     before = order_now(js)
     after = drag(js, before[0], before[1], "after")
@@ -338,7 +396,7 @@ def test_a_drag_down_one_place_swaps_with_the_next_block(cockpit):
 @pytest.mark.parametrize("target", [2, 3, 6])
 def test_a_drag_down_many_places_lands_just_before_the_target(cockpit, target):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     before = order_now(js)
     after = drag(js, before[0], before[target], "after")
@@ -351,7 +409,7 @@ def test_a_drag_down_many_places_lands_just_before_the_target(cockpit, target):
 
 def test_search_keeps_matching_rows_across_blocks(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='terminal';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")
@@ -361,8 +419,9 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
     assert js("""[...document.querySelectorAll('#settingsBody > section[data-match="true"] .settings-row')]
       .filter(row=>!row.dataset.searchHidden)
       .map(row=>row.querySelector('.settings-row-name').textContent)""") == [
-        "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split"]
-    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 6
+        "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split",
+        "Composer send options"]
+    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 7
 
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='zzzz';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")
@@ -378,12 +437,12 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
 
 def test_every_static_control_is_untouched(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     ids = ["leftTextSize", "readerTextSize", "terminalFontSize", "rightTextSize",
            "conversationEnabled", "agentDefaultView", "colorThemePreference",
            "demoModeToggle", "demoMaskLocations", "demoMaskWords",
            "claimToggle", "ghosttyAction", "terminalAutoShrink", "terminalSettingsReset",
-           "miniViewOrrery", "miniViewNetwork", "miniViewHierarchy", "miniNetworkDepth", "miniMailLinks",
+           "miniViewOrrery", "miniViewNetwork", "miniViewTelemetry", "miniNetworkDepth", "miniMailLinks",
            "usageProviderRows", "phoneSettings", "phoneBadge",
            "protectedFoldersPath", "protectedFoldersAdd", "protectedFoldersCheck",
            "protectedFoldersRefresh", "protectedFoldersList", "protectedFoldersState",
@@ -396,7 +455,7 @@ def test_every_static_control_is_untouched(cockpit):
 
 def test_the_sheet_speaks_sans_and_keeps_mono_for_numbers(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     js("document.getElementById('settingsPopover').showPopover()")
     # Computed style is read from a live recalculation: let a frame pass first.
     js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
@@ -417,7 +476,7 @@ def test_the_sheet_speaks_sans_and_keeps_mono_for_numbers(cockpit):
 
 def test_the_narrow_strip_marks_selection_by_fill_not_a_side_bar(cockpit):
     js, wait, client, requests, enable = cockpit
-    wait("document.querySelectorAll('.settings-rail-item').length===9")
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
     client.call("Emulation.setDeviceMetricsOverride", width=390, height=844,
                 deviceScaleFactor=1, mobile=False)
     try:
@@ -484,3 +543,76 @@ def test_the_layout_takes_its_content_height_in_webkit():
     assert rule, ".settings-layout rule not found"
     assert "flex:1 1 auto" in rule.group(1)
     assert "min-height:0" in rule.group(1)
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_orrery_peer_preview_first_row_matches_settings_row_divider_and_copy(cockpit, theme):
+    js, wait, client, _, _ = cockpit
+    wait("document.querySelectorAll('.settings-rail-item').length===10")
+    wait("Boolean(document.querySelector('#peerPreviewSettings > .settings-row:first-child'))")
+    js(f"OrreryColorTheme.setPreference({json.dumps(theme)})")
+    js("""document.getElementById('settingsPopover').showPopover();
+      document.querySelector('.settings-rail-item[data-block="orrery"]').click();""")
+    js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    metrics = js("""(() => {
+      const pick = el => {
+        const s = getComputedStyle(el);
+        return {
+          borderTopWidth: s.borderTopWidth,
+          borderTopStyle: s.borderTopStyle,
+          borderTopColor: s.borderTopColor,
+          marginTop: s.marginTop,
+          paddingTop: s.paddingTop,
+        };
+      };
+      const host = document.getElementById('peerPreviewSettings');
+      const prevRow = host.previousElementSibling;
+      const peerFirstRow = host.querySelector(':scope > .settings-row:first-child');
+      const help = peerFirstRow.querySelector('.settings-help');
+      return {
+        prevIsRow: prevRow.classList.contains('settings-row'),
+        prev: pick(prevRow),
+        peerFirst: pick(peerFirstRow),
+        helpText: help ? help.textContent.trim() : '',
+      };
+    })()""")
+    assert metrics["prevIsRow"] is True
+    assert metrics["peerFirst"] == metrics["prev"], (theme, metrics)
+    assert metrics["peerFirst"]["borderTopWidth"] == "1px", (theme, metrics)
+    assert metrics["peerFirst"]["borderTopStyle"] == "solid", (theme, metrics)
+    assert metrics["peerFirst"]["marginTop"] == "16px", (theme, metrics)
+    assert metrics["peerFirst"]["paddingTop"] == "14px", (theme, metrics)
+    assert "Off by default. Uses live peer rosters when Peer Mail is configured." in metrics["helpText"]
+    assert "Off in standard live and Demo sessions." not in metrics["helpText"]
+
+    # Phone Settings: verify the peer preview toggle row also gets the identical
+    # divider even when a .phone-message sits between the previous row and it.
+    phone_metrics = js("""(() => {
+      const pick = el => {
+        const s = getComputedStyle(el);
+        return {
+          borderTopWidth: s.borderTopWidth,
+          borderTopStyle: s.borderTopStyle,
+          borderTopColor: s.borderTopColor,
+          marginTop: s.marginTop,
+          paddingTop: s.paddingTop,
+        };
+      };
+      document.querySelector('.settings-rail-item[data-block="phone"]').click();
+      const root = document.getElementById('phoneSettings');
+      const r1 = document.createElement('div');
+      r1.className = 'settings-row';
+      const r2 = document.createElement('div');
+      r2.className = 'settings-row';
+      const msg = document.createElement('div');
+      msg.className = 'phone-message';
+      msg.textContent = 'Notice';
+      root.replaceChildren(r1, r2, msg);
+      window.OrreryPeerFixture.mountPhoneToggle(root);
+      const phonePeer = root.querySelector('[data-peer-phone-preview="1"]');
+      return {
+        regular: pick(r2),
+        phonePeer: pick(phonePeer),
+      };
+    })()""")
+    assert phone_metrics["phonePeer"] == phone_metrics["regular"], (theme, phone_metrics)

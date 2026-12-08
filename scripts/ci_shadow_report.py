@@ -94,7 +94,7 @@ def report(directory: Path, scope: str, descriptor: str, sha: str) -> str:
         f"Node descriptor failures outside the candidate: **{descriptor_outside}**.",
         "",
         f"Full minus candidate pytest step time: **{full.seconds - candidate.seconds:.2f} s**. "
-        "This excludes setup, Node and runner queue time. Parallel shard durations are summed, not wall-clock time. Cases with only a skip do not count as executed.",
+        "This excludes setup, Node and runner queue time. Cases with only a skip do not count as executed.",
         "",
     ))
 

@@ -5,6 +5,7 @@ import time
 import pytest
 
 from test_cockpit_tour import tour_browser
+from test_goo_menu import click_bubble, open_goo, wait
 
 AGENTS = [
     {"name": "T16", "category": "agent", "running": True, "act_state": "work",
@@ -33,7 +34,9 @@ GRAPH_RING_STYLE = """
 const read=(name,surface='#orrery')=>{
   const group=document.querySelector(surface+' [data-agent="'+name+'"]');
   const ring=group.querySelector('.orrery-motion-ring');
+  const staticRing=group.querySelector('.mini-lineage-ring,.planet-lineage-ring,.peer-agent-ring');
   const cs=getComputedStyle(ring);
+  const glowCs=staticRing?getComputedStyle(staticRing):cs;
   return {className:group.getAttribute('class'),
     decode:group.hasAttribute('data-decode-rate'),
     spin:group.style.getPropertyValue('--decode-spin'),
@@ -41,7 +44,8 @@ const read=(name,surface='#orrery')=>{
     duration:parseFloat(cs.animationDuration),
     stroke:parseFloat(cs.strokeWidth),
     animation:cs.animationName,
-    filter:cs.filter,
+    ringFilter:cs.filter,
+    filter:glowCs.filter,
     opacity:parseFloat(cs.opacity)};
 };
 """
@@ -56,14 +60,24 @@ const angle=name=>{
 };
 """
 
+ANIMATION_DEADLINE = """
+const withAnimationDeadline=async measure=>{
+  const limit=1500,deadline=performance.now()+limit;
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error('Animation did not advance before the test deadline')),limit);
+  });
+  try{return await Promise.race([measure(deadline),timeout]);}
+  finally{clearTimeout(timer);}
+};
+"""
+
 
 def _angle_error(a, b):
     return abs((a - b + 180) % 360 - 180)
 
 
-@pytest.fixture
-def decode_browser(tour_browser):
-    client, evaluate = tour_browser
+def _seed_decode_graph(evaluate):
     for _ in range(100):
         if evaluate(
                 "Boolean(window.OrreryRail&&document.querySelector('#mail .mailview-list'))"):
@@ -71,8 +85,6 @@ def decode_browser(tour_browser):
         time.sleep(.02)
     else:
         pytest.fail('mini graph and mail view did not mount')
-    client.call('Emulation.setEmulatedMedia', features=[
-        {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
     evaluate("""(()=>{
       document.querySelectorAll('.flight-close').forEach(e=>e.click());
       localStorage.setItem('oc-mini-mail-graph','1');
@@ -84,6 +96,14 @@ def decode_browser(tour_browser):
       renderRoster();
       return true;
     })()""" % json.dumps(AGENTS))
+
+
+@pytest.fixture
+def decode_browser(tour_browser):
+    client, evaluate = tour_browser
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
+    _seed_decode_graph(evaluate)
     yield client, evaluate
 
 
@@ -97,19 +117,144 @@ def test_decode_throughput_shapes_the_mini_motion_ring(decode_browser):
     for ring in (t16, t100, t800):
         assert ring['decode'] and ring['spin'] and ring['glow']
     assert t16['filter'].startswith('drop-shadow')
-    # All three rates are within the 4–1024 tok/s scale and should differ.
-    assert [round(ring['duration'], 2) for ring in (t16, t100, t800)] == [3.86, 2.36, 0.65]
-    assert [ring['glow'] for ring in (t16, t100, t800)] == ['0.115', '0.214', '0.327']
-    assert rings['T4']['duration'] == 5.0
-    assert rings['T1024']['duration'] == .45
+    assert t16['ringFilter'] == 'none'
+    # Higher rates clamp at the 256 tok/s end of the scale.
+    assert [ring['duration'] for ring in (t16, t100, t800)] == pytest.approx(
+        [3.23 / .65, 1.43 / .65, .5 / .65], rel=1e-5)
+    assert [ring['glow'] for ring in (t16, t100, t800)] == ['0.140', '0.272', '0.340']
+    assert rings['T4']['duration'] == pytest.approx(4.6 / .65, rel=1e-5)
+    assert rings['T1024']['duration'] == pytest.approx(.5 / .65, rel=1e-5)
     assert rings['RequestCodex'] == t800
     assert rings['RequestClaude'] == t100
     assert all(ring['stroke'] == 1.6 for ring in rings.values())
+    assert all(ring['opacity'] == .9 for name, ring in rings.items() if name != 'Idle')
 
     fallback = rings['Default']
     assert not fallback['decode']
     assert fallback['spin'] == fallback['glow'] == ''
-    assert fallback['duration'] == 1.5
+    assert fallback['duration'] == pytest.approx(2.8 / .65, rel=1e-5)
+
+
+def test_working_ring_settings_update_and_persist_through_the_gear(decode_browser):
+    client, evaluate = decode_browser
+    open_goo(evaluate)
+    assert click_bubble(evaluate, 'Graph settings')
+    assert wait(evaluate, "document.getElementById('miniGraphAppearance').matches(':popover-open')")
+
+    controls = """[...document.querySelectorAll('#miniGraphAppearance [data-appearance^="workingRing"]')]
+      .map(input=>[input.labels[0].textContent,input.valueAsNumber,input.getAttribute('aria-valuetext'),
+        input.nextElementSibling.value])"""
+    assert evaluate(controls) == [
+        ['Working ring speed', 65, '65 %', '65 %'],
+        ['Working ring opacity', 90, '90 %', '90 %'],
+        ['Working ring stroke width', 1.6, '1.6 px', '1.6 px'],
+    ]
+    evaluate("""(()=>{
+      window.ringAgentBeforeSettings=document.querySelector('#orrery [data-agent="Default"]');
+      for(const [field,value] of [['workingRingOpacity',30],['workingRingWidth',3.2]]){
+        const input=document.getElementById('miniAppearance-'+field);
+        input.value=value;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      document.getElementById('miniAppearance-workingRingSpeed').focus();
+    })()""")
+
+    for key, code, value, play_state in [('Home', 36, 0, 'paused'), ('End', 35, 200, 'running')]:
+        for event in ('rawKeyDown', 'keyUp'):
+            client.call('Input.dispatchKeyEvent', type=event, key=key, code=key,
+                        windowsVirtualKeyCode=code)
+        state = evaluate("""(()=>{
+          const input=document.getElementById('miniAppearance-workingRingSpeed');
+          const svg=document.getElementById('orrery');
+          const ring=svg.querySelector('[data-agent="Default"] .mini-motion-ring');
+          return {active:document.activeElement.id,value:input.valueAsNumber,
+            configured:svg.style.getPropertyValue('--mini-working-ring-play-state'),
+            rendered:getComputedStyle(ring).animationPlayState};
+        })()""")
+        assert state == {
+            'active': 'miniAppearance-workingRingSpeed', 'value': value,
+            'configured': play_state, 'rendered': play_state,
+        }, key
+
+    styles = evaluate("""(()=>{%s
+      const mini=read('Default'),measured=read('T4');
+      const sameAgent=window.ringAgentBeforeSettings===document.querySelector('#orrery [data-agent="Default"]');
+      OrreryRail.closeMiniAppearance();
+      OrreryRail.openPlanetarium();
+      const planet=read('Default','.planetarium-svg');
+      OrreryRail.closePlanetarium();
+      return {mini,measured,planet,sameAgent};
+    })()""" % GRAPH_RING_STYLE)
+    assert styles['sameAgent']
+    assert [styles['mini'][key] for key in ('duration', 'opacity', 'stroke')] == [1.4, .3, 3.2]
+    assert styles['measured']['duration'] == 2.3
+    assert [styles['planet'][key] for key in ('duration', 'opacity', 'stroke')] == [2.8, .9, 2]
+
+    evaluate('window.beforeRingReload=true')
+    client.call('Page.reload', ignoreCache=True)
+
+    def reloaded(expression):
+        try:
+            return evaluate(expression)
+        except RuntimeError as error:
+            if 'Inspected target navigated or closed' not in str(error):
+                raise
+            return False
+
+    assert wait(reloaded, "!window.beforeRingReload&&Boolean(document.getElementById('miniGraphAppearance'))")
+    _seed_decode_graph(evaluate)
+    open_goo(evaluate)
+    assert click_bubble(evaluate, 'Graph settings')
+    assert wait(evaluate, "document.getElementById('miniGraphAppearance').matches(':popover-open')")
+    assert [item[1] for item in evaluate(controls)] == [200, 30, 3.2]
+    restored = evaluate("(()=>{%s return read('Default');})()" % GRAPH_RING_STYLE)
+    assert [restored[key] for key in ('duration', 'opacity', 'stroke')] == [1.4, .3, 3.2]
+
+
+def test_opening_graph_settings_keeps_early_slider_focus(tour_browser):
+    _, evaluate = tour_browser
+    assert wait(evaluate, "Boolean(document.getElementById('miniGraphAppearance'))")
+    # The live rail opens on Telemetry, which has no appearance ranges.
+    evaluate("OC.setMiniView('orrery')")
+    assert wait(evaluate, "Boolean(document.querySelector('#miniAppearance-haloWidth')"
+                          ".closest('.mini-appearance-range')"
+                          "&&!document.querySelector('#miniAppearance-haloWidth')"
+                          ".closest('.mini-appearance-range').hidden)")
+    focus = evaluate("""(async()=>{
+      OrreryRail.openMiniAppearance(document.getElementById('gooAnchor'));
+      const initial=document.activeElement.id;
+      document.getElementById('miniAppearance-workingRingSpeed').focus();
+      await new Promise(requestAnimationFrame);
+      return [initial,document.activeElement.id];
+    })()""")
+    assert focus == ['miniAppearance-haloWidth', 'miniAppearance-workingRingSpeed']
+
+
+def test_working_ring_settings_normalize_saved_values(decode_browser):
+    _, evaluate = decode_browser
+    evaluate("""(()=>{
+      const key='oc-mini-appearance-v1';
+      localStorage.setItem(key,JSON.stringify({
+        workingRingSpeed:-500,workingRingOpacity:500,workingRingWidth:'invalid',
+      }));
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:[key]}}));
+    })()""")
+    settings = evaluate("""(()=>{%s
+      const inputs=[...document.querySelectorAll('#miniGraphAppearance [data-appearance^="workingRing"]')];
+      return {values:inputs.map(input=>input.valueAsNumber),ring:read('Default'),
+        playState:getComputedStyle(document.querySelector('#orrery .is-working .mini-motion-ring')).animationPlayState};
+    })()""" % GRAPH_RING_STYLE)
+    assert settings['values'] == [0, 100, 1.6]
+    assert settings['ring']['opacity'] == 1
+    assert settings['playState'] == 'paused'
+    evaluate("""(()=>{
+      OrreryRail.openMiniAppearance(document.getElementById('gooAnchor'));
+      document.querySelector('#miniGraphAppearance .mini-appearance-reset').click();
+    })()""")
+    assert evaluate("!OrreryRail.miniAppearanceChanged()")
+    restored = evaluate("(()=>{%s return read('Default');})()" % GRAPH_RING_STYLE)
+    assert restored['duration'] == pytest.approx(2.8 / .65, rel=1e-5)
+    assert restored['opacity'] == .9 and restored['stroke'] == 1.6
 
 
 def test_idle_agent_with_stale_decode_does_not_spin(decode_browser):
@@ -130,50 +275,35 @@ def test_rebuild_keeps_the_decode_ring_animating(decode_browser):
       const ring=document.querySelector('#orrery [data-agent="T16"] .mini-motion-ring');
       return {duration:parseFloat(getComputedStyle(ring).animationDuration)};
     })()""")
-    evaluate("""(()=>{
+    after = evaluate("""(async()=>{%s
       currentAgents=currentAgents.map(agent=>agent.name==='T16'
         ?{...agent,decode_tps:20}:agent);
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
-      return true;
-    })()""")
-    after = evaluate("""(async()=>{
+      const now=performance.now();
       const ring=document.querySelector('#orrery [data-agent="T16"] .mini-motion-ring');
       const animation=ring.getAnimations()[0];
-      const now=performance.now();
       const cs=getComputedStyle(ring);
-      const delay=parseFloat(cs.animationDelay)*1000;
-      // A new CSSAnimation can be pending until the browser commits its
-      // first frame. Wait for that handshake, not a fixed wall-clock delay.
-      const ready=animation&&await new Promise(resolve=>{
-        const timer=setTimeout(()=>resolve(false),2000);
-        animation.ready.then(()=>{clearTimeout(timer);resolve(true);},
-          ()=>{clearTimeout(timer);resolve(false);});
+      const phase={duration:parseFloat(cs.animationDuration),now,delay:parseFloat(cs.animationDelay)*1000};
+      if(!animation)return {...phase,spinning:false};
+      const samples=await withAnimationDeadline(async deadline=>{
+        await animation.ready;
+        const start=animation.currentTime,transform=getComputedStyle(ring).transform;
+        let end,afterTransform;
+        do{
+          await new Promise(requestAnimationFrame);
+          end=animation.currentTime;
+          afterTransform=getComputedStyle(ring).transform;
+        }while((!(end>start)||afterTransform===transform)&&performance.now()<deadline);
+        return {start,end,transform,afterTransform,spinning:animation.playState==='running'};
       });
-      const start=animation&&animation.currentTime;
-      const beforeTransform=getComputedStyle(ring).transform;
-      const deadline=performance.now()+2000;
-      let afterTransform=beforeTransform;
-      while(ready&&ring.isConnected&&performance.now()<deadline){
-        await new Promise(resolve=>setTimeout(resolve,20));
-        afterTransform=getComputedStyle(ring).transform;
-        if(animation.currentTime>start&&afterTransform!==beforeTransform)break;
-      }
-      return {duration:parseFloat(cs.animationDuration),start,now,delay,
-        end:animation&&animation.currentTime,transform:beforeTransform,
-        afterTransform,ready:Boolean(ready),connected:ring.isConnected,
-        spinning:Boolean(animation)&&animation.playState==='running'};
-    })()""")
+      return {...phase,...samples};
+    })()""" % ANIMATION_DEADLINE)
 
     assert after['duration'] != before['duration']
-    assert after['ready'] and after['connected'], after
     assert after['spinning']
     assert after['start'] is not None and after['end'] > after['start']
-    # renderMini rebuilds the SVG and supplies a negative animation-delay, so
-    # the new ring starts at the document's phase instead of jumping to 0deg.
-    # Do not bound the delay itself: it is -performance.now(), which is only
-    # relative to whenever this page loaded.
-    assert after['delay'] < 0, after
-    assert abs(-after['delay'] - after['now']) < 2000, after
+    # A per-agent negative delay carries the previous turn fraction forward.
+    assert -after['duration'] * 1000 <= after['delay'] <= 0, after
     assert after['transform'] != 'none'
     assert after['afterTransform'] != after['transform'], after
 
@@ -206,11 +336,11 @@ def test_planetarium_ring_uses_the_same_decode_values(decode_browser):
         evaluate('OrreryRail.closePlanetarium()')
 
     assert [rings[name]['duration'] for name in ('T4', 'T16', 'T100', 'T800', 'T1024')] == [
-        5.0, 3.86, 2.36, .65, .45]
+        4.6, 3.23, 1.43, .5, .5]
     assert all(ring['stroke'] == 2.0 for ring in rings.values())
     assert rings['RequestCodex'] == rings['T800']
     assert rings['RequestClaude'] == rings['T100']
-    assert rings['Default']['duration'] == 1.5
+    assert rings['Default']['duration'] == 2.8
     assert rings['Idle']['animation'] == 'none'
     assert not rings['Idle']['decode']
 
@@ -228,7 +358,7 @@ def test_left_pane_ring_uses_fresh_working_rates_and_static_width(decode_browser
     })()""" % ROSTER_RING)
 
     assert [rings[name]['duration'] for name in ('T4', 'T16', 'T100', 'T800', 'T1024')] == [
-        5.0, 3.86, 2.36, .65, .45]
+        4.6, 3.23, 1.43, .5, .5]
     assert rings['RequestCodex'] == rings['T800']
     assert rings['RequestClaude'] == rings['T100']
     assert rings['Default']['duration'] == 2.8
@@ -243,31 +373,40 @@ def test_left_pane_ring_uses_fresh_working_rates_and_static_width(decode_browser
 
 def test_left_pane_ring_rate_change_keeps_angle_and_changes_velocity(decode_browser):
     _, evaluate = decode_browser
-    result = evaluate("""(async()=>{%s
+    result = evaluate("""(async()=>{%s%s
       const name='T4';
       const animation=spin(name);
       await animation.ready;
       const sample=()=>({angle:angle(name),time:document.timeline.currentTime});
-      const wait=()=>new Promise(resolve=>setTimeout(resolve,90));
+      const wait=(from,period)=>withAnimationDeadline(async deadline=>{
+        let elapsed;
+        do{
+          await new Promise(requestAnimationFrame);
+          elapsed=document.timeline.currentTime-from.time;
+          // A full turn can look identical to a stopped ring.
+        }while((elapsed<90||Math.abs(elapsed-Math.round(elapsed/period)*period)<30)
+          &&performance.now()<deadline);
+      });
       const start=sample();
-      await wait();
+      await wait(start,4600);
       const slow=sample();
-      animation.currentTime=1250;
+      animation.currentTime=1150;
       const before=sample();
       liveRosterAgents=liveRosterAgents.map(agent=>agent.name===name?{...agent,decode_tps:1024}:agent);
       renderRoster();
       const after=sample();
-      await wait();
+      await wait(after,500);
       return {start,slow,before,after,fast:sample(),sameAnimation:spin(name)===animation};
-    })()""" % ROSTER_RING)
+    })()""" % (ROSTER_RING, ANIMATION_DEADLINE))
 
     assert result['sameAnimation']
     assert _angle_error(result['before']['angle'], 90) < 1
     assert _angle_error(result['after']['angle'], result['before']['angle']) < 1
-    for start, end, duration in [('start', 'slow', 5000), ('after', 'fast', 450)]:
+    for start, end, duration in [('start', 'slow', 4600), ('after', 'fast', 500)]:
         initial, final = result[start], result[end]
         elapsed = final['time'] - initial['time']
         assert elapsed >= 30
+        assert _angle_error(final['angle'], initial['angle']) > 2, result
         expected = initial['angle'] + 360 * elapsed / duration
         assert _angle_error(final['angle'], expected) < 2, result
 
@@ -284,13 +423,15 @@ def test_folded_parent_ring_keeps_its_angle_when_own_work_ends(decode_browser):
       patch({decode_tps:4});
       const animation=spin(name);
       await animation.ready;
-      animation.currentTime=1250;
+      animation.currentTime=1150;
       const before=angle(name);
       patch({act_state:'wait'});
       const style=getComputedStyle(arc(name));
+      const staticRingStyle=getComputedStyle(row(name).querySelector('.medal .ring'));
       return {before,after:angle(name),duration:style.animationDuration,
         sameAnimation:spin(name)===animation, working:row(name).classList.contains('working'),
-        foldedWorking:row(name).hasAttribute('data-folded-working'),shadow:style.boxShadow};
+        foldedWorking:row(name).hasAttribute('data-folded-working'),
+        ringShadow:style.boxShadow,shadow:staticRingStyle.boxShadow};
     })()""" % ROSTER_RING)
 
     assert result['foldedWorking'] and not result['working']
@@ -299,42 +440,57 @@ def test_folded_parent_ring_keeps_its_angle_when_own_work_ends(decode_browser):
     assert _angle_error(result['after'], result['before']) < 1
     assert float(result['duration'].removesuffix('s')) == 2.8
     assert result['shadow'] == 'none'
+    assert result['ringShadow'] == 'none'
 
 
 def test_left_pane_ring_pauses_and_resumes_at_the_same_angle_with_css(decode_browser):
     client, evaluate = decode_browser
-    state = """(()=>{%s
+    reader = ROSTER_RING + """
+    const sample=()=>{
       const name='T4';
       const style=getComputedStyle(arc(name));
-      return {angle:angle(name),shadow:style.boxShadow,playState:style.animationPlayState,
-        time:spin(name).currentTime};
-    })()""" % ROSTER_RING
+      const staticRingStyle=getComputedStyle(row(name).querySelector('.medal .ring'));
+      return {angle:angle(name),ringShadow:style.boxShadow,shadow:staticRingStyle.boxShadow,
+        playState:style.animationPlayState,time:spin(name).currentTime};
+    };
+    """
     evaluate("""(async()=>{%s
       await spin('T4').ready;
       spin('T4').currentTime=1250;
       return true;
     })()""" % ROSTER_RING)
-    before = evaluate(state)
-    assert before['playState'] == 'running' and before['shadow'] != 'none'
+    before = evaluate("""(()=>{%s return sample();})()""" % reader)
+    assert before['playState'] == 'running' and before['shadow'] != 'none' and before['ringShadow'] == 'none'
     client.call('Emulation.setEmulatedMedia', features=[
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
     try:
-        immediate = evaluate(state)
         # The CSS and glow change immediately. The Web Animations pause
         # finishes when the compositor reaches its next frame.
-        evaluate("""(async()=>{%s
-          await spin('T4').ready;
-          return true;
-        })()""" % ROSTER_RING)
-        frozen = evaluate(state)
-        time.sleep(.1)
-        still_frozen = evaluate(state)
+        immediate, frozen, still_frozen = evaluate("""(async()=>{%s%s
+          const immediate=sample();
+          return await withAnimationDeadline(async()=>{
+            await spin('T4').ready;
+            const frozen=sample(), start=document.timeline.currentTime;
+            while(document.timeline.currentTime-start<100)
+              await new Promise(requestAnimationFrame);
+            return [immediate,frozen,sample()];
+          });
+        })()""" % (reader, ANIMATION_DEADLINE))
     finally:
         client.call('Emulation.setEmulatedMedia', features=[
             {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
-    resumed = evaluate(state)
-    time.sleep(.1)
-    moving = evaluate(state)
+    resumed, moving = evaluate("""(async()=>{%s%s
+      const resumed=sample();
+      return await withAnimationDeadline(async deadline=>{
+        await spin('T4').ready;
+        let moving;
+        do{
+          await new Promise(requestAnimationFrame);
+          moving=sample();
+        }while(!(moving.time>resumed.time)&&performance.now()<deadline);
+        return [resumed,moving];
+      });
+    })()""" % (reader, ANIMATION_DEADLINE))
 
     assert immediate['playState'] == 'paused' and immediate['shadow'] == 'none'
     assert frozen == still_frozen

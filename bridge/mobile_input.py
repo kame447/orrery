@@ -19,16 +19,32 @@ import time
 import unicodedata
 from urllib.parse import unquote
 
-from question_screen import question_candidate, valid_choice
-from terminal_display import clean_terminal_text, mask_terminal_text
+from question_screen import dsh_approval_candidate, question_candidate, valid_choice
+from terminal_display import clean_terminal_text, mask_terminal_text, terminal_display
 
 CONTRACT='orrery-mobile-pane-v1'
+RECEIPT_HEADER='X-ORRERY-Mobile-Receipt'
+RECEIPT_OPERATIONS=frozenset({'commit','cancel','status'})
+APPROVAL_KINDS = ('permission', 'command', 'mcp')
 MAX_TEXT_BYTES=4096
-KEYS={'up':'Up','down':'Down','left':'Left','right':'Right','enter':'Enter','esc':'Escape'}
+KEYS={'up':'Up','down':'Down','left':'Left','right':'Right','enter':'Enter','esc':'Escape',
+      'tab':'Tab','backspace':'BSpace','ctrl-c':'C-c'}
+KEY_BURST_LIMIT=60
+KEY_BURST_SECONDS=5
+KEY_ERRORS=frozenset({'input_key_invalid','input_key_rate_limited','input_busy','input_disabled',
+    'input_choice_unavailable','input_target_changed','input_epoch_changed'})
 MAX_JSON_BYTES=16384
 MAX_CAPTURE_BYTES=65536
-MAX_PREVIEW_BYTES=12288
-MAX_PREVIEW_LINES=120
+# 200 rows x 220 CJK columns x 3 bytes = 132 KiB; leave room for ANSI and
+# wider panes. A paging snapshot keeps this much; older captured lines drop.
+MAX_PREVIEW_CAPTURE_BYTES=262144
+# tmux's default 2000 history rows at 800 CJK columns is about 4.8 MiB.
+# Read the full pane once at this bound, then keep only 256 KiB above.
+MAX_SNAPSHOT_CAPTURE_BYTES=16*1024*1024
+MAX_PREVIEW_BYTES=16384
+MAX_PREVIEW_LINES=200
+PREVIEW_LIMIT=re.compile(r'([0-9]{1,5})/([0-9]{1,5})\Z')
+SNAPSHOT=re.compile(r'[a-f0-9]{32}\Z')
 NAME=re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,95}\Z')
 REVISION=re.compile(r'[a-f0-9]{64}\Z')
 EPOCH=re.compile(r'[a-f0-9]{32}\Z')
@@ -38,11 +54,59 @@ class InputRefused(ValueError):pass
 
 def _matches(pattern,value):return isinstance(value,str) and pattern.fullmatch(value) is not None
 
+def valid_key(value):
+    return isinstance(value,str) and (value in KEYS or
+        len(value)==1 and unicodedata.category(value) not in {'Cc','Cf','Cs','Zl','Zp'})
+
 def encode_json(value):
     try:data=json.dumps(value,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode('utf-8')
     except (TypeError,ValueError,UnicodeError):raise InputRefused('input_json_invalid') from None
     if len(data)>MAX_JSON_BYTES:raise InputRefused('input_json_too_large')
     return data
+
+def _approval_preview(approval, envelope):
+    title = approval.get('title')
+    full_reason = approval.get('reason') or ''
+    reason = full_reason[:4096]
+    legacy_permission = approval['kind'] == 'permission' and approval.get('harness') != 'hermes'
+    visible_reason = reason if legacy_permission else terminal_display(reason)
+    message = 'Approval needs terminal review — the command is too long to review here'
+    incomplete = 'Approval needs terminal review — the complete request cannot be shown here'
+    if approval['state'] == 'ready':
+        body = approval['body']
+        choices = approval['choices']
+        # These prompts may contain credentials in the request or an option.
+        # Require the same text the Reader can show before enabling a choice.
+        display = [body, *(choice['label'] for choice in choices)]
+        exact = legacy_permission or (
+            visible_reason == reason == full_reason and all(terminal_display(text) == text for text in display))
+        if not exact:
+            message = incomplete
+        elif len(body.encode('utf-8')) <= 8192 and all(len(choice['label']) <= 400 for choice in choices):
+            ready = dict(state='ready', title=title, body=body, reason=reason, token=approval['token'],
+                         choices=choices, selected=approval['selected'], default=approval['default'])
+            try:
+                encode_json(dict(envelope, approval=ready))
+            except InputRefused:
+                message = incomplete
+            else:
+                return ready
+
+    terminal = dict(state='terminal', title=title, body='', reason=visible_reason,
+                    message=(approval.get('message') or message)[:512])
+    try:
+        encode_json(dict(envelope, approval=terminal))
+    except InputRefused as exc:
+        if str(exc) != 'input_json_too_large':
+            raise
+        terminal['reason'] = ''
+        room = MAX_JSON_BYTES - len(encode_json(dict(envelope, approval=terminal)))
+        ellipsis = '…'
+        # A JSON character can take up to six bytes when it is escaped.
+        limit = (room - len(ellipsis.encode('utf-8'))) // 6
+        if limit > 0:
+            terminal['reason'] = visible_reason[:limit] + ellipsis
+    return terminal
 
 def revision(value):return hashlib.sha256(encode_json(value)).hexdigest()
 
@@ -56,14 +120,39 @@ def terminal_text(lines, *, max_lines=40, max_bytes=6144):
     if len(raw)>max_bytes:text=raw[-max_bytes:].decode('utf-8','ignore')
     return text,shortened,removed
 
-def validate_text(value):
+def snapshot_lines(lines, *, limit=MAX_PREVIEW_CAPTURE_BYTES):
+    """One stable copy of a pane: newest bytes that fit, display-ready lines."""
+    if not isinstance(lines,list) or not all(isinstance(x,str) for x in lines):
+        raise InputRefused('preview_unavailable')
+    if not lines:return [],False,False
+    total=0;start=len(lines)
+    while start>0:
+        add=len(lines[start-1].encode('utf-8'))+1
+        if total+add>limit:break
+        total+=add;start-=1
+    if start==len(lines):start=len(lines)-1
+    kept=list(lines[start:]);clipped=start>0
+    if kept and len(kept[0].encode('utf-8'))>limit:
+        kept=[kept[0].encode('utf-8')[-limit:].decode('utf-8','ignore')];clipped=True
+    original='\n'.join(kept)
+    text=clean_terminal_text(original).replace('\t','')
+    removed=text!=original
+    text=mask_terminal_text(text)
+    return (text.split('\n') if kept else []),clipped,removed
+
+def validate_text(value, *, allow_newline=False):
     if not isinstance(value,str) or not value or not value.strip():
         raise InputRefused('input_text_invalid')
     try: raw=value.encode('utf-8',errors='strict')
     except UnicodeError: raise InputRefused('input_text_invalid') from None
     forbidden='\u2028\u2029\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069'
-    if (len(raw)>MAX_TEXT_BYTES or any(unicodedata.category(c) in {'Cc','Cs'} or c in forbidden for c in value)):
+    if len(raw)>MAX_TEXT_BYTES:
         raise InputRefused('input_text_invalid')
+    for c in value:
+        if c == '\n' and allow_newline:
+            continue
+        if unicodedata.category(c) in {'Cc','Cs'} or c in forbidden:
+            raise InputRefused('input_text_invalid')
     return raw
 
 @contextlib.asynccontextmanager
@@ -114,15 +203,16 @@ async def _deadline(deadline):
 
 
 async def confirmed_key(bridge,pane_id,key,*,admission,valid,claim,deadline=None):
-    """Send one whitelisted tmux key; return accepted/refused/unknown."""
+    """Send a named key or one literal character after pane admission."""
     from control_server import make_tmux_command
-    name=KEYS.get(key) if isinstance(key,str) else None
-    if name is None:return 'refused'
+    if not valid_key(key):return 'refused'
+    name=KEYS.get(key)
     started=False;deadline=time.monotonic()+5 if deadline is None else deadline
     try:
         if not isinstance(pane_id,str) or not re.fullmatch(r'%[0-9]+',pane_id):return 'refused'
         if deadline<=time.monotonic() or deadline>time.monotonic()+5.01 or not valid():return 'refused'
-        command=['send-keys','-t',pane_id,name]
+        command=['send-keys','-t',pane_id]
+        command += [name] if name else ['-l','--',key]
         incarnation=bridge._incarnation
         async with _deadline(deadline):
             async with bridge._write_lock:
@@ -136,7 +226,7 @@ async def confirmed_key(bridge,pane_id,key,*,admission,valid,claim,deadline=None
                     future=asyncio.get_running_loop().create_future()
                     bridge._pending_blocks.append(future)
                     started=True
-                    await bridge._write_master((make_tmux_command(command)+'\n').encode('ascii'))
+                    await bridge._write_master((make_tmux_command(command)+'\n').encode('utf-8'))
             result=await asyncio.wait_for(future,3)
             return 'accepted' if result.ok else 'unknown'
     except (Exception,asyncio.CancelledError):
@@ -330,10 +420,11 @@ class InputCoordinator:
         self.fresh=getattr(resolver,'fresh',False)
         self.epoch=secrets.token_hex(16);self.choices={};self.intents={};self.busy=set();self.rates={};self.previews=set()
 
-    def _finish(self,row,state):
+    def _finish(self,row,state,error=None):
         timer=row.pop('timer',None)
         if timer is not None:timer.cancel()
         row.update(state=state,text=None,descriptor=None,finished=self.clock())
+        if error:row['error']=error
         row.pop('question',None)
 
     def _prune(self):
@@ -363,8 +454,13 @@ class InputCoordinator:
 
     @staticmethod
     def _public(row):
-        return dict(contract=CONTRACT,epoch=row['epoch'],intent=row['intent'],target=dict(row['target']),
-                    state='pending' if row['state']=='dispatching' else row['state'])
+        value = dict(contract=CONTRACT,epoch=row['epoch'],intent=row['intent'],target=dict(row['target']),
+                     state='pending' if row['state']=='dispatching' else row['state'])
+        if row.get('mode') == 'steer':
+            value['mode'] = 'steer'
+        if row.get('error'):
+            value['error'] = row['error']
+        return value
 
     def _reply(self,**value):
         result=dict(contract=CONTRACT,epoch=self.epoch,**value);encode_json(result);return result
@@ -384,8 +480,9 @@ class InputCoordinator:
         return await asyncio.wait_for(asyncio.to_thread(self.resolver.read,row['bridge'],row['pane_id'],deadline),
                                       max(.001,deadline-time.monotonic()))
 
-    async def request(self,operation,payload, *, expanded_preview=False, attachment_label=None,
-                      session_capability=False, session_resume_capability=False, managed_send=False, permission_batch=False):
+    async def request(self,operation,payload, *, expanded_preview=False, preview_lines=None, preview_bytes=None,
+                      attachment_label=None, session_capability=False, session_resume_capability=False,
+                      managed_send=False, permission_batch=False, steer_capability=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
                 'image':{'choice','revision','image'},'file':{'choice','revision','file'},
@@ -397,13 +494,39 @@ class InputCoordinator:
             if valid(session_request):fields['session']=set(session_request)
         if operation=='prepare' and isinstance(payload,dict) and 'question' in payload:
             fields['prepare'].add('question')
+        steer = operation == 'prepare' and isinstance(payload, dict) and 'mode' in payload
+        if steer:
+            from pane_submission import plain_steer_text
+
+            if (not steer_capability or payload['mode'] != 'steer' or 'question' in payload
+                    or not plain_steer_text(payload.get('text'))):
+                raise InputRefused('input_request_invalid')
+            fields['prepare'].add('mode')
         if self.fresh and operation=='targets' and isinstance(payload,dict) and ('mail_instance_id' in payload or 'mail_agent_id' in payload):
             fields['targets']|={'mail_instance_id','mail_agent_id'}
             if not _matches(EPOCH,payload.get('mail_instance_id')) or not _integer(payload.get('mail_agent_id')):
                 raise InputRefused('input_target_invalid')
         common={'contract','owner','reader_epoch'}|({'epoch'} if operation!='capability' else set())
-        if (operation not in fields or not isinstance(payload,dict) or set(payload)!=common|fields[operation]
+        required=common|fields[operation] if operation in fields else set()
+        optional={'offset','snapshot','lines','bytes'} if operation=='preview' else set()
+        if (operation not in fields or not isinstance(payload,dict) or not required<=set(payload)
+                or not set(payload)<=required|optional
                 or payload.get('contract')!=CONTRACT or not _matches(EPOCH,payload.get('reader_epoch'))):raise InputRefused('input_request_invalid')
+        offset=0
+        requested_snapshot=None
+        paging=operation=='preview' and ('offset' in payload or 'snapshot' in payload)
+        if operation=='preview':
+            offset=payload.get('offset',0);requested_snapshot=payload.get('snapshot')
+            max_lines=payload.get('lines',preview_lines if preview_lines is not None else
+                                  (MAX_PREVIEW_LINES if expanded_preview else 40))
+            max_bytes=payload.get('bytes',preview_bytes if preview_bytes is not None else
+                                  (MAX_PREVIEW_BYTES if expanded_preview else 6144))
+            if (type(max_lines) is not int or not 1<=max_lines<=MAX_PREVIEW_LINES
+                    or type(max_bytes) is not int or not 4<=max_bytes<=MAX_PREVIEW_BYTES
+                    or paging and (type(offset) is not int or not 0<=offset<=1000000
+                                   or requested_snapshot is not None
+                                   and not _matches(SNAPSHOT,requested_snapshot))):
+                raise InputRefused('input_request_invalid')
         owner=payload.get('owner')
         if (not isinstance(owner,str) or not 1<=len(owner)<=254 or not owner.isascii()
                 or any(ord(c)<=32 or ord(c)>=127 for c in owner)):raise InputRefused('input_request_invalid')
@@ -411,6 +534,7 @@ class InputCoordinator:
         if operation=='capability':
             features={'session_controls':True} if session_capability and self.session_controls is not None else {}
             if features and session_resume_capability:features['session_resume']=True
+            if steer_capability:features['steer']=True
             return self._reply(api=34 if self.fresh else 31,enabled=self.enabled,
                 supported='fresh-managed-pane' if self.fresh else 'legacy-managed-pane',ack='tmux-command-accepted',**features)
         if payload['epoch']!=self.epoch:raise InputRefused('input_epoch_changed')
@@ -487,16 +611,20 @@ class InputCoordinator:
             return self._reply(targets=targets,truncated=len(targets)<len(bridge.panes))
         if operation=='keys':
             key=payload['key']
-            if not isinstance(key,str) or key not in KEYS:raise InputRefused('input_key_invalid')
+            if not valid_key(key):raise InputRefused('input_key_invalid')
             row=await self._choice(payload['choice'],scope)
             deadline=time.monotonic()+3
             proof=await self._read(row,deadline)
             if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(payload['choice']) is not row
-                    or row['proof'] is None or proof!=row['proof'] or payload['revision']!=revision(proof)):
+                    or row['proof'] is None or payload['revision']!=revision(proof)):
                 raise InputRefused('input_target_changed')
             target=dict(row['target'],revision=revision(proof))
             busy=(id(row['bridge']),row['incarnation'],row['pane_id'])
             if busy in self.busy:raise InputRefused('input_busy')
+            # Typing uses a short burst budget independent of prompt and interrupt limits.
+            rate_key=(*busy,'keys')
+            times=[t for t in self.rates.get(rate_key,[]) if self.clock()-t<KEY_BURST_SECONDS]
+            if len(times)>=KEY_BURST_LIMIT:raise InputRefused('input_key_rate_limited')
             descriptor={k:row[k] for k in ('bridge','pane_id','name','incarnation','ref')}
             descriptor['proof']=proof
             self.busy.add(busy);claimed=False
@@ -504,9 +632,7 @@ class InputCoordinator:
             def claim():
                 nonlocal claimed
                 if claimed or not valid():return False
-                times=[t for t in self.rates.get(busy,[]) if self.clock()-t<60]
-                if len(times)>=30:return False
-                claimed=True;self.rates[busy]=times+[self.clock()];return True
+                claimed=True;self.rates[rate_key]=times+[self.clock()];return True
             try:
                 outcome=await confirmed_key(row['bridge'],row['pane_id'],key,
                     admission=lambda deadline:self.resolver.admission(descriptor,deadline),
@@ -560,62 +686,140 @@ class InputCoordinator:
                 raise
             if operation=='preview':
                 try:
-                    max_lines,max_bytes=(MAX_PREVIEW_LINES,MAX_PREVIEW_BYTES) if expanded_preview else (40,6144)
-                    options={'max_lines':max_lines} if expanded_preview else {}
-                    result=await row['bridge'].capture_mobile_preview(row['pane_id'],proof['height'],deadline=deadline,**options)
-                    after=await self._read(row,deadline)
-                    if (not self.enabled or after!=proof or self.choices.get(key) is not row or self.clock()>=row['expires']
-                            or await self._bridge(row) is not row['bridge']):raise InputRefused('input_target_changed')
-                    text,truncated,controls=terminal_text(result.lines,max_lines=max_lines,max_bytes=max_bytes)
-                    value=self._reply(target=target,text='',truncated=truncated,controls_removed=controls,
-                        observed_at=int(time.time()),max_lines=max_lines,max_bytes=max_bytes)
-                    row['question']=None
-                    if self.approval_for and question_candidate(text):
-                        owner=row.setdefault('question_owner',object())
-                        refreshed = row['question_refresh'] = asyncio.Event()
-                        try:
-                            question=await self.approval_for(row['bridge']).inspect(row['pane_id'],owner)
-                        finally:
-                            row.pop('question_refresh', None)
-                            refreshed.set()
-                        if question.get('state')=='ready' and question.get('kind')=='question':
-                            row['question']=question
-                            value['question']={k:question[k] for k in
-                                ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
-                        elif question.get('kind')=='permission':
-                            if question.get('state')=='ready' and len(question.get('body','').encode('utf-8'))<=8192:
-                                row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
-                                value['approval']=dict(state='ready',token=question['token'],
-                                    title=question.get('title'),body=question['body'],
-                                    reason=(question.get('reason') or '')[:4096],
-                                    choices=question['choices'],selected=question.get('selected'),
-                                    default=question.get('default'))
-                            elif question.get('state')=='terminal' or question.get('state')=='ready':
-                                value['approval']=dict(state='terminal',title=question.get('title'),
-                                    reason=(question.get('reason') or '')[:4096],
-                                    message=(question.get('message') or 'Approval needs terminal review — the command is too long to review here')[:512],
-                                    body='')
-                    # Fit the complete serialized envelope, including escaped quotes.
-                    budget=MAX_JSON_BYTES-len(encode_json(value))
-                    size=lambda tail:len(json.dumps(tail,ensure_ascii=False).encode('utf-8'))-2
-                    if size(text)>budget:
-                        low,high=0,len(text)
+                    if not paging:
+                        want_history='lines' in payload or 'bytes' in payload
+                        read_history=getattr(row['bridge'],'read_mobile_history_size',None)
+                        history_size=(await read_history(row['pane_id'],deadline=deadline)
+                                      if want_history and read_history is not None else None)
+                        result=await row['bridge'].capture_mobile_preview(
+                            row['pane_id'],proof['height'],deadline=deadline,max_lines=max_lines)
+                        after=await self._read(row,deadline)
+                        if (not self.enabled or after!=proof or self.choices.get(key) is not row
+                                or self.clock()>=row['expires']
+                                or await self._bridge(row) is not row['bridge']):
+                            raise InputRefused('input_target_changed')
+                        text,truncated,controls=terminal_text(result.lines,max_lines=max_lines,max_bytes=max_bytes)
+                        fields_=dict(target=target,text='',truncated=truncated,controls_removed=controls,
+                            observed_at=int(time.time()),max_lines=max_lines,max_bytes=max_bytes)
+                        # Older relays validate the tail reply without new keys.
+                        # A client that sends the limits in the body opts in.
+                        if want_history:fields_['history']=bool((history_size or 0)>0)
+                        value=self._reply(**fields_)
+                        row['question']=None
+                        if self.approval_for and (question_candidate(text) or dsh_approval_candidate(text)):
+                            owner=row.setdefault('question_owner',object())
+                            refreshed = row['question_refresh'] = asyncio.Event()
+                            try:
+                                question=await self.approval_for(row['bridge']).inspect(row['pane_id'],owner)
+                            finally:
+                                row.pop('question_refresh', None)
+                                refreshed.set()
+                            if question.get('state')=='ready' and question.get('kind')=='question':
+                                row['question']=question
+                                value['question']={k:question[k] for k in
+                                    ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
+                            elif question.get('kind') in APPROVAL_KINDS and question.get('state') in ('ready','terminal'):
+                                value['approval']=_approval_preview(question,value)
+                                if value['approval']['state']=='ready':
+                                    row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
+                        # Keep the old tail path: the newest bytes win even when
+                        # the final line itself is longer than max_bytes.
+                        budget=MAX_JSON_BYTES-len(encode_json(value))
+                        size=lambda tail:len(json.dumps(tail,ensure_ascii=False).encode('utf-8'))-2
+                        if size(text)>budget:
+                            low,high=0,len(text)
+                            while low<high:
+                                middle=(low+high+1)//2
+                                if size(text[-middle:])<=budget:low=middle
+                                else:high=middle-1
+                            text=text[-low:] if low else ''
+                            value['truncated']=True
+                        value['text']=text
+                        encode_json(value)
+                        row['proof']=proof;row['expires']=self.clock()+30
+                        return value
+
+                    # A page comes from one stable copy, never from a moving
+                    # pane bottom. A new or unknown snapshot replaces the old.
+                    current=row.get('snapshot')
+                    reuse=current is not None and requested_snapshot==current['id']
+                    if not reuse:
+                        raw=await row['bridge'].capture_mobile_snapshot(row['pane_id'],deadline=deadline)
+                        after=await self._read(row,deadline)
+                        if (not self.enabled or after!=proof or self.choices.get(key) is not row
+                                or self.clock()>=row['expires']
+                                or await self._bridge(row) is not row['bridge']):
+                            raise InputRefused('input_target_changed')
+                        lines,clipped,controls=snapshot_lines(raw.lines)
+                        clipped=clipped or bool(getattr(raw,'clipped',False))
+                        current={'id':secrets.token_hex(16),'lines':lines,'clipped':clipped,'controls':controls}
+                        row['snapshot']=current
+                        offset=0
+                    else:
+                        after=await self._read(row,deadline)
+                        if (not self.enabled or after!=proof or self.choices.get(key) is not row
+                                or self.clock()>=row['expires']
+                                or await self._bridge(row) is not row['bridge']):
+                            raise InputRefused('input_target_changed')
+                        controls=current['controls']
+                    total=len(current['lines']);offset=min(offset,total);base_offset=offset
+                    start=total-offset;index=start-1;selected=[];used=0;truncated=False
+                    while index>=0 and len(selected)<max_lines:
+                        line=current['lines'][index];raw=line.encode('utf-8')
+                        extra=len(raw)+(1 if selected else 0)
+                        if used+extra>max_bytes:
+                            if not selected:
+                                # One line can be larger than the whole page.
+                                # Return its tail and consume that line.
+                                selected=[raw[-max_bytes:].decode('utf-8','ignore')]
+                                used=max_bytes;truncated=True;index-=1
+                            else:
+                                truncated=True
+                            break
+                        selected.append(line);used+=extra;index-=1
+                    selected.reverse()
+                    at_top=index<0
+                    # The JSON envelope is separate from the page byte cap.
+                    # Build the final value (including its offset) before
+                    # deciding whether it fits; dropping a line changes offset.
+                    def page_value():
+                        return dict(contract=CONTRACT,epoch=self.epoch,target=target,
+                            text='\n'.join(selected),truncated=truncated,controls_removed=controls,
+                            observed_at=int(time.time()),max_lines=max_lines,max_bytes=max_bytes,
+                            snapshot=current['id'],offset=min(total,base_offset+len(selected)),
+                            at_top=at_top,clipped=current['clipped'])
+                    def wire_size(candidate):
+                        return len(json.dumps(candidate,separators=(',',':'),ensure_ascii=False,
+                                              allow_nan=False).encode('utf-8'))
+                    while True:
+                        value=page_value()
+                        if wire_size(value)<=MAX_JSON_BYTES:break
+                        truncated=True
+                        if len(selected)>1:
+                            selected.pop(0);at_top=False;continue
+                        if not selected:break
+                        line=selected[0];low,high=0,len(line)
                         while low<high:
                             middle=(low+high+1)//2
-                            if size(text[-middle:])<=budget:low=middle
+                            candidate=dict(contract=CONTRACT,epoch=self.epoch,target=target,
+                                text=line[-middle:] if middle else '',truncated=True,
+                                controls_removed=controls,observed_at=int(time.time()),
+                                max_lines=max_lines,max_bytes=max_bytes,snapshot=current['id'],
+                                offset=min(total,base_offset+1),at_top=at_top,
+                                clipped=current['clipped'])
+                            if wire_size(candidate)<=MAX_JSON_BYTES:low=middle
                             else:high=middle-1
-                        text=text[-low:] if low else ''
-                        value['truncated']=True
-                    value['text']=text
+                        selected=[line[-low:] if low else '']
+                        break
+                    value=page_value()
                     encode_json(value)
-                    row['proof']=proof
-                    # A foreground preview lease can renew. Prepared Review
-                    # proof/text and its independent 30s expiry never renew.
-                    row['expires']=self.clock()+30
+                    row['proof']=proof;row['expires']=self.clock()+30
                     return value
                 finally:self.previews.discard(preview_key)
-            validate_text(payload['text'])
+            validate_text(payload['text'], allow_newline=not steer and 'question' not in payload)
             answer=None
+            if steer and (row.get('question') is not None or row.get('question_refresh') is not None):
+                raise InputRefused('input_target_changed')
             # The next poll may still be inspecting the card the reader tapped.
             # Compare its token only after the replacement card has been published.
             refresh = row.get('question_refresh')
@@ -649,7 +853,7 @@ class InputCoordinator:
                         raise InputRefused('input_request_invalid')
                     text=None
                 answer=dict(choice,owner=row['question_owner'],text=text,
-                            permission=question.get('kind')=='permission')
+                            permission=question['kind'] in APPROVAL_KINDS)
             if (row['proof'] is None or not _matches(REVISION,payload['revision'])
                     or payload['revision']!=target['revision']):raise InputRefused('input_target_changed')
             self._prune()
@@ -658,6 +862,8 @@ class InputCoordinator:
             descriptor={k:row[k] for k in ('bridge','pane_id','proof','name','incarnation','ref')}
             pending=dict(intent=intent,confirmation=confirmation,epoch=self.epoch,scope=scope,target=target,
                 descriptor=descriptor,text=payload['text'],state='prepared',expires=now+30,cancelled=False,finished=now)
+            if steer:
+                pending['mode'] = 'steer'
             if answer is not None:
                 pending['question']=answer
             self.intents[intent]=pending
@@ -668,6 +874,8 @@ class InputCoordinator:
             return dict(self._public(pending),confirmation=confirmation,expires_in=30,text=payload['text'])
         intent=payload['intent'];row=self.intents.get(intent) if _matches(REVISION,intent) else None
         if row is None or row['scope']!=scope:raise InputRefused('input_intent_unavailable')
+        if row.get('mode') == 'steer' and not steer_capability:
+            raise InputRefused('input_intent_unavailable')
         if operation=='cancel':
             row['cancelled']=True
             if row['state']=='prepared':self._finish(row,'cancelled')
@@ -675,9 +883,9 @@ class InputCoordinator:
         if operation=='status':return self._public(row)
         if not _matches(REVISION,payload['confirmation']) or not secrets.compare_digest(payload['confirmation'],row['confirmation']):raise InputRefused('input_confirmation_invalid')
         if row['state']!='prepared':return self._public(row)
-        if not self.enabled:self._finish(row,'refused');return self._public(row)
+        if not self.enabled:self._finish(row,'refused','input_disabled');return self._public(row)
         descriptor=row['descriptor'];key=(id(descriptor['bridge']),descriptor['incarnation'],descriptor['pane_id'])
-        if key in self.busy:self._finish(row,'refused');return self._public(row)
+        if key in self.busy:self._finish(row,'refused','input_busy');return self._public(row)
         self.busy.add(key);row['state']='pending';claimed=False
         def valid():return self.enabled and not row['cancelled'] and self.clock()<row['expires'] and row['state'] in {'pending','dispatching'}
         def claim():
@@ -686,9 +894,11 @@ class InputCoordinator:
             times=[t for t in self.rates.get(key,[]) if self.clock()-t<60]
             if len(times)>=6:return False
             claimed=True;self.rates[key]=times+[self.clock()];row['state']='dispatching';return True
+        diagnostics={}
         try:
             bridge=await self._bridge(descriptor)
-            if bridge is not descriptor['bridge'] or not valid():outcome='refused'
+            if bridge is not descriptor['bridge'] or not valid():
+                outcome='refused';diagnostics['reason']='input_target_changed'
             elif question:=row.get('question'):
                 async def check():
                     return valid() and await self._read(descriptor,time.monotonic()+3)==descriptor['proof']
@@ -707,9 +917,16 @@ class InputCoordinator:
             else:
                 outcome=await bridge.send_confirmed_input(descriptor['pane_id'],row['text'],
                     admission=lambda deadline:self.resolver.admission(descriptor,deadline),valid=valid,claim=claim,
-                    deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())))
-            self._finish(row,outcome if outcome in {'accepted','refused','unknown'} else 'unknown')
-        except (Exception,asyncio.CancelledError):self._finish(row,'unknown' if claimed else 'refused')
+                    deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())),
+                    diagnostics=diagnostics,**({'mode': 'steer'} if row.get('mode') == 'steer' else {}))
+            # Claiming the intent reserves one attempt. The sender can still
+            # verify a refusal before dispatching any keys.
+            if outcome not in {'accepted','refused','drafted','unknown'}:
+                outcome='unknown'
+            reason=diagnostics.get('reason') or 'terminal-unavailable'
+            self._finish(row,outcome,None if outcome=='accepted' else reason)
+        except (Exception,asyncio.CancelledError):
+            self._finish(row,'unknown' if claimed else 'refused','terminal-unavailable')
         finally:row['text']=None;row['descriptor']=None;self.busy.discard(key)
         return self._public(row)
 
@@ -753,8 +970,14 @@ def install_routes(app,coordinator):
         except (Exception,asyncio.CancelledError):
             return reply({'error':'input_request_invalid'},400)
         limits=request.headers.getall('X-ORRERY-Mobile-Preview',[])
-        if limits and (operation!='preview' or limits!=['120/12288']):
-            return reply({'error':'input_request_denied'},403)
+        preview_lines=preview_bytes=None
+        if limits:
+            match=PREVIEW_LIMIT.fullmatch(limits[0]) if len(limits)==1 and operation=='preview' else None
+            if match is None:
+                return reply({'error':'input_request_denied'},403)
+            preview_lines,preview_bytes=(int(match[1]),int(match[2]))
+            if (not 1<=preview_lines<=MAX_PREVIEW_LINES or not 4<=preview_bytes<=MAX_PREVIEW_BYTES):
+                return reply({'error':'input_request_denied'},403)
         labels=request.headers.getall('X-ORRERY-Attachment-Label',[])
         if labels and (operation not in attachment_limits or payload.get(operation) is None or len(labels)!=1
                        or not re.fullmatch(r'(?:[A-Za-z0-9._~-]|%[A-Fa-f0-9]{2}){1,3072}',labels[0])):
@@ -771,16 +994,32 @@ def install_routes(app,coordinator):
         managed_send=request.headers.getall('X-ORRERY-Mobile-Managed-Send',[])
         if managed_send and (operation!='session' or managed_send!=['1']):
             return reply({'error':'input_request_denied'},403)
+        steer_capability = request.headers.getall('X-ORRERY-Mobile-Steer', [])
+        if steer_capability and (operation not in {'capability','prepare','commit','status','cancel'}
+                                 or steer_capability != ['1']):
+            return reply({'error':'input_request_denied'},403)
+        receipt = request.headers.getall(RECEIPT_HEADER, [])
+        if receipt and (operation not in RECEIPT_OPERATIONS or receipt != ['1']):
+            return reply({'error':'input_request_denied'},403)
         try:
-            options={'expanded_preview':True} if limits else {}
+            options={'preview_lines':preview_lines,'preview_bytes':preview_bytes} if limits else {}
             if labels:options['attachment_label']=unquote(labels[0],errors='strict')[:256]
             if session_capability:options['session_capability']=True
             if permission_batch:options['permission_batch']=True
             if session_resume:options['session_resume_capability']=True
             if managed_send:options['managed_send']=True
-            return reply(await coordinator.request(operation,payload,**options))
+            if steer_capability:options['steer_capability']=True
+            value=await coordinator.request(operation,payload,**options)
+            if operation in RECEIPT_OPERATIONS and not receipt:
+                # Older relays validate an exact response schema. Preserve
+                # their safe unknown state for a verified, unsubmitted draft.
+                value.pop('error',None)
+                if value['state']=='drafted':value['state']='unknown'
+            return reply(value)
         except InputRefused as error:
-            reason=str(error) if operation in attachment_limits and str(error).startswith(operation+'_') else 'input_unavailable'
+            code=str(error)
+            reason=code if (operation in attachment_limits and code.startswith(operation+'_')
+                            or operation=='keys' and code in KEY_ERRORS) else 'input_unavailable'
             return reply({'error':reason},403)
         except Exception:
             return reply({'error':'input_unavailable'},503)

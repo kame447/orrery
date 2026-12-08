@@ -45,9 +45,9 @@ Pick one provider and one harness, such as OpenCode Go + dsh. You can install bo
 
 **A Local configuration that stores and references no key is not currently supported by ORRERY.** Both harness paths require a reference to a key saved in the OS. Do not invent a dummy key for a server without authentication. Obtain a compatible endpoint with authentication before continuing with this guide.
 
-**Verification status:** API launch paths are implemented for macOS and Linux/Ubuntu WSL in legacy mode. Native Windows API launching is outside this scope. Not every DeepSeek/Local × dsh/Hermes combination has been verified from a fresh installation using the standard examples. WSL in particular needs a working keyring, GUI prompts and services using the same user's bus. A visible catalog entry does not prove key storage, API access, Mail delivery, exit or resume.
+**Verification status:** API launch paths are implemented for macOS and Linux/Ubuntu WSL in the standard runtime mode (legacy mode, as opposed to global mode). Native Windows API launching is outside this scope. On real Ubuntu WSL, OpenCode Go × dsh has been verified through Secret Service credential lookup, launching a child with a real key, running a task, an ORRERY Mail round-trip, and exit. End-to-end verification from a fresh installation using the standard examples—covering live connection, Mail round-trips, exit, and resume—remains unverified for the remaining combinations (OpenCode Go × Hermes, DeepSeek × dsh/Hermes, and Local × dsh/Hermes). WSL still requires OS-side setup for a working keyring, GUI prompts, and services sharing the same user's bus. A visible catalog entry does not prove key storage, API access, Mail delivery, exit, or resume.
 
-This is separate from your Claude Code or Codex login. API launching currently supports the [documented combinations](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.en.md) using ORRERY Mail's legacy connection mode. Global mode is a different Mail connection mode and is outside this guide's scope. Ask your agent if you are unsure which is active; do not switch modes merely to follow this guide.
+This is separate from your Claude Code or Codex login. API launching currently supports the [documented combinations](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.en.md) using ORRERY Mail's standard runtime mode. Global mode is a different Mail connection mode and is outside this guide's scope. Ask your agent if you are unsure which is active; do not switch modes merely to follow this guide.
 
 ## 2. Install the harnesses
 
@@ -77,6 +77,8 @@ command -v node
 
 If Node is missing or too old, install a suitable version from the [official Node.js distribution](https://nodejs.org/en/download) before continuing. ORRERY does not download Node itself. Then run this in the **same terminal, inside the Telemetry checkout**:
 
+At present, use the official Node.js distribution (tarball) when installing `dsh`; Homebrew's Node fails.
+
 ```bash
 ./scripts/install.sh --keep-mail --enable-dsh --enable-hermes --dsh-node "$(command -v node)"
 ```
@@ -103,6 +105,26 @@ The bundled DeepSeek settings already contain `https://api.deepseek.com/anthropi
 ### Local / Strata
 
 Ask the server administrator for its URL, exact model ID, API format and server-specific access key. Its key is separate from a DeepSeek API key. Do not guess that the keys match or that the URL needs a `/v1` suffix. Check the harness-specific requirements above, then use the [Local configuration field table](https://github.com/gyroid-eth/orrery-telemetry/blob/master/examples/native-harnesses/README.en.md#switching-to-local--strata).
+
+<a id="remote-local-server"></a>
+
+#### Use a Local server on another machine
+
+The Local LLM server can run on the same machine as ORRERY or on another machine, such as a Windows PC or a Linux computer. The dsh or Hermes child runs on the ORRERY machine and sends model requests to the configured API URL. You can use the model host without installing ORRERY there or connecting over SSH for each request.
+
+1. Configure the LLM server to listen on its LAN or VPN address (for example, on Tailscale). A server listening only on localhost is unreachable from another machine.
+2. Allow connections to the API port from that LAN or VPN in the model host's firewall.
+3. From the ORRERY machine, request the server's documented model list URL using its required authentication method and access key. Check that it returns the list. Use `/v1/models` if the server's documentation specifies that path.
+
+A credential reference is required. Hermes requires HTTPS, and dsh also accepts compatible HTTP APIs. Check that an API advertised as OpenAI-compatible matches your harness. You can run the LLM server on a Windows PC while ORRERY API launching remains scoped to the standard runtime mode on macOS and Linux, including Ubuntu WSL. See the [connection requirements and verification status](#1-choose-a-provider-and-a-harness).
+
+When the server runs inference itself, model conversation traffic stays between the ORRERY machine and the server. If you enable web search, the configured search service receives the search terms. Claude Code and Codex children still connect to their respective services. See [web search configuration (Japanese)](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.md#native-の-web_search).
+
+**When a LAN Local server is unreachable from macOS:** On macOS, the background dashboard service started by `launchd` can fail to reach a Local server on the LAN (for example with `EHOSTUNREACH` / `No route to host`, with no log on the server and no change after toggling System Settings → Privacy & Security → Local Network). This is suspected to be macOS's Local Network restriction (unconfirmed).
+
+- **How to check**: If the server responds from Terminal (such as `curl`) yet models do not appear in NEW AGENT, suspect this issue.
+- **Workaround**: Connect both computers with Tailscale, have the Local server listen on its Tailscale address, and put that Tailscale IP in the manifest's `urls`.
+- **Firewall**: On the server host, allow only the API port (for example, `8080`) from Tailscale's address range (`100.64.0.0/10`).
 
 ### OpenCode Go
 

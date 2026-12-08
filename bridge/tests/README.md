@@ -73,31 +73,27 @@ absent.
 ## CI and release verification
 
 During the shadow rollout, the `tests` job runs the full suite for each pull
-request and logs the proposed selection. A push to `master` also runs the full
-suite.
+request and logs the proposed selection. A push to `master`, a weekly run,
+or a manual dispatch also runs the full suite.
 
-On the fork, weekly full-suite runs and manual dispatches require the version of
-`tests.yml` with `schedule` and `workflow_dispatch` on the default branch
-(`master`). After a merge to `sync/full-upstream-align-20261129`, the weekly
-schedule stays pending until that workflow reaches `master`.
-
-Before publishing, set `--ref` to the fork branch or tag that points to the exact
-SHA you plan to publish and has `workflow_dispatch` in `tests.yml`. From a
-checkout of that commit:
+Before publishing, dispatch `tests.yml` for the branch or tag containing the
+release candidate. Use the exact commit intended for publication. For example,
+from a checkout of that commit:
 
 ```sh
-release_repo=kame447/orrery
-release_ref=master  # Set this to the candidate branch or tag in this repository.
+upstream_repo=OWNER/REPO  # Set this to the upstream GitHub repository.
+release_ref=master  # Set this to the candidate branch or tag on upstream.
 release_sha=$(git rev-parse HEAD)
-gh workflow run tests.yml -R "$release_repo" --ref "$release_ref"
-gh run list -R "$release_repo" --workflow tests.yml \
+gh workflow run tests.yml -R "$upstream_repo" --ref "$release_ref"
+gh run list -R "$upstream_repo" --workflow tests.yml \
   --event workflow_dispatch --commit "$release_sha"
 ```
 
-Use the run ID from the matching dispatch with `gh run watch RUN_ID -R
-"$release_repo" --exit-status`. Publish only after the full run succeeds for
-that SHA. If the branch advances before dispatch, dispatch the correct ref and
-check the resulting run against the intended SHA again.
+Use the run ID from the matching dispatch with
+`gh run watch RUN_ID -R "$upstream_repo" --exit-status`. Publish only after the
+full run succeeds for that SHA. If the branch advances before dispatch,
+dispatch the correct ref and check the resulting run against the intended SHA
+again.
 
 **Proposed merge rule, pending maintainer confirmation.** Require the aggregate
 `tests` check from GitHub Actions on `master`. Require a successful check for

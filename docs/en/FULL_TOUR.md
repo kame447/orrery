@@ -3,7 +3,7 @@
 [日本語](../FULL_TOUR.md) · [Documentation index](README.md)
 
 Open **Settings → Getting started → Full tour** for the extended workshop
-checklist. [Your first flight](first-flight.md) is a separate seven-step introduction with
+checklist. [Your first flight](first-flight.md) is a separate twelve-step introduction with
 its own saved progress. Full tour has sixteen steps and takes about ten
 minutes, depending on agent startup and the game.
 
@@ -29,8 +29,8 @@ minutes, depending on agent startup and the game.
    this observation can also be acknowledged with “I’ve seen it”.
 9. Open TELEMETRY for the crew's status and history.
 
-10. Confirm EXIT on the finished game's child from Deck.
-11. Open Network and read the Mail edge between parent and child.
+10. Confirm EXIT on the finished game's child from its detail panel in Network.
+11. In Network, read the Mail edge between parent and child.
 12. Select several agents.
 
 13. Start Replay, then close it.

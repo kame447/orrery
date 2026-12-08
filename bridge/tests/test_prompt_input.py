@@ -1,8 +1,11 @@
 import asyncio
 import json
 import os
+import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,12 +25,32 @@ NATIVE_PROMPTS = json.loads(
     (Path(__file__).parent / 'fixtures/pane_slash_harnesses.json').read_text(encoding='utf-8'))
 
 
-def native_meta(snapshot):
-    return '\t'.join(['/tmp/fixture.sock', '100', '%1', '200', *snapshot['meta']])
+def native_meta(snapshot, *, generation=None):
+    fields = ['/tmp/fixture.sock', '100', '%1', '200', *snapshot['meta']]
+    if generation is not None:
+        y, mode, x, *_ = snapshot['meta']
+        fields.extend(('0', f'{generation}:100:%1:$1:@1:200:{y}:{x}:80:24:{mode}:0:0'))
+    return '\t'.join(fields)
 
 
 def native_frame(snapshot):
     return submission.frame(native_meta(snapshot), snapshot['lines'], '%1')
+
+
+def watcher_capture(args, meta, lines, current=None):
+    trailer = [current if current is not None else meta] if args.count(';') == 2 else []
+    return '\n'.join([meta, *lines, *trailer, ''])
+
+
+def fixture_key(args):
+    return shlex.split(args[5])[-1] if args[0] == 'if-shell' else args[-1]
+
+
+def composer_reply(bridge, args, rows, *, revision=None):
+    for response in ([[], rows] if args[0] == 'if-shell' else [rows]):
+        pending = bridge._pending_blocks.popleft()
+        bridge._bounded_blocks.pop(pending)
+        pending.set_result(control.CommandResult(ok=True, lines=response, revision=revision))
 
 
 @pytest.mark.asyncio
@@ -61,15 +84,301 @@ async def test_real_url_drafts_survive_control_mode_capture(capture, harness):
 NATIVE_CASES = [pytest.param(harness, case, id=f'{harness}-{case["case"]}')
                 for harness, fixture in NATIVE_PROMPTS.items() for case in fixture['cases']]
 
+
+SKILL_PROMPTS = json.loads(
+    (Path(__file__).parent / 'fixtures/pane_skill_invocations.json').read_text(encoding='utf-8'))
+
+
+def skill_move(snapshot, harness, selected):
+    """Repaint the selected row of a measured menu for the synthetic key receiver."""
+    meta, rows = list(snapshot['meta']), list(snapshot['lines'])
+    caret = int(meta[0])
+    if harness == 'hermes':
+        for index in range(caret - 1):
+            row = rows[index].replace('\x1b[48;5;60m', '').replace('\x1b[49m', '')
+            if submission.SGR.sub('', row).lstrip().startswith('║  ' + selected + ' '):
+                row = row.replace(selected, '\x1b[48;5;60m' + selected, 1)
+            rows[index] = row
+        # Prompt Toolkit previews the completion. The exact skill adds a space.
+        preview = selected + (' ' if selected == '/log' else '')
+        rows[caret] = ' ❯ ' + preview
+        meta[2] = str(3 + len(preview))
+    else:
+        for index in range(caret - 2):
+            row = submission.SGR.sub('', rows[index])
+            if match := submission.DSH_COMMAND_ROW.match(row):
+                marker = '❯ ' if '/' + match[2] == selected else '  '
+                rows[index] = row[:match.start(2) - 2] + marker + row[match.start(2):]
+    return {'meta': meta, 'lines': rows}
+
+
+def skill_cases():
+    for harness, fixture in SKILL_PROMPTS.items():
+        by_name = {case['case']: case for case in fixture['cases']}
+        for name, original in by_name.items():
+            case = {**original, 'before': original.get('before', fixture['before'])}
+            if case.get('keys') == ['C-m']:
+                case['moves'] = [by_name[name + '-chooser']['view']]
+            elif case.get('keys'):
+                candidates = (('/debug', '/suggestions', '/log') if harness == 'hermes' else ('/logout', '/log'))
+                case['moves'] = [skill_move(case['view'], harness, candidate) for candidate in candidates]
+            yield pytest.param(harness, case, id=f'{harness}-skill-{name}')
+
+
+SKILL_CASES = list(skill_cases())
+
 HERMES_REDRAW = {
     'meta': ['0', '0', '2', '1', 'zsh'],
     'lines': ['\x1b[38;5;230m❯ \x1b[3m\x1b[38;5;136mWhat changed in this repo recently?\x1b[0m', ''],
 }
 HERMES_NOTICE = next(case for case in NATIVE_PROMPTS['hermes']['cases'] if case['case'] == 'notice-short')
 SUBMISSION_CASES = [
-    *NATIVE_CASES,
+    *NATIVE_CASES, *SKILL_CASES,
     pytest.param('hermes', dict(HERMES_NOTICE, redraw=HERMES_REDRAW), id='hermes-after-width-change'),
 ]
+SUBMISSION_CASES.extend(
+    pytest.param(harness, dict(case, before=case.get('before', SKILL_PROMPTS[harness]['before']),
+                              generation=generation, accepted=False,
+                              reason='completion-generation-unavailable'),
+                 id=f'{harness}-delegate-generation-{label}')
+    for harness in ('claude', 'dsh')
+    for case in SKILL_PROMPTS[harness]['cases'] if case['case'] == 'delegate'
+    for label, generation in (('empty', ''), ('missing', None))
+)
+
+
+def skill_failure_cases():
+    cropped_rows = {'codex': {'hint': 2}, 'dsh': {'header': 0, 'footer': 4}, 'hermes': {'footer': 10}}
+    for harness in ('hermes', 'dsh', 'codex'):
+        fixture = SKILL_PROMPTS[harness]
+        log = next(case for case in fixture['cases'] if case['case'] == 'log')
+        view = log['view']
+        case = {**log, 'before': fixture['before'], 'accepted': False, 'keys': []}
+        yield pytest.param(harness, {**case, 'generation': '', 'reason': 'completion-generation-unavailable'},
+                           id=f'{harness}-skill-without-generation')
+        for name, index in cropped_rows[harness].items():
+            meta, rows = list(view['meta']), list(view['lines'])
+            del rows[index]
+            meta[0] = str(int(meta[0]) - 1)
+            yield pytest.param(harness, {**case, 'view': {'meta': meta, 'lines': rows}, 'selected': None},
+                               id=f'{harness}-skill-missing-{name}')
+        if harness == 'codex':
+            other = dict(view, lines=[view['lines'][0].replace('› log ', '› login '), *view['lines'][1:]])
+            yield pytest.param(harness, {**case, 'view': other, 'selected': '$login'}, id='codex-skill-no-exact')
+            yield pytest.param(harness, {**case, 'keys': ['C-m'], 'moves': [view]}, id='codex-skill-insert-stalled')
+            continue
+        yield pytest.param(harness, {**case, 'keys': ['Down'], 'moves': [view]}, id=f'{harness}-skill-stalled')
+
+        rows, meta = [submission.SGR.sub('', row) for row in view['lines']], list(view['meta'])
+        exact_index = 6 if harness == 'hermes' else 3
+        no_exact = list(rows)
+        no_exact[exact_index] = no_exact[exact_index].replace('log ', 'log-extra ', 1)
+        # Hermes reads the background style of the selected /login row.
+        no_exact[1] = view['lines'][1]
+        yield pytest.param(harness, {**case, 'view': {'meta': list(meta), 'lines': no_exact}},
+                           id=f'{harness}-skill-no-exact')
+
+        if harness == 'hermes':
+            rows[1] = view['lines'][1]
+            rows[exact_index], rows[exact_index + 1] = rows[exact_index + 1], rows[exact_index]
+        else:
+            rows[0] = rows[0].replace('3 items', '5 items')
+            rows[exact_index:exact_index] = [rows[2].replace('logout', name, 1) for name in ('clear', 'quit')]
+            meta[0] = str(int(meta[0]) + 2)
+        yield pytest.param(harness, {**case, 'view': {'meta': meta, 'lines': rows}}, id=f'{harness}-skill-step-limit')
+
+
+SUBMISSION_CASES.extend(skill_failure_cases())
+
+
+def agy_navigation_snapshot(candidates, selected, *, draft='/log'):
+    border = '─' * 60
+    return {
+        'meta': ['1', '0', str(2 + len(draft)), '1', 'agy'],
+        'lines': [border, '> ' + draft, border,
+                  *(f'{">" if index == selected else " "} {command}  Fixture command'
+                    for index, command in enumerate(candidates)),
+                  '  ↑/↓ Navigate · enter Select · tab Complete', 'esc to cancel  plan'],
+    }
+
+
+AGY_OPTIONS = ('/logout', '/catalog', '/changelog', '/log')
+AGY_START = agy_navigation_snapshot(AGY_OPTIONS, 0)
+AGY_SECOND = agy_navigation_snapshot(AGY_OPTIONS, 1)
+AGY_EXACT = agy_navigation_snapshot(AGY_OPTIONS, 3)
+AGY_NAVIGATION_CASES = [
+    ('three-steps', AGY_START, ['Down'] * 3,
+     [AGY_SECOND, agy_navigation_snapshot(AGY_OPTIONS, 2), AGY_EXACT], True),
+    ('up', agy_navigation_snapshot(('/log', '/logout'), 1), ['Up'],
+     [agy_navigation_snapshot(('/log', '/logout'), 0)], True),
+    ('stalled', AGY_START, ['Down'], [AGY_START], False),
+    ('jumped-to-exact', AGY_START, ['Down'], [AGY_EXACT], False),
+    ('menu-changed', AGY_START, ['Down'], [agy_navigation_snapshot(('/logout', '/log'), 1)], False),
+    ('editor-changed', AGY_START, ['Down'], [NATIVE_PROMPTS['claude']['before']], False),
+    ('limit', agy_navigation_snapshot(('/logout', '/login', *AGY_OPTIONS[1:]), 0), [], [], False),
+    ('duplicate', agy_navigation_snapshot(('/logout', '/log', '/log'), 0), [], [], False),
+    ('duplicate-selected', agy_navigation_snapshot(('/logout', '/log', '/log'), 1), [], [], False),
+]
+
+SUBMISSION_CASES.extend(
+    pytest.param('agy', dict(text='/log', view=view, ready=False, accepted=accepted, keys=keys, moves=moves,
+                             selected=native_frame(view).selected_command), id=f'agy-navigation-{name}')
+    for name, view, keys, moves, accepted in AGY_NAVIGATION_CASES
+)
+
+
+SUBMISSION_CASES.extend(
+    pytest.param('agy', dict(text='/log', view=view, ready=False, reason='completion-generation-unavailable',
+                             generation=None, selected=native_frame(view).selected_command),
+                 id=f'agy-generation-missing-{key}')
+    for key, view in (('Down', AGY_START), ('Up', agy_navigation_snapshot(('/log', '/logout'), 1)),
+                      ('Enter', AGY_EXACT))
+)
+
+
+def agy_completed_snapshot(draft, *, hint='', separator=True):
+    snapshot = agy_navigation_snapshot((), None, draft=draft)
+    snapshot['lines'][1] += (' ' if separator else '') + hint
+    snapshot['lines'].pop(-2)
+    snapshot['lines'][-1] = 'plan'
+    snapshot['meta'][2] = str(2 + len(draft) + int(separator))
+    return snapshot
+
+
+AGY_LOG_CANDIDATES = ('/logout', '/log', '/changelog')
+AGY_LOG_FIRST = agy_navigation_snapshot(AGY_LOG_CANDIDATES, 0)
+AGY_LOG_TARGET = agy_navigation_snapshot(AGY_LOG_CANDIDATES, 1)
+for snapshot in (AGY_LOG_FIRST, AGY_LOG_TARGET):
+    snapshot['lines'].insert(5, '         最近の操作履歴を表示します。')
+
+AGY_TAB_CASES = [
+    ('down', '/log', AGY_LOG_FIRST, ['Down', 'Tab'],
+     [AGY_LOG_TARGET, agy_completed_snapshot('/log')], True),
+    ('single-model', '/model', agy_navigation_snapshot(('/model',), 0, draft='/model'),
+     ['Tab'], [agy_completed_snapshot('/model', hint='\x1b[90m[model]\x1b[39m')], True),
+    ('wrong-selection', '/log', AGY_LOG_FIRST, ['Down', 'Tab'],
+     [AGY_LOG_TARGET, agy_completed_snapshot('/logout')], False),
+    ('no-separator', '/log', AGY_LOG_TARGET, ['Tab'],
+     [agy_completed_snapshot('/log', separator=False)], False),
+    ('changed-after-tab', '/log', AGY_LOG_TARGET, ['Tab'],
+     [dict(agy_completed_snapshot('/log'), next_capture=agy_completed_snapshot('/logout'))], False),
+]
+SUBMISSION_CASES.extend(
+    pytest.param('agy', dict(text=text, view=view, ready=False, accepted=accepted, keys=keys,
+                             moves=moves, generation='', selected=native_frame(view).selected_command,
+                             **({} if accepted else {'problem': 'completion-mismatch'})),
+                 id=f'agy-tab-{name}')
+    for name, text, view, keys, moves, accepted in AGY_TAB_CASES
+)
+
+
+def test_agy_old_tmux_requires_verified_tab_before_enter():
+    view = submission.frame(native_meta(AGY_LOG_TARGET, generation=''), AGY_LOG_TARGET['lines'], '%1')
+    assert submission.picker_key(view, '/log') == 'Tab'
+    assert not submission.ready(view, '/log')
+    assert submission.observed_key_command('%1', view, 'C-m') is None
+    finished = agy_completed_snapshot('/log')
+    completed = submission.frame(native_meta(finished, generation=''), finished['lines'], '%1')
+    assert submission.ready(completed, '/log')
+    assert submission.picker_effect_matches(view, completed, 'Tab')
+    wait = submission.SlashMenuWait('/log')
+    assert not wait.ready(view)
+    assert not wait.ready(completed)
+    assert wait.ready(completed, picker_verified=True)
+
+
+@pytest.mark.parametrize('hint', ['[model]', '\x1b[90m[model]\x1b[39m'])
+def test_agy_argument_hint_does_not_hide_typed_arguments(hint):
+    snapshot = agy_completed_snapshot('/model', hint=hint)
+    # The caret is after the argument, so it is part of the draft.
+    snapshot['meta'][2] = '16'
+    view = submission.frame(native_meta(snapshot, generation=''), snapshot['lines'], '%1')
+    assert view.draft == '/model [model]'
+    assert not submission.ready(view, '/model')
+
+
+AGY_NO_GENERATION = dict(AGY_LOG_FIRST, generation='')
+SUBMISSION_CASES.extend([
+    pytest.param('agy', dict(
+        text='/log', before=dict(NATIVE_PROMPTS['agy']['before'], generation=''),
+        view=dict(AGY_LOG_FIRST, next_capture=dict(AGY_LOG_FIRST, next_capture=AGY_NO_GENERATION)),
+        ready=False, selected='/logout', reason='completion-generation-unavailable',
+    ), id='agy-generation-lost-on-first-arrow-recapture'),
+    pytest.param('agy', dict(
+        text='/log', view=AGY_NO_GENERATION, ready=False, selected='/logout',
+        reason='completion-generation-unavailable',
+    ), id='agy-generation-lost-after-initial-frame'),
+])
+
+SUBMISSION_CASES.append(pytest.param('agy', dict(
+    text='/log', view=agy_navigation_snapshot(('/logout', '/log'), 0), ready=False,
+    reason='completion-generation-unavailable', selected='/logout', keys=['Down'],
+    moves=[dict(agy_navigation_snapshot(('/logout', '/log'), 1), generation='')],
+), id='agy-generation-lost-after-navigation'))
+
+AGY_AFTER_SINGLE_MOVE = agy_navigation_snapshot(('/logout', '/log'), 1)
+SUBMISSION_CASES.extend(
+    pytest.param('agy', dict(
+        text='/log', view=agy_navigation_snapshot(('/logout', '/log'), 0), ready=False,
+        reason='completion-generation-unavailable', selected='/logout', keys=['Down'],
+        moves=[dict(AGY_AFTER_SINGLE_MOVE, generation=generation, next_capture=AGY_AFTER_SINGLE_MOVE)],
+        stop_after_move=True,
+    ), id=f'agy-generation-recovers-after-first-navigation-capture-{label}')
+    for label, generation in (('missing', None), ('empty', ''))
+)
+
+
+def test_agy_navigation_ignores_wrapped_descriptions_and_scroll_markers():
+    snapshot = agy_navigation_snapshot(('/logout', '/changelog'), 0)
+    snapshot['lines'][3:3] = ['  ↑ 1 more']
+    snapshot['lines'][5:5] = ['            /log is mentioned in the wrapped description']
+    snapshot['lines'].insert(-2, '  ↓ 2 more')
+    view = native_frame(snapshot)
+
+    assert view.command_menu.candidates == ('/logout', '/changelog')
+    assert view.command_menu.selected_index == 0
+    assert submission.slash_navigation_key(view, '/log') is None
+    assert submission.completion_problem(view, '/log') == 'completion-mismatch'
+
+
+def test_agy_cropped_picker_never_authorizes_a_literal_slash_or_an_arrow(monkeypatch):
+    snapshot = agy_navigation_snapshot(('/logout', '/log'), 0)
+    del snapshot['lines'][-2]
+    view = native_frame(snapshot)
+    assert view.selected and view.selected_command is None
+    wait = submission.SlashMenuWait('/log')
+    assert not wait.ready(view)
+    monkeypatch.setattr(submission, 'time', SimpleNamespace(monotonic=lambda: 5))
+    assert not wait.ready(view)
+    assert submission.completion_problem(view, '/log') == 'completion-unverified'
+    assert submission.slash_navigation_key(view, '/log') is None
+
+
+def test_watcher_rejects_output_generation_changed_during_final_capture():
+    meta = native_meta(AGY_START) + '\t\t10:100:%1:$1:@1:200:1:6:60:24:0:0:0'
+    changed = meta.replace('\t10:', '\t11:')
+
+    def tmux(*args):
+        return subprocess.CompletedProcess(args, 0, watcher_capture(args, meta, AGY_START['lines'], changed), '')
+
+    assert submission.capture(tmux, '%1') is not None
+    assert submission.capture(tmux, '%1', verify=True) is None
+
+
+def assert_navigation_observations(events, *, stop_after_move=False):
+    for index, event in enumerate(events):
+        if event in ('Up', 'Down', 'Tab'):
+            assert events[index - 2:index] == ['admit', 'capture']
+            assert events[index + 1:index + 3] == ['admit', 'capture']
+    if 'C-m' in events and any(key in events for key in ('Up', 'Down', 'Tab')):
+        last_move = max(index for index, event in enumerate(events) if event in ('Up', 'Down', 'Tab'))
+        assert events[last_move + 1:events.index('C-m')].count('capture') >= 2
+    if events.count('C-m') == 2:
+        first, last = (index for index, event in enumerate(events) if event == 'C-m')
+        assert events[first + 1:first + 3] == ['admit', 'capture']
+        assert events[first + 1:last].count('capture') >= 2
+    if stop_after_move:
+        assert events[-3:] == ['Down', 'admit', 'capture']
 
 
 def test_hermes_redraw_needs_another_capture_before_using_the_editor():
@@ -139,11 +448,34 @@ def test_native_prompt_fixture(harness, case):
     observed = native_frame(case['view'])
     assert observed.selected_command == case['selected']
     assert submission.ready(observed, case['text']) is case['ready']
+    if case.get('keys'):
+        assert submission.slash_navigation_key(observed, case['text']) == case['keys'][0]
     if after := case.get('after'):
         assert native_frame(after).empty is case.get('accepted', case['ready'])
     if observed.dsh_clipped:
         # A different text ending cannot justify Enter with a clipped draft.
         assert not submission.ready(observed, case['text'] + ' another sentence')
+
+
+@pytest.mark.parametrize('harness,case', SKILL_CASES)
+def test_native_skill_picker_frame(harness, case):
+    assert native_frame(case['before']).empty
+    view = native_frame(case['view'])
+    assert view.editor == harness == case['editor']
+    assert view.draft == case['text'].rstrip()
+    assert view.selected is case['picker'] and view.selected_command == case['selected']
+    assert submission.ready(view, case['text'], operator=True) is case['ready']
+    if case.get('keys'):
+        assert submission.picker_key(view, case['text'], operator=True) == case['keys'][0]
+
+
+def test_flat_hermes_busy_preserves_watcher_gate():
+    before = SKILL_PROMPTS['hermes']['before']
+    snapshot = dict(before, lines=[before['lines'][0].replace('ready', 'working'), *before['lines'][1:]])
+    view = native_frame(snapshot)
+    assert view.editor == 'hermes' and view.empty and view.running
+    assert not view.allows_paste('Fixture notice')
+    assert view.allows_paste('Fixture notice', operator=True)
 
 
 @pytest.mark.parametrize('harness,case', SUBMISSION_CASES)
@@ -153,9 +485,16 @@ def test_watcher_enters_only_the_verified_native_draft(monkeypatch, tmp_path, ha
     should_enter = case.get('enter', accepted)
     redraw = case.get('redraw')
     stage = redraw or before
-    entered = []
+    moves = iter(case.get('moves', []))
+    generation = case.get('generation', '10')
+    keys = []
+    events = []
     reasons = []
     elapsed = 0.0
+
+    def admit():
+        events.append('admit')
+        return True
 
     def tick(seconds):
         nonlocal elapsed
@@ -165,16 +504,22 @@ def test_watcher_enters_only_the_verified_native_draft(monkeypatch, tmp_path, ha
         nonlocal stage
         output = ''
         if args[0] == 'display-message':
-            output = '\n'.join([native_meta(stage), *stage['lines'], ''])
+            events.append('capture')
+            output = watcher_capture(args, native_meta(stage, generation=stage.get('generation', generation)),
+                                     stage['lines'])
             if stage is redraw and elapsed >= submission.POLL:
                 stage = before
+            else:
+                stage = stage.get('next_capture', stage)
         elif args[0] == 'load-buffer':
             assert input == case['text']
         elif args[0] == 'paste-buffer':
             stage = case['view']
-        elif args[0] == 'send-keys':
-            entered.append(args[-1])
-            stage = case.get('after', before)
+        elif args[0] in ('send-keys', 'if-shell'):
+            key = fixture_key(args)
+            keys.append(key)
+            events.append(key)
+            stage = next(moves, None) or case.get('after', before)
         else:
             assert args[0] == 'delete-buffer'
         return subprocess.CompletedProcess(args, 0, output, '')
@@ -182,15 +527,17 @@ def test_watcher_enters_only_the_verified_native_draft(monkeypatch, tmp_path, ha
     monkeypatch.setattr(submission, 'time', SimpleNamespace(monotonic=lambda: elapsed, sleep=tick))
     monkeypatch.setattr(submission, 'try_lock',
                         lambda _: os.open(tmp_path / 'pane.lock', os.O_CREAT | os.O_RDWR, 0o600))
-    result = submission.submit(tmux, lambda: True, '%1', case['text'], on_wait=reasons.append)
-    assert entered == (['C-m'] if should_enter else [])
+    result = submission.submit(tmux, admit, '%1', case['text'], on_wait=reasons.append)
+    assert keys == [*case.get('keys', []), *(['C-m'] if should_enter else [])]
+    assert_navigation_observations(events, stop_after_move=case.get('stop_after_move', False))
     assert result == ('accepted' if accepted else 'unknown')
     if accepted:
         assert not reasons
     elif should_enter:
         assert reasons == ['enter_not_confirmed']
     else:
-        assert reasons == (['completion_mismatch'] if case['selected'] else ['completion_unverified'])
+        problem = case.get('problem', 'completion-mismatch' if case['selected'] else 'completion-unverified')
+        assert reasons == [case.get('reason', problem).replace('-', '_')]
 
 
 @pytest.mark.asyncio
@@ -199,7 +546,9 @@ async def test_cockpit_enters_only_the_verified_native_draft(monkeypatch, tmp_pa
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
                                                             history_dir=tmp_path))
     bridge.master_fd = 100
-    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    events = []
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: events.append('admit'))
     monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
     monkeypatch.setattr(submission, 'POLL', .001)
     monkeypatch.setattr(submission, 'TIMEOUT', 1)
@@ -208,100 +557,238 @@ async def test_cockpit_enters_only_the_verified_native_draft(monkeypatch, tmp_pa
     should_enter = case.get('enter', accepted)
     redraw = case.get('redraw')
     stage = redraw or before
+    next_stage = None
     metadata_reads = 0
-    entered = []
+    moves = iter(case.get('moves', []))
+    generation = case.get('generation', '10')
+    keys = []
 
-    async def write(data):
-        nonlocal stage, metadata_reads
+    async def write(data, *, before_first=None):
+        nonlocal stage, next_stage, metadata_reads
+        if before_first is not None:
+            before_first()
         args = shlex.split(data.decode())
         rows = []
         if args[0] == 'display-message':
-            rows = [native_meta(stage)]
+            rows = [native_meta(stage, generation=stage.get('generation', generation))]
             metadata_reads += 1
-            if stage is redraw and metadata_reads == 6:
+            if next_stage is not None:
+                stage, next_stage = next_stage, None
+            elif stage is redraw and metadata_reads == 6:
                 stage = before
         elif args[0] == 'capture-pane':
+            events.append('capture')
             rows = stage['lines']
+            next_stage = stage.get('next_capture')
         elif args[0] == 'load-buffer':
             assert Path(args[-1]).read_text() == case['text']
         elif args[0] == 'paste-buffer':
             stage = case['view']
         else:
-            assert args[0] == 'send-keys'
-            entered.append(args[-1])
-            stage = case.get('after', before)
-        pending = bridge._pending_blocks.popleft()
-        pending.set_result(control.CommandResult(ok=True, lines=rows))
-
-    monkeypatch.setattr(bridge, '_write_master', write)
-    result = await bridge.submit_prompt('%1', case['text'])
-    assert entered == (['C-m'] if should_enter else [])
-    if accepted:
-        assert result == 'accepted'
-    elif should_enter:
-        assert result == 'unknown'
-    else:
-        assert result == ('completion-mismatch' if case['selected'] else 'completion-unverified')
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('bounded', [False, True])
-async def test_agy_slow_paste_and_enter_have_separate_desktop_deadlines(monkeypatch, tmp_path, bounded):
-    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
-                                                            history_dir=tmp_path))
-    bridge.master_fd = 100
-    clock = [100.0]
-    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
-    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
-    monkeypatch.setattr(submission, 'POLL', .001)
-    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
-    text = '\n'.join(f'日本語の入力確認 {n}' for n in range(21))
-    border = '─' * 105
-
-    def screen(draft):
-        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
-                'lines': [border, '> ' + draft, border, 'auto · Gemini 4 Neon (High) · high']}
-
-    empty = screen('')
-    pasted = screen('[Pasted text #1 +21 lines]')
-    assert native_frame(empty).empty
-    assert submission.ready(native_frame(pasted), text, operator=True)
-    stage = empty
-    entered = []
-
-    async def write(data):
-        nonlocal stage
-        args = shlex.split(data.decode())
-        rows = []
-        if args[0] == 'display-message':
-            rows = [native_meta(stage)]
-        elif args[0] == 'capture-pane':
-            rows = stage['lines']
-        elif args[0] == 'load-buffer':
-            assert Path(args[-1]).read_text() == text
-            clock[0] += 4
-        elif args[0] == 'paste-buffer':
-            stage = pasted
-            clock[0] += 2
-        elif args[0] == 'send-keys':
-            entered.append(args[-1])
-            stage = empty
-            clock[0] += 4
-        else:
-            assert args[0] == 'delete-buffer'
-        pending = bridge._pending_blocks.popleft()
-        pending.set_result(control.CommandResult(ok=True, lines=rows))
+            assert args[0] in ('send-keys', 'if-shell')
+            key = fixture_key(args)
+            keys.append(key)
+            events.append(key)
+            stage = next(moves, None) or case.get('after', before)
+        composer_reply(bridge, args, rows)
 
     monkeypatch.setattr(bridge, '_write_master', write)
     diagnostics = {}
-    if bounded:
-        result = await bridge._composer_effect('%1', text, proof=None, deadline=105, diagnostics=diagnostics)
+    result = await bridge.submit_prompt('%1', case['text'], diagnostics=diagnostics)
+    assert keys == [*case.get('keys', []), *(['C-m'] if should_enter else [])]
+    assert_navigation_observations(events, stop_after_move=case.get('stop_after_move', False))
+    if accepted:
+        assert result == 'accepted'
+    elif 'reason' in case:
+        assert result == 'unknown' and diagnostics == {'reason': case['reason']}
+    elif should_enter:
         assert result == 'unknown'
-        assert not entered  # An external deadline is never extended.
     else:
-        assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == 'accepted'
-        assert entered == ['C-m']
+        assert result == case.get('problem', 'completion-mismatch' if case['selected'] else 'completion-unverified')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('representation,change', [
+    ('literal', None), ('collapsed', None), ('wrapped', None),
+    ('collapsed', 'draft'), ('wrapped', 'trailing-space'),
+    ('collapsed', 'pane'), ('collapsed', 'generation'), ('collapsed', 'approval'),
+    ('collapsed', 'draft-spinner'), ('collapsed', 'clipped-draft-spinner'),
+])
+async def test_antigravity_retries_enter_after_a_spinner_only_change(monkeypatch, tmp_path, representation, change):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .003)
+
+    text = 'Message reference' if representation == 'literal' else 'Message reference\n> Follow-up'
+    draft_rows = {
+        'literal': ['> ' + text],
+        'collapsed': ['> [Pasted text #1 +2 lines]'],
+        'wrapped': ['> Message', '  reference', '> Follow-up'],
+    }[representation]
+    border = '─' * 60
+    draft_spinner_changed = change in ('draft-spinner', 'clipped-draft-spinner')
+    clipped_rows = 2 if change == 'clipped-draft-spinner' else 0
+    if draft_spinner_changed:
+        if not clipped_rows:
+            text = '\n'.join(('Message reference', '⠃ Working…', border, '> Follow-up'))
+        draft_rows = ['> Message reference', '⠃ Working…', border,
+                      f'> [Pasted text #1 +{len(text.splitlines())} lines]']
+
+    def snapshot(rows, *, clipped=0):
+        return {
+            'meta': [str(len(rows) + 1 - clipped), '0', str(len(rows[-1])), '1', 'agy'],
+            'lines': ['⠁ Working…', border, *rows, border, 'esc to cancel  plan · Fixture'][clipped:],
+        }
+
+    empty = snapshot(['> '])
+    draft = snapshot(draft_rows, clipped=clipped_rows)
+    if change == 'approval':
+        from question_screen import AGY_APPROVAL_CONTROLS
+        draft['lines'].append(AGY_APPROVAL_CONTROLS)
+    stage = empty
+    generation = '10'
+    attempts = []
+    paste_count = 0
+
+    async def write(data, *, before_first=None):
+        nonlocal stage, generation, paste_count
+        if before_first is not None:
+            before_first()
+        args = shlex.split(data.decode())
+        rows = []
+        if args[0] == 'display-message':
+            metadata = native_meta(stage, generation=generation)
+            if change == 'pane' and attempts:
+                fields = metadata.split('\t')
+                fields[3] = '201'
+                fields[-1] = fields[-1].replace(':200:', ':201:', 1)
+                metadata = '\t'.join(fields)
+            rows = [metadata]
+        elif args[0] == 'capture-pane':
+            rows = stage['lines']
+            if change == 'trailing-space' and attempts and '-J' in args and stage is draft:
+                rows = [*rows[:4], rows[4] + ' ', *rows[5:]]
+        elif args[0] == 'load-buffer':
+            assert Path(args[-1]).read_text() == text
+        elif args[0] == 'paste-buffer':
+            paste_count += 1
+            stage = draft
+        elif args[0] == 'if-shell':
+            assert fixture_key(args) == 'C-m'
+            attempts.append(args[4])
+            if len(attempts) == 1:
+                generation = '' if change == 'generation' else '11'
+                bridge._approval_revisions['%1'] = 1
+                if draft_spinner_changed:
+                    draft['lines'][3 - clipped_rows] = '⠄ Working…'
+                else:
+                    draft['lines'][0] = '⠂ Working…'
+                if change == 'draft':
+                    draft['lines'][2] = '> [Pasted text #2 +2 lines]'
+                rows = [submission.KEY_REFUSED]
+            else:
+                stage = empty
+        else:
+            pytest.fail(f'unexpected tmux command: {args}')
+        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
+    assert paste_count == 1
+    assert len(attempts) == (1 if change else 2)
+    assert ',10:' in attempts[0]
+    if change:
+        assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
+    else:
+        assert result == 'accepted' and not diagnostics
+        assert ',11:' in attempts[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('key', ['Down', 'C-m'])
+@pytest.mark.parametrize('race,reason', [
+    ('output', 'screen-changed-before-key'), ('layout', 'screen-changed-before-key'),
+    ('partial-output', 'screen-changed-before-key'),
+    ('blocked', 'key-write-blocked'), ('partial', 'terminal-unavailable'),
+])
+async def test_cockpit_never_replays_a_key_after_its_screen_proof_is_lost(monkeypatch, tmp_path, key, race, reason):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    case = next(case for case in NATIVE_PROMPTS['agy']['cases'] if case['case'] == 'slash-select-exact-candidate')
+    stage = NATIVE_PROMPTS['agy']['before']
+    diagnostics = {}
+    attempted, dispatched, writes, aborted = [], [], [], []
+    actual_write = bridge._write_master
+    real_write = os.write
+
+    def drain():
+        if attempted[-1] == key:
+            if race == 'output':
+                bridge._handle_line(b'%output %1 redraw')
+            elif race == 'layout':
+                bridge._handle_line('%pane-mode-changed %1')
+            elif race == 'partial-output':
+                bridge._buffer = b'%output %1 partial redraw'
+
+    def os_write(fd, data):
+        if fd != 100:
+            return real_write(fd, data)
+        writes.append(bytes(data))
+        if race == 'blocked':
+            raise BlockingIOError
+        assert race == 'partial'
+        return len(data) - 1
+
+    def abort():
+        aborted.append(True)
+        bridge.master_fd = None
+        bridge._pending_blocks.clear()
+        bridge._bounded_blocks.clear()
+
+    async def write(payload, *, before_first=None):
+        nonlocal stage
+        args = shlex.split(payload.decode())
+        rows = []
+        if args[0] == 'display-message':
+            rows = [native_meta(stage, generation='10')]
+        elif args[0] == 'capture-pane':
+            rows = stage['lines']
+        elif args[0] == 'paste-buffer':
+            stage = case['view']
+        elif args[0] == 'if-shell':
+            attempted.append(fixture_key(args))
+            assert before_first is not None
+            if attempted[-1] == key:
+                await actual_write(payload, before_first=before_first)
+                pytest.fail('stale key write succeeded')
+            before_first()
+            dispatched.append(attempted[-1])
+            stage = case['moves'][0]
+        else:
+            assert args[0] == 'load-buffer'
+        composer_reply(bridge, args, rows)
+
+    monkeypatch.setattr(bridge, '_read_ready', drain)
+    monkeypatch.setattr(bridge, '_write_master', write)
+    monkeypatch.setattr(bridge, '_abort_mobile_stream', abort)
+    monkeypatch.setattr(os, 'write', os_write)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    assert await bridge.submit_prompt('%1', '/log', diagnostics=diagnostics) == 'unknown'
+    assert diagnostics == {'reason': reason}
+    assert attempted == (['Down', 'C-m'] if key == 'C-m' else ['Down'])
+    assert dispatched == (['Down'] if key == 'C-m' else [])
+    assert len(writes) == (1 if race in ('blocked', 'partial') else 0)
+    assert aborted == ([True] if race == 'partial' else [])
+    assert not bridge._pending_blocks and not bridge._bounded_blocks
 
 
 def test_slash_grace_does_not_treat_an_unreadable_picker_as_absent(monkeypatch):
@@ -309,7 +796,7 @@ def test_slash_grace_does_not_treat_an_unreadable_picker_as_absent(monkeypatch):
     monkeypatch.setattr(submission, 'time', SimpleNamespace(monotonic=lambda: now))
     wait = submission.SlashMenuWait('/log')
     border = '─' * 32
-    metadata = '/tmp/fixture.sock\t100\t%1\t200\t1\t0\t6\t1\tclaude'
+    metadata = native_meta({'meta': ['1', '0', '6', '1', 'claude']}, generation='10')
     literal = submission.frame(metadata, [border, '❯ /log', border], '%1')
     unreadable = submission.frame(metadata.replace('\t1\t0\t6', '\t2\t0\t6'),
                                   ['    /login  Switch accounts', border, '❯ /log', border], '%1')
@@ -320,6 +807,17 @@ def test_slash_grace_does_not_treat_an_unreadable_picker_as_absent(monkeypatch):
     assert not wait.ready(unreadable)
     now *= 3
     assert not wait.ready(literal)
+
+
+@pytest.mark.parametrize('harness', NATIVE_PROMPTS)
+@pytest.mark.parametrize('command', ['/login', '/logout', '/clear', '/exit', '/quit'])
+def test_a_sensitive_selection_cannot_complete_a_prefix(harness, command):
+    draft = command[:-1]
+    base = native_frame(NATIVE_PROMPTS[harness]['before'])
+    view = replace(base, draft=draft, selected=True, selected_command=command, command_ends_at_cursor=True)
+    assert submission.completion_problem(view, draft, operator=True) == 'completion-mismatch'
+    assert submission.picker_key(view, draft, operator=True) is None
+    assert not submission.ready(view, draft, operator=True)
 
 
 @pytest.mark.asyncio
@@ -350,16 +848,17 @@ async def test_receipt_is_bound_to_pane_session_and_bridge_incarnation(tmp_path,
         sent.append((args, kwargs))
         return 'accepted'
 
-    bridge = SimpleNamespace(panes={'%1': object()}, send_input=record, submit_prompt=record,
-                             _incarnation='a' * 32, config=SimpleNamespace(session='Fixture', tmux_bin='tmux'))
-    manager = backend.SessionBridgeManager('tmux', history_dir=tmp_path)
-    manager.states['Fixture'] = SimpleNamespace(bridge=bridge)
     replies = []
 
     async def reply(value):
         replies.append(value)
 
     peer = SimpleNamespace(send_json=reply)
+    bridge = SimpleNamespace(panes={'%1': object()}, send_input=record, submit_prompt=record,
+                             _closed=False, clients=(peer,), _incarnation='a' * 32,
+                             config=SimpleNamespace(session='Fixture', tmux_bin='tmux'))
+    manager = backend.SessionBridgeManager('tmux', history_dir=tmp_path)
+    manager.states['Fixture'] = SimpleNamespace(bridge=bridge)
     packet = dict(type='input', session='Fixture', paneId='%1', incarnation='a' * 32, inputAck='1:1', data='\r')
     await manager.handle_message(peer, {'Fixture'}, dict(packet, incarnation='b' * 32))
     await manager.handle_message(peer, set(), packet)
@@ -397,7 +896,7 @@ async def test_refusal_reason_travels_with_the_receipt(tmp_path):
                   incarnation='a' * 32, inputAck='1:5', data='fixture text')
     for write in (refuse, accept):
         manager.states['Fixture'] = SimpleNamespace(bridge=SimpleNamespace(
-            panes={'%1': object()}, submit_prompt=write, _incarnation='a' * 32,
+            panes={'%1': object()}, submit_prompt=write, _closed=False, clients=(peer,), _incarnation='a' * 32,
             config=SimpleNamespace(session='Fixture', tmux_bin='tmux')))
         await manager.handle_message(peer, {'Fixture'}, packet)
     assert replies == [
@@ -550,8 +1049,7 @@ def test_watcher_enters_only_a_verified_claude_shell_command(monkeypatch, tmp_pa
     def tmux(*args, input=None):
         nonlocal stage
         if args[0] == 'display-message':
-            output = '\n'.join(['/tmp/fixture.sock\t100\t%1\t200\t' + '\t'.join(stage['meta']),
-                                *stage['lines'], ''])
+            output = watcher_capture(args, native_meta(stage), stage['lines'])
         elif args[0] == 'load-buffer':
             assert input == text
             output = ''
@@ -653,6 +1151,7 @@ async def test_cockpit_enters_a_verified_claude_shell_command(monkeypatch, tmp_p
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
                                                             history_dir=tmp_path))
     bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
     monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
     monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
     monkeypatch.setattr(submission, 'POLL', .001)
@@ -667,8 +1166,10 @@ async def test_cockpit_enters_a_verified_claude_shell_command(monkeypatch, tmp_p
     stage = empty
     entered = []
 
-    async def write(data):
+    async def write(data, *, before_first=None):
         nonlocal stage
+        if before_first is not None:
+            before_first()
         args = shlex.split(data.decode())
         rows = []
         if args[0] == 'display-message':
@@ -760,7 +1261,7 @@ def run_wrapped_watcher(monkeypatch, tmp_path, *, text, shell='bash', width=44,
         nonlocal stage
         calls.append(args[0])
         if args[0] == 'display-message':
-            output = '\n'.join([wrapped_shell_meta(stage), *stage['lines'], ''])
+            output = watcher_capture(args, wrapped_shell_meta(stage), stage['lines'])
         elif args[0] == 'load-buffer':
             assert input == text
             output = ''
@@ -787,6 +1288,7 @@ async def run_wrapped_cockpit(monkeypatch, tmp_path, *, text, shell='bash', widt
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
                                                             history_dir=tmp_path))
     bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
     monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
     monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
     monkeypatch.setattr(submission, 'POLL', .001)
@@ -795,8 +1297,10 @@ async def run_wrapped_cockpit(monkeypatch, tmp_path, *, text, shell='bash', widt
     shell_screen = wrapped_shell_screen(text, command=shell, width=width)
     entered, calls = [], []
 
-    async def write(data):
+    async def write(data, *, before_first=None):
         nonlocal stage
+        if before_first is not None:
+            before_first()
         args = shlex.split(data.decode())
         calls.append(args[0])
         rows = []
@@ -933,6 +1437,8 @@ def test_watcher_refuses_multiline_in_a_legacy_shell_before_loading_buffer(monke
     ('claude-wrapped', '/compact', '/compact-later', False),
     ('codex', '/compact', '/compact', True),
     ('codex', '/comp', '/compact', False),
+    ('codex-skill', '$log', '$log', True),
+    ('codex-skill', '$log', '$login', False),
 ])
 async def test_real_tmux_submission_observes_the_native_editor(
         tmp_path, monkeypatch, path, editor, draft, selected, accepted):
@@ -948,7 +1454,7 @@ from pathlib import Path
 tty.setraw(0)
 editor, selected, record = sys.argv[1:]
 border = '─' * 24
-prompt = '›' if editor == 'codex' else '❯'
+prompt = '›' if editor.startswith('codex') else '❯'
 
 def show(draft='', menu=False, queued=False):
     if editor == 'claude-queue':
@@ -968,7 +1474,12 @@ def show(draft='', menu=False, queued=False):
         rows += [border, f'{prompt} {draft}', border]
         caret = len(rows) - 1
     else:
-        rows = ([f'\x1b[1;7m› {selected}  description\x1b[0m', ''] if menu else [])
+        rows = []
+        if menu and editor == 'codex-skill':
+            rows = [f'\x1b[1;7m› {selected[1:]}  [Skill] fixture skill\x1b[0m', '',
+                    '  enter insert · esc close', '']
+        elif menu:
+            rows = [f'\x1b[1;7m› {selected}  description\x1b[0m', '']
         rows += [f'{prompt} {draft}', '', '  gpt-fixture default · Context 100% left']
         caret = len(rows) - 2
     column = 3 if queued else len(draft) + 3
@@ -981,8 +1492,15 @@ raw = bytearray()
 while not raw.endswith(b'\x1b[201~'):
     raw.extend(os.read(0, 4096))
 assert raw.startswith(b'\x1b[200~')
-show(raw[6:-6].decode(), menu=True)
+draft = raw[6:-6].decode()
+show(draft, menu=True)
 assert os.read(0, 1) == b'\r'
+if editor == 'codex-skill':
+    if selected != draft:
+        Path(record).touch()
+        raise AssertionError('wrong skill received Enter')
+    show(draft + ' ')
+    assert os.read(0, 1) == b'\r'
 Path(record).touch()
 show(queued=editor == 'claude-queue')
 while os.read(0, 1):
@@ -1014,17 +1532,20 @@ while os.read(0, 1):
                 while True:
                     view = await asyncio.to_thread(submission.capture, call, pane)
                     if view and view.empty:
-                        return
+                        return view
                     await asyncio.sleep(.025)
 
-            await asyncio.wait_for(wait_for_editor(), timeout=6)
+            before = await asyncio.wait_for(wait_for_editor(), timeout=6)
             if path == 'cockpit':
                 result = await bridge.submit_prompt(pane, draft)
             else:
                 result = await asyncio.to_thread(submission.submit, call, lambda: True, pane, draft)
             rejected = 'completion-mismatch' if path == 'cockpit' else 'unknown'
-            assert result == ('accepted' if accepted else rejected)
-            assert entered.exists() == accepted
+            if accepted and selected and not before.has_output_generation:
+                assert result == 'unknown' and not entered.exists()
+            else:
+                assert result == ('accepted' if accepted else rejected)
+                assert entered.exists() == accepted
         finally:
             await bridge.stop()
             call('kill-server')
@@ -1181,6 +1702,21 @@ def test_claude_prompt_suggestion_is_an_empty_editor(styled, column, empty):
     assert submission.frame(metadata, lines, '%1').empty is empty
 
 
+@pytest.mark.parametrize('version', ['2.1.337', '2.1.339'])
+def test_claude_native_placeholder_and_same_text_draft(version):
+    # tmux capture-pane -ep on WSL, cropped to the composer and its footer.
+    path = Path(__file__).parent / 'fixtures/pane_claude_placeholder.json'
+    captures = json.loads(path.read_text(encoding='utf-8'))[version]
+    for case in ('startup', 'cleared'):
+        view = native_frame(captures[case])
+        assert view.editor == 'claude' and view.empty, case
+
+    draft = captures['draft-home']
+    view = native_frame(draft)
+    typed = submission.SGR.sub('', draft['lines'][1]).partition('❯')[2].strip()
+    assert typed and view.draft == typed and not view.empty
+
+
 @pytest.mark.parametrize('suffix,column,draft', [
     ('  \x1b[38;5;246m<テーマ名> [プロジェクト]\x1b[39m', 7, '/log'),
     ('  \x1b[2m[optional arguments]\x1b[22m', 7, '/log'),
@@ -1228,18 +1764,501 @@ def test_claude_scrolled_draft_with_a_named_border():
     assert submission.ready(view, 'ORRERY Mail notification: hidden start, then the middle of '
                             'a long notification that wraps and ends here. Fetch inbox to read the rest.')
 
-@pytest.mark.parametrize('draft,text', [
-    ('echo ab', '! echo a b'),
-    ('echo "ab"', '! echo "a b"'),
-    ('echo test', '! echo test '),
-    ('echo test', '! echo\ttest'),
-    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
+
+@pytest.mark.parametrize('trailer', [
+    ' ... Fetch inbox to read the rest.',
+    ' Fetch inbox to read the rest.',
+    ' Please call fetch_inbox to read it.',
+    ' ... Call the ORRERY Mail fetch_inbox tool to read the rest.',
+    ' Call the ORRERY Mail fetch_inbox tool to read the rest.',
+    ' Please call the ORRERY Mail fetch_inbox tool to read it.',
 ])
-def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
-    assert not submission.ready(claude_bash_screen(draft), text)
+def test_scrolled_notice_requires_visible_text_before_the_trailer(trailer):
+    visible = 'Unique recorded notice text from the visible part.'
+    prefix = 'ORRERY Mail notification: message from FixturePeer [normal]: '
+    text = prefix + visible + trailer
+    view = submission.Frame(Path('/tmp/fixture.sock'), 100, '%1', 200,
+                            draft=trailer.strip(), waiting=False, scrolled=True, editor='claude')
+    assert not submission.same_notice(view, text)
+    assert submission.same_notice(replace(view, draft=visible + trailer), text)
 
 
-def test_claude_shell_confirmation_rejects_scrolled_suffix():
-    observed = replace(claude_bash_screen('echo exact visible suffix'),
-                       bash_mode=False, scrolled=True)
-    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
+def steer_screen(editor, draft='', *, active=True, overlay=''):
+    boundary = '─' * 64
+    prompt = {'agy': '> ', 'codex': '› ', 'dsh': '  ⌸ ❯ ',
+              'hermes': '☤ ❯ ', 'claude': '❯ '}[editor]
+    if editor == 'codex':
+        rows = ['◦ Working (2s • esc to interrupt)' if active else '', overlay,
+                prompt + draft, 'Model high · Context 98% left']
+        cursor = 2
+    else:
+        status = {
+            'agy': 'esc to cancel  auto · Fixture · high' if active else 'auto · Fixture · high',
+            'claude': '  ⏵⏵ auto mode on' + (' · esc to interrupt' if active else ''),
+            'dsh': '  esc to interrupt' if active else '',
+            'hermes': '',
+        }[editor]
+        if editor == 'hermes':
+            if not active:
+                prompt = '❯ '
+            overlay = ' ☤ Fixture │ ctx -- │ 52s │ ⏲ 0s' if not overlay else overlay
+        rows = [overlay, boundary, prompt + draft, boundary, 'Model high', status]
+        cursor = 2
+    width = len(prompt + draft)
+    return {'meta': [str(cursor), '0', str(width), '1', editor, ''], 'lines': rows}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('editor,mode,key', [
+    ('agy', 'queue', 'M-m'), ('agy', 'send-immediately', 'C-m'),
+    ('codex', '', 'C-m'), ('dsh', '', 'C-m'),
+    ('hermes', '', 'C-m'), ('claude', '', 'C-m'),
+])
+async def test_host_steer_dispatches_one_non_interrupting_key(monkeypatch, tmp_path, editor, mode, key):
+    result, diagnostics, writes, pasted = await run_steer_fixture(monkeypatch, tmp_path, editor, mode)
+    assert result == 'accepted', diagnostics
+    assert writes == ['paste-buffer', key]
+    assert pasted == ('/steer ' if editor == 'hermes' else '') + 'Check timeout first'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('editor,mode,failure,pastes', [
+    ('agy', '', 'unknown-mode', False),
+    ('agy', 'queue', 'queued', False),
+    ('agy', 'queue', 'custom-binding', False),
+    ('agy', 'queue', 'stale-proof', False),
+    ('agy', 'queue', 'mode-reversed', True),
+    ('agy', 'queue', 'proof-expired-before-paste-byte', False),
+    ('agy', 'queue', 'proof-expired-before-key-byte', True),
+    ('agy', 'queue', 'proof-reversed-before-paste-byte', False),
+    ('agy', 'queue', 'proof-reversed-before-key-byte', True),
+    ('agy', 'queue', 'proof-reversed-during-paste-foreground', False),
+    ('agy', 'queue', 'proof-reversed-during-key-foreground', True),
+    ('agy', 'queue', 'proof-reversed-at-server-paste', False),
+    ('agy', 'queue', 'proof-reversed-at-server-key', True),
+    ('agy', 'queue', 'partial-output-before-paste-byte', False),
+    ('agy', 'queue', 'partial-output-before-key-byte', True),
+    ('codex', '', 'plan-mode', False),
+    ('codex', '', 'turn-ended-after-paste', True),
+    ('codex', '', 'turn-ended-before-key', True),
+    ('codex', '', 'process-replaced-before-paste-byte', False),
+    ('codex', '', 'process-replaced-before-key-byte', True),
+    ('codex', '', 'partial-write-at-paste', False),
+    ('codex', '', 'partial-write-at-key', True),
+    ('dsh', '', 'modal-at-key', True),
+    ('dsh', '', 'paste-summary', True),
+    ('hermes', '', 'completion', True),
+    ('hermes', '', 'question', False),
+    ('claude', '', 'draft-changed', True),
+    ('claude', '', 'pre-existing-spaces', False),
+    ('claude', '', 'process-replaced', True),
+    ('claude', '', 'incarnation-changed', True),
+    ('claude', '', 'output-race-at-key', True),
+    ('claude', '', 'output-race-before-first-byte', True),
+])
+async def test_host_steer_refuses_changed_or_unverified_state(monkeypatch, tmp_path, editor, mode, failure, pastes):
+    result, _, writes, _ = await run_steer_fixture(monkeypatch, tmp_path, editor, mode, failure)
+    assert result == 'refused'
+    assert writes == (['paste-buffer'] if pastes else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('editor,mode,key', [('codex', '', 'C-m'), ('agy', 'queue', 'M-m')])
+async def test_host_steer_waits_for_control_ack_and_does_not_emit_a_second_key(monkeypatch, tmp_path, editor, mode, key):
+    result, _, writes, _ = await run_steer_fixture(monkeypatch, tmp_path, editor, mode, 'delay-ack')
+    assert result == 'accepted'
+    assert writes == ['paste-buffer', key]
+
+
+@pytest.mark.asyncio
+async def test_host_steer_records_which_condition_refused(monkeypatch, tmp_path):
+    result, diagnostics, writes, _ = await run_steer_fixture(
+        monkeypatch, tmp_path, 'claude', '', 'pre-existing-spaces')
+    assert result == 'refused'
+    assert writes == []
+    assert diagnostics == {'reason': 'steer-unavailable', 'detail': 'draft-hidden'}
+
+
+@pytest.mark.parametrize('text', [
+    '/status', '!pwd', '$skill', '> quote', 'two\nlines', ' a', 'a ', 'a\x1bb', 'a\u202eb', '',
+])
+def test_steer_requires_single_line_plain_text(text):
+    assert not submission.plain_steer_text(text)
+
+
+@pytest.fixture
+def agy_steer_tmux():
+    tmux = shutil.which('tmux')
+    if tmux is None:
+        pytest.skip('tmux unavailable')
+
+    with tempfile.TemporaryDirectory(prefix='orrery-agy-', dir='/tmp') as directory:
+        socket_path = Path(directory).resolve() / 'fixture.sock'
+        env = {'PATH': os.defpath, 'SHELL': '/bin/sh', 'LC_CTYPE': 'C.UTF-8'}
+
+        argv = [tmux, '-S', str(socket_path), '-f', '/dev/null']
+
+        def command(*args, input=None):
+            return subprocess.run([*argv, *args],
+                                  timeout=3, input=input, capture_output=True, text=True, check=True, env=env)
+
+        with subprocess.Popen([*argv, '-D'], env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as server:
+            try:
+                deadline = time.monotonic() + 3
+                while not socket_path.is_socket():
+                    assert server.poll() is None and time.monotonic() < deadline
+                    time.sleep(.01)
+                command('new-session', '-d', '-s', 'Fixture', 'sleep 15')
+                yield argv, env, command, server
+            finally:
+                try:
+                    command('kill-server')
+                    server.wait(timeout=3)
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+
+def test_agy_steer_proof_is_pane_local_at_the_host_and_server(agy_steer_tmux):
+    argv, _, command, _ = agy_steer_tmux
+    tmux, _, socket_path, *_ = argv
+    pane = command('list-panes', '-t', '=Fixture', '-F', '#{pane_id}').stdout.strip()
+    view = submission.capture(command, pane)
+    assert view is not None and view.socket == Path(socket_path)
+    command('set-option', '-gw', submission.AGY_STEER_STATE, 'inherited')
+    assert submission.read_agy_steer_state(view, binary=tmux, timeout=1) is None
+    command('set-option', '-p', '-t', pane, submission.AGY_STEER_STATE, 'pane state')
+    assert submission.read_agy_steer_state(view, binary=tmux, timeout=1) == 'pane state'
+    assert submission.read_agy_steer_state(replace(view, process=view.process + 1),
+                                           binary=tmux, timeout=1) is None
+
+    expiry = time.time_ns() // 1_000_000 + 5000
+    proof = f'v1:{view.process}:queue:defaults:0:{expiry}'
+    buffer = 'steer-fixture'
+    guarded = control.guard_agy_steer_command(replace(view, agy_steer_state=proof),
+        ['paste-buffer', '-d', '-b', buffer, '-t', pane])
+
+    def dispatch(branch_response):
+        script = '\n'.join([control.make_tmux_command(guarded),
+                             'display-message -p receipt-aligned', 'detach-client', ''])
+        result = command('-C', 'attach', '-t', '=Fixture', input=script)
+        blocks = re.findall(r'^%begin ([^\n]+ 1)\n(.*?)^%end \1$', result.stdout, re.M | re.S)
+        assert [body.splitlines() for _, body in blocks[:3]] == [[], branch_response, ['receipt-aligned']]
+
+    command('set-buffer', '-b', buffer, 'fixture input')
+    command('set-option', '-p', '-t', pane, submission.AGY_STEER_STATE,
+            proof.replace(':queue:', ':send-immediately:'))
+    dispatch([control.AGY_STEER_REFUSED])
+    assert buffer in command('list-buffers', '-F', '#{buffer_name}').stdout.splitlines()
+
+    command('set-option', '-gw', submission.AGY_STEER_STATE, proof)
+    command('set-option', '-pu', '-t', pane, submission.AGY_STEER_STATE)
+    dispatch([control.AGY_STEER_REFUSED])
+    assert buffer in command('list-buffers', '-F', '#{buffer_name}').stdout.splitlines()
+
+    command('set-option', '-p', '-t', pane, submission.AGY_STEER_STATE, proof)
+    pane_options = command('display-message', '-p', '-t', pane, '#{O/p:#{option_name}}').stdout
+    if submission.AGY_STEER_STATE in pane_options:
+        dispatch([])
+        assert buffer not in command('list-buffers', '-F', '#{buffer_name}').stdout.splitlines()
+    else:
+        dispatch([control.AGY_STEER_REFUSED])
+        assert buffer in command('list-buffers', '-F', '#{buffer_name}').stdout.splitlines()
+
+    command('kill-session', '-t', '=Fixture')
+    assert submission.read_agy_steer_state(view, binary=tmux, timeout=1) is None
+
+
+def test_agy_steer_expiry_format_uses_the_server_clock_and_fails_closed(agy_steer_tmux):
+    _, _, command, _ = agy_steer_tmux
+
+    def evaluate(condition):
+        return command('if-shell', '-F', '-t', '=Fixture', condition,
+                       'display-message -p fresh', 'display-message -p refused').stdout.strip()
+
+    now = time.time_ns() // 1_000_000
+    fresh = control._agy_steer_expiry_format(now + 5000)
+    assert evaluate(fresh) == 'fresh'
+    assert evaluate(control._agy_steer_expiry_format(now - 2000)) == 'refused'
+    for invalid in ('', '0', '-1', 'unavailable'):
+        assert evaluate(fresh.replace('#{l;T:%s}', '#{l:' + invalid + '}')) == 'refused'
+
+
+def test_agy_steer_refuses_a_command_read_after_proof_expiry(agy_steer_tmux):
+    argv, env, command, server = agy_steer_tmux
+    pane = command('list-panes', '-t', '=Fixture', '-F', '#{pane_id}').stdout.strip()
+    process = int(command('display-message', '-p', '-t', pane, '#{pane_pid}').stdout)
+    buffer = 'steer-fixture'
+    command('set-buffer', '-b', buffer, 'fixture input')
+    with subprocess.Popen([*argv, '-C', 'attach-session', '-t', '=Fixture'], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as client:
+        try:
+            handshake = b''
+            deadline = time.monotonic() + 3
+            while b'%session-changed ' not in handshake:
+                assert select.select([client.stdout], [], [], max(0, deadline - time.monotonic()))[0]
+                chunk = os.read(client.stdout.fileno(), 4096)
+                assert chunk, handshake
+                handshake += chunk
+
+            expiry = time.time_ns() // 1_000_000 + 1600
+            proof = f'v1:{process}:queue:defaults:0:{expiry}'
+            command('set-option', '-p', '-t', pane, submission.AGY_STEER_STATE, proof)
+            guarded = control.guard_agy_steer_command(SimpleNamespace(agy_steer_state=proof,
+                pane=pane, process=process), ['paste-buffer', '-d', '-b', buffer, '-t', pane])
+            payload = f'{control.make_tmux_command(guarded)}\ndetach-client\n'.encode()
+            # The server reads the control stream directly, so pause that reader.
+            os.kill(server.pid, signal.SIGSTOP)
+            try:
+                assert os.WIFSTOPPED(os.waitpid(server.pid, os.WUNTRACED)[1])
+                assert os.write(client.stdin.fileno(), payload) == len(payload)
+                assert time.time_ns() // 1_000_000 < expiry // 1000 * 1000
+                time.sleep(max(0, expiry / 1000 - time.time()) + .05)
+                assert time.time_ns() // 1_000_000 >= expiry
+            finally:
+                os.kill(server.pid, signal.SIGCONT)
+            output, error = client.communicate(timeout=3)
+            assert client.returncode == 0, error
+            assert control.AGY_STEER_REFUSED.encode() in output.splitlines(), output
+            assert buffer in command('list-buffers', '-F', '#{buffer_name}').stdout.splitlines()
+        finally:
+            if client.poll() is None:
+                client.kill()
+
+
+async def run_steer_fixture(monkeypatch, tmp_path, editor, mode, failure=None):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    real_writer = bridge._write_master
+    partial_command = []
+    partial_stream = failure in {'partial-write-at-paste', 'partial-write-at-key'}
+    if partial_stream:
+        read_fd, write_fd = os.pipe()
+        bridge.master_fd = write_fd
+        real_write = os.write
+
+        def short_write(fd, data):
+            if fd == write_fd:
+                partial_command.append(bytes(data))
+                if len(partial_command) == 1:
+                    return real_write(fd, data[:-1])
+            return real_write(fd, data)
+
+        monkeypatch.setattr(os, 'write', short_write)
+        monkeypatch.setattr(bridge, '_schedule_closed', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .003)
+    monkeypatch.setattr(submission, 'TIMEOUT', .12 if failure == 'paste-summary' else 1)
+    stage = 'empty'
+    pasted_text = ''
+    writes = []
+    captures_after_paste = 0
+    diagnostics = {}
+    now_ms = 1_800_000_000_000
+    expiry = now_ms + (2000 if failure != 'stale-proof' else -1000)
+    foreground_replaced = False
+    proof_reversed = False
+    writer_boundary = None
+    monkeypatch.setattr(submission.time, 'time_ns', lambda: now_ms * 1_000_000)
+
+    def process(_):
+        nonlocal proof_reversed
+        if writer_boundary is not None and failure == f'proof-reversed-during-{writer_boundary}-foreground':
+            proof_reversed = True
+        if foreground_replaced:
+            return (203, 'new foreground', 'root', editor)
+        changed = failure == 'process-replaced' and stage == 'draft'
+        return (202, 'changed' if changed else 'fixture', 'root', editor)
+
+    monkeypatch.setattr(submission, 'steer_process', process)
+
+    def snapshot():
+        active = True
+        alternate = mode
+        proof = ''
+        overlay = {
+            'plan-mode': 'Plan mode', 'question': 'The agent needs your input',
+            'completion': 'Enter insert · Esc close', 'modal-at-key': 'Select model',
+        }.get(failure, '')
+        if failure in {'completion', 'modal-at-key'} and (stage != 'draft' or (
+                failure == 'modal-at-key' and captures_after_paste < 3)):
+            overlay = ''
+        if stage == 'draft':
+            active = not (failure == 'turn-ended-after-paste' or (
+                failure == 'turn-ended-before-key' and captures_after_paste >= 3))
+            if failure == 'mode-reversed':
+                alternate = 'send-immediately'
+        if alternate:
+            bindings = 'custom' if failure == 'custom-binding' else 'defaults'
+            queue = 1 if failure == 'queued' else 0
+            proof = f'v1:202:{alternate}:{bindings}:{queue}:{expiry}'
+        draft = pasted_text if stage == 'draft' else ''
+        if stage == 'empty' and failure == 'pre-existing-spaces':
+            draft = '   '
+        if draft and failure == 'draft-changed':
+            draft += ' changed'
+        if draft and failure == 'paste-summary':
+            draft = '▸ 1 line・19 chars・hover to peek'
+        screen = steer_screen(editor, draft, active=active, overlay=overlay)
+        cursor, in_mode, column, *_ = screen['meta']
+        screen['meta'].extend([f'0:100:%1:$1:@1:200:{cursor}:{column}:80:24:{in_mode}:0:0', proof])
+        return screen
+
+    current = snapshot()
+
+    def pane_proof():
+        proof = current['meta'][-1]
+        return proof.replace(':queue:', ':send-immediately:') if proof_reversed else proof
+
+    def live_proof(view, **kwargs):
+        assert view.pane == '%1'
+        return pane_proof()
+
+    monkeypatch.setattr(submission, 'read_agy_steer_state', live_proof, raising=False)
+
+    async def write(data, *, before_first=None):
+        nonlocal stage, pasted_text, captures_after_paste, current, now_ms, foreground_replaced
+        nonlocal proof_reversed, writer_boundary
+        args = shlex.split(data.decode())
+        conditional = args if args[0] == 'if-shell' else None
+        if conditional is not None:
+            args = shlex.split(conditional[5])
+        rows = []
+        if before_first is not None:
+            if failure == 'output-race-before-first-byte' and args[0] == 'send-keys':
+                bridge._approval_revisions['%1'] = 1
+            boundary = 'paste' if args[0] == 'paste-buffer' else 'key'
+            if failure == f'partial-write-at-{boundary}':
+                return await real_writer(data, before_first=before_first)
+            if failure == f'proof-expired-before-{boundary}-byte':
+                now_ms = expiry
+            if failure == f'process-replaced-before-{boundary}-byte':
+                foreground_replaced = True
+            if failure == f'proof-reversed-before-{boundary}-byte':
+                proof_reversed = True
+            if failure == f'partial-output-before-{boundary}-byte':
+                bridge._buffer = b'%output %1 unprocessed'
+            writer_boundary = boundary
+            try:
+                before_first()
+            finally:
+                writer_boundary = None
+            if conditional is not None:
+                if failure == f'proof-reversed-at-server-{boundary}':
+                    proof_reversed = True
+                wrapper_ack = bridge._pending_blocks.popleft()
+                bridge._bounded_blocks.pop(wrapper_ack)
+                wrapper_ack.set_result(control.CommandResult(ok=True, lines=[]))
+                expected = '#{==:#{option_value},' + pane_proof() + '}'
+                if expected not in conditional[4]:
+                    args = shlex.split(conditional[6])
+        if args[0] == 'display-message':
+            rows = [control.AGY_STEER_REFUSED if args[-1] == control.AGY_STEER_REFUSED else native_meta(current)]
+        elif args[0] == 'capture-pane':
+            if stage == 'draft':
+                captures_after_paste += 1
+                if captures_after_paste == 3 and failure == 'output-race-at-key':
+                    bridge._approval_revisions['%1'] = 1
+            current = snapshot()
+            rows = current['lines']
+        elif args[0] == 'load-buffer':
+            pasted_text = Path(args[-1]).read_text()
+            current = snapshot()
+        elif args[0] == 'delete-buffer':
+            assert bridge._pending_blocks.popleft() is None
+            return
+        elif args[0] == 'paste-buffer':
+            assert bridge._write_lock.locked()
+            writes.append('paste-buffer')
+            stage = 'draft'
+            current = snapshot()
+            if failure == 'incarnation-changed':
+                bridge._incarnation = 'changed'
+        else:
+            assert args[:3] == ['send-keys', '-t', '%1']
+            assert len(args) == 4 and bridge._write_lock.locked()
+            writes.append(args[-1])
+            stage = 'sent'
+            current = snapshot()
+        pending = bridge._pending_blocks.popleft()
+        bridge._bounded_blocks.pop(pending)
+        reply = control.CommandResult(ok=True, lines=rows)
+        if failure == 'delay-ack' and args[0] in {'paste-buffer', 'send-keys'}:
+            before_ack = writes.copy()
+            def acknowledge():
+                assert writes == before_ack
+                pending.set_result(reply)
+            asyncio.get_running_loop().call_later(.02, acknowledge)
+        else:
+            pending.set_result(reply)
+
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(bridge, '_write_master', write)
+    try:
+        result = await bridge.submit_prompt('%1', 'Check timeout first', mode='steer', diagnostics=diagnostics)
+        if partial_stream:
+            assert bridge.master_fd is None
+            assert len(partial_command) == 1 and partial_command[0].endswith(b'\n')
+            assert os.read(read_fd, 4096) == partial_command[0][:-1]
+    finally:
+        if partial_stream:
+            os.close(read_fd)
+            if bridge.master_fd is not None:
+                os.close(write_fd)
+    assert not bridge._pending_blocks and not bridge._bounded_blocks
+    return result, diagnostics, writes, pasted_text
+
+
+@pytest.mark.asyncio
+async def test_relay_steer_mode_is_plain_and_one_dispatch_per_receipt(tmp_path):
+    calls = []
+    allow_ack = asyncio.Event()
+    entered = asyncio.Event()
+    replies = []
+
+    async def send(pane, text, *, mode, valid, diagnostics):
+        assert valid()
+        calls.append((pane, text, mode))
+        entered.set()
+        await allow_ack.wait()
+        return 'accepted'
+
+    async def reply(value):
+        replies.append(value)
+
+    manager = backend.SessionBridgeManager('tmux', history_dir=tmp_path)
+    peer = SimpleNamespace(send_json=reply)
+    bridge = SimpleNamespace(panes={'%1': object()}, submit_prompt=send, _incarnation='a' * 32,
+                             _closed=False, clients=(peer,),
+                             config=SimpleNamespace(session='Fixture', tmux_bin='tmux'))
+    manager.states['Fixture'] = SimpleNamespace(bridge=bridge)
+    packet = dict(type='steer-prompt', session='Fixture', paneId='%1', incarnation='a' * 32,
+                  inputAck='1:8', data='Check timeout first')
+    allow_ack.set()
+    for invalid in (dict(keys=['Escape']), dict(attachments=['notes.txt']),
+                    dict(data=' Check timeout first '), dict(data='two\nlines'),
+                    dict(data='Reference: Fixture\n\nCheck timeout first')):
+        await manager.handle_message(peer, {'Fixture'}, dict(packet, **invalid))
+        assert replies[-1]['status'] == 'refused'
+        assert replies[-1]['reason'] == 'invalid-steer-input'
+    assert not calls
+    replies.clear()
+    allow_ack.clear()
+    task = asyncio.create_task(manager.handle_message(peer, {'Fixture'}, packet))
+    await entered.wait()
+    await manager.handle_message(peer, {'Fixture'}, packet)
+    assert replies[-1]['status'] == 'unknown'
+    allow_ack.set()
+    await task
+    await manager.handle_message(peer, {'Fixture'}, packet)
+    await manager.handle_message(peer, {'Fixture'}, dict(packet, data='different text'))
+    assert replies[-1]['reason'] == 'steer-receipt-reused'
+    bridge._closed = True
+    await manager.handle_message(peer, {'Fixture'}, packet)
+    assert replies[-1]['reason'] == 'pane-not-attached'
+    assert [entry['status'] for entry in replies] == ['unknown', 'accepted', 'accepted', 'refused', 'refused']
+    assert calls == [('%1', 'Check timeout first', 'steer')]

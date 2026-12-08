@@ -13,11 +13,15 @@ MAX_TOTAL=131072
 MAX_SAFE_MESSAGE_ID=(1 << 53)-1
 MAIL_TOOLS=frozenset({'mcp__orrery_mail__send_message','mcp__orrery-mail__send_message',
     'mcp_orrery_mail_send_message','mcp__agentstack__send_message','mcp_agentstack_send_message'})
-HEADER=re.compile(r'\AORRERY Mail notification: message (?:#(?P<id>[0-9]+) )?from ([A-Za-z][A-Za-z0-9_-]{0,95}) \[(low|normal|high|urgent)\]: ')
+HEADER=re.compile(r'\AORRERY Mail notification: message (?:#(?P<id>[0-9]+) )?from ([A-Za-z][A-Za-z0-9_-]{0,95}(?:@[A-Za-z0-9][A-Za-z0-9._-]{0,63})?) \[(low|normal|high|urgent)\]: ')
 QUEUED_HEADER=re.compile(HEADER.pattern.removeprefix(r'\A'))
+PREVIEW_TRAILERS=(' Fetch inbox to read the rest.',
+                  ' Call the ORRERY Mail fetch_inbox tool to read the rest.')
+UNAVAILABLE_MARKERS=('. Please call fetch_inbox to read it.',
+                     '. Please call the ORRERY Mail fetch_inbox tool to read it.')
 MARKERS=(('. Body (complete; no inbox fetch needed): ','complete'),('. Body preview: ','preview'),
-         ('. Please call fetch_inbox to read it.','unavailable'))
-NOTICE_END=re.compile(r'(?:\. Please call fetch_inbox to read it\.| Fetch inbox to read the rest\.)')
+         *((marker,'unavailable') for marker in UNAVAILABLE_MARKERS))
+NOTICE_END=re.compile('|'.join(map(re.escape, (*UNAVAILABLE_MARKERS,*PREVIEW_TRAILERS))))
 REPLY_START=re.compile(r'Reference: [^\r\n·]+ · \S+(?: · '
     r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))?\r?\n'
     r'Recorded message: \S+\r?\n(?:> [^\r\n]*\r?\n)+\r?\n(?=[\s\S]*\S)')
@@ -45,7 +49,10 @@ def received(event):
     body=rest[offset+len(marker):]
     if coverage=='unavailable' and body.strip():return event
     if coverage=='preview':
-        body=body.removesuffix(' ... Fetch inbox to read the rest.').removesuffix(' Fetch inbox to read the rest.')
+        for trailer in PREVIEW_TRAILERS:
+            if body.endswith(trailer):
+                body=body.removesuffix(trailer).removesuffix(' ...')
+                break
     raw_id=match[1]
     # JSON numbers must remain exact in the JavaScript Reader. Keep the
     # recorded preview for IDs outside that range instead of fetching a

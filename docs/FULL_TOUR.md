@@ -2,7 +2,7 @@
 
 [English](en/FULL_TOUR.md) · [ドキュメント索引](README.md)
 
-**Settings → Getting started → Full tour** を開くと、講演・演習向けの詳しい checklist が出ます。[Your first flight](first-flight.md) は7段の入門ガイドで、進行も別に保存されます。Full tour は16段です。agent の起動とゲームにかかる時間によりますが、目安は約10分です。
+**Settings → Getting started → Full tour** を開くと、講演・演習向けの詳しい checklist が出ます。[Your first flight](first-flight.md) は12段の入門ガイドで、進行も別に保存されます。Full tour は16段です。agent の起動とゲームにかかる時間によりますが、目安は約10分です。
 
 1. `NEW AGENT` で agent を起動する。
 
@@ -22,8 +22,8 @@
 8. `LEFT` を開き、利用枠の残りを読む。取得できない値はその旨が表示される。この確認は `I’ve seen it` でも完了にできる。
 9. `TELEMETRY` を開き、チームの状態と履歴を見る。
 
-10. DECK で、ゲームを終えた子の `EXIT` を確認して実行する。
-11. NETWORK を開き、親子を結ぶ Mail の edge を読む。
+10. NETWORK の詳細パネルで、ゲームを終えた子の `EXIT` を確認して実行する。
+11. NETWORK で、親子を結ぶ Mail の edge を読む。
 12. agent を複数選ぶ。
 
 13. Replay を始め、その後に閉じる。

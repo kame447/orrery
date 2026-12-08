@@ -251,8 +251,10 @@ def _function_body(name: str) -> str:
 
 
 def test_a_session_that_is_out_is_never_attached_again_by_the_cockpit():
-    assert _function_body("requestAttach").lstrip().startswith("if(!paneSessionAllowed(session))return false;")
-    assert "paneWindows.has(name)" in _function_body("jumpToSessionTarget").splitlines()[0]
+    attach = _function_body("requestAttach")
+    assert attach.index("if(!paneSessionAllowed(session))return false;") < attach.index("manualDetached.delete(session);")
+    jump = _function_body("jumpToSessionTarget")
+    assert "if(paneWindows.has(name))" in jump and jump.index("if(paneWindows.has(name))") < jump.index("resolveJump(")
     assert "paneWindows.has(session)" in _function_body("toggleSplitSession").splitlines()[0]
     allowed = _function_body("paneSessionAllowed")
     assert "soloSession?session===soloSession:!paneWindows.has(session)" in allowed
@@ -341,9 +343,10 @@ def test_selecting_an_outside_session_clears_the_previous_central_terminal(reade
     body = _function_body("jumpToSessionTarget")
     script = r"""
 let activeId='main-pane',pendingJump='old-jump',pendingJumpReader=false,splitVisible=true;
-let terminalLessAgent=null,paneWindowSelection=null,pendingStageSession=null;
+let terminalLessAgent=null,paneWindowSelection=null,pendingStageSession=null,activeRemoteSession=null;
 const paneWindows=new Map([['WindowAgent',{kind:'window'}]]);
 const scrName={closest(){return null;}},scrPath={},scrBadge={},promptTarget={textContent:'MainAgent'},promptAva={hidden:false};
+const scrMachine=null;
 const stageEmpty={style:{display:'none'}};
 let visible=['main-pane'],blurred=false,focused=[],messages=[];
 const document={activeElement:{blur(){blurred=true;}}};
@@ -353,6 +356,7 @@ function resetHead(){}
 function paintPaneHeading(){}
 function refreshHeaderStats(){}
 function refreshComposerVocabulary(){}
+function setPromptAvatar(){promptAva.hidden=true;}
 function focusPaneWindow(name){focused.push(name);}
 function postPaneMessage(message){messages.push(message);}
 function resolveJump(){throw Error('must not attach a session in another window');}
@@ -378,17 +382,18 @@ def test_another_sessions_reset_does_not_fill_a_selected_outside_sessions_stage(
 let activeId=null,pendingJump=null,splitVisible=false,focusedSplitSession=null;
 let paneWindowSelection='WindowAgent',pendingStageSession=null;
 const requestedSessions=new Set(),attachedSessions=new Set(),closedByBackend=new Set();
-const composerAttaching=new Map(),permissionRestarts=new Map();
+const composerAttaching=new Map(),permissionRestarts=new Map(),selectedPaneBySession=new Map();
 const document={dispatchEvent(){}};
 class CustomEvent{constructor(type,options){this.type=type;this.detail=options.detail;}}
 const focused=[];
 function activeSession(){return null;}
+function panesInSession(){return [];}
 function closeSessionPanes(){}
 function ensureSessionGroup(){return {};}
 function setGroupState(){}
 function createPane(){}
 function refreshSessionGroup(){}
-function focusSession(name){focused.push(name);activeId='main-pane';}
+function focusSession(name){focused.push(name);activeId='main-pane';return true;}
 function focusSplitSession(){throw Error('split must stay hidden');}
 function renderStage(){}
 FUNCTION
@@ -422,11 +427,11 @@ def _check_external_window_close(closed_session, expected):
     )
     script = r"""
 let activeId=null,pendingJump=null,splitVisible=false,focusedSplitSession=null;
-let paneWindowSelection='WindowAgent',pendingStageSession=null;
+let paneWindowSelection='WindowAgent',pendingStageSession=null,activeRemoteSession=null;
 const paneWindows=new Map([['WindowAgent',{}],['OtherWindow',{}]]);
 const availableSessions=new Set(['MainAgent']),manualDetached=new Set();
 const requestedSessions=new Set(),attachedSessions=new Set(),closedByBackend=new Set();
-const composerAttaching=new Map(),permissionRestarts=new Map();
+const composerAttaching=new Map(),permissionRestarts=new Map(),selectedPaneBySession=new Map();
 const document={dispatchEvent(){}};
 class CustomEvent{constructor(type,options){this.type=type;this.detail=options.detail;}}
 const stageEmpty={style:{display:'none'}},focused=[];
@@ -442,12 +447,13 @@ function queueTabOverflow(){}
 function resetHead(){headReset=true;}
 function takeBackPaneDraft(){}
 function activeSession(){return null;}
+function panesInSession(){return [];}
 function closeSessionPanes(){}
 function ensureSessionGroup(){return {};}
 function setGroupState(){}
 function createPane(){}
 function refreshSessionGroup(){}
-function focusSession(name){focused.push(name);activeId='main-pane';}
+function focusSession(name){focused.push(name);activeId='main-pane';return true;}
 function focusSplitSession(){throw Error('split must stay hidden');}
 function renderStage(){}
 FUNCTIONS

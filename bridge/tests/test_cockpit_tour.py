@@ -39,11 +39,11 @@ def test_first_visit_close_and_reopen_preserve_progress():
 
 def test_out_of_order_actions_idempotence_and_restart():
     assert state("""
-      const s=tour.createState(storage);s.mark('telemetry');s.mark('telemetry');s.mark('invalid');
+      const s=tour.createState(storage);s.mark('mail');s.mark('mail');s.mark('invalid');
       const before=[...s.done];tour.STEPS.forEach(step=>s.mark(step.id));
-      const complete=s.current===null&&s.done.size===7;s.reset();
+      const complete=s.current===null&&s.done.size===12;s.reset();
       console.log(JSON.stringify({before,complete,empty:s.done.size===0,open:s.open}));
-    """) == {'before': ['telemetry'], 'complete': True, 'empty': True, 'open': True}
+    """) == {'before': ['mail'], 'complete': True, 'empty': True, 'open': True}
 
 
 def test_storage_denial_and_corrupt_or_unknown_values():
@@ -59,30 +59,92 @@ def test_storage_denial_and_corrupt_or_unknown_values():
 def test_choosing_a_step_makes_it_current_without_completing_it():
     assert state("""
       let s=tour.createState(storage);const log=[];const now=()=>s.current&&s.current.id;
-      log.push(s.goTo('mail'),now(),[...s.done]);
-      log.push(s.mark('mail'),now());
+      log.push(s.goTo('select-recipients'),now(),[...s.done]);
+      log.push(s.mark('select-recipients'),now());
       log.push(s.goTo('choose'),now());
       s=tour.createState(storage);log.push(now());
-      log.push(s.goTo('mail'),s.goTo('choose'),s.goTo('nowhere'));
+      log.push(s.goTo('select-recipients'),s.goTo('choose'),s.goTo('nowhere'));
       log.push(s.goTo('start'),now());
       s.reset();log.push(now(),JSON.parse(value).focus);
       console.log(JSON.stringify(log));
-    """) == [True, 'mail', [],               # ahead: current, still not done
-             True, 'telemetry',              # done: on to the next open step after it
-             True, 'choose',                 # back to a skipped step
-             'choose',                       # remembered
-             False, False, False,            # a done step, the current one, an unknown one
-             True, 'start',                  # the first open step clears the choice
-             'start', None]                  # restart forgets it
+    """) == [True, 'select-recipients', [], # ahead: current, still not done
+             True, 'send-selected',         # done: on to the next open step after it
+             True, 'choose',                # back to a skipped step
+             'choose',                      # remembered
+             False, False, False,           # a done step, the current one, an unknown one
+             True, 'start',                 # the first open step clears the choice
+             'start', None]                 # restart forgets it
 
 
 def test_marking_another_step_keeps_the_chosen_one_and_the_last_step_ends_the_tour():
     assert state("""
-      const s=tour.createState(storage);s.goTo('settings');s.mark('start');
-      const kept=s.current.id;s.mark('settings');const after=s.current.id;
+      const s=tour.createState(storage);s.goTo('send-selected');s.mark('start');
+      const kept=s.current.id;s.mark('send-selected');const after=s.current.id;
       tour.STEPS.forEach(step=>s.mark(step.id));
       console.log(JSON.stringify({kept,after,end:s.current}));
-    """) == {'kept': 'settings', 'after': 'choose', 'end': None}
+    """) == {'kept': 'send-selected', 'after': 'mail', 'end': None}
+
+
+def test_skipped_steps_are_saved_apart_from_done_and_can_be_restored():
+    assert state("""
+      let s=tour.createState(storage);
+      s.mark('start');const skipped=s.skip(['mail','node-size','injected']);
+      const current=s.current.id,active=s.activeCount,saved=JSON.parse(value).skipped;
+      s=tour.createState(storage);
+      const reloaded=[...s.skipped],stillCurrent=s.current.id;
+      const doneMark=s.mark('mail');
+      s.restore(['node-size']);
+      const afterRestore=[...s.skipped],restoredCurrent=s.current.id;
+      const doneSkip=s.skip(['start']);
+      console.log(JSON.stringify({skipped,current,active,saved,reloaded,stillCurrent,
+        doneMark,afterRestore,restoredCurrent,doneSkip,done:[...s.done]}));
+    """) == {'skipped': True, 'current': 'choose', 'active': 10,
+             'saved': ['mail', 'node-size'], 'reloaded': ['mail', 'node-size'],
+             'stillCurrent': 'choose', 'doneMark': False, 'afterRestore': ['mail'],
+             'restoredCurrent': 'choose', 'doneSkip': False, 'done': ['start']}
+
+
+def test_a_skipped_step_is_not_current_and_a_done_one_cannot_be_skipped():
+    assert state("""
+      const s=tour.createState(storage);s.skip(['start']);
+      const first=s.current.id;const go=s.goTo('start');const mark=s.mark('start');
+      s.skip(['choose']);const then=s.current.id;const restore=s.restore();
+      console.log(JSON.stringify({first,go,mark,then,restore,current:s.current.id,
+        skipped:s.skipped.size,count:s.activeCount}));
+    """) == {'first': 'choose', 'go': False, 'mark': False, 'then': 'talk',
+             'restore': True, 'current': 'start', 'skipped': 0, 'count': 12}
+
+
+def test_multi_send_completes_only_when_every_intended_recipient_accepted():
+    assert node(f"""const t=require({json.dumps(str(BRIDGE / 'cockpit_tour.js'))});
+      console.log(JSON.stringify([
+        t.multiSendDone(2,['A','B']),t.multiSendDone(2,['A']),t.multiSendDone(3,['A','B']),
+        t.multiSendDone(1,['A']),t.multiSendDone(2,[]),t.multiSendDone(2,['A','B','C']),
+        t.multiSendDone('2',['A','B'])]));""") == [True, False, False, False, False, False, False]
+
+
+def test_delegate_prompt_follows_the_parent_cli_and_is_the_only_replaceable_draft():
+    assert node(f"""const t=require({json.dumps(str(BRIDGE / 'cockpit_tour.js'))});
+      const claude=t.DELEGATE_PROMPT,codex=t.getDelegatePrompt('codex');
+      console.log(JSON.stringify({{claude,codex,
+        codexSkill:codex.startsWith('$delegate ')&&!codex.includes('/delegate'),
+        replaceable:[claude,codex,'custom draft',claude+' edited'].map(t.isDelegatePrompt),
+        defaultSame:t.getDelegatePrompt('claude')===claude&&t.getDelegatePrompt(null)===claude}}));""") == {
+        'claude': '/delegate Start exactly one child agent to review the latest change in this workspace, then send me a short review over ORRERY Mail. Use one child only and wait for its report.',
+        'codex': '$delegate Start exactly one child agent to review the latest change in this workspace, then send me a short review over ORRERY Mail. Use one child only and wait for its report.',
+        'codexSkill': True, 'replaceable': [True, True, False, False], 'defaultSame': True}
+
+
+def test_a_mail_comet_is_a_message_between_the_exercise_parent_and_child():
+    assert node(f"""const t=require({json.dumps(str(BRIDGE / 'cockpit_tour.js'))});
+      const check=(messages,after=0)=>t.createCometTracker('P','C',after).add(messages);
+      console.log(JSON.stringify([
+        check([{{id:1,sender:'P',recipient:'C'}}]),
+        check([{{id:2,sender:'C',recipient:'P'}}]),
+        check([{{id:3,sender:'C',recipients:[{{name:'P'}}]}}]),
+        check([{{id:4,sender:'C',recipient:'Other'}}]),
+        check([{{id:5,sender:'P',recipient:'C'}}],5),
+        check([{{id:6,sender:'P',recipient:'C',body:'ready'}}])]));""") == [True, True, True, False, False, True]
 
 
 def test_a_saved_choice_that_is_done_or_unknown_is_dropped():
@@ -168,20 +230,24 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 "const readerApproval=null;"
                 "const events=[];const activeId='pane';const socket={};"
                 f"const promptInput={{value:{json.dumps(text)},"
-                "getBoundingClientRect(){return {top:0,right:120,width:120};}};"
+                "closest(){return null;},getBoundingClientRect(){return {top:0,right:120,width:120};}};"
                 f"const panes=new Map({json.dumps([['pane', {'session': 'Test', 'meta': {}}]] if pane else [])});"
-                "const sessionGroups=new Map(),promptRecipientPins=new Map();let promptDraftRevision=0;"
+                "function activeSession(){return panes.get(activeId)?.session??null;}"
+                "const sessionGroups=new Map(),promptRecipientPins=new Map();"
                 f"const permissionRestarts=new Map({json.dumps([['Test', {}]] if restarting else [])});"
                 "const pendingAgentExits=new Map(),OrreryDemo={mask:text=>text};"
                 "const promptFiles={entries:[],clear(){}};"
                 "const promptRecipients={names:[],visibility:'visible',close(){},set(){}};"
                 "const promptCard={refresh(){}};const targetProgram=()=> 'claude';"
+                "let selectedSteerTarget=null,promptSteerPending=false;"
+                "function activeRemoteTab(){return null;}"
                 # The composer's notice elements: sendPrompt reads them on every send.
                 "const noticeEl=()=>({hidden:true,title:'',textContent:'',setAttribute(){},removeAttribute(){}});"
                 "const promptUnconfirmed=noticeEl(),promptUnconfirmedMsg=noticeEl();"
                 "const promptUnconfirmedAgain=noticeEl(),promptUnconfirmedDismiss=noticeEl();"
                 "const promptRefusal=noticeEl(),promptRefusalText=noticeEl();"
-                "const promptRefusalInspect={...noticeEl(),addEventListener(){}};let promptRecoveryTarget=null;"
+                "const promptSteerFallback=noticeEl(),promptSteerFallbackMsg=noticeEl();"
+                "const promptSteerFallbackSend=noticeEl(),promptSteerFallbackDismiss=noticeEl();"
                 "function composerVocabulary(){return {program:'claude'};}"
                 # Only the tour step counts here; the receipt events are for the Reader.
                 "const document={getElementById:()=>({}),dispatchEvent:e=>{if(e.type==='oc:tour-action')events.push(e.detail.id);}};"
@@ -257,7 +323,10 @@ def tour_browser(request):
     from tools.theme_axis_browser_test import _WebSocket
 
     startup_fixture = getattr(request, 'param', None)
-    local_storage, prefs_body = request.getfixturevalue(startup_fixture) if startup_fixture else ({}, None)
+    local_storage, prefs_body, *responses = request.getfixturevalue(startup_fixture) if startup_fixture else ({}, None)
+    fixture_responses = dict(responses[0]) if responses else {}
+    if prefs_body is not None:
+        fixture_responses['/telemetry/prefs'] = ('application/json', prefs_body)
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
@@ -267,13 +336,14 @@ def tour_browser(request):
             pass
 
         def do_GET(self):
-            if self.path == '/telemetry/prefs' and prefs_body is not None:
+            if self.path in fixture_responses:
+                content_type, body = fixture_responses[self.path]
                 self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(prefs_body)))
+                self.send_header('Content-Type', content_type)
+                self.send_header('Content-Length', str(len(body)))
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
-                self.wfile.write(prefs_body)
+                self.wfile.write(body)
                 return
             if self.path.startswith(('/telemetry/', '/ws', '/api/')):
                 self.send_error(404)
@@ -293,13 +363,11 @@ def tour_browser(request):
                 return
             super().do_GET()
 
-    class FixtureServer(ThreadingHTTPServer):
-        # Chromium opens several concurrent connections while loading the
-        # static cockpit. The default listen backlog is too small on loaded
-        # hosts and can leave individual vendor scripts missing.
-        request_queue_size = 64
+    class AssetServer(ThreadingHTTPServer):
+        # Chrome loads many scripts, styles and fonts concurrently on this origin.
+        request_queue_size = 32
 
-    server = FixtureServer(('127.0.0.1', 0), Handler)
+    server = AssetServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     new_tab = urllib.request.Request(endpoint + '/json/new?about:blank', method='PUT')
     tab = json.load(urllib.request.urlopen(new_tab, timeout=5))
@@ -308,6 +376,9 @@ def tour_browser(request):
         client.call('Page.enable')
         client.call('Runtime.enable')
         client.call('Emulation.setDeviceMetricsOverride', width=1600, height=1000, deviceScaleFactor=1, mobile=False)
+        # The cockpit pauses its animations while the window is unfocused;
+        # a background CDP tab has no focus unless it is emulated.
+        client.call('Emulation.setFocusEmulationEnabled', enabled=True)
         if local_storage:
             client.call('Network.enable')
             client.call('Network.setCacheDisabled', cacheDisabled=True)
@@ -322,23 +393,13 @@ def tour_browser(request):
             assert 'exceptionDetails' not in result, result
             return result.get('result', {}).get('value')
 
-        readiness = """(()=>({
-          document:document.readyState==='complete',
-          tour:Boolean(window.OrreryTour&&OrreryTour.state),
-          usage:typeof usageData!=='undefined',
-          terminal:typeof Terminal==='function',
-          fit:Boolean(window.FitAddon?.FitAddon),
-          theme:Boolean(window.OrreryColorTheme?.setPreference),
-          graph:Boolean(window.OrreryRail),
-          viewport:innerWidth>0&&innerHeight>0
-        }))()"""
         for _ in range(100):
-            state = evaluate(readiness)
-            if all(state.values()):
+            # The tour can mount before the cockpit's final inline script runs.
+            if evaluate("document.readyState !== 'loading' && Boolean(window.OrreryTour && OrreryTour.state)"):
                 break
             time.sleep(.1)
         else:
-            pytest.fail(f'cockpit dependencies did not mount: {state}')
+            pytest.fail('tour did not mount')
         # Tests that open another page or window need the served address and the browser.
         evaluate.base = f'http://127.0.0.1:{server.server_port}'
         evaluate.endpoint = endpoint
@@ -433,10 +494,63 @@ def test_dom_map_annotates_every_control_with_a_leader(tour_browser, width, heig
     result = evaluate(MAP_LAYOUT)
     assert result['compact'] is False, result
     assert result['smallest'] >= min_text, result
-    assert (result['count'], result['frames'], result['overlap'], result['within'], result['vertically'], result['copy']) == (10, 10, False, True, True, True)
-    assert sorted(l['id'] for l in result['leaders']) == sorted(['start', 'select', 'choose', 'talk', 'mail', 'crew', 'usage', 'telemetry', 'planetarium', 'settings'])
+    assert (result['count'], result['frames'], result['overlap'], result['within'], result['vertically'], result['copy']) == (9, 9, False, True, True, True)
+    assert sorted(l['id'] for l in result['leaders']) == sorted(['start', 'select', 'choose', 'talk', 'mail', 'crew', 'usage', 'telemetry', 'settings'])
     assert all(l['fromTarget'] and l['toNote'] for l in result['leaders']), result['leaders']
     assert result['crossings'] == [], result['crossings']
+
+
+def test_dom_map_opens_the_goo_menu_and_lists_every_item(tour_browser):
+    """The map opens the menu, numbers its nine droplets and names them in the
+    key from the same ACTIONS entries; closing restores the prior menu state."""
+    _, evaluate = tour_browser
+    evaluate("""(()=>{
+      const map=document.querySelector('.flight-map');
+      if(!map.hidden)document.querySelector('.flight-map-close').click();
+      OrreryGoo.close();
+      document.getElementById('helpMapBtn').click();
+    })()""")
+    result = evaluate("""new Promise(resolve=>setTimeout(()=>{
+      const items=OrreryGoo.state().items;
+      const rows=[...document.querySelectorAll('.flight-goo-key-row')];
+      const badges=[...document.querySelectorAll('.flight-goo-badge')];
+      const buttons=[...document.querySelectorAll('#gooUI .goo-bubble')];
+      const numbered=badges.map(badge=>{
+        const br=badge.getBoundingClientRect();
+        const best=buttons.map((btn,i)=>{
+          const r=btn.getBoundingClientRect();
+          const overlap=Math.max(0,Math.min(br.right,r.right)-Math.max(br.left,r.left))*
+            Math.max(0,Math.min(br.bottom,r.bottom)-Math.max(br.top,r.top));
+          return {i,overlap};
+        }).sort((a,b)=>b.overlap-a.overlap)[0];
+        return {index:Number(badge.dataset.index),id:badge.dataset.gooId,best:best.i,
+          own:buttons.findIndex(btn=>btn.dataset.goo===badge.dataset.gooId),overlap:best.overlap};
+      });
+      resolve({
+        menuOpen:OrreryGoo.isOpen(),
+        badges:badges.length,
+        rows:rows.length,
+        numbered,
+        key:rows.map(row=>({id:row.dataset.gooId,
+          num:row.querySelector('.flight-goo-key-num').textContent,
+          name:row.querySelector('.flight-goo-key-name').textContent})),
+        items:items.map(item=>({id:item.id,name:item.name})),
+      });
+    },800))""")
+    assert result['menuOpen'] is True, result
+    assert (result['badges'], result['rows']) == (9, 9), result
+    assert [{'id': row['id'], 'name': row['name']} for row in result['key']] == result['items'], result
+    assert [row['num'] for row in result['key']] == [str(i) for i in range(1, 10)], result
+    assert all(entry['best'] == entry['own'] and entry['index'] == entry['own'] + 1
+               and entry['overlap'] > 0 for entry in result['numbered']), result
+
+    evaluate("document.querySelector('.flight-map-close').click()")
+    assert evaluate("OrreryGoo.isOpen()") is False
+    evaluate("OrreryGoo.open();document.getElementById('helpMapBtn').click()")
+    assert evaluate("OrreryGoo.isOpen()") is True
+    evaluate("document.querySelector('.flight-map-close').click()")
+    assert evaluate("OrreryGoo.isOpen()") is True
+    evaluate("OrreryGoo.close()")
 
 
 def test_dom_map_never_draws_crossing_leaders_while_the_window_changes(tour_browser):
@@ -484,7 +598,7 @@ def test_dom_map_falls_back_to_a_legend_when_leaders_do_not_fit(tour_browser, wi
     client, evaluate = tour_browser
     client.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
     result = evaluate(MAP_LAYOUT)
-    assert (result['compact'], result['count'], result['leaders'], result['overlap'], result['within'], result['copy']) == (True, 10, [], False, True, True)
+    assert (result['compact'], result['count'], result['leaders'], result['overlap'], result['within'], result['copy']) == (True, 9, [], False, True, True)
     # The legend keeps the full-size notes: no step is left set from the attempts.
     assert result['scale'] == '0'
 
@@ -527,8 +641,8 @@ def test_dom_checklist_folds_to_a_band_that_follows_progress(tour_browser):
       band.click();
       return {...folded,next,unfolded:!el.classList.contains('folded'),saved:JSON.parse(localStorage.getItem(OrreryTour.KEY)).folded};
     })()""")
-    assert result == {'folded': True, 'panel': 'none', 'text': 'Choose your agent' + 'now' + '1 / 7', 'height': 44,
-                      'next': 'Talk to it', 'unfolded': True, 'saved': False}
+    assert result == {'folded': True, 'panel': 'none', 'text': 'Choose an agent' + 'now' + '1 / 12', 'height': 44,
+                      'next': 'Send a prompt', 'unfolded': True, 'saved': False}
 
 
 def test_dom_a_step_is_chosen_by_click_or_key_and_only_actions_complete_it(tour_browser):
@@ -550,9 +664,9 @@ def test_dom_a_step_is_chosen_by_click_or_key_and_only_actions_complete_it(tour_
         currentDisabled:line('choose').getAttribute('aria-disabled')};
     })()""")
     assert result == {
-        'clicked': {'current': 'mail', 'done': 0, 'targeted': True, 'band': 'Read ORRERY Mail'},
+        'clicked': {'current': 'mail', 'done': 0, 'targeted': True, 'band': 'Read Mail'},
         'keyed': 'choose', 'doneTab': -1, 'doneDisabled': 'true',
-        'openTab': 0, 'openLabel': 'Go to step: Talk to it', 'currentDisabled': 'true'}
+        'openTab': 0, 'openLabel': 'Go to step: Send a prompt', 'currentDisabled': 'true'}
 
 
 HERE_ARROWS = {'below': '▲ HERE', 'above': '▼ HERE', 'right': '◀ HERE', 'left': 'HERE ▶'}
@@ -606,17 +720,14 @@ def test_dom_the_next_control_gets_a_cyan_ring_and_a_here_tag(tour_browser):
     finally:
         client.call('Emulation.setEmulatedMedia', features=[])
     assert (still['ring'], still['pulse']) == (True, 'none')
-    # Search now replaces the normal roster header, including New agent.
-    # A guide must not highlight a hidden control, and must return when it reappears.
-    hidden = evaluate("document.getElementById('rosterSearchBtn').click();"
-                      "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
-    assert evaluate("document.getElementById('newAgentBtn').hidden") is True
-    assert hidden == {'ring': False, 'here': False}
-    state = evaluate("toggleRosterSearch(false);"
-                     "tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});"
-                     "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
-    assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
-    assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
+    # Search or a roster row takes the space below the button.
+    for layout in (
+        "document.getElementById('rosterSearchBtn').click();",
+        "toggleRosterSearch(false);tileFor({name:'FixtureAgent',running:true,act_state:'wait',annot:{role:'Review'}});",
+    ):
+        state = evaluate(layout + "document.dispatchEvent(new Event('scroll'));" + RING_STATE)
+        assert all(state.get(key) for key in ('ring', 'around', 'here', 'hereOnScreen', 'hereClearOfPanel', 'hereClearOfControls')), state
+        assert (state['target'], state['hereSide'], state['label']) == ('newAgentBtn', 'right', HERE_ARROWS['right']), state
 
 
 def test_dom_the_here_arrow_always_matches_the_side_it_is_on(tour_browser):
@@ -743,8 +854,10 @@ def test_dom_the_panel_folds_out_of_the_way_of_a_control_under_it(tour_browser):
     assert evaluate("OrreryTour.firstFlight.dodging") is False
 
 
-@pytest.mark.parametrize('spot,opens', [((69, 160), True), (None, True), ((1300, 800), False)],
-                         ids=['left', 'top', 'bottom-right'])
+# At the docked x the 12-step checklist is tall enough to cover ORRERY Mail,
+# so the top spot folds; clear of it (left) the panel opens.
+@pytest.mark.parametrize('spot,opens', [((69, 160), True), (None, False), ((1300, 800), False)],
+                         ids=['left', 'top-over-mail', 'bottom-right'])
 def test_dom_a_folded_band_dragged_is_judged_where_it_would_open(tour_browser, spot, opens):
     # Review of #29: dragged clear, the band stayed folded because the check
     # kept the panel's old place, then its docked height. 'top' keeps the
@@ -1224,13 +1337,289 @@ def test_dom_stale_window_answer_does_not_undo_a_reopened_window(tour_browser):
 
 
 
-def test_dom_ordinary_settings_still_complete_the_tour(tour_browser):
+def test_dom_skip_exercise_marks_rows_skipped_and_puts_them_back(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
-      OrreryTour.firstFlight.reset();
-      const select=document.getElementById('colorThemePreference');
-      select.value='light';select.dispatchEvent(new Event('change',{bubbles:true}));
-      return {marked:OrreryTour.state.done.has('settings'),
-        profileAbsent:!document.getElementById('themeAbTitle')};
+      const t=OrreryTour.mountChecklist({id:'qa-skip',title:'QA skip',storageKey:'oc-qa-skip',autoOpen:true,
+        steps:[{id:'a',title:'A',copy:'a'},{id:'b',title:'B',copy:'b'},{id:'c',title:'C',copy:'c'}],
+        skippable:{ids:['b'],tooltip:'Skip B.',includeTooltip:'Restore B.'}});
+      t.mark('a');
+      const button=t.el.querySelector('.flight-skip');
+      const offered=!button.hidden&&button.textContent;
+      button.click();
+      const b=t.el.querySelector('[data-step="b"]');
+      const skipped={row:b.classList.contains('skipped'),response:b.querySelector('.flight-response').textContent,
+        label:b.querySelector('.flight-line').getAttribute('aria-label'),tab:b.querySelector('.flight-line').tabIndex,
+        current:t.state.current.id,count:t.el.querySelector('.flight-meta .flight-count').textContent,
+        status:t.el.querySelector('.flight-status').textContent,saved:JSON.parse(localStorage.getItem('oc-qa-skip')).skipped,
+        button:button.textContent};
+      button.click();
+      const restored={current:t.state.current.id,skipped:t.state.skipped.size,
+        status:t.el.querySelector('.flight-status').textContent,button:button.textContent};
+      t.destroy();localStorage.removeItem('oc-qa-skip');
+      return {offered,skipped,restored};
     })()""")
-    assert result == {'marked': True, 'profileAbsent': True}
+    assert result == {
+        'offered': 'Skip exercise',
+        'skipped': {'row': True, 'response': 'skipped', 'label': 'B, skipped', 'tab': -1,
+                    'current': 'c', 'count': '1 / 2',
+                    'status': '1 of 2 done (1 skipped). Next: C.', 'saved': ['b'],
+                    'button': 'Include exercise'},
+        'restored': {'current': 'b', 'skipped': 0,
+                     'status': '1 of 3 done. Next: B.', 'button': 'Skip exercise'}}
+
+
+def test_dom_the_ring_pulses_twice_and_restarts_on_the_next_step(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;f.reset();f.show();
+      const ring=document.querySelector('.flight-ring:not([hidden])');
+      const first=ring.dataset.step;
+      const iteration=getComputedStyle(ring,'::after').animationIterationCount;
+      const running=ring.getAnimations?ring.getAnimations({subtree:true}).length:1;
+      f.state.goTo('talk');f.render();
+      const second=ring.dataset.step;
+      const restarted=ring.getAnimations?ring.getAnimations({subtree:true}).length:1;
+      return {first,second,iteration,running,restarted,pulse:ring.classList.contains('pulse')};
+    })()""")
+    assert (result['first'], result['second']) == ('start', 'talk'), result
+    assert result['iteration'] == '2' and result['pulse'], result
+    assert result['running'] >= 1 and result['restarted'] >= 1, result
+
+
+def test_dom_select_recipients_and_multi_send_complete_their_steps(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;f.reset();f.show();
+      document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'select-recipients',names:['A','B']}}));
+      const selected=f.state.done.has('select-recipients');
+      document.dispatchEvent(new CustomEvent('oc:multi-send',{detail:{selected:2,sent:['A']}}));
+      const partial=f.state.done.has('send-selected');
+      document.dispatchEvent(new CustomEvent('oc:multi-send',{detail:{selected:2,sent:['A','B']}}));
+      return {selected,partial,complete:f.state.done.has('send-selected')};
+    })()""")
+    assert result == {'selected': True, 'partial': False, 'complete': True}
+
+
+def test_cockpit_reports_two_recipients_and_a_full_multi_send():
+    source = (BRIDGE / 'cockpit.html').read_text()
+    assert "detail:{id:'select-recipients',names:promptRecipients.names}" in source
+    assert "detail:{selected:records.length,sent:sent.map(result=>result.name)}" in source
+
+
+def test_dom_mini_graph_view_and_node_size_complete_their_steps(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;f.reset();f.show();
+      ['start','choose','talk','delegate','mail-comet'].forEach(id=>f.mark(id));
+      OC.setMiniView('network');
+      const view=f.state.done.has('graph-views');
+      const slider=document.getElementById('miniAppearance-nodeSize');
+      slider.value=String(Number(slider.value)+5);
+      slider.dispatchEvent(new Event('input',{bubbles:true}));
+      return {view,size:f.state.done.has('node-size'),
+        current:f.state.current&&f.state.current.id};
+    })()""")
+    assert result == {'view': True, 'size': True, 'current': 'select-recipients'}
+
+
+def test_dom_the_child_exercise_runs_from_delegate_to_mail_to_exit_to_resume(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight,parent='AmberCurie',childName='ReviewChild';
+      localStorage.removeItem('oc-first-flight-exercise-v1');
+      f.reset();f.show();
+      ['start','choose','talk'].forEach(id=>f.mark(id));
+      const atDelegate=f.state.current.id;
+      document.dispatchEvent(new CustomEvent('oc:prompt-submitted',
+        {detail:{name:parent,text:OrreryTour.DELEGATE_PROMPT}}));
+      const created=Math.floor(Date.now()/1000);
+      currentAgents.push({name:childName,program:'claude-code',running:true,parent_agent:parent,created});
+      lineageParent.set(childName,parent);
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      const delegated=f.state.done.has('delegate'),afterDelegate=f.state.current.id;
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {id:987654,sender:childName,recipient:parent,body:'The review is ready.'}]}}));
+      const comet=f.state.done.has('mail-comet'),afterComet=f.state.current.id;
+      f.state.goTo('exit-child');f.render();
+      currentAgents=currentAgents.filter(agent=>agent.name!==childName);
+      document.dispatchEvent(new CustomEvent('oc:agent-exit-confirmed',{detail:{name:childName}}));
+      const exited=f.state.done.has('exit-child'),afterExit=f.state.current.id;
+      currentAgents.push({name:childName,program:'claude-code',running:true,parent_agent:parent,created});
+      document.dispatchEvent(new CustomEvent('oc:agent-resume-accepted',{detail:{name:childName}}));
+      const resumed=f.state.done.has('resume-child');
+      const saved=JSON.parse(localStorage.getItem('oc-first-flight-exercise-v1'));
+      currentAgents=currentAgents.filter(agent=>agent.name!==childName);
+      lineageParent.delete(childName);
+      localStorage.removeItem('oc-first-flight-exercise-v1');
+      return {atDelegate,delegated,afterDelegate,comet,afterComet,exited,afterExit,resumed,
+        saved:{parent:saved.parent,child:saved.child,exited:saved.exited,resumed:saved.resumed}};
+    })()""")
+    assert result == {'atDelegate': 'delegate', 'delegated': True, 'afterDelegate': 'mail-comet',
+                      'comet': True, 'afterComet': 'graph-views', 'exited': True,
+                      'afterExit': 'resume-child', 'resumed': True,
+                      'saved': {'parent': 'AmberCurie', 'child': 'ReviewChild',
+                                'exited': 'ReviewChild', 'resumed': 'ReviewChild'}}
+
+
+def test_dom_the_delegate_prompt_button_follows_the_active_agent_cli(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;localStorage.removeItem('oc-first-flight-exercise-v1');
+      currentAgents=[{name:'AmberCurie',program:'claude-code'},
+        {name:'PatientFaraday',program:'codex-cli'}];
+      f.reset();f.show();['start','choose','talk'].forEach(id=>f.mark(id));
+      const button=f.el.querySelector('[data-step="delegate"] .flight-read');
+      activeId='parent';panes.set('parent',{session:'AmberCurie'});
+      promptInput.value='';button.click();
+      const claude=promptInput.value;
+      activeId='child';panes.set('child',{session:'PatientFaraday'});
+      promptInput.value='';button.click();
+      const codex=promptInput.value;
+      promptInput.value='my unsent draft';button.click();
+      const preserved=promptInput.value;
+      promptInput.value='';localStorage.removeItem('oc-first-flight-exercise-v1');
+      return {claude,codex,preserved,label:button.textContent,
+        claudeExpected:OrreryTour.DELEGATE_PROMPT,codexExpected:OrreryTour.getDelegatePrompt('codex')};
+    })()""")
+    assert result == {'claude': result['claudeExpected'], 'codex': result['codexExpected'],
+                      'preserved': 'my unsent draft', 'label': 'Use delegate prompt',
+                      'claudeExpected': result['claudeExpected'],
+                      'codexExpected': result['codexExpected']}
+    assert result['claude'].startswith('/delegate ') and result['codex'].startswith('$delegate ')
+
+
+def test_dom_skip_and_include_follow_the_real_messageable_agents(tour_browser):
+    """Skip appears for the multi-send pair only when Select/Message could not
+    use two agents; once skipped, Include stays available even after a second
+    agent arrives."""
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;localStorage.removeItem('oc-first-flight-exercise-v1');
+      f.reset();
+      currentAgents=[{name:'Alpha',program:'claude-code',running:true,category:'agent'}];
+      availableSessions.clear();
+      f.render();
+      const button=f.el.querySelector('.flight-skip');
+      const offeredOne=!button.hidden,titleOne=button.title;
+      button.click();
+      const skippedOne=[...f.state.skipped];
+      currentAgents=[{name:'Alpha',program:'claude-code',running:true,category:'agent'},
+        {name:'Beta',program:'codex-cli',running:true,category:'agent'}];
+      availableSessions.set('Alpha',{});availableSessions.set('Beta',{});
+      f.render();
+      const two=OC.messageableCount(),offeredRestore=!button.hidden,
+        restoreLabel=button.textContent,titleRestore=button.title;
+      button.click();
+      return {offeredOne,titleOne,skippedOne,two,offeredRestore,restoreLabel,
+        titleRestore,restored:[...f.state.skipped]};
+    })()""")
+    assert result['offeredOne'] and result['offeredRestore'], result
+    assert '08–09' in result['titleOne'], result
+    assert {'delegate', 'mail-comet', 'select-recipients', 'send-selected',
+            'exit-child', 'resume-child'} <= set(result['skippedOne']), result
+    assert (result['two'], result['restoreLabel'], result['restored']) == (2, 'Include exercise', []), result
+    assert '08–09' not in result['titleRestore'], result
+
+
+def test_dom_node_size_points_at_the_view_choice_while_telemetry_hides_it(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(async()=>{
+      const f=OrreryTour.firstFlight;f.reset();f.show();
+      ['start','choose','talk','delegate','mail-comet','graph-views'].forEach(id=>f.mark(id));
+      OC.setMiniView('telemetry');
+      f.state.goTo('node-size');f.render();
+      const closed=document.querySelector('.flight-target')&&document.querySelector('.flight-target').id;
+      // The real sheet event, not a hand-made render, repaints the ring.
+      OrreryRail.openMiniAppearance(document.getElementById('gooAnchor'));
+      await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+      const telemetry=document.querySelector('.flight-target')&&document.querySelector('.flight-target').id;
+      OC.setMiniView('network');
+      const focus=document.querySelector('.flight-target')&&document.querySelector('.flight-target').id;
+      OrreryRail.closeMiniAppearance?.();
+      await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+      const reopened=document.querySelector('.flight-target')&&document.querySelector('.flight-target').id;
+      return {closed,telemetry,focus,reopened};
+    })()""")
+    assert result == {'closed': 'gooAnchor', 'telemetry': 'miniViewNetwork',
+                      'focus': 'miniAppearance-nodeSize', 'reopened': 'gooAnchor'}, result
+
+
+def test_dom_a_reload_keeps_waiting_for_the_delegated_child(tour_browser):
+    import time
+    client, evaluate = tour_browser
+    armed = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;localStorage.removeItem('oc-first-flight-exercise-v1');
+      f.reset();f.show();['start','choose','talk'].forEach(id=>f.mark(id));
+      document.dispatchEvent(new CustomEvent('oc:prompt-submitted',
+        {detail:{name:'AmberCurie',text:OrreryTour.DELEGATE_PROMPT}}));
+      return JSON.parse(localStorage.getItem('oc-first-flight-exercise-v1'));
+    })()""")
+    assert armed['delegate']['parent'] == 'AmberCurie', armed
+    # Restart forgets the wait along with the run.
+    cleared = evaluate("""(()=>{document.querySelector('.flight-restart').click();
+      return JSON.parse(localStorage.getItem('oc-first-flight-exercise-v1'));})()""")
+    assert 'delegate' not in cleared, cleared
+    evaluate("""(()=>{const f=OrreryTour.firstFlight;
+      ['start','choose','talk'].forEach(id=>f.mark(id));
+      document.dispatchEvent(new CustomEvent('oc:prompt-submitted',
+        {detail:{name:'AmberCurie',text:OrreryTour.DELEGATE_PROMPT}}));})()""")
+    client.call('Page.reload')
+    for _ in range(100):
+        if evaluate("document.readyState==='complete'&&Boolean(window.OrreryTour?.firstFlight?.state)"):
+            break
+        time.sleep(.1)
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight,at=f.state.current&&f.state.current.id;
+      const saved=JSON.parse(localStorage.getItem('oc-first-flight-exercise-v1'));
+      const created=Math.floor(Date.now()/1000);
+      currentAgents.push({name:'AfterReloadChild',program:'claude-code',running:true,
+        parent_agent:'AmberCurie',created});
+      lineageParent.set('AfterReloadChild','AmberCurie');
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      const done=f.state.done.has('delegate'),after=f.state.current&&f.state.current.id;
+      currentAgents=currentAgents.filter(agent=>agent.name!=='AfterReloadChild');
+      lineageParent.delete('AfterReloadChild');
+      localStorage.removeItem('oc-first-flight-exercise-v1');
+      return {at,savedArm:!!saved.delegate,done,after};
+    })()""")
+    assert result == {'at': 'delegate', 'savedArm': True, 'done': True,
+                      'after': 'mail-comet'}, result
+
+
+def test_dom_focusing_a_running_child_does_not_complete_resume(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const f=OrreryTour.firstFlight;localStorage.removeItem('oc-first-flight-exercise-v1');
+      f.reset();f.show();
+      ['start','choose','talk','delegate','mail-comet','graph-views','node-size',
+       'select-recipients','send-selected','mail'].forEach(id=>f.mark(id));
+      f.state.goTo('exit-child');f.render();
+      f.state.goTo('resume-child');f.render();
+      currentAgents.push({name:'RunningChild',program:'claude-code',running:true});
+      document.dispatchEvent(new CustomEvent('oc:focus-agent',{detail:{name:'RunningChild'}}));
+      const afterFocus=f.state.done.has('resume-child');
+      document.dispatchEvent(new CustomEvent('oc:agent-resume-accepted',{detail:{name:'RunningChild'}}));
+      document.dispatchEvent(new CustomEvent('oc:focus-agent',{detail:{name:'RunningChild'}}));
+      const afterAccepted=f.state.done.has('resume-child');
+      currentAgents=currentAgents.filter(agent=>agent.name!=='RunningChild');
+      localStorage.removeItem('oc-first-flight-exercise-v1');
+      return {at:'resume-child',afterFocus,afterAccepted,exitDone:f.state.done.has('exit-child')};
+    })()""")
+    assert result == {'at': 'resume-child', 'afterFocus': False,
+                      'afterAccepted': True, 'exitDone': False}, result
+
+
+def test_dom_a_detached_tour_window_offers_no_skip(tour_browser):
+    import time
+    client, evaluate = tour_browser
+    client.call('Page.navigate', url=evaluate.base + '/tour.html?tour=first-flight')
+    for _ in range(100):
+        if evaluate('Boolean(window.OrreryTour?.firstFlight?.solo)'):
+            break
+        time.sleep(.1)
+    result = evaluate("""JSON.stringify({
+      solo:OrreryTour.firstFlight.solo,
+      hidden:OrreryTour.firstFlight.el.querySelector('.flight-skip').hidden,
+      oc:typeof OC})""")
+    assert json.loads(result) == {'solo': True, 'hidden': True, 'oc': 'undefined'}

@@ -7,7 +7,8 @@ import time
 
 from aiohttp import ClientError
 
-from session_actions import INSTANCE, REF, Refused, exitable, resume_control, setting, start, valid_action
+from session_actions import (INSTANCE, MAIL_INSTANCE, PERSONAL_BROWSERS, REF, Refused, exitable,
+                             resume_control, setting, start, valid_action)
 
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,95}\Z")
 TICKET_SECONDS = 120
@@ -23,7 +24,7 @@ def valid(payload):
             fields.remove("resume")
         return (isinstance(payload.get("name"), str) and NAME.fullmatch(payload["name"]) is not None
                 and (not fields or fields == REF and isinstance(payload["mail_instance_id"], str)
-                     and INSTANCE.fullmatch(payload["mail_instance_id"]) is not None
+                     and MAIL_INSTANCE.fullmatch(payload["mail_instance_id"]) is not None
                      and type(payload["mail_agent_id"]) is int and payload["mail_agent_id"] > 0))
     if action not in ("exit", "resume", "computer_use", "browser_mode", "permissions", "effort") or not valid_action(action, payload.get("value")):
         return False
@@ -64,8 +65,26 @@ class MobileSessions:
                 return dict(ok=False, error="These controls expired. Refresh to continue")
             if action == "resume" and not can_resume:
                 return dict(ok=False, error="Resume was not available when the controls were opened")
-            outcome = await self.actions.run(row["name"], action, payload.get("value"),
-                                             ref=ref, original=row, authorized=authorized)
+            value = payload.get("value")
+            new_personal = (action == "browser_mode" and value == "personal"
+                            or action == "permissions" and value["browser_mode"] == "personal")
+            browser = None
+            if new_personal and not self.actions.fresh:
+                current = setting(row, "browser_use")
+                if current["value"] != "personal" and "personal" in current["options"]:
+                    try:
+                        version = await self.actions.dashboard("/api/version", timeout=5)
+                        if version.get("api", 0) >= 72:
+                            prefs = await self.actions.dashboard("/api/browser-prefs", timeout=5)
+                            if prefs.get("managed_personal_browser") is True:
+                                browser = prefs.get("personal_browser")
+                                if browser not in PERSONAL_BROWSERS:
+                                    return dict(ok=False, error="Choose My Browser in Settings first")
+                    except (OSError, ClientError, TimeoutError, TypeError, ValueError):
+                        return dict(ok=False, error="Could not read My Browser settings")
+            outcome = await self.actions.run(row["name"], action, value,
+                                             ref=ref, original=row, authorized=authorized,
+                                             **({"personal_browser": browser} if browser else {}))
             return {key:value for key,value in outcome.items()
                     if key in {"ok", "result", "error", "warning", "stopped", "value", "pending"}}
 

@@ -23,16 +23,17 @@ Open a short visual guide from the [task index](README.md#choose-a-task) or the 
 | See how much of the Claude / Codex quota is left | Look at the `LEFT` pill in the header. Click it for the remaining amount per window | [Usage (remaining quota)](#usage-remaining-quota) |
 | Go back to the end of the terminal from past output | `↓ BOTTOM`, `Cmd+↓`, or click the active session label / pane tab again | [Terminal](#terminal) |
 | Start a new agent | `+ NEW AGENT`, then choose the engine, directory, and task | [NEW AGENT](#new-agent) |
+| Change a running agent’s reasoning effort mid-session | Drag and release the **Effort** slider in the roster or Mini Graph detail card (or tap the Reader header on a phone) | [Change reasoning effort while running](#change-reasoning-effort-while-running) |
 | Read the conversation between agents | Open a card in the right mail rail. To follow two agents, click an edge in the TELEMETRY NETWORK | [ORRERY Mail](#orrery-mail) · [TELEMETRY](#telemetry) |
-| See the spawn parent–child relationships and recent traffic | Look at the mini-orrery. Open the Planetarium with `PLANETARIUM` in the header or `⤢` | [Mini-orrery](#mini-orrery) · [Planetarium](#planetarium) |
+| See the spawn parent–child relationships and recent traffic | Look at the mini-orrery. Open `Planetarium` from `...` (Graph and mail tools) in the ORRERY Mail heading | [Mini-orrery](#mini-orrery) · [Planetarium](#planetarium) |
 | Open the terminal of an agent you found in TELEMETRY | Select the agent in TELEMETRY and press `OPEN IN COCKPIT` | [Open in cockpit from TELEMETRY](#open-in-cockpit-from-telemetry) |
-| Use it on Windows (WSL2) | Shortcuts use `Alt`; windows open in Windows Terminal | [Differences on Windows (WSL2)](#differences-on-windows-wsl2) |
+| Use it on Windows | Shortcuts use `Alt`; windows open in Windows Terminal | [Differences on Windows (WSL2)](#differences-on-windows-wsl2) |
 | Bring back an agent that has ended | Select a gone / retired agent in TELEMETRY and press `RESUME` | [TELEMETRY](#telemetry) |
 | End several agents at once | `Select` in the native roster, or `SELECT` in TELEMETRY, then `EXIT` | [Select and bulk EXIT](#select-and-bulk-exit) |
 | Replay the history of several agents in time order | Select multiple targets in TELEMETRY and press `DIGEST REPLAY` | [REPLAY](#replay) |
-| Switch sessions quickly | Search with `Cmd+K`, or `Cmd+1`–`Cmd+9` (on WSL, `Alt+K` and `Alt+1`–`Alt+9`) | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
+| Switch sessions quickly | Search with `Cmd+K`, or `Cmd+1`–`Cmd+9` (on Windows, `Alt+K` and `Alt+1`–`Alt+9`) | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
 | Make a URL that opens a specific session directly | `cockpit.html?session=<session-name>` | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
-| Also open a terminal in Ghostty | `GHOSTTY` on the active session (`WIN TERMINAL` on WSL) | [Open in Ghostty](#open-in-ghostty) · [Differences on Windows (WSL2)](#differences-on-windows-wsl2) |
+| Also open a terminal in Ghostty | `GHOSTTY` on the active session (`WIN TERMINAL` on Windows) | [Open in Ghostty](#open-in-ghostty) · [Differences on Windows (WSL2)](#differences-on-windows-wsl2) |
 | Match the tmux display width to ORRERY / hand it back to an external client | Toggle `CLAIMED` / `FOLLOW` | [Claim / Follow](#claim--follow) |
 | Show / hide ORRERY.app from the keyboard | Use the global hotkey registered at install time | [global hotkey in the install guide](install.md#global-hotkey) |
 
@@ -42,8 +43,8 @@ The following are available in the implementation, but have no permanent on-scre
 
 | Hard-to-find operation | Clue on screen | Explained in this document |
 | --- | --- | --- |
-| The `Cmd+K` agent / tmux session palette (`Alt+K` on WSL) | No shortcut is shown until the palette is open | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
-| Switch between attached sessions with `Cmd+1`–`Cmd+9` (`Alt+1`–`Alt+9` on WSL) | Not shown permanently | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
+| The `Cmd+K` agent / tmux session palette (`Alt+K` on Windows) | No shortcut is shown until the palette is open | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
+| Switch between attached sessions with `Cmd+1`–`Cmd+9` (`Alt+1`–`Alt+9` on Windows) | Not shown permanently | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
 | Copy an agent name with the copy icon on a roster tile | The icon appears only on hover | [Copy a name](#copy-a-name) |
 | Pin an agent to the top with the pin icon on a roster tile | Before pinning, the icon appears only on hover | [Pin](#pin) |
 | A detail card (pane title, latest mail, runtime, and so on) on roster tile hover / keyboard focus | Not shown until you hover | [Roster](#roster) |
@@ -69,7 +70,8 @@ The following are available in the implementation, but have no permanent on-scre
 | The roster search count `N/M`, and `Clear` when there are 0 matches | Appears only while searching | [Roster](#roster) |
 | The `?session=` deep link and the development-only `?ws=` override | No UI entry point | [Jump palette and shortcuts](#jump-palette-and-shortcuts) |
 | Hover a mini-orrery node for identity / role / model; click for the mail filter and terminal jump | Nodes have no text label | [Mini-orrery](#mini-orrery) |
-| `⤢` on the mini-orrery opens the Planetarium; close with `Esc` or a click outside | The glyph has no text label | [Planetarium](#planetarium) |
+| Drag the **Effort** slider in the roster or Mini Graph detail card to adjust a running agent’s reasoning effort without restarting | Not visible until you hover to open the detail card | [Change reasoning effort while running](#change-reasoning-effort-while-running) |
+| Open `...` (Graph and mail tools) in the ORRERY Mail heading for Planetarium and Mini Graph settings; close with `Esc` or a click outside | Icon-only controls (tooltips show labels) | [Planetarium](#planetarium) |
 | Click a mail card for the body, `thread` for the thread, `Esc` to close the drawer | No details until you open a card / the drawer | [ORRERY Mail](#orrery-mail) |
 | The mail rail filter follows the focus of a roster tile / mini-orrery node / terminal | Only the selected filter chip changes | [ORRERY Mail](#orrery-mail) |
 | After choosing a scientist in NEW AGENT, re-roll an unused adjective with 🎲 | Only the icon and a tooltip | [NEW AGENT](#new-agent) |
@@ -133,7 +135,7 @@ Click the tile to enter its terminal, read the question, and send your answer fr
 
 ![Use need you to filter for agents awaiting input, read a question, and reply with 1](../images/cockpit_need_you.gif)
 
-See [Spotting agents that need you](#spotting-agents-that-need-you) for how this looks in the TELEMETRY DECK and NETWORK. See [Telemetry DECK](dashboard.md#deck) for the automatic Mail notice sent to a parent when its child is waiting on screens such as an approval or sign-in.
+See [Spotting agents that need you](#spotting-agents-that-need-you) for how this looks in TELEMETRY NETWORK. See the [Telemetry Dashboard guide](dashboard.md#status-alerts-and-actions) for the automatic Mail notice sent to a parent when its child is waiting on screens such as an approval or sign-in.
 
 ### Copy a name
 
@@ -165,7 +167,6 @@ In Settings, `Usage` lets you show or hide each provider, including Claude, Code
 
 - **Claude**: `5h` (the 5-hour quota), `7d` (the weekly quota), and per-model weekly quotas (such as `FABLE`; only when the server returns them)
 - **Codex**: `5h` and `7d`. Named additional quotas such as Spark are shown separately under `ADDITIONAL LIMIT` and are not used for the pill's value. When an additional quota has not been used at all, it is collapsed into one line: `untouched · 5h / 7d at 100% left`
-- **Antigravity (Gemini)**: shown only when Telemetry reports it. Quota values are not collected; the row directs users to the official Antigravity client.
 - **OpenCode Go**: reads three windows (5-hour, weekly, and monthly). The pill shows the percentage left in the window with the least remaining, and opening the pill or `Usage left` shows all three.
 - Number and ring colors: green above 50%, yellow at 50% or below, red at 20% or below
 - Under each dial is the time until reset (`in 2h 59m`, `in 3d`). To the right of the heading is the time of the earliest reset
@@ -244,6 +245,19 @@ Supported menus are the four-choice Codex MCP tool prompt, the three-choice Code
 
 `Response sent` means the keys were delivered, not that the requested operation succeeded. The response cannot be repeated while the prompt remains. An `Outcome unknown` is never retried automatically; check Terminal.
 
+## Change reasoning effort while running
+
+You can raise or lower a running local agent’s reasoning effort mid-session without stopping or restarting it (requires legacy mode with Telemetry API 45 or later and `effort_change` support; remote and stopped agents cannot be changed).
+
+- **Where to find it**: Hover over an agent in the left **Agents** list or a **Mini Graph** node to open its detail card, open the agent panel in TELEMETRY (`effort` row), or tap the Reader header on a phone. Drag the **Effort** slider and release it; all mounted cards preview the selection together, and releasing sends a single request.
+- **Available levels**: Only the levels advertised for that harness and model appear (for example, `low`, `medium`, `high`, and `xhigh` on Gemini [Antigravity]; each model’s declared levels on Claude Code and Codex; and on `dsh` and `Hermes`, the overlap between what the model reports—via the OpenCode Go catalog, local server capability, or explicit connection settings—and what the harness can send).
+- **How it takes effect**: No stop or restart occurs; the new level applies from the next request or turn.
+  - **Claude Code** and **Gemini (Antigravity)**: Sends `/effort <level>` to the terminal (as part of CLI behavior, this also updates your default effort).
+  - **Codex**: Sends `/model --reasoning=<level>` to the terminal.
+  - **`dsh`** (models with declared levels launched with live effort support): Writes the updated state file and shows `pending` until the next request confirms the applied value.
+  - **`Hermes`** (models with selectable effort): Sends `/reasoning <level>` to the terminal so it applies from the next request (Hermes does not report its current value, so the slider starts at the default).
+- **When it cannot be changed**: Cards distinguish models with no selectable effort (`This model has no selectable effort.`), models whose capability is not reported, and launch-only harnesses or older launches (**`This harness uses its launch effort only.`**); in those cases the slider stays disabled on the launch effort.
+
 ## Terminal
 
 The terminal uses `xterm.js` and operates panes through the ORRERY backend's `/ws` and tmux control mode.
@@ -255,7 +269,7 @@ The terminal uses `xterm.js` and operates panes through the ORRERY backend's `/w
 - Automatic reconnection 1.5 seconds after the backend disconnects
 - A URL in a pane opens in the default browser on click; an absolute path such as `/…` or `~/…` opens in Finder on click (a file is shown selected, a folder is opened). Paths with spaces are also recognized automatically up to the part that exists. A single word such as `/compact` or a relative path does not become a link
 
-Clicking the active session label / pane tab again also jumps to the end. `Cmd+↓` is Mac only. On WSL, use `↓ BOTTOM` or a click on the label again. The `×` on a session group only detaches it from the cockpit and does not kill the tmux session. The `×` on a pane tab asks the backend to close the pane, but destructive closes are limited to managed sessions with the `orrery-` prefix, and the last pane is never closed. When the tmux session ends and the backend confirms it is gone, its session group also disappears. A temporary backend disconnect or an inconclusive tmux check leaves the group marked `closed` while automatic reconnection continues. If the tmux server itself exits with the last session (the default `exit-empty on`), the check is also inconclusive and the group stays `closed`.
+Clicking the active session label / pane tab again also jumps to the end. `Cmd+↓` is Mac only. On Windows, use `↓ BOTTOM` or a click on the label again. The `×` on a session group only detaches it from the cockpit and does not kill the tmux session. The `×` on a pane tab asks the backend to close the pane, but destructive closes are limited to managed sessions with the `orrery-` prefix, and the last pane is never closed. When the tmux session ends and the backend confirms it is gone, its session group also disappears. A temporary backend disconnect or an inconclusive tmux check leaves the group marked `closed` while automatic reconnection continues. If the tmux server itself exits with the last session (the default `exit-empty on`), the check is also inconclusive and the group stays `closed`.
 
 At startup, the backend connects one recorder connection for each live tmux session. Pane attach from the browser is deferred until you act on a tile / the palette.
 
@@ -278,7 +292,7 @@ URLs and file paths that an agent printed in the terminal can be opened with a c
 - **Click a URL**: opens in the default browser (`https://` and `http://` only)
 - **Click a path**: an absolute path such as `/…` or `~/…` is shown in Finder (Explorer on Windows). A file is shown selected, and a folder is opened. Paths with spaces are also made links automatically up to the part that exists. A single word such as `/compact` or a relative path does not become a link
 - **Paste a file**: copy a file in Finder (`Cmd+C`) and press `Cmd+V` in the composer, and the file's **absolute path** is inserted at the cursor. Multiple files are separated by spaces, and paths containing spaces or quotes are wrapped in `'…'`. `path → composer` (or `N paths → composer` for several) is shown. Add "read this file" and send, and the agent receives the file
-- **Paste an image**: when you paste image data that is not a file, such as a screenshot, the cockpit sends `Ctrl+V` to the agent's terminal instead of the composer, and the CLI itself reads the image (`image → <agent>` is shown). On WSL, the image is saved as a PNG and its path is inserted into the composer
+- **Paste an image**: when you paste image data that is not a file, such as a screenshot, the cockpit sends `Ctrl+V` to the agent's terminal instead of the composer, and the CLI itself reads the image (`image → <agent>` is shown). On Windows, the image is saved as a PNG and its path is inserted into the composer
 
 You **cannot drag & drop** files or images into the cockpit. Use pasting.
 
@@ -318,7 +332,7 @@ The content of a standalone window is the same cockpit page opened in a single-s
 How the window opens depends on the environment.
 
 - ORRERY.app: opens as an app window
-- Browser (a Mac browser, or the Windows-side browser for WSL): opens as a popup. When the popup is blocked, a toast appears and the session stays as a floating window. Allow popups for the cockpit's origin (such as `127.0.0.1:8791`)
+- Browser (a Mac or Windows browser): opens as a popup. When the popup is blocked, a toast appears and the session stays as a floating window. Allow popups for the cockpit's origin (such as `127.0.0.1:8791`)
 
 Even if you reload the cockpit, the open windows are picked up automatically and the chips come back.
 
@@ -370,7 +384,7 @@ The composer pastes into the target pane and checks that the input is ready befo
 | `Esc` or the stop button (■) | Request an interrupt for the selected agent |
 | `↑` / `↓` | Send history of up to 50 entries |
 | File paste | Put the path of the copied file into the composer (a path containing spaces is wrapped in quotes) |
-| Image paste | Mac: forward a literal `Ctrl+V` to the TUI. WSL: save the image as a PNG and put its path into the composer |
+| Image paste | Mac: forward a literal `Ctrl+V` to the TUI. Windows: save the image as a PNG and put its path into the composer |
 
 There is a guard that prevents accidental sending on Enter during IME composition. The send history is also stored in `localStorage`.
 
@@ -382,20 +396,24 @@ When the selected agent is working and the composer has no draft, attachment, or
 
 ### Skill and command suggestions
 
-When the input starts with `/` or `$`, up to eight suggestions appear for the destination CLI. Choose with `↑` / `↓` and use `Tab` or `Enter` to insert the suggestion. Built-in commands use `/`. Skills use `/` for Claude and Antigravity and `$` for Codex.
+When the input starts with `/` or `$`, up to eight suggestions appear for the destination CLI. Choose with `↑` / `↓` and use `Tab` or `Enter` to insert the suggestion. Built-in commands use `/`. Skills use `$` for Codex and `/` for Claude, dsh, Hermes, Antigravity, and Gemini.
 
 | Destination | Where skills are looked up | Built-ins |
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | compact / clear / model / mcp / resume / help |
-| Codex CLI | Native catalog using the verified pane's `CODEX_HOME` and working folder. Without a verified target, only built-ins are offered | compact / new / model / approvals / status / help |
+| Codex CLI | Native catalog using the verified pane's `CODEX_HOME` and working folder. If the working folder cannot be verified, the composer offers built-ins and user-level skills | compact / new / model / approvals / status / help |
+| dsh | `~/.agentstack/skills` and the Claude skills directory, with Claude skills taking precedence when names match | — |
+| Hermes | `~/.agentstack/skills` | — |
 | Antigravity CLI | `~/.gemini/antigravity-cli/skills` | compact / skills / help |
 | Gemini | `~/.gemini/skills` | compress / clear / model / mcp / stats / help |
 
-For dsh and Hermes the cockpit checks the terminal's own slash suggestions. Its composer has no separate skill catalog for these harnesses.
-
 ![Typing / in the Codex composer offers the /approvals command and the $review-pr skill](../images/cockpit_skill_menu.png)
 
-A bare slash command is sent with the trailing space left by the suggestion picker removed. Input with arguments is sent as entered. If the terminal shows no suggestions (including Antigravity’s `No matches`), the command is sent when the terminal input matches it. If the terminal selects a different suggestion or its selection cannot be verified, the composer keeps the draft and withholds submission.
+A bare slash command is sent with the trailing space left by the suggestion picker removed. Input with arguments is sent as entered. If the terminal shows no suggestions (including Antigravity's `No matches`), the composer checks that the terminal input matches before sending the command.
+
+In Antigravity, dsh, and Hermes, the composer moves up to three rows to select a single visible suggestion that exactly matches the input. It checks the selection after every move. In the Codex `$` picker, the composer inserts the matching skill and verifies that the picker closed and the same skill remains in the input before sending.
+
+Moving or confirming a terminal suggestion requires tmux output generation metadata, which lets tmux detect a screen change. The composer keeps the draft if it cannot verify the suggestion or obtain that metadata. Without output generation metadata, it also withholds bare slash commands that could expand to a command listed below.
 
 For a command that opens a different CLI screen, such as `/help` or `/model`, the cockpit confirms acceptance when it recognizes the screen for the submitted command.
 
@@ -403,7 +421,7 @@ For a command that opens a different CLI screen, such as `/help` or `/model`, th
 
 Before sending, if the first line is one of the following, it is not sent, and a confirmation bar appears above the composer.
 
-- **A built-in that ends or deletes the session**: Claude's `/clear` `/logout` `/exit` `/quit`, Codex's `/logout` `/quit` `/exit` `/new` `/clear`, and Antigravity and Gemini's `/clear` `/exit` `/quit`
+- **A built-in that changes the account or session.** The guard covers `/login`, `/logout`, `/clear`, `/exit`, and `/quit` in Claude, Codex, dsh, Hermes, Antigravity, and Gemini. It also covers `/new` in Codex.
 - **A mismatched skill prefix or an unrecognized Codex command**. For example, if you try to send `/review-pr` to Codex and a skill of that name exists, the guard offers to send `$review-pr`
 
 The buttons on the bar are: correct and send (for example `send as $review-pr`), `send as typed` (send it as is), and `cancel`.
@@ -449,7 +467,7 @@ For your first DeepSeek, dsh, or Hermes setup, follow the guide in the order bel
 3. Choose a `Harness` on the right. OpenCode Go, DeepSeek, and Local offer the dsh / Hermes entries in your catalog. Unavailable entries cannot be selected. They show a preparation or compatibility explanation, such as a missing runtime or key-store reader, with a setup-guide link.
 4. Check `Helper model` and `Effort` when shown, then set the launch directory and task below. See [Standard New Agent for OpenCode Go](configuration.md#standard-new-agent-for-opencode-go) and [for DeepSeek and Local](configuration.md#standard-new-agent-for-deepseek-and-local) for details.
 
-5. In macOS legacy mode, when the Telemetry API 53 or later catalog supplies `computer_modes`, choose **Off** (no screen tools), **View** (inspect), or **Control** (inspect and interact) under **Computer use** for Claude Code, Codex CLI, dsh, Hermes, or Antigravity CLI. Older catalogs can show a switch that uses the compatibility Cua Driver selection. **Browser** offers the available modes from Off, Temporary Chrome, and My Chrome. Older catalogs can show a single switch. Fresh mode hides these controls. See the [phone guide](mobile.md) for the separate mobile launch form.
+5. In macOS legacy mode, when the Telemetry API 53 or later catalog supplies `computer_modes`, choose **Off** (no screen tools), **View** (inspect), or **Control** (inspect and interact) under **Computer use** for Claude Code, Codex CLI, dsh, Hermes, or Antigravity CLI. Older catalogs can show a switch that uses the compatibility Cua Driver selection. **Browser** offers the available modes from Off, Temporary Chrome, and My Browser (Chrome, Brave, or Edge chosen in **Settings → Browser**). Older catalogs can show a single switch. Fresh mode hides these controls. See the [phone guide](mobile.md) for the separate mobile launch form.
 
 The cockpit launches independent agents. Antigravity requires macOS and a Telemetry catalog that advertises standalone support (API 50 or later). Supported launches can use a folder outside Git. Use standalone Telemetry's NEW AGENT form to select a parent or Isolation. With an older Telemetry that does not support standalone Antigravity, use its delegated launch form. See Telemetry's [Computer use](computer-use.md) and [Antigravity](antigravity.md) guides for setup and compatibility.
 
@@ -484,25 +502,22 @@ The mini-orrery shows the spawn forest of live agents and the mail edges / comet
 - Hover a node to show identity, role, and model
 - Spawn edges show parent–child relationships
 - Mail edges show recent traffic
-- In Settings, switch between the whole Orrery and the Telemetry network centered on the active agent
-- The Telemetry network depth is 1–3 hops
+- Open **Mini graph** settings from **...** (Graph and mail tools) in the ORRERY Mail heading to switch **View** (**Hierarchy** / **Focus** / **Telemetry**), **Network depth** (1–3 hops), and **Mail links**. The expanded graph uses the same selection.
 
 Color is used for lineage, and running state is expressed by motion. A `?` at the top right of a node means waiting for an answer to a question, and `!` means waiting for approval. Comets for Mail of importance high / urgent are drawn larger.
 
 ## Planetarium
 
-Open the overlay with `PLANETARIUM` in the header, or `⤢` at the top right of the mini-orrery.
+Open **...** (Graph and mail tools) in the ORRERY Mail heading and select **Planetarium** to open the overlay.
 
 - The spawn forest
-- Recorded communication links and live mail of the last 90 seconds
+- Live mail of the last 90 seconds
 - Agent jump
 - `OPEN TELEMETRY`
 
 ![Planetarium showing a parent–child tree and a separate standalone agent](../images/cockpit_planetarium.png)
 
-Visible agents are grouped by spawn and communication connectivity. Communication peers retain their links without being treated as parents or children. The 90-second window controls activity emphasis, not the lifetime of a connection. The mini-orrery Telemetry network mode also follows recorded relationships for its one-to-three-hop selection.
-
-Clicking a node moves to that agent's terminal and closes the overlay. `Esc`, a click outside, or `⤢` at the top right also closes it. Even if you set the mini-orrery to the Telemetry network view in Settings, the Planetarium always draws the spawn forest. The Planetarium is a lineage exploration inside the cockpit. Its role differs from the full NETWORK / DIGEST REPLAY of the ORRERY Telemetry dashboard.
+Clicking a node moves to that agent's terminal and closes the overlay. `Esc` or a click outside also closes it. Even if you set the mini-orrery to Focus or Telemetry view, the Planetarium always draws the spawn forest. The Planetarium is a lineage exploration inside the cockpit. Its role differs from the full NETWORK / DIGEST REPLAY of the ORRERY Telemetry dashboard.
 
 ## ORRERY Mail
 
@@ -524,25 +539,19 @@ The mail UI is display-only. There are no reply / send operations. The DB is ope
 
 The TELEMETRY button opens the ORRERY Telemetry dashboard as an iframe at `/network/?embed=1`. The ORRERY backend proxies the dashboard root, `/api/*`, `/assets/*`, and `/portrait` to the same origin.
 
-Everything below is an actual screen of the ORRERY Telemetry dashboard embedded in ORRERY. It is not ORRERY's native roster / terminal / mail rail. `DECK` reads each agent's state as cards, and `NETWORK` reads the spread among agents as nodes and links.
+Everything below is an actual screen of the ORRERY Telemetry dashboard embedded in ORRERY. It is not ORRERY's native roster / terminal / mail rail. `NETWORK` reads agent states and relationships as nodes and links. If you do not use the embedded Telemetry screen, switch **Settings → Appearance → Telemetry screen** off to hide the header Telemetry icon and the Planetarium "Open telemetry" entry and discard any loaded iframe (mobile relay, dashboard APIs, the roster, Mini Graph, and Mail keep working unchanged).
 
 ### Initial state
-
-What to look at: in `DECK`, you can check `RUNNING` / `AGENTS` at the top and each card's name, model, task, and running state at a glance.
 
 What to look at: `3 nodes · 0 links` is shown at the top left of `NETWORK`, and you can see the three agents that have no links yet as individual nodes.
 
 ### With more agents and traffic
 
-What to look at: as agents increase, the cards grow to 12, and on cards with `RX` you can also tell the counterpart, task, and importance on the same screen.
-
 What to look at: from `12 nodes · 6 links · 6 spawn / total 12` and the lines between nodes, you can get an overview of the growth and the spread of connections.
 
 ### Spotting agents that need you
 
-What to look at: the `?` at the top right of a card means waiting for an answer to a question, and the red outer frame and `APPROVAL` mean waiting for approval. Tell them apart from ordinary running cards and identify the agents that need a human decision first.
-
-What to look at: even when traffic becomes dense, you can find agents that need you by the `?` near a node. Check the distinction between waiting for an answer and waiting for approval in the `DECK` display.
+What to look at: even when traffic becomes dense, you can spot agents waiting on a human by `!` (approval needed) and `?` (question waiting) near a node. Click a node to open its detail panel for status and history.
 
 Features available on the embed side:
 
@@ -578,7 +587,7 @@ From the cockpit to the dashboard, it sends a stop of updates (`net-pause`) when
 
 ### Open in cockpit from TELEMETRY
 
-Clicking a card in the TELEMETRY `DECK` opens that agent's panel. Pressing `OPEN IN COCKPIT` at the top right closes TELEMETRY and opens that agent's terminal in the cockpit. When the dashboard is opened by itself (`http://127.0.0.1:8770/`), the same button becomes `OPEN TMUX`, and the dashboard's server opens a terminal window.
+Clicking a node in TELEMETRY `NETWORK` opens that agent's detail panel. Pressing `OPEN IN COCKPIT` at the top right closes TELEMETRY and opens that agent's terminal in the cockpit. When the dashboard is opened by itself (`http://127.0.0.1:8770/`), the same button becomes `OPEN TMUX`, and the dashboard's server opens a terminal window.
 
 ![OPEN IN COCKPIT in an embedded Telemetry agent panel returns to that agent’s terminal](../images/cockpit_telemetry_open_in_cockpit.png)
 
@@ -595,7 +604,7 @@ REPLAY is the DIGEST REPLAY of the embedded ORRERY Telemetry dashboard. Choose m
 - GROUP-ONLY
 - TIME-TRAVEL
 
-It is not a feature that generates a replay with the ORRERY backend alone. ORRERY Telemetry and project-scoped mail history are required.
+It is not a feature that generates a replay with the ORRERY backend alone. ORRERY Telemetry must be running and the local ORRERY Mail database on this machine must have recorded history for the two or more selected agents (agents on paired remote machines are not included).
 
 ## Settings
 
@@ -608,12 +617,11 @@ Use **Text size** at the top of Settings to adjust Agents, Reader, Terminal, and
 - **Terminal font size** updates the terminal when you release the slider.
 - **Right pane text size** adjusts Mail, the mini graph, and file previews.
 - Auto-shrink for 5-way split and above: -1.5 px
-- Mini-orrery mode
-- Telemetry network depth
+- Mini graph **View** (Hierarchy / Focus / Telemetry) and **Network depth** live under **Mini graph** settings inside **...** (Graph and mail tools) in the ORRERY Mail heading and sync to the same preferences file.
 
 Values are kept in the browser's `localStorage` and synchronized with the backend's `~/.orrery/prefs.json` about every 4 seconds. Reset restores only the Terminal font and auto-shrink; it is not an operation that clears all cockpit state.
 
-The color scheme (Dark / Light / System) is also in Settings ([Color theme (light mode)](#color-theme-light-mode)).
+The color scheme (Dark / Light / System) and **Telemetry screen** (on by default; switch off to hide the header Telemetry icon, Planetarium's "Open telemetry" entry, and Telemetry steps in Help map / Full tour, and unload any open Telemetry frame) are also under **Settings → Appearance** ([Color theme (light mode)](#color-theme-light-mode)).
 
 ## Color theme (light mode)
 
