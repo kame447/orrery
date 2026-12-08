@@ -914,7 +914,7 @@
       layoutPending=true;layoutStarted=performance.now();
       panel.dataset.conversationLayout='pending';
       clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);
-      layoutTimer=setTimeout(()=>{layoutTimer=0;layoutFrame=requestAnimationFrame(()=>{layoutFrame=requestAnimationFrame(()=>{
+      layoutTimer=setTimeout(()=>{layoutTimer=0;layoutFrame=requestAnimationFrame(()=>{
         layoutFrame=0;restoring=true;restoreReading();
         const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;
         layoutFrame=requestAnimationFrame(()=>{
@@ -924,7 +924,7 @@
           panel.dataset.conversationLayoutMs=String(performance.now()-layoutStarted);
           panel.dataset.conversationLayout='settled';
         });
-      });});},32);
+      });},32);
     }
     function relocate(target,{visible=true,suspend=true,focus=false,noticeAnchor=toggle}={}){
       noticeControl=noticeAnchor;
