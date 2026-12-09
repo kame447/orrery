@@ -161,8 +161,7 @@ function initialLetter(name){
   return String(name).trim().slice(0,1).toUpperCase()||'?';
 }
 function activateAgent(agent){
-  document.dispatchEvent(new CustomEvent(
-    'oc:filter-agent',{detail:{agent:agent.name}}));
+  // jumpToAgent selects the roster entry and emits the mail filter once.
   // The jump switches the stage BEHIND the overlay — close it so the
   // pane is actually revealed (2026-07-30 product decision).
   if(planetarium&&planetarium.classList.contains('on'))closePlanetarium();
@@ -876,6 +875,23 @@ function focusedEdgeKey(container){
 }
 function restoreEdgeFocus(container,key){
   if(key)container.querySelector(`[data-edge-key="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
+}
+function drawRankBands(target,layout,dimensions){
+  const bands=layout.rankBands||[];
+  if(bands.length<2||!bands.some(band=>band.rows>1))return;
+  const layer=svgEl('g',{class:'orrery-rank-bands','aria-hidden':'true'});
+  const edge=dimensions.large?14:5;
+  bands.forEach((band,i)=>{
+    if(i){
+      const prev=bands[i-1],y=(prev.lastY+dimensions.captionTop+dimensions.captionHeight+
+        band.firstY-dimensions.nodeAbove)/2;
+      layer.appendChild(svgEl('line',{x1:edge,y1:y,x2:layout.width-edge,y2:y}));
+    }
+    const label=svgEl('text',{x:edge,y:band.firstY-dimensions.nodeAbove+9});
+    label.textContent=band.rank===0?'ROOT':`L${band.rank}`;
+    layer.appendChild(label);
+  });
+  target.appendChild(layer);
 }
 function drawSpawnEdges(target,layout){
   const layer=svgEl('g',{class:'orrery-spawn-layer'});
@@ -4445,6 +4461,7 @@ function renderMini({recenter=false}={}){
     :HIERARCHY_GRAPH_LABEL);
   const defs=svgEl('defs');
   miniSvg.appendChild(defs);
+  drawRankBands(miniSvg,layout,dimensions);
   const soloCloud=miniSvg.appendChild(svgEl('g',{class:'orrery-solo-cloud'}));
   miniSvg.appendChild(svgEl('g',{class:'orrery-history-layer'}));
   const spawnLayer=drawSpawnEdges(miniSvg,layout);
@@ -5205,15 +5222,15 @@ function renderCommLayer(target,positions,dimensions){
     [pairKey(edge.dataset.a,edge.dataset.b),edge]));
   const lineage=new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child)));
   const activeHistory=new Set();
-  const visiblePairs=mini&&!keepMailLinks?commPairs:communicationPairs();
+  const visiblePairs=keepMailLinks?communicationPairs():commPairs;
   visiblePairs.forEach((pair,key)=>{
     const from=positions.get(pair.a),to=positions.get(pair.b);
-    if(!from||!to)return;
-    const life=1-(now-pair.ts)/MAIL_EDGE_LIFETIME;
-    if(life<=0)return;
-    const key=pairKey(pair.a,pair.b);
+    if(!from||!to||from.removing||to.removing)return;
+    const recent=commPairs.get(key);
+    const life=recent?Math.max(0,Math.min(1,1-(now-recent.ts)/MAIL_EDGE_LIFETIME)):0;
+    if(!keepMailLinks&&life<=0)return;
     if(lineage.has(key)){
-      liveLineage.add(key);
+      if(life>0)liveLineage.add(key);
       return;
     }
     const history=retained.get(key);
