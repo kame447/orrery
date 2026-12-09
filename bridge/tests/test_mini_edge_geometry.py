@@ -73,14 +73,14 @@ def test_visible_path_uses_layout_node_scale(scale):
 def test_indexed_geometry_and_cache_match_full_scan():
     if not NODE:
         pytest.skip('node not installed')
-    helpers = VIEW[VIEW.index('function buildMiniSpatialIndex('):VIEW.index('function renderMailFocus(')]
+    helpers = VIEW[VIEW.index('function buildSpatialIndex('):VIEW.index('function renderMailFocus(')]
     script = 'const MINI_PORTRAIT_CLEARANCE=17;\n' + helpers + """
 const assert=require('node:assert/strict');
 let seed=13579;
 const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
 for(let trial=0;trial<150;trial++){
   const positions=new Map(Array.from({length:100},(_,i)=>[i,{x:random()*1000-500,y:random()*1000-500}]));
-  const index=buildMiniSpatialIndex(positions);
+  const index=buildSpatialIndex(positions);
   const from={x:random()*500,y:random()*500},to={x:random()*500,y:random()*500};
   assert.equal(clipMiniSegment(from,to,positions,17,index),clipMiniSegment(from,to,positions,17));
 }
@@ -91,19 +91,19 @@ const surface={positions,layoutDimensions:{nodeScale:1,large:false}};
 const original=commPathBetween;
 let calls=0;
 commPathBetween=(...args)=>{calls++;return original(...args);};
-const first=makeMiniGeometryResolver(surface)(a,b);
-assert.equal(makeMiniGeometryResolver(surface)(a,b),first);
+const first=makeEdgePathResolver(surface)(a,b);
+assert.equal(makeEdgePathResolver(surface)(a,b),first);
 assert.equal(calls,1);
 obstacle.y=0;
-const blocked=makeMiniGeometryResolver(surface)(a,b);
+const blocked=makeEdgePathResolver(surface)(a,b);
 assert.notEqual(blocked,first);
 assert.equal(calls,2);
-assert.equal(makeMiniGeometryResolver(surface)(a,b),blocked);
+assert.equal(makeEdgePathResolver(surface)(a,b),blocked);
 assert.equal(calls,2);
 surface.layoutDimensions.nodeScale=.8;
-assert.notEqual(makeMiniGeometryResolver(surface)(a,b),blocked);
+assert.notEqual(makeEdgePathResolver(surface)(a,b),blocked);
 assert.equal(calls,3);
-assert.notEqual(makeMiniGeometryResolver(surface)(a,b,{x:0,y:5}),blocked);
+assert.notEqual(makeEdgePathResolver(surface)(a,b,{x:0,y:5}),blocked);
 assert.equal(calls,4);
 """
     subprocess.run([NODE,'-e',script],text=True,capture_output=True,check=True,timeout=10)
@@ -115,11 +115,11 @@ def test_planet_spatial_routes_match_full_scan_and_reuse_unchanged_paths():
     helpers = VIEW[VIEW.index('function segmentNearNode('):VIEW.index('function renderMailFocus(')]
     script = 'const MINI_PORTRAIT_CLEARANCE=17;\n' + helpers + """
 const assert=require('node:assert/strict');
-function isLineagePair(a,b,parents=new Map()){return parents.get(a)===b||parents.get(b)===a;}
+const parents=new Map();
+function isLineagePair(a,b){return parents.get(a)===b||parents.get(b)===a;}
 let seed=92345;
 const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
 const dimensions={width:1000,height:1000,large:true};
-const parents=new Map();
 const original=segmentNearNode;
 let checks=0;
 segmentNearNode=(...args)=>{checks++;return original(...args);};
@@ -127,12 +127,12 @@ let fullChecks=0,indexedChecks=0;
 for(let trial=0;trial<160;trial++){
   const positions=new Map(Array.from({length:100},(_,i)=>[String(i),{name:String(i),x:random()*1000,y:random()*1000}]));
   const a=positions.get('0'),b=positions.get('1');
-  const index=buildMiniSpatialIndex(positions);
+  const index=buildSpatialIndex(positions);
   checks=0;
-  const full=commPathBetween(a,b,positions,dimensions,undefined,null,parents);
+  const full=commPathBetween(a,b,positions,dimensions);
   fullChecks+=checks;
   checks=0;
-  const indexed=commPathBetween(a,b,positions,dimensions,undefined,index,parents);
+  const indexed=commPathBetween(a,b,positions,dimensions,undefined,index);
   indexedChecks+=checks;
   assert.equal(indexed.d,full.d);
   for(const t of [0,.2,.5,.8,1])assert.deepEqual(indexed.point(t),full.point(t));
@@ -140,17 +140,17 @@ for(let trial=0;trial<160;trial++){
 assert.ok(indexedChecks<fullChecks*.8,{fullChecks,indexedChecks});
 const a={name:'A',x:50,y:100},b={name:'B',x:250,y:100},c={name:'C',x:150,y:100};
 const positions=new Map([['A',a],['B',b],['C',c]]);
-const surface={positions,layoutDimensions:{width:1000,height:1000,large:true},parentOf:parents};
-const first=makePlanetGeometryResolver(surface)(a,b);
+const surface={positions,layoutDimensions:{width:1000,height:1000,large:true,nodeScale:1}};
+const first=makeEdgePathResolver(surface)(a,b);
 assert.ok(first.includes(' Q '));
 checks=0;
-assert.equal(makePlanetGeometryResolver(surface)(a,b),first);
+assert.equal(makeEdgePathResolver(surface)(a,b),first);
 assert.equal(checks,0);
 parents.set('B','A');
-assert.ok(makePlanetGeometryResolver(surface)(a,b).includes(' L '));
+assert.ok(makeEdgePathResolver(surface)(a,b).includes(' L '));
 parents.clear();
 c.y=400;
-assert.ok(makePlanetGeometryResolver(surface)(a,b).includes(' L '));
+assert.ok(makeEdgePathResolver(surface)(a,b).includes(' L '));
 console.log(JSON.stringify({fullChecks,indexedChecks}));
 """
     result = subprocess.run([NODE,'-e',script],text=True,capture_output=True,check=True,timeout=10)
