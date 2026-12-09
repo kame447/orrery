@@ -15,13 +15,16 @@ MAIL_TOOLS=frozenset({'mcp__orrery_mail__send_message','mcp__orrery-mail__send_m
     'mcp_orrery_mail_send_message','mcp__agentstack__send_message','mcp_agentstack_send_message'})
 HEADER=re.compile(r'\AORRERY Mail notification: message (?:#(?P<id>[0-9]+) )?from ([A-Za-z][A-Za-z0-9_-]{0,95}(?:@[A-Za-z0-9][A-Za-z0-9._-]{0,63})?) \[(low|normal|high|urgent)\]: ')
 QUEUED_HEADER=re.compile(HEADER.pattern.removeprefix(r'\A'))
-PREVIEW_TRAILERS=(' Fetch inbox to read the rest.',
-                  ' Call the ORRERY Mail fetch_inbox tool to read the rest.')
-UNAVAILABLE_MARKERS=('. Please call fetch_inbox to read it.',
-                     '. Please call the ORRERY Mail fetch_inbox tool to read it.')
-MARKERS=(('. Body (complete; no inbox fetch needed): ','complete'),('. Body preview: ','preview'),
-         *((marker,'unavailable') for marker in UNAVAILABLE_MARKERS))
-NOTICE_END=re.compile('|'.join(map(re.escape, (*UNAVAILABLE_MARKERS,*PREVIEW_TRAILERS))))
+# The long notice sentences may carry a hint such as " (pass include_bodies=true)"
+# (or the longer fork wording); the plain upstream sentences carry none.
+BODIES_HINT=r'(?:\s*\(pass include_bodies=true[^)]*\))?'
+PREVIEW_PAT=(r' (?:Fetch inbox to read the rest'
+             r'|Call the ORRERY Mail fetch_inbox tool to read the rest'+BODIES_HINT+r')\.')
+UNAVAILABLE_PAT=(r'\. Please call (?:fetch_inbox to read it'
+                 r'|the ORRERY Mail fetch_inbox tool to read it'+BODIES_HINT+r')\.')
+PREVIEW_TRAILER=re.compile(PREVIEW_PAT+r'\Z')
+UNAVAILABLE_MARKER=re.compile(UNAVAILABLE_PAT)
+NOTICE_END=re.compile(UNAVAILABLE_PAT+'|'+PREVIEW_PAT)
 REPLY_START=re.compile(r'Reference: [^\r\n·]+ · \S+(?: · '
     r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))?\r?\n'
     r'Recorded message: \S+\r?\n(?:> [^\r\n]*\r?\n)+\r?\n(?=[\s\S]*\S)')
@@ -41,18 +44,18 @@ def received(event):
     match=HEADER.match(text)
     if not match:return event
     rest=text[match.end():]
-    found=[(rest.find(marker),marker,coverage) for marker,coverage in MARKERS if marker in rest]
+    found=[(i,len(marker),coverage) for marker,coverage in
+           (('. Body (complete; no inbox fetch needed): ','complete'),('. Body preview: ','preview'))
+           if (i:=rest.find(marker))>=0]
+    if (tail:=UNAVAILABLE_MARKER.search(rest)):found.append((tail.start(),tail.end()-tail.start(),'unavailable'))
     if not found:return event
-    offset,marker,coverage=min(found)
+    offset,length,coverage=min(found)
     subject=rest[:offset]
     if not subject or len(subject)>1024:return event
-    body=rest[offset+len(marker):]
+    body=rest[offset+length:]
     if coverage=='unavailable' and body.strip():return event
-    if coverage=='preview':
-        for trailer in PREVIEW_TRAILERS:
-            if body.endswith(trailer):
-                body=body.removesuffix(trailer).removesuffix(' ...')
-                break
+    if coverage=='preview' and (trailer:=PREVIEW_TRAILER.search(body)):
+        body=body[:trailer.start()].removesuffix(' ...')
     raw_id=match[1]
     # JSON numbers must remain exact in the JavaScript Reader. Keep the
     # recorded preview for IDs outside that range instead of fetching a
