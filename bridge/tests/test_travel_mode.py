@@ -107,6 +107,15 @@ def show_power(js):
       document.querySelector('.settings-rail-item[data-block="power"]').click();""")
 
 
+def capture_power(cdp, js, screenshot):
+    clip = js("""(() => {
+      const r=document.getElementById('settingsPopover').getBoundingClientRect();
+      return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
+    })()""")
+    result = cdp.call('Page.captureScreenshot', format='png', clip=clip)
+    Path(screenshot).write_bytes(base64.b64decode(result['data']))
+
+
 def test_power_panel_starts_and_stops_only_from_explicit_operations(tour_browser):
     cdp, js = tour_browser
 
@@ -220,3 +229,90 @@ def test_reopening_requires_a_fresh_observation_and_hung_polls_expire(tour_brows
     assert js('travelModeRemaining.textContent') == ''
     js('travelReads[3]()')
     wait(js, "travelModeState.textContent === 'Idle sleep prevented'")
+
+
+def test_closed_display_stays_unavailable_outside_the_simulator(tour_browser):
+    cdp, js = tour_browser
+    js("""window.previewOn=false;
+      window.previewMode='off';
+      window.previewCalls=[];
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (init.body) {
+          const body=JSON.parse(init.body);
+          previewCalls.push(body);
+          previewMode=body.mode;
+        }
+        return Response.json({available:true,mode:previewMode,closed_display_preview:previewOn,
+          closed_display_supported:false,assertion_active:previewMode==='closed',
+          remaining_seconds:previewMode==='closed'?3600:null,power_source:'battery',battery_percent:74});
+      };""")
+    show_power(js)
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('travelModeClosed.hidden && travelModeClosed.disabled && !travelModeStart.disabled')
+    js("document.getElementById('settingsPopover').hidePopover();previewOn=true")
+    show_power(js)
+    wait(js, '!travelModeClosed.disabled')
+    assert js('!travelModeClosed.hidden && travelModeStart.disabled')
+    js('travelModeClosed.click()')
+    wait(js, "travelModeState.textContent === 'Closed-display simulation active'")
+    assert js('travelModeClosedInfo.textContent').startswith('Simulation only.')
+    assert js('travelModeRemaining.textContent').startswith('Time remaining ')
+    assert js('!travelModeStop.disabled')
+    if screenshot := os.environ.get('ORRERY_CLOSED_PREVIEW_SCREENSHOT'):
+        capture_power(cdp, js, screenshot)
+    js('travelModeStop.click()')
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('previewCalls') == [{'mode': 'closed', 'minutes': 60}, {'mode': 'off'}]
+
+
+def test_preview_names_the_simulated_lease_when_release_is_unconfirmed(tour_browser):
+    _, js = tour_browser
+    js("""const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        return Response.json({available:true,mode:'unknown',closed_display_preview:true,
+          assertion_active:null,reason:'release_unconfirmed'});
+      };""")
+    show_power(js)
+    wait(js, "travelModeReason.textContent === 'Could not confirm restoration of the simulated lease.'")
+    assert js('travelModeState.textContent') == 'State unverified'
+
+
+def test_real_broker_readiness_does_not_enable_closed_controls(tour_browser):
+    _, js = tour_browser
+    js("""const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        return Response.json({available:true,mode:'off',assertion_active:false,
+          closed_display_supported:true});
+      };""")
+    show_power(js)
+    wait(js, "travelModeState.textContent === 'Off'")
+    assert js('travelModeClosed.hidden && travelModeClosed.disabled && !travelModeStart.disabled')
+    assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')
+
+
+def test_simulated_closed_controls_hide_after_telemetry_disconnects(tour_browser):
+    _, js = tour_browser
+    js("""window.closedReads=0;window.closedClockOffset=0;
+      const browserNow=performance.now.bind(performance);
+      performance.now=()=>browserNow()+closedClockOffset;
+      const originalTravelFetch=window.fetch;
+      window.fetch=async (url,init) => {
+        if (url !== '/telemetry/travel-mode') return originalTravelFetch(url,init);
+        if (++closedReads === 1) return Response.json({available:true,mode:'off',
+          assertion_active:false,closed_display_preview:true});
+        if (closedReads === 2) return new Response(null,{status:503});
+        return new Promise(()=>{});
+      };""")
+    show_power(js)
+    wait(js, '!travelModeClosed.hidden && !travelModeClosed.disabled')
+    js('closedClockOffset+=3100')
+    wait(js, "closedReads === 2 && travelModeState.textContent === 'State unverified'")
+    assert js('travelModeClosed.hidden && travelModeClosed.disabled')
+    js('closedClockOffset+=3100')
+    wait(js, 'closedReads === 3')
+    assert js('travelModeClosed.hidden && !travelModeStop.disabled')
+    assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')

@@ -13,6 +13,8 @@
   const reason = document.getElementById('travelModeReason');
   const minutes = document.getElementById('travelModeMinutes');
   const start = document.getElementById('travelModeStart');
+  const closed = document.getElementById('travelModeClosed');
+  const closedInfo = document.getElementById('travelModeClosedInfo');
   const stop = document.getElementById('travelModeStop');
   if (!settings || !panel) return;
 
@@ -51,9 +53,12 @@
     const now = performance.now();
     const fresh = visible && !pending && now < verifiedUntil;
     const seconds = Math.ceil((expiry - now) / 1000);
-    const active = fresh && state?.mode === 'idle' && state.assertion_active === true && seconds > 0;
+    const preview = fresh && state?.closed_display_preview === true;
+    const active = fresh && state?.mode === (preview ? 'closed' : 'idle') &&
+      state.assertion_active === true && seconds > 0;
     const off = fresh && state?.mode === 'off' && state.assertion_active === false;
-    setLine(stateLine, active ? 'Idle sleep prevented' : off ? 'Off' : 'State unverified');
+    setLine(stateLine, active ? (preview ? 'Closed-display simulation active' : 'Idle sleep prevented') :
+      off ? 'Off' : 'State unverified');
     const source = state?.power_source === 'ac' ? 'AC power' :
       state?.power_source === 'battery' ? 'Battery power' : 'Power source unknown';
     const battery = state?.battery_percent;
@@ -62,11 +67,18 @@
     setLine(powerLine, fresh ? `${source}, ${capacity}` : 'Power source and battery level unknown');
     setLine(remaining, active ? `Time remaining ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '');
     const code = fresh ? state?.error || state?.reason : 'telemetry_unavailable';
-    const explanation = Object.hasOwn(explanations, code) ? explanations[code] : '';
-    setLine(reason, pending ? 'Checking macOS…' : explanation);
+    const explanation = preview && code === 'release_unconfirmed'
+      ? 'Could not confirm restoration of the simulated lease.'
+      : Object.hasOwn(explanations, code) ? explanations[code] : '';
+    setLine(reason, pending ? (preview ? 'Checking simulation…' : 'Checking macOS…') : explanation);
+    setLine(closedInfo, preview ? 'Simulation only. This does not change Mac power settings.' :
+      'Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.');
+    closed.hidden = !preview;
     minutes.disabled = !off || state?.available !== true;
-    start.disabled = minutes.disabled || !minutes.validity.valid || minutes.value === '';
-    stop.disabled = pending?.mode === 'off' || (pending?.mode !== 'idle' && (off || state?.available !== true));
+    const ready = !minutes.disabled && minutes.validity.valid && minutes.value !== '';
+    start.disabled = !ready || preview;
+    closed.disabled = !ready || !preview;
+    stop.disabled = pending ? pending.mode === 'off' : off || state?.available !== true;
   }
 
   async function request(body) {
@@ -88,7 +100,8 @@
   function receive(value) {
     const now = performance.now();
     verifiedUntil = 0;
-    if (value && ['off', 'idle', 'unknown'].includes(value.mode)) {
+    if (value && (['off', 'idle', 'unknown'].includes(value.mode) ||
+        value.mode === 'closed' && value.closed_display_preview === true)) {
       state = value;
       verifiedUntil = now + observationLifetime;
       const seconds = value.remaining_seconds;
@@ -137,6 +150,7 @@
 
   minutes.addEventListener('input', render);
   start.addEventListener('click', () => change({mode: 'idle', minutes: minutes.valueAsNumber}));
+  closed.addEventListener('click', () => change({mode: 'closed', minutes: minutes.valueAsNumber}));
   stop.addEventListener('click', () => change({mode: 'off'}));
   settings.addEventListener('beforetoggle', event => {
     if (event.newState === 'closed') setVisible(false);
