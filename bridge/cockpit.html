@@ -19,10 +19,6 @@
 <script src="effort_slider.js"></script>
 <script src="spawn_catalog_loader.js"></script>
 <script src="prefs_sync.js"></script>
-<script>
-/* Telemetry screen preference: hide its header control before first paint. */
-(function(){try{if(localStorage.getItem('oc-settings-telemetry')==='0')document.documentElement.classList.add('telemetry-off');}catch(_){}})();
-</script>
 <script src="theme_core.js"></script>
 <script src="theme_controller.js"></script>
 <script src="icons.js"></script>
@@ -203,10 +199,6 @@
   .topgap{flex:1}
   .header-status,.header-actions{display:flex;align-items:center;gap:14px;min-width:0}
   .header-actions{gap:4px}
-  /* Settings → Appearance → Telemetry screen: the whole screen is off, so its
-     header control and the Planetarium's shortcut go with it. The dashboard
-     APIs and the phone relay do not. */
-  html.telemetry-off #networkBtn,html.telemetry-off .planetarium-telemetry{display:none!important}
   .topstat{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink-dim);white-space:nowrap;font-variant-numeric:tabular-nums}
   .topstat .num{color:var(--ink);font-weight:600}
   .topstat .of{color:var(--ink-faint);margin:0 -3px}
@@ -783,7 +775,12 @@
   .agent-detail-observed .agent-detail-icon{margin-top:1px}
   .agent-detail-permissions small{display:block;color:var(--ink-dim);overflow-wrap:anywhere}
   .agent-detail-observed-reason{grid-column:1/-1;width:100%}
+  .agent-detail-permissions small.agent-detail-refusal{grid-column:1/-1;width:100%;color:var(--amber)}
   .agent-detail-modes{display:flex;align-items:center;flex-wrap:wrap;gap:1px;color:var(--ink-dim)}
+  .agent-detail-modes .agent-detail-modes-unknown{
+    padding:2px 5px;border-radius:4px;color:var(--ink-dim);background:var(--panel-2);
+    border:1px dashed var(--hair);
+  }
   .agent-detail-modes button,.agent-detail-browser-toggle{
     min-height:24px;padding:2px 5px;border:0;border-radius:4px;background:transparent;
     color:inherit;font:inherit;cursor:pointer;white-space:nowrap;
@@ -1035,6 +1032,7 @@
     flex:1;min-height:0;overflow:auto;margin:0;padding:12px 16px;
     font:var(--terminal-font-size,12.5px)/1.42 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;
     color:var(--ink);user-select:text;
+    scrollbar-gutter:stable; /* the column count sent to the peer must not depend on the scrollbar */
   }
   .remote-terminal-output:focus-visible{outline:1px solid var(--amber);outline-offset:-2px}
   .remote-terminal-input-notice{flex:none;margin:0 14px 12px}
@@ -1266,6 +1264,8 @@
   .network-note{font-size:8.5px;letter-spacing:.2em;color:var(--ink-faint)}
   .network-head .modal-close{margin-left:auto}
   #networkFrame{flex:1;border:0;width:100%;background:#0a0a0c}
+  #networkFrame[hidden]{display:none}
+  .network-offline{margin:0;padding:14px 15px;font-size:12px;color:var(--ink-dim)}
   .termstage.split-grid{display:grid;gap:1px;background:var(--hair-2)}
   .termstage.split-count-1{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
   .termstage.split-count-2{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr)}
@@ -1759,7 +1759,8 @@
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes breathe{0%,100%{opacity:1}50%{opacity:.4}}
   html.page-hidden *,html.page-hidden *::before,html.page-hidden *::after,
-  html.page-unfocused *,html.page-unfocused *::before,html.page-unfocused *::after{animation-play-state:paused !important}
+  html.page-unfocused *,html.page-unfocused *::before,html.page-unfocused *::after,
+  html.page-typing *,html.page-typing *::before,html.page-typing *::after{animation-play-state:paused !important}
   @keyframes bulkarm{0%,100%{box-shadow:0 0 0 0 rgb(var(--theme-accent-rgb) / .08)}50%{box-shadow:0 0 0 4px rgb(var(--theme-accent-rgb) / .18)}}
   /* ── pane windows: a session out of the cockpit ── */
   /* the page itself in solo mode: only the terminal and its composer */
@@ -2092,8 +2093,6 @@
         <button class="oc-btn oc-btn--standard oc-btn--m" id="settingsBtn" type="button"
                 popovertarget="settingsPopover" aria-haspopup="dialog"
                 aria-label="Open cockpit settings" title="Settings" data-icon="settings"></button>
-        <button class="oc-btn oc-btn--standard oc-btn--m" id="networkBtn" type="button"
-                aria-label="Open telemetry dashboard" title="Telemetry" data-icon="network"></button>
       </span>
     </div>
 
@@ -2396,15 +2395,6 @@
                placeholder="a name, another name" aria-describedby="demoMaskWordsHelp">
         <div class="settings-help" id="demoMaskWordsHelp">Comma-separated, kept in this browser. A word of Latin letters is masked as a whole word in any case; a word in another script (日本語) wherever it appears. In demo mode this field shows its own words masked too.</div>
       </div>
-      <div class="settings-row">
-        <label class="settings-toggle-row" for="telemetryEnabled">
-          <span class="settings-toggle-copy">
-            <span class="settings-row-name">Telemetry screen</span>
-            <span class="settings-help">Hide the Telemetry icon and its embedded dashboard. Phone access and dashboard APIs keep working. On by default.</span>
-          </span>
-          <span class="settings-switch"><input id="telemetryEnabled" type="checkbox" checked></span>
-        </label>
-      </div>
       <div id="hoverCardSettingHost" data-settings-rows-host="hover-card"></div>
     </section>
     <section data-settings-block="browser" data-settings-label="Browser" aria-labelledby="browserSettingsTitle">
@@ -2564,11 +2554,12 @@
      aria-labelledby="networkTitle" aria-hidden="true">
   <section class="network-panel">
     <header class="network-head">
-      <div class="network-title" id="networkTitle">Telemetry</div>
-      <div class="network-note">TELEMETRY · REPLAY · RESUME · EXIT — full dashboard, embedded</div>
-      <button class="oc-btn oc-btn--quiet oc-btn--m modal-close" id="networkClose" type="button" aria-label="Close telemetry view" title="Close telemetry view" data-icon="close"></button>
+      <div class="network-title" id="networkTitle">Planetarium</div>
+      <div class="network-note">NETWORK · REPLAY · RESUME · EXIT — ORRERY Telemetry, embedded</div>
+      <button class="oc-btn oc-btn--quiet oc-btn--m modal-close" id="networkClose" type="button" aria-label="Close Planetarium" title="Close Planetarium" data-icon="close"></button>
     </header>
-    <iframe id="networkFrame" title="AgentStack telemetry dashboard"></iframe>
+    <p class="network-offline" id="networkOffline" role="status" hidden>ORRERY Telemetry did not answer. Close Planetarium and open it again to retry.</p>
+    <iframe id="networkFrame" title="Planetarium: the ORRERY Telemetry network"></iframe>
   </section>
 </div>
 
@@ -5057,7 +5048,9 @@ function writePaneOutputImmediate(pane,msg){
 }
 /* Live output does not take ownership of a snapshot window. */
 function writePaneOutput(pane,msg){
-  if(!msg.snapshot&&pane._outputInFlight&&typeof requestAnimationFrame==='function'){
+  // Output still waiting for its flush goes first: writing past it can apply an
+  // old screen clear after the redraw, leaving the pane black until the next one.
+  if(!msg.snapshot&&(pane._outputInFlight||pane._queuedOutput)&&typeof requestAnimationFrame==='function'){
     pane._queuedOutput=(pane._queuedOutput||'')+(msg.data||'');
     if(!pane._outputFlushFrame&&!pane._outputFlushTimer){
       const visible=pane.host&&pane.host.classList&&pane.host.classList.contains('on');
@@ -7233,7 +7226,10 @@ function handle(msg){
       // so plain write replaces the screen in place — NO term.reset():
       // reset wiped the scrollback on every claim/divider/size change.
       const p=panes.get(msg.paneId);
-      if(p&&p.session===msg.session)p.term.write(msg.data||"");
+      if(p&&p.session===msg.session){
+        flushQueuedPaneOutput(p);   // older than this capture
+        p.term.write(msg.data||"");
+      }
       break;
     }
     case "status":
@@ -8975,6 +8971,25 @@ const AGENT_DETAIL_HARNESSES=new Map([['claude','Claude Code'],['codex','Codex C
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
 const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Browser']]);
 const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
+/* A refused permission change stays on the card until the next attempt. A
+   working agent turns the restart down, and the toast alone disappears before
+   the operator notices, so the card keeps the reason instead. */
+const permissionRefusals=new Map();
+/* The refusal is keyed by the agent's identity, not its display name: a
+   namesake on another machine, or a local agent sharing a name with a remote
+   one, must not inherit the other's reason. Remote peers carry a partyKey;
+   local agents use their conversation id. */
+function permissionRefusalKey(agent){
+  if(!agent)return '';
+  const raw=agent.raw||agent;
+  const partyKey=raw.party_key||raw.partyKey||agent.partyKey||'';
+  if(partyKey)return 'party:'+String(partyKey);
+  return 'agent:'+String(agent.history_session_id||raw.history_session_id||agent.name||raw.name||'');
+}
+function permissionRefusalFor(key){
+  const refusal=permissionRefusals.get(key);
+  return typeof refusal==='string'&&refusal.trim()?refusal.trim():null;
+}
 const STANDALONE_PERMISSION_API=46;
 const PERMISSION_CONTROLS_API=54;
 const AGENT_DETAIL_TOKENS=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1});
@@ -9076,7 +9091,7 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     decode_active:a.decode_active===true,decode_estimated:a.decode_estimated===true,
     tokens:Number.isSafeInteger(a.ctx_window_tokens)&&a.ctx_window_tokens>0?a.ctx_window_tokens:null,
     used:agentContextUsed(a),
-    directory,cwd,hiddenChildren
+    directory,cwd,hiddenChildren,refusalKey:permissionRefusalKey(a)
   };
 }
 function agentDetailIcon(icon){
@@ -9095,6 +9110,7 @@ function agentDetailItem(icon,label,body='',path=null,mark=agentDetailIcon(icon)
 function agentDetailPermissions(detail,mini=false){
   if(!detail.permissions)return '';
   const {computer,browser}=detail;
+  const refusal=permissionRefusalFor(detail.refusalKey);
   const computerValue=AGENT_DETAIL_COMPUTER.get(computer.value)||'Unknown';
   const browserValue=AGENT_DETAIL_BROWSER.get(browser.mode)||(browser.value===null?'Unknown':browser.value?'On':'Off');
   const description=(label,value,reason)=>`${label}: ${value}${reason?` (${reason})`:''}`;
@@ -9109,7 +9125,7 @@ function agentDetailPermissions(detail,mini=false){
     `<span class="agent-detail-value">${mini?'':note(label)}<span>${value}</span>
       ${[...new Set([setting.observation,setting.reason])].filter(value=>!shared.includes(value)).map(note).join('')}</span>`,
     null,icon==='computer'?computerMark:browserMark);
-  const choices=(field,label,modes,current,available=null,unavailable=null)=>`<span class="agent-detail-modes">${[...modes].map(([value,text])=>{
+  const choices=(field,label,modes,current,available=null,unavailable=null)=>`<span class="agent-detail-modes">${current===null?`<span class="agent-detail-modes-unknown" aria-hidden="true">Unknown</span>`:''}${[...modes].map(([value,text])=>{
     const disabled=(available&&!available.includes(value))||Boolean(unavailable?.[value]);
     const title=esc(`${label}: ${text}${disabled?` (${unavailable?.[value]?.reason||'unavailable for this agent'})`:''}`);
     const compact=field==='browser'?(AGENT_DETAIL_BROWSER_SHORT.get(value)||text):text;
@@ -9133,6 +9149,7 @@ function agentDetailPermissions(detail,mini=false){
       mark('browser','Browser use',browserValue,browser)}
     ${(()=>{const entries=Object.entries(computer.unavailable||{}).filter(([,detail])=>detail?.reason||typeof detail==='string');if(!entries.length)return'';const reasons=[...new Set(entries.map(([,detail])=>detail?.reason||detail))];if(reasons.length===1)return `<small class="agent-detail-observed-reason">${entries.map(([mode])=>AGENT_DETAIL_COMPUTER.get(mode)||mode).join(' / ')}: ${esc(reasons[0])}</small>`;return entries.map(([mode,detail])=>`<small class="agent-detail-observed-reason">${esc(AGENT_DETAIL_COMPUTER.get(mode)||mode)}: ${esc(detail?.reason||detail)}</small>`).join('')})()}
     ${shared.map(value=>`<small class="agent-detail-observed-reason">${esc(value)}</small>`).join('')}
+    ${refusal?`<small class="agent-detail-refusal">${esc(refusal)}</small>`:''}
     ${temporary?.reason?`<small class="agent-detail-observed-reason">${esc(temporary.reason)}
       ${temporary.instruction?esc(temporary.instruction):''}
       ${temporary.command?`<br><code>${esc(temporary.command)}</code>`:''}</small>`:''}
@@ -9611,8 +9628,8 @@ function hideAgentDetail(el,force=false){
 }
 function agentDetailHasFocus(el){
   const focused=document.activeElement;
-  return (el.contains(focused)||agentDetail.contains(focused))&&
-    (!isMiniDetailAnchor(el)||focused.matches(':focus-visible'));
+  // Only keyboard focus holds the card; a mouse click leaves focus behind too.
+  return (el.contains(focused)||agentDetail.contains(focused))&&focused.matches(':focus-visible');
 }
 function scheduleAgentDetailHide(el){
   clearTimeout(detailHideTimer);
@@ -9933,6 +9950,14 @@ function reconnectPermissionRestartTab(session,restart){
   };
   retry();
 }
+/* The exit endpoint phrases "the agent is still working" in its own words.
+   On the permission card, restate it in permission terms; every other refusal
+   keeps the backend's wording. */
+function permissionRefusalReason(reason){
+  return /^The agent is (working|busy)\./.test(reason)
+    ?'The agent is working. Try again when it is waiting for input.'
+    :reason;
+}
 async function changeAgentPermission(original,key,value,sameValue=false){
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
@@ -9941,6 +9966,7 @@ async function changeAgentPermission(original,key,value,sameValue=false){
     const setting=agentPermissionSetting(original,key,permissionApi);
     if(value===(browserMode?setting.mode:setting.value))return;
   }
+  permissionRefusals.delete(permissionRefusalKey(original));
   permissionChangeBusy=true;updateRosterBulkUI();
   const label=OrreryDemo.mask(name),restart=original.running===true;
   const tab=restart?{original,keepTab:sessionGroups.has(name),incarnation:sessionGroups.get(name)?.incarnation}:null;
@@ -9992,6 +10018,9 @@ async function changeAgentPermission(original,key,value,sameValue=false){
     }[stage];
     const recovery=stage==='wait'?'\nCheck the agent in Network before resuming.':
       stage==='resume'&&!confirmationPending?'\nUse Resume in Network if the agent is stopped.':'';
+    if(confirmationPending)permissionRefusals.delete(permissionRefusalKey(original));
+    else permissionRefusals.set(permissionRefusalKey(original),
+      `${sameValue?'Restart refused':'Permission change refused'} · ${permissionRefusalReason(reason)}`);
     showToast(`${message} · ${reason}${recovery}`,true,9000);
     toastEl.classList.add('multiline');
   }finally{
@@ -10003,6 +10032,7 @@ async function changeAgentPermission(original,key,value,sameValue=false){
 
 async function changePeerPermission(peer,key,value,sameValue=false){
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(peer?.name))return;
+  permissionRefusals.delete(permissionRefusalKey(peer));
   permissionChangeBusy=true;updateRosterBulkUI();
   const label=OrreryDemo.mask(peer.name||'this agent');
   showToast(`Checking ${label}…`,false,65000);
@@ -10020,6 +10050,8 @@ async function changePeerPermission(peer,key,value,sameValue=false){
     if(warning)toastEl.classList.add('multiline');
     syncPeerAgentsRoster();
   }catch(error){
+    permissionRefusals.set(permissionRefusalKey(peer),
+      `${sameValue?'Restart refused':'Permission change refused'} · ${OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim())}`);
     showToast(`Permission change failed for ${label} · ${OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim())}`,true,9000);
     toastEl.classList.add('multiline');
   }finally{
@@ -10666,7 +10698,11 @@ function renderRoster(){
   const displayedNames=new Set(displayed.map(agent=>agent.name));
   displayed.forEach(tileFor);
   tiles.forEach((el,name)=>{if(!displayedNames.has(name)){hideAgentDetail(el,true);el.remove();tiles.delete(name);}});
-  for(const row of pendingSpawnRows.children)row.hidden=tiles.has(row.dataset.spawnName);
+  for(const row of [...pendingSpawnRows.children]){
+    const name=row.dataset.spawnName;
+    row.hidden=tiles.has(name);
+    if(row.hasAttribute('data-spawn-ready')&&(row.hidden||liveRetiredNames.has(name)))row.remove();
+  }
   reconcileBulkSelection(agents);
   noteActivity(liveRosterAgents);
   renderCrewCounts(liveRosterAgents);
@@ -10947,6 +10983,7 @@ function finishSharedPermissionRestart(name,operation,result){
   if(!restart?.shared||restart.accepted||restart.operation&&restart.operation!==operation)return;
   if(result==='restarted'){
     restart.accepted=true;
+    permissionRefusals.delete(permissionRefusalKey(restart.original));
     reconnectPermissionRestartTab(name,restart);
   }else finishPermissionRestart(name,{failed:true});
 }
@@ -12207,6 +12244,8 @@ function ensureRemoteTerminalHost(tab){
   pre.tabIndex=0;
   pre.setAttribute('aria-label','Remote terminal for '+tab.key);
   pre.addEventListener('keydown',event=>handleRemoteTerminalKey(tab,event));
+  pre.addEventListener('wheel',event=>handleRemoteTerminalWheel(tab,event),{passive:false});
+  pre.addEventListener('scroll',()=>handleRemoteTerminalScroll(tab),{passive:true});
   const inputNotice=document.createElement('div');
   inputNotice.className='remote-terminal-notice remote-terminal-input-notice';
   inputNotice.setAttribute('role','status');
@@ -12309,6 +12348,80 @@ function refreshRemoteTerminal(tab){
   if(tab.snapshotTimer){clearTimeout(tab.snapshotTimer);tab.snapshotTimer=0;}
   void pollRemoteTerminal(tab);
 }
+/* The grid that fits this pane. A peer that supports it sizes its tmux window
+   to match; the size rides on the preview request, so no request is added. */
+function remoteTerminalSize(tab){
+  const pre=tab.terminalPre;
+  if(!pre||!pre.clientWidth||!pre.clientHeight)return null;
+  const probe=document.createElement('span');
+  probe.style.cssText='position:absolute;visibility:hidden;white-space:pre';
+  probe.textContent='0'.repeat(100);
+  pre.appendChild(probe);
+  const cell=probe.getBoundingClientRect().width/100;
+  probe.remove();
+  const style=getComputedStyle(pre);
+  const line=parseFloat(style.lineHeight);
+  if(!cell||!line)return null;
+  const width=pre.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+  const height=pre.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
+  const clamp=(value,low,high)=>Math.min(high,Math.max(low,Math.floor(value)));
+  return {cols:clamp(width/cell,20,500),rows:clamp(height/line,5,200)};
+}
+/* Scrollback of a pane that is not on the alternate screen: pages of one stable
+   copy, fetched in place of a live poll only while the operator scrolls up. */
+function requestRemoteHistory(tab){
+  if(!tab.viewport||tab.alternate||tab.historyWanted||tab.history?.atTop||tab.history?.returning)return;
+  tab.history||={snapshot:null,offset:0,text:tab.terminalPre.textContent,atTop:false};
+  tab.historyWanted=true;
+  refreshRemoteTerminal(tab);
+}
+function leaveRemoteHistory(tab){
+  if(!tab.history||tab.history.returning)return;
+  // Keep input blocked until a live preview replaces the history text.
+  tab.history.returning=true;tab.historyWanted=false;
+  refreshRemoteTerminal(tab);
+}
+function showRemoteHistory(tab,page){
+  const history=tab.history,pre=tab.terminalPre;
+  tab.historyWanted=false;
+  if(!history||history.returning)return;
+  const fresh=page.snapshot!==history.snapshot;
+  const fromEnd=pre.scrollHeight-pre.scrollTop;
+  if(fresh)history.text=page.text.trimEnd();
+  else if(page.offset>history.offset)history.text=page.text+'\n'+history.text;
+  Object.assign(history,{snapshot:page.snapshot,offset:page.offset,atTop:page.at_top});
+  pre.textContent=history.text;
+  pre.scrollTop=Math.max(0,pre.scrollHeight-fromEnd);
+  tab.lastScrollTop=pre.scrollTop;
+  // The first page repeats what is already shown; go on to older lines.
+  if(fresh&&!history.atTop&&pre.scrollTop<8){tab.historyWanted=true;tab.snapshotRefreshPending=true;}
+}
+function handleRemoteTerminalScroll(tab){
+  const pre=tab.terminalPre,previous=tab.lastScrollTop;
+  tab.lastScrollTop=pre.scrollTop;
+  if(pre.scrollTop>previous&&pre.scrollHeight-pre.scrollTop-pre.clientHeight<2)leaveRemoteHistory(tab);
+  else if(pre.scrollTop<previous&&pre.scrollTop<=0)requestRemoteHistory(tab);
+}
+function handleRemoteTerminalWheel(tab,event){
+  if(!tab.viewport||!event.deltaY||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const pre=tab.terminalPre,up=event.deltaY<0;
+  // Text still hidden in this box scrolls here first.
+  if(up?pre.scrollTop>0:pre.scrollHeight-pre.scrollTop-pre.clientHeight>=1)return;
+  if(!tab.alternate){
+    if(up)requestRemoteHistory(tab);else leaveRemoteHistory(tab);
+    return;
+  }
+  // A full-screen app keeps its own scrollback: send it the wheel.
+  event.preventDefault();
+  const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?96:1);
+  if(Math.sign(delta)!==Math.sign(tab.wheel))tab.wheel=0;
+  tab.wheel+=delta;
+  const key=up?'wheelup':'wheeldown';
+  for(;Math.abs(tab.wheel)>=96;tab.wheel-=Math.sign(tab.wheel)*96){
+    // Never let a long swipe keep scrolling after the hand stops.
+    if(tab.terminalKeys.filter(queued=>queued.startsWith('wheel')).length<3)queueRemoteTerminalKey(tab,key);
+  }
+}
 async function pollRemoteTerminal(tab){
   if(!tab||!remoteTabs.has(tab.key)||tab.snapshotInFlight)return;
   if(!remoteTerminalVisible(tab.key)||document.hidden)return;
@@ -12350,9 +12463,12 @@ async function pollRemoteTerminal(tab){
       else if(typeof payload.snapshot==='string')text=payload.snapshot;
       else if(typeof payload.epoch==='string'){
         const previous=tab.relaySession;
+        const size=payload.viewport===true?remoteTerminalSize(tab):null;
+        const page=tab.historyWanted&&tab.history
+          ?{offset:tab.history.offset,...(tab.history.snapshot?{snapshot:tab.history.snapshot}:{})}:null;
         session=previous?.epoch===payload.epoch&&Date.now()<previous.expiresAt
-          ?await previewRemoteTerminalSession(tab,previous,ctrl.signal)
-          :await acquireRemoteTerminalSession(tab,false,ctrl.signal,{cap:payload});
+          ?await previewRemoteTerminalSession(tab,previous,ctrl.signal,{size,page})
+          :await acquireRemoteTerminalSession(tab,false,ctrl.signal,{cap:payload,size});
         if(session&&typeof session.previewText==='string')text=session.previewText;
       }
     }else if(!contentType.includes('text/html')){
@@ -12360,15 +12476,25 @@ async function pollRemoteTerminal(tab){
     }
     if(ctrl.signal.aborted)return;
     tab.relaySession=session;
+    tab.viewport=Boolean(session?.cap?.viewport);
+    tab.alternate=session?.alternate===true;
     setRemoteTabStatus(tab,'remote','');
-    if(typeof text==='string'&&tab.terminalPre){
+    if(session?.page){
+      showRemoteHistory(tab,session.page);
+    }else if(tab.history&&!tab.history.returning&&!tab.alternate){
+      // Reading scrollback: leave the text where the operator has it.
+    }else if(typeof text==='string'&&tab.terminalPre){
       // A sparse tmux screen can be taller than the desktop snapshot. Keep
       // its newest text visible instead of scrolling into blank screen rows.
       const emptyTail=text.indexOf('\n',text.trimEnd().length);
       if(emptyTail!==-1)text=text.slice(0,emptyTail);
-      const nearEnd=tab.terminalPre.scrollHeight-tab.terminalPre.scrollTop-tab.terminalPre.clientHeight<32;
+      const nearEnd=Boolean(tab.history)||tab.terminalPre.scrollHeight-tab.terminalPre.scrollTop-tab.terminalPre.clientHeight<32;
+      // However the view came back (key, wheel or scrollbar), a held key stops here.
+      if(tab.history)tab.awaitFreshKey=true;
+      tab.history=null;tab.historyWanted=false;
       if(tab.terminalPre.textContent!==text)tab.terminalPre.textContent=text;
       if(nearEnd)tab.terminalPre.scrollTop=tab.terminalPre.scrollHeight;
+      tab.lastScrollTop=tab.terminalPre.scrollTop;
       if(tab.terminalBarMeta)tab.terminalBarMeta.textContent='updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
     }else if(tab.terminalNotice){
       tab.terminalNotice.textContent='Terminal snapshot format is unavailable; use Reader to follow output.';
@@ -12377,6 +12503,8 @@ async function pollRemoteTerminal(tab){
   }catch(error){
     if(ctrl.signal.aborted||error?.name==='AbortError')return;
     tab.relaySession=null;
+    if(tab.history)tab.history.returning=true;
+    tab.historyWanted=false;
     const msg=error?.message||remoteRelayErrorMessage('peer_relay_unavailable',502,tab);
     setRemoteTabStatus(tab,'error',msg);
   }finally{
@@ -12396,10 +12524,24 @@ function handleRemoteTerminalKey(tab,event){
   const ctrlC=event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey&&event.key.toLowerCase()==='c';
   if(!ctrlC&&(event.metaKey||((event.ctrlKey||event.altKey)&&!event.getModifierState('AltGraph'))))return;
   if(event.key==='Tab'&&event.shiftKey)return;
-  const key=ctrlC?'ctrl-c':REMOTE_TERMINAL_KEYS.get(event.key)||
+  const paging=!event.shiftKey&&(event.key==='PageUp'?'pageup':event.key==='PageDown'?'pagedown':null);
+  // Elsewhere the box scrolls by itself; at its top, older lines are fetched.
+  if(paging==='pageup'&&!tab.alternate&&tab.terminalPre.scrollTop<=0)requestRemoteHistory(tab);
+  const key=ctrlC?'ctrl-c':paging&&tab.viewport&&tab.alternate?paging:REMOTE_TERMINAL_KEYS.get(event.key)||
     (/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]$/u.test(event.key)?event.key:null);
   if(!key)return;
   event.preventDefault();event.stopPropagation();
+  if(tab.history){
+    leaveRemoteHistory(tab);
+    return;
+  }
+  // The key held to come back must not carry on into a screen only just shown.
+  if(event.repeat&&tab.awaitFreshKey)return;
+  tab.awaitFreshKey=false;
+  queueRemoteTerminalKey(tab,key);
+}
+function queueRemoteTerminalKey(tab,key){
+  if(tab.history)return;
   if(tab.terminalKeys.length>=64){
     showRemoteTerminalInputNotice(tab,'Terminal input queue is full. Wait, then press the key again.');
     return;
@@ -12423,7 +12565,7 @@ async function sendRemoteTerminalKeys(tab){
       throw new Error(tab.relayNotice||detail);
     }
     const url='/telemetry/peer-relay/'+encodeURIComponent(tab.machine)+'/view/terminal/keys';
-    while(tab.terminalKeys.length&&remoteTabs.get(tab.key)===tab){
+    while(!tab.history&&tab.terminalKeys.length&&remoteTabs.get(tab.key)===tab){
       const key=tab.terminalKeys.shift();
       const {epoch,choice,revision}=session;
       const response=await fetch(url,{
@@ -12437,11 +12579,13 @@ async function sendRemoteTerminalKeys(tab){
       if(!response.ok){
         throw new Error(remoteRelayErrorMessage(payload?.error,response.status,tab,payload));
       }
+      const matches=payload?.epoch===epoch&&payload.key===key&&
+        payload.target?.choice===choice&&payload.target?.revision===revision;
       if(payload?.state==='refused'){
+        if(matches&&key.startsWith('wheel'))continue;
         throw new Error(remoteRelayErrorMessage(payload.error||'refused',response.status,tab,payload));
       }
-      if(payload?.state!=='accepted'||payload.epoch!==epoch||payload.key!==key||
-         payload.target?.choice!==choice||payload.target?.revision!==revision){
+      if(payload?.state!=='accepted'||!matches){
         throw new Error('Key delivery is unconfirmed. Check the terminal before trying again.');
       }
       refreshRemoteTerminal(tab);
@@ -12525,6 +12669,7 @@ function openRemoteAgentTab(agent,machine=null,event=null){
       snapshotTimer:0,snapshotAbort:null,snapshotInFlight:false,
       terminalHost:null,terminalBarMeta:null,terminalNotice:null,terminalPre:null,
       relaySession:null,terminalKeys:[],replyTarget:null,
+      viewport:false,alternate:false,history:null,historyWanted:false,lastScrollTop:0,wheel:0,
     };
     tab.replyTarget={session:key,pane:{meta:{}},paneId:'remote:'+key,socket:null,tmuxSessionId:''};
     remoteTabs.set(key,tab);
@@ -12646,13 +12791,33 @@ function syncPeerAgentsRoster(localList){
 }
 function renderPeerRoster(localAgents){
   rosterEditor.rememberFocus();
-  return peerAgentsRenderer?.render({
+  const model=peerAgentsRenderer?.render({
     localAgents,rosterEl,beforeNode:rosterPast,needOnly,reveal:needOnly,
     query:rosterFilter.value,
     append:Boolean(normalizeSearchText(rosterFilter.value)),
     groupByTeam:rosterGrouping==='team',onTeamFoldChange:()=>reorderRoster(currentAgents),
   });
+  syncPeerAgentDetail();
+  return model;
 }
+// A changed remote row is a new element, and the removed one never gets a
+// mouseleave: move the card to the new row, or close it when the row is gone.
+function syncPeerAgentDetail(){
+  const previous=detailAnchor;
+  if(!previous?.__ocPeerModel||isMiniDetailAnchor(previous)||previous.isConnected)return;
+  const row=[...rosterEl.querySelectorAll('.agent.peer-agent')].find(next=>
+    next.dataset.peerPartyKey===previous.dataset.peerPartyKey);
+  if(row)showAgentDetail(row);
+  if(row&&detailAnchor===row)scheduleAgentDetailHide(row);
+  else hideAgentDetail(previous,true);
+}
+// A new row under a resting pointer may get no mouseenter, so no mouseleave
+// either. Whatever the pointer enters next still reports it here.
+document.addEventListener('mouseover',event=>{
+  const el=detailAnchor,to=event.target;
+  if(!el?.__ocPeerModel||isMiniDetailAnchor(el)||el.contains(to)||agentDetail.contains(to))return;
+  scheduleAgentDetailHide(el);
+});
 function peerRosterAgent(key){
   const fixture=window.OrreryPeerFixture;
   return peekPeerSnapshot(fixture)?.agents?.find(agent=>
@@ -15124,13 +15289,21 @@ async function submitSpawn(event){
         setPendingSpawnStatus(childName,status.textContent);
       });
     }catch(error){
+      row.remove();
       notifySpawnFailure(childName,error,attempt.draft);
       return;
     }finally{
-      row.remove();
       setPendingSpawnStatus(childName,null);
       spawnLaunching=false;
       spawnLaunchName='';
+    }
+    if(tiles.has(childName)||liveRetiredNames.has(childName))row.remove();
+    else{
+      // The launch verdict can arrive before Telemetry sees the new agent.
+      // Keep the placeholder through that gap, with a limit if no tile arrives.
+      row.setAttribute('data-spawn-ready','');
+      status.textContent='Waiting for roster…';
+      setTimeout(()=>row.remove(),30000);
     }
   }else{spawnLaunching=false;spawnLaunchName='';}
   if(scientist)SpawnPicker.remember(spawnViewerStorage,SPAWN_NAME_RECENT_KEY,scientist);
@@ -15148,10 +15321,7 @@ async function submitSpawn(event){
    turns its jump clicks into postMessage → we focus the pane here. */
 const networkOverlay=document.getElementById('networkOverlay');
 const networkFrame=document.getElementById('networkFrame');
-const TELEMETRY_SETTING_KEY='oc-settings-telemetry';
-function telemetryScreenEnabled(){
-  try{return localStorage.getItem(TELEMETRY_SETTING_KEY)!=='0';}catch(_){return true;}
-}
+const networkOffline=document.getElementById('networkOffline');
 OrreryDemo.attachFrame(networkFrame); /* the telemetry dashboard shows paths too */
 /* Demo mode masks a terminal where xterm draws it (the DOM renderer's rows),
    and leaves the buffer real, so the cursor, wrapping, selection, copy and
@@ -15181,71 +15351,49 @@ OrreryDemo.rowGroup=function(rowEl){
     Math.max(0,line(first+i).translateToString(false).length-row.textContent.length));
   return {rows:group,pads,before,after:after.replace(/\s+$/,'')};
 };
-function openNetwork({focus=activeSession()}={}){
-  if(!telemetryScreenEnabled())return;
-  const query=new URLSearchParams({embed:'1'});
-  if(focus)query.set('focus',focus);
-  query.set('view','net');
-  const src='/network/?'+query.toString();
-  const loaded=networkFrame.getAttribute('src')===src;
-  if(!loaded)networkFrame.src=src;
+function openNetwork(){
+  /* Only the first open (or the first after a failed load) loads the
+     document; reopening resumes it with its time window and layout. */
+  const loaded=networkFrame.hasAttribute('src');
+  if(!loaded){
+    networkOffline.hidden=true;networkFrame.hidden=false;
+    networkFrame.src='/network/?embed=1&view=net';
+  }
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
   if(loaded&&networkFrame.contentWindow){
     networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
-    if(focus)networkFrame.contentWindow.postMessage({type:'net-focus',name:focus},location.origin);
     postThemeAxesToTelemetry();
   }
 }
 function closeNetwork(){
+  const wasOpen=networkOverlay.classList.contains('on');
   if(networkFrame.contentWindow)
     networkFrame.contentWindow.postMessage({type:'net-pause'},location.origin);
   networkOverlay.classList.remove('on');networkOverlay.setAttribute('aria-hidden','true');
+  if(wasOpen)document.dispatchEvent(new CustomEvent('oc:planetarium-closed'));
 }
-/* Settings → Appearance → Telemetry screen. Off only removes this screen: the
-   header control, the embedded dashboard and its timers. The left roster, Mini
-   graph, Mail and the phone relay keep using the dashboard API unchanged. */
-const telemetryToggle=document.getElementById('telemetryEnabled');
-let telemetryScreenState=null;
-function applyTelemetryScreenSetting(enabled=telemetryScreenEnabled()){
-  const changed=telemetryScreenState!==enabled;
-  telemetryScreenState=enabled;
-  if(telemetryToggle)telemetryToggle.checked=enabled;
-  document.documentElement.classList.toggle('telemetry-off',!enabled);
-  const button=document.getElementById('networkBtn');
-  if(button){button.hidden=!enabled;button.disabled=!enabled;}
-  if(!enabled){
-    closeNetwork();
-    /* No src means no document, so nothing in the dashboard keeps polling. */
-    if(networkFrame.hasAttribute('src'))networkFrame.removeAttribute('src');
-  }
-  if(changed)document.dispatchEvent(new CustomEvent('oc:telemetry-setting',{detail:{enabled}}));
-}
-if(telemetryToggle){
-  telemetryToggle.addEventListener('change',()=>{
-    try{localStorage.setItem(TELEMETRY_SETTING_KEY,telemetryToggle.checked?'1':'0');}
-    catch(_){/* live-only preference */}
-    applyTelemetryScreenSetting(telemetryToggle.checked);
-  });
-}
-applyTelemetryScreenSetting();
-document.addEventListener('oc:prefs-changed',event=>{
-  if(!event.detail?.keys||event.detail.keys.includes(TELEMETRY_SETTING_KEY))applyTelemetryScreenSetting();
-});
-window.addEventListener('storage',event=>{
-  if(event.key===TELEMETRY_SETTING_KEY||event.key===null)applyTelemetryScreenSetting();
-});
-/* The planetarium already had a way in — the ⤢ in the rail corner — but an
-   unlabelled glyph is not how you tell someone "the whole lineage lives
-   here", and once panes are open that corner is the last place they look.
-   Same view, said by name. orrery_view.js loads after this file, so resolve
-   it at click time rather than at wire-up. */
-document.getElementById('networkBtn').addEventListener('click',openNetwork);
-document.addEventListener('oc:open-telemetry',event=>openNetwork(event.detail||{}));
+document.addEventListener('oc:open-telemetry',openNetwork);
 document.getElementById('networkClose').addEventListener('click',closeNetwork);
 networkOverlay.addEventListener('mousedown',e=>{if(e.target===networkOverlay)closeNetwork();});
+/* The relay answers an unreachable dashboard with a JSON error, and a missing
+   one with an error status: either is not the network. */
+function networkDocumentArrived(){
+  try{
+    const status=networkFrame.contentWindow.performance.getEntriesByType('navigation')[0]?.responseStatus||0;
+    return networkFrame.contentDocument.contentType==='text/html'&&status<400;
+  }catch(_){return false;}
+}
 networkFrame.addEventListener('load',()=>{
+  if(networkFrame.hasAttribute('src')&&!networkDocumentArrived()){
+    networkFrame.removeAttribute('src'); /* the next open asks again */
+    networkFrame.hidden=true;networkOffline.hidden=false;
+    return;
+  }
   postThemeAxesToTelemetry();
+  // Closed before the document arrived: the pause sent then reached nobody.
+  if(!networkOverlay.classList.contains('on')&&networkFrame.hasAttribute('src'))
+    networkFrame.contentWindow?.postMessage({type:'net-pause'},location.origin);
 });
 window.addEventListener('message',e=>{
   if(e.origin!==location.origin)return;
@@ -15650,6 +15798,24 @@ const COMPOSER_ACK_GRACE=60000;
    editor. The text stays (nothing is lost), but it says so, and the identical
    text cannot leave a second time without an explicit decision. */
 let unconfirmedSend=null;
+/* A partly failed send keeps only the failed recipients selected. Resending
+   what it left, unchanged, still names everyone first addressed. */
+let addressedSend=null;
+function composerContents(parties,entries){
+  const keys=parties.map(party=>party?.isLocal===false?remoteTabKeyOf(party):party?.name).sort();
+  return {keys:JSON.stringify(keys),entries:[...entries]};
+}
+function keepAddressees(entries){
+  if(addressedSend)addressedSend.left=composerContents(promptRecipients.selectedParties?.()||[],entries);
+}
+function addresseesFor(draft,parties,entries){
+  const left=addressedSend?.draft===draft?addressedSend.left:null;
+  const now=left&&composerContents(parties,entries);
+  const retry=Boolean(now&&now.keys===left.keys&&now.entries.length===left.entries.length&&
+    now.entries.every((entry,index)=>entry===left.entries[index]));
+  if(!retry)addressedSend={draft,parties};
+  return addressedSend.parties;
+}
 
 function receiveComposerAck(message){
   const pending=composerAcks.get(message.id);
@@ -15939,6 +16105,7 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
   };
 }
 function clearSentDraft(text,{recordHistory=true}={}){
+  addressedSend=null;
   if(recordHistory)pushPromptHistory(text);
   else{histIndex=-1;histDraft='';}
   promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
@@ -16079,7 +16246,10 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       // advances the recipient revision and would make ownsDraft() false.
       const steerRefused=refused.filter(record=>record.steer);
       const canQueue=steerRefused.length===1&&steerRefused[0].name===activeSession()&&ownsDraft();
-      if(manageDraft&&explicit&&recipientsUnchanged())promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
+      if(manageDraft&&explicit&&recipientsUnchanged()){
+        promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
+        keepAddressees(entries);
+      }
       if(manageDraft&&sent.length)pushPromptHistory(draft);
       // Delivery is not "nothing happened": keep the text, but mark it and keep
       // the same text from going out again by reflex.
@@ -16117,7 +16287,7 @@ function readRemoteEntryBase64(file){
     reader.readAsDataURL(file);
   });
 }
-async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null}={}){
+async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null,size=null}={}){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
   let capability=cap;
   if(!capability||wantsSteer){
@@ -16149,22 +16319,26 @@ async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefine
     throw Object.assign(new Error(remoteRelayErrorMessage(code,tRes.status,tab,tPayload)),{code,status:tRes.status});
   }
   const choice=tPayload.targets[0].choice;
-  return previewRemoteTerminalSession(tab,{mode:'mobile_input',epoch:capability.epoch,choice,cap:capability},signal);
+  return previewRemoteTerminalSession(tab,{mode:'mobile_input',epoch:capability.epoch,choice,cap:capability},signal,{size});
 }
-async function previewRemoteTerminalSession(tab,session,signal){
+async function previewRemoteTerminalSession(tab,session,signal,{size=null,page=null}={}){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
   const {epoch,choice,revision}=session;
   const requestedAt=Date.now();
   const pRes=await fetch(base+'/view/terminal/preview',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({epoch,choice}),cache:'no-store',signal,
+    body:JSON.stringify({epoch,choice,...(page||size)}),cache:'no-store',signal,
   });
   const pPayload=await pRes.json().catch(()=>null);
-  if(!pRes.ok||!pPayload?.target?.revision||(revision&&pPayload.target.revision!==revision)){
+  // Resizing the peer's window changes the revision; the peer itself still
+  // refuses when the pane or its process is a different one.
+  if(!pRes.ok||!pPayload?.target?.revision||(revision&&!(size&&!page)&&pPayload.target.revision!==revision)){
     const code=pPayload?.error||(pRes.status===503?'mobile_relay_unavailable':'preview_unavailable');
     throw Object.assign(new Error(remoteRelayErrorMessage(code,pRes.status,tab,pPayload)),{code,status:pRes.status});
   }
-  return {...session,revision:pPayload.target.revision,previewText:pPayload.text,expiresAt:requestedAt+28000};
+  return {...session,revision:pPayload.target.revision,previewText:pPayload.text,expiresAt:requestedAt+28000,
+    alternate:size&&!page?pPayload.alternate===true:session.alternate,
+    page:page&&pPayload.snapshot?pPayload:null};
 }
 async function uploadRemoteAttachments(tab,entries,session){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
@@ -16407,6 +16581,7 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
   if(keepDraft){
     promptRecipients.set([...failedLocal.map(result=>result.name),...remoteResults.filter(result=>!result.ok).map(result=>result.tab.agent)],
       {preserveReplyContext:synthetic});
+    keepAddressees(entries);
     saveDraft();
   }else{
     clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
@@ -16512,15 +16687,20 @@ function sendPrompt(opts={}){
     sendSynthetic=()=>sendSyntheticDraft(fixture,remoteParties,draft,replyContext);
     if(!mixed)return finishLiveSend(draft,[],sendSynthetic(),[],entries,true);
   }
+  const addressed=addresseesFor(draft,parties,entries);
+  const addressedLocal=addressed.filter(party=>!party||party.isLocal!==false);
+  const addressedRemote=addressed.filter(party=>party&&party.isLocal===false)
+    .map(party=>remoteTabKeyOf(party)).filter(Boolean);
+  const addressedMixed=addressedLocal.length>0&&addressedRemote.length>0;
+  const everyone=addressedLocal.map(localTabKeyOf).filter(Boolean).concat(addressedRemote);
   if(remoteParties.length&&!localParties.length){
     const mode=promptRecipients.visibility;
-    const remoteNames=remoteParties.map(party=>remoteTabKeyOf(party)).filter(Boolean);
     const remoteDrafts=new Map();
     if(mode==='visible'){
       for(const party of remoteParties){
         const address=remoteTabKeyOf(party);
         if(!address)continue;
-        const prefix=OrreryPromptRecipients.recipientPrefix(mode,remoteNames,address,draft,false);
+        const prefix=OrreryPromptRecipients.recipientPrefix(mode,everyone,address,draft,addressedMixed);
         if(prefix)remoteDrafts.set(address,prefix+draft);
       }
     }
@@ -16579,17 +16759,18 @@ function sendPrompt(opts={}){
     const mode=promptRecipients.visibility;
     const localRecipients=(mode==='visible'&&(names.length>1||mixed))?
       records.filter(record=>sameRecipient(record)).map(record=>record.name):[];
+    const retried=addressed.length>parties.length;
     const makeCompose=labels=>{
-      const recipients=mode==='visible'&&(names.length>1||labels.length)?localRecipients.concat(labels):[];
-      return (value,record)=>plain+OrreryPromptRecipients.recipientPrefix(mode,recipients,record.name,draft,mixed)+value;
+      let recipients=mode==='visible'&&(names.length>1||labels.length)?localRecipients.concat(labels):[];
+      if(mode==='visible'&&retried)recipients=addressedLocal.map(party=>party.name).concat(addressedRemote);
+      return (value,record)=>plain+OrreryPromptRecipients.recipientPrefix(mode,recipients,record.name,draft,
+        mixed||addressedMixed)+value;
     };
     const sendLocal=options=>sendPreparedPrompt(records,draft,makeCompose([]),stillValid,entries,Boolean(names.length),
       documentQuote,steerTarget,options);
     if(mixed){
-      const remoteNames=remoteParties.map(party=>remoteTabKeyOf(party)).filter(Boolean);
       const remoteDrafts=new Map();
       if(mode==='visible'){
-        const everyone=localParties.map(localTabKeyOf).filter(Boolean).concat(remoteNames);
         for(const party of remoteParties){
           const address=remoteTabKeyOf(party);
           if(!address)continue;
@@ -16967,6 +17148,7 @@ function applySlash(i){
 }
 promptInput.addEventListener('input',()=>{
   promptDraftRevision++;
+  markPageTyping();
   histIndex=-1;hideSendGuard();saveDraft();
   if(promptRecipients.update())closeSlashMenu();else updateSlashMenu();
 });
@@ -17147,6 +17329,19 @@ function kickPolls(){
 const pausedPageWebAnims=new Set();
 let pageWindowFocused=typeof document.hasFocus==='function'?document.hasFocus():true;
 let pageMotionPaused=false;
+let pageTypingTimer=0;
+const PAGE_TYPING_MS=1000;
+// Pause CSS animations until the composer has been idle for a second.
+function markPageTyping(){
+  const classes=document.documentElement.classList;
+  if(!pageTypingTimer)classes.add('page-typing');
+  clearTimeout(pageTypingTimer);
+  pageTypingTimer=setTimeout(()=>{
+    pageTypingTimer=0;
+    classes.remove('page-typing');
+    document.dispatchEvent(new Event('oc:composer-idle'));
+  },PAGE_TYPING_MS);
+}
 function syncPageWebAnimations(pause){
   if(typeof document.getAnimations!=='function')return;
   if(pause){
@@ -17244,6 +17439,7 @@ const openMailFilePreview=(()=>{
 })();
 </script>
 <script src="mail_graph_effects.js"></script>
+<script src="lineage_view.js"></script>
 <script src="orrery_view.js"></script>
 <script src="mail_view.js"></script>
 <script src="peer_agents.js"></script>
