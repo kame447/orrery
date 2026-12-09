@@ -477,9 +477,17 @@ class UsageCache:
     def put(self, snapshot: ProviderUsage, now: float, *, telemetry_checked_at: float | None = None) -> ProviderUsage:
         with self.lock:
             previous = self.entries.get(snapshot.provider)
+            if (snapshot.status == "unavailable" and snapshot.provider == "antigravity"
+                    and snapshot.reason == "consumer_quota_official_app_only"):
+                # Telemetry already decided this account only shows quota in the
+                # official app; the cached windows are not a stale reading of it.
+                self.blocked_until.pop(snapshot.provider, None)
+                self.entries[snapshot.provider] = _CachedUsage(now, now + self.ttl_seconds, snapshot)
+                return snapshot
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
             authoritative_catalog = (telemetry_checked_at is not None and snapshot.status == "stale"
+                                     and snapshot.reason != "window_reset_pending"
                                      and bool(snapshot.windows)
                                      and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
