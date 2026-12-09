@@ -791,6 +791,66 @@ async def test_cockpit_never_replays_a_key_after_its_screen_proof_is_lost(monkey
     assert not bridge._pending_blocks and not bridge._bounded_blocks
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bounded', [False, True])
+async def test_agy_slow_paste_and_enter_have_separate_desktop_deadlines(monkeypatch, tmp_path, bounded):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    clock = [100.0]
+    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
+    text = '\n'.join(f'日本語の入力確認 {n}' for n in range(21))
+    border = '─' * 105
+
+    def screen(draft):
+        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
+                'lines': [border, '> ' + draft, border, 'auto · Gemini 4 Neon (High) · high']}
+
+    empty = screen('')
+    pasted = screen('[Pasted text #1 +21 lines]')
+    assert native_frame(empty).empty
+    assert submission.ready(native_frame(pasted), text, operator=True)
+    stage = empty
+    entered = []
+
+    async def write(data, **kwargs):
+        nonlocal stage
+        args = shlex.split(data.decode())
+        rows = []
+        if args[0] == 'display-message':
+            rows = [native_meta(stage)]
+        elif args[0] == 'capture-pane':
+            rows = stage['lines']
+        elif args[0] == 'load-buffer':
+            assert Path(args[-1]).read_text() == text
+            clock[0] += 4
+        elif args[0] == 'paste-buffer':
+            stage = pasted
+            clock[0] += 2
+        elif args[0] == 'send-keys':
+            entered.append(args[-1])
+            stage = empty
+            clock[0] += 4
+        else:
+            assert args[0] == 'delete-buffer'
+        pending = bridge._pending_blocks.popleft()
+        pending.set_result(control.CommandResult(ok=True, lines=rows))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    if bounded:
+        result = await bridge._composer_effect('%1', text, proof=None, deadline=105, diagnostics=diagnostics)
+        assert result == 'unknown'
+        assert not entered  # An external deadline is never extended.
+    else:
+        assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == 'accepted'
+        assert entered == ['C-m']
+
+
 def test_slash_grace_does_not_treat_an_unreadable_picker_as_absent(monkeypatch):
     now = 0
     monkeypatch.setattr(submission, 'time', SimpleNamespace(monotonic=lambda: now))
@@ -2262,3 +2322,20 @@ async def test_relay_steer_mode_is_plain_and_one_dispatch_per_receipt(tmp_path):
     assert replies[-1]['reason'] == 'pane-not-attached'
     assert [entry['status'] for entry in replies] == ['unknown', 'accepted', 'accepted', 'refused', 'refused']
     assert calls == [('%1', 'Check timeout first', 'steer')]
+
+
+@pytest.mark.parametrize('draft,text', [
+    ('echo ab', '! echo a b'),
+    ('echo "ab"', '! echo "a b"'),
+    ('echo test', '! echo test '),
+    ('echo test', '! echo\ttest'),
+    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
+])
+def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
+    assert not submission.ready(claude_bash_screen(draft), text)
+
+
+def test_claude_shell_confirmation_rejects_scrolled_suffix():
+    observed = replace(claude_bash_screen('echo exact visible suffix'),
+                       bash_mode=False, scrolled=True)
+    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')

@@ -707,6 +707,13 @@ class TmuxControlBridge:
         return False
 
     async def _reap_guard(self, process: subprocess.Popen[bytes]) -> None:
+        if not self._guard_reaped and getattr(process, "returncode", None) is not None:
+            # Already reaped elsewhere. While a member of the group is alive its
+            # id cannot be reused, so a leftover control client is still ours to
+            # clean up. With no (or unknown) live member the id may belong to an
+            # unrelated process after pid reuse: never signal it.
+            if await asyncio.to_thread(self._group_has_live_members, process.pid) is not True:
+                self._guard_reaped = True
         if not self._guard_reaped:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGTERM)
@@ -2489,6 +2496,11 @@ class TmuxControlBridge:
                         return outcome('refused', 'steer-state-changed')
                     if not current.empty or (claim is not None and not claim()):
                         return outcome('refused', 'editor-changed' if not current.empty else 'input_busy')
+                    # Antigravity can spend most of the initial budget drawing
+                    # its composer. Give the verified paste its own observation
+                    # window; keep externally bounded mobile deadlines intact.
+                    if ordinary_deadline and before.editor == 'agy':
+                        deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                     wrote = True
                     if mobile_admission is not None and diagnostics is not None:
                         diagnostics['paste_attempted'] = True
@@ -2586,6 +2598,10 @@ class TmuxControlBridge:
                                         return outcome('unknown', 'completion-generation-unavailable')
                                     if confirmed and time.monotonic() < deadline:
                                         problem = None
+                                        # Do not let a slow paste consume the
+                                        # window for observing Enter's effect.
+                                        if ordinary_deadline and before.editor == 'agy':
+                                            deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                                         # The frame was stable up to this revision, even if the
                                         # screen redrew while an earlier read was discarded.
                                         # Only tmux's output counter proves that.

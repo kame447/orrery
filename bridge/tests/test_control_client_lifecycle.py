@@ -271,9 +271,13 @@ def test_repeated_stop_never_signals_a_reused_process_group(monkeypatch, tmp_pat
 
     class Guard:
         pid = 424242
-        returncode = -signal.SIGKILL if guard_already_dead else None
+        # A real Popen keeps returncode None while the child is running or dead
+        # but not yet reaped; it takes a value only once poll()/wait() reaps it.
+        returncode = None
 
         def poll(self):
+            if guard_already_dead and self.returncode is None:
+                self.returncode = -signal.SIGKILL
             return self.returncode
 
         def wait(self, timeout=None):
@@ -770,3 +774,36 @@ def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated
             await manager.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('live_members, expect_signals', [(False, False), (None, False), (True, True)])
+def test_first_cleanup_of_an_already_reaped_guard_signals_only_a_live_group(
+        monkeypatch, tmp_path, live_members, expect_signals):
+    bridge = TmuxControlBridge(ControlConfig('127.0.0.1', 0, 'probe', 'unused',
+                                            history_dir=tmp_path, session_created=1))
+
+    class Guard:
+        pid = 424242
+        returncode = 0  # reaped elsewhere: the numeric group id may be reused
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    bridge.process = Guard()
+    signals = []
+
+    def killpg(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError
+        signals.append(sig)
+
+    monkeypatch.setattr(os, 'killpg', killpg)
+    # A live member keeps the group id from being reused, so a leftover control
+    # client there is still ours to clean up; otherwise the id may be foreign.
+    monkeypatch.setattr(TmuxControlBridge, '_group_has_live_members',
+                        staticmethod(lambda pgid: live_members))
+    asyncio.run(bridge.stop())
+    assert bool(signals) is expect_signals, signals

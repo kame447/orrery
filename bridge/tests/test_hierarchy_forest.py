@@ -61,3 +61,23 @@ for(const kind of ['chain','cycle','star','forest']){
 }
 '''
     subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, timeout=20)
+
+
+def test_forest_keeps_confirmed_live_relationships_ahead_of_mail():
+    source = SOURCE.read_text(encoding='utf-8')
+    start = source.index('function buildForest(live){')
+    end = source.index('\n}\n', start) + 3
+    script = source[start:end] + r'''
+const assert=require('node:assert/strict');
+const OC={lineageParent:new Map([['A','B'],['B','C'],['C','D'],['E','C'],['F','D']])};
+const agents=[{name:'A',parent_state:'top'}, {name:'B',parent_state:'child',parent_agent:'C'},
+  {name:'C'}, {name:'D',parent_state:'child',parent_agent:'B'}, {name:'E'},
+  {name:'F',parent_state:'child',parent_agent:'missing'}];
+const f=buildForest(agents);
+assert.deepEqual([...f.parentOf],[['B','C'],['D','B'],['E','C']]);
+assert.deepEqual(f.trees,['C']);
+assert.deepEqual(f.singletons,['A','F']);
+OC.lineageParent=new Map([['A','B']]);
+assert.deepEqual([...buildForest([{name:'A'},{name:'B',parent_state:'child',parent_agent:'A'}]).parentOf],[['B','A']]);
+'''
+    subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True, timeout=10)
