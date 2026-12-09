@@ -188,22 +188,35 @@ def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
           visible:e.getTotalLength()>0&&!e.closest('[mask]')})),
         focus:svg.querySelector('.is-network-focus')?.dataset.agent,
         width:svg.viewBox.baseVal.width,height:svg.viewBox.baseVal.height,
-        checked:document.querySelector('input[name=miniView]:checked').value
+        checked:document.querySelector('input[name=miniView]:checked').value,
+        arrange:document.querySelector('input[name=miniArrange]:checked')?.value||null,
+        arrangeShown:!document.querySelector('#miniArrangeRanks').closest('[data-mini-modes]').hidden
       });
-      const modes=['orrery','network','hierarchy'].map(mode=>{
-        document.querySelector('input[name=miniView][value='+mode+']').click();
-        return inspect();
-      });
+      // Hierarchy is the Arrange choice of the Lineage view (the View row keeps
+      // its three upstream choices): Lineage first, then Arrange > Hierarchy.
+      const choose={
+        orrery:()=>{document.querySelector('input[name=miniView][value=orrery]').click();
+          document.querySelector('#miniArrangeTree').click();},
+        network:()=>document.querySelector('input[name=miniView][value=network]').click(),
+        hierarchy:()=>{document.querySelector('input[name=miniView][value=orrery]').click();
+          document.querySelector('#miniArrangeRanks').click();},
+      };
+      const modes=['orrery','network','hierarchy'].map(mode=>{choose[mode]();return inspect();});
       const before=modes[2];
       document.dispatchEvent(new CustomEvent('oc:stage-agent',{detail:{name:'DialogueAudit'}}));
       const after=inspect();
       OrreryRail.openPlanetarium();
       const planet=document.querySelector('.planetarium-svg');
-      const planetRanks=[...planet.querySelectorAll('.planet-agent')].map(node=>[node.dataset.agent,node.dataset.rank]);
-      return {modes,after,planetRanks};
+      const planetY=Object.fromEntries([...planet.querySelectorAll('.planet-agent')].map(node=>
+        [node.dataset.agent,Number(node.querySelector('.orrery-hit').getAttribute('cy'))]));
+      return {modes,after,planetY};
     })()""")
     for surface, mode in zip(result["modes"], ["orrery", "network", "hierarchy"]):
-        assert surface["mode"] == surface["saved"] == surface["checked"] == mode
+        assert surface["mode"] == surface["saved"] == mode
+        # View keeps Lineage selected for both arrangements; Arrange tells them apart.
+        assert surface["checked"] == ("network" if mode == "network" else "orrery")
+        assert surface["arrange"] == (mode if mode != "network" else surface["arrange"])
+        assert surface["arrangeShown"] == (mode != "network")
         assert len(surface["nodes"]) == 6
         assert len(surface["spawn"]) == len(surface["mail"]) == 3
         assert all(e["visible"] for e in surface["spawn"] + surface["mail"])
@@ -222,7 +235,12 @@ def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
     assert ranks["DialogueInput"][0] == "1"
     assert ranks["DialogueOpus"][1] < ranks["DialogueInput"][1] < ranks["DialogueAudit"][1]
     assert result["after"]["nodes"] == hierarchy["nodes"]
-    assert dict(result["planetRanks"]) == {name: rank for name, (rank, _) in ranks.items()}
+    # Lineage full screen: the same order top to bottom (parent, its children,
+    # then the agents without a family) instead of the removed rank numbers.
+    y = result["planetY"]
+    assert set(y) == set(ranks)
+    assert y["DialogueOpus"] < y["DialogueInput"] == y["DialogueFlow"] == y["DialogueMemory"]
+    assert y["DialogueInput"] < y["DialogueAudit"] == y["SturdyLovelace"]
 
 
 def test_hierarchy_blocks_stay_separate_through_mail_and_resize(mini_browser):
