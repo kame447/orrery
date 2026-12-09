@@ -381,7 +381,6 @@ def conversation_binding(row):
     native_claude = (row.get('program') in ('claude', 'claude-code')
                      and row.get('history_binding') == 'bound'
                      and row.get('history_session_id') and row.get('transcript_path')
-                     and not row.get('mail_instance_id') and not row.get('mail_agent_id')
                      and type(row.get('created')) in (int, float)
                      and 0 < row['created'] < 2**53
                      and isinstance(row.get('history_receipt_ts'), str)

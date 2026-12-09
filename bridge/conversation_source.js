@@ -52,7 +52,6 @@
   function bindingIdentity(current={}){
     const nativeClaude=['claude','claude-code'].includes(current.program)&&current.history_binding==='bound'&&
       current.history_session_id&&current.transcript_path&&
-      !current.mail_instance_id&&!current.mail_agent_id&&
       Number.isFinite(current.created)&&current.created>0&&current.created<2**53&&
       typeof current.history_receipt_ts==='string'&&current.history_receipt_ts.length>0;
     return JSON.stringify(['name','program','provider','history_binding','transcript_path','native_session_id',
