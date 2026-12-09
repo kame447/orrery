@@ -5205,15 +5205,15 @@ function renderCommLayer(target,positions,dimensions){
     [pairKey(edge.dataset.a,edge.dataset.b),edge]));
   const lineage=new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child)));
   const activeHistory=new Set();
-  const visiblePairs=mini&&!keepMailLinks?commPairs:communicationPairs();
+  const visiblePairs=keepMailLinks?communicationPairs():commPairs;
   visiblePairs.forEach((pair,key)=>{
     const from=positions.get(pair.a),to=positions.get(pair.b);
-    if(!from||!to)return;
-    const life=1-(now-pair.ts)/MAIL_EDGE_LIFETIME;
-    if(life<=0)return;
-    const key=pairKey(pair.a,pair.b);
+    if(!from||!to||from.removing||to.removing)return;
+    const recent=commPairs.get(key);
+    const life=recent?Math.max(0,Math.min(1,1-(now-recent.ts)/MAIL_EDGE_LIFETIME)):0;
+    if(!keepMailLinks&&life<=0)return;
     if(lineage.has(key)){
-      liveLineage.add(key);
+      if(life>0)liveLineage.add(key);
       return;
     }
     const history=retained.get(key);
