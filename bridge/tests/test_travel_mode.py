@@ -72,6 +72,18 @@ def test_travel_proxy_requires_own_page_and_local_dashboard(monkeypatch, tmp_pat
                     async with client.get(path) as response:
                         assert response.status == 503
                     assert len(calls) == 3
+                    # A reachable dashboard that is not a bare local base (a
+                    # path suffix or user-info host) must be refused before any
+                    # request is sent, not merely fail to connect.
+                    port = runner.addresses[0][1]
+                    for configured in (f'{local}/prefix', f'http://127.0.0.1:{port}@127.0.0.1:{port}',
+                                       f'http://localhost:{port}/'):
+                        monkeypatch.setattr(backend, 'DASHBOARD_URL', configured)
+                        async with client.get(path) as response:
+                            assert response.status == 503
+                        async with client.post(path, json=data, headers={'Origin': base}) as response:
+                            assert response.status == 503
+                    assert len(calls) == 3
         finally:
             await runner.cleanup()
 
