@@ -54,6 +54,26 @@ def native(tmp_path,p,text=NOTICE,args=None,tool=TOOL):
         'No body. Please call the ORRERY Mail fetch_inbox tool to read it.',
         'unavailable',44064,id='named-tool-without-body',
     ),
+    pytest.param(
+        'ORRERY Mail notification: message #44065 from ParentFixture [normal]: Short preview. '
+        'Body preview: Generated excerpt ... Call the ORRERY Mail fetch_inbox tool to read the rest (pass include_bodies=true).',
+        'preview',44065,id='hinted-preview',
+    ),
+    pytest.param(
+        'ORRERY Mail notification: message #44075 from ParentFixture [normal]: '
+        'No body. Please call the ORRERY Mail fetch_inbox tool to read it (pass include_bodies=true).',
+        'unavailable',44075,id='hinted-without-body',
+    ),
+    pytest.param(
+        'ORRERY Mail notification: message #44066 from ParentFixture [normal]: Short preview. '
+        'Body preview: Generated excerpt ... Call the ORRERY Mail fetch_inbox tool to read the rest (pass include_bodies=true when the tool accepts it; legacy Mail omits bodies by default).',
+        'preview',44066,id='fork-long-preview',
+    ),
+    pytest.param(
+        'ORRERY Mail notification: message #44076 from ParentFixture [normal]: '
+        'No body. Please call the ORRERY Mail fetch_inbox tool to read it (pass include_bodies=true when the tool accepts it; legacy Mail omits bodies by default).',
+        'unavailable',44076,id='fork-long-without-body',
+    ),
 ])
 def test_recorded_notification_is_mail_with_coverage(tmp_path,provider,text,coverage,message_id):
     event=native(tmp_path,provider,text)[0]
@@ -530,3 +550,38 @@ document.getElementById('out').textContent = JSON.stringify({{
         assert view['remoteSender']['color'] == view['localSender']['color'], (theme_name, view)
         assert view['localRecip']['hasReaderClass'] is True and view['localRecip']['cursor'] == 'pointer', (theme_name, view)
         assert view['pill']['bg'] != 'rgba(0, 0, 0, 0)' and view['pill']['borderWidth'] != '0px', (theme_name, view['pill'])
+
+
+HINTS = ['', ' (pass include_bodies=true)',
+         ' (pass include_bodies=true when the tool accepts it; legacy Mail omits bodies by default)']
+
+
+@pytest.mark.parametrize('hint', HINTS)
+def test_pane_notice_trailer_accepts_plain_hinted_and_long_hinted_sentences(hint):
+    import pane_submission as submission
+    head = 'ORRERY Mail notification: message #7 from A [normal]: S. '
+    preview = head + 'Body preview: excerpt ... Call the ORRERY Mail fetch_inbox tool to read the rest' + hint + '.'
+    fetch = head + 'Please call the ORRERY Mail fetch_inbox tool to read it' + hint + '.'
+    assert submission.NOTICE_TRAILER.sub('', preview) == head + 'Body preview: excerpt'
+    assert submission.NOTICE_TRAILER.sub('', fetch) == head.rstrip()
+
+
+@pytest.mark.parametrize('hint', HINTS)
+def test_queued_notice_boundary_accepts_hinted_sentences(hint):
+    from conversation_mail import received_queued
+    head = 'ORRERY Mail notification: message #7 from A [normal]: S. '
+    for notice, coverage in (
+        (head + 'Body preview: excerpt ... Call the ORRERY Mail fetch_inbox tool to read the rest' + hint + '.', 'preview'),
+        (head + 'Please call the ORRERY Mail fetch_inbox tool to read it' + hint + '.', 'unavailable'),
+    ):
+        event = received_queued(dict(id='q', kind='text', role='user', text=notice + ' my reply'))
+        assert event['text'].strip() == 'my reply'
+        assert event['mail'][0]['coverage'] == coverage and event['mail'][0]['message_id'] == 7
+        assert 'fetch_inbox' not in event['mail'][0]['body']
+
+
+def test_pane_notice_trailer_still_accepts_the_short_legacy_sentences():
+    import pane_submission as submission
+    head = 'ORRERY Mail notification: message #7 from A [normal]: S. '
+    assert submission.NOTICE_TRAILER.sub('', head + 'Body preview: excerpt ... Fetch inbox to read the rest.') == head + 'Body preview: excerpt'
+    assert submission.NOTICE_TRAILER.sub('', head + 'Please call fetch_inbox to read it.') == head.rstrip()
