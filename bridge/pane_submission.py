@@ -21,14 +21,20 @@ from unicodedata import category, east_asian_width
 
 
 MCP_PREPARING = '@orrery-agy-mcp-preparing'
+AGY_STEER_STATE = '@orrery-agy-steer-state'
 MCP_PREPARATION_WAIT = 24.0
+KEY_STATE = ('#{pane_output_generation}:#{pid}:#{pane_id}:#{session_id}:#{window_id}:#{pane_pid}:#{cursor_y}:#{cursor_x}'
+             ':#{pane_width}:#{pane_height}:#{pane_in_mode}:#{pane_dead}:#{alternate_on}')
+KEY_STATE_VALUE = re.compile(r'[0-9]*:[0-9]+:%[0-9]+:\$[0-9]+:@[0-9]+(?::[0-9]+){6}:[01]:[01]')
+KEY_REFUSED = 'orrery-pane-key-state-changed'
 METADATA = ('#{socket_path}\t#{pid}\t#{pane_id}\t#{pane_pid}\t#{cursor_y}\t#{pane_in_mode}'
             '\t#{cursor_x}\t#{bracket_paste_flag}\t#{pane_current_command}'
-            '\t#{' + MCP_PREPARING + '}')
+            '\t#{' + MCP_PREPARING + '}\t' + KEY_STATE)
 POLL = .06
 TIMEOUT = 5.0
 REDRAW_GRACE = 1.0
 SLASH_MENU_WAIT = .30
+SLASH_MAX_STEPS = 3
 SUBMISSION_CLEAR_GRACE = .25
 SHELLS = frozenset({
     'ash', 'bash', 'busybox', 'cmd', 'csh', 'dash', 'elvish', 'fish', 'hush',
@@ -54,12 +60,19 @@ OSC8 = re.compile(r'\x1b\]8;[^;\x1b\x07]*;[^\x1b\x07]*(?:\x1b\\|\x07)')
 DIM = re.compile(r'\x1b\[(?:[0-9]+;)*2(?:;[0-9]+)*m')
 CLAUDE_QUEUE_HINT = 'Press up to edit queued messages'
 CLAUDE_SUGGESTION = re.compile(r'^[  ]*\x1b\[(?:[0-9]+;)*2(?:;[0-9]+)*m[^\x1b]+(?:\x1b\[(?:0|22)?m[  ]*)?$')
+CLAUDE_CURSOR_HINT = re.compile(
+    r'[ \u00a0]*\x1b\[7m[^\s\x1b]\x1b\[0;2m[^\x1b]+'
+    r'(?:\x1b\[0m +\x1b\[2m[^\x1b]+)*(?:\x1b\[0m)?[ \t]*')
 CLAUDE_ARGUMENT_HINT = re.compile(r'\x1b\[(?:38;5;246|(?:0;)?2)m[^\x1b]+'
                                   r'(?:\x1b\[(?:0|22|39)?m)?[ \t]*$')
 COLLAPSED = re.compile(r'\[Pasted text #\d+(?: \+(\d+) lines?)?\]')
 HERMES_PASTE = re.compile(r'\[Pastedtext#(\d+):(\d+)lines→/.+/pastes/paste_\1_\d{6}\.txt\]')
 HERMES_HINT = re.compile(r'^(?:msg=[\w-]+ · /queue · /bg · /steer · Ctrl\+C cancel|cli\.tui\.placeholder_busy)$')
 HERMES_STATUS = re.compile(r'^(?:[^│]+ │ )?☤ \S')
+HERMES_FLAT_STATUS = re.compile(r'^─ (ready|working|busy) │ [^│]+ │ [^│]+ │ voice (?:on|off)(?: │ .*?)?\s+─ \S')
+HERMES_MENU_TOP = re.compile(r'^ *╔═{8,}╗┃?$')
+HERMES_MENU_BOTTOM = re.compile(r'^ *╚═{8,}╝┃?$')
+HERMES_BOX_ROW = re.compile(r'^ *║(.*)║┃?$')
 HERMES_EDITOR_ROWS = 8
 ITALIC_CHANGE = re.compile(r'\x1b\[(0|3|23)m')
 HERMES_TOOL_PROGRESS = re.compile(
@@ -89,27 +102,61 @@ DSH_PASTE = re.compile(r'▸ (\d+) lines?・(\d+) chars?・(.+?)・hover to peek
 DSH_PASTE_COUNTS = re.compile(r'▸ ([1-9][0-9]{0,8}) lines?・([1-9][0-9]{0,8}) chars?・hover to peek')
 DSH_PASTE_STYLE = re.compile(r'\x1b\[38;5;145m(?=▸ )')
 SLASH_NAME = re.compile(r'/[\w.:-]+')
+CODEX_SKILL_NAME = r'[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*'
+CODEX_SKILL_TOKEN = re.compile(r'\$' + CODEX_SKILL_NAME)
+CODEX_SKILL_ROW = re.compile(r'^(?:([›»]) | {2})(' + CODEX_SKILL_NAME + r')[ \t]{2,}\[Skill\](?:[ \t]|$)')
+CODEX_INSERT_HINTS = ('enter/tab insert · esc close', 'enter insert · esc close')
+SENSITIVE_SLASH_COMMANDS = ('/login', '/logout', '/clear', '/exit', '/quit', '/new')
 SLASH_OPTION = re.compile(r'^[ \t]{2,}' + SLASH_NAME.pattern + r'(?=[ \t]|$)')
 CLAUDE_SLASH_SELECTION = re.compile(r'^[ \t]+❯[ \t]+(' + SLASH_NAME.pattern + r')(?=[ \t]|$)')
 CODEX_SLASH_SELECTION = re.compile(r'^[›»][ \t]+(' + SLASH_NAME.pattern + r')(?=[ \t]|$)')
 SLASH_CONTINUATION = re.compile(r'^[ \t]{8,}[^ \t/❯]')
 REVERSE_VIDEO = re.compile(r'\x1b\[(?:[0-9]+;)*7(?:;[0-9]+)*m')
 CODEX_PICKER_BACKGROUND = re.compile(r'\x1b\[48;2;(?:[0-9]{1,3};){2}[0-9]{1,3}m\Z')
-DSH_COMMAND_MENU = re.compile(r'^\s*╭─ commands · \d+ items? ─+╮(?: +[▴▾])?$')
-DSH_COMMAND_SELECTED = re.compile(r'^\s*│\s+❯\s+([\w.:-]+)(?=\s|│|$)')
-AGY_COMMAND_SELECTED = re.compile(r'^>\s+(' + SLASH_NAME.pattern + r')(?=[ \t]|$)')
+DSH_COMMAND_MENU = re.compile(r'^\s*╭─ commands · (\d+) items? ─+╮(?: +[▴▾])?$')
+DSH_COMMAND_ROW = re.compile(r'^ *│ (?:(❯) | {2})([\w.:-]+)(?=[ \t]|│|$)')
+HERMES_BOX_COMMAND = re.compile(r'^ {2}(' + SLASH_NAME.pattern + r')(?=[ \t]|$)')
+AGY_COMMAND_ROW = re.compile(r'^([> ]) (' + SLASH_NAME.pattern + r')(?=[ \t]|$)')
 AGY_COMMAND_HELP = '↑/↓ Navigate · enter Select · tab Complete'
+AGY_COMMAND_MORE = re.compile(r'[↑↓] [1-9]\d* more')
+AGY_ARGUMENT_HINT = re.compile(r'\x1b\[90m\[[A-Za-z0-9_-]+\](?:\x1b\[(?:39|0)m)? *$')
 AGY_WORKING = re.compile(r'^[\u2800-\u28ff]\s+Working(?:…|\.\.\.)$')
 CODEX_WORKING = re.compile(r'^• (?:Working|Compacting context) \(.*\besc to interrupt\b')
 CODEX_PASTE = re.compile(r'\[PastedContent([1-9][0-9]{0,8})chars\]')
 CODEX_PASTE_STYLE = re.compile(r'\x1b\[(?:36|38;5;6)m(?=\[Pasted)')
 CODEX_QUEUE_HINT = 'tab to queue message'
+CODEX_STEER_WORKING = re.compile(r'^[•◦] Working \([^)]*\besc to interrupt\b[^)]*\)$')
+STEER_OVERLAY = re.compile(
+    r'\b(?:select (?:a )?model|enter (?:to )?(?:save|select|confirm)|esc (?:to )?close|'
+    r'esc to cancel · tab to amend|do you want to proceed|would you like to run|'
+    r'awaiting approval)\b|↑/↓ (?:navigate|select)', re.I)
+AGY_STEER_PROOF = re.compile(r'v1:(\d{1,10}):(queue|send-immediately):defaults:0:(\d{13})')
 CODEX_CONTEXT_FOOTER = re.compile(r'(?:Context (?:100|[1-9]?\d)% (?:left|used)|(?:100|[1-9]?\d)% context left)')
 CODEX_EFFORT_FOOTER = re.compile(
     r'[^·\n]+\s+(?:default|none|minimal|low|medium|high|xhigh|max|ultra)(?:\s+·(?:\s+.*)?)?', re.I)
 # Codex marks the viewport edge with a dim arrow, even flush against the text.
 CODEX_SCROLL_ARROW = re.compile(rf'{DIM.pattern}([↑↓])(?:{SGR.pattern})*[ \t]*$')
-NOTICE_TRAILER = re.compile(r'\s*(?:\.{3}\s+)?(?:Fetch inbox to read the rest\.|Please call fetch_inbox to read it\.)$')
+NOTICE_TRAILER = re.compile(
+    r'\s*(?:\.{3}\s+)?(?:'
+    r'(?:Fetch inbox|Call the ORRERY Mail fetch_inbox tool) to read the rest\.'
+    r'|Please call (?:fetch_inbox|the ORRERY Mail fetch_inbox tool) to read it\.)$')
+NOTICE_HEADER = re.compile(r'\AORRERY Mail notification: message (?:#[0-9]+ )?from ')
+
+
+@dataclass(frozen=True)
+class SlashMenu:
+    present: bool
+    selected_command: str | None = None
+    candidates: tuple[str, ...] = ()
+    selected_index: int | None = None
+    screen: tuple[str, ...] = ()
+    inserts_skill: bool = False
+
+
+def _candidate_menu(candidates, selected, screen, *, inserts_skill=False):
+    index = selected[0] if len(selected) == 1 else None
+    return SlashMenu(True, candidates[index] if index is not None else None,
+                     tuple(candidates), index, tuple(screen), inserts_skill)
 
 
 @dataclass(frozen=True)
@@ -142,10 +189,20 @@ class Frame:
     command_ends_at_cursor: bool = False
     mcp_preparing: bool = False
     bash_mode: bool = False
+    command_menu: SlashMenu | None = None
+    key_state: str | None = None
+    command_after_separator: bool = False
+    steer_editor: bool = False
+    steer_draft_visible: bool = False
+    agy_steer_state: str = ''
 
     @property
     def identity(self):
         return self.socket, self.server, self.pane, self.process
+
+    @property
+    def has_output_generation(self):
+        return bool(self.key_state and not self.key_state.startswith(':'))
 
     @property
     def empty(self):
@@ -165,6 +222,104 @@ class Frame:
             self.foreground_command not in SHELLS
             or not CONTROL_BYTES.search(text)
             or self.wrapped_editor and not MULTILINE_CONTROLS.search(text))
+
+
+def plain_steer_text(text):
+    return (isinstance(text, str) and bool(text) and text == text.strip()
+            and not text.startswith(('/', '!', '$', '>'))
+            and not any(category(char) in {'Cc', 'Cf', 'Cs', 'Zl', 'Zp'} for char in text)
+            and len(text.encode('utf-8')) <= 4096)
+
+
+def steer_process(view):
+    """Resolve the foreground editor and its kernel birth in the pane's tty."""
+    from mobile_input import OSObserver
+
+    observer = OSObserver()
+    root = observer.process(view.process, terminal=True)
+    if not root or root['uid'] != os.getuid() or not root['tty'] or root['foreground'] <= 0:
+        return None
+    executable = Path(root['executable']).name.lower()
+    if (root['group'] == root['foreground']
+            and _editor_process(view.editor, view.process, executable, root['executable'])):
+        child = root
+    else:
+        pids = list(_foreground_editors(view.process, view.editor))
+        if len(pids) != 1:
+            return None
+        child = observer.process(pids[0], terminal=True)
+        if (not child or child['uid'] != root['uid'] or child['tty'] != root['tty']
+                or child['group'] != root['foreground'] or child['foreground'] != root['foreground']):
+            return None
+    if view.editor == 'agy' and Path(child['executable']).name.lower() not in {'agy', 'agy.exe'}:
+        return None
+    return child['pid'], child['birth'], root['birth'], child['executable']
+
+
+def read_agy_steer_state(view, *, binary, timeout, env=None):
+    """Read the option set on this pane, without inheriting a wider setting."""
+    fields = '#{socket_path}\t#{pid}\t#{pane_id}\t#{pane_pid}'
+    args = [binary, '-N', '-S', str(view.socket),
+            'display-message', '-p', '-t', view.pane, fields, ';',
+            'show-options', '-pqv', '-t', view.pane, AGY_STEER_STATE]
+    env = {k: v for k, v in (os.environ if env is None else env).items()
+           if k not in {'TMUX', 'TMUX_PANE', 'LC_ALL'}}
+    env['LC_CTYPE'] = 'C.UTF-8'
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, errors='replace', timeout=timeout, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = result.stdout.splitlines()
+    identity = '\t'.join(str(value) for value in view.identity)
+    if result.returncode or len(lines) != 2 or lines[0] != identity:
+        return None
+    return lines[1]
+
+
+def steer_unavailable(view, process, draft):
+    """Name the one condition that blocks a safe current-turn key, if any."""
+    if view is None:
+        return 'pane-missing'
+    if process is None:
+        return 'editor-missing'
+    if not view.running:
+        return 'turn-ended'
+    if (view.waiting or view.selected or view.redrawing or view.scrolled
+            or view.draft_continues or view.dsh_clipped or view.paste_chars is not None):
+        return 'screen-busy'
+    if not view.steer_editor:
+        return 'editor-hidden'
+    if view.bash_mode:
+        return 'shell-mode'
+    if view.mcp_preparing:
+        return 'mcp-preparing'
+    if view.bracketed is False:
+        return 'paste-mode'
+    if view.draft != draft:
+        return 'draft-present'
+    if not view.steer_draft_visible:
+        return 'draft-hidden'
+    if view.editor == 'agy':
+        proof = AGY_STEER_PROOF.fullmatch(view.agy_steer_state)
+        if (not proof or int(proof[1]) != process[0]
+                or not 0 < int(proof[3]) - time.time_ns() // 1_000_000 <= 5000):
+            return 'agy-proof'
+    elif view.editor not in {'codex', 'dsh', 'hermes', 'claude'}:
+        return 'editor-unsupported'
+    return None
+
+
+def steer_key(view, process, draft):
+    """Choose a non-interrupting key only for a complete live editor."""
+    if steer_unavailable(view, process, draft) is not None:
+        return None
+    if view.editor == 'agy':
+        proof = AGY_STEER_PROOF.fullmatch(view.agy_steer_state)
+        if (not proof or int(proof[1]) != process[0]
+                or not 0 < int(proof[3]) - time.time_ns() // 1_000_000 <= 5000):
+            return None
+        return 'M-m' if proof[2] == 'queue' else 'C-m'
+    return 'C-m'
 
 
 def needs_wrapped_editor(view, text):
@@ -213,7 +368,30 @@ def _process_argv(pid):
     return prefix
 
 
-def _editor_process(editor, pid, executable):
+def _process_executable(pid):
+    """The kernel's executable path, not argv[0] or a mutable symlink name."""
+    if sys.platform == 'linux':
+        try:
+            return os.readlink(f'/proc/{pid}/exe')
+        except OSError:
+            return ''
+    from mobile_input import OSObserver
+
+    try:
+        info = OSObserver().process(pid, terminal=True)
+    except (KeyError, TypeError):
+        return ''
+    return info.get('executable', '') if info else ''
+
+
+def _claude_version_path(path, executable):
+    if not path:
+        return False
+    parts = Path(path).parts
+    return parts[-3:-1] == ('claude', 'versions') and parts[-1] == executable
+
+
+def _editor_process(editor, pid, executable, executable_path=''):
     if executable in EDITOR_EXECUTABLES[editor]:
         return True
     if editor == 'codex' and re.fullmatch(r'codex-(?:aarch64|x86_64)-[\w-]+', executable):
@@ -230,13 +408,10 @@ def _editor_process(editor, pid, executable):
     if not (node or claude_version or editor == 'agy' or editor == 'hermes' and python):
         return False
     if claude_version:
-        if sys.platform == 'linux':
-            try:
-                return os.readlink(f'/proc/{pid}/exe').endswith('/claude/versions/' + executable)
-            except OSError:
-                return False
-        argv = _process_argv(pid)
-        return bool(argv and argv[0].endswith('/claude/versions/' + executable))
+        # A version-named binary is Claude only when the kernel path proves it
+        # came from Claude's own versions directory. argv[0] is not proof:
+        # this result decides whether keys go to the pane.
+        return _claude_version_path(executable_path or _process_executable(pid), executable)
     argv = _process_argv(pid)
     if editor == 'agy':
         if argv and argv[0].endswith('/agy'):
@@ -383,46 +558,117 @@ def _slash_selection(lines, plain, start, *, codex):
             # Codex can draw the active row with an RGB background instead
             # of reverse video. In both cases the style precedes its marker.
             if not codex or REVERSE_VIDEO.search(highlight) or CODEX_PICKER_BACKGROUND.search(highlight):
-                return True, match[1]
-            return True, None
+                return SlashMenu(True, match[1])
+            return SlashMenu(True)
         if SLASH_OPTION.match(row):
             present = True
         elif codex or not SLASH_CONTINUATION.match(row):
             break
-    return present, None
+    return SlashMenu(present)
 
 
 def _claude_slash_menu(lines, plain, start, cursor):
     border = plain[start - 1].strip() if start else ''
     if start < 2 or not (BORDER.fullmatch(border) or CLAUDE_NAMED_BORDER.fullmatch(border)):
-        return False, None
+        return SlashMenu(False)
     return _slash_selection(lines, plain, start, codex=False)
 
 
 def _codex_slash_menu(lines, plain, start, cursor):
     if start < 2 or plain[start - 1].strip():
-        return False, None
+        return SlashMenu(False)
     return _slash_selection(lines, plain, start, codex=True)
+
+
+def _codex_skill_menu(lines, plain, start):
+    floor = max(0, start - 24)
+    hint = next((i for i in range(start - 1, floor - 1, -1) if plain[i].strip()), None)
+    if hint is None:
+        return SlashMenu(False)
+    if plain[hint].strip().lower() not in CODEX_INSERT_HINTS:
+        return SlashMenu(True, inserts_skill=True) if CODEX_SKILL_ROW.match(plain[hint]) else SlashMenu(False)
+    candidates, selected = [], []
+    for index in range(hint - 1, floor - 1, -1):
+        if not plain[index].strip():
+            if candidates:
+                break
+            continue
+        match = CODEX_SKILL_ROW.match(plain[index])
+        if not match:
+            break
+        if match[1]:
+            highlight = lines[index].split(match[1], 1)[0]
+            if not (REVERSE_VIDEO.search(highlight) or CODEX_PICKER_BACKGROUND.search(highlight)):
+                return SlashMenu(True, inserts_skill=True)
+            selected.append(len(candidates))
+        candidates.append('$' + match[2])
+    return _candidate_menu(candidates, selected, (), inserts_skill=True)
 
 
 def _dsh_slash_menu(lines, plain, start, cursor):
     # The command box ends immediately above the editor's top border.
     if start < 3 or not BORDER.fullmatch(plain[start - 2].strip()):
-        return False, None
-    selected = []
-    for row in reversed(plain[max(0, start - 24):start - 2]):
-        if DSH_COMMAND_MENU.fullmatch(row.rstrip()):
-            return True, selected[0] if len(selected) == 1 else None
-        if not row.strip().startswith('│'):
+        return SlashMenu(start >= 2 and bool(DSH_COMMAND_ROW.match(plain[start - 2])))
+    floor = max(0, start - 24)
+    saw_option = False
+    for header in range(start - 3, floor - 1, -1):
+        row = plain[header]
+        if match := DSH_COMMAND_MENU.fullmatch(row.rstrip()):
             break
-        if match := DSH_COMMAND_SELECTED.match(row):
-            selected.append('/' + match[1])
-    return bool(selected), None
+        if not row.strip().startswith('│'):
+            return SlashMenu(saw_option)
+        saw_option = saw_option or bool(DSH_COMMAND_ROW.match(row))
+    else:
+        return SlashMenu(saw_option)
+    candidates, selected = [], []
+    screen = [row.rstrip() for row in plain]
+    for index in range(header + 1, start - 2):
+        option = DSH_COMMAND_ROW.match(plain[index])
+        if option is None:
+            return SlashMenu(True)
+        if option[1]:
+            selected.append(len(candidates))
+        candidates.append('/' + option[2])
+        screen[index] = option[2] + ' ' + plain[index][option.end():].strip()
+    # A clipped list still proves its highlighted row, but moving within it
+    # would require tracking the viewport and positions that are off screen.
+    return _candidate_menu(candidates, selected, screen if len(candidates) == int(match[1]) else ())
 
 
 def _hermes_framed_top(plain, start):
     return (start >= 2 and BORDER.fullmatch(plain[start-1].strip())
             and HERMES_STATUS.match(plain[start-2].strip()))
+
+
+def _hermes_top_menu(lines, plain, start, draft_start):
+    if not start:
+        return SlashMenu(False)
+    previous = plain[start - 1].rstrip()
+    if not HERMES_MENU_BOTTOM.fullmatch(previous):
+        option = HERMES_BOX_ROW.fullmatch(previous)
+        return SlashMenu(bool(option and HERMES_BOX_COMMAND.match(option[1])))
+    for header in range(start - 2, max(-1, start - 24), -1):
+        if HERMES_MENU_TOP.fullmatch(plain[header].rstrip()):
+            break
+        if not HERMES_BOX_ROW.fullmatch(plain[header].rstrip()):
+            return SlashMenu(True)
+    else:
+        return SlashMenu(True)
+    candidates, selected = [], []
+    screen = [row.rstrip().removesuffix('┃') for row in plain]
+    # Prompt Toolkit previews the selected completion in the buffer as the
+    # highlight moves. The caller verifies that change separately.
+    screen[start] = plain[start][:draft_start]
+    for index in range(header + 1, start - 1):
+        body = HERMES_BOX_ROW.fullmatch(plain[index].rstrip())[1]
+        if match := HERMES_BOX_COMMAND.match(body):
+            highlight = lines[index].split(match[1], 1)[0]
+            if HERMES_MENU_STYLING.search(highlight):
+                selected.append(len(candidates))
+            candidates.append(match[1])
+        elif not body.startswith('    '):
+            return SlashMenu(True)
+    return _candidate_menu(candidates, selected, screen)
 
 
 def _hermes_slash_menu(lines, plain, start, cursor):
@@ -432,32 +678,52 @@ def _hermes_slash_menu(lines, plain, start, cursor):
     if lower_rule:
         first += 1
     elif not _hermes_framed_top(plain, start):
-        return False, None
+        return SlashMenu(False)
     if first >= len(lines) or not HERMES_MENU_STYLING.search(lines[first]):
-        return False, None
+        return SlashMenu(False)
     matches = []
     for row, styled in zip(plain[first:first + 12], lines[first:first + 12]):
         if not row.strip() or not HERMES_MENU_STYLING.search(styled):
             break
         matches.append(re.match(SLASH_NAME.pattern + r'(?=[ \t]|$)', row.strip()))
     if not lower_rule and (not matches or not matches[0]):
-        return False, None
+        return SlashMenu(False)
     # Native themes vary the highlight colors. A multi-row picker is
     # ambiguous without a proven highlight, so leave it in the terminal.
-    return True, matches[0][0] if len(matches) == 1 and matches[0] else None
+    return SlashMenu(True, matches[0][0] if len(matches) == 1 and matches[0] else None)
 
 
 def _agy_slash_menu(lines, plain, start, cursor):
-    rows = [row for row in plain[cursor + 2:cursor + 20] if row.strip()]
-    if [row.strip() for row in rows[:2]] == ['No matches', AGY_COMMAND_HELP]:
-        return False, None
-    picked = []
-    for row in rows:
-        if row.strip() == AGY_COMMAND_HELP:
-            return True, picked[0] if len(picked) == 1 else None
-        if match := AGY_COMMAND_SELECTED.match(row):
-            picked.append(match[1])
-    return bool(picked), None
+    first = cursor + 2  # The menu starts below the editor's lower rule.
+    if first >= len(plain) or not BORDER.fullmatch(plain[first - 1].strip()):
+        return SlashMenu(False)
+    screen = [row.rstrip() for row in plain]
+    stop = min(len(plain), cursor + 20)
+    footer = next((index for index in range(first, stop)
+                   if screen[index].strip() == AGY_COMMAND_HELP), None)
+    if footer is None:
+        # A cropped picker can still block literal input. Its rows cannot
+        # authorize navigation without the native controls below them.
+        return SlashMenu(any(AGY_COMMAND_ROW.match(row) for row in screen[first:stop]))
+    if [row.strip() for row in screen[first:footer] if row.strip()] == ['No matches']:
+        return SlashMenu(False)
+    candidates = []
+    selected = []
+    for index in range(first, footer):
+        row = screen[index]
+        label = row.strip()
+        if label == 'No matches':
+            return SlashMenu(True)
+        if match := AGY_COMMAND_ROW.match(row):
+            if match[1] == '>':
+                selected.append(len(candidates))
+            candidates.append(match[2])
+            # Highlighting may change the marker's styling and the row padding.
+            screen[index] = ' '.join((match[2], row[match.end():].strip())).rstrip()
+        elif label and not row.startswith('    ') and not AGY_COMMAND_MORE.fullmatch(label):
+            # Options start at column two. Descriptions wrap farther right.
+            return SlashMenu(True)
+    return _candidate_menu(candidates, selected, screen if candidates else ())
 
 
 SLASH_PICKERS = {
@@ -513,12 +779,13 @@ def _hermes_compact_hint(styled, draft):
     return bool(found and changes and changes[-1] == '3')
 
 
-def _hermes_running(lines, plain, start):
+def _hermes_running(lines, plain, start, *, steer=False):
     index = start - 2
     if index < 0:
         return False
     if HERMES_STATUS.match(plain[index].strip()):
-        if '│ ⏱ ' in plain[index] or '· ⏱ ' in plain[index]:
+        if (re.search(r'[│·] ⏱ ', plain[index])
+                or steer and re.search(r'[│·] ⏲ (?:\d+m)?\d+s(?:\s|$)', plain[index])):
             return True
         index -= 1
     # Hermes puts the live hint directly above its status bar and optional spacer.
@@ -554,14 +821,22 @@ def _hermes_scrolled_draft(lines, plain, cursor, column):
     return None
 
 
-def frame(metadata, lines, pane):
+def frame(metadata, lines, pane, *, steer=False):
     fields = metadata.split('\t')
+    if steer and len(fields) != 12:
+        return None
+    agy_steer_state = fields.pop() if steer else ''
+    state = fields.pop() if len(fields) == 11 else None
+    if state is not None and not KEY_STATE_VALUE.fullmatch(state):
+        return None
     preparing = len(fields) == 10 and fields.pop() == '1'
-    view = _frame(fields, lines, pane)
-    return replace(view, mcp_preparing=True) if view is not None and preparing else view
+    view = _frame(fields, lines, pane, steer=steer, agy_completion=bool(state and state.startswith(':')))
+    if view is None or not (preparing or state is not None):
+        return view
+    return replace(view, mcp_preparing=preparing, key_state=state, agy_steer_state=agy_steer_state)
 
 
-def _frame(fields, lines, pane):
+def _frame(fields, lines, pane, *, steer=False, agy_completion=False):
     if (len(fields)!=9 or fields[2]!=pane or not re.fullmatch(r'%[0-9]+',pane)
             or not all(fields[i].isdigit() for i in (1,3,4,5,6))
             or fields[7] not in ('', '0', '1')):
@@ -621,6 +896,11 @@ def _frame(fields, lines, pane):
         prefix,glyph,first=match.groups()
         left=prefix.strip()
         top=plain[start-1].strip() if start>0 else ''
+        hermes_menu = (_hermes_top_menu(lines, plain, start, match.start(3))
+                       if glyph == '❯' and prefix == ' ' and cursor == start else SlashMenu(False))
+        flat_status = HERMES_FLAT_STATUS.match(top) if glyph == '❯' and prefix == ' ' else None
+        flat_hermes = hermes_menu.present or flat_status is not None
+        flat_busy = flat_status is not None and flat_status[1] != 'ready'
         upper=bool(BORDER.fullmatch(top) or
                    (glyph in ('❯','!') and not left and CLAUDE_NAMED_BORDER.fullmatch(top)))
         tail=[row.strip() for row in plain[cursor+1:] if row.strip()]
@@ -643,7 +923,7 @@ def _frame(fields, lines, pane):
         # directly above the top rule, and its busy glyph stands alone.
         compact_hermes = (not lower and _hermes_framed_top(plain, start)
                           and (glyph == '❯' and left not in ('⌸', '│') or glyph == '☤' and not left)
-                          and (not tail or _hermes_slash_menu(lines, plain, start, cursor)[0]))
+                          and (not tail or _hermes_slash_menu(lines, plain, start, cursor).present))
         if glyph == '☤' and not compact_hermes:
             continue
         # The picker can be between the border and the status line. Offline
@@ -656,7 +936,7 @@ def _frame(fields, lines, pane):
             continue
         if (glyph=='>' and not agy) or (left and not boxed and not compact_hermes and (glyph!='❯' or not framed)):
             continue
-        if prefix and not left and glyph=='❯':
+        if prefix and not left and glyph=='❯' and not flat_hermes:
             # Claude indents its selected completion row above the editor.
             continue
         body=[first,*plain[start+1:cursor+1]]
@@ -689,9 +969,9 @@ def _frame(fields, lines, pane):
                 draft=''
         above=plain[max(0,start-7):start]
         around=[*above,*plain[cursor+1:cursor+9]]
-        hermes = compact_hermes or (glyph=='❯' and framed and not boxed and (
+        hermes = flat_hermes or compact_hermes or (glyph=='❯' and framed and not boxed and (
             left=='☤' or bool(left) or any('☤' in row for row in around)))
-        hermes_busy = hermes and (left=='☤' or glyph=='☤')
+        hermes_busy = flat_busy or hermes and (left=='☤' or glyph=='☤')
         waiting=any(PASTING.match(row) for row in around)
         if glyph=='❯' and framed and not boxed and not hermes and cursor==start and draft.startswith('/'):
             # Claude renders an argument hint one cell after the caret when
@@ -702,6 +982,15 @@ def _frame(fields, lines, pane):
                     typed = PROMPT.fullmatch(visible.rstrip())
                     if typed and SLASH_NAME.fullmatch(typed[3]):
                         draft = typed[3]
+        if agy_completion and agy and cursor == start and draft.startswith('/'):
+            # Tab can leave a gray argument hint immediately after the caret.
+            # Keep literal arguments and hints that overlap the typed text.
+            if hint := AGY_ARGUMENT_HINT.search(lines[start]):
+                typed = SGR.sub('', lines[start][:hint.start()])
+                if typed.endswith(' ') and _row_width(typed) + 1 == column:
+                    prompt = PROMPT.fullmatch(typed[:-1])
+                    if prompt and SLASH_NAME.fullmatch(prompt[3]):
+                        draft = prompt[3]
         # Recognize native hints only at the starting caret. Style matters for
         # rotating Hermes suggestions and distinguishes Codex hints from drafts.
         if cursor==start and column<=len(prefix)+2:
@@ -710,13 +999,19 @@ def _frame(fields, lines, pane):
             # dim hint, with the caret possibly styling its first letter.
             # After a turn Claude can also suggest a next prompt, drawn
             # entirely dim; a typed draft is never dim.
+            # Claude's startup hint inverts the caret cell and dims the
+            # remaining text. tmux may reset the dim style between words.
+            styled_body = styled.partition('❯')[2]
             claude_hint=(glyph=='❯' and framed and not boxed and not hermes and
                          ('\x1b[3m' in styled or (draft==CLAUDE_QUEUE_HINT and DIM.search(styled))
-                          or bool(CLAUDE_SUGGESTION.match(styled.partition('❯')[2]))))
+                          or CLAUDE_SUGGESTION.match(styled_body)
+                          or (column == len(prefix)+2 and CLAUDE_CURSOR_HINT.fullmatch(styled_body))))
             hermes_hint = hermes and (not hermes_busy or HERMES_HINT.fullmatch(draft)) and (
                 _hermes_compact_hint(styled, draft) if compact_hermes else '\x1b[3m' in styled)
+            flat_hermes_hint = (flat_hermes and column == 0 and re.fullmatch(r'Try "[^\n]*"', draft)
+                                and HERMES_MENU_STYLING.search(styled.partition('❯')[2]))
             if (glyph in ('›', '»') and draft=='Ask Codex to do anything' and '\x1b[2m' in styled
-                    or claude_hint or hermes_hint
+                    or claude_hint or hermes_hint or flat_hermes_hint
                     or agy and draft in AGY_PLACEHOLDER):
                 draft=''
         # A caret at the beginning of a multiline draft isn't an empty editor.
@@ -737,7 +1032,7 @@ def _frame(fields, lines, pane):
         menu=(start>=2 and upper and bool(re.match(r'^[ \t]+❯[ \t]+\S',plain[start-2])))
         if glyph in ('›', '»'):
             previous_row=next((row.strip().lower() for row in reversed(above) if row.strip()), '')
-            menu=previous_row.startswith(('enter/tab insert · esc close','enter insert · esc close'))
+            menu=previous_row.startswith(CODEX_INSERT_HINTS)
         editor = ('dsh' if boxed else 'hermes' if hermes else 'agy' if agy else
                   'codex' if glyph in ('›', '»') else 'claude' if upper or command=='claude' else None)
         sized_paste = None
@@ -756,11 +1051,17 @@ def _frame(fields, lines, pane):
         paste_lines = None
         if dsh_paste:
             paste_lines, paste_chars = map(int, dsh_paste.groups())
-        selected_command = None
-        if editor is not None and not bash_mode and (draft.startswith('/') or hermes):
-            near_menu, selected_command = SLASH_PICKERS[editor](lines, plain, start, cursor)
-            menu = menu or near_menu
-            footer = footer or (compact_hermes and near_menu)
+        command_menu = None
+        if editor == 'codex' and draft.startswith('$'):
+            command_menu = _codex_skill_menu(lines, plain, start)
+        elif hermes_menu.present:
+            command_menu = hermes_menu
+        elif editor is not None and not bash_mode and (draft.startswith('/') or hermes):
+            command_menu = SLASH_PICKERS[editor](lines, plain, start, cursor)
+        selected_command = command_menu.selected_command if command_menu else None
+        if command_menu and command_menu.present:
+            menu = True
+            footer = footer or compact_hermes
         if hermes and draft.startswith('/') and start == cursor:
             clean = SGR.sub('', HERMES_GHOST.sub('', lines[start]))
             if len(clean) == column and (typed := PROMPT.match(clean)):
@@ -771,7 +1072,8 @@ def _frame(fields, lines, pane):
             (left=='│' and start==cursor and line.endswith('  │')) or
             (left=='⌸' and cursor-start==4))
         running = (
-            (hermes_busy and _hermes_running(lines, plain, start))
+            (flat_busy and not steer)
+            or (hermes_busy and _hermes_running(lines, plain, start, steer=steer))
             or (editor == 'claude' and any(' · esc to interrupt' in row for row in tail[1:]))
             or (editor == 'codex' and any(CODEX_WORKING.match(row.strip()) for row in plain[max(0,start-16):start]))
             or (editor == 'dsh' and 'esc to interrupt' in tail[1:])
@@ -780,6 +1082,31 @@ def _frame(fields, lines, pane):
                 or (not menu and any(row.startswith('esc to cancel') and
                     (AGY_MODE.match(row) or AGY_MODE_ONLY.fullmatch(row)) for row in tail[1:]))))
         )
+        command_end = None
+        if (not bash_mode and cursor == start
+                and (SLASH_NAME.fullmatch(draft) or editor == 'codex' and CODEX_SKILL_TOKEN.fullmatch(draft))):
+            command_end = _row_width(line[:match.start(3)] + draft)
+        steer_editor = steer_draft_visible = False
+        if steer and editor:
+            from question_screen import KNOWN_MENU, question_candidate
+
+            chrome = '\n'.join([*above, *tail])
+            blocked = (question_candidate(chrome) or KNOWN_MENU.search(chrome) or STEER_OVERLAY.search(chrome)
+                       or (editor == 'dsh' and any(DSH_COMMAND_MENU.fullmatch(row) for row in above)))
+            if editor == 'codex':
+                codex_activity = [row.strip() for row in plain[max(0,start-16):start]]
+                running = any(CODEX_STEER_WORKING.fullmatch(row) for row in codex_activity)
+                blocked = blocked or any(re.search(r'\b(?:plan mode|plan generation|queued follow-up inputs)\b', row, re.I)
+                                         for row in [*codex_activity, *tail])
+            if editor == 'agy':
+                blocked = blocked or any(re.search(r'\bqueued\b', row, re.I) for row in [*above, *tail])
+            # Verify one complete rendered line ending at the live caret. The
+            # other composer routes can use paste summaries and clipped text.
+            shown = first.removesuffix('⛶').removesuffix('│').rstrip() if boxed else first
+            expected_caret = (_row_width(line[:match.start(3)] + draft) if draft
+                              else _row_width(prefix + glyph) + 1)
+            steer_draft_visible = cursor == start and column == expected_caret and (not draft or shown == draft)
+            steer_editor = not blocked and (framed or compact_hermes or (editor == 'codex' and footer))
         return Frame(*base, draft, waiting, menu or selected_command is not None,
                      bool(hermes), boxed, bracketed, command,
                      slash_picker=editor is not None, selected_command=selected_command,
@@ -787,16 +1114,25 @@ def _frame(fields, lines, pane):
                      running=running, slash_view=slash_view, scrolled=scrolled,
                      draft_continues=more_below or bool(tail and not (lower or footer)),
                      paste_chars=paste_chars, codex_queue_hint=codex_queue_hint, paste_lines=paste_lines,
-                     bash_mode=bash_mode,
-                     command_ends_at_cursor=(not bash_mode and cursor == start
-                                             and SLASH_NAME.fullmatch(draft) is not None
-                                             and column == _row_width(line[:match.start(3)] + draft)))
+                     bash_mode=bash_mode, command_menu=command_menu,
+                     steer_editor=bool(steer_editor), steer_draft_visible=steer_draft_visible,
+                     command_ends_at_cursor=column == command_end,
+                     command_after_separator=command_end is not None and column == command_end + 1)
     return replace(unavailable, slash_view=slash_view)
 
 
 def bare_slash(text):
     value = text.strip()
     return value if value == '/' or SLASH_NAME.fullmatch(value) else None
+
+
+def _bare_codex_skill(text):
+    value = text.strip(' \t')
+    return value if CODEX_SKILL_TOKEN.fullmatch(value) else None
+
+
+def _sensitive_slash_prefix(command):
+    return command is not None and any(value.startswith(command.casefold()) for value in SENSITIVE_SLASH_COMMANDS)
 
 
 def accepted_after_enter(before, after, text):
@@ -832,9 +1168,14 @@ class SubmissionConfirmation:
 
 def completion_problem(observed, text, *, operator=False):
     command = bare_slash(text)
+    menu = observed.command_menu if observed is not None else None
+    if menu and menu.inserts_skill:
+        command = _bare_codex_skill(text)
     if (command is None or observed is None or observed.waiting
             or not observed.allows_paste(text, operator=operator) or observed.draft != command):
         return None
+    if menu and menu.candidates and menu.candidates.count(command) != 1:
+        return 'completion-mismatch'
     if observed.selected_command is None:
         return 'completion-unverified'
     if command != observed.selected_command:
@@ -846,11 +1187,105 @@ def mismatched_command(observed, text, *, operator=False):
     return completion_problem(observed, text, operator=operator) == 'completion-mismatch'
 
 
+def _navigation_menu(view):
+    if (view is not None and (view.command_ends_at_cursor or view.editor == 'hermes' and view.command_after_separator)
+            and not (view.waiting or view.running or view.scrolled or view.draft_continues or view.mcp_preparing)
+            and view.command_menu and view.command_menu.screen and view.command_menu.selected_index is not None):
+        return view.command_menu
+    return None
+
+
+def slash_navigation_key(view, text, *, operator=False, navigating=False):
+    """Return one arrow toward a unique visible candidate in a verified menu."""
+    menu = _navigation_menu(view)
+    command = bare_slash(text)
+    if (command is None or menu is None or not view.allows_paste(text, operator=operator)
+            or menu.candidates.count(command) != 1):
+        return None
+    if command != view.draft and not (navigating and view.editor == 'hermes' and view.draft == view.selected_command):
+        return None
+    distance = menu.candidates.index(command) - menu.selected_index
+    # Every verified move crosses one row toward the same target in the same
+    # ordered list. The starting distance caps the total number of arrows.
+    if 0 < abs(distance) <= SLASH_MAX_STEPS:
+        return 'Down' if distance > 0 else 'Up'
+    return None
+
+
+def slash_navigation_matches(before, after, key=None):
+    """Check the same screen and the exact selection change an arrow should make."""
+    previous = _navigation_menu(before)
+    current = _navigation_menu(after)
+    return (previous is not None and current is not None
+            and before.identity == after.identity and before.editor == after.editor
+            and (before.draft == after.draft
+                 or key is not None and after.editor == 'hermes' and after.draft == after.selected_command)
+            and before.foreground_command == after.foreground_command
+            and before.bracketed == after.bracketed
+            and previous.screen == current.screen and previous.candidates == current.candidates
+            and current.selected_index == previous.selected_index + {None: 0, 'Up': -1, 'Down': 1}[key])
+
+
+def _agy_guarded_completion(view):
+    return (view is not None and view.editor == 'agy'
+            and not view.has_output_generation and view.key_state is not None)
+
+
+def picker_generation_available(before, after):
+    # Never switch to the older tmux protocol after losing a generation.
+    return after.has_output_generation or (_agy_guarded_completion(before) and _agy_guarded_completion(after))
+
+
+def _agy_selected_slash(view):
+    menu = _navigation_menu(view)
+    return (menu is not None and view.draft == view.selected_command
+            and menu.candidates.count(view.draft) == 1)
+
+
+def _agy_completed_slash(view):
+    return (_agy_guarded_completion(view) and view.command_after_separator
+            and SLASH_NAME.fullmatch(view.draft or '') is not None
+            and not (view.selected or view.waiting or view.scrolled or view.draft_continues
+                     or view.running or view.mcp_preparing or view.redrawing or view.slash_view))
+
+
+def picker_key(view, text, *, operator=False, navigating=False):
+    """Select or move within a picker; the submit key is decided separately."""
+    if view is not None and view.command_menu and view.command_menu.inserts_skill:
+        command = _bare_codex_skill(text)
+        if (command is not None and command == view.draft == view.selected_command
+                and (view.command_ends_at_cursor or view.command_after_separator)
+                and completion_problem(view, text, operator=operator) is None
+                and not (view.waiting or view.scrolled or view.draft_continues)
+                and view.allows_paste(text, operator=operator)):
+            return 'C-m'
+        return None
+    if (_agy_guarded_completion(view) and bare_slash(text) == view.draft and _agy_selected_slash(view)
+            and view.allows_paste(text, operator=operator)):
+        return 'Tab'
+    return slash_navigation_key(view, text, operator=operator, navigating=navigating)
+
+
+def picker_effect_matches(before, after, key=None):
+    if _agy_guarded_completion(before) and (key == 'Tab' or key is None and _agy_completed_slash(before)):
+        return (_agy_completed_slash(after) and before.identity == after.identity
+                and before.foreground_command == after.foreground_command and before.bracketed == after.bracketed
+                and before.draft == after.draft)
+    if before.editor == 'codex':
+        return (after is not None and before.identity == after.identity and after.editor == 'codex'
+                and before.foreground_command == after.foreground_command and before.bracketed == after.bracketed
+                and before.draft == after.draft and after.command_after_separator
+                and not (after.selected or after.waiting or after.scrolled or after.draft_continues))
+    return slash_navigation_matches(before, after, key)
+
+
 def _picker_free_draft(observed, text, *, operator):
     return (observed is not None and observed.slash_picker and not observed.selected
             and not observed.waiting and not observed.scrolled and not observed.dsh_clipped
             and observed.allows_paste(text, operator=operator) and observed.draft == text
-            and SLASH_NAME.fullmatch(text) is not None)
+            and (SLASH_NAME.fullmatch(text) is not None or
+                 observed.editor == 'codex' and CODEX_SKILL_TOKEN.fullmatch(text) is not None)
+            and (observed.has_output_generation or not _sensitive_slash_prefix(bare_slash(text))))
 
 
 class SlashMenuWait:
@@ -862,9 +1297,13 @@ class SlashMenuWait:
         self.missing_since = None
         self.seen_picker = False
 
-    def ready(self, observed):
-        if observed is not None and observed.selected and bare_slash(self.text) is not None:
+    def ready(self, observed, *, picker_verified=False):
+        if observed is not None and observed.selected and (
+                bare_slash(self.text) is not None or observed.editor == 'codex' and _bare_codex_skill(self.text)):
             self.seen_picker = True
+        if _agy_completed_slash(observed) and not picker_verified:
+            self.missing_since = None
+            return False
         if self.seen_picker or not _picker_free_draft(observed, self.text, operator=self.operator):
             self.missing_since = None
         else:
@@ -901,8 +1340,14 @@ def ready(observed, text, *, operator=False):
             or not observed.allows_paste(text, operator=operator)):
         return False
     command = bare_slash(text)
+    if command is not None and _agy_guarded_completion(observed):
+        return _agy_completed_slash(observed) and observed.draft == command
+    if observed.editor == 'codex' and (skill := _bare_codex_skill(text)):
+        return (not observed.selected and observed.draft == skill and observed.command_after_separator
+                and not (observed.scrolled or observed.draft_continues))
     if command is not None or observed.selected:
-        return command is not None and command!='/' and command==observed.draft==observed.selected_command
+        return (command is not None and command != '/' and command == observed.draft == observed.selected_command
+                and not mismatched_command(observed, text, operator=operator))
     if observed.bash_mode:
         # Shell whitespace changes the command. Never use the normal prompt's
         # whitespace folding, suffix matching or collapsed-paste proof here.
@@ -979,24 +1424,92 @@ def try_lock(observed):
         raise
 
 
-def metadata_command(pane):
-    return ['display-message','-p','-t',pane,METADATA]
+def metadata_command(pane, *, steer=False):
+    fields = METADATA + '\t#{' + AGY_STEER_STATE + '}' if steer else METADATA
+    return ['display-message','-p','-t',pane,fields]
 
 
 def screen_command(pane):
-    return ['capture-pane','-e','-p','-t',pane]
+    return ['capture-pane', '-e', '-p', '-t', pane]
 
 
-def capture(command,pane):
-    result=command(*metadata_command(pane),';',*screen_command(pane))
+def observed_key_command(pane, view, key):
+    """Build a key command only when tmux can guard the observed effect."""
+    confirms_picker = view.selected and key in ('C-m', 'Tab')
+    if (confirms_picker or key in ('Up', 'Down')) and not view.has_output_generation:
+        # Older tmux cannot guard a highlight-only redraw. In agy, arrows
+        # and Tab do not execute a command; verify their effect before Enter.
+        if not (_agy_guarded_completion(view) and (
+                key in ('Up', 'Down') and _navigation_menu(view) is not None
+                or key == 'Tab' and _agy_selected_slash(view))):
+            return None
+    args = ['send-keys', '-t', pane, key]
+    if view.key_state is None:
+        return args
+    # Format-mode if-shell checks the captured state inside the tmux server.
+    # Literal input can still check the other fields on older tmux versions.
+    return ['if-shell', '-F', '-t', pane, f'#{{==:{KEY_STATE},{view.key_state}}}',
+            ' '.join(args), f'display-message -p {KEY_REFUSED}']
+
+
+def agy_spinner_screen(lines, aligned, cursor):
+    """Normalize only the spinner immediately above the active composer.
+
+    The aligned capture locates the composer; -J capture preserves real trailing
+    spaces. Map the spinner by its ordinal among Working lines in both captures.
+    Leave other rows unchanged. Return no retry screen for approval chrome
+    or an ambiguous composer frame.
+    """
+    from question_screen import question_candidate
+
+    def working(row):
+        return bool(AGY_WORKING.fullmatch(SGR.sub('', row).strip()))
+
+    plain = [SGR.sub('', row).rstrip() for row in aligned]
+    starts = [i for i in range(min(cursor + 1, len(plain)))
+              if (i == 0 or BORDER.fullmatch(plain[i - 1].strip()))
+              and (prompt := PROMPT.match(plain[i])) and prompt[2] == '>']
+    # A pasted rule and prompt can look like a second composer. Neither its
+    # apparent start nor a clipped prompt without its upper rule is reliable.
+    if len(starts) != 1 or starts[0] == 0:
+        return None
+    start = starts[0]
+    lower = next((row.strip() for row in plain[cursor + 1:] if row.strip()), None)
+    if (lower != plain[start - 1].strip()
+            or any(BORDER.fullmatch(row.strip()) for row in plain[start:cursor + 1])):
+        return None
+    if question_candidate('\n'.join([*plain[max(0, start - 7):start], *plain[cursor + 1:]])):
+        return None
+    candidates = [i for i in range(max(0, start - 3), start) if working(aligned[i])]
+    if len(candidates) != 1:
+        return lines
+    ordinal = sum(working(row) for row in aligned[:candidates[0]])
+    exact = [i for i, row in enumerate(lines) if working(row)]
+    if len(exact) != sum(working(row) for row in aligned) or ordinal >= len(exact):
+        return lines
+    result = list(lines)
+    index = exact[ordinal]
+    result[index] = re.sub(r'[\u2800-\u28ff]', '\u2800', result[index], count=1)
+    return result
+
+
+def capture(command,pane,*,verify=False):
+    meta = metadata_command(pane)
+    trailer = [';', *meta] if verify else []
+    result=command(*meta,';',*screen_command(pane),*trailer)
     if result.returncode:
         return None
     metadata,separator,screen=result.stdout.partition('\n')
+    if verify:
+        screen, trailing_newline, current = screen.removesuffix('\n').rpartition('\n')
+        if not trailing_newline or current != metadata:
+            return None
+        screen += trailing_newline
     return frame(metadata,screen.splitlines(),pane) if separator else None
 
 
 def _notice_paste_digest(view, text):
-    if view.editor in ('agy', 'codex', 'dsh') and text.startswith('ORRERY Mail notification: message from '):
+    if view.editor in ('agy', 'codex', 'dsh') and NOTICE_HEADER.match(text):
         # Keep existing Codex and Antigravity receipts distinct from dsh.
         provider = '' if view.editor == 'codex' else f'{view.editor}\0'
         return hashlib.sha256(f'{provider}{view.process}\0{text}'.encode()).digest()
@@ -1008,7 +1521,7 @@ def same_notice(view,text):
     if (view.editor not in ('claude','codex','dsh','hermes','agy')
             or view.waiting or view.selected or not view.draft
             or view.draft_continues
-            or not text.startswith('ORRERY Mail notification: message from ')):
+            or not NOTICE_HEADER.match(text)):
         return False
     if view.scrolled or view.dsh_clipped:
         remaining=text.rstrip()
@@ -1061,8 +1574,8 @@ def submit(command,admit,pane,text,*,deadline=None,on_wait=None,claim_handoff=No
             on_wait(reason)
         return status
 
-    def capture_input():
-        view = capture(command,pane)
+    def capture_input(*, verify=False):
+        view = capture(command, pane, verify=verify)
         return confirm_wrapped_editor(view) if needs_wrapped_editor(view, text) else view
 
     def capture_draft(identity):
@@ -1146,31 +1659,81 @@ def submit(command,admit,pane,text,*,deadline=None,on_wait=None,claim_handoff=No
                     return defer('unknown', 'paste_failed')
             previous=None
             problem=None
+            navigated = None
             menu_wait = SlashMenuWait(text)
             def confirmed_draft(view):
-                return (not resuming or same_draft(view)) and menu_wait.ready(view)
+                return (not resuming or same_draft(view)) and menu_wait.ready(view, picker_verified=navigated is not None)
             while time.monotonic()<end:
                 view=capture_input()
                 if not view or view.identity!=before.identity:return defer('unknown', 'pane_changed')
+                if navigated is not None:
+                    if not picker_generation_available(navigated, view):
+                        return defer('unknown', 'completion_generation_unavailable')
+                    if not picker_effect_matches(navigated, view):
+                        return defer('unknown', 'completion_mismatch')
                 problem=completion_problem(view,text)
-                choice=(view.draft,view.selected_command) if confirmed_draft(view) or problem=='completion-mismatch' else None
+                selection_key = picker_key(view, text, navigating=navigated is not None)
+                choice = ((view.editor, view.draft, view.selected_command)
+                          if confirmed_draft(view) or problem == 'completion-mismatch' or selection_key else None)
                 if choice is not None and choice==previous:
                     if not admit():
                         return defer('unknown', 'pane_changed')
                     if time.monotonic()>=end:
                         return defer('unknown', 'submission_deadline')
-                    view=capture_input()
+                    prior_view = view
+                    view=capture_input(verify=True)
                     if not view or view.identity!=before.identity:
                         return defer('unknown', 'pane_changed')
-                    confirmed = confirmed_draft(view)
-                    if (view.draft,view.selected_command)==choice:
-                        if mismatched_command(view,text):
+                    if navigated is not None:
+                        if not picker_generation_available(navigated, view):
+                            return defer('unknown', 'completion_generation_unavailable')
+                        if not picker_effect_matches(navigated, view):
                             return defer('unknown', 'completion_mismatch')
+                    confirmed = confirmed_draft(view)
+                    if (view.editor, view.draft, view.selected_command) == choice:
+                        if (view.selected and not view.has_output_generation
+                                and (before.has_output_generation or prior_view.has_output_generation)):
+                            return defer('unknown', 'completion_generation_unavailable')
+                        if selection_key or mismatched_command(view, text):
+                            key = picker_key(view, text, navigating=navigated is not None)
+                            if (key is None or key != selection_key or view.editor != before.editor
+                                    or key != 'C-m' and not slash_navigation_matches(prior_view, view)):
+                                return defer('unknown', 'completion_mismatch')
+                            if time.monotonic() >= end:
+                                return defer('unknown', 'submission_deadline')
+                            args = observed_key_command(pane, view, key)
+                            if args is None:
+                                return defer('unknown', 'completion_generation_unavailable')
+                            result = command(*args)
+                            if result.returncode:
+                                return defer('unknown', 'completion_navigation_failed')
+                            if result.stdout.strip() == KEY_REFUSED:
+                                return defer('unknown', 'screen_changed_before_key')
+                            time.sleep(POLL)
+                            if time.monotonic() >= end:
+                                return defer('unknown', 'submission_deadline')
+                            if not admit():
+                                return defer('unknown', 'pane_changed')
+                            navigated = capture_input(verify=True)
+                            if navigated is None or navigated.identity != before.identity:
+                                return defer('unknown', 'pane_changed')
+                            if not picker_generation_available(view, navigated):
+                                return defer('unknown', 'completion_generation_unavailable')
+                            if not picker_effect_matches(view, navigated, key):
+                                return defer('unknown', 'completion_mismatch')
+                            previous = None
+                            continue
                         if confirmed and time.monotonic()<end:
                             key = 'Tab' if view.codex_queue_hint else 'C-m'
+                            args = observed_key_command(pane, view, key)
+                            if args is None:
+                                return defer('unknown', 'completion_generation_unavailable')
                             submit_key_attempted=True
-                            if command('send-keys','-t',pane,key).returncode:
+                            result = command(*args)
+                            if result.returncode:
                                 return defer('unknown', 'enter_failed')
+                            if result.stdout.strip() == KEY_REFUSED:
+                                return defer('unknown', 'screen_changed_before_key')
                             entered_from = view
                             break
                 previous=choice

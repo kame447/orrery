@@ -25,9 +25,11 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 
 /* The same substepped, sim-time loop as the reference motion.js. */
 let last=performance.now(),clock=0;
+let running=false,sleeping=false,rafId=0;
 const timers=[];
 const after=(sec,fn)=>{const t={t:sec,fn};timers.push(t);return t;};
 const cancel=t=>{const i=timers.indexOf(t);if(i>=0)timers.splice(i,1);};
+
 function frame(now){
   let dt=Math.min((now-last)/1000,1/30);last=now;
   for(let i=timers.length-1;i>=0;i--)if((timers[i].t-=dt)<=0)timers.splice(i,1)[0].fn();
@@ -43,19 +45,20 @@ function frame(now){
   for(let k=0;k<sub;k++){main.sc.dt=dt;main.w.dt=dt;main.rot.dt=dt;
     stepSpring(main.sc);stepSpring(main.w);stepSpring(main.rot);}
   render();
-  requestAnimationFrame(frame);
+  if(canSleep()){sleep();return;}
+  rafId=requestAnimationFrame(frame);
 }
 
 const ACTIONS=[
-  {id:'planetarium',icon:'planetarium'},
-  {id:'expand',icon:'expand',kind:'check'},
-  {id:'graph',icon:'monitor'},
-  {id:'appearance',icon:'settings',kind:'panel'},
-  {id:'zoom-in',icon:'plus',action:'zoomIn'},
-  {id:'zoom-out',icon:'minus',action:'zoomOut'},
-  {id:'view',icon:'network',kind:'check'},
-  {id:'order',icon:'users',kind:'check'},
-  {id:'filter',icon:'filter',kind:'panel'},
+  {id:'planetarium',icon:'planetarium',name:'Planetarium',description:'The whole network, full screen.'},
+  {id:'expand',icon:'expand',kind:'check',name:'Expand',description:'Expand or collapse the Mini graph.'},
+  {id:'graph',icon:'monitor',name:'Mini graph',description:'Show or hide the Mini graph.'},
+  {id:'appearance',icon:'settings',kind:'panel',name:'Graph settings',description:'View, Network depth (hop count), Mail links, Node size.'},
+  {id:'zoom-in',icon:'plus',action:'zoomIn',name:'Zoom in',description:'Zoom the Mini graph in.'},
+  {id:'zoom-out',icon:'minus',action:'zoomOut',name:'Zoom out',description:'Zoom the Mini graph out.'},
+  {id:'view',icon:'network',kind:'check',name:'View',description:'Cycle Lineage, Focus and Planetarium.'},
+  {id:'order',icon:'users',kind:'check',name:'Order',description:'Mail order: timeline or by recipient.'},
+  {id:'filter',icon:'filter',kind:'panel',name:'Filter',description:'Filter Mail by agent or pair.'},
 ];
 const HOME={
   planetarium:[10,116],expand:[-28,113],graph:[-63,97],
@@ -79,6 +82,11 @@ const bubbles=ACTIONS.map(action=>{
   btn.setAttribute('role',action.kind==='check'?'menuitemcheckbox':'menuitem');
   if(action.kind==='check')btn.setAttribute('aria-checked','false');
   btn.setAttribute('data-icon',action.icon);
+  // One stable noun and one description per item for maps, keys and menus.
+  // The aria-label keeps carrying the current action/state; these do not.
+  btn.dataset.goo=action.id;
+  btn.dataset.name=action.name;
+  btn.dataset.description=action.description;
   if(action.kind==='panel'){
     btn.setAttribute('aria-haspopup',action.id==='appearance'?'dialog':'true');
     btn.setAttribute('aria-expanded','false');
@@ -105,7 +113,7 @@ let navIndex=0;
 function rail(){return window.OrreryRail||{};}
 function mail(){return window.OrreryMail||{};}
 function mailState(){return mail().state?mail().state():{filterActive:false,filterOpen:false,timeline:true};}
-function mode(){return window.OC?.miniView?.().mode==='orrery'?'orrery':'network';}
+function mode(){const m=window.OC?.miniView?.().mode;return m==='orrery'||m==='telemetry'?m:'network';}
 function isExpanded(){return Boolean(rail().miniExpanded?.());}
 function zoom(){return Number(rail().miniZoom?.())||1;}
 function zoomMax(){return Number(rail().miniZoomMax?.())||4;}
@@ -129,11 +137,17 @@ function setIcon(btn,name){
 function graphOpen(){const m=mail();return m.graphOpen?Boolean(m.graphOpen()):true;}
 function routeOpen(){const m=mail();return m.routeOpen?Boolean(m.routeOpen()):false;}
 function graphDependent(id){return id==='expand'||id==='appearance'||id==='zoom-out'||id==='zoom-in';}
+/* The full-screen item is named for what it opens (orrery_view openFullGraph). */
+const LINEAGE_ITEM=Object.freeze({name:'Lineage',description:'Who spawned whom, as a map.'});
+function itemFor(id){
+  const lineage=id==='planetarium'&&mode()==='orrery';
+  return lineage?LINEAGE_ITEM:ACTIONS.find(a=>a.id===id)||{};
+}
 function titleFor(id){
   const state=mailState();
   let title='';
-  if(id==='planetarium')title='Planetarium';
-  else if(id==='view')title='Mini graph: '+(mode()==='orrery'?'Orrery':'Telemetry network');
+  if(id==='planetarium')title=itemFor(id).name;
+  else if(id==='view')title='Mini graph: '+(mode()==='orrery'?'Lineage':mode()==='telemetry'?'Planetarium':'Focus');
   else if(id==='expand')title=isExpanded()?'Collapse graph':'Expand graph';
   else if(id==='order')title=state.timeline?'Mail order: timeline. Group by recipient':'Mail order: by recipient. Show timeline';
   else if(id==='filter')title=state.filterActive?'Filter mail, on':'Filter mail';
@@ -153,7 +167,7 @@ function labelFor(id){
   return titleFor(id);
 }
 function checkedFor(id){
-  if(id==='view')return mode()==='orrery';
+  if(id==='view')return mode()!=='telemetry';
   if(id==='expand')return isExpanded();
   if(id==='order')return !mailState().timeline;
   return false;
@@ -163,7 +177,7 @@ function onFor(id){
   if(id==='appearance')return appearanceChanged();
   if(id==='zoom-in')return zoom()>1.001;
   if(id==='expand')return isExpanded();
-  if(id==='view')return mode()==='orrery';
+  if(id==='view')return mode()!=='telemetry';  // the badge tracks non-default views
   if(id==='order')return !mailState().timeline;
   return false;
 }
@@ -183,6 +197,8 @@ function paintState(){
     const title=titleFor(b.id);
     b.btn.setAttribute('aria-label',label);
     b.btn.title=title;
+    b.btn.dataset.name=itemFor(b.id).name;
+    b.btn.dataset.description=itemFor(b.id).description;
     if(action.kind==='check')b.btn.setAttribute('aria-checked',String(checkedFor(b.id)));
     b.btn.classList.toggle('is-on',onFor(b.id));
     b.btn.setAttribute('aria-disabled',String(disabledFor(b.id)));
@@ -192,7 +208,7 @@ function paintState(){
     }
     if(b.id==='expand')setIcon(b.btn,isExpanded()?'collapse':'expand');
     if(b.id==='order')setIcon(b.btn,mailState().timeline?'timeline':'users');
-    if(b.id==='view')setIcon(b.btn,mode()==='orrery'?'planetarium':'network');
+    if(b.id==='view')setIcon(b.btn,mode()==='orrery'?'planetarium':mode()==='telemetry'?'gauge':'network');
   }
   for(const id of ['filter','expand','view','order','appearance']){
     if(onFor(id))active++;
@@ -206,9 +222,9 @@ function paintState(){
   render();
 }
 
-function render(){
-  const breathe=!open&&!toastTimer&&!reduce.matches?Math.sin(clock*2.2)*.012:0;
-  const w=main.w.x,s=main.sc.x+breathe;
+function render(rest=false){
+  if(sleeping)return;
+  const w=main.w.x,s=rest?1:main.sc.x;
   const boxLeft=OX+MS/2-w;
   mainBlob.style.width=w+'px';
   mainBlob.style.left=boxLeft+'px';
@@ -234,6 +250,49 @@ function render(){
   }
 }
 
+/* Sleeping: no JS frame loop, no breathing animation, and no filter repaint.
+   The closed pill rests completely still until opened or updated. */
+function restingValue(s,target){
+  return Math.abs(s.x-target)<1e-4&&Math.abs(s.v)<1e-3;
+}
+function canSleep(){
+  if(open||zoomMode||toastTimer||timers.length)return false;
+  if(!restingValue(main.sc,1)||!restingValue(main.w,MS)||!restingValue(main.rot,0))return false;
+  for(const b of bubbles){
+    if(b.pending||!restingValue(b.x,0)||!restingValue(b.y,0)||!restingValue(b.s,.5))return false;
+  }
+  return true;
+}
+function sleep(){
+  if(sleeping)return;
+  if(rafId){cancelAnimationFrame(rafId);rafId=0;}
+  running=false;
+  main.sc.x=1;main.sc.v=0;main.w.x=MS;main.w.v=0;main.rot.x=0;main.rot.v=0;
+  for(const b of bubbles){
+    b.pending=null;b.x.x=0;b.y.x=0;b.s.x=.5;
+    b.x.v=0;b.y.v=0;b.s.v=0;
+  }
+  render(true);
+  sleeping=true;
+  wrap.classList.add('is-resting');
+  layer.style.transform='';
+  layer.style.transformOrigin='';
+}
+function wake(){
+  if(sleeping){
+    sleeping=false;
+    wrap.classList.remove('is-resting');
+    layer.style.transform='';
+    layer.style.transformOrigin='';
+    main.sc.x=1;main.sc.v=0;
+  }
+  if(!running){
+    running=true;
+    last=performance.now();
+    rafId=requestAnimationFrame(frame);
+  }
+}
+
 function focusableBubbles(){
   return zoomMode?bubbles.filter(b=>Boolean(ZOOM_HOME[b.id])):bubbles;
 }
@@ -242,6 +301,7 @@ function inGraph(node){
   return Boolean(viewport&&node&&viewport.contains(node));
 }
 function enterZoom(button){
+  wake();
   zoomMode=true;
   openedByHover=false;
   suppressHover=true;
@@ -268,6 +328,7 @@ function enterZoom(button){
 
 function setOpen(next,{focus=false,returnFocus=false}={}){
   if(next===open)return;
+  wake();
   const hadFocus=wrap.contains(document.activeElement);
   open=next;
   zoomMode=false;
@@ -328,7 +389,7 @@ function moveFocus(delta,fromId){
 
 function toastLabel(id){
   if(id==='expand')return isExpanded()?'Expanded graph':'Collapsed graph';
-  if(id==='view')return mode()==='orrery'?'Orrery view':'Network view';
+  if(id==='view')return mode()==='orrery'?'Lineage view':mode()==='telemetry'?'Planetarium view':'Focus view';
   if(id==='order')return mailState().timeline?'Timeline':'By recipient';
   if(id==='graph')return graphOpen()?'Mini graph shown':'Mini graph hidden';
   if(id==='zoom-out'||id==='zoom-in')return 'Zoom '+Math.round(zoom()*100)+'%';
@@ -336,6 +397,7 @@ function toastLabel(id){
 }
 function actionIcon(id){return ACTIONS.find(a=>a.id===id)?.icon||'more';}
 function showToast(id){
+  wake();
   const label=toastLabel(id);
   if(!label)return;
   toastEl.innerHTML=(window.OrreryIcons?.markup(actionIcon(id))||'')+'<span>'+label+'</span>';
@@ -360,7 +422,7 @@ function runAction(id){
   const r=rail(),m=mail();
   if(id==='planetarium'){
     setTimeout(()=>{
-      r.openPlanetarium?.();
+      r.openFullGraph?.();
       document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'planetarium'}}));
     },380);
   }else if(id==='expand'){
@@ -370,7 +432,8 @@ function runAction(id){
   }else if(id==='appearance'){
     r.openMiniAppearance?.(anchor);
   }else if(id==='view'){
-    window.OC?.setMiniView?.(mode()==='orrery'?'network':'orrery');
+    const m=mode();
+    window.OC?.setMiniView?.(m==='network'?'orrery':m==='orrery'?'telemetry':'network');
   }else if(id==='order'){
     m.toggleOrder?.();
   }else if(id==='zoom-out'){
@@ -385,6 +448,7 @@ function runAction(id){
 
 function choose(b,keyboard){
   if(disabledFor(b.id))return;
+  wake();
   b.s.t=1;b.s.v+=4;
   if(ZOOM_HOME[b.id]){
     enterZoom(b);
@@ -495,6 +559,7 @@ for(const name of ['oc:mail-state','oc:mail-filter-open','oc:mini-view','oc:mini
 window.addEventListener('storage',paintState);
 window.addEventListener('resize',()=>{
   measureHomes();
+  if(sleeping)return;
   if(!open)return;
   for(const b of bubbles){
     const home=zoomMode?(ZOOM_HOME[b.id]||{x:0,y:0}):homes[b.id];
@@ -506,14 +571,19 @@ window.addEventListener('resize',()=>{
 
 paintState();
 measureHomes();
-requestAnimationFrame(frame);
+reduce.addEventListener('change',wake);
+wake();
 
 window.OrreryGoo=Object.freeze({
   isOpen:()=>open,
   open:()=>setOpen(true),
   close:()=>setOpen(false),
-  state:()=>({open,active:Number(countEl.textContent)||0,items:bubbles.map(b=>({
-    id:b.id,checked:b.btn.getAttribute('aria-checked'),on:b.btn.classList.contains('is-on'),
-    disabled:b.btn.getAttribute('aria-disabled')==='true'}))}),
+  state:()=>({open,resting:sleeping,active:Number(countEl.textContent)||0,items:bubbles.map(b=>{
+    const action=itemFor(b.id);
+    return {
+      id:b.id,name:action.name||'',description:action.description||'',
+      checked:b.btn.getAttribute('aria-checked'),on:b.btn.classList.contains('is-on'),
+      disabled:b.btn.getAttribute('aria-disabled')==='true'};
+  })}),
 });
 })();

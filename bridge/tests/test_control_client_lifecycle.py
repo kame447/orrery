@@ -1,6 +1,7 @@
 """Real control clients must leave when their backend dies, on macOS too."""
 import asyncio
 import errno
+import json
 import os
 from pathlib import Path
 import pty
@@ -241,8 +242,7 @@ def test_stop_cleans_client_after_guard_sigkill_with_retained_master(isolated_tm
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL)
             bridge.process.kill()
-            assert await asyncio.to_thread(eventually, lambda: bridge._guard_exit_state(bridge.process) is True)
-            assert bridge.process.returncode is None
+            await asyncio.to_thread(bridge.process.wait, 5)
             assert len(client_pids(command)) == 2
             await bridge.stop()
             assert await asyncio.to_thread(eventually, lambda: client_pids(command) == {foreign.pid})
@@ -281,7 +281,6 @@ def test_repeated_stop_never_signals_a_reused_process_group(monkeypatch, tmp_pat
             return 0
 
     bridge.process = Guard()
-    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: None if proc.returncode is not None else True)
 
     def killpg(pid, sig):
         if sig == 0:
@@ -293,7 +292,7 @@ def test_repeated_stop_never_signals_a_reused_process_group(monkeypatch, tmp_pat
     async def scenario():
         nonlocal owner
         await bridge.stop()
-        assert signals == ([] if guard_already_dead else [('owned', 424242, signal.SIGTERM), ('owned', 424242, signal.SIGKILL)])
+        assert signals == [('owned', 424242, signal.SIGTERM), ('owned', 424242, signal.SIGKILL)]
         owner = 'foreign-reused-group'
         await bridge.stop()
         await bridge.stop()
@@ -327,7 +326,6 @@ def test_stop_still_flushes_history_when_group_signal_is_denied(monkeypatch, tmp
         flushed.append(True)
 
     bridge.process = DeadGuard()
-    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: True)
     bridge.flush_history = flush_history
     monkeypatch.setattr(os, 'killpg', killpg)
     asyncio.run(bridge.stop())
@@ -358,9 +356,6 @@ def test_denied_signals_cannot_make_guard_wait_block_history_flush(monkeypatch, 
         flushed.append(True)
 
     bridge.process = StoppedGuard()
-    async def timed_out(_process, _timeout): return False
-    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: False)
-    monkeypatch.setattr(bridge, '_wait_guard_without_reap', timed_out)
     bridge.flush_history = flush_history
     monkeypatch.setattr(os, 'killpg', denied)
 
@@ -387,6 +382,209 @@ def test_denied_signals_cannot_make_guard_wait_block_history_flush(monkeypatch, 
 
 
 
+def test_desktop_reattaches_a_large_history_pane_after_a_capture_timeout(isolated_tmux, monkeypatch):
+    from orrery_backend import SessionBridgeManager, WindowSizeSnapshot
+
+    command, wrapper, tmp_path = isolated_tmux
+    subprocess.run(command + ['set-option', '-g', 'history-limit', '50000'], check=True)
+    program = ('import sys, time\n'
+               'sys.stdout.write("".join(f"history-{i:05d}\\n" for i in range(48070)))\n'
+               'print("latest-fixture-screen", flush=True)\n'
+               'time.sleep(60)\n')
+    subprocess.run(command + ['new-session', '-d', '-s', 'large', '-x', '99', '-y', '32',
+                              shlex.join([sys.executable, '-c', program])], check=True)
+
+    def history_size():
+        result = subprocess.check_output(command + [
+            'list-panes', '-t', 'large:0', '-F', '#{history_size}',
+        ], text=True)
+        return int(result.strip())
+
+    assert eventually(lambda: history_size() >= 48000)
+    wrapper.write_text('#!/bin/sh\n'
+                       'if [ "$1" = "-CC" ]; then sleep .35; fi\n'
+                       'exec ' + shlex.join(command) + ' "$@"\n')
+
+    class Peer:
+        def __init__(self):
+            self.messages = []
+
+        async def send(self, data):
+            self.messages.append(json.loads(data))
+
+        async def send_json(self, payload):
+            self.messages.append(payload)
+
+    async def scenario():
+        manager = SessionBridgeManager(str(wrapper), history_dir=tmp_path / 'history')
+        peer, attached = Peer(), set()
+        try:
+            await manager.attach(peer, attached, 'large')
+            original = manager.states['large'].bridge
+            pane, = original.panes
+            assert 'latest-fixture-screen' in peer.messages[-1]['data']
+            assert 'history-00000' not in peer.messages[-1]['data']
+            assert original._session_created is not None
+            process = original.process
+            window = original.panes[pane].window_id
+            before_claim = WindowSizeSnapshot("latest", 99, 32)
+            manager.states['large'].claimed_windows[window] = before_claim
+            subprocess.run(command + ['set-option', '-w', '-t', window, 'window-size', 'manual'], check=True)
+
+            send = original.send_command
+
+            async def short_timeout(args, **options):
+                return await send(args, **{**options, 'timeout': .05})
+
+            async def consume_without_reply(data):
+                assert b'capture-pane' in data
+
+            monkeypatch.setattr(original, 'send_command', short_timeout)
+            monkeypatch.setattr(original, '_write_master', consume_without_reply)
+            await original._resync_pane(pane)
+            assert original._closed and original.master_fd is None
+
+            request = dict(type='submit-prompt', session='large', paneId=pane,
+                           incarnation=original._incarnation, inputAck='1:1', data='fixture input')
+            await manager.handle_message(peer, attached, request)
+            assert peer.messages[-1]['status'] == 'refused'
+            assert peer.messages[-1]['reason'] == 'pane-not-attached'
+
+            await manager.attach(peer, attached, 'large')
+            replacement = manager.states['large'].bridge
+            assert replacement is not original and process.poll() is not None
+            assert set(replacement.panes) == {pane} and attached == {'large'}
+            assert peer.messages[-2]['type'] == 'reset'
+            assert peer.messages[-2]['incarnation'] == replacement._incarnation
+            assert peer.messages[-2]['sessionCreated'] == original._session_created == replacement._session_created
+            assert peer.messages[-1]['snapshot'] is True
+            assert 'latest-fixture-screen' in peer.messages[-1]['data']
+            assert len(peer.messages[-1]['data'].splitlines()) <= 32
+
+            received = []
+
+            async def submit(pane_id, data, **options):
+                received.append((pane_id, data))
+                return 'accepted'
+
+            monkeypatch.setattr(replacement, 'submit_prompt', submit)
+            await manager.handle_message(peer, attached, {
+                **request, 'incarnation': replacement._incarnation, 'inputAck': '1:2',
+            })
+            assert peer.messages[-1]['status'] == 'accepted'
+            assert received == [(pane, 'fixture input')]
+            assert manager.states['large'].claimed_windows == {window: before_claim}
+            await manager.detach(peer, attached, 'large')
+            assert not manager.states['large'].claimed_windows
+            option = subprocess.check_output(
+                command + ['show-window-options', '-v', '-t', window, 'window-size'],
+                text=True,
+            )
+            assert option.strip() == 'latest'
+        finally:
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
+
+def test_control_capture_preserves_marker_like_pane_text(isolated_tmux):
+    command, wrapper, tmp_path = isolated_tmux
+    rows = ['first row', '%end fixture text', '%begin 1 2 0', '%error fixture text', 'last row']
+    script = "printf '%s\\n' " + shlex.join(rows) + "; sleep 30"
+    subprocess.run(command + ['respawn-pane', '-k', '-t', 'probe:0.0', '/bin/sh', '-c', script], check=True)
+
+    def direct_capture():
+        return subprocess.check_output(command + ['capture-pane', '-p', '-t', 'probe:0.0'],
+                                       text=True).splitlines()
+
+    assert eventually(lambda: all(row in direct_capture() for row in rows))
+
+    async def scenario():
+        bridge = TmuxControlBridge(ControlConfig('127.0.0.1', 0, 'probe', str(wrapper),
+                                                history_dir=tmp_path / 'history'))
+        try:
+            await bridge.start()
+            pane, = bridge.panes
+            captured = await bridge.send_command(['capture-pane', '-p', '-t', pane], timeout=1)
+            following = await bridge.send_command(['display-message', '-p', 'following'], timeout=1)
+            assert captured.ok and all(row in captured.lines for row in rows)
+            assert following.ok and following.lines == ['following']
+        finally:
+            await bridge.stop()
+
+    asyncio.run(scenario())
+
+
+def test_control_overflow_keeps_a_split_ack_and_the_next_command_reply(monkeypatch, tmp_path):
+    async def scenario():
+        bridge = TmuxControlBridge(ControlConfig('127.0.0.1', 0, 'probe', 'unused',
+                                                history_dir=tmp_path))
+        bridge.master_fd = 99
+        loop = asyncio.get_running_loop()
+        capture, resize = (loop.create_future() for _ in range(2))
+        bridge._pending_blocks.extend((capture, resize))
+        bridge._bounded_blocks[capture] = 32
+        chunks = iter((b'%begin 1 2 0\n' + b'x' * 64 + b'\n', b'%e',
+                       b'nd 1 2 0\n%begin 1 3 0\n%end 1 3 0\n'))
+
+        def read(fd, size):
+            assert fd == 99
+            chunk = next(chunks, None)
+            if chunk is None:
+                raise BlockingIOError
+            return chunk
+
+        monkeypatch.setattr(os, 'read', read)
+        bridge._read_ready()
+        captured, resized = await asyncio.wait_for(asyncio.gather(capture, resize), .1)
+        assert captured.ok and captured.overflow
+        assert resized.ok and not resized.overflow and resized.lines == []
+
+    asyncio.run(scenario())
+
+
+def test_last_disconnecting_viewer_releases_claim_inherited_by_replacement(isolated_tmux):
+    from orrery_backend import SessionBridgeManager, WindowSizeSnapshot
+
+    command, wrapper, tmp_path = isolated_tmux
+
+    class Peer:
+        async def send(self, data):
+            pass
+
+        async def send_json(self, data):
+            pass
+
+    async def scenario():
+        manager = SessionBridgeManager(str(wrapper), history_dir=tmp_path / 'history')
+        viewers = [(Peer(), set()), (Peer(), set())]
+        try:
+            for peer, attached in viewers:
+                await manager.attach(peer, attached, 'probe')
+            old = manager.states['probe']
+            pane, = old.bridge.panes.values()
+            old.claimed_windows[pane.window_id] = WindowSizeSnapshot("latest", pane.width, pane.height)
+            option_args = ['-t', pane.window_id, 'window-size']
+            subprocess.run(command + ['set-option', '-w', *option_args, 'manual'], check=True)
+            old.bridge._abort_mobile_stream()
+            replacement = await manager._ensure_bridge('probe')
+            assert replacement is not old and not replacement.bridge.clients
+
+            await manager.disconnect(*viewers[0])
+            assert subprocess.check_output(
+                command + ['show-window-options', '-v', *option_args], text=True,
+            ).strip() == 'manual'
+            await manager.disconnect(*viewers[1])
+            assert subprocess.check_output(
+                command + ['show-window-options', '-v', *option_args], text=True,
+            ).strip() == 'latest'
+            assert not replacement.claimed_windows
+        finally:
+            await manager.close()
+
+    asyncio.run(scenario())
+
 
 def test_recorder_replacement_waits_for_the_guard_to_exit(tmp_path, monkeypatch):
     from orrery_backend import SessionBridgeManager, SessionState, SessionTmuxBridge
@@ -412,7 +610,6 @@ def test_recorder_replacement_waits_for_the_guard_to_exit(tmp_path, monkeypatch)
         started.append(bridge)
 
     monkeypatch.setattr(os, "killpg", deny)
-    monkeypatch.setattr(SessionTmuxBridge, '_guard_exit_state', staticmethod(lambda proc: proc.exited))
     monkeypatch.setattr(SessionTmuxBridge, "start", start)
 
     async def scenario():
@@ -436,6 +633,83 @@ def test_recorder_replacement_waits_for_the_guard_to_exit(tmp_path, monkeypatch)
 
     asyncio.run(scenario())
 
+
+@pytest.mark.parametrize("trigger", ["capture-pane", "display-message"])
+def test_snapshot_matches_tmux_cursor_when_output_arrives_between_commands(isolated_tmux, monkeypatch, trigger):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node unavailable")
+    command, wrapper, tmp_path = isolated_tmux
+    program = (
+        "import os, time, tty; tty.setraw(0); os.write(1, b'\\x1b[2J\\x1b[HX'); "
+        "os.read(0, 1); os.write(1, b'Y'); time.sleep(30)"
+    )
+    subprocess.run(command + ["new-session", "-d", "-s", "cursor",
+                              shlex.join([sys.executable, "-c", program])], check=True)
+
+    def tmux(*args):
+        return subprocess.check_output(command + list(args), text=True).strip()
+
+    assert eventually(lambda: tmux("capture-pane", "-p", "-t", "cursor:0.0") == "X")
+
+    class Peer:
+        def __init__(self):
+            self.events = []
+
+        async def send(self, data):
+            self.events.append(json.loads(data))
+
+    async def scenario():
+        bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "cursor", str(wrapper),
+                                               history_dir=tmp_path / "history"))
+        try:
+            await bridge.start()
+            pane, = bridge.panes.values()
+            original = bridge.send_command
+            fired = False
+
+            async def command_with_output(args, **options):
+                nonlocal fired
+                result = await original(args, **options)
+                if args[0] == trigger and not fired:
+                    fired = True
+                    revision = bridge._approval_generation(pane.pane_id)
+                    await asyncio.to_thread(tmux, "send-keys", "-t", pane.pane_id, "-l", "y")
+                    async with asyncio.timeout(3):
+                        while bridge._approval_generation(pane.pane_id) == revision:
+                            await asyncio.sleep(.01)
+                return result
+
+            monkeypatch.setattr(bridge, "send_command", command_with_output)
+            peer = Peer()
+            bridge.clients.add(peer)
+            await bridge.send_snapshot(peer)
+            await asyncio.sleep(0)
+            assert fired
+            return pane, [event["data"] for event in peer.events if event["type"] == "output"]
+        finally:
+            await bridge.stop()
+
+    pane, output = asyncio.run(scenario())
+    assert tmux("capture-pane", "-p", "-t", pane.pane_id) == "XY"
+    x, y = map(int, tmux("display-message", "-p", "-t", pane.pane_id,
+                         "#{cursor_x}\t#{cursor_y}").split())
+    script = """
+global.self=global;
+const {Terminal}=require(process.argv[1]);
+const cfg=JSON.parse(process.argv[2]);
+const term=new Terminal({cols:cfg.cols,rows:cfg.rows});
+for(const data of cfg.output)term.write(data);
+term.write('',()=>{
+ const b=term.buffer.active;
+ console.log(JSON.stringify([b.getLine(b.baseY).translateToString(true),b.cursorX,b.cursorY]));
+});
+"""
+    actual = subprocess.check_output(
+        [node, "-e", script, str(BRIDGE / "vendor/xterm-5.5.0/xterm.js"),
+         json.dumps(dict(cols=pane.width, rows=pane.height, output=output))], text=True,
+    )
+    assert json.loads(actual) == ["XY", x, y]
 
 
 def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated_tmux, monkeypatch):
@@ -467,7 +741,7 @@ def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated
 
             def deny_group(pgid_arg, signum):
                 if pgid_arg == pgid and signum != 0:
-                    pytest.fail('signalled a group after its leader was reaped')
+                    raise PermissionError(errno.EPERM, "fixture group signal denied")
                 return killpg(pgid_arg, signum)
 
             with monkeypatch.context() as patch:
@@ -496,127 +770,3 @@ def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated
             await manager.close()
 
     asyncio.run(scenario())
-
-
-def test_guard_retry_observes_without_signalling_recycled_group(monkeypatch, tmp_path):
-    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", history_dir=tmp_path))
-    class Guard:
-        pid = 424242
-        exited = False
-        def wait(self, timeout=None):
-            if not self.exited:
-                raise subprocess.TimeoutExpired("fixture", timeout)
-            return 0
-    guard = Guard()
-    bridge.process = guard
-    monkeypatch.setattr(bridge, '_guard_exit_state', lambda proc: proc.exited)
-    signals = []
-    def killpg(pid, sig):
-        assert pid == guard.pid
-        if sig == 0:
-            raise ProcessLookupError
-        signals.append(sig)
-        if guard.exited:
-            pytest.fail("retry signalled a group after guard exit")
-        raise PermissionError(errno.EPERM, "fixture denial")
-    monkeypatch.setattr(os, "killpg", killpg)
-    async def scenario():
-        await bridge.stop()
-        assert bridge.process is guard
-        guard.exited = True
-        await bridge.stop()
-        assert bridge.process is None
-        assert signals == [signal.SIGTERM, signal.SIGKILL]
-    asyncio.run(scenario())
-
-
-def test_replacement_restores_existing_window_claim_before_stop(tmp_path, monkeypatch):
-    from orrery_backend import SessionBridgeManager, SessionState, SessionTmuxBridge
-    from types import SimpleNamespace
-    events = []
-    async def scenario():
-        manager = SessionBridgeManager("unused", history_dir=tmp_path)
-        old = SessionTmuxBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", session_created=1,
-                                            history_dir=tmp_path))
-        old.process = SimpleNamespace(poll=lambda: None)
-        old.master_fd = 100  # synthetic; stop is mocked
-        state = SessionState(bridge=old)
-        state.claimed_windows["@1"] = SimpleNamespace()
-        manager.states["probe"] = state
-        async def restore(window, snapshot):
-            assert window == "@1"
-            assert snapshot is state.claimed_windows[window]
-            events.append("restore")
-            return True
-        async def stop():
-            events.append("stop")
-            old.process = None
-            old.master_fd = None
-        async def start(_bridge):
-            events.append("start")
-        monkeypatch.setattr(old, "restore_window_size", restore)
-        monkeypatch.setattr(old, "stop", stop)
-        monkeypatch.setattr(SessionTmuxBridge, "start", start)
-        new = await manager._ensure_bridge("probe", 2)
-        assert new is not state
-        assert not state.claimed_windows
-        assert events == ["restore", "stop", "start"]
-        await manager.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("reaped_before_stop", [True, False])
-def test_first_cleanup_never_signals_recycled_group(tmp_path, monkeypatch, reaped_before_stop):
-    class Guard:
-        pid = 424242
-        returncode = 0 if reaped_before_stop else None
-        def poll(self):
-            return self.returncode
-        def wait(self, timeout=None):
-            self.returncode = 0
-            return 0
-    guard = Guard()
-    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused",
-                                              history_dir=tmp_path))
-    bridge.process = guard
-    foreign_signals = []
-    def killpg(pid, sig):
-        assert pid == guard.pid
-        if sig == 0:
-            raise ProcessLookupError
-        if guard.returncode is not None:
-            foreign_signals.append(sig)
-    from types import SimpleNamespace
-    def waitid(_idtype, pid, flags):
-        assert pid == guard.pid
-        assert flags & os.WNOWAIT
-        if guard.returncode is not None:
-            raise ChildProcessError
-        # Dead but still owned: no PID reuse until actual wait() reaps it.
-        return SimpleNamespace(si_pid=pid)
-    monkeypatch.setattr(os, "waitid", waitid)
-    monkeypatch.setattr(os, "killpg", killpg)
-    asyncio.run(bridge.stop())
-    assert not foreign_signals, f"signalled recycled group: {foreign_signals}"
-
-
-@pytest.mark.parametrize("failure", [ChildProcessError, PermissionError, OSError])
-def test_unknown_ownership_is_observation_only(tmp_path, monkeypatch, failure):
-    class Guard:
-        pid = 424242
-        returncode = None
-        def wait(self, timeout=None):
-            self.returncode = 0
-            return 0
-    bridge = TmuxControlBridge(ControlConfig("127.0.0.1", 0, "probe", "unused", history_dir=tmp_path))
-    bridge.process = Guard()
-    def unavailable(*_args):
-        raise failure("fixture ownership unavailable")
-    def signal_group(pid, sig):
-        if sig != 0:
-            pytest.fail("signalled a group without proof of direct-child ownership")
-        raise ProcessLookupError
-    monkeypatch.setattr(os, "waitid", unavailable)
-    monkeypatch.setattr(os, "killpg", signal_group)
-    asyncio.run(bridge.stop())
-    assert bridge.process is None

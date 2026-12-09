@@ -741,14 +741,14 @@
       },
       {
         "case": "slash-prefix",
-        "text": "/log",
+        "text": "/lo",
         "selected": "/login",
         "ready": false,
         "view": {
           "meta": [
             "6",
             "0",
-            "32",
+            "31",
             "1",
             "zsh"
           ],
@@ -759,7 +759,7 @@
             "                        \u001b[38;5;102m│\u001b[39m \u001b[38;5;145m  \u001b[39mlog\u001b[38;5;145m        Create a structured session log, preferably in an Obs…\u001b[39m  \u001b[38;5;102m│\u001b[39m",
             "                        \u001b[38;5;102m╰──────────────────────────────────────────────────────────────────────╯\u001b[39m",
             "                        \u001b[38;5;153m╭──────────────────────────────────────────────────────────────────────╮\u001b[39m",
-            "                        \u001b[38;5;153m│\u001b[39m ⌘ /log                                                               \u001b[38;5;153m│\u001b[39m",
+            "                        \u001b[38;5;153m│\u001b[39m ⌘ /lo                                                                \u001b[38;5;153m│\u001b[39m",
             "                        \u001b[38;5;153m╰──────────────────────────────────────────────────────────────────────╯\u001b[39m",
             "                          \u001b[1m\u001b[38;5;182mdeepseek-v4.1-flash\u001b[0m\u001b[38;5;145m  ·  standard  ·  Workspace read/write\u001b[39m"
           ]
@@ -1613,6 +1613,21 @@
         }
       },
       {
+        "case": "slash-with-arguments",
+        "text": "/fixture arg",
+        "selected": null,
+        "ready": true,
+        "view": {
+          "meta": ["1", "0", "14", "1", "agy"],
+          "lines": [
+            "────────────────────────────────────────────────────────────",
+            "> /fixture arg",
+            "────────────────────────────────────────────────────────────",
+            "? for shortcuts  auto · Fixture · high"
+          ]
+        }
+      },
+      {
         "case": "slash-logout",
         "text": "/log",
         "selected": "/logout",
@@ -1637,6 +1652,44 @@
             "\u001b[90mesc to cancel\u001b[39m                                                                                               \u001b[94mplan"
           ]
         }
+      },
+      {
+        "case": "slash-select-exact-candidate",
+        "text": "/log",
+        "selected": "/logout",
+        "ready": false,
+        "accepted": true,
+        "keys": ["Down"],
+        "view": {
+          "meta": ["1", "0", "6", "1", "bash"],
+          "lines": [
+            "────────────────────────────────────────────────────────────",
+            "> /log",
+            "────────────────────────────────────────────────────────────",
+            "\u001b[94m> /logout\u001b[39m     \u001b[2mLog out\u001b[0m",
+            "  /log          \u001b[2mRecord a session\u001b[0m",
+            "  /changelog    \u001b[2mShow release notes and changes\u001b[0m",
+            "",
+            "  ↑/↓ Navigate · enter Select · tab Complete",
+            "esc to cancel                                          plan"
+          ]
+        },
+        "moves": [
+          {
+            "meta": ["1", "0", "6", "1", "bash"],
+            "lines": [
+              "────────────────────────────────────────────────────────────",
+              "> /log",
+              "────────────────────────────────────────────────────────────",
+              "  /logout       \u001b[2mLog out\u001b[0m",
+              "\u001b[94m> /log\u001b[39m        \u001b[2mRecord a session\u001b[0m",
+              "  /changelog    \u001b[2mShow release notes and changes\u001b[0m",
+              "",
+              "  ↑/↓ Navigate · enter Select · tab Complete",
+              "esc to cancel                                          plan"
+            ]
+          }
+        ]
       },
       {
         "case": "notice-short",

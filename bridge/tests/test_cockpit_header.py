@@ -1,6 +1,7 @@
 """Arc meters and the existing cockpit actions, using fixture data."""
 import json
 import re
+import time
 
 import pytest
 
@@ -52,29 +53,51 @@ def test_header_controls_open_their_existing_surfaces(tour_browser):
     show_usage(evaluate)
     state = evaluate("""(()=>{
       const byId=id=>document.getElementById(id);
-      const ids=['settingsBtn','networkBtn'];
+      const ids=['settingsBtn'];
       const labels=ids.map(id=>{const control=byId(id);return [control.title,control.getAttribute('aria-label'),
         !!control.querySelector('svg[aria-hidden="true"]'),control.textContent.trim()];});
-      const shown=id=>[...byId(id).querySelectorAll('use')].filter(use=>getComputedStyle(use).display!=='none').map(use=>use.getAttribute('href'));
-      const symbols={network:shown('networkBtn'),
-        networkCircles:document.querySelector('#ico-a-network').querySelectorAll('circle').length};
       byId('settingsBtn').click();const settings=byId('settingsPopover').matches(':popover-open');
       byId('settingsPopover').hidePopover();
       OrreryRail.openPlanetarium();const planetarium=!!document.querySelector('#planetariumOverlay.on');
       OrreryRail.closePlanetarium();
-      byId('networkBtn').click();const telemetry=byId('networkOverlay').classList.contains('on');
+      openNetwork();const telemetry=byId('networkOverlay').classList.contains('on');
       byId('networkClose').click();
       usageHidden=new Set(['claude','codex','opencode-go','dsh']);renderUsagePill();renderUsagePopover();
       const fallback=byId('usageBtn').querySelector('.usage-fallback').getBoundingClientRect().width>0;
       byId('usageBtn').click();const usage=byId('usagePopover').matches(':popover-open');
-      return {labels,symbols,settings,planetarium,telemetry,usage,fallback,clock:byId('clock').textContent};
+      return {labels,settings,planetarium,telemetry,usage,fallback,clock:byId('clock').textContent};
     })()""")
     assert state['labels'] == [
-        ['Settings', 'Open cockpit settings', True, ''],
-        ['Telemetry', 'Open telemetry dashboard', True, '']]
-    assert state['symbols'] == {'network': ['#ico-a-network'], 'networkCircles': 5}
+        ['Settings', 'Open cockpit settings', True, '']]
     assert all(state[name] for name in ('settings', 'planetarium', 'telemetry', 'usage', 'fallback')), state
     assert re.fullmatch(r'\d{2}:\d{2}:\d{2}', state['clock'])
+
+
+def test_no_header_entry_or_setting_and_an_old_off_value_is_ignored(tour_browser):
+    client, evaluate = tour_browser
+    url = evaluate("location.href")
+    evaluate("localStorage.setItem('oc-settings-telemetry','0')")
+    client.call('Page.navigate', url=url)
+    for _ in range(120):
+        try:
+            if evaluate("document.readyState==='complete'&&Boolean(window.OrreryRail)"):
+                break
+        except Exception:  # the old execution context while the page navigates
+            pass
+        time.sleep(.1)
+    else:
+        pytest.fail('the cockpit did not finish reloading')
+    result = evaluate("""(()=>{
+      const state={button:Boolean(document.getElementById('networkBtn')),
+        toggle:Boolean(document.getElementById('telemetryEnabled')),
+        off:document.documentElement.classList.contains('telemetry-off')};
+      openNetwork();
+      state.overlay=document.getElementById('networkOverlay').classList.contains('on');
+      state.src=document.getElementById('networkFrame').getAttribute('src');
+      return state;
+    })()""")
+    assert result == {'button': False, 'toggle': False, 'off': False,
+                      'overlay': True, 'src': '/network/?embed=1&view=net'}
 
 
 @pytest.mark.parametrize('width', [280, 390, 680, 900, 901, 1101, 1440])

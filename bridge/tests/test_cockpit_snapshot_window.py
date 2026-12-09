@@ -35,6 +35,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 # mutation_check.py points this at a throwaway copy so it never has to edit the
 # working tree — a shared one, where another agent may be mid-edit.
@@ -53,6 +55,8 @@ BLOCKS = (
     r"let snapshotEpochSeq=.*?\n",
     r"function beginPaneSnapshot\(pane,\{timeout=true\}=\{\}\)\{.*?\n\}\n",
     r"function writePaneOutput\(pane,msg\)\{.*?\n\}\n",
+    r"function writePaneOutputImmediate\(pane,msg\)\{.*?\n\}\n",
+    r"function flushQueuedPaneOutput\(pane\)\{.*?\n\}\n",
     r"function relandAfterBufferReset\(pane\)\{.*?\n\}\n",
     r"function endPaneSnapshot\(pane,token=null\)\{.*?\n\}\n",
     r"const READER_SCROLL_KEYS=.*?\n",
@@ -77,6 +81,8 @@ function advance(ms){
 const frames=[];
 function requestAnimationFrame(fn){frames.push(fn);return frames.length;}
 function flushFrames(){frames.splice(0).forEach(fn=>fn());}
+function cancelAnimationFrame(id){frames[id-1]=()=>{};}
+function isPaneCoveredByReader(p){return Boolean(p.covered);}
 function paintPaneBottomJump(){}
 function makePane(id,{session='s1'}={}){
   const buf={viewportY:0,baseY:0};
@@ -266,27 +272,32 @@ def test_the_replay_lands_the_pane_through_the_terminal():
     assert result == {"ydisp": 966, "base": 966}, result
 
 
-def test_the_replay_window_does_not_time_out():
-    """The write owns its window. A timeout would drop the guard mid-parse and
-    reopen the bug, which is what the first fix did."""
+def test_a_missing_snapshot_callback_times_out_and_reveals_the_terminal():
     result = _run(
         """
         const p=makePane('pane-1');panes.set('pane-1',p);
-        beginPaneSnapshot(p);                        // speculative, on create
+        beginPaneSnapshot(p);
         handleOutput({paneId:'pane-1',session:'s1',data:'x',snapshot:true});
-        advance(SNAPSHOT_PENDING_TIMEOUT_MS*3);       // xterm is still parsing
-        const pendingDuringWrite=hostSnapshotPending(p.host);
         p.buf.baseY=966;p.buf.viewportY=0;
-        p.writes.pop()();                             // xterm finishes
-        return {pendingDuringWrite,closed:!hostSnapshotPending(p.host),
-                landed:atBottom(p)};
+        advance(SNAPSHOT_PENDING_TIMEOUT_MS*3);
+        return {closed:!hostSnapshotPending(p.host),landed:atBottom(p)};
         """
     )
-    assert result == {
-        "pendingDuringWrite": True,
-        "closed": True,
-        "landed": True,
-    }, result
+    assert result == {"closed": True, "landed": True}
+
+
+def test_a_rejected_xterm_write_releases_the_snapshot_immediately():
+    result = _run(
+        """
+        const p=makePane('pane-1');panes.set('pane-1',p);
+        beginPaneSnapshot(p);
+        p.buf.baseY=966;p.buf.viewportY=0;
+        p.term.write=()=>{throw new Error('fixture queue limit');};
+        try{handleOutput({paneId:'pane-1',session:'s1',data:'x',snapshot:true});}catch(_){}
+        return {closed:!hostSnapshotPending(p.host),landed:atBottom(p)};
+        """
+    )
+    assert result == {"closed": True, "landed": True}
 
 
 def test_the_speculative_window_times_out_and_a_late_replay_still_lands():
@@ -391,6 +402,46 @@ def test_panes_hold_independent_windows():
         "aLanded": True,
         "bLanded": False,
     }, result
+
+
+# --- live output keeps its order across the flush wait -----------------------
+
+
+def _delivery_order(kind: str, covered: bool) -> str:
+    """Two frames back to back, then a third while the second waits for its
+    flush: the order in which xterm receives them."""
+    html = COCKPIT.read_text(encoding="utf-8")
+    refresh = re.search(r'case "refresh-pane":\{\n(.*?)\n    \}\n', html, re.DOTALL)
+    assert refresh, "missing the refresh-pane case in handle()"
+    return _run(
+        """
+        function handleRefresh(msg){switch(0){case 0:{
+        %s
+        }}}
+        const p=makePane('pane-1');panes.set('pane-1',p);p.covered=%s;
+        const seen=[];p.term.write=(data,cb)=>{seen.push(data);if(cb)p.writes.push(cb);};
+        const msg=data=>({paneId:'pane-1',session:'s1',data});
+        handleOutput(msg('a'));
+        handleOutput(msg('b'));        // xterm is still parsing a: queued
+        p.writes.shift()();            // a parsed, b waits for the flush
+        %s(msg('c'));
+        for(let i=0;i<5;i++){advance(250);flushFrames();while(p.writes.length)p.writes.shift()();}
+        return {order:seen.join('')};
+        """
+        % (refresh.group(1), "true" if covered else "false", kind)
+    )["order"]
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_later_output_does_not_overtake_queued_output(covered):
+    """A queued screen clear applied after the redraw that followed it left the
+    pane black with the cursor at home (2026-12-09 report)."""
+    assert _delivery_order("handleOutput", covered) == "abc"
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_a_resync_capture_is_not_overwritten_by_older_queued_output(covered):
+    assert _delivery_order("handleRefresh", covered) == "abc"
 
 
 # --- the repaint: a clamped viewport is not a reader -------------------------
@@ -666,3 +717,169 @@ def test_replay_captures_are_marked_and_live_output_is_not():
                 assert marked, f"{name} sends an unmarked replay capture"
             else:
                 assert not marked, f"{name} marks live output as a replay"
+
+
+
+def test_initial_snapshot_is_hidden_until_the_view_lands_on_the_latest_line():
+    html = COCKPIT.read_text(encoding="utf-8")
+    assert '.termhost[data-snapshot="pending"] .xterm-screen{visibility:hidden}' in html
+    result = _run("""
+        const p=makePane('pane-1');panes.set('pane-1',p);
+        const seen=[];
+        p.term.scrollToBottom=()=>{
+          seen.push(p.host.dataset.snapshot);
+          p.buf.viewportY=p.buf.baseY;
+        };
+        handleOutput({paneId:'pane-1',session:'s1',data:'replay',snapshot:true});
+        const pending=p.host.dataset.snapshot;
+        p.buf.baseY=1000;
+        p.writes.shift()();
+        return {pending,seen,atBottom:atBottom(p),visible:!p.host.dataset.snapshot};
+    """)
+    assert result == {"pending": "pending", "seen": ["pending"], "atBottom": True, "visible": True}
+
+
+def test_composer_recovery_refuses_to_change_panes_or_reconnect_to_another_socket():
+    html = COCKPIT.read_text(encoding="utf-8")
+    start = html.index("async function recoverComposerTarget(")
+    end = html.index("function trackPrompt(", start)
+    done = subprocess.run(["node", "-e", html[start:end] + """
+        const originalSocket={};
+        let socket=originalSocket;
+        let target={paneId:'%7',session:'Example',incarnation:'new',tmuxSessionId:'$1'};
+        const previous={paneId:'%7',incarnation:'old',tmuxSessionId:'$1'};
+        const record={name:'Example'};
+        const requestedSessions=new Set();
+        const attachedSessions=new Set(['Example']);
+        const sameRecipient=()=>true;
+        const captureComposerTarget=()=>target;
+        const requestAttach=()=>{throw new Error('unexpected attach');};
+        (async()=>{
+          const same=await recoverComposerTarget(record,previous,originalSocket,()=>true);
+          target={paneId:'%8',session:'Example',incarnation:'new',tmuxSessionId:'$1'};
+          const different=await recoverComposerTarget(record,previous,originalSocket,()=>true);
+          target={paneId:'%7',session:'Example',incarnation:'new',tmuxSessionId:'$2'};
+          const moved=await recoverComposerTarget(record,previous,originalSocket,()=>true);
+          delete target.tmuxSessionId;
+          const unproven=await recoverComposerTarget(record,previous,originalSocket,()=>true);
+          target.tmuxSessionId='$1';
+          const staleIdentity=await recoverComposerTarget(record,{...previous,tmuxSessionId:undefined},originalSocket,()=>true);
+          socket={};
+          const reconnected=await recoverComposerTarget(record,previous,originalSocket,()=>true);
+          console.log(JSON.stringify([same.paneId,different,moved,unproven,staleIdentity,reconnected]));
+        })().catch(error=>{console.error(error);process.exitCode=1;});
+    """], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == ["%7", None, None, None, None, None]
+
+
+
+def test_fit_pane_reasserts_bottom_only_without_reader_scroll():
+    html = COCKPIT.read_text(encoding="utf-8")
+    start = html.index("function fitPane(")
+    end = html.index("function fitVisible(", start)
+    done = subprocess.run(["node", "-e", html[start:end] + """
+        const frames=[];
+        const requestAnimationFrame=fn=>frames.push(fn);
+        const claimedSessions=new Set(['Example']);
+        const sessionClaimed=(sessions,name)=>sessions.has(name);
+        let painted=0;
+        const paintPaneBottomJump=()=>painted++;
+        const captureHostScrollState=host=>host.state;
+        const restoreHostScrollState=(host,state)=>{host.scrollTop=state.oldTop};
+        const hostSnapshotPending=host=>Boolean(host.pending);
+        const send=()=>true;
+        let bottomCalls=0;
+        const pane={session:'Example',host:{state:{viewportAtBottom:true,oldTop:10},
+          scrollTop:0,scrollHeight:500,isConnected:true},
+          fit:{fit(){}},term:{cols:80,rows:24,scrollToBottom(){bottomCalls++}}};
+        const panes=new Map([['%4',pane]]);
+        fitPane('%4');
+        const immediate=[bottomCalls,pane.host.scrollTop,frames.length];
+        pane.host.scrollHeight=900; frames.shift()();
+        const afterFrame=[bottomCalls,pane.host.scrollTop,painted];
+        fitPane('%4'); pane._readerScrolled=true; frames.shift()();
+        const cancelled=bottomCalls;
+        pane.host.state.viewportAtBottom=false; fitPane('%4');
+        const scrolled=[bottomCalls,pane.host.scrollTop,frames.length];
+        pane._readerScrolled=false; pane.host.state.viewportAtBottom=true; fitPane('%4');
+        pane._xtermAtBottom=false; frames.shift()();
+        const reflow=[bottomCalls,pane._xtermAtBottom];
+        delete pane._xtermAtBottom; fitPane('%4'); pane.host.isConnected=false; frames.shift()();
+        const detached=bottomCalls;
+        pane.host.isConnected=true; pane.host.state.pending=true; fitPane('%4');
+        const pendingAtStart=[bottomCalls,frames.length];
+        pane.host.state.pending=false; fitPane('%4'); pane.host.pending=true; frames.shift()();
+        const pendingAtFrame=bottomCalls;
+        pane.host.pending=false; pane.fit.fit=()=>{pane.host.pending=true}; fitPane('%4');
+        const pendingDuringFit=[bottomCalls,frames.length];
+        console.log(JSON.stringify({immediate,afterFrame,cancelled,scrolled,reflow,detached,pendingAtStart,pendingAtFrame,pendingDuringFit}));
+    """], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == {
+        "immediate": [1, 500, 1], "afterFrame": [2, 900, 2],
+        "cancelled": 3, "scrolled": [3, 10, 0], "reflow": [5, True], "detached": 6,
+        "pendingAtStart": [6, 0], "pendingAtFrame": 7, "pendingDuringFit": [7, 0],
+    }
+
+
+def test_repeated_layout_at_the_same_grid_does_not_send_another_resize():
+    html = COCKPIT.read_text(encoding="utf-8")
+    start = html.index("function fitPane(")
+    end = html.index("function fitVisible(", start)
+    done = subprocess.run(["node", "-e", html[start:end] + """
+        const pane={session:'Example',fit:{fit(){}},term:{cols:99,rows:32}};
+        const panes=new Map([['%4',pane]]);
+        const claimedSessions=new Set(['Example']);
+        const sessionClaimed=(sessions,name)=>sessions.has(name);
+        const captureHostScrollState=()=>null,restoreHostScrollState=()=>{},paintPaneBottomJump=()=>{};
+        const requests=[];
+        let disconnected=true;
+        const send=({cols,rows})=>{
+          requests.push([cols,rows]);
+          return !disconnected;
+        };
+        fitPane('%4');
+        disconnected=false;
+        fitPane('%4');
+        fitPane('%4');
+        pane.term.rows=33;
+        fitPane('%4');
+        fitPane('%4');
+        console.log(JSON.stringify(requests));
+    """], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == [[99, 32], [99, 32], [99, 33]]
+
+
+def test_snapshot_overflow_stops_automatic_attachment_for_only_the_affected_session():
+    html = COCKPIT.read_text(encoding="utf-8")
+    overflow = html[html.index("function terminalSnapshotOverflow("):html.index("function detachSession(")]
+    start = html.index("function requestAttach(")
+    request = html[start:html.index("function resetSession(", start)]
+    done = subprocess.run(["node", "-e", overflow + request + """
+        const attachedSessions=new Set(['other']);
+        const requestedSessions=new Set(['busy']);
+        const closedByBackend=new Set(['busy']);
+        const claimedSessions=new Set(['busy','other']);
+        const autoClaimed=new Set(['busy']);
+        const pendingAgentExits=new Set(),permissionRestarts=new Map(),manualDetached=new Set();
+        const availableSessions=new Map([['busy',{}],['other',{}]]);
+        const sessionGroups=new Map([['busy',{empty:{style:{}}}],['other',{empty:{style:{}}}]]);
+        const ensureSessionGroup=name=>sessionGroups.get(name);
+        const visibleErrors=[],events=[],requests=[];
+        const document={dispatchEvent:event=>events.push(event.detail.session)};
+        const CustomEvent=function(_name,event){this.detail=event.detail;};
+        const forgetSession=name=>{attachedSessions.delete(name);requestedSessions.delete(name);};
+        const setGroupState=(name,state)=>visibleErrors.push([name,state]);
+        const showToast=()=>{},refreshHeaderStats=()=>{},paneSessionAllowed=()=>true;
+        const occupiedSessions=()=>new Set([...attachedSessions,...requestedSessions]);
+        const MAX_ATTACHED_SESSIONS=8;
+        const send=payload=>{requests.push(payload.session);return true;};
+        const handled=terminalSnapshotOverflow({code:'TERMINAL_SNAPSHOT_OVERFLOW',session:'busy'});
+        const attempts=[requestAttach('busy',true),requestAttach('busy',true)];
+        const userRetry=requestAttach('busy',true,{}, {retrySnapshot:true});
+        console.log(JSON.stringify({handled,attempts,userRetry,requests,events,
+          attached:[...attachedSessions],claimed:[...claimedSessions]}));
+    """], capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == {
+        "handled": True, "attempts": [False, False], "userRetry": True,
+        "requests": ["busy"], "events": ["busy"], "attached": ["other"], "claimed": ["other"],
+    }

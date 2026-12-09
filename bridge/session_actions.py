@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from contextlib import contextmanager
 import re
 import secrets
 import time
 
-from aiohttp import ClientError, ClientTimeout, web
+from aiohttp import ClientConnectorError, ClientError, ClientTimeout, web
 
 COMPUTER = ("off", "view", "control")
 BROWSER = ("off", "temporary", "personal")
+PERSONAL_BROWSERS = ("chrome", "brave", "edge")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
 REVISION = re.compile(r"[0-9a-f]{64}\Z")
 INSTANCE = re.compile(r"[0-9a-f]{32}\Z")
+MAIL_INSTANCE = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\Z")
 REF = {"mail_instance_id", "mail_agent_id"}
 CONVERSATION = ("history_session_id", "harness_kind", "parent_state", "project_key",
                 "permission_managed_launch", "mail_instance_id", "mail_agent_id")
@@ -28,6 +32,7 @@ class Refused(ValueError):
     def __init__(self, message, *, stage="check", stopped=False, pending=False):
         super().__init__(message)
         self.stage, self.stopped, self.pending = stage, stopped, pending
+        self.launch_before = None
 
 
 class Revoked(Refused):
@@ -136,12 +141,37 @@ def _write_fields(revision):
     return {"expected_start": revision} if revision is not None else {}
 
 
+def action_outcome_pending(status, result, *, path):
+    if (status == 408 or status >= 500 or 300 <= status < 400
+            or result.get("resume_confirmation_pending") is True
+            or result.get("execution") == "unknown"):
+        return True
+    if 200 <= status < 300:
+        if type(result.get("ok")) is not bool:
+            return True
+        if path == "/api/exit":
+            actions = result.get("actions")
+            return (result.get("ok") is not True or result.get("stopped") is not True
+                    or isinstance(actions, list) and "exit-sent" in actions)
+    if path == "/api/exit" and status == 400:
+        # Older Telemetry reports unconfirmed command delivery as a plain error.
+        error = message(result.get("error"))
+        return (error.startswith("Cannot confirm /exit in the agent input.")
+                or error in {"unknown", "delivery_unknown", "FRESH_EXIT_OUTCOME_UNKNOWN"}
+                or result.get("error_code") == "FRESH_EXIT_OUTCOME_UNKNOWN")
+    return False
+
+
 class SessionActions:
-    def __init__(self, dashboard, *, fresh=False, announce_restart=None):
+    def __init__(self, dashboard, *, fresh=False, announce_restart=None, on_session_change=None,
+                 audit=None):
         self.dashboard = dashboard
         self.fresh = fresh
         self.announce_restart = announce_restart
+        self.on_session_change = on_session_change
+        self.audit = audit
         self.active = {}
+        self._forwarded_changes = Counter()
         self.restart_ids = {}
         self.recent = {}
 
@@ -150,13 +180,50 @@ class SessionActions:
         self.recent = {name:item for name,item in self.recent.items() if item[0] > now}
         return dict(active=dict(self.active), outcomes={name:item[1] for name,item in self.recent.items()})
 
+    def changing_sessions(self):
+        return self.active.keys() | self._forwarded_changes.keys()
+
+    def _notify_session_change(self, name, **outcome):
+        if self.on_session_change is not None:
+            return self.on_session_change(name, **outcome)
+
+    @contextmanager
+    def track_forwarded_change(self, name):
+        self._forwarded_changes[name] += 1
+        before = None
+        pending = False
+
+        def mark_pending():
+            nonlocal pending
+            pending = True
+
+        try:
+            before = self._notify_session_change(name)
+            yield mark_pending
+        except asyncio.CancelledError:
+            mark_pending()
+            raise
+        finally:
+            self._forwarded_changes[name] -= 1
+            if not self._forwarded_changes[name]:
+                del self._forwarded_changes[name]
+            self._notify_session_change(name, before=before, pending=pending)
+
     async def _announce(self, name, operation, state, result=None):
         if self.announce_restart is not None:
             await self.announce_restart(dict(type="session-action-restart", session=name,
                                              operation=operation, state=state, result=result))
 
-    async def row(self, name, ref=None):
-        answer = await self.dashboard("/api/agents", timeout=12)
+    async def row(self, name, ref=None, *, live=False):
+        if live:
+            try:
+                answer = await self.dashboard("/api/agents?scope=live", timeout=12)
+                if not isinstance(answer, dict) or not isinstance(answer.get("agents"), list):
+                    raise ValueError("Invalid roster")
+            except (ClientError, ValueError, TypeError, KeyError, AttributeError):
+                answer = await self.dashboard("/api/agents", timeout=12)
+        else:
+            answer = await self.dashboard("/api/agents", timeout=12)
         candidates = [row for row in answer["agents"] if row.get("name") == name
                       and (not self.fresh or all(row.get(k) == v for k, v in (ref or {}).items()))]
         if len(candidates) > 1:
@@ -164,10 +231,12 @@ class SessionActions:
         row = candidates[0] if candidates else None
         return row if row and all(row.get(k) == v for k, v in (ref or {}).items()) else None
 
-    async def _require_row(self, name, ref):
+    async def _require_row(self, name, ref, *, live=False):
         for retry in (False, True):
             try:
-                row = await self.row(name, ref)
+                row = await self.row(name, ref, live=live)
+                if row is None and live and not self.fresh:
+                    row = await self.row(name, ref)
                 if row:
                     return row
                 problem = "The session could not be found in Telemetry"
@@ -184,19 +253,26 @@ class SessionActions:
             raise Revoked("Send from phone was turned off", stage=stage)
         try:
             result = await self.dashboard(path, payload, timeout=timeout)
-        except (OSError, ClientError, TimeoutError, KeyError, ValueError):
+        except (OSError, ClientError, TimeoutError, KeyError, ValueError) as error:
             raise Refused("Telemetry did not return a result. Check the session before trying again",
-                          stage=stage) from None
+                          stage=stage, pending=not isinstance(error, ClientConnectorError)
+                          and payload.get("check_only") is not True) from None
         if result.get("ok") is not True:
             raise Refused(message(result.get("error")) or "Telemetry refused the action", stage=stage,
-                          pending=result.get("resume_confirmation_pending") is True)
+                          pending=payload.get("check_only") is not True
+                          and result.get("resume_confirmation_pending") is True)
         return result
 
     async def _wait_stopped(self, original, ref, permission):
         deadline = time.monotonic() + WAIT_SECONDS
         while (remaining := deadline - time.monotonic()) > 0:
             try:
-                row = await asyncio.wait_for(self.row(original["name"], ref), remaining)
+                row = await asyncio.wait_for(self.row(original["name"], ref, live=not permission), remaining)
+                if row is None and not permission and not self.fresh:
+                    # Live scope omits legacy finished terminals. Confirm the
+                    # disappearance before treating an Exit as complete.
+                    row = await asyncio.wait_for(self.row(original["name"], ref),
+                                                 max(0, deadline - time.monotonic()))
             except Refused:
                 raise
             except (OSError, ClientError, TimeoutError, KeyError, ValueError):
@@ -221,7 +297,7 @@ class SessionActions:
             ):
                 return row
             await asyncio.sleep(min(WAIT_STEP, max(0, deadline - time.monotonic())))
-        raise Refused("Exit was requested; the roster did not confirm that the session stopped", stage="wait")
+        raise Refused("Exit was requested; the roster did not confirm that the session stopped", stage="wait", pending=True)
 
     async def _stop(self, original, ref, authorized, *, history=None, permission=False):
         payload = {"session": original["name"], **(ref if self.fresh else {}), **_write_fields(start(original))}
@@ -234,14 +310,17 @@ class SessionActions:
         version = await self.dashboard("/api/version", timeout=5)
         return version.get("api", 0) >= LAUNCH_PROOF_API and version.get("session_action_revision") is True
 
-    async def _change(self, row, ref, authorized, changes, api):
+    async def _change(self, row, ref, authorized, changes, api, personal_browser=None):
         effect = "restart" if row.get("running") is True else "resume"
         # A same-value change is a restart with the current permissions, not an error.
+        use_browser_preflight = (personal_browser is not None or (
+            api >= 72 and changes.get("browser_mode") == "personal" and row.get("browser_mode") == "personal"))
         for action, value in changes.items():
             current = setting(row, permission_key(action), fresh=self.fresh, legacy_api=api)
-            if value in (current.get("unavailable") or {}):
+            check_browser = use_browser_preflight and action == "browser_mode"
+            if not check_browser and value in (current.get("unavailable") or {}):
                 raise Refused(current["unavailable"][value])
-            invalid = (action == "browser_mode" and value not in current["options"]
+            invalid = (action == "browser_mode" and not check_browser and value not in current["options"]
                        or action == "browser_use" and api >= 54)
             if current["reason"] or invalid:
                 raise Refused(current["reason"] or "This setting is no longer available")
@@ -252,6 +331,8 @@ class SessionActions:
         if not history or row.get("history_binding") != "bound":
             raise Refused("No verified conversation")
         permission = {"history_session_id": history, **changes}
+        if personal_browser:
+            permission["personal_browser"] = personal_browser
         if row.get("permission_managed_launch") is True:
             permission["adopt"] = True
         jump = {"session": row["name"], "open": False, "open_terminal": False, "permission": permission}
@@ -260,6 +341,7 @@ class SessionActions:
         if proof_required and initial_start is None:
             raise Refused("This launch could not be verified")
         checked_restart = api >= 46 or proof_required or combined
+        stopped = row
         if effect == "restart" and checked_restart:
             checked = await self._write(authorized, "/api/jump",
                                         {**jump, "check_only": True, **_write_fields(initial_start)},
@@ -280,7 +362,7 @@ class SessionActions:
             for action, value in changes.items():
                 stopped_setting = setting(stopped, permission_key(action), legacy_api=api)
                 if stopped_setting["effect"] != "resume" or (
-                    action == "browser_mode" and value not in stopped_setting["options"]
+                    action == "browser_mode" and not use_browser_preflight and value not in stopped_setting["options"]
                 ):
                     raise Refused(stopped_setting["reason"] or "This setting is no longer available",
                                   stage="resume", stopped=True)
@@ -301,6 +383,7 @@ class SessionActions:
             raise
         except Refused as error:
             error.stopped = effect == "restart"
+            error.launch_before = (start(stopped), False)
             raise
         if result.get("action") != "resumed" or result.get("tools_changed") is not True:
             raise Refused("Telemetry did not confirm the new permissions", stage="resume",
@@ -308,14 +391,15 @@ class SessionActions:
         return dict(ok=True, result="restarted" if effect == "restart" else "resumed", warning=message(result.get("warning")))
 
     async def run(self, name, action, value=None, *, ref=None, original=None, desktop_expected=None,
-                  authorized=lambda:True, api=LAUNCH_PROOF_API, history=None):
+                  authorized=lambda:True, api=LAUNCH_PROOF_API, history=None, personal_browser=None):
         if name in self.active:
             return dict(ok=False, error="A session action is already running", stage="check")
         self.active[name] = "checking"
         self.recent.pop(name, None)
-        result = None
+        before = result = None
         try:
-            row = await self._require_row(name, ref)
+            before = self._notify_session_change(name)
+            row = await self._require_row(name, ref, live=action in {"exit", "effort"})
             if original is not None and not same(original, row, TARGET):
                 raise Refused("The session changed. Refresh to continue")
             if desktop_expected and any(row.get(key) != value for key, value in desktop_expected.items()):
@@ -323,6 +407,8 @@ class SessionActions:
             if (action != "exit" and desktop_expected is not None and start(row)
                     and start(desktop_expected) != start(row)):
                 raise Refused("This launch could not be verified")
+            if type(row.get("running")) is bool:
+                before = (start(row), row["running"])
             if action == "exit":
                 if not exitable(row, self.fresh):
                     raise Refused("Exit is unavailable for this session")
@@ -363,13 +449,18 @@ class SessionActions:
                     for key in map(permission_key, changes)
                 ):
                     raise Refused("The permission changed. Refresh to continue")
-                result = await self._change(row, ref or {}, authorized, changes, api)
+                result = await self._change(row, ref or {}, authorized, changes, api, personal_browser)
             return result
         except Refused as error:
+            before = error.launch_before or before
+            if action == "exit" and error.stage == "check" and self.audit is not None:
+                self.audit("exit", name, "refused", str(error))
             result = dict(ok=False, error=str(error), stage=error.stage, stopped=error.stopped,
                           resume_confirmation_pending=error.pending)
             return result
         except (OSError, ClientError, TimeoutError, KeyError, TypeError, ValueError):
+            if action == "exit" and self.audit is not None:
+                self.audit("exit", name, "refused", "Could not verify the session in Telemetry")
             return dict(ok=False, error="Could not verify the session in Telemetry", stage="check")
         finally:
             phase = self.active[name]
@@ -385,6 +476,8 @@ class SessionActions:
                         await self._announce(name, operation, "finished", outcome["result"])
             finally:
                 del self.active[name]
+                self._notify_session_change(name, before=before,
+                                            pending=(result or {}).get("resume_confirmation_pending") is True)
 
 
 async def dashboard_request(session, origin, audit, path, payload=None, *, timeout):
@@ -399,6 +492,9 @@ async def dashboard_request(session, origin, audit, path, payload=None, *, timeo
             if (not isinstance(value, dict) or 300 <= response.status < 400
                     or not response.ok and (payload is None or value.get("ok") is True)):
                 raise ValueError("Invalid Telemetry response")
+            if (payload is not None and payload.get("check_only") is not True
+                    and action_outcome_pending(response.status, value, path=path)):
+                value = {**value, "resume_confirmation_pending": True}
             if exit_request:
                 accepted = response.ok and value.get("ok") is True
                 audit("exit", recipient, "accepted" if accepted else "refused", None if accepted else message(value.get("error")))
@@ -415,7 +511,7 @@ ACTIONS_KEY = web.AppKey("session_actions", SessionActions)
 def _desktop_ref(body):
     ref = {key:body[key] for key in REF if key in body}
     if ref and (set(ref) != REF or not isinstance(ref["mail_instance_id"], str)
-                or INSTANCE.fullmatch(ref["mail_instance_id"]) is None
+                or MAIL_INSTANCE.fullmatch(ref["mail_instance_id"]) is None
                 or type(ref["mail_agent_id"]) is not int or ref["mail_agent_id"] < 1):
         raise ValueError("Invalid Mail identity")
     return ref
@@ -440,20 +536,28 @@ async def desktop_action(request):
         body = await _body(request)
         name, action, value, api = (body.get(key) for key in ("session", "action", "value", "api"))
         expected = body.get("expected")
-        if (set(body) != {"session", "action", "value", "api", "expected"}
+        browser = body.get("personal_browser")
+        if (set(body) - {"personal_browser"} != {"session", "action", "value", "api", "expected"}
                 or not isinstance(name, str) or NAME.fullmatch(name) is None
                 or action in {"exit", "resume"} or not valid_action(action, value)
                 or type(api) is not int or api < 45
                 or not isinstance(expected, dict) or set(expected) - set(TARGET)):
             raise ValueError("Invalid session action request")
+        if "personal_browser" in body and (
+                api < 72 or browser not in PERSONAL_BROWSERS
+                or not (action == "browser_mode" and value == "personal"
+                        or action == "permissions" and value["browser_mode"] == "personal")):
+            raise ValueError("Invalid My Browser selection")
     except (ValueError, TypeError) as error:
         return _http_result(dict(ok=False, error=message(str(error))))
-    return _http_result(await request.app[ACTIONS_KEY].run(name, action, value,
-                                                         desktop_expected=expected, api=api))
+    return _http_result(await request.app[ACTIONS_KEY].run(
+        name, action, value, desktop_expected=expected, api=api,
+        **({"personal_browser": browser} if browser else {})))
 
 
 async def desktop_exit(request):
     service = request.app[ACTIONS_KEY]
+    name = None
     try:
         body = await _body(request)
         name = body.get("session")
@@ -473,7 +577,12 @@ async def desktop_exit(request):
         if not isinstance(name, str) or NAME.fullmatch(name) is None:
             raise ValueError("Invalid session name")
     except (ValueError, TypeError, ClientError, OSError, TimeoutError, KeyError) as error:
-        return _http_result(dict(ok=False, error=message(str(error)) or "Could not verify the session"))
+        reason = message(str(error)) or "Could not verify the session"
+        # The request never reached Telemetry, so dashboard_request could not
+        # write its usual audit line. Keep the refusal with its reason here.
+        if service.audit is not None:
+            service.audit("exit", name if isinstance(name, str) else None, "refused", reason)
+        return _http_result(dict(ok=False, error=reason))
     result = await service.run(name, "exit", ref=ref, api=0, history=history,
                                desktop_expected={"session_action_revision":expected} if expected else None)
     # The desktop already keeps the row/tab while waiting and reports a slow roster.

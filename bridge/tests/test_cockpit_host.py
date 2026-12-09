@@ -321,8 +321,8 @@ def test_the_shortcuts_are_wired_to_the_page_and_the_terminal():
 
 def test_fresh_output_gap_uses_actual_caller_to_stop_only_affected_session_and_reattach():
     html = COCKPIT.read_text(encoding="utf-8")
-    names = ('setGroupState', 'forgetSession', 'freshOutputIncomplete',
-             'requestAttach', 'resetSession', 'handle', 'connect')
+    names = ('setGroupState', 'forgetSession', 'terminalSnapshotOverflow', 'freshOutputIncomplete',
+             'requestAttach', 'resetSession', 'handle', 'connect', 'noteStartupSocketState')
     functions = []
     for name in names:
         match = re.search(r'function '+name+r'\([^\n]*\)\{.*?\n\}', html, re.DOTALL)
@@ -335,6 +335,8 @@ def test_fresh_output_gap_uses_actual_caller_to_stop_only_affected_session_and_r
         functions.append(declaration.group(0))
     script = r'''
 const groups=new Map(),sessionGroups=groups,panes=new Map(),sent=[],toasts=[],links=[];
+const startupLoadingState={done:true};function renderStartupLoading(){}
+const remoteTabs=new Map();
 const attachedSessions=new Set(),requestedSessions=new Set(),availableSessions=new Map([['Alpha',{}],['Beta',{}]]);
 const manualDetached=new Set(),paneWindows=new Set(),selectedPaneBySession=new Map();
 const closedByBackend=new Set();
@@ -354,14 +356,18 @@ function renderStage(){} function refreshHeaderStats(){} function refreshSession
 function showToast(message,isError){toasts.push({message,isError});}
 function paneSessionAllowed(){return true;} function occupiedSessions(){return new Set([...attachedSessions,...requestedSessions]);}
 function activeSession(){return null;} function send(payload){sent.push(payload);return true;}
-function createPane(session,meta){panes.set(meta.paneId,{session});}
-function focusSession(){} function focusSplitSession(){} function applyAutoClaims(){}
+function panesInSession(session){return [...panes.values()].filter(pane=>pane.session===session);}
+function createPane(session,meta){panes.set(meta.paneId,{session,meta});}
+function focusSession(){return true;} function focusSplitSession(){} function applyAutoClaims(){}
 const MAX_ATTACHED_SESSIONS=12;
 const events={};let socket=null;const wsUrl='private';
 const composerAttaching=new Map();
+let promptRefreshes=0;
+const promptCard={refresh(){promptRefreshes++;}};
 const document={dispatchEvent(){}};
 class CustomEvent{constructor(type,options){this.type=type;this.detail=options.detail;}}
 function cancelComposerAcks(){}
+function closePromptSendMenu(){}
 class WebSocket{addEventListener(name,fn){events[name]=fn;}}
 function setLink(...args){links.push(args);} function scheduleFit(){} function scheduleReconnect(){}
 function reset(session,generation){handle({type:'reset',session,incarnation:'i',attachGeneration:generation,panes:[{paneId:session+'-pane'}]});}
@@ -391,6 +397,7 @@ const approvalEvents=[];
 readerApproval={receive:msg=>approvalEvents.push(msg.state),disconnected:()=>approvalEvents.push('disconnected')};
 handle({type:'approval',state:'ready'});connect();events.close({code:1006});
 if(JSON.stringify(approvalEvents)!==JSON.stringify(['ready','disconnected']))throw Error('approval lifecycle not forwarded');
+if(promptRefreshes!==2)throw Error('approval did not refresh the composer');
 console.log(JSON.stringify({gapVisible:true,reattach:true,oldErrorIgnored:true,otherSessionPreserved:true,transportFailureClosed:true,approvalLifecycle:true}));
 '''
     done = subprocess.run(['node', '-e', '\n'.join(functions)+'\n'+script],

@@ -30,7 +30,8 @@ let currentAgents=[],liveAgents=[],miniPositions=new Map(),planetPositions=new M
 const commPairs=new Map(),observedConnections=new Map();
 let commRefreshTimer=null,planetarium=null,planetSvg=null,planetMotion=null;
 const miniMotion={spawnEdges:[]};
-const keepMailLinks=true,historyPairs=new Map();
+const keepMailLinks=true,historyPairs=new Map(),telemetrySim={mounted:false};
+function peerPreviewEnabled(){return false;}
 const miniAppearance={ringGap:4};
 const MINI_PORTRAIT_CLEARANCE=17;
 const requests=[],events=[],handlers=new Map();
@@ -90,6 +91,13 @@ function roster(names){currentAgents=names.map(name=>({name,act_state:'work'}));
   document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));}
 function mail(from,to,age=0){document.dispatchEvent(new CustomEvent('oc:mail',{
   detail:{messages:[{sender:from,recipients:[to],ts:clock-age}]}}));}
+function lineageScreenLayout(){
+  // The full screen is bridge/lineage_view.js (upstream #528): parents above
+  // children, agents without a family small below the line; Mail is not laid out.
+  const plan=OrreryLineage.layout(liveAgents.map(agent=>agent.name),lineageParent);
+  return {width:plan.width,height:plan.height,dimensions:PLANET,roots:plan.roots,loners:plan.loners,
+    positions:[...plan.positions].map(([name,p])=>({name,x:p.x,y:p.y,loner:p.loner}))};
+}
 function layout(surface='MINI'){
   const dimensions=surface==='MINI'?MINI:PLANET;
   const result=layoutAgents(liveAgents,dimensions);
@@ -124,7 +132,9 @@ def run_js(script):
         section(view, "document.addEventListener('oc:agents'", "document.addEventListener('oc:agent-action'"),
         section(cockpit, "async function pollGraph(){", "function assignLineageHues("),
     ]
-    program = HARNESS + "\n" + "\n".join(snippets)
+    # The harness declares its own `window`; load lineage_view.js after it.
+    program = (HARNESS + "\nconst OrreryLineage=require(%s);\n" % json.dumps(str(BRIDGE / "lineage_view.js"))
+               + "\n".join(snippets))
     program += "\n(async()=>{" + script + "})().then(value=>console.log(JSON.stringify(value)))"
     program += ".catch(error=>{console.error(error.stack);process.exitCode=1;});"
     result = subprocess.run([NODE], input=program, text=True, capture_output=True, timeout=20)
@@ -162,14 +172,24 @@ class NetworkConnectivityTests(unittest.TestCase):
           lineageParent=new Map([['LivelyCurie','PlumEdison'],['MistyPauling','PlumEdison']]);
           communicationEdges=['AstuteKepler','BriskMaxwell','JadeEinstein'].map(target=>({source:'PlumEdison',target}));
           roster(['PlumEdison','LivelyCurie','MistyPauling','AstuteKepler','BriskMaxwell','JadeEinstein']);
-          return {mini:layout(),planet:layout('PLANET'),lines:lines(),spawn:spawnLines()};
+          return {mini:layout(),planet:lineageScreenLayout(),lines:lines(),spawn:spawnLines()};
         """)
         expected = sorted(["PlumEdison", "LivelyCurie", "MistyPauling", "AstuteKepler", "BriskMaxwell", "JadeEinstein"])
-        for surface in (result["mini"], result["planet"]):
-            self.assertEqual(surface["components"], [expected])
-            self.assertEqual(surface["singletons"], [])
-            self.assertEqual(sorted(surface["parentOf"]), [["LivelyCurie", "PlumEdison"], ["MistyPauling", "PlumEdison"]])
-            self.assertEqual(len({p["component"] for p in surface["positions"]}), 1)
+        surface = result["mini"]
+        self.assertEqual(surface["components"], [expected])
+        self.assertEqual(surface["singletons"], [])
+        self.assertEqual(sorted(surface["parentOf"]), [["LivelyCurie", "PlumEdison"], ["MistyPauling", "PlumEdison"]])
+        self.assertEqual(len({p["component"] for p in surface["positions"]}), 1)
+        # Lineage full screen: Mail does not join families, so the two children
+        # hang under the root and the three Mail-only agents stay small below,
+        # with every one of the six on the screen exactly once.
+        planet = result["planet"]
+        self.assertEqual(planet["roots"], ["PlumEdison"])
+        self.assertEqual(sorted(planet["loners"]), ["AstuteKepler", "BriskMaxwell", "JadeEinstein"])
+        self.assertEqual(sorted(p["name"] for p in planet["positions"]), expected)
+        spots = {p["name"]: p for p in planet["positions"]}
+        self.assertEqual(spots["LivelyCurie"]["y"], spots["MistyPauling"]["y"])
+        self.assertGreater(spots["LivelyCurie"]["y"], spots["PlumEdison"]["y"])
         self.assertEqual(len(result["lines"]), 3)
         self.assertEqual(len(result["spawn"]), 2)
 
@@ -377,7 +397,8 @@ class NetworkConnectivityTests(unittest.TestCase):
               communicationEdges=[{source:names[4],target:names[19]}];
             }
             roster(names);
-            for(const surface of ['MINI','PLANET'])cases.push({shape,surface,...layout(surface)});
+            cases.push({shape,surface:'MINI',...layout('MINI')});
+            cases.push({shape,surface:'PLANET',...lineageScreenLayout()});
             const ringDimensions={...MINI,width:1100,height:850,captionWidths:new Map(),nodeScale:1};
             const network=telemetryMiniLayout(telemetryNetworkSubset(liveAgents,names[0],3),names[0],ringDimensions);
             cases.push({shape,surface:'NETWORK',width:network.width,height:network.height,dimensions:ringDimensions,

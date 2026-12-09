@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from test_cockpit_tour import tour_browser
+from test_cockpit_tour import BRIDGE, node, tour_browser
 from test_deepseek_usage import usage_dom
 
 CLAUDE = dict(provider='claude', status='ok', observed_at=1792370000, buckets=[
@@ -49,19 +49,122 @@ def rows(evaluate):
     }))""")
 
 
+def usage_node(script):
+    html = (BRIDGE / 'cockpit.html').read_text(encoding='utf-8')
+    start = html.index('const USAGE_WARN=')
+    end = html.index("document.getElementById('settingsPopover').addEventListener", start)
+    return node("const window={addEventListener(){},matchMedia:()=>({matches:true})};\n" + html[start:end] + script)
+
+
+@pytest.mark.parametrize('older_stage', ['response', 'json', 'error'])
+def test_usage_poll_ignores_an_older_result_after_a_newer_poll_starts(older_stage):
+    result = usage_node('const olderStage=' + json.dumps(older_stage) + ';' + """
+      const pending=[], paints=[];
+      global.fetch=(url)=>new Promise((resolve,reject)=>pending.push({url,resolve,reject}));
+      const document={getElementById:()=>({matches:()=>true})};
+      renderUsageSettings=()=>{};
+      renderUsagePill=()=>paints.push(usageData.providers[0].windows[0].remaining_percent);
+      renderUsagePopover=()=>{};
+      const snapshot=(status,remaining)=>({providers:[{provider:'claude',observed_at:190,windows:[{
+        value_status:status,remaining_percent:remaining,observed_at:190,resets_at:200}]}]});
+      const reply=data=>({ok:true,json:async()=>data});
+      (async()=>{
+        const before=snapshot('current',86);
+        usageData=before;
+        const older=pollUsage(false);
+        let finishJson;
+        if(olderStage==='json'){
+          const body=new Promise(resolve=>{finishJson=resolve;});
+          pending[0].resolve({ok:true,json:()=>body});
+          await Promise.resolve();
+        }
+        const newer=pollUsage(true);
+        if(olderStage==='error'){
+          pending[0].reject(new Error('old request failed'));
+          await older;
+        }
+        pending[1].resolve(reply(snapshot('unknown',null)));
+        await newer;
+        if(olderStage==='response')pending[0].resolve(reply(before));
+        if(olderStage==='json')finishJson(before);
+        await older;
+        console.log(JSON.stringify({urls:pending.map(p=>p.url),paints,window:usageData.providers[0].windows[0]}));
+      })();
+    """)
+    assert result == {
+        'urls': ['/telemetry/usage', '/telemetry/usage?refresh=1'],
+        'paints': [None],
+        'window': {'value_status': 'unknown', 'remaining_percent': None, 'observed_at': 190, 'resets_at': 200},
+    }
+
+
+def test_stale_provider_marks_all_known_detail_rows_previous_without_countdowns():
+    result = usage_node("""
+      class Element {
+        constructor(){
+          this.children=[];this.parts=new Map();this.attrs={};this.childrenClasses=new Set();
+          this.classList={add:c=>this.childrenClasses.add(c),toggle:(c,on)=>{
+            if(on)this.childrenClasses.add(c);else this.childrenClasses.delete(c);
+          }};
+          this.style={setProperty(){}};
+        }
+        get childElementCount(){return this.children.length;}
+        appendChild(el){this.children.push(el);}
+        append(...els){this.children.push(...els);}
+        prepend(el){this.children.unshift(el);}
+        querySelector(name){
+          if(!this.parts.has(name))this.parts.set(name,new Element());
+          return this.parts.get(name);
+        }
+        setAttribute(name,value){this.attrs[name]=value;}
+      }
+      const document={createElement:()=>new Element()};
+      Date.now=()=>201000;
+      const current={id:'five_hour',label:'5h',remaining_percent:86,window_seconds:18000,
+        value_status:'current',observed_at:190,resets_at:200};
+      const future={id:'weekly',label:'7d',remaining_percent:63,window_seconds:604800,resets_at:240};
+      const unknown={id:'unknown',label:'Other',value_status:'unknown',resets_at:170};
+      const extra={id:'extra',label:'7d',extra:true,limit:'Other models',remaining_percent:100,resets_at:240};
+      function read(status){
+        const row=usageProviderRow({provider:'claude',status,observed_at:190,windows:[current,future,unknown,extra]});
+        const [dial,body]=row.children;
+        return {dial:dial.title,label:row.attrs['aria-label'],bars:body.children[1].children.map(bar=>({
+          value:bar.querySelector('.up-bar-pct').textContent,when:bar.querySelector('.up-bar-when').textContent,
+          title:bar.title,style:bar.className
+        }))};
+      }
+      console.log(JSON.stringify({fallback:read('stale'),live:read('ok'),atReset:usageUntil(201)}));
+    """)
+    fallback, live = result['fallback'], result['live']
+    assert [(r['value'], r['when']) for r in fallback['bars']] == [
+        ('86%', 'Previous'), ('63%', 'Previous'), ('—', 'Unknown'), ('100%', 'Previous'),
+    ]
+    assert all('up-previous' in r['style'] and 'previous value' in r['title']
+               for r in fallback['bars'] if r['when'] == 'Previous')
+    assert 'previous value' in fallback['dial'] and 'previous value' in fallback['label']
+    assert all('reset' not in part for part in [fallback['dial'], fallback['label'],
+                                                *(r['title'] for r in fallback['bars'])])
+    assert live['bars'][0]['when'] == '' and 'reset' not in live['bars'][0]['title']
+    assert live['bars'][1]['when'] == '1m' and 'resets in 1m' in live['label']
+    assert result['atReset'] == ''
+
+
 def test_the_closest_window_owns_the_dial_and_every_window_gets_a_bar(tour_browser):
     _, evaluate = tour_browser
+    evaluate(f"Date.now=()=>{CLAUDE['observed_at'] * 1000}")
     usage_dom(evaluate, payload(CLAUDE, CODEX))
     got = rows(evaluate)
     assert [r['name'] for r in got] == ['Claude', 'Codex']
     assert (got[0]['name'], got[0]['dial'], got[0]['arc']) == ('Claude', '12%', '12')
     # The dial's own window is a bar too, in its place on the window axis.
     assert (got[0]['bars'], got[0]['pcts']) == (['5h', 'Weekly'], ['12%', '63%'])
-    assert got[0]['missing'] is False and got[0]['tier'] == 'tier-low'
+    # 12% left with 15.7% of the 5h window remaining is within pace (delta > -5).
+    assert got[0]['missing'] is False and got[0]['tier'] == 'tier-ok'
     # Codex: the weekly window is closer than the five-hour one, so it leads.
     assert got[1]['dial'] == '41%'
     assert got[1]['bars'] == ['5h', 'Weekly', 'Spark'] and got[1]['pcts'] == ['88%', '41%', '100%']
-    assert got[1]['tier'] == 'tier-warn'
+    # 41% left with 13.2% of the 7d window remaining is ahead of pace.
+    assert got[1]['tier'] == 'tier-ok'
     # The row says which window it leads with, and nothing else.
     assert got[0]['label'].startswith('Claude, 5h at 12 percent left, resets in ')
     assert got[1]['label'].startswith('Codex, Weekly at 41 percent left, resets in ')
@@ -73,68 +176,63 @@ def test_a_fresh_reading_does_not_say_when_it_was_read(tour_browser):
     assert [r['asof'] for r in rows(evaluate)] == [[], []]
 
 
-def test_only_current_quota_can_bind_the_pill_and_dial(tour_browser):
-    _, evaluate = tour_browser
-    now = int(time.time())
-    current = dict(id='five_hour', label='5h', remaining_percent=86, value_status='current',
-                   observed_at=now, resets_at=now + 600)
-    previous = dict(id='fable', label='Fable', remaining_percent=8, value_status='previous',
-                    observed_at=now - 120, resets_at=now + 900)
-    unknown = dict(id='haiku', label='Haiku', value_status='unknown', observed_at=now - 300)
-    expired = dict(id='weekly', label='Weekly', remaining_percent=3, value_status='previous',
-                   observed_at=now - 600, resets_at=now - 1)
-
-    def render(*windows):
-        usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=now, buckets=list(windows))))
-        return rows(evaluate)[0], evaluate("""(()=>{
-          const slot=document.querySelector('#usageBtn [data-provider="claude"]');
-          return {value:slot.querySelector('b').textContent,title:slot.title,
-            noRing:slot.classList.contains('none'),warning:slot.matches('.low,.warn'),
-            history:slot.querySelector('.up-history')?.textContent||null,
-            label:document.getElementById('usageBtn').getAttribute('aria-label')};
-        })()""")
-
-    detail, compact = render(current, previous, unknown, expired)
-    assert (detail['dial'], detail['tier']) == ('86%', 'tier-ok')
-    assert detail['bars'] == ['5h', 'Fable', 'Haiku', 'Weekly']
-    assert detail['pcts'] == ['86%', '8%', '—', '—']
-    assert detail['whens'][1:] == ['Previous', 'Unknown', 'Unknown']
-    assert compact['value'] == '86%' and not compact['noRing'] and not compact['warning']
-    assert compact['history'] == '+ previous'
-    assert 'Fable: previous, 8% left, observed ' in compact['title']
-    assert 'Weekly: unknown' in compact['label']
-    assert evaluate("document.querySelector('#usageDials .up-bar:nth-child(3) b')===null")
-
-    detail, compact = render(previous, unknown)
-    assert (detail['dial'], detail['arc'], detail['pcts']) == ('?', None, ['8%', '—'])
-    assert compact['value'] == 'Previous' and compact['noRing'] and not compact['warning']
-    assert compact['history'] is None
-    assert 'Fable: previous' in compact['label']
-
-    detail, compact = render(unknown)
-    assert (detail['dial'], detail['arc'], detail['pcts']) == ('?', None, ['—'])
-    assert compact['value'] == '—' and compact['noRing']
-
-
-def test_cockpit_marks_current_window_previous_when_usage_fetch_fails(tour_browser):
-    _, evaluate = tour_browser
-    now = int(time.time())
-    usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=now, buckets=[
-        dict(id='five_hour', label='5h', remaining_percent=32, resets_at=now + 600,
-             observed_at=now, value_status='current'),
+@pytest.mark.parametrize('theme,width', [('dark', 1280), ('light', 390)])
+def test_mixed_freshness_prefers_current_and_marks_historical_windows(tour_browser, theme, width):
+    client, evaluate = tour_browser
+    client.call('Emulation.setDeviceMetricsOverride', width=width, height=860, deviceScaleFactor=1, mobile=False)
+    evaluate(f"OrreryColorTheme.setPreference({json.dumps(theme)})")
+    usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=200, buckets=[
+        dict(id='five_hour', label='5h', remaining_percent=86, value_status='current', observed_at=200),
+        dict(id='model-fable', label='Fable', remaining_percent=60, value_status='previous', observed_at=100,
+             resets_at=150),
+        dict(id='model-opus', label='Opus', remaining_percent=0, value_status='unknown', observed_at=80),
+        dict(id='weekly', label='7d', remaining_percent=90),
     ])))
-    state = evaluate("""(async()=>{
-      const original=window.fetch;
-      window.fetch=(input,opts)=>String(input).startsWith('/telemetry/usage')
-        ?Promise.reject(new Error('offline')):original(input,opts);
-      try{
-        await pollUsage(true);
-        const p=usageData.providers[0];
-        return {provider:p.status,window:p.windows[0].value_status,
-          compact:document.querySelector('#usageBtn [data-provider="claude"] b').textContent};
-      }finally{window.fetch=original;}
+
+    got = evaluate("""(()=>{
+      const pop=document.getElementById('usagePopover');pop.showPopover();
+      usageClock=ts=>'time-'+ts;
+      renderUsagePill();renderUsagePopover();
+      const slot=document.querySelector('#usageBtn [data-provider="claude"]');
+      const bars=[...pop.querySelectorAll('.up-bar')];
+      const flags=bars.map(row=>row.querySelector('.up-bar-when'));
+      const reading={theme:OrreryColorTheme.resolved, pill:slot.textContent, pillTitle:slot.title,
+        dial:pop.querySelector('.up-num').textContent, dialTitle:pop.querySelector('.up-dial').title,
+        bars:bars.map(row=>[row.querySelector('.up-bar-name').textContent,
+          row.querySelector('.up-bar-pct').textContent, row.querySelector('.up-bar-when').textContent,
+          !!row.querySelector('.up-bar-meter b')]), previousTitle:bars[1].title, unknownTitle:bars[2].title,
+        fits:flags.every(flag=>flag.scrollWidth<=flag.clientWidth),
+        neutral:getComputedStyle(bars[1].querySelector('b')).backgroundColor!==
+          getComputedStyle(bars[0].querySelector('b')).backgroundColor};
+      pop.hidePopover();return reading;
     })()""")
-    assert state == {'provider': 'stale', 'window': 'previous', 'compact': 'Previous'}
+    assert got['theme'] == theme and got['fits'] and got['neutral']
+    assert got['pill'] == got['dial'] == '86%'
+    assert got['bars'] == [['5h', '86%', '', True], ['Fable', '60%', 'Previous', True],
+                           ['Opus', '—', 'Unknown', False], ['7d', '90%', '', True]]
+    assert 'time-200' in got['dialTitle'] and 'previous value' not in got['dialTitle']
+    assert 'previous value' in got['previousTitle'] and 'time-100' in got['previousTitle']
+    assert 'reset' not in got['previousTitle'] and '0%' not in got['unknownTitle']
+    assert 'current value unknown' in got['unknownTitle'] and 'time-80' in got['unknownTitle']
+    assert got['previousTitle'] in got['pillTitle'] and got['unknownTitle'] in got['pillTitle']
+
+
+def test_only_previous_and_only_unknown_windows_are_distinct(tour_browser):
+    _, evaluate = tour_browser
+    usage_dom(evaluate, payload(
+        dict(provider='claude', status='ok', observed_at=200, buckets=[
+            dict(id='five_hour', label='5h', remaining_percent=10, value_status='previous', observed_at=100)]),
+        dict(provider='codex', status='stale', observed_at=80, buckets=[
+            dict(id='weekly', label='7d', value_status='unknown', observed_at=80)]),
+    ))
+    got = rows(evaluate)
+    assert (got[0]['dial'], got[0]['whens'], got[0]['arc']) == ('10%', ['Previous'], '10')
+    assert 'previous value' in got[0]['label']
+    assert (got[1]['dial'], got[1]['pcts'], got[1]['whens'], got[1]['arc']) == ('?', ['—'], ['Unknown'], None)
+    assert got[1]['label'] == 'Codex, current value unknown'
+    assert evaluate("""[...document.querySelectorAll('#usageBtn .up-p')].map(e=>e.textContent)""") == ['10%Prev', '—']
+    assert 'Claude 10%, previous value' in evaluate("document.querySelector('#usageBtn').ariaLabel")
+    assert 'Codex current value unknown' in evaluate("document.querySelector('#usageBtn').ariaLabel")
 
 
 def test_a_stale_reading_names_the_minute_in_words(tour_browser):
@@ -142,6 +240,7 @@ def test_a_stale_reading_names_the_minute_in_words(tour_browser):
     usage_dom(evaluate, payload(dict(CLAUDE, status='stale'), CODEX))
     got = rows(evaluate)
     assert got[0]['asof'] == ['as of 12:00'] and got[1]['asof'] == []
+    assert got[0]['whens'] == ['Previous', 'Previous']
     assert evaluate("""(()=>{const n=document.querySelector('#usageDials .up-name');
       return {text:n.textContent,mark:getComputedStyle(n,'::after').content};})()""") == {
         'text': 'Claude', 'mark': 'none'}
@@ -305,8 +404,8 @@ def test_the_bar_row_is_one_fixed_line_across_providers(tour_browser):
     # One countdown form everywhere: "4h 49m" / "3d 15h", never "in ..."
     assert [r['when'][:3] for r in rows] == ['4h ', '3d ', '2h ', '6d ']
     assert all(not r['when'].startswith('in ') for r in rows)
-    # Bars wear the dial's tiers, not one fixed colour.
-    assert [r['tier'] for r in rows] == ['tier-low', 'tier-warn', 'tier-ok', 'tier-ok']
+    # Bars wear the pace tiers: 63% left with 6d 22h of 7d remaining is 36% behind pace.
+    assert [r['tier'] for r in rows] == ['tier-low', 'tier-warn', 'tier-ok', 'tier-low']
     assert len({r['color'] for r in rows}) == 3
     # The prose that explained the sheet is gone; the kicker keeps the read time.
     assert got['kicker'] == 'Read at 12:00.' and got['foot'] == 0
@@ -335,3 +434,277 @@ def test_small_labels_take_the_body_sans_and_tabular_digits(tour_browser):
         assert got[key]['nums'] == 'tabular-nums', (key, got[key]['nums'])
     # The provider name and the dial reading stay in the serif.
     assert 'Fraunces' in got['name']['family'] and 'Fraunces' in got['num']['family']
+
+
+def test_pace_calculation_spans_thresholds_and_caret_dom():
+    result = usage_node("""
+      class Element {
+        constructor(){
+          this.children=[];this.parts=new Map();this.attrs={};this.childrenClasses=new Set();
+          this.className='';this.innerHTML='';this.textContent='';
+          this.classList={add:c=>this.childrenClasses.add(c),toggle:(c,on)=>{
+            if(on)this.childrenClasses.add(c);else this.childrenClasses.delete(c);
+          }};
+          this.style={setProperty(){}};
+        }
+        get childElementCount(){return this.children.length;}
+        appendChild(el){this.children.push(el);}
+        append(...els){this.children.push(...els);}
+        prepend(el){this.children.unshift(el);}
+        querySelector(name){
+          if(!this.parts.has(name))this.parts.set(name,new Element());
+          return this.parts.get(name);
+        }
+        setAttribute(name,value){this.attrs[name]=value;}
+      }
+      const document={createElement:()=>new Element()};
+      const NOW=1000000;
+      Date.now=()=>NOW*1000;
+
+      // Span priority: explicit window_seconds overrides label fallback; fallbacks cover 5h/7d/Weekly/Fable/Monthly.
+      const spans={
+        real:usageWindowSpanSeconds({id:'five_hour',label:'5h',window_seconds:14400}),
+        fiveH:usageWindowSpanSeconds({id:'a',label:'5h'}),
+        sevenD:usageWindowSpanSeconds({id:'b',label:'7d'}),
+        weekly:usageWindowSpanSeconds({id:'c',label:'Weekly'}),
+        fable:usageWindowSpanSeconds({id:'d',label:'Fable'}),
+        monthly:usageWindowSpanSeconds({id:'e',label:'Monthly'}),
+        unknown:usageWindowSpanSeconds({id:'custom',label:'Custom'})
+      };
+
+      // Pace calculation & clamping (remaining > span clamps to 100%).
+      const clamped=usageWindowPace({id:'five_hour',label:'5h',remaining_percent:70,resets_at:NOW+20000},false);
+      const realSpan=usageWindowPace({id:'custom',label:'5h',remaining_percent:70,window_seconds:10000,resets_at:NOW+5000},false);
+      const fallbackWeekly=usageWindowPace({id:'w',label:'Weekly',remaining_percent:49,resets_at:NOW+86*3600},false);
+      const fallbackFable=usageWindowPace({id:'f',label:'Fable',remaining_percent:100,resets_at:NOW+86*3600},false);
+      const fallbackMonthly=usageWindowPace({id:'m',label:'Monthly',remaining_percent:71,resets_at:NOW+557*3600},false);
+      const noReset=usageWindowPace({id:'five_hour',label:'5h',remaining_percent:10},false);
+      const expired=usageWindowPace({id:'five_hour',label:'5h',remaining_percent:10,resets_at:NOW},false);
+      const prev=usageWindowPace({id:'five_hour',label:'5h',remaining_percent:10,value_status:'previous',resets_at:NOW+9000},false);
+
+      // Exact 3-tier delta boundaries: > -5 (ok), -15 < delta <= -5 (warn), <= -15 (low).
+      const tiers=[
+        usagePaceTier(-4.9),usagePaceTier(-5),usagePaceTier(-14.9),usagePaceTier(-15),
+        usagePaceTier(12),usagePaceTier(-18)
+      ];
+      const negZeroSummary=usagePaceSummary({pacePct:50.3,delta:-0.3,tier:'ok'});
+
+      // DOM structure: known reset renders carets + pace title; unknown reset omits carets + preserves static tier.
+      function inspectRow(prov){
+        const sec=usageProviderRow(prov);
+        const [dial,body]=sec.children;
+        const bars=body.children[1].children.map(bar=>{
+          const meter=bar.querySelector('.up-bar-meter');
+          const mark=meter.children.find(c=>c.className==='up-bar-mark')||null;
+          return {
+            cls:bar.className,
+            title:bar.title,
+            pct:bar.querySelector('.up-bar-pct').textContent,
+            markStyle:mark?mark.style.left:null,
+            markSvg:mark?mark.innerHTML:null
+          };
+        });
+        return {
+          secClasses:[...sec.childrenClasses],
+          dialTitle:dial.title,
+          dialHtml:dial.innerHTML,
+          bars
+        };
+      }
+
+      const known=inspectRow({
+        provider:'claude',status:'ok',observed_at:NOW,
+        windows:[
+          {id:'five_hour',label:'5h',remaining_percent:70,resets_at:NOW+123*60},
+          {id:'weekly',label:'Weekly',remaining_percent:40,resets_at:NOW+302400},
+          {id:'fable',label:'Fable',remaining_percent:20,resets_at:NOW+302400}
+        ]
+      });
+      const unknown=inspectRow({
+        provider:'claude',status:'ok',observed_at:NOW,
+        windows:[
+          {id:'five_hour',label:'5h',remaining_percent:10},
+          {id:'weekly',label:'Weekly',remaining_percent:40}
+        ]
+      });
+      console.log(JSON.stringify({
+        spans,clamped,realSpan,fallbackWeekly,fallbackFable,fallbackMonthly,
+        noReset,expired,prev,tiers,negZeroSummary,known,unknown
+      }));
+    """)
+    assert result['spans'] == {
+        'real': 14400, 'fiveH': 18000, 'sevenD': 604800,
+        'weekly': 604800, 'fable': 604800, 'monthly': 2592000, 'unknown': None,
+    }
+    assert result['clamped']['pacePct'] == 100
+    assert result['realSpan'] == {'pacePct': 50, 'delta': 20, 'tier': 'ok'}
+    assert round(result['fallbackWeekly']['pacePct'], 2) == 51.19
+    assert result['fallbackWeekly']['tier'] == 'ok'
+    assert round(result['fallbackFable']['pacePct'], 2) == 51.19
+    assert round(result['fallbackMonthly']['pacePct'], 2) == 77.36
+    assert result['fallbackMonthly']['tier'] == 'warn'
+    assert result['noReset'] is None and result['expired'] is None and result['prev'] is None
+    assert result['tiers'] == ['ok', 'warn', 'warn', 'low', 'ok', 'low']
+    assert result['negZeroSummary'] == '+0% vs pace'
+
+    known = result['known']
+    # Binding window is Fable (20% left vs 50% pace => -30% => tier-low).
+    assert 'tier-low' in known['secClasses']
+    assert '-30% vs pace' in known['dialTitle']
+    assert 'class="up-dial-mark"' in known['dialHtml']
+    assert 'translate(27.00 -1.20) rotate(360.00)' not in known['dialHtml']  # 50% is bottom (6 o'clock): (-1.20, 27.00)
+    assert 'translate(-1.20 27.00) rotate(270.00)' in known['dialHtml']
+    assert 'rgb(var(--theme-ink-rgb) / .5)' in known['dialHtml']
+    assert [b['markStyle'] for b in known['bars']] == ['calc(41% - 3px)', 'calc(50% - 3px)', 'calc(50% - 3px)']
+    assert all('width="6" height="4"' in b['markSvg'] and 'rgb(var(--theme-ink-rgb) / .5)' in b['markSvg']
+               for b in known['bars'])
+    assert 'tier-ok' in known['bars'][0]['cls'] and 'up-pace-over' not in known['bars'][0]['cls']
+    assert 'tier-warn' in known['bars'][1]['cls'] and 'up-pace-over' not in known['bars'][1]['cls']
+    assert 'tier-low' in known['bars'][2]['cls'] and 'up-pace-over' in known['bars'][2]['cls']
+    assert '+29% vs pace' in known['bars'][0]['title']
+    assert '-10% vs pace' in known['bars'][1]['title']
+    assert '-30% vs pace' in known['bars'][2]['title']
+
+    unknown = result['unknown']
+    # Unknown reset time: no carets, no pace summary, existing static tiers preserved (10% => tier-low, 40% => tier-warn).
+    assert 'tier-low' in unknown['secClasses']
+    assert 'vs pace' not in unknown['dialTitle']
+    assert 'up-dial-mark' not in unknown['dialHtml']
+    assert all(b['markStyle'] is None for b in unknown['bars'])
+    assert all('up-pace-over' not in b['cls'] and 'vs pace' not in b['title'] for b in unknown['bars'])
+    assert 'tier-low' in unknown['bars'][0]['cls'] and 'tier-warn' in unknown['bars'][1]['cls']
+
+
+@pytest.mark.parametrize('theme', ['dark', 'light'])
+def test_usage_pace_carets_and_three_tier_colors_in_browser(tour_browser, theme):
+    _, evaluate = tour_browser
+    now = 1792370000
+    evaluate(f"Date.now=()=>{now * 1000};OrreryColorTheme.setPreference({json.dumps(theme)})")
+    # Build three providers with known resets hitting all three pace tiers, plus one with unknown reset times:
+    # - claude: 5h at 62% with 9000s/18000s (pace 50%, delta +12% => ok); 7d at 40% with 302400s/604800s (pace 50%, delta -10% => warn)
+    #   binding = 7d (-10% => warn, dial ring amber, dial % stays normal ink)
+    # - codex: 5h at 32% with 9000s/18000s (pace 50%, delta -18% => low) => dial ring alert, dial % alert, bar % alert
+    # - opencode-go: Monthly without window_seconds, unknown reset time at 10% (keeps static tier-low, no carets)
+    data = {
+        'ts': now,
+        'providers': [
+            {
+                'provider': 'claude', 'status': 'ok', 'observed_at': now,
+                'windows': [
+                    {'id': 'five_hour', 'label': '5h', 'remaining_percent': 62,
+                     'window_seconds': 18000, 'resets_at': now + 9000, 'extra': False, 'limit': ''},
+                    {'id': 'weekly', 'label': 'Weekly', 'remaining_percent': 40,
+                     'window_seconds': 604800, 'resets_at': now + 302400, 'extra': False, 'limit': ''},
+                ],
+            },
+            {
+                'provider': 'codex', 'status': 'ok', 'observed_at': now,
+                'windows': [
+                    {'id': 'five_hour', 'label': '5h', 'remaining_percent': 32,
+                     'window_seconds': 18000, 'resets_at': now + 9000, 'extra': False, 'limit': ''},
+                ],
+            },
+            {
+                'provider': 'opencode-go', 'status': 'ok', 'observed_at': now,
+                'windows': [
+                    {'id': 'monthly', 'label': 'Monthly', 'remaining_percent': 10,
+                     'window_seconds': None, 'resets_at': None, 'extra': False, 'limit': ''},
+                ],
+            },
+        ],
+    }
+    usage_dom(evaluate, data)
+    got = evaluate("""(()=>{
+      const pop=document.getElementById('usagePopover');pop.showPopover();
+      const cs=e=>getComputedStyle(e);
+      const box=e=>{if(!e)return null;const r=e.getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
+      const root=cs(document.documentElement);
+      const provs=[...document.querySelectorAll('#usageDials .up-prov')].map(p=>({
+        name:p.querySelector('.up-name').textContent,
+        tier:[...p.classList].find(c=>c.startsWith('tier-')),
+        dialTitle:p.querySelector('.up-dial').title,
+        ringOverflow:cs(p.querySelector('.up-ring')).overflow,
+        arcStroke:cs(p.querySelector('.up-arc')).stroke,
+        numColor:cs(p.querySelector('.up-num')).color,
+        dialCaret:!!p.querySelector('.up-dial-mark'),
+        dialCaretTransform:p.querySelector('.up-dial-mark')?.getAttribute('transform')||null,
+        dialCaretBox:box(p.querySelector('.up-dial-mark')),
+        ringBox:box(p.querySelector('.up-ring')),
+        bars:[...p.querySelectorAll('.up-bar')].map(b=>({
+          tier:[...b.classList].find(c=>c.startsWith('tier-')),
+          title:b.title,
+          meterHeight:b.querySelector('.up-bar-meter').getBoundingClientRect().height,
+          meterOverflow:cs(b.querySelector('.up-bar-meter')).overflow,
+          fillBg:cs(b.querySelector('.up-bar-meter b')).backgroundColor,
+          pctColor:cs(b.querySelector('.up-bar-pct')).color,
+          caret:!!b.querySelector('.up-bar-mark'),
+          caretBox:box(b.querySelector('.up-bar-mark svg')),
+          meterBox:box(b.querySelector('.up-bar-meter'))
+        }))
+      }));
+      const visibleText=document.getElementById('usageDials').textContent;
+      pop.hidePopover();
+      return {
+        ink:root.getPropertyValue('--ink').trim(),
+        provs,
+        visibleText
+      };
+    })()""")
+
+    provs = got['provs']
+    claude, codex, opencode = provs
+    # Visible DOM text never displays the pace delta or "vs pace".
+    assert 'vs pace' not in got['visibleText']
+    assert '+12' not in got['visibleText'] and '-10' not in got['visibleText'] and '-18' not in got['visibleText']
+
+    # Claude: 5h (+12% ok), Weekly (-10% warn, binding).
+    assert claude['tier'] == 'tier-warn'
+    assert '-10% vs pace' in claude['dialTitle']
+    assert claude['ringOverflow'] == 'visible'
+    assert claude['dialCaret'] is True
+    assert claude['dialCaretBox']['bottom'] > claude['ringBox']['bottom']
+    assert claude['bars'][0]['tier'] == 'tier-ok' and '+12% vs pace' in claude['bars'][0]['title']
+    assert claude['bars'][1]['tier'] == 'tier-warn' and '-10% vs pace' in claude['bars'][1]['title']
+
+    # Codex: 5h (-18% low, binding).
+    assert codex['tier'] == 'tier-low'
+    assert '-18% vs pace' in codex['dialTitle']
+    assert codex['dialCaret'] is True
+    assert codex['bars'][0]['tier'] == 'tier-low' and '-18% vs pace' in codex['bars'][0]['title']
+
+    # OpenCode Go: unknown reset time => no carets, no pace title, existing static tier-low preserved.
+    assert opencode['tier'] == 'tier-low'
+    assert 'vs pace' not in opencode['dialTitle']
+    assert opencode['dialCaret'] is False
+    assert opencode['bars'][0]['caret'] is False
+    assert 'vs pace' not in opencode['bars'][0]['title']
+
+    # Bar height stays 3px, meter isn't clipping caret, and caret sits 2px above the 6x4 bar center.
+    for prov in (claude, codex):
+        for bar in prov['bars']:
+            assert bar['meterHeight'] == 3
+            assert bar['meterOverflow'] != 'hidden'
+            assert bar['caret'] is True
+            assert round(bar['caretBox']['width']) == 6
+            assert round(bar['caretBox']['height']) == 4
+            assert abs((bar['meterBox']['top'] - bar['caretBox']['bottom']) - 2) <= 0.5
+
+    # Distinct 3-tier colors across ok / warn / low bars, and dial arc matches binding bar fill.
+    ok_fill = claude['bars'][0]['fillBg']
+    warn_fill = claude['bars'][1]['fillBg']
+    low_fill = codex['bars'][0]['fillBg']
+    assert len({ok_fill, warn_fill, low_fill}) == 3
+    assert claude['arcStroke'] == warn_fill
+    assert codex['arcStroke'] == low_fill
+
+    # Numeric % text is colored ONLY when delta <= -15 (over/alert tier); ok and warn stay normal ink.
+    ok_pct_color = claude['bars'][0]['pctColor']
+    warn_pct_color = claude['bars'][1]['pctColor']
+    low_pct_color = codex['bars'][0]['pctColor']
+    assert ok_pct_color == warn_pct_color
+    assert low_pct_color != ok_pct_color
+    assert claude['numColor'] != codex['numColor']
+    assert codex['numColor'] == low_pct_color
+    # Unknown reset time bar % stays normal ink even when static tier is low.
+    assert opencode['bars'][0]['pctColor'] == ok_pct_color

@@ -109,6 +109,132 @@ def test_expanded_network_keeps_nodes_and_names_separate_on_mail_arrival(tour_br
                       'lineage': 7, 'mail': 6}
 
 
+def test_report_pane_keeps_hierarchy_nodes_and_labels_separate(tour_browser):
+    """Issue #386: a report can add an independent agent while the Reader is
+    open. In Hierarchy mode that node used to animate in through the existing
+    nodes and labels; the settled seating must be applied at once."""
+    client, evaluate = tour_browser
+    client.call('Emulation.setDeviceMetricsOverride', width=1280, height=800,
+                deviceScaleFactor=1, mobile=False)
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
+    result = evaluate("""(async()=>{
+      document.querySelectorAll('.flight-close').forEach(node=>node.click());
+      await document.fonts.ready;
+      const frame=()=>new Promise(requestAnimationFrame);
+      const settle=async count=>{for(let i=0;i<count;i++)await frame();};
+      const names=['Pilot','Atlas','Beacon','Scout','Vega','Nova','Relay','Zenith','Mosaic'];
+      const roles=['Lead','Implementation','Independent audit','Analysis and verification'];
+      currentAgents=names.map((name,i)=>({name,category:'agent',program:'codex',provider:'openai',
+        running:true,act_state:'work',annot:{role:roles[i%4]}}));
+      const parents={Atlas:'Pilot',Beacon:'Pilot',Scout:'Pilot',Vega:'Atlas',
+        Nova:'Beacon',Relay:'Scout',Mosaic:'Beacon'};
+      OC.lineageParent.clear();
+      Object.entries(parents).forEach(([child,parent])=>OC.lineageParent.set(child,parent));
+      setMailPaneWidth(250,mailPaneBounds());
+      setMiniViewMode('orrery');
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      handleSessions([{session:'Pilot',windows:1}]);
+      resetSession({session:'Pilot',panes:[{paneId:'%1',windowId:'@1',sessionId:'$1',
+        windowIndex:'0',paneIndex:'0',width:100,height:30,active:true,windowName:'fixture',currentCommand:'codex'}]});
+      focusSession('Pilot');
+      await settle(20);
+      await conversationView.open('Pilot');
+      await settle(8);
+      const svg=document.getElementById('orrery');
+      // A node with no inline opacity is fully visible; only fading exits hide.
+      const visible=node=>node.style.opacity===''||Number(node.style.opacity)>.15;
+      const overlaps=()=>{
+        const boxes=[...svg.querySelectorAll('.mini-agent')].filter(visible).flatMap(node=>
+          [...node.querySelectorAll('.orrery-hit,.orrery-caption-name,.orrery-caption-role')].map(part=>{
+            const rect=part.getBoundingClientRect();
+            if(part.classList.contains('orrery-hit'))return {name:node.dataset.agent,rect};
+            const range=document.createRange();
+            range.selectNodeContents(part);
+            const text=range.getBoundingClientRect();
+            return {name:node.dataset.agent,rect:{left:Math.max(rect.left,text.left),
+              right:Math.min(rect.right,text.right),top:text.top,bottom:text.bottom}};
+          }));
+        return boxes.flatMap(({name,rect},i)=>boxes.slice(i+1).filter(other=>other.name!==name&&
+          Math.min(rect.right,other.rect.right)-Math.max(rect.left,other.rect.left)>1&&
+          Math.min(rect.bottom,other.rect.bottom)-Math.max(rect.top,other.rect.top)>1
+        ).map(other=>[name,other.name]));
+      };
+      const before={count:svg.querySelectorAll('.mini-agent').length,overlaps:overlaps(),
+        reader:document.querySelector('.screen').classList.contains('conversation-open')};
+      // The report arrives from an independent agent while the Reader is open.
+      currentAgents.push({name:'Independent',category:'agent',program:'codex',provider:'openai',
+        running:true,act_state:'work',annot:{role:'Independent audit'}});
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {id:386,sender:'Independent',recipient:'Pilot',subject:'Audit report',
+         body_md:'Body',ts:Date.now()/1000}]}}));
+      const collisions=[];
+      for(let i=0;i<30&&!collisions.length;i++){
+        await frame();
+        collisions.push(...overlaps());
+      }
+      const after={count:svg.querySelectorAll('.mini-agent').length,overlaps:overlaps(),
+        lineage:svg.querySelectorAll('.orrery-spawn-edge').length,
+        mail:svg.querySelectorAll('.orrery-comm-edge,.orrery-spawn-edge.mail-live').length,
+        selected:[...svg.querySelectorAll('.mini-selection-ring')].map(ring=>ring.parentElement.dataset.agent)};
+      setMailPaneWidth(380,mailPaneBounds());
+      OrreryRail.setMiniExpanded(true);
+      await settle(12);
+      const expanded={overlaps:overlaps(),expanded:OrreryRail.miniExpanded()};
+      OrreryRail.setMiniExpanded(false);
+      setMailPaneWidth(250,mailPaneBounds());
+      await settle(12);
+      const restored={overlaps:overlaps(),expanded:OrreryRail.miniExpanded()};
+      return {before,after,collisions,expanded,restored};
+    })()""")
+    assert result['before']['reader'] is True
+    assert result['before']['count'] == 9
+    assert result['before']['overlaps'] == []
+    assert result['collisions'] == []
+    assert result['after']['count'] == 10
+    assert result['after']['overlaps'] == []
+    assert result['after']['lineage'] == 7
+    assert result['after']['mail'] >= 1
+    assert result['after']['selected'] == ['Pilot']
+    assert result['expanded'] == {'overlaps': [], 'expanded': True}
+    assert result['restored'] == {'overlaps': [], 'expanded': False}
+
+
+def test_full_screen_lineage_updates_as_agents_join_and_leave(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      document.querySelectorAll('.flight-close').forEach(node=>node.click());
+      const names=['Pilot','Atlas','Beacon','Scout'];
+      currentAgents=names.map((name,i)=>({name,category:'agent',program:'codex',provider:'openai',
+        running:true,act_state:'work',annot:{role:['Lead','Implementation','Audit','Analysis'][i%4]}}));
+      OC.lineageParent.clear();
+      OC.lineageParent.set('Atlas','Pilot');
+      OC.lineageParent.set('Beacon','Pilot');
+      OC.lineageParent.set('Scout','Atlas');
+      const publish=()=>document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      publish();
+      setMiniViewMode('orrery');
+      OrreryRail.openFullGraph();
+      const overlay=document.getElementById('planetariumOverlay');
+      const read=()=>({
+        nodes:[...overlay.querySelectorAll('.planet-agent')].map(node=>node.dataset.agent).sort(),
+        links:[...overlay.querySelectorAll('.lineage-edge')].map(edge=>edge.dataset.child).sort(),
+      });
+      const before=read();
+      currentAgents.push({name:'Independent',category:'agent',program:'codex',provider:'openai',
+        running:true,act_state:'work',annot:{role:'Independent audit'}});
+      publish();
+      const joined=read();
+      currentAgents=currentAgents.filter(agent=>agent.name!=='Independent');
+      publish();
+      return {before,joined,left:read()};
+    })()""")
+    before = {'nodes': ['Atlas', 'Beacon', 'Pilot', 'Scout'], 'links': ['Atlas', 'Beacon', 'Scout']}
+    assert result['before'] == result['left'] == before
+    assert result['joined'] == {**before, 'nodes': sorted([*before['nodes'], 'Independent'])}
+
+
 def test_expanded_graph_closes_when_the_graph_or_pane_goes_away(tour_browser):
     _, evaluate = tour_browser
     evaluate("""(()=>{

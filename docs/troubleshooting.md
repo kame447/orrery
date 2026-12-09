@@ -1,10 +1,8 @@
 # トラブルシューティング
 
-> English version: [en/troubleshooting.md](en/troubleshooting.md)
+[English](en/troubleshooting.md) · [README](../README.md) · [ドキュメント索引](README.md) · [使い方](usage.md) · [Telemetry のトラブル](telemetry-troubleshooting.md)
 
-[前: 使い方](usage.md) · [README に戻る](../README.md) · [次: アーキテクチャ概要](ARCHITECTURE_OVERVIEW.md)
-
-最初に backend と dashboard を分けて確認します。
+> **最初に切り分ける 3 コマンド**: まず backend（`:8791`）・ORRERY Telemetry dashboard（`:8770`）・`tmux` のどれが止まっているかを確認します。Telemetry や Mail 側（hook・doctor・launchd/systemd・WSL 鍵束など）の症状は [Telemetry のトラブルを調べる](telemetry-troubleshooting.md) も参照してください。
 
 ```bash
 curl -fsS http://127.0.0.1:8791/telemetry/health
@@ -13,6 +11,19 @@ tmux list-sessions
 ```
 
 `/telemetry/health` は backend 自身と ORRERY Telemetry dashboard の到達性を区別します。
+
+---
+
+## 症状から探す
+
+| カテゴリ | 主な症状とジャンプ先 |
+| --- | --- |
+| **起動・ポート・接続** | [ORRERY.app が offline page のまま](#orreryapp-が-offline-page-のまま) · [backend が起動しない](#backend-が起動しない) · [`pyte` が見つからない](#pyte-が見つからない) · [port `8791` が使用中](#port-8791-が使用中) · [Telemetry `:8770` に届かない](#orrery-telemetry-8770-に届かない) |
+| **ターミナル・WebSocket・表示** | [roster は見えるが terminal が開かない](#roster-は見えるが-terminal-が一切開かない) · [特定 tile だけ開かない](#特定の-roster-tile-だけ-terminal-が開かない) · [折り返し幅が変わる](#terminal-の折り返し幅が変わる) · [terminal が空 / xterm 不読込](#terminal-が空または-xterm-が読み込まれない) · [WebSocket が切断を繰り返す](#websocket-が切断を繰り返す) · [Split が tmux pane を増やさない](#split-が-tmux-pane-を増やさない) |
+| **操作・送信・外部アプリ** | [prompt が送信されない](#prompt-が送信されない) · [Ghostty が開かない](#ghostty-が開かない) · [履歴が残る／消えない](#履歴が残る消えない) |
+| **権限・ブラウザ・UI 状態** | [Computer use が選べない](#computer-use-unavailable) · [My Browser につながらない](#my-chrome-unavailable) · [mail が表示されない](#mail-が表示されない) · [NETWORK の `?` / `!` が見えない](#network-で介入待ちの----が見えない) · [cockpit の動きが出ない](#cockpit-の動きが出ない) |
+
+---
 
 ## `ORRERY.app` が offline page のまま
 
@@ -108,7 +119,7 @@ catalog の fallback が見えても offline spawn はできません。spawn PO
 
 古い ORRERY Telemetry build では、NETWORK の layout によって質問待ちの `?` や承認待ちの `!` が隣の node に隠れ、見えたり見えなかったりすることがあります。SVG は画面上の重なりを DOM の描画順で決めるため、後から描かれた node が介入表示を覆うことが原因です。
 
-現行 build は介入待ちの node を常に最前面へ描きます。古い build で再現する場合は ORRERY Telemetry を更新してください。更新前、または NETWORK で判断しにくい場合は `DECK` に切り替えます。質問待ちは card 右上の `?`、承認待ちは赤い外枠と `APPROVAL` で確認できます。実画面は[使い方の「介入待ちの見分け方」](usage.md#介入待ちの見分け方)を参照してください。
+現行 build は介入待ちの node を常に最前面へ描きます。古い build で再現する場合は ORRERY Telemetry を更新してください。NETWORK 上で質問待ちは node 付近の `?`、承認待ちは `!` で見分けられ、node をクリックすると詳細パネルで確認できます。実画面は[使い方の「介入待ちの見分け方」](usage.md#介入待ちの見分け方)を参照してください。
 
 ## cockpit の動きが出ない
 
@@ -124,7 +135,7 @@ cockpit の動きが出ないときは、ブラウザーを動かしている OS
 <a id="computer-use-unavailable"></a>
 ## NEW AGENT の Computer use が薄くて選べない
 
-選べない理由は NEW AGENT の下部に My Chrome の案内と同じ場所で表示されます。Computer use にポインターを置いても確認できます。macOS では選択できても、最初の画面操作で Cua Driver のエラーが返ることがあります。
+選べない理由は NEW AGENT の下部に My Browser の案内と同じ場所で表示されます。Computer use にポインターを置いても確認できます。macOS では選択できても、最初の画面操作で Cua Driver のエラーが返ることがあります。
 
 | 表示や症状 | 対処 |
 | --- | --- |
@@ -138,17 +149,17 @@ cockpit の動きが出ないときは、ブラウザーを動かしている OS
 Windows の daemon の利用状況送信と自動更新確認を止める設定は、Cua Driver のユーザー設定に保存できます。[Cua Driver の通信設定](computer-use.md#driver-privacy)
 
 <a id="my-chrome-unavailable"></a>
-## My Chrome を選んだ agent が Chrome につながらない
+## My Browser を選んだ agent がブラウザーにつながらない
 
-`list_pages` などが `DevToolsActivePort` が見つからないというエラーで失敗することがあります。NEW AGENT の下部に `Chrome's remote debugging is unavailable …` と表示される場合もあります。
+`list_pages` などが `DevToolsActivePort` が見つからないというエラーで失敗することがあります。NEW AGENT の下部に `… remote debugging is unavailable …` と表示される場合もあります。
 
-Claude Code 以外の My Chrome は、`chrome-devtools-mcp --autoConnect` で起動中の Chrome につなぎます。その Chrome でリモートデバッグを有効にしてください。Claude Code の My Chrome は Claude in Chrome 拡張の手順に従います。
+Chrome DevTools MCP を使う **My Browser** は、**Settings → Browser** で選んだ起動中のブラウザー（Chrome・Brave・Edge）に `--autoConnect` でつなぎます。そのブラウザーでリモートデバッグを有効にしてください。従来の Claude in Chrome 拡張を使う場合は、その拡張の手順に従います。
 
-1. Chrome で `chrome://inspect/#remote-debugging` を開きます。WSL を使っている場合は Windows 側の Chrome を開きます。
+1. 選んだブラウザーで `chrome://inspect/#remote-debugging`（Brave は `brave://inspect/#remote-debugging`、Edge は `edge://inspect/#remote-debugging`）を開きます。WSL を使っている場合は Windows 側のブラウザーを開きます。
 2. **Allow remote debugging for this browser instance** を有効にします。`Server running at: 127.0.0.1:9222` のような表示が出れば有効です。
-3. agent にもう一度試させます。Chrome が接続の許可を尋ねたら **Allow** を押します。
+3. agent にもう一度試させます。ブラウザーが接続の許可を尋ねたら **Allow** を押します。
 
-Chrome は開いたままで構いません。My Chrome は Chrome の標準のユーザーデータフォルダーで `DevToolsActivePort` を探すので、`--remote-debugging-port` を指定して別プロファイルを起動する方法は避けてください。有効にしている間は、この PC のアプリがブラウザーの操作を求められます。使い終わったら同じ設定をオフにできます。[Chrome の自動接続ガイド](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)
+ブラウザーは開いたままで構いません。My Browser は選んだブラウザーの標準ユーザーデータフォルダーで `DevToolsActivePort` を探すので、`--remote-debugging-port` を指定して別プロファイルを起動する方法は避けてください。有効にしている間は、この PC のアプリがブラウザーの操作を求められます。使い終わったら同じ設定をオフにできます。[Chrome の自動接続ガイド](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect)
 
 ## mail が表示されない
 

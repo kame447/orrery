@@ -33,17 +33,9 @@ sys.path.insert(0, str(BRIDGE))
 import orrery_backend as ob  # noqa: E402
 import runtime_target as boundary  # noqa: E402
 
-INHERITED_SESSION_VARS = [
-    "TMUX", "TMUX_PANE", "LC_ALL", "AGENT_NAME", "CLAUDECODE",
-    "MCP_AGENT_MAIL_TOKEN", "PARENT_AGENT", "PROJECT_KEY", "PYTHONPATH",
-    "VIRTUAL_ENV",
-]
-SESSION_CONDITIONAL_VARS = [
-    "AGENTSTACK_RUNTIME_MODE", "AGENTSTACK_FRESH_CLIENT_CONTEXT",
-    "ORRERY_FRESH_MAIL_INSTANCE_ID", "AGENTSTACK_CLIENT_CONFIG",
-    "AGENTSTACK_GLOBAL_SERVER_CONFIG", "AGENTSTACK_PROJECT_KEY", "TMUX_TMPDIR",
-    "AGENTSTACK_HOME",
-]
+# Share the product definitions instead of keeping a second copy in the test.
+INHERITED_SESSION_VARS = list(boundary.INHERITED_SESSION_ENV)
+SESSION_CONDITIONAL_VARS = list(boundary.SESSION_CONDITIONAL_ENV)
 
 
 def boundary_with(shared, environ):
@@ -377,11 +369,14 @@ def run_cockpit(root, *, homes, config=None, inherited,
     shutil.copy2(bridge / "requirements.txt", venv / ".orrery-requirements")
 
     recorded = root / "backend-env.json"
+    recording = recorded.with_suffix(".tmp")
     (bridge / "orrery_backend.py").write_text(f'''
 import json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-json.dump(dict(os.environ), open({str(recorded)!r}, "w"))
+with open({str(recording)!r}, "w") as out:
+    json.dump(dict(os.environ), out)
+os.replace({str(recording)!r}, {str(recorded)!r})
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -551,6 +546,8 @@ def test_start_cockpit_session_marker_ignores_parent_home(tmp_path):
         "AGENT_NAME": "SampleAgent",
         "CLAUDECODE": "1",
         "MCP_AGENT_MAIL_TOKEN": "secret",
+        "CHILD_REGISTRATION_TOKEN": "secret",
+        "CODEX_HOME": str(default_home / "runtime/child-agents/SampleAgent.codex-home"),
         "PARENT_AGENT": "SampleParent",
         "PROJECT_KEY": "/wrong/project",
         "PYTHONPATH": "/wrong/pythonpath",
@@ -606,6 +603,7 @@ def test_start_cockpit_keeps_explicit_settings_without_session_markers(tmp_path)
     inherited = {
         "AGENTSTACK_HOME": str(default_home),
         "PYTHONPATH": "/explicit/pythonpath",
+        "CODEX_HOME": "/explicit/codex-home",
         "AGENTSTACK_RUNTIME_MODE": "legacy",
         "AGENTSTACK_CLIENT_CONFIG": "/explicit/client.json",
         "AGENTSTACK_PROJECT_KEY": str(default_project),
@@ -628,6 +626,8 @@ def test_start_cockpit_keeps_explicit_settings_without_session_markers(tmp_path)
     assert backend_env["AGENTSTACK_PROJECT_KEY"] == str(default_project)
     assert backend_env["ORRERY_PROJECT_KEY"] == str(default_project)
     assert backend_env["TMUX_TMPDIR"] == str(default_tmux)
+    # The user's own Codex home is not a session value.
+    assert backend_env["CODEX_HOME"] == "/explicit/codex-home"
     assert first_python_env == "<unset>", "PYTHONPATH was still set at the first probe"
 
 

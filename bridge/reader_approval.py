@@ -9,13 +9,18 @@ import secrets
 import time
 from pathlib import Path
 
-from pane_submission import SHELLS
-from question_screen import (NUMBERED_HINT, NUMBERED_ROW, SGR, ask_user_frame_candidate, command_matches, join_wrapped_hint, panel_candidate,
+from pane_submission import HERMES_TOOL_PROGRESS, SHELLS
+from question_screen import (NUMBERED_HINT, NUMBERED_ROW, ask_user_frame_candidate, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, RULE, SGR, agy_approval_candidate, command_matches,
+                             dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
+                             join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
                              parse_numbered_choice, parse_question, question_candidate,
                              same_question, valid_choice)
 
 MAX_BYTES = 65536
+# An Antigravity MCP menu names only the tool, so the next call can look exactly
+# like the answered one. After this long, a menu on screen is offered again.
+AGY_MCP_REPEAT_SECONDS = 10
 HEADINGS = ('Allow the ', 'Would you like to run the following command?', 'Read outside the working directories')
 MCP_CHOICES = ['Allow', 'Allow for this session', 'Always allow', 'Cancel']
 READ_CHOICES = ['Yes, and keep allowing any reads outside the working directories',
@@ -29,7 +34,12 @@ PERMISSION_HEADER = 'Bash command'
 PERMISSION_OPTION = re.compile(r'^( {0,6})([›❯])? ?([1-9])\. (\S.*)$')
 PERMISSION_FOLD = re.compile(r'^ {0,6}[↑↓] ([0-9]+) more lines?$')
 PERMISSION_RULE = re.compile(r'^[─╌\-—_]{3,}$')
-PERMISSION_FOOTER = 'Esc to cancel · Tab to amend'
+PERMISSION_FOOTER_EXTRAS = {'Tab to amend', 'ctrl+x r to report unwanted prompt'}
+
+
+def _is_permission_footer(footer):
+    parts = footer.split(' · ')
+    return parts[0] == 'Esc to cancel' and all(part in PERMISSION_FOOTER_EXTRAS for part in parts[1:])
 AUTO_MODE_RULE = re.compile(r'^Rule .+ overrides auto mode\.$')
 AUTO_MODE_HINT = '/permissions to let auto mode decide'
 HOOK_HEADER = re.compile(r'^\s*[|│]?\s*Hook PreToolUse:([\w.-]+) requires confirmation for this command:\s*$')
@@ -54,6 +64,29 @@ PERMISSION_HEADING = re.compile(
     r'(?i)^\s*(?:Bash command|Bash|Edit file|Edit|Write file|Write|Read file|Read'
     r'|Create file|Create|MCP tool|MCP|WebFetch|Fetch|Network request.*'
     r'|Plan approval|Plan|Do you trust the files in this folder\?)\s*$')
+
+
+OPTION_START = re.compile(r'^\s*(?:[›❯>] )?[1-9]\. \S')
+HERMES_APPROVAL_BOX = re.compile(r'^╭─{8,}╮$')
+HERMES_APPROVAL_HEADING = re.compile(r'^⚠\ufe0f? +(.+)$')
+HERMES_APPROVAL_ROW = re.compile(r'^(❯ |  )([1-4])\. (.+)$')
+# The title and native labels must agree with the locale of the footer.
+HERMES_APPROVAL_TEXT = {
+    'en': ('Dangerous Command', ('Allow once', 'Allow for this session', 'Add to permanent allowlist', 'Deny')),
+    'ja': ('危険なコマンド', ('今回のみ許可', 'このセッション中は許可', '永続的な許可リストに追加', '拒否')),
+}
+HERMES_PYTHON = re.compile(r'python(?:\d+(?:\.\d+)*)?')
+AGY_MCP_PROMPT = 'Allow calling this tool?'
+AGY_MCP_CONTROLS = '↑/↓ Navigate · tab Amend'
+AGY_MCP_OPTION = re.compile(r'^(> |  )([1-9])\. (.+)$')
+AGY_MCP_LABELS = (
+    'Yes, allow tool call',
+    "Yes, and always allow tool '{}' in this conversation",
+    "Yes, and always allow tool '{}' (Persist to settings.json)",
+    'No, deny tool call',
+    "No, and always deny tool '{}' in this conversation",
+    "No, and always deny tool '{}' (Persist to settings.json)",
+)
 
 
 def _tool_permission(text, harness):
@@ -127,6 +160,20 @@ def _rows(text):
     return [line.rstrip() for line in re.sub(r'\x1b\[[0-9;:]*m', '', text).splitlines()]
 
 
+def _folded_claude_menu(text, command):
+    """Recognize the current menu below a folded edit, even without its body."""
+    rows = _rows(text.rstrip())
+    join_wrapped_hint(rows)
+    if len(rows) < 3 or not PERMISSION_FOLD.fullmatch(rows[-2]):
+        return False
+    footer = rows[-1].strip()
+    if not (_is_permission_footer(footer) or footer == 'Tab to amend · Esc to cancel'):
+        return False
+    # Check the focused choice and prompt without the fold count between the
+    # choices and footer. The result is only evidence for the roster.
+    return parse_cancel_only('\n'.join(rows[:-2] + rows[-1:]), 'claude', command) is not None
+
+
 def _visible(row):
     value = COMMAND_PREFIX.sub('', row).strip()
     return '' if value in ('…', '...') else value
@@ -172,7 +219,7 @@ def parse_permission_screen(text, harness, command):
     rows = _rows(text)
     while rows and not rows[-1].strip():
         rows.pop()
-    if not rows or rows[-1].strip() != PERMISSION_FOOTER:
+    if not rows or not _is_permission_footer(rows[-1].strip()):
         return None
     end = len(rows) - 1
     while end and (not rows[end - 1].strip() or PERMISSION_FOLD.fullmatch(rows[end - 1])):
@@ -321,6 +368,102 @@ class ApprovalNotSent(RuntimeError):
         return None
 
 
+def parse_hermes_approval(text, harness, command):
+    """Return the complete classic box with the native once and deny row IDs."""
+    if (harness != 'hermes' or not isinstance(text, str) or len(text.encode('utf-8')) > MAX_BYTES
+            or not (command_matches(command, harness) or HERMES_PYTHON.fullmatch(command or ''))):
+        return None
+    rows = [row for row in _rows(text) if row.strip()]
+    locale = hermes_approval_locale(rows)
+    if locale is None or rows[-5].endswith('(0s)'):
+        return None
+    title, menu = HERMES_APPROVAL_TEXT[locale]
+    # The box immediately precedes the native footer, optionally with one
+    # running-tool status row between them.
+    bottom = len(rows) - 6
+    if bottom >= 0 and HERMES_TOOL_PROGRESS.fullmatch(rows[bottom]):
+        bottom -= 1
+    top = bottom - 1
+    while top >= 0 and rows[top].startswith('│'):
+        top -= 1
+    if (top < 0 or not HERMES_APPROVAL_BOX.fullmatch(rows[top])
+            or rows[bottom] != '╰' + rows[top][1:-1] + '╯'):
+        return None
+    box = rows[top + 1:bottom]
+    # Hermes classic pads panel lines with str.ljust, including wide characters.
+    if not all(row.startswith('│ ') and row.endswith(' │') and len(row) == len(rows[top]) for row in box):
+        return None
+    # Wrapped, omitted and folded content cannot establish the full command
+    # or reason. Read the full or compact layout without joining panel rows.
+    parts = [row[2:-2].rstrip(' ') for row in box]
+    if len(parts) >= 7 and parts[1] == parts[3] == parts[-2] == '':
+        parts = [parts[0], parts[2], *parts[4:-2], parts[-1]]
+    heading = HERMES_APPROVAL_HEADING.fullmatch(parts[0]) if parts else None
+    if len(parts) < 5 or not heading or heading[1] != title:
+        return None
+    body, reason = parts[1], parts[-1]
+    if (not body.strip() or not reason.strip() or body.endswith('\\')
+            or any(not value.isprintable() or '…' in value or '...' in value for value in (body, reason))):
+        return None
+    options = [HERMES_APPROVAL_ROW.fullmatch(row) for row in parts[2:-1]]
+    if not all(options) or [int(row[2]) for row in options] != list(range(1, len(options) + 1)):
+        return None
+    labels = tuple(row[3] for row in options)
+    selected = [int(row[2]) for row in options if row[1] == '❯ ']
+    if labels not in (menu, menu[:2] + menu[-1:], menu[:1] + menu[-1:]) or len(selected) != 1:
+        return None
+    digest = hashlib.sha256(json.dumps([body, reason, labels]).encode()).hexdigest()
+    return dict(kind='permission', harness='hermes', title=title, tool='Command',
+                body=body, reason=reason, summary=body, selected=selected[0], default=1,
+                record_digest=digest, choices=[dict(id=1, label=labels[0]),
+                                               dict(id=len(labels), label=labels[-1])])
+
+
+def parse_agy_mcp_approval(text, harness, command):
+    """Antigravity's current MCP menu, offering only the answers for this call.
+
+    All six native rows must agree with the tool named above them, but rows
+    2, 3, 5 and 6 change later calls or settings.json and stay in Terminal.
+    """
+    if (harness != 'agy' or not command_matches(command, harness) or not isinstance(text, str)
+            or len(text.encode('utf-8')) > MAX_BYTES or '\x00' in text or '�' in text):
+        return None
+    rows = [row for row in _rows(text) if row.strip()]
+    # Only the menu at the bottom edge is current; a quoted one has Antigravity's
+    # own editor and footer below it.
+    if (len(rows) < 12 or rows[-2].strip() != AGY_MCP_CONTROLS
+            or not AGY_MENU_STATUS.fullmatch(rows[-1].strip())):
+        return None
+    prompt = next((i for i in range(len(rows) - 9, 2, -1) if rows[i] == AGY_MCP_PROMPT), None)
+    if prompt is None:
+        return None
+    rule = next((i for i in range(prompt - 1, max(0, prompt - 6), -1) if RULE.fullmatch(rows[i])), None)
+    if rule is None or rows[rule - 1] != 'MCP':
+        return None
+    # A narrow pane wraps long names and labels, also inside a word.
+    tool = ''.join(row.strip() for row in rows[rule + 1:prompt])
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', tool):
+        return None
+    options = []
+    for row in rows[prompt + 1:-2]:
+        if match := AGY_MCP_OPTION.fullmatch(row):
+            options.append([match[1] == '> ', int(match[2]), match[3]])
+        elif options and not row.startswith(' '):
+            options[-1][2] += row
+        else:
+            return None
+    labels = [label.format(tool) for label in AGY_MCP_LABELS]
+    if ([(number, ''.join(label.split())) for _, number, label in options]
+            != [(number, ''.join(label.split())) for number, label in enumerate(labels, 1)]):
+        return None
+    selected = [number for focused, number, _ in options if focused]
+    if len(selected) != 1:
+        return None
+    return dict(kind='mcp', harness='agy', title=AGY_MCP_PROMPT, body=tool, summary=tool,
+                selected=selected[0], default=1,
+                choices=[dict(id=number, label=labels[number - 1]) for number in (1, 4)])
+
+
 def _cancel_only(text, harness, command):
     value = parse_cancel_only(text, harness, command)
     if value:
@@ -331,6 +474,21 @@ def _cancel_only(text, harness, command):
 def parse_screen(text, command, harness=None):
     """Return only complete known menus. Never fill missing text from a template."""
     harness = harness or (command if command in ('codex', 'claude') else None)
+    # Checked first: unwrapped MCP rows also look like the command menu below.
+    if approval := parse_agy_mcp_approval(text, harness, command):
+        return approval
+    # Antigravity's history records completed steps, not the pending
+    # execution request. Never interpret this screen as a numbered question.
+    if harness == 'agy' and isinstance(text, str) and agy_approval_candidate(text):
+        return None
+    if approval := parse_hermes_approval(text, harness, command):
+        return approval
+    # The dsh panel has a private active request and native decision key.
+    # Treating its numbered approval rows as an ordinary question could send keys.
+    if harness == 'dsh' and isinstance(text, str):
+        text = dsh_current_screen(text)
+        if dsh_approval_candidate(text):
+            return None
     question = parse_question(text, harness)
     if question:
         question.update(default=question['selected'], summary=question['body'])
@@ -340,12 +498,12 @@ def parse_screen(text, command, harness=None):
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
     if ask_user_frame_candidate(text):
-        if harness != "claude" or not command_matches(command, harness):
+        if harness != 'claude' or not command_matches(command, harness):
             return None
         numbered = parse_ask_user_question(text, harness)
         if not numbered:
             return _cancel_only(text, harness, command)
-        numbered.update(default=numbered["selected"], summary=numbered["body"])
+        numbered.update(default=numbered['selected'], summary=numbered['body'])
         return numbered
     numbered = parse_numbered_choice(text, harness)
     if numbered:
@@ -379,7 +537,7 @@ def parse_screen(text, command, harness=None):
             break
         rules.append(line)
     if (harness == 'claude' and rules
-            and footer == 'Esc to cancel · Tab to amend' and lines[0].strip() == HEADINGS[2]):
+            and _is_permission_footer(footer) and lines[0].strip() == HEADINGS[2]):
         read = _parse_read_menu(lines, text)
         if read:
             return read
@@ -424,7 +582,7 @@ def parse_screen(text, command, harness=None):
                 and re.fullmatch(r"Yes, and don't ask again for commands that start with `[^`]+` \(p\)", labels[1])):
             kind = 'command'
     elif (harness == 'claude' and len(prefix) == 1 and re.fullmatch(r'─{3,}', prefix[0])
-            and footer == 'Esc to cancel · Tab to amend' and body[0] == HEADINGS[2]):
+            and _is_permission_footer(footer) and body[0] == HEADINGS[2]):
         if (len(body) == 3 and re.fullmatch(r'Read\((?:~/|/)[^\r\n]+\)', body[1])
                 and body[2] == 'Allow this read outside the working directories?' and labels == READ_CHOICES):
             kind = 'read'
@@ -445,6 +603,7 @@ class ApprovalCoordinator:
         self.tokens = {}
         self.receipts = {}
         self.answered = {}
+        self.hermes_terminal_review = set()
 
     def _valid(self, pane):
         b = self.bridge
@@ -461,7 +620,7 @@ class ApprovalCoordinator:
         elif parsed and parsed['kind'] == 'permission':
             # The folded screen may not change while another pending call
             # becomes the one a fresh inspect would use.
-            fields = [snapshot['identity'], parsed['body'], parsed.get('record_digest'),
+            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'),
                       parsed['selected'], tuple(c['label'] for c in parsed['choices']),
                       parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
@@ -472,7 +631,7 @@ class ApprovalCoordinator:
             snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
         else:
             snapshot = await self.bridge.approval_capture_locked(pane)
-            if harness in ('codex', 'dsh', 'agy', 'claude') and panel_candidate(snapshot['text']):
+            if harness in ('codex', 'dsh', 'claude') and panel_candidate(snapshot['text']):
                 snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
         if (harness == 'claude' and snapshot['command'] in SHELLS
                 and parse_permission_screen(snapshot['text'], harness, harness)):
@@ -489,13 +648,10 @@ class ApprovalCoordinator:
 
     @staticmethod
     def _content(parsed):
-        # Numbered dialogs can share a prompt and options but identify a
-        # different resource in their detail lines. Keep those details bound
-        # to the receipt without treating focus or redraws as new requests.
-        descriptions = (tuple(c.get("description") for c in parsed["choices"])
-                        if parsed["kind"] == "question" and parsed.get("harness") == "claude" else ())
-        return (parsed["kind"], parsed["body"], tuple(c["label"] for c in parsed["choices"]),
-                parsed.get("position"), parsed.get("context"), descriptions, parsed.get("record_digest"))
+        descriptions = (tuple(c.get('description') for c in parsed['choices'])
+                        if parsed['kind'] == 'question' and parsed.get('harness') == 'claude' else ())
+        return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
+                parsed.get('position'), parsed.get('context'), parsed.get('record_digest'), descriptions)
 
     @staticmethod
     def _ready(token, parsed):
@@ -504,6 +660,15 @@ class ApprovalCoordinator:
         if parsed['kind'] == 'question':
             result['draft_empty'] = not parsed['draft']
         return result
+
+    @staticmethod
+    def _hermes_terminal(message):
+        return dict(kind='permission', harness='hermes', state='terminal', title=HERMES_APPROVAL_TEXT['en'][0],
+                    body='', choices=[], message='Approval needs terminal review — ' + message)
+
+    def _hermes_changed(self, pane):
+        self.hermes_terminal_review.add(pane)
+        return self._hermes_terminal('the approval changed')
 
     async def _permission(self, pane, snapshot):
         """A complete dialog needs no record; a folded one needs its head/tail."""
@@ -528,13 +693,24 @@ class ApprovalCoordinator:
         else:
             message = {'multiple': 'more than one tool call is waiting',
                        'none': 'no pending tool call is recorded'}.get(state, 'the recorded command is unavailable')
-        return None, dict(partial, state='terminal', reason=partial['hook'], body='',
+        return None, dict(partial, state='terminal', menu=True, reason=partial['hook'], body='',
                          message='Approval needs terminal review — ' + message, choices=[])
 
     async def _view(self, pane, owner, snapshot):
+        previous = self.answered.get(pane)
+        if previous and time.monotonic() >= previous[1].get('repeat_after', float('inf')):
+            del self.answered[pane]
+            if self.screens.get(pane) is previous[1]:
+                del self.screens[pane]
         row = self.screens.get(pane)
         parsed = self._parse(snapshot)
         failed = None
+        hermes = (snapshot.get('harness') == 'hermes'
+                  and hermes_approval_locale(_rows(snapshot['text'])) is not None)
+        if not hermes:
+            self.hermes_terminal_review.discard(pane)
+        if hermes and pane in self.hermes_terminal_review:
+            return dict(self._hermes_terminal('the approval changed'), menu=True)
         if parsed is None:
             parsed, failed = await self._permission(pane, snapshot)
         digest = self._digest(snapshot, parsed)
@@ -544,11 +720,26 @@ class ApprovalCoordinator:
         if parsed is None:
             if failed is not None:
                 return failed
-            candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', snapshot['text'])
-            candidate = candidate or question_candidate(snapshot['text'])
-            if not candidate:
-                self.answered.pop(pane, None)
-            return dict(state='terminal' if candidate else 'none', message='Approval needs terminal review' if candidate else 'Prompt closed')
+            if snapshot.get('harness') == 'agy' and agy_approval_candidate(snapshot['text']):
+                return dict(kind='permission', harness='agy', state='terminal', menu=True, title=AGY_APPROVAL_PROMPT,
+                            body='', choices=[], message='Approval needs terminal review — check the current Antigravity request')
+            if hermes:
+                return dict(self._hermes_terminal('the full command and choices are unavailable'), menu=True)
+            text = snapshot['text']
+            if snapshot.get('harness') == 'dsh':
+                text = dsh_current_screen(text)
+                if dsh_approval_candidate(text):
+                    return dict(state='terminal', menu=True, kind='permission', harness='dsh', title='dsh approval',
+                                body='', choices=[], message='Approval needs terminal review')
+            candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', text)
+            candidate = candidate or question_candidate(text)
+            if candidate:
+                command = snapshot['command']
+                harness = snapshot.get('harness') or command
+                return dict(state='terminal', message='Approval needs terminal review',
+                            menu=harness == 'claude' and _folded_claude_menu(text, command))
+            self.answered.pop(pane, None)
+            return dict(state='none', message='Prompt closed')
         # Geometry and the selection marker can change while an answered menu
         # remains on screen. Neither change makes it a new approval.
         content = self._content(parsed)
@@ -726,6 +917,7 @@ class ApprovalCoordinator:
         receipt_key = (owner, operation)
         started = False;row = None;keys = [];record_digest = None
         refusal_reason = None
+        hermes = False
         try:
             async with asyncio.timeout(5):
                 async with self.bridge._write_lock:
@@ -736,7 +928,13 @@ class ApprovalCoordinator:
                             or item['incarnation'] != self.bridge._incarnation):
                         return dict(state='refused', message='Response not sent — approval expired')
                     row = item['row']
-                    if row['used'] or self.screens.get(pane) is not row:
+                    original = row['parsed']
+                    hermes = original['kind'] == 'permission' and original.get('harness') == 'hermes'
+                    if row['used']:
+                        return dict(state='refused', message='Response not sent — already answered or changed')
+                    if self.screens.get(pane) is not row or (hermes and pane in self.hermes_terminal_review):
+                        if hermes:
+                            return self._hermes_changed(pane)
                         return dict(state='refused', message='Response not sent — already answered or changed')
                     if not self._valid(pane):
                         return dict(state='unavailable', message='Pane unavailable')
@@ -745,6 +943,8 @@ class ApprovalCoordinator:
                     if parsed is None:
                         parsed, _ = await self._permission(pane, snapshot)
                     if self._digest(snapshot, parsed) != row['digest']:
+                        if hermes:
+                            return self._hermes_changed(pane)
                         await self._view(pane, owner, snapshot)
                         return dict(state='changed', message='Approval changed — review again')
                     if not parsed:
@@ -783,6 +983,8 @@ class ApprovalCoordinator:
                         keys = self._move(parsed['selected'], choice) + ['Enter']
                     # Consume across tabs before the first possible key write.
                     if check is not None and not await check():
+                        if hermes:
+                            return self._hermes_changed(pane)
                         return dict(state='refused', message='Pane changed — review again')
                     if claim is not None and not claim():
                         return dict(state='refused', message='Response not sent — input expired')
@@ -799,12 +1001,15 @@ class ApprovalCoordinator:
                                     and (valid is None or valid()))
 
                         record_current = parsed.get('_record_current')
-                        guard = ({'authorize': lambda: current() and record_current()}
-                                 if callable(record_current) else {})
+                        guard = {}
+                        if callable(record_current):
+                            guard['authorize'] = lambda: current() and record_current()
+                        elif hermes or parsed['kind'] in ('command', 'mcp'):
+                            guard['authorize'] = current
                         try:
                             await self.bridge.approval_keys_locked(pane, keys, proof=proof, **guard)
                         except ApprovalNotSent as exc:
-                            if (exc.reason != 'screen_revision_changed' or parsed['kind'] != 'permission'
+                            if (hermes or exc.reason != 'screen_revision_changed' or parsed['kind'] != 'permission'
                                     or not isinstance(snapshot['identity'][-1], tuple)):
                                 raise
 
@@ -817,7 +1022,8 @@ class ApprovalCoordinator:
             if row is not None:
                 row['used'] = False
             refusal_reason = exc.reason
-            result = dict(state='refused', message='Response not sent — terminal changed or input refused', retryable=True)
+            result = (self._hermes_changed(pane) if hermes else
+                      dict(state='refused', message='Response not sent — terminal changed or input refused', retryable=True))
         except (Exception, asyncio.CancelledError):
             result = dict(state='unknown' if started else 'refused',
                           message='Outcome unknown — check terminal' if started else 'Response not sent', retryable=not started)
@@ -828,6 +1034,8 @@ class ApprovalCoordinator:
         if row is not None and row['used']:
             row['result'] = result
             parsed = row.get('parsed')
+            if result['state'] == 'sent' and parsed['kind'] == 'mcp' and parsed.get('harness') == 'agy':
+                row['repeat_after'] = time.monotonic() + AGY_MCP_REPEAT_SECONDS
             content = self._content(parsed)
             self.answered[pane] = (content, row)
         if len(self.receipts) >= 512:
