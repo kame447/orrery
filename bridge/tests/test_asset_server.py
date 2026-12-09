@@ -11,6 +11,8 @@ HERE = Path(__file__).parent
 BROWSER_SERVER_FILES = (
     "test_split_remote_agents.py", "test_demo_mode_browser.py",
     "test_peer_row_hover_card.py", "test_peer_graph.py",
+    "test_button_language_browser.py", "test_context_rotation_browser.py",
+    "test_roster_bulk_reboot.py", "test_roster_edit.py", "test_tooltip.py",
 )
 
 

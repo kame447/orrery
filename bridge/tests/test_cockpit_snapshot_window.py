@@ -871,6 +871,7 @@ def test_snapshot_overflow_stops_automatic_attachment_for_only_the_affected_sess
         const setGroupState=(name,state)=>visibleErrors.push([name,state]);
         const showToast=()=>{},refreshHeaderStats=()=>{},paneSessionAllowed=()=>true;
         const occupiedSessions=()=>new Set([...attachedSessions,...requestedSessions]);
+        const currentAgentNamed=name=>({name,running:true}),isUnobservedNativeAgent=()=>false;
         const MAX_ATTACHED_SESSIONS=8;
         const send=payload=>{requests.push(payload.session);return true;};
         const handled=terminalSnapshotOverflow({code:'TERMINAL_SNAPSHOT_OVERFLOW',session:'busy'});

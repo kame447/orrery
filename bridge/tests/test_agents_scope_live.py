@@ -87,7 +87,7 @@ def test_the_roster_poll_asks_for_the_live_scope():
     assert "fetch('/telemetry/agents?scope=live'" in poll
     assert "pruneRetiredPins(d);" in poll
     # the client-side live filter stays: an older dashboard answers the full roster
-    assert "(a.running||a.category==='agent')&&a.category!=='warmup'" in poll
+    assert ".filter(isVisibleRosterAgent)" in poll
 
 
 def test_the_backend_forwards_scope_and_keeps_the_full_roster_without_it():
@@ -105,3 +105,93 @@ def test_the_backend_forwards_scope_and_keeps_the_full_roster_without_it():
 
 def test_scope_and_the_history_window_are_the_queries_passed_through():
     assert ob.PROXY_ROUTES["/telemetry/agents"] == ("/api/agents", ("scope", "days"))
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_verified_unobserved_launch_is_visible_but_not_actionable():
+    html = COCKPIT.read_text(encoding="utf-8")
+    names = ("isUnobservedNativeAgent", "isVisibleRosterAgent", "normalizeSearchText",
+             "isBulkExitEligibleAgent", "isBulkSelectableAgent")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
+                 for name in names]
+    rows = [
+        dict(name="Live", running=True, category="agent"),
+        dict(name="Unobserved", running=None, category="unknown", native_launch_unended=True),
+        dict(name="Registered", running=None, category="unknown", native_launch_unended=False),
+        dict(name="Retired", running=None, category="unknown", native_launch_unended=True, retired=True),
+        dict(name="Finished", running=False, category="finished", native_launch_unended=False),
+        dict(name="Warmup", running=True, category="warmup"),
+    ]
+    script = "\n".join(functions + [
+        f"const rows={json.dumps(rows)};",
+        "console.log(JSON.stringify([rows.filter(isVisibleRosterAgent).map(a=>a.name),"
+        "rows.filter(isBulkSelectableAgent).map(a=>a.name)]));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(done.stdout) == [["Live", "Unobserved"], ["Live", "Finished"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_new_unobserved_launch_is_kept_but_an_old_row_is_not_replaced_by_it():
+    html = COCKPIT.read_text(encoding="utf-8")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
+                 for name in ("isUnobservedNativeAgent", "isVisibleRosterAgent", "reconcileIncompleteRoster")]
+    live = dict(name="Seen", running=True, category="agent", act_state="work")
+    script = "\n".join([
+        f"let liveRosterAgents=[{json.dumps(live)}],liveRetiredNames=new Set();",
+        *functions,
+        "const incoming=[{name:'Seen',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Fresh',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Registered',running:null,category:'unknown',native_launch_unended:false},"
+        "{name:'Gone',running:null,category:'unknown',native_launch_unended:true,retired:true}];",
+        "const rows=reconcileIncompleteRoster(incoming);",
+        "console.log(JSON.stringify([rows.map(a=>a.name),rows.filter(isVisibleRosterAgent).map(a=>a.name),"
+        "rows.find(a=>a.name==='Seen').running]));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(done.stdout) == [["Seen", "Fresh", "Gone"], ["Seen", "Fresh"], True]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize("call", [
+    "requestAttach('Fresh')",
+    "jumpToSessionTarget('Fresh')",
+    "jumpToAgent('Fresh')",
+    "toggleSplitSession('Fresh')",
+])
+def test_an_unobserved_launch_never_reaches_an_attach_or_jump_path(call):
+    html = COCKPIT.read_text(encoding="utf-8")
+    names = ("isUnobservedNativeAgent", "requestAttach", "jumpToSessionTarget", "jumpToAgent", "toggleSplitSession")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0) for name in names]
+    script = "\n".join([
+        "const toasts=[],splitSessions=[];",
+        "function currentAgentNamed(name){return {name,running:null,category:'unknown',native_launch_unended:true};}",
+        "function showToast(message){toasts.push(message);}",
+        *functions,
+        f"const result={call};",
+        "console.log(JSON.stringify([result===undefined?null:result,toasts]));",
+    ])
+    # Anything past the guard needs state this script does not define and throws.
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    result, toasts = json.loads(done.stdout)
+    assert result in (None, False)
+    assert toasts in ([], ["Agent status unobserved · retry when live"])
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_palette_labels_an_unobserved_launch_unobserved_not_idle():
+    html = COCKPIT.read_text(encoding="utf-8")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
+                 for name in ("isUnobservedNativeAgent", "paletteCatalog")]
+    script = "\n".join([
+        "function normalizedSessionNames(){return [];}",
+        *functions,
+        "const rows=[{name:'Fresh',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Off',running:false,category:'agent'}];",
+        "const catalog=paletteCatalog(rows,[]);",
+        "const agents=(Array.isArray(catalog)?catalog:catalog.items||catalog.agents||[]).filter(i=>i.kind==='agent');",
+        "console.log(JSON.stringify(agents.map(a=>[a.name,a.state])));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [["Fresh", "unobserved"], ["Off", "idle"]]

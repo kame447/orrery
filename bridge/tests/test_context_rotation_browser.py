@@ -1,6 +1,6 @@
 """Exercise the real Cockpit settings in Chromium and WebKit with local fixtures."""
 
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -8,6 +8,7 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 import pytest
+from asset_server import AssetServer
 
 from test_context_rotation import ENABLED, agent, roster, rotation
 
@@ -76,7 +77,7 @@ def site():
             revision += 1
             self.send_json({"prefs": prefs, "rev": revision})
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with AssetServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
