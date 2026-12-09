@@ -807,7 +807,7 @@
     let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false,invalidCursor=null;
     let before=null,after=null,hasOlder=false,mode='',newCount=0,events=new Map();
     let presented=true,lastPosition=null,lastWidth=0,lastHeight=0,lastFocused=null;
-    let layoutTimer=0,layoutFrame=0,layoutPending=false,restoring=false,userScrolling=false,layoutStarted=0,lastUserScrollAt=0;
+    let layoutTimer=0,layoutFrame=0,layoutPending=false,restoring=false,userScrolling=false,layoutStarted=0,lastUserScrollAt=0,layoutScroll=null;
     panel.dataset.conversationLayout="idle";
     let contextKey='',boundContext={},paused=false,retainedBytes=0,providerLabel='Codex',followPending=false,jumpTimer=0;
     let liveRow=null,liveSample=null,consumedLiveId=null,seenLiveText='',revealedLiveText='',lastReplyPoll=null;
@@ -882,7 +882,7 @@
     function modeMessage(text){if(!text&&document.activeElement===modeInfo&&opened)scroll.focus({preventScroll:true});modeInfo.title=text;modeInfo.setAttribute('aria-label',text);paintStatus();}
     function resetReplyMotion(){lastReplyPoll=null;motion?.stop();}
     function stop(keepFollow=false){resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
-    function clear({keepSubmissions=false}={}){hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();}
+    function clear({keepSubmissions=false}={}){hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;seenLiveText=revealedLiveText='';before=after=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();}
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
       if(tableMutating)return;
@@ -1046,18 +1046,32 @@
       const r=range.getBoundingClientRect();
       lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false};
     }
+    function layoutScrollPosition(){
+      return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
+    }
+    function preservePendingScroll(){
+      if(!layoutScroll)return false;
+      const current=layoutScrollPosition();
+      if(current.height!==layoutScroll.height||current.width!==layoutScroll.width||
+         current.viewport!==layoutScroll.viewport||Math.abs(current.top-layoutScroll.top)<=1)return false;
+      // A scroll with unchanged geometry after scheduling is a newer position,
+      // not a rewrap or a size-induced clamp. Save it for subsequent restores.
+      remember(true);userScrolling=false;
+      return true;
+    }
     function restoreReading(){
       if(!opened||!presented||!lastPosition||!scroll.getClientRects().length)return;
       if(motion?.followingReply()&&motion.keepReplyInView())return;
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(nearBottom()){scroll.scrollTop=scroll.scrollHeight;return;}
+      if(nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
       if(userScrolling){
         const recent=lastUserScrollAt>=layoutStarted-300;userScrolling=false;
-        if(recent)return;
+        if(recent){remember(true);return;}
       }
       if(lastPosition.bottom){scroll.scrollTop=scroll.scrollHeight;return;}
       const article=visibleRows().find(child=>rowKey(child)===lastPosition.id);
@@ -1075,20 +1089,22 @@
     function layoutChanged(){
       if(!opened||!presented)return;
       root.OrreryConversationMail?.layout?.(panel);
+      if(layoutPending&&!restoring)preservePendingScroll();
+      layoutScroll=layoutScrollPosition();
       layoutPending=true;layoutStarted=performance.now();
       panel.dataset.conversationLayout='pending';
       clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);
-      layoutTimer=setTimeout(()=>{layoutTimer=0;layoutFrame=requestAnimationFrame(()=>{layoutFrame=requestAnimationFrame(()=>{
+      layoutTimer=setTimeout(()=>{layoutTimer=0;layoutFrame=requestAnimationFrame(()=>{
         layoutFrame=0;restoring=true;restoreReading();
         const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;
         layoutFrame=requestAnimationFrame(()=>{
-          layoutFrame=0;restoring=false;layoutPending=false;
+          layoutFrame=0;restoring=false;layoutPending=false;layoutScroll=null;
           // A layout completion signal lets callers wait for the restored
           // character rather than assuming a fixed animation-frame duration.
           panel.dataset.conversationLayoutMs=String(performance.now()-layoutStarted);
           panel.dataset.conversationLayout='settled';
         });
-      });});},32);
+      });},32);
     }
     function relocate(target,{visible=true,suspend=true,focus=false,noticeAnchor=toggle}={}){
       noticeControl=noticeAnchor;
@@ -1822,7 +1838,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
