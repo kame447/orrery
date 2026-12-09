@@ -707,6 +707,9 @@ class TmuxControlBridge:
         return False
 
     async def _reap_guard(self, process: subprocess.Popen[bytes]) -> None:
+        if not self._guard_reaped and getattr(process, "returncode", None) is not None:
+            # Already reaped elsewhere: its group id may belong to someone else.
+            self._guard_reaped = True
         if not self._guard_reaped:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGTERM)

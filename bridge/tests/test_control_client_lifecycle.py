@@ -271,9 +271,13 @@ def test_repeated_stop_never_signals_a_reused_process_group(monkeypatch, tmp_pat
 
     class Guard:
         pid = 424242
-        returncode = -signal.SIGKILL if guard_already_dead else None
+        # A real Popen keeps returncode None while the child is running or dead
+        # but not yet reaped; it takes a value only once poll()/wait() reaps it.
+        returncode = None
 
         def poll(self):
+            if guard_already_dead and self.returncode is None:
+                self.returncode = -signal.SIGKILL
             return self.returncode
 
         def wait(self, timeout=None):
@@ -770,3 +774,31 @@ def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated
             await manager.close()
 
     asyncio.run(scenario())
+
+
+def test_first_cleanup_never_signals_the_group_of_an_already_reaped_guard(monkeypatch, tmp_path):
+    bridge = TmuxControlBridge(ControlConfig('127.0.0.1', 0, 'probe', 'unused',
+                                            history_dir=tmp_path, session_created=1))
+
+    class Guard:
+        pid = 424242
+        returncode = 0  # reaped elsewhere: the numeric group id may be reused
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    bridge.process = Guard()
+    signals = []
+
+    def killpg(pid, sig):
+        if sig == 0:
+            raise ProcessLookupError
+        signals.append(sig)
+
+    monkeypatch.setattr(os, 'killpg', killpg)
+    asyncio.run(bridge.stop())
+    assert not signals, f'signalled a possibly recycled group: {signals}'
+    assert bridge.process is None
