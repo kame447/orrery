@@ -2599,6 +2599,9 @@
           <button class="oc-btn oc-btn--standard oc-btn--s" type="button" role="switch" id="spawnComputerUse" aria-label="Computer use" title="Computer use" aria-checked="false" data-icon="monitor"></button>
           <button class="oc-btn oc-btn--standard oc-btn--s" type="button" role="switch" id="spawnBrowserUse" aria-label="Browser" title="Browser" aria-checked="false" data-icon="browser"></button>
           <button class="oc-btn oc-btn--standard oc-btn--s" type="button" role="switch" id="spawnFileIo" aria-label="Efficient file reads and edits" title="Efficient file reads and edits" aria-checked="false" data-icon="edit" hidden></button>
+          <label class="spawn-mcp-option" id="spawnGeminiWebOption" title="Ask Gemini Web through the gemini-web MCP server. Setup and a signed-in browser are required." hidden>
+            <input id="spawnGeminiWeb" type="checkbox">Gemini Web
+          </label>
         </div>
         <div id="spawnComputerMenu" class="spawn-browser-menu" popover aria-label="Computer use" role="group"></div>
         <div id="spawnBrowserMenu" class="spawn-browser-menu" popover aria-label="Browser" role="group">
@@ -13387,6 +13390,8 @@ const spawnComputerUse=document.getElementById('spawnComputerUse');
 const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnFileIo=document.getElementById('spawnFileIo');
 spawnFileIo.onclick=()=>spawnFileIo.setAttribute('aria-checked',String(spawnFileIo.getAttribute('aria-checked')!=='true'));
+const spawnGeminiWebOption=document.getElementById('spawnGeminiWebOption');
+const spawnGeminiWeb=document.getElementById('spawnGeminiWeb');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
@@ -13716,6 +13721,10 @@ for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
 spawnEgoProfile.addEventListener('change',()=>{
   spawnBrowserProfile=spawnEgoProfile.value;
   updateSpawnAvailability();saveSpawnDraft();
+});
+spawnGeminiWeb.addEventListener('change',()=>{
+  if(spawnFormIsBusy())++spawnFormRevision;
+  spawnProblem='';updateSpawnAvailability();saveSpawnDraft();
 });
 const spawnToolSwitches=[spawnComputerUse,spawnBrowserUse];
 const CODEX_BROWSER_REQUIREMENT='Codex Browser requires [mcp_servers.chrome-devtools] or a chrome-devtools-mcp server in config.toml.';
@@ -14302,6 +14311,10 @@ spawnBrowserMenu.addEventListener('toggle',()=>{
   if(spawnBrowserMenu.matches(':popover-open'))requestAnimationFrame(placeSpawnBrowserMenu);
 });
 window.addEventListener('resize',()=>{if(spawnBrowserMenu.matches(':popover-open'))placeSpawnBrowserMenu();});
+function spawnGeminiWebSupported(){
+  return spawnCatalog?.runtime_mode!=='fresh'&&
+    ['claude-code','codex'].includes(SpawnPicker.harnessKey(selHarness));
+}
 function renderSpawnTools(){
   const harness=SpawnPicker.harnessKey(selHarness);
   const modes=spawnBrowserModes(),computerModes=spawnComputerModes();
@@ -14315,9 +14328,12 @@ function renderSpawnTools(){
     (!modes&&!(antigravity&&computerModes)&&!standard&&spawnFileIo.hidden);
   spawnComputerUse.hidden=antigravity&&!computerModes;
   spawnBrowserUse.hidden=antigravity&&!modes;
+  spawnGeminiWebOption.hidden=spawnTools.hidden||!spawnGeminiWebSupported();
+  if(spawnGeminiWebOption.hidden)spawnGeminiWeb.checked=false;
   const route=selProvider&&harness?JSON.stringify([selProvider,harness,managedScreen,relayed]):null;
   const changed=route!==spawnToolsRoute;
   if(changed){
+    spawnGeminiWeb.checked=false;
     if(spawnComputerMenu.matches(':popover-open'))spawnComputerMenu.hidePopover();
     if(spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
     const computerOn=Boolean(route)&&harness!=='dsh'&&!antigravity&&!managedScreen&&!relayed;
@@ -14359,7 +14375,10 @@ function spawnToolOptions(){
   }
   const relayed=providerById(selProvider)?.relayed===true;
   if(relayed&&!computer&&!screen.screen)screen={screen_off:true};
-  if(modes||selProvider==='gemini')return {tools:{...fileIo,...screen,...(computer&&!managedScreen?{mcp:['cua-driver']}:{}),
+  const mcp=[];
+  if(computer&&!managedScreen)mcp.push('cua-driver');
+  if(spawnGeminiWebSupported()&&spawnGeminiWeb.checked)mcp.push('gemini-web');
+  if(modes||selProvider==='gemini')return {tools:{...fileIo,...screen,...(mcp.length?{mcp}:{}),
     ...(modes?.includes(spawnBrowserMode)?{browser_mode:spawnBrowserMode}:relayed?{browser_off:true}:{}),
     ...(spawnBrowserMode==='personal'&&modes?.includes('personal')&&spawnManagedBrowser()
       ?{personal_browser:spawnManagedBrowser().id}:{}),
@@ -14368,8 +14387,6 @@ function spawnToolOptions(){
       ?{browser_profile:spawnBrowserProfile}:{})}};
   const browser=spawnBrowserUse.getAttribute('aria-checked')==='true';
   const supportsBrowserOff=spawnCatalog?.supports_browser_off===true;
-  const mcp=[];
-  if(computer&&!managedScreen)mcp.push('cua-driver');
   // Native harnesses can copy an MCP server without the per-tool approvals that tools.browser requests.
   if(browser&&native)mcp.push('chrome-devtools');
   return {
@@ -14998,6 +15015,7 @@ function saveSpawnDraft(){
     helper:spawnHelper.disabled?null:spawnHelper.value,
     tools:spawnTools.hidden?null:spawnToolSwitches.map(control=>control.getAttribute('aria-checked')==='true'),
     computerMode:spawnTools.hidden?null:spawnComputerMode,
+    geminiWeb:spawnGeminiWebSupported()&&spawnGeminiWeb.checked,
     ...(providerById(selProvider)?.relayed&&spawnComputerChosen?{computerChosen:true}:{}),
     browserMode:spawnTools.hidden?null:spawnBrowserMode,
     browserChosen:!spawnTools.hidden&&spawnBrowserChosen,
@@ -15024,6 +15042,7 @@ function restoreSpawnSelection(){
   renderProviderTabs();
   if(selProvider!==saved.provider||selHarness!==saved.harness)return;
   if([...spawnHelper.options].some(option=>option.value===saved.helper))spawnHelper.value=saved.helper;
+  spawnGeminiWeb.checked=spawnGeminiWebSupported()&&saved.geminiWeb===true;
   if(!spawnTools.hidden&&saved.tools){
     if((!providerById(selProvider)?.relayed||saved.computerChosen)
         &&(!spawnUsesManagedScreen()||saved.computerTransport==='orrery-screen')){
@@ -15053,6 +15072,7 @@ function prepareSpawnForm(raw,task=''){
     tools:Array.isArray(saved.tools)&&saved.tools.length===spawnToolSwitches.length&&saved.tools.every(value=>typeof value==='boolean')?saved.tools:null,
     computerMode:Object.hasOwn(spawnComputerLabels,saved.computerMode)?saved.computerMode:null,
     computerChosen:saved.computerChosen===true,
+    geminiWeb:saved.geminiWeb===true,
     browserMode:Object.hasOwn(spawnBrowserLabels,saved.browserMode)?saved.browserMode:null,
     browserChosen:saved.browserChosen!==false,
     browserAuth:saved.browserAuth==='public'||saved.browserAuth==='login'?saved.browserAuth:null,

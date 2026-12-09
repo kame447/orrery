@@ -61,10 +61,13 @@ REOPEN = """(async()=>{openSpawnModal();await loadSpawnCatalog();return spawnPay
 
 
 def reload_with_fixture(client, evaluate, source=BOOTSTRAP):
-    client.call("Page.addScriptToEvaluateOnNewDocument", source=source)
+    token = str(time.time_ns())
+    client.call("Page.addScriptToEvaluateOnNewDocument",
+                source=source + "\nwindow.fixtureReloadToken=" + json.dumps(token) + ";")
     client.call("Page.reload")
     for _ in range(100):
-        if evaluate("typeof openSpawnModal==='function'&&document.readyState==='complete'"):
+        if evaluate("window.fixtureReloadToken===" + json.dumps(token)
+                    + "&&typeof openSpawnModal==='function'&&document.readyState==='complete'"):
             return
         time.sleep(.05)
     raise AssertionError("Cockpit did not reload")
