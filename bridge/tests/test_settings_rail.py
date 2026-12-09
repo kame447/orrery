@@ -154,7 +154,7 @@ def test_the_order_key_is_a_shared_preference():
 
 # ── the sheet itself: blocks, rows, and the 24 items ────────────────────────
 
-def test_the_sheet_has_the_ten_blocks_in_a_rail_and_a_stage():
+def test_the_sheet_has_the_eleven_blocks_in_a_rail_and_a_stage():
     markup = settings_markup()
     assert 'class="settings-rail" id="settingsRail"' in markup
     assert 'id="settingsFind"' in markup
@@ -162,7 +162,7 @@ def test_the_sheet_has_the_ten_blocks_in_a_rail_and_a_stage():
     assert 'class="settings-stage"' in markup
     assert 'id="settingsFindEmpty"' in markup
     assert "<script src=\"settings_rail.js\"></script>" in COCKPIT.read_text(encoding="utf-8")
-    assert list(static_blocks()) == ["text-size", "appearance", "browser", "phone", "usage",
+    assert list(static_blocks()) == ["text-size", "appearance", "browser", "phone", "power", "usage",
                                         "protected-folders", "terminal", "orrery", "connections"]
     # Getting started is mounted by the tour script, into the same body.
     tour = TOUR.read_text(encoding="utf-8")
@@ -255,7 +255,7 @@ def test_mini_graph_mode_labels_keep_the_saved_orrery_value():
 def test_every_row_is_still_on_the_settings_stage():
     counts = {block: len(re.findall(r'class="settings-row"', part))
               for block, part in static_blocks().items()}
-    assert counts == {"text-size": 4, "appearance": 6, "browser": 2, "phone": 0, "usage": 0,
+    assert counts == {"text-size": 4, "appearance": 6, "browser": 2, "phone": 0, "power": 3, "usage": 0,
                       "protected-folders": 1, "terminal": 3, "orrery": 2, "connections": 0}
 
 
@@ -291,7 +291,7 @@ def test_the_rail_lists_ten_blocks_and_switches_the_stage(cockpit):
     wait("document.querySelectorAll('.settings-rail-item').length===11")
     js("document.getElementById('settingsPopover').showPopover()")
     assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.textContent.trim())") == [
-        "Text size", "Getting started", "Appearance", "Browser", "Phone", "Usage",
+        "Text size", "Getting started", "Appearance", "Browser", "Phone", "Power", "Usage",
         "Protected folders", "Connections", "Terminal", "Orrery"]
     js("document.querySelector('.settings-rail-item[data-block=\"phone\"]').click()")
     assert js("[...document.querySelectorAll('#settingsBody > section')]"
@@ -421,7 +421,7 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
       .map(row=>row.querySelector('.settings-row-name').textContent)""") == [
         "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split",
         "Composer send options"]
-    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 7
+    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 8
 
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='zzzz';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")
