@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from pane_submission import HERMES_TOOL_PROGRESS, SHELLS
-from question_screen import (AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, RULE, SGR, agy_approval_candidate, command_matches,
+from question_screen import (NUMBERED_HINT, NUMBERED_ROW, ask_user_frame_candidate, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, RULE, SGR, agy_approval_candidate, command_matches,
                              dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
                              join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
@@ -90,14 +90,22 @@ AGY_MCP_LABELS = (
 
 
 def _tool_permission(text, harness):
-    """A Claude permission heading sits just above the first numbered row."""
+    """Check the heading above the same bottom menu that the parser accepted."""
     if harness != 'claude':
         return False
-    lines = SGR.sub('', text).splitlines()
-    first = next((i for i, line in enumerate(lines) if OPTION_START.match(line)), None)
-    if first is None:
+    rows = [line.rstrip() for line in SGR.sub('', text).splitlines()[-96:]]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    end = len(rows)
+    for _ in range(2):
+        if end and NUMBERED_HINT.fullmatch(rows[end - 1]):
+            end -= 1
+    first = end
+    while first and NUMBERED_ROW.fullmatch(rows[first - 1]):
+        first -= 1
+    if first == end:
         return False
-    window = [line.strip() for line in lines[max(0, first - 12):first] if line.strip()]
+    window = [line.strip() for line in rows[max(0, first - 12):first] if line.strip()]
     return any(PERMISSION_HEADING.match(line) for line in window)
 
 
@@ -475,8 +483,12 @@ def parse_screen(text, command, harness=None):
         return None
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
-    numbered = parse_ask_user_question(text, harness)
-    if numbered:
+    if ask_user_frame_candidate(text):
+        if harness != 'claude' or not command_matches(command, harness):
+            return None
+        numbered = parse_ask_user_question(text, harness)
+        if not numbered:
+            return _cancel_only(text, harness, command)
         numbered.update(default=numbered['selected'], summary=numbered['body'])
         return numbered
     numbered = parse_numbered_choice(text, harness)
@@ -595,7 +607,8 @@ class ApprovalCoordinator:
             # The folded screen may not change while another pending call
             # becomes the one a fresh inspect would use.
             fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'),
-                      parsed['selected'], tuple(c['label'] for c in parsed['choices'])]
+                      parsed['selected'], tuple(c['label'] for c in parsed['choices']),
+                      parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
     async def _capture(self, pane):
@@ -621,8 +634,10 @@ class ApprovalCoordinator:
 
     @staticmethod
     def _content(parsed):
+        descriptions = (tuple(c.get('description') for c in parsed['choices'])
+                        if parsed['kind'] == 'question' and parsed.get('harness') == 'claude' else ())
         return (parsed['kind'], parsed['body'], tuple(c['label'] for c in parsed['choices']),
-                parsed.get('position'), parsed.get('context'), parsed.get('record_digest'))
+                parsed.get('position'), parsed.get('context'), parsed.get('record_digest'), descriptions)
 
     @staticmethod
     def _ready(token, parsed):
@@ -654,7 +669,8 @@ class ApprovalCoordinator:
                 record = None
         state = record.get('state') if isinstance(record, dict) else None
         if state == 'ready':
-            if permission_matches(partial, record):
+            if (isinstance(record.get('digest'), str) and record['digest']
+                    and permission_matches(partial, record)):
                 return dict(partial, body=record['body'], reason=partial['hook'],
                             record_digest=record.get('digest'),
                             _record_current=record.get('still_current'),
