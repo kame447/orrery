@@ -149,3 +149,49 @@ def test_a_new_unobserved_launch_is_kept_but_an_old_row_is_not_replaced_by_it():
     ])
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
     assert json.loads(done.stdout) == [["Seen", "Fresh", "Gone"], ["Seen", "Fresh"], True]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize("call", [
+    "requestAttach('Fresh')",
+    "jumpToSessionTarget('Fresh')",
+    "jumpToAgent('Fresh')",
+    "toggleSplitSession('Fresh')",
+])
+def test_an_unobserved_launch_never_reaches_an_attach_or_jump_path(call):
+    html = COCKPIT.read_text(encoding="utf-8")
+    names = ("isUnobservedNativeAgent", "requestAttach", "jumpToSessionTarget", "jumpToAgent", "toggleSplitSession")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0) for name in names]
+    script = "\n".join([
+        "const toasts=[],splitSessions=[];",
+        "function currentAgentNamed(name){return {name,running:null,category:'unknown',native_launch_unended:true};}",
+        "function showToast(message){toasts.push(message);}",
+        *functions,
+        f"const result={call};",
+        "console.log(JSON.stringify([result===undefined?null:result,toasts]));",
+    ])
+    # Anything past the guard needs state this script does not define and throws.
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    result, toasts = json.loads(done.stdout)
+    assert result in (None, False)
+    assert toasts in ([], ["Agent status unobserved · retry when live"])
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_palette_labels_an_unobserved_launch_unobserved_not_idle():
+    html = COCKPIT.read_text(encoding="utf-8")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
+                 for name in ("isUnobservedNativeAgent", "paletteCatalog")]
+    script = "\n".join([
+        "function normalizedSessionNames(){return [];}",
+        *functions,
+        "const rows=[{name:'Fresh',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Off',running:false,category:'agent'}];",
+        "const catalog=paletteCatalog(rows,[]);",
+        "const agents=(Array.isArray(catalog)?catalog:catalog.items||catalog.agents||[]).filter(i=>i.kind==='agent');",
+        "console.log(JSON.stringify(agents.map(a=>[a.name,a.state])));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [["Fresh", "unobserved"], ["Off", "idle"]]
