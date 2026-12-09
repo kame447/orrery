@@ -2489,6 +2489,11 @@ class TmuxControlBridge:
                         return outcome('refused', 'steer-state-changed')
                     if not current.empty or (claim is not None and not claim()):
                         return outcome('refused', 'editor-changed' if not current.empty else 'input_busy')
+                    # Antigravity can spend most of the initial budget drawing
+                    # its composer. Give the verified paste its own observation
+                    # window; keep externally bounded mobile deadlines intact.
+                    if ordinary_deadline and before.editor == 'agy':
+                        deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                     wrote = True
                     if mobile_admission is not None and diagnostics is not None:
                         diagnostics['paste_attempted'] = True
@@ -2586,6 +2591,10 @@ class TmuxControlBridge:
                                         return outcome('unknown', 'completion-generation-unavailable')
                                     if confirmed and time.monotonic() < deadline:
                                         problem = None
+                                        # Do not let a slow paste consume the
+                                        # window for observing Enter's effect.
+                                        if ordinary_deadline and before.editor == 'agy':
+                                            deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                                         # The frame was stable up to this revision, even if the
                                         # screen redrew while an earlier read was discarded.
                                         # Only tmux's output counter proves that.
