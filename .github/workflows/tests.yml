@@ -11,12 +11,21 @@ on:
 permissions:
   contents: read
 
-# Only identical validation inputs share a slot. Keep completed and running
-# validation separate across commits, trigger kinds and history ranges.
+# A new push to a pull request replaces that pull request's older run, and a new
+# push to a branch replaces that branch's older push run (the newer commit
+# contains the older one). Schedule, manual dispatch and tag pushes are never
+# cancelled: identical inputs share a slot, and completed and running validation
+# stay separate across commits, trigger kinds and history ranges.
 concurrency:
   group: >-
-    ${{ github.workflow }}-ubuntu-latest-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}-${{ github.event.pull_request.base.sha || github.event.before || 'full-history' }}-${{ vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow' }}
-  cancel-in-progress: false
+    ${{ github.event_name == 'pull_request'
+      && format('{0}-{1}-{2}-pull-request', github.workflow, github.event_name, github.event.pull_request.number)
+      || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+      && format('{0}-push-{1}', github.workflow, github.ref)
+      || format('{0}-ubuntu-latest-{1}-{2}-{3}-{4}-{5}', github.workflow, github.event_name, github.ref, github.sha,
+        github.event.pull_request.base.sha || github.event.before || 'full-history',
+        vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
 
 jobs:
   plan:
