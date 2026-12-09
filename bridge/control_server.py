@@ -708,8 +708,12 @@ class TmuxControlBridge:
 
     async def _reap_guard(self, process: subprocess.Popen[bytes]) -> None:
         if not self._guard_reaped and getattr(process, "returncode", None) is not None:
-            # Already reaped elsewhere: its group id may belong to someone else.
-            self._guard_reaped = True
+            # Already reaped elsewhere. While a member of the group is alive its
+            # id cannot be reused, so a leftover control client is still ours to
+            # clean up. With no (or unknown) live member the id may belong to an
+            # unrelated process after pid reuse: never signal it.
+            if await asyncio.to_thread(self._group_has_live_members, process.pid) is not True:
+                self._guard_reaped = True
         if not self._guard_reaped:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGTERM)

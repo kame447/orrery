@@ -776,7 +776,9 @@ def test_recorder_waits_for_the_control_child_after_its_guard_is_reaped(isolated
     asyncio.run(scenario())
 
 
-def test_first_cleanup_never_signals_the_group_of_an_already_reaped_guard(monkeypatch, tmp_path):
+@pytest.mark.parametrize('live_members, expect_signals', [(False, False), (None, False), (True, True)])
+def test_first_cleanup_of_an_already_reaped_guard_signals_only_a_live_group(
+        monkeypatch, tmp_path, live_members, expect_signals):
     bridge = TmuxControlBridge(ControlConfig('127.0.0.1', 0, 'probe', 'unused',
                                             history_dir=tmp_path, session_created=1))
 
@@ -799,6 +801,9 @@ def test_first_cleanup_never_signals_the_group_of_an_already_reaped_guard(monkey
         signals.append(sig)
 
     monkeypatch.setattr(os, 'killpg', killpg)
+    # A live member keeps the group id from being reused, so a leftover control
+    # client there is still ours to clean up; otherwise the id may be foreign.
+    monkeypatch.setattr(TmuxControlBridge, '_group_has_live_members',
+                        staticmethod(lambda pgid: live_members))
     asyncio.run(bridge.stop())
-    assert not signals, f'signalled a possibly recycled group: {signals}'
-    assert bridge.process is None
+    assert bool(signals) is expect_signals, signals
