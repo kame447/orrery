@@ -3591,7 +3591,7 @@ try{
     terminalAutoShrink=storedAutoShrink==='true';
   }
   const storedMiniView=localStorage.getItem(MINI_VIEW_STORAGE_KEY);
-  if(['orrery','network','telemetry','hierarchy'].includes(storedMiniView))miniViewMode=storedMiniView;
+  if(storedMiniView==='orrery'||storedMiniView==='network'||storedMiniView==='telemetry'||storedMiniView==='hierarchy')miniViewMode=storedMiniView;
   if(localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent')miniMailLinks='recent';
   const storedNetworkDepth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
   if([1,2,3].includes(storedNetworkDepth))miniNetworkDepth=storedNetworkDepth;
