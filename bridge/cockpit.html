@@ -15351,18 +15351,21 @@ OrreryDemo.rowGroup=function(rowEl){
     Math.max(0,line(first+i).translateToString(false).length-row.textContent.length));
   return {rows:group,pads,before,after:after.replace(/\s+$/,'')};
 };
-function openNetwork(){
+function openNetwork(options){
   /* Only the first open (or the first after a failed load) loads the
-     document; reopening resumes it with its time window and layout. */
+     document; reopening resumes it with its time window and layout.
+     A caller may name an agent to focus; the header and Planetarium do not. */
+  const focus=options&&typeof options.focus==='string'?options.focus:'';
   const loaded=networkFrame.hasAttribute('src');
   if(!loaded){
     networkOffline.hidden=true;networkFrame.hidden=false;
-    networkFrame.src='/network/?embed=1&view=net';
+    networkFrame.src='/network/?embed=1&view=net'+(focus?'&focus='+encodeURIComponent(focus):'');
   }
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
   if(loaded&&networkFrame.contentWindow){
     networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
+    if(focus)networkFrame.contentWindow.postMessage({type:'net-focus',name:focus},location.origin);
     postThemeAxesToTelemetry();
   }
 }
