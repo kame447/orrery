@@ -12,10 +12,11 @@ import sys
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from asset_server import AssetServer
 
 BRIDGE = Path(__file__).resolve().parents[1]
 ROOT = BRIDGE.parent
@@ -68,7 +69,7 @@ def page():
         pytest.skip('set ORRERY_TEST_CDP_URL to an existing test browser '
                     '(or run scripts/test-browser.sh start and export its output)')
     from tools.theme_axis_browser_test import _WebSocket
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = AssetServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     tab = json.load(urllib.request.urlopen(
         urllib.request.Request(CDP + '/json/new?about:blank', method='PUT'), timeout=5))

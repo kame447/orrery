@@ -8,10 +8,11 @@ import sys
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from urllib.parse import urlsplit
 
 import pytest
+from asset_server import AssetServer
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -74,7 +75,7 @@ def editor(request):
             agent['annot'] = annotation if any(annotation.values()) else None
             self.answer({'ok': True, 'annot': agent['annot']})
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = AssetServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     tab = json.load(urllib.request.urlopen(urllib.request.Request(CDP + '/json/new?about:blank', method='PUT')))

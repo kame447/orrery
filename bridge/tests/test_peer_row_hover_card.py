@@ -14,11 +14,12 @@ import tempfile
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from asset_server import AssetServer
 
 BRIDGE = Path(__file__).resolve().parents[1]
 CHROMIUM = (
@@ -256,7 +257,7 @@ def _launch_chromium():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_left_rail_row_and_hover_card_use_the_local_components():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     try:
@@ -622,7 +623,7 @@ _TELEMETRY_CORE_STUB = r"""
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_telemetry_card_matches_local_map_and_roster_model():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     try:
@@ -820,7 +821,7 @@ def test_remote_telemetry_card_matches_local_map_and_roster_model():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_hover_card_closes_after_the_row_is_replaced_or_clicked():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     row = '.agent.peer-agent[data-peer-machine-id="inst-remote"]'

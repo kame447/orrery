@@ -28,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from asset_server import AssetServer
 from tools.browser_startup import chrome_command  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
@@ -417,7 +418,7 @@ def browser_harness():
     cdp_port = _free_port()
     handler = functools.partial(_QuietHandler, directory=str(BRIDGE))
     # Chromium can open an idle connection while requesting assets on others.
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    httpd = AssetServer(("127.0.0.1", 0), handler)
     http_port = httpd.server_port
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()

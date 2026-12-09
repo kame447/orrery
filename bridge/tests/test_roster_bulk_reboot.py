@@ -8,10 +8,11 @@ import sys
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from urllib.parse import urlsplit
 
 import pytest
+from asset_server import AssetServer
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -163,7 +164,7 @@ def roster(request, monkeypatch):
                                  api=body['api'], desktop_expected=body['expected']))
             self.answer(result, 200 if result['ok'] else 409)
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = AssetServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request = urllib.request.Request(cdp + '/json/new?about:blank', method='PUT')
