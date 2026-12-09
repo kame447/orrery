@@ -1531,16 +1531,21 @@ function syncTelemetryPhysicsPanel({forceValues=false}={}){
   }
   host.replaceChildren(head,help,list);
 }
+let lineageArrange='orrery';
 function syncMiniAppearancePanel(){
   if(!miniAppearancePanel)return;
   const modeOrrery=miniAppearancePanel.querySelector('#miniViewOrrery');
   const modeNetwork=miniAppearancePanel.querySelector('#miniViewNetwork');
   const modeTelemetry=miniAppearancePanel.querySelector('#miniViewTelemetry');
-  const modeHierarchy=miniAppearancePanel.querySelector('#miniViewHierarchy');
-  if(modeOrrery)modeOrrery.checked=miniMode==='orrery';
+  // Hierarchy is an arrangement of the Lineage view, chosen in the Arrange row.
+  const arrangeTree=miniAppearancePanel.querySelector('#miniArrangeTree');
+  const arrangeRanks=miniAppearancePanel.querySelector('#miniArrangeRanks');
+  if(miniMode==='orrery'||miniMode==='hierarchy')lineageArrange=miniMode;
+  if(modeOrrery)modeOrrery.checked=miniMode==='orrery'||miniMode==='hierarchy';
   if(modeNetwork)modeNetwork.checked=miniMode==='network';
   if(modeTelemetry)modeTelemetry.checked=miniMode==='telemetry';
-  if(modeHierarchy)modeHierarchy.checked=miniMode==='hierarchy';
+  if(arrangeTree)arrangeTree.checked=miniMode==='orrery';
+  if(arrangeRanks)arrangeRanks.checked=miniMode==='hierarchy';
   const depthSelect=miniAppearancePanel.querySelector('#miniNetworkDepth');
   if(depthSelect)depthSelect.value=String(miniNetworkDepth);
   const mailSelect=miniAppearancePanel.querySelector('#miniMailLinks');
@@ -1633,6 +1638,13 @@ function installMiniAppearance(){
           <label class="settings-choice"><input id="miniViewTelemetry" type="radio" name="miniView" value="telemetry">Planetarium</label>
         </div>
       </div>
+      <div class="mini-appearance-control" data-mini-modes="orrery,hierarchy">
+        <div class="mini-appearance-label">Arrange</div>
+        <div class="settings-choice-row mini-appearance-choices" role="radiogroup" aria-label="Lineage arrangement">
+          <label class="settings-choice"><input id="miniArrangeTree" type="radio" name="miniArrange" value="orrery">Tree</label>
+          <label class="settings-choice"><input id="miniArrangeRanks" type="radio" name="miniArrange" value="hierarchy">Hierarchy</label>
+        </div>
+      </div>
       <label class="mini-appearance-select-row" for="miniNetworkDepth" data-mini-modes="network,telemetry">
         <span>Network depth</span>
         <select class="settings-select" id="miniNetworkDepth" aria-label="Focus network depth">
@@ -1683,12 +1695,15 @@ function installMiniAppearance(){
     if(field)applyMiniAppearance({...miniAppearance,[field]:input.type==='checkbox'?input.checked:input.valueAsNumber},true,field);
   });
   miniAppearancePanel.querySelector('#miniViewOrrery')?.addEventListener('change',event=>{
+    if(event.target.checked)setPanelMiniMode(lineageArrange);
+  });
+  miniAppearancePanel.querySelector('#miniArrangeTree')?.addEventListener('change',event=>{
     if(event.target.checked)setPanelMiniMode('orrery');
   });
   miniAppearancePanel.querySelector('#miniViewNetwork')?.addEventListener('change',event=>{
     if(event.target.checked)setPanelMiniMode('network');
   });
-  miniAppearancePanel.querySelector('#miniViewHierarchy')?.addEventListener('change',event=>{
+  miniAppearancePanel.querySelector('#miniArrangeRanks')?.addEventListener('change',event=>{
     if(event.target.checked)setPanelMiniMode('hierarchy');
   });
   miniAppearancePanel.querySelector('#miniViewTelemetry')?.addEventListener('change',event=>{
