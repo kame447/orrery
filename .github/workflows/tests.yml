@@ -102,11 +102,27 @@ jobs:
           retention-days: 7
 
 
-  tests:
-    needs: [plan, bridge-shards]
+  supplemental:
+    needs: plan
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      checkout: ${{ steps.checkout.outcome }}
+      scope: ${{ steps.scope.outcome }}
+      python: ${{ steps.python.outcome }}
+      node: ${{ steps.node.outcome }}
+      telemetry: ${{ steps.telemetry.outcome }}
+      contract: ${{ steps.contract.outcome }}
+      tmux: ${{ steps.tmux.outcome }}
+      deps: ${{ steps.deps.outcome }}
+      reports: ${{ steps.reports.outcome }}
+      hygiene: ${{ steps.hygiene.outcome }}
+      mini_graph: ${{ steps.mini_graph.outcome }}
+      focused: ${{ steps.focused.outcome }}
+      bridge_e2e: ${{ steps.bridge_e2e.outcome }}
+      tools: ${{ steps.tools.outcome }}
+      descriptor: ${{ steps.descriptor.outcome }}
     env:
       PR_BASE: ${{ github.event.pull_request.base.sha }}
       PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -133,13 +149,11 @@ jobs:
           PREPLAN_RESULT: ${{ needs.plan.result }}
           PREPLAN_MODE: ${{ needs.plan.outputs.mode }}
           PREPLAN_SCOPE: ${{ needs.plan.outputs.scope }}
-          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
         run: |
           set -euo pipefail
           plan=$(python3 -m scripts.ci_test_plan)
           test "$PREPLAN_RESULT" = success
           test "$plan" = "$(printf 'mode=%s\nscope=%s' "$PREPLAN_MODE" "$PREPLAN_SCOPE")"
-          if [[ "$PREPLAN_MODE" == selected ]]; then test "$SHARDS_RESULT" = skipped; fi
           printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
       # Shared target contract: deploy actual Telemetry payload in fixtures.
@@ -236,25 +250,7 @@ jobs:
           while IFS= read -r path; do tests+=("$path"); done <<< "$paths"
           python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/focused.xml" "${tests[@]}"
 
-      - name: Download bridge shard reports
-        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
-        uses: actions/download-artifact@v4
-        with:
-          pattern: bridge-shard-*
-          path: ${{ runner.temp }}/bridge-shards
-
-      - name: Verify bridge shard coverage and merge reports
-        id: bridge
-        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
-        shell: bash
-        env:
-          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
-        run: |
-          set -euo pipefail
-          python scripts/ci_bridge_shards.py "$RUNNER_TEMP/bridge-shards" 3 "$RUNNER_TEMP/ci-test-reports/bridge.xml"
-          test "$SHARDS_RESULT" = success
-
-      # Not named test_*, so the step above does not collect it. Its v2
+      # Not named test_*, so the bridge shards do not collect it. Its v2
       # contract suite needs ORRERY_E2E_V2=1; the two spawn cases stay off
       # (they would need a fake dashboard) and are reported as skipped.
       - name: bridge e2e (own tmux server)
@@ -278,13 +274,91 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/descriptor_quality_js_test.js
 
+      - name: Upload supplemental reports for shadow comparison
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: supplemental-test-reports
+          path: ${{ runner.temp }}/ci-test-reports/*.xml
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  tests:
+    needs: [plan, bridge-shards, supplemental]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      REQUESTED_TEST_MODE: ${{ vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow' }}
+    steps:
+      # Recompute the coverage plan from the same event checkout.
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+
+      - name: Plan test coverage
+        id: scope
+        shell: bash
+        env:
+          PREPLAN_RESULT: ${{ needs.plan.result }}
+          PREPLAN_MODE: ${{ needs.plan.outputs.mode }}
+          PREPLAN_SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          set -euo pipefail
+          plan=$(python3 -m scripts.ci_test_plan)
+          test "$PREPLAN_RESULT" = success
+          test "$plan" = "$(printf 'mode=%s\nscope=%s' "$PREPLAN_MODE" "$PREPLAN_SCOPE")"
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install bridge report verifier dependency
+        if: steps.scope.outputs.mode != 'selected'
+        run: python -m pip install pytest
+
+      - name: Prepare test reports
+        run: mkdir -p "$RUNNER_TEMP/ci-test-reports"
+
+      - name: Download supplemental reports for shadow comparison
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: supplemental-test-reports
+          path: ${{ runner.temp }}/ci-test-reports
+
+      - name: Download bridge shard reports
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bridge-shard-*
+          path: ${{ runner.temp }}/bridge-shards
+
+      - name: Verify bridge shard coverage and merge reports
+        id: bridge
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
+        shell: bash
+        env:
+          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
+        run: |
+          set -euo pipefail
+          python scripts/ci_bridge_shards.py "$RUNNER_TEMP/bridge-shards" 3 "$RUNNER_TEMP/ci-test-reports/bridge.xml"
+          test "$SHARDS_RESULT" = success
+
       - name: Compare shadow and full test outcomes
         id: comparison
         if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
         shell: bash
         env:
           SCOPE: ${{ steps.scope.outputs.scope }}
-          DESCRIPTOR: ${{ steps.descriptor.outcome }}
+          DESCRIPTOR: ${{ needs.supplemental.outputs.descriptor }}
         run: |
           python scripts/ci_shadow_report.py "$RUNNER_TEMP/ci-test-reports" "$SCOPE" \
             "$DESCRIPTOR" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -293,23 +367,33 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
+          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
+          SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
           MODE: ${{ steps.scope.outputs.mode }}
           SCOPE: ${{ steps.scope.outputs.scope }}
-          STEP_CHECKOUT: ${{ steps.checkout.outcome }}
-          STEP_CLASSIFY: ${{ steps.scope.outcome }}
-          STEP_PYTHON: ${{ steps.python.outcome }}
-          STEP_NODE: ${{ steps.node.outcome }}
-          STEP_TELEMETRY: ${{ steps.telemetry.outcome }}
-          STEP_CONTRACT: ${{ steps.contract.outcome }}
-          STEP_TMUX: ${{ steps.tmux.outcome }}
-          STEP_DEPS: ${{ steps.deps.outcome }}
-          STEP_REPORTS: ${{ steps.reports.outcome }}
-          STEP_HYGIENE: ${{ steps.hygiene.outcome }}
-          STEP_MINI_GRAPH: ${{ steps.mini_graph.outcome }}
-          STEP_FOCUSED: ${{ steps.focused.outcome }}
+          STEP_CHECKOUT: ${{ needs.supplemental.outputs.checkout }}
+          STEP_CLASSIFY: ${{ needs.supplemental.outputs.scope }}
+          STEP_PYTHON: ${{ needs.supplemental.outputs.python }}
+          STEP_NODE: ${{ needs.supplemental.outputs.node }}
+          STEP_TELEMETRY: ${{ needs.supplemental.outputs.telemetry }}
+          STEP_CONTRACT: ${{ needs.supplemental.outputs.contract }}
+          STEP_TMUX: ${{ needs.supplemental.outputs.tmux }}
+          STEP_DEPS: ${{ needs.supplemental.outputs.deps }}
+          STEP_REPORTS: ${{ needs.supplemental.outputs.reports }}
+          STEP_HYGIENE: ${{ needs.supplemental.outputs.hygiene }}
+          STEP_MINI_GRAPH: ${{ needs.supplemental.outputs.mini_graph }}
+          STEP_FOCUSED: ${{ needs.supplemental.outputs.focused }}
           STEP_BRIDGE: ${{ steps.bridge.outcome }}
-          STEP_BRIDGE_E2E: ${{ steps.bridge_e2e.outcome }}
-          STEP_TOOLS: ${{ steps.tools.outcome }}
-          STEP_DESCRIPTOR: ${{ steps.descriptor.outcome }}
+          STEP_BRIDGE_E2E: ${{ needs.supplemental.outputs.bridge_e2e }}
+          STEP_TOOLS: ${{ needs.supplemental.outputs.tools }}
+          STEP_DESCRIPTOR: ${{ needs.supplemental.outputs.descriptor }}
           STEP_COMPARISON: ${{ steps.comparison.outcome }}
-        run: python3 -m scripts.ci_test_plan --verify | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -euo pipefail
+          python3 -m scripts.ci_test_plan --verify | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$SUPPLEMENTAL_RESULT" = success
+          if [[ "$MODE" == selected ]]; then
+            test "$SHARDS_RESULT" = skipped
+          else
+            test "$SHARDS_RESULT" = success
+          fi
