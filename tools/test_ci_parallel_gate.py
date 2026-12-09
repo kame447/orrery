@@ -1,0 +1,153 @@
+"""The parallel workflow keeps the original tests gate fail-closed."""
+from pathlib import Path
+import subprocess
+import os
+import sys
+
+import pytest
+import yaml
+
+from scripts.ci_test_plan import FULL, expected_outcomes
+
+
+@pytest.fixture
+def jobs():
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml"
+    return yaml.safe_load(path.read_text())["jobs"]
+
+
+def test_supplemental_and_shards_run_independently_but_gate_waits_for_both(jobs):
+    assert jobs["supplemental"]["needs"] == "plan"
+    assert jobs["bridge-shards"]["needs"] == "plan"
+    assert set(jobs["tests"]["needs"]) == {"plan", "bridge-shards", "supplemental"}
+    assert jobs["tests"].get("name", "tests") == "tests"
+
+
+def test_final_gate_reads_every_required_outcome(jobs):
+    supplemental = jobs["supplemental"]
+    gate = jobs["tests"]
+    step = next(s for s in gate["steps"] if s.get("name") == "Verify test coverage and results")
+    assert step["shell"] == "bash"
+    assert set(k for k in step["env"] if k.startswith("STEP_")) == {
+        f"STEP_{k}" for k in expected_outcomes(FULL)
+    }
+    step_ids = {s["id"] for s in supplemental["steps"] if "id" in s}
+    for name in expected_outcomes(FULL):
+        source = {"CLASSIFY": "scope"}.get(name, name.lower())
+        if name in {"BRIDGE", "COMPARISON"}:
+            assert step["env"][f"STEP_{name}"] == "${{ steps." + source + ".outcome }}"
+        else:
+            assert source in step_ids
+            assert supplemental["outputs"][source] == "${{ steps." + source + ".outcome }}"
+            assert step["env"][f"STEP_{name}"] == "${{ needs.supplemental.outputs." + source + " }}"
+
+
+@pytest.mark.parametrize(("mode", "scope", "shards", "supplemental", "plan_result", "ok"), [
+    ("full", "all", "success", "success", "success", True),
+    ("selected", "docs", "skipped", "success", "success", True),
+    ("shadow", "docs", "success", "success", "success", True),
+    ("full", "all", "skipped", "success", "success", False),
+    ("full", "all", "failure", "success", "success", False),
+    ("full", "all", "cancelled", "success", "success", False),
+    ("selected", "docs", "success", "success", "success", False),
+    ("full", "all", "success", "failure", "success", False),
+    ("full", "all", "success", "skipped", "success", False),
+    ("full", "all", "success", "cancelled", "success", False),
+    ("full", "all", "success", "success", "failure", False),
+])
+def test_gate_rejects_incomplete_dependencies(jobs, tmp_path, mode, scope, shards,
+                                              supplemental, plan_result, ok):
+    # Isolate the shell gate: the independent planner is covered by the plan tests.
+    command = next(s["run"] for s in jobs["tests"]["steps"] if s.get("id") == "scope")
+    fake = tmp_path / "python3"
+    fake.write_text("#!/bin/bash\nif [[ \"$*\" == *--verify ]]; then exit 0; fi\nprintf 'mode=%s\\nscope=%s\\n' \"$PREPLAN_MODE\" \"$PREPLAN_SCOPE\"\n")
+    fake.chmod(0o700)
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "PREPLAN_MODE": mode,
+        "PREPLAN_SCOPE": scope,
+        "PREPLAN_RESULT": plan_result,
+        "SHARDS_RESULT": shards,
+        "SUPPLEMENTAL_RESULT": supplemental,
+        "MODE": mode,
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", command], env=env,
+                            capture_output=True, text=True)
+    if plan_result != "success":
+        assert result.returncode != 0
+        assert not (tmp_path / "output").exists()
+        return
+    # Failed independent jobs must not erase the plan needed by shadow diagnostics.
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output").read_text() == f"mode={mode}\nscope={scope}\n"
+    verify = next(s["run"] for s in jobs["tests"]["steps"]
+                  if s.get("name") == "Verify test coverage and results")
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", verify],
+                            env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) is ok, result.stderr
+
+
+def test_shadow_reports_are_transferred_before_comparison(jobs):
+    upload = next(s for s in jobs["supplemental"]["steps"]
+                  if s.get("name") == "Upload supplemental reports for shadow comparison")
+    gate = jobs["tests"]["steps"]
+    download = next(s for s in gate
+                    if s.get("name") == "Download supplemental reports for shadow comparison")
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["if"] == download["if"]
+    assert gate.index(download) < next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
+
+
+def test_gate_does_not_swallow_verifier_failure(jobs, tmp_path):
+    step = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Verify test coverage and results")
+    fake = tmp_path / "python3"
+    fake.write_text("#!/bin/bash\nexit 7\n")
+    fake.chmod(0o700)
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+                            env={"PATH": f"{tmp_path}:/usr/bin:/bin",
+                                 "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")},
+                            capture_output=True, text=True)
+    assert result.returncode == 7
+
+
+def test_gate_installs_pytest_for_full_bridge_report_verification(jobs):
+    steps = jobs["tests"]["steps"]
+    dependency = next(s for s in steps if s.get("name") == "Install bridge report verifier dependency")
+    assert dependency["run"] == "python -m pip install pytest"
+    assert dependency["if"] == "steps.scope.outputs.mode != 'selected'"
+    assert steps.index(dependency) < next(i for i, s in enumerate(steps) if s.get("id") == "bridge")
+
+
+@pytest.mark.parametrize("failed_step", ["tools", "bridge"])
+def test_shadow_failure_is_diagnosed_and_still_rejected(jobs, tmp_path, failed_step):
+    reports = tmp_path / "ci-test-reports"
+    reports.mkdir()
+    for name in ("mini-graph", "bridge", "bridge-e2e", "tools", "hygiene"):
+        failure = "<failure/>" if name == failed_step else ""
+        (reports / f"{name}.xml").write_text(
+            f'<testsuite time="1"><testcase classname="{name}" name="case">{failure}</testcase></testsuite>'
+        )
+    gate = jobs["tests"]["steps"]
+    compare = next(s["run"] for s in gate if s.get("id") == "comparison")
+    final = next(s["run"] for s in gate if s.get("name") == "Verify test coverage and results")
+    env = dict(os.environ, PATH=f"{Path(sys.executable).parent}:/usr/bin:/bin",
+               RUNNER_TEMP=str(tmp_path), SCOPE="docs", DESCRIPTOR="success",
+               GITHUB_SHA="synthetic", GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+               MODE="shadow", SHARDS_RESULT="failure" if failed_step == "bridge" else "success",
+               SUPPLEMENTAL_RESULT="failure" if failed_step == "tools" else "success")
+    # Actual comparison command with synthetic transferred reports.
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", compare],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "Full-suite pytest failures outside the candidate: **1**" in result.stdout
+    # Final aggregate rejects failed jobs even if the verifier command returns zero.
+    fake = tmp_path / "python3"
+    fake.write_text("#!/bin/bash\nexit 0\n")
+    fake.chmod(0o700)
+    env["PATH"] = f"{tmp_path}:/usr/bin:/bin"
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", final],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode != 0

@@ -449,3 +449,59 @@ def test_rebound_server_replaces_shared_roster_for_all_waiters(monkeypatch, tmp_
             await manager.close()
 
     asyncio.run(scenario())
+
+
+def test_failing_attach_backs_off_and_recovers_when_the_target_changes(monkeypatch, tmp_path):
+    """A persistently refused target is not retried on every roster tick (#63)."""
+    clock = [1000.0]
+    monkeypatch.setattr(ob.time, "monotonic", lambda: clock[0])
+    sessions = {f"agent-{index}": 100 + index for index in range(40)}
+    attempts: list[str] = []
+    refusing = True
+
+    async def listing(_boundary):
+        return [{"session": name, "created": created} for name, created in sessions.items()]
+
+    async def ensure(session, created=None, **_kwargs):
+        attempts.append(session)
+        if refusing:
+            raise TargetRefused("TMUX_SOCKET_CHANGED")
+
+    async def recovered():
+        return True
+
+    async def scenario():
+        nonlocal refusing
+        monkeypatch.setattr(ob, "shared_session_list", listing)
+        manager = SessionBridgeManager("tmux", history_dir=tmp_path)
+        monkeypatch.setattr(manager, "_ensure_bridge", ensure)
+        monkeypatch.setattr(manager, "_recover_legacy_socket", recovered)
+        ticks = 60
+        for _ in range(ticks):
+            await manager._reconcile_sessions()
+            clock[0] += ob.RECORDER_ROSTER_SECONDS
+        # Before: one attempt per session per tick (2400). Backoff caps at 60 s,
+        # i.e. at most one attempt per 12 ticks once saturated.
+        assert len(attempts) <= len(sessions) * 10
+        assert len(attempts) >= len(sessions) * 3          # still retried, not abandoned
+        # A replaced session (new creation time) is attempted at once.
+        attempts.clear()
+        sessions["agent-0"] = 999
+        await manager._reconcile_sessions()
+        assert "agent-0" in attempts
+        # Success clears the state; the next failure starts from the shortest delay again.
+        refusing = False
+        clock[0] += ob.RECORDER_ATTACH_BACKOFF_MAX_SECONDS * 2
+        await manager._reconcile_sessions()
+        assert not manager._attach_backoff
+        # A vanished session leaves no state behind.
+        refusing = True
+        clock[0] += 1
+        sessions["agent-1"] = 555
+        await manager._reconcile_sessions()
+        assert "agent-1" in manager._attach_backoff
+        del sessions["agent-1"]
+        await manager._reconcile_sessions()
+        assert "agent-1" not in manager._attach_backoff
+
+    asyncio.run(scenario())

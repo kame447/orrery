@@ -88,6 +88,11 @@ REPO_ROOT = HERE.parent
 MAX_CLIENT_SESSIONS = 12
 STEER_RECEIPT_LIMIT = 1024
 RECORDER_ROSTER_SECONDS = 5
+# A target whose attach keeps failing is retried on an exponential backoff
+# (with jitter) instead of on every roster tick; it resets on success or as soon
+# as the target changes (new creation time, or a rebound tmux server).
+RECORDER_ATTACH_BACKOFF_MAX_SECONDS = 60
+RECORDER_ATTACH_BACKOFF_JITTER = 0.2
 SESSION_FORMAT = (
     "#{session_name}\t#{session_attached}\t#{session_windows}\t#{session_created}\t#{pid}"
 )
@@ -1613,6 +1618,8 @@ class SessionBridgeManager:
         self._legacy_retiring: list[tuple[SessionState, subprocess.Popen | None]] | None = None
         self._legacy_recovery_lock = asyncio.Lock()
         self._attach_errors: dict[tuple[str | None, str], float] = {}
+        # session -> (consecutive failures, retry not before, (creation, epoch))
+        self._attach_backoff: dict[str, tuple[int, float, tuple]] = {}
         self._steer_receipts: dict[int, dict[str, tuple[tuple, dict | None]]] = {}
         self._remote_restores: set[asyncio.Task[None]] = set()
 
@@ -1770,11 +1777,25 @@ class SessionBridgeManager:
         if retirement is not None:
             await asyncio.shield(retirement)
 
+        for gone in set(self._attach_backoff) - set(live_sessions):
+            del self._attach_backoff[gone]
         for session, session_created in sorted(live_sessions.items()):
+            target = (session_created, self._legacy_epoch)
+            failures, retry_at, failed_target = self._attach_backoff.get(session, (0, 0.0, target))
+            if failed_target != target:
+                failures, retry_at = 0, 0.0   # a different target: try it at once
+            if time.monotonic() < retry_at:
+                continue
             try:
                 await self._ensure_bridge(session, session_created)
             except Exception as exc:
                 self._log_attach_error(session, exc)
+                failures += 1
+                delay = min(RECORDER_ROSTER_SECONDS * 2 ** failures, RECORDER_ATTACH_BACKOFF_MAX_SECONDS)
+                delay *= 1 + RECORDER_ATTACH_BACKOFF_JITTER * (2 * secrets.randbelow(1001) / 1000 - 1)
+                self._attach_backoff[session] = (failures, time.monotonic() + delay, target)
+            else:
+                self._attach_backoff.pop(session, None)
 
     async def _retire_legacy_bridges(self, states: dict[str, SessionState]) -> None:
         async def retire(session: str, state: SessionState) -> None:
