@@ -61,10 +61,15 @@ def roster(request, monkeypatch):
         pytest.skip('set ORRERY_CDP_URL to an existing test browser')
     monkeypatch.setattr('session_actions.WAIT_SECONDS', 1.2)
     monkeypatch.setattr('session_actions.WAIT_STEP', 0.035)
+    option = getattr(request, 'param', 45)
+    options = option if isinstance(option, dict) else {'api': option}
     live = [ACTIVE, PERSISTENT, CONVERSATION, TOP, TOP_DIRECT]
+    if options.get('unobserved'):
+        live.append({**agent('UnobservedFixture', 'unknown'), 'running': None,
+                     'native_launch_unended': True, 'act_state': None})
     state = {'trace': [], 'checks': [], 'stop_checks': [], 'failures': {}, 'retired': [],
              'finished_shell_present': True,
-             'api': getattr(request, 'param', 45)}
+             'api': options['api']}
     history = [STOPPED, RESUMABLE, TOP_RESUMABLE, RETIRED_CHILD, RETIRED_BY_CATEGORY, RETIRED_BY_FLAG, FINISHED_APP]
 
     class Handler(SimpleHTTPRequestHandler):
@@ -1154,3 +1159,34 @@ def test_embedded_exit_merges_the_hyphenated_mail_identity(roster):
     wait("embeddedExitBody")
     assert js("embeddedExitBody") == {
         'session': 'CopperFixture', 'mail_instance_id': MAIL_INSTANCE, 'mail_agent_id': 17}
+
+@pytest.mark.parametrize("roster", [{"api": 45, "unobserved": True}], indirect=True)
+def test_unobserved_native_launch_stays_visible_and_cannot_trigger_bulk_or_jump(roster):
+    js, wait, state = roster
+    assert js("tiles.has('UnobservedFixture')")
+    assert js("tiles.get('UnobservedFixture').querySelector('.agent-status').getAttribute('aria-label')") == "Status unobserved"
+    assert not js("tiles.get('UnobservedFixture').querySelector('.roster-observation').hidden")
+    assert js("tiles.get('UnobservedFixture').getAttribute('aria-disabled')") == "true"
+    js("tiles.get('UnobservedFixture').click()")
+    assert js("bulkSelectedAgents.size") == 0
+    js("setRosterSelectMode(false);tiles.get('UnobservedFixture').click()")
+    assert js("toastEl.textContent") == "Agent status unobserved · retry when live"
+    assert state["trace"] == []
+    # A stale native-session list must not let a deep link, palette session,
+    # split toggle or automatic attach bypass the roster-level refusal.
+    result = js("""(()=>{
+        const name='UnobservedFixture', savedSend=send, attempts=[];
+        availableSessions.set(name,{session:name});
+        send=message=>{attempts.push(message.type);return true;};
+        try{
+            const direct=requestAttach(name,true);
+            jumpToSessionTarget(name);
+            const split=toggleSplitSession(name);
+            return {direct,split,attempts,pending:pendingJump===name};
+        }finally{send=savedSend;availableSessions.delete(name);}
+    })()""")
+    assert result == {"direct": False, "split": False, "attempts": [], "pending": False}
+    js("""const row=liveRosterAgents.find(a=>a.name==='UnobservedFixture');
+        row.running=true;row.category='agent';row.act_state='wait';renderRoster();""")
+    assert js("tiles.get('UnobservedFixture').querySelector('.roster-observation').hidden")
+    assert js("tiles.get('UnobservedFixture').querySelector('.agent-status').getAttribute('aria-label')") == "Waiting"
