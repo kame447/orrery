@@ -128,3 +128,24 @@ def test_verified_unobserved_launch_is_visible_but_not_actionable():
     ])
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
     assert json.loads(done.stdout) == [["Live", "Unobserved"], ["Live", "Finished"]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_a_new_unobserved_launch_is_kept_but_an_old_row_is_not_replaced_by_it():
+    html = COCKPIT.read_text(encoding="utf-8")
+    functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
+                 for name in ("isUnobservedNativeAgent", "isVisibleRosterAgent", "reconcileIncompleteRoster")]
+    live = dict(name="Seen", running=True, category="agent", act_state="work")
+    script = "\n".join([
+        f"let liveRosterAgents=[{json.dumps(live)}],liveRetiredNames=new Set();",
+        *functions,
+        "const incoming=[{name:'Seen',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Fresh',running:null,category:'unknown',native_launch_unended:true},"
+        "{name:'Registered',running:null,category:'unknown',native_launch_unended:false},"
+        "{name:'Gone',running:null,category:'unknown',native_launch_unended:true,retired:true}];",
+        "const rows=reconcileIncompleteRoster(incoming);",
+        "console.log(JSON.stringify([rows.map(a=>a.name),rows.filter(isVisibleRosterAgent).map(a=>a.name),"
+        "rows.find(a=>a.name==='Seen').running]));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(done.stdout) == [["Seen", "Fresh", "Gone"], ["Seen", "Fresh"], True]
