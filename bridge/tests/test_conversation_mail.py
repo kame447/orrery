@@ -578,3 +578,10 @@ def test_queued_notice_boundary_accepts_hinted_sentences(hint):
         assert event['text'].strip() == 'my reply'
         assert event['mail'][0]['coverage'] == coverage and event['mail'][0]['message_id'] == 7
         assert 'fetch_inbox' not in event['mail'][0]['body']
+
+
+def test_pane_notice_trailer_still_accepts_the_short_legacy_sentences():
+    import pane_submission as submission
+    head = 'ORRERY Mail notification: message #7 from A [normal]: S. '
+    assert submission.NOTICE_TRAILER.sub('', head + 'Body preview: excerpt ... Fetch inbox to read the rest.') == head + 'Body preview: excerpt'
+    assert submission.NOTICE_TRAILER.sub('', head + 'Please call fetch_inbox to read it.') == head.rstrip()
