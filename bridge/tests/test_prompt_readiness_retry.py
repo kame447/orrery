@@ -271,10 +271,14 @@ async def test_submission_deadline_bounds_the_pre_paste_readiness_wait(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_real_tmux_recovers_after_an_observed_missing_editor_border(monkeypatch, tmp_path):
+@pytest.mark.parametrize('paste_metadata', [True, False])
+async def test_real_tmux_recovers_after_an_observed_missing_editor_border(monkeypatch, tmp_path, paste_metadata):
     tmux = shutil.which('tmux')
     if tmux is None:
         pytest.skip('tmux unavailable')
+    if not paste_metadata:
+        # tmux before 3.7 supports bracketed paste but cannot expose its flag.
+        monkeypatch.setattr(submission, 'METADATA', submission.METADATA.replace('#{bracket_paste_flag}', ''))
     recorder = tmp_path / 'editor.py'
     received = tmp_path / 'received.jsonl'
     recorder.write_text(r"""
@@ -301,6 +305,7 @@ def record(event, value):
 signal.signal(signal.SIGUSR1, lambda *_: show())
 os.write(1, b'\x1b[?2004h')
 show(complete=False)
+received.with_suffix('.ready').touch()
 raw = bytearray()
 while not raw.endswith(b'\x1b[201~'):
     raw.extend(os.read(0, 4096))
@@ -347,11 +352,14 @@ while True:
             async def wait_for_incomplete_editor():
                 while True:
                     view = await asyncio.to_thread(submission.capture, call, pane)
-                    if view is not None and view.bracketed and view.draft is None:
+                    if (received.with_suffix('.ready').exists() and view is not None
+                            and view.bracketed is not False and view.draft is None):
                         return view
                     await asyncio.sleep(.01)
 
             initial = await asyncio.wait_for(wait_for_incomplete_editor(), timeout=5)
+            if not paste_metadata:
+                assert initial.bracketed is None
             original_frame = submission.frame
             incomplete_reads = 0
 
