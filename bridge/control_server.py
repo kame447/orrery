@@ -2380,7 +2380,15 @@ class TmuxControlBridge:
                 return (view is not None and view.identity == identity and not blocked(view, metadata)
                         and (view.redrawing or (not steer and view.draft is None)))
 
-            view, metadata, _, _ = await capture_with_metadata()
+            async def read():
+                view, metadata, _, _ = await capture_with_metadata()
+                if view is not None and view.identity == identity and view.empty and blocked(view, metadata):
+                    reason = ('editor-shell-mode' if view.bash_mode else
+                              'antigravity-mcp-preparing' if view.mcp_preparing else 'editor-not-ready')
+                    raise EditorNotReady(reason)
+                return view, metadata
+
+            view, metadata = await read()
             if not settling(view, metadata):
                 return view
             # A partial redraw can hide the editor without setting redrawing.
@@ -2389,16 +2397,13 @@ class TmuxControlBridge:
             while time.monotonic() + submission.POLL < redraw_deadline:
                 await asyncio.sleep(submission.POLL)
                 async with (contextlib.nullcontext() if admission_held else authorized()):
-                    view, metadata, _, _ = await capture_with_metadata()
+                    view, metadata = await read()
                 if not settling(view, metadata):
                     if view is None or view.identity != identity or not view.empty:
                         return view
-                    if blocked(view, metadata):
-                        raise EditorNotReady
-                    if not admission_held:
-                        async with authorized():
-                            return await capture()
-                    return await capture()
+                    async with (contextlib.nullcontext() if admission_held else authorized()):
+                        view, _ = await read()
+                    return view
             return view
 
         async with self._write_lock:
@@ -2718,8 +2723,8 @@ class TmuxControlBridge:
                             return 'accepted'
                     await asyncio.sleep(submission.POLL)
                 return outcome('unknown', 'enter-unconfirmed')
-            except EditorNotReady:
-                return outcome('refused', 'editor-not-ready')
+            except EditorNotReady as error:
+                return outcome('refused', str(error))
             except KeyNotSent as exc:
                 # The last observation may predate the change that withheld
                 # Enter. A stale frame can't prove the draft is still there.

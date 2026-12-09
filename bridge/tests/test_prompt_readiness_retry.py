@@ -40,6 +40,9 @@ def snapshot(state='empty', text=''):
         process = 201
     elif state == 'shell':
         rows[1] = '! '
+    elif state == 'scrolled-empty':
+        rows = ['─── ↑ 1 more ' + RULE, '', RULE, '  fixture status']
+        column = 0
     elif state == 'copy-mode':
         mode = 1
     elif state == 'paste-disabled':
@@ -112,8 +115,9 @@ class ComposerFixture:
             assert args[0] == 'delete-buffer', args
         pending = self.bridge._pending_blocks.popleft()
         self.bridge._bounded_blocks.pop(pending, None)
-        pending.set_result(control.CommandResult(
-            ok=True, lines=rows, revision=self.bridge._approval_generation('%1')))
+        if pending is not None:
+            pending.set_result(control.CommandResult(
+                ok=True, lines=rows, revision=self.bridge._approval_generation('%1')))
 
     @property
     def effects(self):
@@ -157,6 +161,31 @@ async def test_readiness_does_not_wait_past_a_known_blocker(monkeypatch, tmp_pat
     assert result == 'refused', diagnostics
     assert fixture.effects == []
     assert fixture.captures == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('states,loads', [
+    pytest.param(['empty', 'empty', 'unreadable', 'empty', 'shell', 'empty'], 1,
+                 id='shell-after-load'),
+    pytest.param(['unreadable', 'unreadable', 'empty', 'shell', 'empty'], 0,
+                 id='shell-before-load'),
+    pytest.param(['unreadable', 'unreadable', 'empty', 'scrolled-empty', 'empty'], 0,
+                 id='scrolled-empty-before-load'),
+])
+async def test_final_readiness_capture_cannot_forget_a_blocker(monkeypatch, tmp_path, states, loads):
+    metadata, rows = snapshot(states[-2])
+    blocked = submission.frame(metadata, rows, '%1')
+    assert blocked is not None and blocked.empty
+    assert blocked.scrolled if states[-2] == 'scrolled-empty' else blocked.bash_mode
+
+    fixture = ComposerFixture(monkeypatch, tmp_path, states)
+    result, diagnostics = await fixture.submit()
+
+    assert result == 'refused', diagnostics
+    assert fixture.captures == len(states) - 1
+    assert fixture.effects == ['load-buffer'] * loads
+    assert not fixture.pasted and not fixture.entered
+    assert sum(args[0] == 'delete-buffer' for args in fixture.calls) == loads
 
 
 @pytest.mark.asyncio
