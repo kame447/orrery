@@ -650,7 +650,7 @@ class InputCoordinator:
             deadline=time.monotonic()+3
             proof=await self._read(row,deadline)
             if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(payload['choice']) is not row
-                    or row['proof'] is None or payload['revision']!=revision(proof)):
+                    or row['proof'] is None or proof!=row['proof'] or payload['revision']!=revision(proof)):
                 raise InputRefused('input_target_changed')
             target=dict(row['target'],revision=revision(proof))
             busy=(id(row['bridge']),row['incarnation'],row['pane_id'])
