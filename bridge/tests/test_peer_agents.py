@@ -342,10 +342,12 @@ def test_module_uses_the_shared_roster_controls_and_public_hooks():
 
 
 HARNESS_HTML = """<!doctype html>
-<html><head><meta charset="utf-8"><style>
+<html><head><meta charset="utf-8">
+<!-- the bundled faces, so row geometry does not depend on the OS fonts -->
+<link rel="stylesheet" href="__FONTS_CSS__"><style>
 body{
   --hair:rgb(127 127 127 / .4);--amber:#f2b65a;--theme-accent-rgb:242 182 90;--ink:#eee;--ink-dim:#b8b8b8;--ink-faint:#8a8478;
-  --serif:'Fraunces',Georgia,serif;--rail-sans:'IBM Plex Sans',sans-serif;
+  --serif:'Fraunces',serif;--rail-sans:'IBM Plex Sans',sans-serif;
   background:#111;color:#eee;font-family:sans-serif
 }
 #roster{width:340px}
@@ -809,7 +811,7 @@ def dump_dom(tmp_path: Path, query: str, profile_name: str | None = None) -> str
     harness = tmp_path / "harness.html"
     shutil.copyfile(PEER_FIXTURE, tmp_path / "peer_fixture.js")
     shutil.copyfile(PEER_AGENTS, tmp_path / "peer_agents.js")
-    harness.write_text(HARNESS_HTML, encoding="utf-8")
+    harness.write_text(HARNESS_HTML.replace("__FONTS_CSS__", (BRIDGE / "fonts.css").as_uri()), encoding="utf-8")
     slug = profile_name or re.sub(r"[^a-z0-9]+", "-", (query or "base").lower())
     profile = tmp_path / ("profile-" + slug)
     url = "file://" + str(harness) + query

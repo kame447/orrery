@@ -11,10 +11,11 @@ import tempfile
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
 import pytest
+from asset_server import AssetServer
 
 BRIDGE = Path(__file__).resolve().parents[1]
 CHROMIUM = (
@@ -72,8 +73,7 @@ class _Handler(SimpleHTTPRequestHandler):
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_agents_join_split_like_local_panes():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    server.request_queue_size = 32
+    server = AssetServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     cdp_port = _free_port()
     user_dir = tempfile.mkdtemp(prefix="orrery-split-remote-chrome-")
