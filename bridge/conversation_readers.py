@@ -455,6 +455,10 @@ def artifact_item(item,p,index,event=None):
                 arguments=value if isinstance(value,str) else json.dumps(value)))
 
 
+# (device, inode, session id) -> cwd of a compacted Claude file's first message.
+COMPACTED_CWD={}
+
+
 class Reader:
     def __init__(self,row,stream):
         self.row,self.stream,self.path=row,stream,row['transcript_path']
@@ -563,16 +567,32 @@ class Reader:
             for raw in data.splitlines()[:64]:
                 item=parse(raw)
                 if self.provider=='dsh':header=item;break
-                if item.get('type') in {'user','assistant'}:
+                # A compacted Claude file copies large file snapshots ahead of
+                # its first message; `derived-from` names the file before them.
+                if item.get('type') in {'user','assistant'} or (
+                        self.provider=='claude' and item.get('type')=='derived-from' and 'sessionId' in item):
                     header=item;break
             if header is None:raise HistoryUnavailable('history_pending')
             if self.provider=='claude':
                 if header.get('sessionId')!=self.sid:raise HistoryUnavailable('history_changed')
+                # Previews resolve relative paths from the first message's cwd.
+                if header.get('type')=='derived-from':header=self.first_claude_message()
             else:
                 if header.get('type')!='session' or header.get('version')!=4:raise HistoryUnavailable('history_format_unsupported')
                 if header.get('id')!=self.sid:raise HistoryUnavailable('history_changed')
                 self.data_start=(data.find(b'\n')+1,0,0)
         self.cwd=header.get('cwd')
+
+    def first_claude_message(self):
+        # Every page checks the header several times: scan the megabytes once
+        # per file. A miss is not kept, the message may still be on its way.
+        info=os.fstat(self.fileno());key=(info.st_dev,info.st_ino,self.sid)
+        if key not in COMPACTED_CWD:
+            for raw in os.pread(self.fileno(),MAX_SCAN,0).split(b'\n'):
+                item=parse(raw)
+                if item.get('type') in {'user','assistant'} and item.get('sessionId')==self.sid:
+                    COMPACTED_CWD[key]=item.get('cwd');break
+        return {'cwd':COMPACTED_CWD.get(key)}
 
     def open_db(self):
         # SQLite ro supports committed WAL. immutable=1 would hide WAL records.
