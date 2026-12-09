@@ -321,7 +321,7 @@ def test_the_shortcuts_are_wired_to_the_page_and_the_terminal():
 
 def test_fresh_output_gap_uses_actual_caller_to_stop_only_affected_session_and_reattach():
     html = COCKPIT.read_text(encoding="utf-8")
-    names = ('setGroupState', 'forgetSession', 'terminalSnapshotOverflow', 'freshOutputIncomplete', 'isUnobservedNativeAgent', 'isUnobservedNativeAgent',
+    names = ('setGroupState', 'forgetSession', 'terminalSnapshotOverflow', 'freshOutputIncomplete', 'isUnobservedNativeAgent',
              'requestAttach', 'resetSession', 'handle', 'connect', 'noteStartupSocketState')
     functions = []
     for name in names:
