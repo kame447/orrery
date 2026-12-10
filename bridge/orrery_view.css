@@ -105,18 +105,22 @@
 .orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}
 .planetarium-svg .orrery-rank-bands text{font-size:10px}
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
-/* Lineage Mail is a secondary relation, not another family tree. */
+/* Lineage uses geometry, not stroke weight, to distinguish family and Mail.
+   Keep the same screen-space width on both surfaces, including when zoomed. */
+[data-lineage]{--lineage-link-width:1.5px}
+[data-lineage] .lineage-edge,
+[data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
+  stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;
+}
 [data-lineage] .lineage-mail-layer .orrery-mail-edge-halo{display:none}
 [data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
-  stroke:var(--ink-dim);stroke-width:1.2px;stroke-opacity:.58;stroke-linecap:round;stroke-dasharray:none;
+  stroke:var(--ink-dim);stroke-opacity:.58;stroke-linecap:round;stroke-dasharray:none;
 }
 [data-lineage] .lineage-mail-layer .orrery-mail-edge.lineage-mail-tree>.orrery-mail-edge-core{stroke-opacity:0}
 [data-lineage] .lineage-mail-layer .orrery-mail-edge:is(.mail-live,:has(.mail-live),:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{
   stroke:var(--amber);stroke-opacity:.94;
 }
-[data-lineage] .lineage-mail-layer .orrery-mail-edge.lineage-mail-tree:is(:has(.mail-live),:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{
-  stroke-width:2px;stroke-opacity:.94;
-}
+
 .orrery-mail-edge-hit{
   fill:none;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;
 }

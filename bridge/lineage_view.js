@@ -308,7 +308,7 @@ function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf}){
     if(!from||!to)return;
     layer.appendChild(svgEl('path',{
       class:'lineage-edge',d:linkPath(from,to),fill:'none',
-      stroke:'var(--ink)','stroke-opacity':.86,'stroke-width':3.4,'stroke-linecap':'round',
+      stroke:'var(--ink)','stroke-opacity':.86,'stroke-linecap':'round',
       'data-parent':nameOf(parent),'data-child':nameOf(child),
       'data-cross-machine':machineOf(parent)===machineOf(child)?'0':'1',
     }));

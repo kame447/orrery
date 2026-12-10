@@ -382,13 +382,21 @@ def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_brows
           return {pair:[group.dataset.edgeFrom,group.dataset.edgeTo].sort().join(':'),
             tree:group.classList.contains('lineage-mail-tree'),
             d:core.getAttribute('d'),halo:getComputedStyle(halo).display,
-            width:getComputedStyle(core).strokeWidth};
+            width:getComputedStyle(core).strokeWidth,
+            vectorEffect:getComputedStyle(core).vectorEffect};
         }).sort((a,b)=>a.pair.localeCompare(b.pair));
-        return {nodes,tree:tree.getAttribute('d'),lines};
+        return {nodes,tree:tree.getAttribute('d'),lines,
+          treeWidth:getComputedStyle(tree).strokeWidth,treeVectorEffect:getComputedStyle(tree).vectorEffect};
       };
       const mini=read(graph);
+      // Resize the SVG viewport without changing its viewBox: the two edge
+      // types must still use the same non-scaling CSS stroke.
+      const oldWidth=graph.style.width;
+      graph.style.width='150%';
+      const zoomed=read(graph);
+      graph.style.width=oldWidth;
       OrreryRail.openFullGraph();
-      return {mini,full:read(document.querySelector('.planetarium-svg'))};
+      return {mini,zoomed,full:read(document.querySelector('.planetarium-svg'))};
     })()""")
     for graph in result.values():
         nodes = graph['nodes']
@@ -399,7 +407,11 @@ def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_brows
         for edge in graph['lines'][:2]:
             assert ' L ' in edge['d'] and 'Q' not in edge['d'] and 'C' not in edge['d']
             assert edge['d'].count('M ') == 1
-            assert edge['halo'] == 'none' and edge['width'] == '1.2px'
+            assert edge['halo'] == 'none'
+        assert graph['treeWidth'] == '1.5px'
+        assert graph['treeVectorEffect'] == 'non-scaling-stroke'
+        assert all(edge['width'] == graph['treeWidth'] and edge['vectorEffect'] == graph['treeVectorEffect']
+                   for edge in graph['lines'])
         assert graph['lines'][2]['tree']
         assert graph['lines'][2]['d'] == graph['tree']
 
