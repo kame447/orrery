@@ -64,7 +64,8 @@ async function fetch(){
 
 def _functions(html: str) -> str:
     parts = []
-    for name in ("normalizeSearchText", "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
+    for name in ("normalizeSearchText", "isUnobservedNativeAgent", "isVisibleRosterAgent",
+                 "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
                  "reconcileIncompleteRoster"):
         match = re.search(r"^function " + name + r"\(.*?^}", html, re.M | re.S)
         assert match, f"missing {name} in cockpit.html"

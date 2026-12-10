@@ -821,7 +821,7 @@ def test_remote_telemetry_card_matches_local_map_and_roster_model():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_hover_card_matches_between_lineage_and_telemetry():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     remote = "WorkerAlphaLongRemote"
@@ -860,7 +860,7 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
         cdp.call("Page.addScriptToEvaluateOnNewDocument", source=_TELEMETRY_CORE_STUB + """
           localStorage.setItem('oc-first-flight-v1', '{"seen":true,"open":false}');
         """)
-        cdp.call("Page.navigate", url=f"http://127.0.0.1:{server.server_port}/cockpit.html")
+        cdp.call("Page.navigate", url=f"http://127.0.0.1:{server.server_address[1]}/cockpit.html")
         wait("window.OC && currentAgents.some(a => a.name === 'HorizonPlannerAlpha')")
         cdp.eval("""(async () => {
           OrreryPeerFixture.setLiveSnapshot(await (await fetch('/telemetry/peer-snapshot')).json());
