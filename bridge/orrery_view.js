@@ -1589,6 +1589,8 @@ function syncMiniAppearancePanel(){
   if(mailSelect)mailSelect.value=keepMailLinks?'keep':'recent';
   const lineageMailToggle=miniAppearancePanel.querySelector('#miniLineageMailLines');
   if(lineageMailToggle)lineageMailToggle.checked=lineageMailLines;
+  const backgroundToggle=miniAppearancePanel.querySelector('#miniLineageBackground');
+  if(backgroundToggle)backgroundToggle.checked=lineageBackground;
   for(const el of miniAppearancePanel.querySelectorAll?.('[data-mini-modes]')||[]){
     if(el.id==='telemetryPhysicsSettings')continue;
     const allowed=(el.dataset.miniModes||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -1704,6 +1706,8 @@ function installMiniAppearance(){
     </div>
     <div class="mini-appearance-section" data-mini-section="appearance">
       <div class="mini-appearance-section-title">Appearance</div>
+      <label class="settings-toggle-row" data-mini-modes="orrery"><span>Machine background</span><span class="settings-switch">
+        <input id="miniLineageBackground" type="checkbox" aria-label="Machine background"></span></label>
       ${ranges}
       <label class="settings-toggle-row" data-mini-modes="${MINI_APPEARANCE_MODES.showRoles}"><span>Show role</span><span class="settings-switch">
         <input type="checkbox" data-appearance="showRoles"></span></label>
@@ -1755,6 +1759,9 @@ function installMiniAppearance(){
   });
   miniAppearancePanel.querySelector('#miniLineageMailLines')?.addEventListener('change',event=>{
     setLineageMailLines(event.target.checked);
+  });
+  miniAppearancePanel.querySelector('#miniLineageBackground')?.addEventListener('change',event=>{
+    setLineageBackground(event.target.checked);
   });
   miniAppearancePanel.querySelector('#miniMailLinks')?.addEventListener('change',event=>{
     setPanelMailLinks(event.target.value);
@@ -4819,6 +4826,22 @@ function renderMini({recenter=false}={}){
 /* Both Lineage surfaces use the same layout and drawing. */
 const LINEAGE_LABEL='Lineage of agents, with their parents above them';
 const LINEAGE_MAIL_LINES_KEY='oc-mini-lineage-mail-lines';
+const LINEAGE_BACKGROUND_KEY='oc-mini-lineage-background';
+function readLineageBackground(){
+  try{return localStorage.getItem(LINEAGE_BACKGROUND_KEY)!=='0';}catch(_){return true;}
+}
+let lineageBackground=readLineageBackground();
+function setLineageBackground(enabled,{persist=true}={}){
+  const next=Boolean(enabled);
+  if(persist){
+    try{localStorage.setItem(LINEAGE_BACKGROUND_KEY,next?'1':'0');}catch(_){}
+  }
+  if(lineageBackground===next)return;
+  lineageBackground=next;
+  syncMiniAppearancePanel();
+  if(miniMode==='orrery')renderMini();
+  renderPlanetarium();
+}
 function readLineageMailLines(){
   try{return localStorage.getItem(LINEAGE_MAIL_LINES_KEY)==='1';}catch(_){return false;}
 }
@@ -4927,7 +4950,7 @@ function renderLineage(surface,roster,includeMail=false){
   // Poll payloads carry timestamps, raw context counts and Mail metadata that
   // can change without changing anything drawn in the dialog.
   const signature=JSON.stringify([
-    includeMail,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
+    includeMail,lineageBackground,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
     roster.machines.map(m=>[m.id,m.name,m.slug,m.isLocal,m.peer_label,m.tone_token,m.connection?.state,colors.get(m.id)]),
     ordered.map(key=>[key,parents.get(key),lineageAgentDisplay(byKey.get(key).source,roster.multi)]),
     roster.mail.map(edge=>[edge.key,edge.count,edge.live,edge.crossMachine,edge.isLocalOnly,edge.remapped,
@@ -4983,8 +5006,10 @@ function renderLineage(surface,roster,includeMail=false){
   const machineOf=key=>byKey.get(key).machine;
   const nebulaScene={width:plan.width,height:plan.height,positions:plan.positions,
     parents,machineOf,colors,idPrefix};
-  if(nebula)nebula.update(nebulaScene);
-  else OrreryLineage.drawNebula(svgEl,{...nebulaScene,defs,layer:ground});
+  if(nebula){
+    if(lineageBackground)nebula.update(nebulaScene);
+    else nebula.clear();
+  }else if(lineageBackground)OrreryLineage.drawNebula(svgEl,{...nebulaScene,defs,layer:ground});
   if(plan.dividerY!==null&&plan.roots.length){
     ground.appendChild(svgEl('line',{x1:40,x2:plan.width-40,y1:plan.dividerY,y2:plan.dividerY,stroke:'var(--hair)'}));
     const note=svgEl('text',{class:'lineage-loners',x:40,y:plan.dividerY+18,fill:'var(--ink-faint)','font-size':13});
@@ -6096,6 +6121,7 @@ document.addEventListener('oc:mail-phone-sheet',event=>{
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=event.detail&&event.detail.keys;
   if(keys?.includes(LINEAGE_MAIL_LINES_KEY))setLineageMailLines(readLineageMailLines(),{persist:false});
+  if(keys?.includes(LINEAGE_BACKGROUND_KEY))setLineageBackground(readLineageBackground(),{persist:false});
   if(keys&&keys.some(k=>String(k).startsWith('oc-settings-peer-'))){
     renderMini({recenter:true});
     renderPlanetarium();
@@ -6112,6 +6138,8 @@ document.addEventListener('oc:telemetry-core-ready',()=>{
 window.addEventListener('storage',event=>{
   if(event&&(event.key===LINEAGE_MAIL_LINES_KEY||event.key===null))
     setLineageMailLines(readLineageMailLines(),{persist:false});
+  if(event&&(event.key===LINEAGE_BACKGROUND_KEY||event.key===null))
+    setLineageBackground(readLineageBackground(),{persist:false});
   if(event&&(event.key===TELEMETRY_NETPARAMS_STORAGE_KEY||event.key===null)){
     syncTelemetryParams({wake:true});
   }

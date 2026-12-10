@@ -312,6 +312,47 @@ def test_lineage_mail_toggle_retains_real_links_between_independent_agents(mini_
 
 
 
+
+def test_lineage_background_can_be_disabled_without_losing_the_tree(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'Pilot',recipient:'Watcher',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      OrreryRail.openFullGraph();
+      const mini=document.getElementById('orrery');
+      const full=document.querySelector('.planetarium-svg');
+      const toggle=document.getElementById('miniLineageBackground');
+      const read=()=>[mini,full].map(svg=>({
+        clouds:svg.querySelectorAll('.lineage-cloud,.lineage-nebula-image').length,
+        tree:svg.querySelectorAll('.lineage-edge').length,
+        mail:svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length,
+        nodes:svg.querySelectorAll('.lineage-seat').length
+      }));
+      const on=read();
+      toggle.click();
+      // A queued raster must not reappear after turning the background off.
+      await new Promise(r=>setTimeout(r,150));
+      const off=read(),saved=localStorage.getItem('oc-mini-lineage-background');
+      localStorage.setItem('oc-mini-lineage-background','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-background']}}));
+      const restored=read(),checked=toggle.checked;
+      return {on,off,restored,checked,saved};
+    })()""")
+    assert all(row['clouds'] > 0 for row in result['on'])
+    assert all(row['clouds'] == 0 for row in result['off'])
+    assert all(row['clouds'] > 0 for row in result['restored'])
+    for state in ('on', 'off', 'restored'):
+        assert [{k: v for k, v in row.items() if k != 'clouds'} for row in result[state]] == [
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+        ]
+    assert result['checked'] and result['saved'] == '0'
+
+
 def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(()=>{

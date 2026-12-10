@@ -246,6 +246,17 @@ function createNebulaLayer(svgEl,viewport){
       source.replace('<svg ',`<svg width="${w}" height="${h}" `));
   }
 
+  function clear(){
+    if(!geometry&&!source)return;
+    geometry=source=rasterSize='';revision++;
+    width=height=0;
+    picture=null;
+    vector.replaceChildren();
+    vector.removeAttribute('display');
+    // A bitmap may still be loading; invalidate and remove it as well.
+    for(const child of [...element.children])if(child!==vector)child.remove();
+  }
+
   function update(scene){
     const key=JSON.stringify([scene.width,scene.height,[...scene.positions].map(([id,spot])=>
       [id,spot.x,spot.y,spot.loner,scene.machineOf(id)]),[...scene.parents],[...scene.colors]]);
@@ -268,7 +279,7 @@ function createNebulaLayer(svgEl,viewport){
   }
   new root.ResizeObserver(rasterize).observe(viewport);
   root.addEventListener('resize',rasterize);
-  return {element,update};
+  return {element,update,clear};
 }
 
 function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf}){
