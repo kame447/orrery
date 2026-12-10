@@ -1587,6 +1587,8 @@ function syncMiniAppearancePanel(){
   if(depthSelect)depthSelect.value=String(miniNetworkDepth);
   const mailSelect=miniAppearancePanel.querySelector('#miniMailLinks');
   if(mailSelect)mailSelect.value=keepMailLinks?'keep':'recent';
+  const lineageMailToggle=miniAppearancePanel.querySelector('#miniLineageMailLines');
+  if(lineageMailToggle)lineageMailToggle.checked=lineageMailLines;
   for(const el of miniAppearancePanel.querySelectorAll?.('[data-mini-modes]')||[]){
     if(el.id==='telemetryPhysicsSettings')continue;
     const allowed=(el.dataset.miniModes||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -1690,6 +1692,8 @@ function installMiniAppearance(){
           <option value="3">3 hops</option>
         </select>
       </label>
+      <label class="settings-toggle-row" data-mini-modes="orrery"><span>Show Mail lines</span><span class="settings-switch">
+        <input id="miniLineageMailLines" type="checkbox" aria-label="Show Mail lines"></span></label>
       <label class="mini-appearance-select-row" for="miniMailLinks" data-mini-modes="network,telemetry,hierarchy">
         <span>Mail links</span>
         <select class="settings-select" id="miniMailLinks" aria-label="Mail links">
@@ -1748,6 +1752,9 @@ function installMiniAppearance(){
   });
   miniAppearancePanel.querySelector('#miniNetworkDepth')?.addEventListener('change',event=>{
     setPanelMiniDepth(event.target.value);
+  });
+  miniAppearancePanel.querySelector('#miniLineageMailLines')?.addEventListener('change',event=>{
+    setLineageMailLines(event.target.checked);
   });
   miniAppearancePanel.querySelector('#miniMailLinks')?.addEventListener('change',event=>{
     setPanelMailLinks(event.target.value);
@@ -4811,7 +4818,27 @@ function renderMini({recenter=false}={}){
 }
 /* Both Lineage surfaces use the same layout and drawing. */
 const LINEAGE_LABEL='Lineage of agents, with their parents above them';
-let lineageMailLines=false;
+const LINEAGE_MAIL_LINES_KEY='oc-mini-lineage-mail-lines';
+function readLineageMailLines(){
+  try{return localStorage.getItem(LINEAGE_MAIL_LINES_KEY)==='1';}catch(_){return false;}
+}
+let lineageMailLines=readLineageMailLines();
+function setLineageMailLines(enabled,{persist=true}={}){
+  const next=Boolean(enabled);
+  if(persist){
+    try{localStorage.setItem(LINEAGE_MAIL_LINES_KEY,next?'1':'0');}catch(_){/* live-only preference */}
+  }
+  if(lineageMailLines===next)return;
+  lineageMailLines=next;
+  planetarium?.querySelector('.lineage-mail-toggle')?.setAttribute('aria-pressed',String(next));
+  syncMiniAppearancePanel();
+  if(miniMode==='orrery')renderMini();
+  renderPlanetarium();
+  if(next){
+    clearTimeout(historyTimer);historyTimer=null;
+    syncMailHistory();
+  }
+}
 function lineageRoster(includeMail){
   const context=collectPeerLocalContext({includeLinks:includeMail});
   const fixture=peerFixture();
@@ -5043,8 +5070,9 @@ function renderMiniLineage(recenter){
   miniSvg.setAttribute('aria-label',LINEAGE_LABEL);
   for(const key of ['peerCloudStyle','peerGraphMode','peerViewport'])delete miniSvg.dataset[key];
   peerLastLayout=null;
-  const roster=lineageRoster(false);
-  renderLineage(miniMotion,roster);
+  const roster=lineageRoster(lineageMailLines);
+  renderLineage(miniMotion,roster,lineageMailLines);
+  if(lineageMailLines)refreshCommEdges();
   syncMiniGraphHeight();
   const width=miniViewport.clientWidth||miniWidth,height=miniViewport.clientHeight||miniHeight;
   if(recenter||width!==miniWidth||height!==miniHeight){
@@ -5103,13 +5131,9 @@ function ensurePlanetarium(){
   mail.innerHTML=OrreryIcons.markup('mail');
   mail.title='Show Mail lines';
   mail.setAttribute('aria-label','Show Mail lines');
-  mail.setAttribute('aria-pressed','false');
+  mail.setAttribute('aria-pressed',String(lineageMailLines));
   mail.style.marginLeft='auto';
-  mail.addEventListener('click',()=>{
-    lineageMailLines=!lineageMailLines;
-    mail.setAttribute('aria-pressed',String(lineageMailLines));
-    renderPlanetarium();
-  });
+  mail.addEventListener('click',()=>setLineageMailLines(!lineageMailLines));
   const close=document.createElement('button');
   close.type='button';
   close.className='oc-btn oc-btn--s lineage-close';
@@ -5374,7 +5398,7 @@ function syncMailHistory(){
   fetch('/telemetry/graph?days=1',{cache:'no-store',signal:request.signal})
     .then(response=>response.ok?response.json():null)
     .then(data=>{
-      if(historyRequest!==request||data?.error||!Array.isArray(data?.edges))return;
+      if(historyRequest!==request||data?.error||data?.degraded||!Array.isArray(data?.edges))return;
       const pairs=new Map();
       for(const {source,target,count} of data.edges){
         if(typeof source!=='string'||typeof target!=='string'||!source||!target||source===target||
@@ -5389,7 +5413,7 @@ function syncMailHistory(){
       }
       if(pairs.size===historyPairs.size&&[...pairs].every(([key,pair])=>historyPairs.get(key)?.count===pair.count))return;
       historyPairs=pairs;
-      if(miniMode!=='orrery')renderMini();
+      if(miniMode!=='orrery'||lineageMailLines)renderMini();
       renderPlanetarium();
     }).catch(()=>{/* keep the last available history and the live Mail highlights */})
     .finally(()=>{
@@ -6066,6 +6090,7 @@ document.addEventListener('oc:mail-phone-sheet',event=>{
 });
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=event.detail&&event.detail.keys;
+  if(keys?.includes(LINEAGE_MAIL_LINES_KEY))setLineageMailLines(readLineageMailLines(),{persist:false});
   if(keys&&keys.some(k=>String(k).startsWith('oc-settings-peer-'))){
     renderMini({recenter:true});
     renderPlanetarium();
@@ -6080,6 +6105,8 @@ document.addEventListener('oc:telemetry-core-ready',()=>{
   syncTelemetryPhysicsPanel();
 });
 window.addEventListener('storage',event=>{
+  if(event&&(event.key===LINEAGE_MAIL_LINES_KEY||event.key===null))
+    setLineageMailLines(readLineageMailLines(),{persist:false});
   if(event&&(event.key===TELEMETRY_NETPARAMS_STORAGE_KEY||event.key===null)){
     syncTelemetryParams({wake:true});
   }
@@ -6103,6 +6130,7 @@ document.addEventListener('oc:mini-view',event=>{
   if(oldMode==='telemetry'&&miniMode!=='telemetry')stopTelemetrySim({unmount:true});
   syncMiniAppearancePanel();
   renderMini({recenter:miniMode!==oldMode});
+  if(lineageMailLines)renderPlanetarium();
   syncMailHistory();
 });
 window.addEventListener('keydown',event=>{

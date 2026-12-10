@@ -585,6 +585,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | --- | --- | --- |
 | **View** | すべて | Lineage / Focus / Planetarium |
 | **Network depth** | Focus・Planetarium | 1〜3 hops（既定は 2 hops） |
+| **Show Mail lines** | Lineage（Tree） | 親子線とは別に通信線を表示する（既定は OFF）。全画面の封筒ボタンと同期します |
 | **Mail links** | Focus・Planetarium | **Keep visible**（既定）か **Fade after 90 seconds** |
 | **Working ring speed** | すべて | 作業中の輪の速さ（既定 48%、0% で止まる） |
 | **Working ring opacity**・**Working ring stroke width** | Lineage・Focus | 作業中の輪の濃さ（既定 90%）、線の太さ（既定 1.6 px） |
@@ -618,7 +619,7 @@ Planetarium は、すべての agent を network 図で見る全画面です。�
 
 - 親を上、子を下に置き、複数のコンピューターにまたがる親子も一つの木に表示します。Mini graph の Lineage より兄弟の間を広く取ります。
 - ノードの輪と背景の色でコンピューターを見分けられます。
-- Mail が届くと光が飛びます。Mail の線を表示するには右上の封筒ボタンを押します。
+- Mail が届くと光が飛びます。Mail の線を表示するには右上の封筒ボタンを押します。Mini graph の Graph settings にある Show Mail lines と同じ設定です。
 - 別のコンピューターの agent に mouse を乗せると、Mini graph と同じ詳細カードが出ます。
 
 ![Studio の親の下に Workstation の子が並ぶ全画面の Lineage と、親子を持たない agent](images/guides/lineage.png)

@@ -142,6 +142,12 @@ def lineage_screen(browser_harness):
     cdp.eval(
         """(async () => {
           const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          // Each test starts with the default parent-only view, even though the
+          // shared browser retains the previous test's preferences.
+          localStorage.removeItem('oc-mini-lineage-mail-lines');
+          document.dispatchEvent(new CustomEvent('oc:prefs-changed', {
+            detail: { keys: ['oc-mini-lineage-mail-lines'] },
+          }));
           // The static test server has no Telemetry: keep the cockpit's own
           // snapshot poll from clearing the one this test supplies.
           const realFetch = window.fetch;

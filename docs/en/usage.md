@@ -583,6 +583,7 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | --- | --- | --- |
 | **View** | All | Lineage / Focus / Planetarium |
 | **Network depth** | Focus, Planetarium | 1–3 hops (2 hops by default) |
+| **Show Mail lines** | Lineage (Tree) | Show communication links separately from parent links (off by default). Shared with the full-screen envelope button. |
 | **Mail links** | Focus, Planetarium | **Keep visible** (default) or **Fade after 90 seconds** |
 | **Working ring speed** | All | Speed of the working ring (48% by default; 0% stops it) |
 | **Working ring opacity**, **Working ring stroke width** | Lineage, Focus | Opacity of the working ring (90% by default) and its stroke width (1.6 px by default) |
@@ -616,7 +617,7 @@ Full-screen **Lineage** is the family tree.
 
 - Parents appear above their children, including children started on another computer. Siblings get more room than in the Mini graph.
 - Node ring and background colors identify each computer.
-- Mail travels as comets. Select the envelope button at the top right to show Mail lines.
+- Mail travels as comets. Select the envelope button at the top right to show Mail lines. This shares the Mini graph’s Show Mail lines preference.
 - Hover an agent on another computer to see the same detail card as in the Mini graph.
 
 ![Full-screen Lineage with a child on Workstation under a parent on Studio, and agents with no parent or child](../images/guides/lineage.png)

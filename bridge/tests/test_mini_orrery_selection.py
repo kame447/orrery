@@ -230,6 +230,87 @@ def test_lineage_surfaces_match_and_exclude_regular_mail_edges(mini_browser):
     assert result['mini']['mail'] == 0
 
 
+
+def test_lineage_mail_toggle_retains_real_links_between_independent_agents(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const svg=document.getElementById('orrery');
+      const toggle=document.getElementById('miniLineageMailLines');
+      const read=graph=>({
+        nodes:[...graph.querySelectorAll('.lineage-seat [data-agent]')].map(node=>node.dataset.agent).sort(),
+        parents:graph.querySelectorAll('.lineage-edge').length,
+        mail:[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(edge=>{
+          const a=edge.dataset.edgeFrom,b=edge.dataset.edgeTo;
+          const core=edge.querySelector('.orrery-mail-edge-core');
+          return {pair:[a,b].sort().join(':'),count:Number(edge.dataset.edgeCount),
+            visible:core.getTotalLength()>0&&getComputedStyle(core).stroke!=='none'};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair))
+      });
+      const names=['FixtureLead','FixtureAudit','FixtureReview','Independent'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,
+        act_state:'wait',parent_state:'top',provider:'openai'}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const before=read(svg);
+      const initial={checked:toggle.checked,visible:!toggle.closest('label').hidden};
+      let resolveHistory,requests=0;
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>{
+        if(url==='/telemetry/graph?days=1'){
+          requests++;
+          return new Promise(resolve=>resolveHistory=resolve);
+        }
+        return originalFetch(url,...args);
+      };
+      setMiniMailLinks('keep');
+      toggle.click();
+      const during=read(svg);
+      const edges=[
+        {source:'FixtureLead',target:'FixtureAudit',count:1},
+        {source:'FixtureAudit',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'FixtureReview',count:1},
+        {source:'FixtureReview',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'Retired',count:4},
+      ];
+      resolveHistory(new Response(JSON.stringify({edges})));
+      for(let i=0;i<100&&read(svg).mail.length<2;i++)await new Promise(r=>setTimeout(r,20));
+      const enabled=read(svg);
+      OrreryRail.openFullGraph();
+      const planet=document.querySelector('.planetarium-svg');
+      const fullToggle=document.querySelector('.lineage-mail-toggle');
+      const full=read(planet);
+      const pressed=fullToggle.getAttribute('aria-pressed');
+      const saved=localStorage.getItem('oc-mini-lineage-mail-lines');
+      fullToggle.click();
+      const disabled={mini:read(svg),full:read(planet),checked:toggle.checked,
+        saved:localStorage.getItem('oc-mini-lineage-mail-lines')};
+      OrreryRail.closePlanetarium();
+      localStorage.setItem('oc-mini-lineage-mail-lines','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-mail-lines']}}));
+      const synced={graph:read(svg),checked:toggle.checked};
+      setMiniViewMode('network');
+      const hidden=toggle.closest('label').hidden;
+      setMiniViewMode('orrery');
+      return {before,initial,during,enabled,full,pressed,saved,disabled,synced,hidden,
+        roundTrip:read(svg),requests};
+    })()""")
+    nodes = ['FixtureAudit', 'FixtureLead', 'FixtureReview', 'Independent']
+    empty = {'nodes': nodes, 'parents': 0, 'mail': []}
+    connected = {**empty, 'mail': [
+        {'pair': 'FixtureAudit:FixtureLead', 'count': 2, 'visible': True},
+        {'pair': 'FixtureLead:FixtureReview', 'count': 2, 'visible': True},
+    ]}
+    assert result['before'] == result['during'] == empty
+    assert result['initial'] == {'checked': False, 'visible': True}
+    assert result['enabled'] == result['full'] == result['roundTrip'] == connected
+    assert result['pressed'] == 'true' and result['saved'] == '1'
+    assert result['disabled'] == {'mini': empty, 'full': empty, 'checked': False, 'saved': '0'}
+    assert result['synced'] == {'graph': connected, 'checked': True}
+    assert result['hidden'] is True and result['requests'] >= 1
+
+
 def test_lineage_delivers_mail_effects_on_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{
