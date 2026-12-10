@@ -155,6 +155,37 @@ def test_mail_peers_are_adjacent_without_changing_the_parent_tree():
     assert data['originalParents'] == [['Child', 'Parent']]
 
 
+
+@pytest.mark.parametrize('compact', [False, True])
+def test_mail_connected_top_level_peers_share_the_family_root_rank(compact):
+    data = run_node("""
+    const keys=['Lead','Audit','Review','Worker','Grandchild','Unrelated','Elsewhere'];
+    const parents=new Map([['Worker','Lead'],['Grandchild','Worker']]);
+    const mail=[{a:'Lead',b:'Audit'},{a:'Review',b:'Lead'},
+      {a:'Audit',b:'Lead'},{a:'Worker',b:'Elsewhere'},
+      {a:'Lead',b:'Unknown'}];
+    const options={compact:COMPACT,slot:140,mailEdges:mail};
+    const plan=L.layout(keys,parents,options);
+    const reversed=L.layout(keys,parents,{...options,mailEdges:[...mail].reverse()});
+    const hidden=L.layout(keys,parents,{...options,mailEdges:[]});
+    console.log(JSON.stringify({
+      positions:Object.fromEntries(plan.positions),reversed:Object.fromEntries(reversed.positions),
+      loners:plan.loners,roots:plan.roots,parents:[...parents],hidden:Object.fromEntries(hidden.positions)
+    }));
+    """.replace('COMPACT', json.dumps(compact)))
+    p = data['positions']
+    assert p['Audit']['x'] < p['Lead']['x'] < p['Review']['x']
+    assert p['Audit']['y'] == p['Lead']['y'] == p['Review']['y']
+    assert p['Lead']['y'] < p['Worker']['y'] < p['Grandchild']['y']
+    assert p['Lead']['scale'] == p['Audit']['scale'] == p['Review']['scale'] == 1
+    assert p['Audit']['independent'] and p['Review']['independent']
+    assert not p['Lead']['independent']
+    assert data['loners'] == ['Unrelated', 'Elsewhere']
+    assert data['parents'] == [['Worker','Lead'],['Grandchild','Worker']]
+    assert data['reversed'] == p
+    assert data['hidden']['Audit']['y'] > data['hidden']['Grandchild']['y']
+
+
 @pytest.fixture
 def lineage_screen(browser_harness):
     cdp, base_url = browser_harness

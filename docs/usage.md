@@ -587,7 +587,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | --- | --- | --- |
 | **View** | すべて | Lineage / Focus / Planetarium |
 | **Network depth** | Focus・Planetarium | 1〜3 hops（既定は 2 hops） |
-| **Show Mail lines** | Lineage（Tree） | 親子の木構造を維持し、並列の通信を細い直線で表示する（既定は OFF）。親子間の通信は既存の親子線を使用し、全画面の封筒ボタンと同期します |
+| **Show Mail lines** | Lineage（Tree） | 親子の木構造を維持し、通信のある最上位 agent を同じ段に配置して細い直線で接続する（既定は OFF）。親子間の通信は既存の親子線を使用し、全画面の封筒ボタンと同期します |
 | **Machine background** | Lineage（Tree） | マシンの色を表すぼかし背景の表示／非表示（全画面と共有） |
 | **Mail links** | Focus・Planetarium | **Keep visible**（既定）か **Fade after 90 seconds** |
 | **Working ring speed** | すべて | 作業中の輪の速さ（既定 48%、0% で止まる） |

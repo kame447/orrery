@@ -585,7 +585,7 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | --- | --- | --- |
 | **View** | All | Lineage / Focus / Planetarium |
 | **Network depth** | Focus, Planetarium | 1–3 hops (2 hops by default) |
-| **Show Mail lines** | Lineage (Tree) | Keep the parent tree and draw parallel communication as thin straight lines (off by default). Parent-child mail reuses the tree path. Shared with the full-screen envelope button. |
+| **Show Mail lines** | Lineage (Tree) | Keep the parent tree, place communicating top-level peers on the same shelf, and draw their communication as thin straight lines (off by default). Parent-child mail reuses the tree path. Shared with the full-screen envelope button. |
 | **Machine background** | Lineage (Tree) | Toggle the blurred machine-color background on both Lineage surfaces. |
 | **Mail links** | Focus, Planetarium | **Keep visible** (default) or **Fade after 90 seconds** |
 | **Working ring speed** | All | Speed of the working ring (48% by default; 0% stops it) |

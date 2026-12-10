@@ -404,6 +404,57 @@ def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_brows
         assert graph['lines'][2]['d'] == graph['tree']
 
 
+
+def test_connected_independent_roots_remain_peers_when_one_spawns_a_child(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const names=['A','B','C','Worker','Unrelated'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:name==='Worker'?'child':'top',
+        parent_agent:name==='Worker'?'A':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C','Worker'],ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(names.map(name=>{
+          const g=svg.querySelector('[data-agent="'+name+'"]');
+          const hit=g.querySelector('.orrery-hit');
+          return [name,{x:Number(hit.getAttribute('cx')),y:Number(hit.getAttribute('cy')),
+            transform:g.closest('.lineage-seat').getAttribute('transform')}];
+        }));
+        return {nodes,parents:[...svg.querySelectorAll('.lineage-edge')]
+          .map(e=>[e.dataset.parent,e.dataset.child]),
+          mail:[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(g=>({
+            pair:[g.dataset.edgeFrom,g.dataset.edgeTo].sort().join(':'),
+            tree:g.classList.contains('lineage-mail-tree'),
+            d:g.querySelector('.orrery-mail-edge-core').getAttribute('d')
+          })).sort((a,b)=>a.pair.localeCompare(b.pair)),
+          clouds:svg.querySelectorAll('.lineage-cloud circle').length};
+      };
+      const mini=read(document.getElementById('orrery'));
+      OrreryRail.openFullGraph();
+      return {mini,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        n = graph['nodes']
+        assert n['B']['x'] < n['A']['x'] < n['C']['x']
+        assert n['A']['y'] == n['B']['y'] == n['C']['y'] < n['Worker']['y'] < n['Unrelated']['y']
+        assert n['A']['x'] == n['Worker']['x']
+        assert graph['parents'] == [['A','Worker']]
+        assert [edge['pair'] for edge in graph['mail']] == ['A:B','A:C','A:Worker']
+        assert not graph['mail'][0]['tree'] and not graph['mail'][1]['tree']
+        assert all(' L ' in edge['d'] and 'Q' not in edge['d'] for edge in graph['mail'][:2])
+        assert graph['mail'][2]['tree']
+        # Two real family nodes plus four points along their link, in two
+        # blur layers. Mail-only peers do not acquire a family background.
+        assert graph['clouds'] == 12
+
+
 def test_lineage_delivers_mail_effects_on_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{

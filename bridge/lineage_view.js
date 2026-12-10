@@ -95,7 +95,7 @@ function orderMailPeers(keys,edges){
 }
 
 /* Parents above their children. Families that do not fit side by side wrap
-   onto the next shelf; agents with neither parent nor child sit small below. */
+   onto the next shelf; unrelated agents with neither parent nor child sit small below. */
 function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
   const lonerTop=compact?56:LONE_TOP;
   const children=new Map(keys.map(key=>[key,[]]));
@@ -107,8 +107,25 @@ function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
   const leaves=key=>children.get(key).reduce((n,c)=>n+leaves(c),0)||1;
   children.forEach(list=>list.sort((a,b)=>height(b)-height(a)));
   const isRoot=key=>!children.has(parents.get(key));
-  const roots=orderMailPeers(keys.filter(key=>isRoot(key)&&children.get(key).length),mailEdges);
-  const loners=orderMailPeers(keys.filter(key=>isRoot(key)&&!children.get(key).length),mailEdges);
+  const topLevel=keys.filter(isRoot);
+  const familyRoots=topLevel.filter(key=>children.get(key).length);
+  // A top-level agent without children is still a peer of a family root.
+  // When their Mail links are visible, keep the connected roots in the
+  // same shelf rather than placing those peers below the root's children.
+  // Only top-level Mail links affect this placement; they never become parents.
+  const adjacency=new Map(topLevel.map(key=>[key,new Set()]));
+  for(const {a,b} of mailEdges){
+    if(a===b||!adjacency.has(a)||!adjacency.has(b))continue;
+    adjacency.get(a).add(b);adjacency.get(b).add(a);
+  }
+  const inFamilyShelf=new Set(familyRoots),queue=[...familyRoots];
+  for(let i=0;i<queue.length;i++){
+    for(const peer of adjacency.get(queue[i])){
+      if(!inFamilyShelf.has(peer)){inFamilyShelf.add(peer);queue.push(peer);}
+    }
+  }
+  const roots=orderMailPeers(topLevel.filter(key=>inFamilyShelf.has(key)),mailEdges);
+  const loners=orderMailPeers(topLevel.filter(key=>!inFamilyShelf.has(key)),mailEdges);
 
   const shelves=[];
   for(const rootKey of roots){
@@ -137,7 +154,10 @@ function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
         kids.forEach(kid=>place(kid,depth+1));
         x=(positions.get(kids[0]).x+positions.get(kids[kids.length-1]).x)/2;
       }else{x=cursor+slot/2;cursor+=slot;}
-      positions.set(key,{x,y:top+depth*ROW,scale:1,loner:false});
+      // A root brought into a shelf by Mail alone has the same size as
+      // its peers, but is not part of the machine's family background.
+      positions.set(key,{x,y:top+depth*ROW,scale:1,loner:false,
+        independent:depth===0&&!kids.length});
     };
     shelf.roots.forEach(key=>{place(key,0);cursor+=TREE_GAP;});
     top+=(shelf.depth+1)*ROW;
@@ -174,7 +194,7 @@ function drawNebula(svgEl,{defs,layer,width,height,positions,parents,machineOf,c
     members.get(machine).push({x,y,share});
   };
   positions.forEach((spot,key)=>{
-    if(!spot.loner)add(machineOf(key),spot.x,spot.y+14,1);
+    if(!spot.loner&&!spot.independent)add(machineOf(key),spot.x,spot.y+14,1);
   });
   parents.forEach((parent,child)=>{
     const from=positions.get(parent),to=positions.get(child);
@@ -259,7 +279,7 @@ function createNebulaLayer(svgEl,viewport){
 
   function update(scene){
     const key=JSON.stringify([scene.width,scene.height,[...scene.positions].map(([id,spot])=>
-      [id,spot.x,spot.y,spot.loner,scene.machineOf(id)]),[...scene.parents],[...scene.colors]]);
+      [id,spot.x,spot.y,spot.loner,spot.independent,scene.machineOf(id)]),[...scene.parents],[...scene.colors]]);
     if(geometry===key)return;
     geometry=key;
     ({width,height}=scene);
