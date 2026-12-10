@@ -115,7 +115,7 @@ def test_page_requires_native_idle_frame(fault):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('fault', [None, 'hidden-edit', 'overlap-edit', 'target-change',
                                    'resize', 'navigation-refused', 'enter-refused', 'restored-edit',
-                                   'existing-draft', 'no-generation'])
+                                   'existing-draft', 'no-generation', 'resume', 'resume-hidden-edit', 'resume-wrong-digest'])
 async def test_host_verifies_full_scrolled_draft_before_one_enter(monkeypatch, tmp_path, fault):
     rows = rows_for(33)
     text = '\n'.join(rows)
@@ -124,12 +124,14 @@ async def test_host_verifies_full_scrolled_draft_before_one_enter(monkeypatch, t
     bridge.master_fd = 100
     monkeypatch.setattr(bridge, '_read_ready', lambda: None)
     monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
-    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    lock=tmp_path/'input-lock'
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600))
     monkeypatch.setattr(submission, 'POLL', .002)
     monkeypatch.setattr(submission, 'REDRAW_GRACE', .03)
     monkeypatch.setattr(submission, 'TIMEOUT', .12)
     monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .001)
-    stage = 'existing' if fault == 'existing-draft' else 'empty'
+    resuming = fault in ('resume', 'resume-hidden-edit', 'resume-wrong-digest')
+    stage = 'existing' if fault == 'existing-draft' or resuming else 'empty'
     cursor = len(rows)-1
     generation = 1
     moved = False
@@ -141,11 +143,11 @@ async def test_host_verifies_full_scrolled_draft_before_one_enter(monkeypatch, t
     def current():
         if stage in ('empty', 'accepted'):
             return screen([''], 0, generation=generation)
-        if stage == 'existing':
+        if stage == 'existing' and not resuming:
             return screen(rows, cursor, generation=generation)
         change = None
         if moved and not restored:
-            if fault == 'hidden-edit':
+            if fault in ('hidden-edit','resume-hidden-edit'):
                 change = (0, '異なる先頭行')
             elif fault == 'overlap-edit':
                 change = (21, '異なる重複行')
@@ -210,15 +212,21 @@ async def test_host_verifies_full_scrolled_draft_before_one_enter(monkeypatch, t
                 pending.set_result(control.CommandResult(
                     ok=True, lines=part, revision=bridge._approval_generation('%1')))
 
+    if resuming:
+        meta, lines = current()
+        previous = submission.frame(meta, lines, '%1')
+        lock.write_bytes(submission.operator_paste_digest(previous, text + ('x' if fault=='resume-wrong-digest' else '')))
     monkeypatch.setattr(bridge, '_write_master', write)
     diagnostics = {}
     result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
-    if fault is None:
+    if fault in (None, 'resume'):
         assert result == 'accepted', diagnostics
         assert keys == ['Up', 'Up', 'C-Home', 'C-End', 'C-m']
-        assert pastes == enter_effects == 1
+        assert pastes == (0 if resuming else 1)
+        assert enter_effects == 1
+        assert lock.read_bytes() == b''
     else:
         assert result in ('unknown', 'refused'), (result, diagnostics)
         assert enter_effects == 0
         assert keys.count('C-m') == int(fault == 'enter-refused')
-        assert pastes == (0 if fault == 'existing-draft' else 1)
+        assert pastes == (0 if fault == 'existing-draft' or resuming else 1)
