@@ -467,6 +467,66 @@ def test_connected_independent_roots_remain_peers_when_one_spawns_a_child(mini_b
         assert graph['clouds'] == 12
 
 
+
+def test_idle_lineage_mail_is_visible_for_all_delivered_pairs(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const root='Coordinator',peers=['Audit','Review'],
+        workers=['WorkerA','WorkerB','WorkerC','WorkerD'],unmailed='WorkerE';
+      const names=[root,...peers,...workers,unmailed];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:workers.includes(name)||name===unmailed?'child':'top',
+        parent_agent:workers.includes(name)||name===unmailed?root:null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>url==='/telemetry/graph?days=1'
+        ?Promise.resolve(new Response(JSON.stringify({edges:[...peers,...workers].flatMap(name=>[
+          {source:root,target:name,count:2},{source:name,target:root,count:3}
+        ])}))) : originalFetch(url,...args);
+      setMiniMailLinks('keep');
+      document.getElementById('miniLineageMailLines').click();
+      const svg=document.getElementById('orrery');
+      for(let i=0;i<100&&svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length<6;i++)
+        await new Promise(r=>setTimeout(r,20));
+      const read=graph=>{
+        const cores=[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge-core')].map(core=>{
+          const css=getComputedStyle(core);
+          return {a:core.dataset.a,b:core.dataset.b,length:core.getTotalLength(),
+            opacity:Number(css.strokeOpacity),width:css.strokeWidth,stroke:css.stroke,
+            live:core.classList.contains('mail-live')};
+        });
+        const trees=[...graph.querySelectorAll('.lineage-edge')].map(tree=>({
+          child:tree.dataset.child,mail:tree.classList.contains('has-mail'),
+          opacity:Number(getComputedStyle(tree).strokeOpacity),
+          stroke:getComputedStyle(tree).stroke, width:getComputedStyle(tree).strokeWidth
+        }));
+        return {cores,trees};
+      };
+      const mini=read(svg);
+      OrreryRail.openFullGraph();
+      const full=read(document.querySelector('.planetarium-svg'));
+      document.getElementById('miniLineageMailLines').click();
+      const hidden=read(svg);
+      return {mini,full,hidden};
+    })()""")
+    for graph in (result['mini'], result['full']):
+        assert len(graph['cores']) == 6
+        assert all(edge['length'] > 0 and edge['opacity'] >= .8 and edge['width'] == '1.5px'
+                   and not edge['live'] for edge in graph['cores'])
+        assert {name for edge in graph['cores'] for name in (edge['a'],edge['b'])} == {
+            'Coordinator','Audit','Review','WorkerA','WorkerB','WorkerC','WorkerD'}
+        assert len(graph['trees']) == 5
+        assert all(tree['mail'] and tree['opacity'] == 0 for tree in graph['trees'] if tree['child']!='WorkerE')
+        plain = next(tree for tree in graph['trees'] if tree['child']=='WorkerE')
+        assert not plain['mail'] and plain['opacity'] > 0
+        assert all(edge['stroke'] != plain['stroke'] for edge in graph['cores'])
+    assert result['hidden']['cores'] == []
+    assert all(not tree['mail'] and tree['opacity'] > 0 for tree in result['hidden']['trees'])
+
+
 def test_lineage_delivers_mail_effects_on_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{

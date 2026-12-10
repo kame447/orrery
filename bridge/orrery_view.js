@@ -5018,6 +5018,11 @@ function renderLineage(surface,roster,includeMail=false){
   }
   OrreryLineage.drawLinks(svgEl,{layer:links,positions:plan.positions,parents,
     nameOf:key=>byKey.get(key).name,machineOf});
+  const treePaths=new Map();
+  if(includeMail)for(const path of links.querySelectorAll('.lineage-edge')){
+    const child=path.dataset.childKey;
+    if(child)treePaths.set(child,path);
+  }
   if(includeMail)for(const edge of roster.mail){
     const from=positions.get(edge.a),to=positions.get(edge.b);
     if(!from||!to)continue;
@@ -5029,6 +5034,7 @@ function renderLineage(surface,roster,includeMail=false){
     const d=tree?OrreryLineage.linkPath(positions.get(parent),parent===edge.a?to:from)
       :clipMiniSegment(from,to,positions,36);
     line.classList.toggle('lineage-mail-tree',tree);
+    if(tree)treePaths.get(parent===edge.a?edge.b:edge.a)?.classList.add('has-mail');
     line.querySelectorAll('path').forEach(path=>path.setAttribute('d',d));
   }
 

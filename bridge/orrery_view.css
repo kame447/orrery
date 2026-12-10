@@ -113,12 +113,15 @@
   stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;
 }
 [data-lineage] .lineage-mail-layer .orrery-mail-edge-halo{display:none}
+/* Delivered Mail remains distinguishable from a plain parent link when idle.
+   Use one visible path for a parent/child pair: the Mail path replaces the
+   ink of the structural path, not its geometry or semantics. */
+[data-lineage] .lineage-edge.has-mail{stroke-opacity:0}
 [data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
-  stroke:var(--ink-dim);stroke-opacity:.58;stroke-linecap:round;stroke-dasharray:none;
+  stroke:var(--amber);stroke-opacity:.82;stroke-linecap:round;stroke-dasharray:none;
 }
-[data-lineage] .lineage-mail-layer .orrery-mail-edge.lineage-mail-tree>.orrery-mail-edge-core{stroke-opacity:0}
 [data-lineage] .lineage-mail-layer .orrery-mail-edge:is(.mail-live,:has(.mail-live),:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{
-  stroke:var(--amber);stroke-opacity:.94;
+  stroke-opacity:1;
 }
 
 .orrery-mail-edge-hit{
