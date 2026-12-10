@@ -4959,7 +4959,7 @@ function renderLineage(surface,roster,includeMail=false){
       if(child!==nebula.element)child.remove();
     }
   }else target.replaceChildren();
-  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot});
+  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot,mailEdges:includeMail?roster.mail:[]});
   const positions=new Map();
   plan.positions.forEach((spot,key)=>{
     const agent=byKey.get(key).source;
@@ -4997,9 +4997,14 @@ function renderLineage(surface,roster,includeMail=false){
     const from=positions.get(edge.a),to=positions.get(edge.b);
     if(!from||!to)continue;
     const line=drawPeerMailEdge(mailLayer,edge,from,to,positions,dims,true);
-    const d=OrreryLineage.mailPath(from,to);
+    // A parent/child delivery uses the existing tree path; never add a second
+    // curve. Independent agents use the same straight, clipped Mail geometry.
+    const parent=parents.get(edge.a)===edge.b?edge.b:parents.get(edge.b)===edge.a?edge.a:null;
+    const tree=parent!==null;
+    const d=tree?OrreryLineage.linkPath(positions.get(parent),parent===edge.a?to:from)
+      :clipMiniSegment(from,to,positions,36);
+    line.classList.toggle('lineage-mail-tree',tree);
     line.querySelectorAll('path').forEach(path=>path.setAttribute('d',d));
-    line.querySelector('.orrery-mail-edge-core').style.stroke='var(--amber)';
   }
 
   surface.nodes.clear();
@@ -5051,7 +5056,7 @@ function renderLineage(surface,roster,includeMail=false){
     nodes.appendChild(seat);
   });
   target.prepend(defs);
-  target.append(ground,mailLayer,links,nodes,...flights);
+  target.append(ground,links,mailLayer,nodes,...flights);
   syncGraphSelection(surface);
   if(mini){
     pruneMiniRingPhases(miniRingPhases,visibleRings);

@@ -311,6 +311,58 @@ def test_lineage_mail_toggle_retains_real_links_between_independent_agents(mini_
     assert result['hidden'] is True and result['requests'] >= 1
 
 
+
+def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const graph=document.getElementById('orrery');
+      const names=['A','B','C','Parent','Child'];
+      currentAgents=names.map(name=>({name,running:true,category:'agent',
+        act_state:'wait',provider:'openai',parent_state:name==='Child'?'child':'top',
+        parent_agent:name==='Child'?'Parent':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C'],ts:Date.now()},
+        {sender:'Parent',recipient:'Child',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(['A','B','C','Parent','Child'].map(name=>{
+          const n=svg.querySelector('[data-agent="'+name+'"] .orrery-hit');
+          return [name,[Number(n.getAttribute('cx')),Number(n.getAttribute('cy'))]];
+        }));
+        const tree=svg.querySelector('.lineage-edge[data-parent="Parent"][data-child="Child"]');
+        const lines=[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(group=>{
+          const core=group.querySelector('.orrery-mail-edge-core');
+          const halo=group.querySelector('.orrery-mail-edge-halo');
+          return {pair:[group.dataset.edgeFrom,group.dataset.edgeTo].sort().join(':'),
+            tree:group.classList.contains('lineage-mail-tree'),
+            d:core.getAttribute('d'),halo:getComputedStyle(halo).display,
+            width:getComputedStyle(core).strokeWidth};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair));
+        return {nodes,tree:tree.getAttribute('d'),lines};
+      };
+      const mini=read(graph);
+      OrreryRail.openFullGraph();
+      return {mini,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        nodes = graph['nodes']
+        assert nodes['B'][0] < nodes['A'][0] < nodes['C'][0]
+        assert nodes['A'][1] == nodes['B'][1] == nodes['C'][1]
+        assert nodes['Parent'][1] < nodes['Child'][1]
+        assert [edge['pair'] for edge in graph['lines']] == ['A:B', 'A:C', 'Child:Parent']
+        for edge in graph['lines'][:2]:
+            assert ' L ' in edge['d'] and 'Q' not in edge['d'] and 'C' not in edge['d']
+            assert edge['d'].count('M ') == 1
+            assert edge['halo'] == 'none' and edge['width'] == '1.2px'
+        assert graph['lines'][2]['tree']
+        assert graph['lines'][2]['d'] == graph['tree']
+
+
 def test_lineage_delivers_mail_effects_on_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{

@@ -420,6 +420,8 @@ The destination is the agent of the pane that is active at that moment (its face
 
 There is only one draft in the cockpit, and it is not split per destination agent. It is saved every time you type, survives a reload or a restart of ORRERY.app, and disappears when you send. It is stored in that window's `localStorage` and is not shared with other windows. Each standalone window has its own draft per session (it returns to the cockpit when closed; see [Standalone window](#standalone-window)).
 
+The input grows automatically up to about eight lines, subject to the available screen height. Use the expand button beside Send to enlarge it or return to automatic sizing. Drag the handle at the top of the card, or focus it and use Up and Down, to adjust its height. Resizing preserves the draft, selection, and recipient.
+
 The composer pastes into the target pane and checks that the input is ready before sending Enter. It checks each pane when you choose multiple recipients.
 
 | Action | Behavior |
@@ -583,7 +585,7 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | --- | --- | --- |
 | **View** | All | Lineage / Focus / Planetarium |
 | **Network depth** | Focus, Planetarium | 1–3 hops (2 hops by default) |
-| **Show Mail lines** | Lineage (Tree) | Show communication links separately from parent links (off by default). Shared with the full-screen envelope button. |
+| **Show Mail lines** | Lineage (Tree) | Keep the parent tree and draw parallel communication as thin straight lines (off by default). Parent-child mail reuses the tree path. Shared with the full-screen envelope button. |
 | **Mail links** | Focus, Planetarium | **Keep visible** (default) or **Fade after 90 seconds** |
 | **Working ring speed** | All | Speed of the working ring (48% by default; 0% stops it) |
 | **Working ring opacity**, **Working ring stroke width** | Lineage, Focus | Opacity of the working ring (90% by default) and its stroke width (1.6 px by default) |

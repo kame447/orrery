@@ -134,6 +134,27 @@ def test_agents_without_a_family_sit_far_enough_apart_for_their_captions():
     assert min(gaps) >= caption + 4, (min(gaps), caption)
 
 
+
+def test_mail_peers_are_adjacent_without_changing_the_parent_tree():
+    data = run_node("""
+    const keys=['A','B','C','D','Parent','Child'];
+    const parents=new Map([['Child','Parent']]);
+    const mail=[{a:'A',b:'B'},{a:'A',b:'C'},{a:'B',b:'A'},{a:'A',b:'retired'}];
+    const result=L.layout(keys,parents,{compact:true,mailEdges:mail});
+    const again=L.layout(keys,parents,{compact:true,mailEdges:[...mail].reverse()});
+    const base=L.layout(keys,parents,{compact:true});
+    const row=plan=>plan.loners.map(key=>[key,plan.positions.get(key).x,plan.positions.get(key).y]);
+    console.log(JSON.stringify({row:row(result),again:row(again),base:row(base),
+      parent:result.positions.get('Parent'),child:result.positions.get('Child'),
+      originalParents:[...parents]}));
+    """)
+    assert [row[0] for row in data['row']] == ['B', 'A', 'C', 'D']
+    assert data['row'] == data['again']
+    assert [row[0] for row in data['base']] == ['A', 'B', 'C', 'D']
+    assert data['parent']['y'] < data['child']['y']
+    assert data['originalParents'] == [['Child', 'Parent']]
+
+
 @pytest.fixture
 def lineage_screen(browser_harness):
     cdp, base_url = browser_harness

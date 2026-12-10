@@ -422,6 +422,8 @@ composer は、ターミナルとは別の入力欄です。ターミナルに�
 
 下書きは cockpit に 1 つだけで、送り先の agent ごとには分かれません。打つたびに保存され、reload や ORRERY.app の再起動のあとも残り、送信すると消えます。保存先はその window の `localStorage` で、他の window とは共有しません。独立の窓は、それぞれの session ごとに自分の下書きを持ちます（閉じると cockpit に戻る。[独立の窓](#独立の窓)）。
 
+入力欄は文章量に合わせて最大約 8 行まで自動で伸びます（画面の高さに応じて制限します）。送信ボタンの左にある展開ボタンで広げる・元に戻す操作ができ、入力欄の上端の取っ手をドラッグするか、取っ手を選択して上下キーを押すと高さを調整できます。入力中の文章・選択範囲・送り先は変わりません。
+
 composer は対象の pane に入力を貼り付け、送信できる状態を確認してから Enter を送ります。複数の送り先を指定した場合も、各 pane で確認します。
 
 | 操作 | 動作 |
@@ -585,7 +587,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | --- | --- | --- |
 | **View** | すべて | Lineage / Focus / Planetarium |
 | **Network depth** | Focus・Planetarium | 1〜3 hops（既定は 2 hops） |
-| **Show Mail lines** | Lineage（Tree） | 親子線とは別に通信線を表示する（既定は OFF）。全画面の封筒ボタンと同期します |
+| **Show Mail lines** | Lineage（Tree） | 親子の木構造を維持し、並列の通信を細い直線で表示する（既定は OFF）。親子間の通信は既存の親子線を使用し、全画面の封筒ボタンと同期します |
 | **Mail links** | Focus・Planetarium | **Keep visible**（既定）か **Fade after 90 seconds** |
 | **Working ring speed** | すべて | 作業中の輪の速さ（既定 48%、0% で止まる） |
 | **Working ring opacity**・**Working ring stroke width** | Lineage・Focus | 作業中の輪の濃さ（既定 90%）、線の太さ（既定 1.6 px） |

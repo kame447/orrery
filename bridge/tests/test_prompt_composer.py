@@ -402,10 +402,67 @@ def test_card_fills_stage_and_resizes_the_textarea(cockpit):
         const stage=document.querySelector('.termstage').getBoundingClientRect();
         return [card.left-stage.left,stage.right-card.right]})()""") == [18, 18]
     js(r"promptInput.value='Several lines\n'.repeat(20);promptInput.dispatchEvent(new Event('input'))")
-    wait('promptInput.clientHeight===88 && promptInput.scrollHeight>88')
+    wait("promptInput.clientHeight===Math.min(224,Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax'))) && promptInput.scrollHeight>promptInput.clientHeight")
     assert js("packets.filter(packet=>packet.type==='resize')") == []
     js("promptInput.value='';promptInput.dispatchEvent(new Event('input'))")
     wait('promptInput.clientHeight===32')
+
+
+def test_expand_collapse_and_drag_preserve_the_exact_draft(cockpit):
+    js, wait, client = terminal(cockpit)
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    draft = '\n'.join(f'{i:02d} 日本語の指示文  空白も維持する。' for i in range(20))
+    js(f"""promptInput.value={json.dumps(draft)};promptInput.dispatchEvent(new Event('input'));
+        promptInput.focus();promptInput.setSelectionRange(3,12);
+        window.originalPrompt=promptInput;window.originalRevision=promptDraftRevision;
+        window.expandControl=document.getElementById('promptExpand');
+        window.resizeControl=document.getElementById('promptResizeHandle');""")
+    wait("promptInput.clientHeight===Math.min(224,Number(resizeControl.getAttribute('aria-valuemax')))")
+    compact = js('promptInput.clientHeight')
+    js('expandControl.click()')
+    wait("expandControl.getAttribute('aria-expanded')==='true' && promptInput.clientHeight>"+str(compact))
+    assert js("[promptInput===originalPrompt,promptInput.selectionStart,promptInput.selectionEnd,promptDraftRevision===originalRevision]") == [True, 3, 12, True]
+    assert js('promptInput.value') == draft
+    assert js("packets.filter(p=>p.type==='submit-prompt').length") == 0
+    js('expandControl.click()')
+    wait("expandControl.getAttribute('aria-expanded')==='false' && promptInput.clientHeight==="+str(compact))
+    point = js("(()=>{const r=resizeControl.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()")
+    client.call('Input.dispatchMouseEvent', type='mousePressed', button='left', clickCount=1, **point)
+    client.call('Input.dispatchMouseEvent', type='mouseMoved', buttons=1, x=point['x'], y=point['y']-60)
+    client.call('Input.dispatchMouseEvent', type='mouseReleased', button='left', clickCount=1, x=point['x'], y=point['y']-60)
+    wait("expandControl.getAttribute('aria-expanded')==='true' && promptInput.clientHeight>"+str(compact))
+    assert js('promptInput.value') == draft
+    assert js('promptInput===originalPrompt && promptDraftRevision===originalRevision')
+    assert js("!promptInput.closest('.promptbar').hasAttribute('data-resizing')")
+    js("resizeControl.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}))")
+    wait('promptInput.clientHeight===32')
+    js('expandControl.click()')
+    wait('promptInput.clientHeight==='+str(compact))
+    assert js('promptInput.value') == draft
+    js('packets.length=0;promptSendBtn.click()')
+    wait("!promptBusy && packets.some(p=>p.type==='submit-prompt')")
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)") == [draft]
+    assert js('promptInput.value') == ''
+
+
+def test_expanded_composer_respects_a_short_viewport(cockpit):
+    js, wait, client = terminal(cockpit)
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    js(r"promptInput.value='Fixture line\n'.repeat(30);promptInput.dispatchEvent(new Event('input'));document.getElementById('promptExpand').click()")
+    wait("document.getElementById('promptExpand').getAttribute('aria-expanded')==='true'")
+    client.call('Emulation.setDeviceMetricsOverride', width=1000, height=480, deviceScaleFactor=1, mobile=False)
+    wait("promptInput.clientHeight<=Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax'))")
+    assert js("""(()=>{
+      const host=promptInput.closest('.promptbar'),stage=document.querySelector('.termstage');
+      const screen=host.closest('.screen');
+      return host.getBoundingClientRect().top>=screen.getBoundingClientRect().top &&
+        stage.getBoundingClientRect().height>=70 &&
+        promptSendBtn.getBoundingClientRect().bottom<=screen.getBoundingClientRect().bottom+1 &&
+        promptInput.scrollHeight>promptInput.clientHeight;
+    })()""")
+    assert js('promptInput.value') == 'Fixture line\n'*30
 
 
 @pytest.mark.parametrize('reduced', [False, True])

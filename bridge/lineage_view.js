@@ -54,9 +54,49 @@ function resolveParents(agents,machines,{stateOf=()=>'',partyOf=()=>null,address
   return parents;
 }
 
+/* Mail is not lineage. Only arrange agents within an existing rank/section:
+   keep connected peers together and shorten their links with bounded adjacent
+   swaps. Preserve the original order for equal costs and unrelated agents. */
+function orderMailPeers(keys,edges){
+  if(keys.length<3||!edges.length)return keys;
+  const adjacent=new Map(keys.map(key=>[key,new Set()]));
+  for(const {a,b} of edges){
+    if(a===b||!adjacent.has(a)||!adjacent.has(b))continue;
+    adjacent.get(a).add(b);adjacent.get(b).add(a);
+  }
+  const seen=new Set(),order=[],rank=new Map(keys.map((key,i)=>[key,i]));
+  for(const key of keys){
+    if(seen.has(key))continue;
+    const component=[key];seen.add(key);
+    for(let i=0;i<component.length;i++){
+      for(const other of adjacent.get(component[i])){
+        if(!seen.has(other)){seen.add(other);component.push(other);}
+      }
+    }
+    // The same graph can arrive in a different edge order after a poll.
+    component.sort((a,b)=>rank.get(a)-rank.get(b));
+    const index=new Map(component.map((k,i)=>[k,i]));
+    const swap=i=>{
+      const a=component[i],b=component[i+1];
+      let delta=0;
+      for(const other of adjacent.get(a))if(other!==b)
+        delta+=Math.abs(i+1-index.get(other))-Math.abs(i-index.get(other));
+      for(const other of adjacent.get(b))if(other!==a)
+        delta+=Math.abs(i-index.get(other))-Math.abs(i+1-index.get(other));
+      if(delta<0){component[i]=b;component[i+1]=a;index.set(a,i+1);index.set(b,i);}
+    };
+    for(let pass=0;pass<2;pass++){
+      for(let i=0;i<component.length-1;i++)swap(i);
+      for(let i=component.length-2;i>=0;i--)swap(i);
+    }
+    order.push(...component);
+  }
+  return order;
+}
+
 /* Parents above their children. Families that do not fit side by side wrap
    onto the next shelf; agents with neither parent nor child sit small below. */
-function layout(keys,parents,{compact=false,slot=SLOT}={}){
+function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
   const lonerTop=compact?56:LONE_TOP;
   const children=new Map(keys.map(key=>[key,[]]));
   keys.forEach(key=>{
@@ -67,8 +107,8 @@ function layout(keys,parents,{compact=false,slot=SLOT}={}){
   const leaves=key=>children.get(key).reduce((n,c)=>n+leaves(c),0)||1;
   children.forEach(list=>list.sort((a,b)=>height(b)-height(a)));
   const isRoot=key=>!children.has(parents.get(key));
-  const roots=keys.filter(key=>isRoot(key)&&children.get(key).length);
-  const loners=keys.filter(key=>isRoot(key)&&!children.get(key).length);
+  const roots=orderMailPeers(keys.filter(key=>isRoot(key)&&children.get(key).length),mailEdges);
+  const loners=orderMailPeers(keys.filter(key=>isRoot(key)&&!children.get(key).length),mailEdges);
 
   const shelves=[];
   for(const rootKey of roots){
@@ -122,20 +162,6 @@ function layout(keys,parents,{compact=false,slot=SLOT}={}){
 function linkPath(from,to){
   const y1=from.y+BELOW,y2=to.y-ABOVE,middle=(y1+y2)/2;
   return `M${from.x},${y1} C${from.x},${middle} ${to.x},${middle} ${to.x},${y2}`;
-}
-
-/* A Mail line bows aside, so it never reads as a parent link and does not run
-   through the agents that sit between its two ends. */
-function mailPath(from,to){
-  const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy)||1;
-  const side=dx<0||(dx===0&&dy<0)?-1:1;
-  const bend=Math.min(90,36+length*.08)*side;
-  const cx=(from.x+to.x)/2-dy/length*bend,cy=(from.y+to.y)/2+dx/length*bend;
-  const clip=end=>{
-    const ex=cx-end.x,ey=cy-end.y,reach=Math.hypot(ex,ey)||1;
-    return `${end.x+ex/reach*34},${end.y+ey/reach*34}`;
-  };
-  return `M${clip(from)} Q${cx},${cy} ${clip(to)}`;
 }
 
 /* The cloud: discs on a machine's agents and along the links that stay on it,
@@ -258,7 +284,7 @@ function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf}){
   });
 }
 
-const api={resolveParents,layout,linkPath,mailPath,drawNebula,createNebulaLayer,drawLinks,LONE_SCALE};
+const api={resolveParents,layout,linkPath,orderMailPeers,drawNebula,createNebulaLayer,drawLinks,LONE_SCALE};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.OrreryLineage=api;
 })(typeof window!=='undefined'?window:globalThis);
