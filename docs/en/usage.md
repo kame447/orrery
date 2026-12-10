@@ -420,6 +420,8 @@ The destination is the agent of the pane that is active at that moment (its face
 
 There is only one draft in the cockpit, and it is not split per destination agent. It is saved every time you type, survives a reload or a restart of ORRERY.app, and disappears when you send. It is stored in that window's `localStorage` and is not shared with other windows. Each standalone window has its own draft per session (it returns to the cockpit when closed; see [Standalone window](#standalone-window)).
 
+The input grows automatically up to about eight lines, subject to the available screen height. Use the expand button beside Send to enlarge it or return to automatic sizing. Drag the handle at the top of the card, or focus it and use Up and Down, to adjust its height. Resizing preserves the draft, selection, and recipient.
+
 The composer pastes into the target pane and checks that the input is ready before sending Enter. It checks each pane when you choose multiple recipients.
 
 | Action | Behavior |
@@ -583,6 +585,8 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | --- | --- | --- |
 | **View** | All | Lineage / Focus / Planetarium |
 | **Network depth** | Focus, Planetarium | 1–3 hops (2 hops by default) |
+| **Show Mail lines** | Lineage (Tree) | Keep the parent tree, place communicating top-level peers on the same shelf, and draw their communication as thin straight lines (off by default). Parent-child mail reuses the tree path. Shared with the full-screen envelope button. |
+| **Machine background** | Lineage (Tree) | Toggle the blurred machine-color background on both Lineage surfaces. |
 | **Mail links** | Focus, Planetarium | **Keep visible** (default) or **Fade after 90 seconds** |
 | **Working ring speed** | All | Speed of the working ring (48% by default; 0% stops it) |
 | **Working ring opacity**, **Working ring stroke width** | Lineage, Focus | Opacity of the working ring (90% by default) and its stroke width (1.6 px by default) |
@@ -616,7 +620,7 @@ Full-screen **Lineage** is the family tree.
 
 - Parents appear above their children, including children started on another computer. Siblings get more room than in the Mini graph.
 - Node ring and background colors identify each computer.
-- Mail travels as comets. Select the envelope button at the top right to show Mail lines.
+- Mail travels as comets. Select the envelope button at the top right to show Mail lines. This shares the Mini graph’s Show Mail lines preference.
 - Hover an agent on another computer to see the same detail card as in the Mini graph.
 
 ![Full-screen Lineage with a child on Workstation under a parent on Studio, and agents with no parent or child](../images/guides/lineage.png)

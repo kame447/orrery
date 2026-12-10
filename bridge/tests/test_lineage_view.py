@@ -134,6 +134,58 @@ def test_agents_without_a_family_sit_far_enough_apart_for_their_captions():
     assert min(gaps) >= caption + 4, (min(gaps), caption)
 
 
+
+def test_mail_peers_are_adjacent_without_changing_the_parent_tree():
+    data = run_node("""
+    const keys=['A','B','C','D','Parent','Child'];
+    const parents=new Map([['Child','Parent']]);
+    const mail=[{a:'A',b:'B'},{a:'A',b:'C'},{a:'B',b:'A'},{a:'A',b:'retired'}];
+    const result=L.layout(keys,parents,{compact:true,mailEdges:mail});
+    const again=L.layout(keys,parents,{compact:true,mailEdges:[...mail].reverse()});
+    const base=L.layout(keys,parents,{compact:true});
+    const row=plan=>plan.loners.map(key=>[key,plan.positions.get(key).x,plan.positions.get(key).y]);
+    console.log(JSON.stringify({row:row(result),again:row(again),base:row(base),
+      parent:result.positions.get('Parent'),child:result.positions.get('Child'),
+      originalParents:[...parents]}));
+    """)
+    assert [row[0] for row in data['row']] == ['B', 'A', 'C', 'D']
+    assert data['row'] == data['again']
+    assert [row[0] for row in data['base']] == ['A', 'B', 'C', 'D']
+    assert data['parent']['y'] < data['child']['y']
+    assert data['originalParents'] == [['Child', 'Parent']]
+
+
+
+@pytest.mark.parametrize('compact', [False, True])
+def test_mail_connected_top_level_peers_share_the_family_root_rank(compact):
+    data = run_node("""
+    const keys=['Lead','Audit','Review','Worker','Grandchild','Unrelated','Elsewhere'];
+    const parents=new Map([['Worker','Lead'],['Grandchild','Worker']]);
+    const mail=[{a:'Lead',b:'Audit'},{a:'Review',b:'Lead'},
+      {a:'Audit',b:'Lead'},{a:'Worker',b:'Elsewhere'},
+      {a:'Lead',b:'Unknown'}];
+    const options={compact:COMPACT,slot:140,mailEdges:mail};
+    const plan=L.layout(keys,parents,options);
+    const reversed=L.layout(keys,parents,{...options,mailEdges:[...mail].reverse()});
+    const hidden=L.layout(keys,parents,{...options,mailEdges:[]});
+    console.log(JSON.stringify({
+      positions:Object.fromEntries(plan.positions),reversed:Object.fromEntries(reversed.positions),
+      loners:plan.loners,roots:plan.roots,parents:[...parents],hidden:Object.fromEntries(hidden.positions)
+    }));
+    """.replace('COMPACT', json.dumps(compact)))
+    p = data['positions']
+    assert p['Audit']['x'] < p['Lead']['x'] < p['Review']['x']
+    assert p['Audit']['y'] == p['Lead']['y'] == p['Review']['y']
+    assert p['Lead']['y'] < p['Worker']['y'] < p['Grandchild']['y']
+    assert p['Lead']['scale'] == p['Audit']['scale'] == p['Review']['scale'] == 1
+    assert p['Audit']['independent'] and p['Review']['independent']
+    assert not p['Lead']['independent']
+    assert data['loners'] == ['Unrelated', 'Elsewhere']
+    assert data['parents'] == [['Worker','Lead'],['Grandchild','Worker']]
+    assert data['reversed'] == p
+    assert data['hidden']['Audit']['y'] > data['hidden']['Grandchild']['y']
+
+
 @pytest.fixture
 def lineage_screen(browser_harness):
     cdp, base_url = browser_harness
@@ -142,6 +194,12 @@ def lineage_screen(browser_harness):
     cdp.eval(
         """(async () => {
           const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          // Each test starts with the default parent-only view, even though the
+          // shared browser retains the previous test's preferences.
+          localStorage.removeItem('oc-mini-lineage-mail-lines');
+          document.dispatchEvent(new CustomEvent('oc:prefs-changed', {
+            detail: { keys: ['oc-mini-lineage-mail-lines'] },
+          }));
           // The static test server has no Telemetry: keep the cockpit's own
           // snapshot poll from clearing the one this test supplies.
           const realFetch = window.fetch;

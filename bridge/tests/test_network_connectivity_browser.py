@@ -140,12 +140,17 @@ def test_six_connected_agents_keep_correct_links_and_clear_geometry(mini_browser
         if not surface["lineage"]:
             assert len(surface["components"]) == 1 and surface["components"][0]
         else:
-            # Lineage: Mail never joins families. The agents with a parent or a
-            # child form the tree; the rest stand small below, once each.
+            # Before showing Mail, unrelated roots occupy the separate section.
+            # With delivered Mail visible, top-level peers share the root rank
+            # without becoming children. The actual spawn edges are checked below.
             ys = {node["name"]: node["y"] for node in surface["positions"]}
             family = {"Pilot", *expected_children}
             assert all(ys[name] > ys["Pilot"] for name in expected_children)
-            assert all(ys[name] > max(ys[member] for member in family) for name in set(NAMES) - family)
+            peers = set(NAMES) - family
+            if surface is planet and variant == "spawn-and-mail":
+                assert all(ys[name] == ys["Pilot"] for name in peers)
+            else:
+                assert all(ys[name] > max(ys[member] for member in family) for name in peers)
         assert [edge["child"] for edge in surface["spawn"]] == expected_children
         assert all(edge["parent"] == "Pilot" for edge in surface["spawn"])
         assert sorted(next(name for name in (edge["a"], edge["b"]) if name != "Pilot")
