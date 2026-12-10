@@ -54,9 +54,49 @@ function resolveParents(agents,machines,{stateOf=()=>'',partyOf=()=>null,address
   return parents;
 }
 
+/* Mail is not lineage. Only arrange agents within an existing rank/section:
+   keep connected peers together and shorten their links with bounded adjacent
+   swaps. Preserve the original order for equal costs and unrelated agents. */
+function orderMailPeers(keys,edges){
+  if(keys.length<3||!edges.length)return keys;
+  const adjacent=new Map(keys.map(key=>[key,new Set()]));
+  for(const {a,b} of edges){
+    if(a===b||!adjacent.has(a)||!adjacent.has(b))continue;
+    adjacent.get(a).add(b);adjacent.get(b).add(a);
+  }
+  const seen=new Set(),order=[],rank=new Map(keys.map((key,i)=>[key,i]));
+  for(const key of keys){
+    if(seen.has(key))continue;
+    const component=[key];seen.add(key);
+    for(let i=0;i<component.length;i++){
+      for(const other of adjacent.get(component[i])){
+        if(!seen.has(other)){seen.add(other);component.push(other);}
+      }
+    }
+    // The same graph can arrive in a different edge order after a poll.
+    component.sort((a,b)=>rank.get(a)-rank.get(b));
+    const index=new Map(component.map((k,i)=>[k,i]));
+    const swap=i=>{
+      const a=component[i],b=component[i+1];
+      let delta=0;
+      for(const other of adjacent.get(a))if(other!==b)
+        delta+=Math.abs(i+1-index.get(other))-Math.abs(i-index.get(other));
+      for(const other of adjacent.get(b))if(other!==a)
+        delta+=Math.abs(i-index.get(other))-Math.abs(i+1-index.get(other));
+      if(delta<0){component[i]=b;component[i+1]=a;index.set(a,i+1);index.set(b,i);}
+    };
+    for(let pass=0;pass<2;pass++){
+      for(let i=0;i<component.length-1;i++)swap(i);
+      for(let i=component.length-2;i>=0;i--)swap(i);
+    }
+    order.push(...component);
+  }
+  return order;
+}
+
 /* Parents above their children. Families that do not fit side by side wrap
-   onto the next shelf; agents with neither parent nor child sit small below. */
-function layout(keys,parents,{compact=false,slot=SLOT}={}){
+   onto the next shelf; unrelated agents with neither parent nor child sit small below. */
+function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
   const lonerTop=compact?56:LONE_TOP;
   const children=new Map(keys.map(key=>[key,[]]));
   keys.forEach(key=>{
@@ -67,8 +107,25 @@ function layout(keys,parents,{compact=false,slot=SLOT}={}){
   const leaves=key=>children.get(key).reduce((n,c)=>n+leaves(c),0)||1;
   children.forEach(list=>list.sort((a,b)=>height(b)-height(a)));
   const isRoot=key=>!children.has(parents.get(key));
-  const roots=keys.filter(key=>isRoot(key)&&children.get(key).length);
-  const loners=keys.filter(key=>isRoot(key)&&!children.get(key).length);
+  const topLevel=keys.filter(isRoot);
+  const familyRoots=topLevel.filter(key=>children.get(key).length);
+  // A top-level agent without children is still a peer of a family root.
+  // When their Mail links are visible, keep the connected roots in the
+  // same shelf rather than placing those peers below the root's children.
+  // Only top-level Mail links affect this placement; they never become parents.
+  const adjacency=new Map(topLevel.map(key=>[key,new Set()]));
+  for(const {a,b} of mailEdges){
+    if(a===b||!adjacency.has(a)||!adjacency.has(b))continue;
+    adjacency.get(a).add(b);adjacency.get(b).add(a);
+  }
+  const inFamilyShelf=new Set(familyRoots),queue=[...familyRoots];
+  for(let i=0;i<queue.length;i++){
+    for(const peer of adjacency.get(queue[i])){
+      if(!inFamilyShelf.has(peer)){inFamilyShelf.add(peer);queue.push(peer);}
+    }
+  }
+  const roots=orderMailPeers(topLevel.filter(key=>inFamilyShelf.has(key)),mailEdges);
+  const loners=orderMailPeers(topLevel.filter(key=>!inFamilyShelf.has(key)),mailEdges);
 
   const shelves=[];
   for(const rootKey of roots){
@@ -97,7 +154,10 @@ function layout(keys,parents,{compact=false,slot=SLOT}={}){
         kids.forEach(kid=>place(kid,depth+1));
         x=(positions.get(kids[0]).x+positions.get(kids[kids.length-1]).x)/2;
       }else{x=cursor+slot/2;cursor+=slot;}
-      positions.set(key,{x,y:top+depth*ROW,scale:1,loner:false});
+      // A root brought into a shelf by Mail alone has the same size as
+      // its peers, but is not part of the machine's family background.
+      positions.set(key,{x,y:top+depth*ROW,scale:1,loner:false,
+        independent:depth===0&&!kids.length});
     };
     shelf.roots.forEach(key=>{place(key,0);cursor+=TREE_GAP;});
     top+=(shelf.depth+1)*ROW;
@@ -124,20 +184,6 @@ function linkPath(from,to){
   return `M${from.x},${y1} C${from.x},${middle} ${to.x},${middle} ${to.x},${y2}`;
 }
 
-/* A Mail line bows aside, so it never reads as a parent link and does not run
-   through the agents that sit between its two ends. */
-function mailPath(from,to){
-  const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy)||1;
-  const side=dx<0||(dx===0&&dy<0)?-1:1;
-  const bend=Math.min(90,36+length*.08)*side;
-  const cx=(from.x+to.x)/2-dy/length*bend,cy=(from.y+to.y)/2+dx/length*bend;
-  const clip=end=>{
-    const ex=cx-end.x,ey=cy-end.y,reach=Math.hypot(ex,ey)||1;
-    return `${end.x+ex/reach*34},${end.y+ey/reach*34}`;
-  };
-  return `M${clip(from)} Q${cx},${cy} ${clip(to)}`;
-}
-
 /* The cloud: discs on a machine's agents and along the links that stay on it,
    blurred together. It breaks where a family moves to another machine. */
 const NEBULA_MARGIN=100;
@@ -148,7 +194,7 @@ function drawNebula(svgEl,{defs,layer,width,height,positions,parents,machineOf,c
     members.get(machine).push({x,y,share});
   };
   positions.forEach((spot,key)=>{
-    if(!spot.loner)add(machineOf(key),spot.x,spot.y+14,1);
+    if(!spot.loner&&!spot.independent)add(machineOf(key),spot.x,spot.y+14,1);
   });
   parents.forEach((parent,child)=>{
     const from=positions.get(parent),to=positions.get(child);
@@ -220,9 +266,20 @@ function createNebulaLayer(svgEl,viewport){
       source.replace('<svg ',`<svg width="${w}" height="${h}" `));
   }
 
+  function clear(){
+    if(!geometry&&!source)return;
+    geometry=source=rasterSize='';revision++;
+    width=height=0;
+    picture=null;
+    vector.replaceChildren();
+    vector.removeAttribute('display');
+    // A bitmap may still be loading; invalidate and remove it as well.
+    for(const child of [...element.children])if(child!==vector)child.remove();
+  }
+
   function update(scene){
     const key=JSON.stringify([scene.width,scene.height,[...scene.positions].map(([id,spot])=>
-      [id,spot.x,spot.y,spot.loner,scene.machineOf(id)]),[...scene.parents],[...scene.colors]]);
+      [id,spot.x,spot.y,spot.loner,spot.independent,scene.machineOf(id)]),[...scene.parents],[...scene.colors]]);
     if(geometry===key)return;
     geometry=key;
     ({width,height}=scene);
@@ -242,7 +299,7 @@ function createNebulaLayer(svgEl,viewport){
   }
   new root.ResizeObserver(rasterize).observe(viewport);
   root.addEventListener('resize',rasterize);
-  return {element,update};
+  return {element,update,clear};
 }
 
 function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf}){
@@ -251,14 +308,14 @@ function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf}){
     if(!from||!to)return;
     layer.appendChild(svgEl('path',{
       class:'lineage-edge',d:linkPath(from,to),fill:'none',
-      stroke:'var(--ink)','stroke-opacity':.86,'stroke-width':3.4,'stroke-linecap':'round',
-      'data-parent':nameOf(parent),'data-child':nameOf(child),
+      stroke:'var(--ink)','stroke-opacity':.86,'stroke-linecap':'round',
+      'data-parent':nameOf(parent),'data-child':nameOf(child),'data-child-key':child,
       'data-cross-machine':machineOf(parent)===machineOf(child)?'0':'1',
     }));
   });
 }
 
-const api={resolveParents,layout,linkPath,mailPath,drawNebula,createNebulaLayer,drawLinks,LONE_SCALE};
+const api={resolveParents,layout,linkPath,orderMailPeers,drawNebula,createNebulaLayer,drawLinks,LONE_SCALE};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.OrreryLineage=api;
 })(typeof window!=='undefined'?window:globalThis);

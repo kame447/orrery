@@ -230,6 +230,303 @@ def test_lineage_surfaces_match_and_exclude_regular_mail_edges(mini_browser):
     assert result['mini']['mail'] == 0
 
 
+
+def test_lineage_mail_toggle_retains_real_links_between_independent_agents(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const svg=document.getElementById('orrery');
+      const toggle=document.getElementById('miniLineageMailLines');
+      const read=graph=>({
+        nodes:[...graph.querySelectorAll('.lineage-seat [data-agent]')].map(node=>node.dataset.agent).sort(),
+        parents:graph.querySelectorAll('.lineage-edge').length,
+        mail:[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(edge=>{
+          const a=edge.dataset.edgeFrom,b=edge.dataset.edgeTo;
+          const core=edge.querySelector('.orrery-mail-edge-core');
+          return {pair:[a,b].sort().join(':'),count:Number(edge.dataset.edgeCount),
+            visible:core.getTotalLength()>0&&getComputedStyle(core).stroke!=='none'};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair))
+      });
+      const names=['FixtureLead','FixtureAudit','FixtureReview','Independent'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,
+        act_state:'wait',parent_state:'top',provider:'openai'}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const before=read(svg);
+      const initial={checked:toggle.checked,visible:!toggle.closest('label').hidden};
+      let resolveHistory,requests=0;
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>{
+        if(url==='/telemetry/graph?days=1'){
+          requests++;
+          return new Promise(resolve=>resolveHistory=resolve);
+        }
+        return originalFetch(url,...args);
+      };
+      setMiniMailLinks('keep');
+      toggle.click();
+      const during=read(svg);
+      const edges=[
+        {source:'FixtureLead',target:'FixtureAudit',count:1},
+        {source:'FixtureAudit',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'FixtureReview',count:1},
+        {source:'FixtureReview',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'Retired',count:4},
+      ];
+      resolveHistory(new Response(JSON.stringify({edges})));
+      for(let i=0;i<100&&read(svg).mail.length<2;i++)await new Promise(r=>setTimeout(r,20));
+      const enabled=read(svg);
+      OrreryRail.openFullGraph();
+      const planet=document.querySelector('.planetarium-svg');
+      const fullToggle=document.querySelector('.lineage-mail-toggle');
+      const full=read(planet);
+      const pressed=fullToggle.getAttribute('aria-pressed');
+      const saved=localStorage.getItem('oc-mini-lineage-mail-lines');
+      fullToggle.click();
+      const disabled={mini:read(svg),full:read(planet),checked:toggle.checked,
+        saved:localStorage.getItem('oc-mini-lineage-mail-lines')};
+      OrreryRail.closePlanetarium();
+      localStorage.setItem('oc-mini-lineage-mail-lines','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-mail-lines']}}));
+      const synced={graph:read(svg),checked:toggle.checked};
+      setMiniViewMode('network');
+      const hidden=toggle.closest('label').hidden;
+      setMiniViewMode('orrery');
+      return {before,initial,during,enabled,full,pressed,saved,disabled,synced,hidden,
+        roundTrip:read(svg),requests};
+    })()""")
+    nodes = ['FixtureAudit', 'FixtureLead', 'FixtureReview', 'Independent']
+    empty = {'nodes': nodes, 'parents': 0, 'mail': []}
+    connected = {**empty, 'mail': [
+        {'pair': 'FixtureAudit:FixtureLead', 'count': 2, 'visible': True},
+        {'pair': 'FixtureLead:FixtureReview', 'count': 2, 'visible': True},
+    ]}
+    assert result['before'] == result['during'] == empty
+    assert result['initial'] == {'checked': False, 'visible': True}
+    assert result['enabled'] == result['full'] == result['roundTrip'] == connected
+    assert result['pressed'] == 'true' and result['saved'] == '1'
+    assert result['disabled'] == {'mini': empty, 'full': empty, 'checked': False, 'saved': '0'}
+    assert result['synced'] == {'graph': connected, 'checked': True}
+    assert result['hidden'] is True and result['requests'] >= 1
+
+
+
+
+def test_lineage_background_can_be_disabled_without_losing_the_tree(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'Pilot',recipient:'Watcher',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      OrreryRail.openFullGraph();
+      const mini=document.getElementById('orrery');
+      const full=document.querySelector('.planetarium-svg');
+      const toggle=document.getElementById('miniLineageBackground');
+      const read=()=>[mini,full].map(svg=>({
+        clouds:svg.querySelectorAll('.lineage-cloud,.lineage-nebula-image').length,
+        tree:svg.querySelectorAll('.lineage-edge').length,
+        mail:svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length,
+        nodes:svg.querySelectorAll('.lineage-seat').length
+      }));
+      const on=read();
+      toggle.click();
+      // A queued raster must not reappear after turning the background off.
+      await new Promise(r=>setTimeout(r,150));
+      const off=read(),saved=localStorage.getItem('oc-mini-lineage-background');
+      localStorage.setItem('oc-mini-lineage-background','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-background']}}));
+      const restored=read(),checked=toggle.checked;
+      return {on,off,restored,checked,saved};
+    })()""")
+    assert all(row['clouds'] > 0 for row in result['on'])
+    assert all(row['clouds'] == 0 for row in result['off'])
+    assert all(row['clouds'] > 0 for row in result['restored'])
+    for state in ('on', 'off', 'restored'):
+        assert [{k: v for k, v in row.items() if k != 'clouds'} for row in result[state]] == [
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+        ]
+    assert result['checked'] and result['saved'] == '0'
+
+
+def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const graph=document.getElementById('orrery');
+      const names=['A','B','C','Parent','Child'];
+      currentAgents=names.map(name=>({name,running:true,category:'agent',
+        act_state:'wait',provider:'openai',parent_state:name==='Child'?'child':'top',
+        parent_agent:name==='Child'?'Parent':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C'],ts:Date.now()},
+        {sender:'Parent',recipient:'Child',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(['A','B','C','Parent','Child'].map(name=>{
+          const n=svg.querySelector('[data-agent="'+name+'"] .orrery-hit');
+          return [name,[Number(n.getAttribute('cx')),Number(n.getAttribute('cy'))]];
+        }));
+        const tree=svg.querySelector('.lineage-edge[data-parent="Parent"][data-child="Child"]');
+        const lines=[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(group=>{
+          const core=group.querySelector('.orrery-mail-edge-core');
+          const halo=group.querySelector('.orrery-mail-edge-halo');
+          return {pair:[group.dataset.edgeFrom,group.dataset.edgeTo].sort().join(':'),
+            tree:group.classList.contains('lineage-mail-tree'),
+            d:core.getAttribute('d'),halo:getComputedStyle(halo).display,
+            width:getComputedStyle(core).strokeWidth,
+            vectorEffect:getComputedStyle(core).vectorEffect};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair));
+        return {nodes,tree:tree.getAttribute('d'),lines,
+          treeWidth:getComputedStyle(tree).strokeWidth,treeVectorEffect:getComputedStyle(tree).vectorEffect};
+      };
+      const mini=read(graph);
+      // Resize the SVG viewport without changing its viewBox: the two edge
+      // types must still use the same non-scaling CSS stroke.
+      const oldWidth=graph.style.width;
+      graph.style.width='150%';
+      const zoomed=read(graph);
+      graph.style.width=oldWidth;
+      OrreryRail.openFullGraph();
+      return {mini,zoomed,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        nodes = graph['nodes']
+        assert nodes['B'][0] < nodes['A'][0] < nodes['C'][0]
+        assert nodes['A'][1] == nodes['B'][1] == nodes['C'][1]
+        assert nodes['Parent'][1] < nodes['Child'][1]
+        assert [edge['pair'] for edge in graph['lines']] == ['A:B', 'A:C', 'Child:Parent']
+        for edge in graph['lines'][:2]:
+            assert ' L ' in edge['d'] and 'Q' not in edge['d'] and 'C' not in edge['d']
+            assert edge['d'].count('M ') == 1
+            assert edge['halo'] == 'none'
+        assert graph['treeWidth'] == '1.5px'
+        assert graph['treeVectorEffect'] == 'non-scaling-stroke'
+        assert all(edge['width'] == graph['treeWidth'] and edge['vectorEffect'] == graph['treeVectorEffect']
+                   for edge in graph['lines'])
+        assert graph['lines'][2]['tree']
+        assert graph['lines'][2]['d'] == graph['tree']
+
+
+
+def test_connected_independent_roots_remain_peers_when_one_spawns_a_child(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const names=['A','B','C','Worker','Unrelated'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:name==='Worker'?'child':'top',
+        parent_agent:name==='Worker'?'A':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C','Worker'],ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(names.map(name=>{
+          const g=svg.querySelector('[data-agent="'+name+'"]');
+          const hit=g.querySelector('.orrery-hit');
+          return [name,{x:Number(hit.getAttribute('cx')),y:Number(hit.getAttribute('cy')),
+            transform:g.closest('.lineage-seat').getAttribute('transform')}];
+        }));
+        return {nodes,parents:[...svg.querySelectorAll('.lineage-edge')]
+          .map(e=>[e.dataset.parent,e.dataset.child]),
+          mail:[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(g=>({
+            pair:[g.dataset.edgeFrom,g.dataset.edgeTo].sort().join(':'),
+            tree:g.classList.contains('lineage-mail-tree'),
+            d:g.querySelector('.orrery-mail-edge-core').getAttribute('d')
+          })).sort((a,b)=>a.pair.localeCompare(b.pair)),
+          clouds:svg.querySelectorAll('.lineage-cloud circle').length};
+      };
+      const mini=read(document.getElementById('orrery'));
+      OrreryRail.openFullGraph();
+      return {mini,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        n = graph['nodes']
+        assert n['B']['x'] < n['A']['x'] < n['C']['x']
+        assert n['A']['y'] == n['B']['y'] == n['C']['y'] < n['Worker']['y'] < n['Unrelated']['y']
+        assert n['A']['x'] == n['Worker']['x']
+        assert graph['parents'] == [['A','Worker']]
+        assert [edge['pair'] for edge in graph['mail']] == ['A:B','A:C','A:Worker']
+        assert not graph['mail'][0]['tree'] and not graph['mail'][1]['tree']
+        assert all(' L ' in edge['d'] and 'Q' not in edge['d'] for edge in graph['mail'][:2])
+        assert graph['mail'][2]['tree']
+        # Two real family nodes plus four points along their link, in two
+        # blur layers. Mail-only peers do not acquire a family background.
+        assert graph['clouds'] == 12
+
+
+
+def test_idle_lineage_mail_is_visible_for_all_delivered_pairs(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const root='Coordinator',peers=['Audit','Review'],
+        workers=['WorkerA','WorkerB','WorkerC','WorkerD'],unmailed='WorkerE';
+      const names=[root,...peers,...workers,unmailed];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:workers.includes(name)||name===unmailed?'child':'top',
+        parent_agent:workers.includes(name)||name===unmailed?root:null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>url==='/telemetry/graph?days=1'
+        ?Promise.resolve(new Response(JSON.stringify({edges:[...peers,...workers].flatMap(name=>[
+          {source:root,target:name,count:2},{source:name,target:root,count:3}
+        ])}))) : originalFetch(url,...args);
+      setMiniMailLinks('keep');
+      document.getElementById('miniLineageMailLines').click();
+      const svg=document.getElementById('orrery');
+      for(let i=0;i<100&&svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length<6;i++)
+        await new Promise(r=>setTimeout(r,20));
+      const read=graph=>{
+        const cores=[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge-core')].map(core=>{
+          const css=getComputedStyle(core);
+          return {a:core.dataset.a,b:core.dataset.b,length:core.getTotalLength(),
+            opacity:Number(css.strokeOpacity),width:css.strokeWidth,stroke:css.stroke,
+            live:core.classList.contains('mail-live')};
+        });
+        const trees=[...graph.querySelectorAll('.lineage-edge')].map(tree=>({
+          child:tree.dataset.child,mail:tree.classList.contains('has-mail'),
+          opacity:Number(getComputedStyle(tree).strokeOpacity),
+          stroke:getComputedStyle(tree).stroke, width:getComputedStyle(tree).strokeWidth
+        }));
+        return {cores,trees};
+      };
+      const mini=read(svg);
+      OrreryRail.openFullGraph();
+      const full=read(document.querySelector('.planetarium-svg'));
+      document.getElementById('miniLineageMailLines').click();
+      const hidden=read(svg);
+      return {mini,full,hidden};
+    })()""")
+    for graph in (result['mini'], result['full']):
+        assert len(graph['cores']) == 6
+        assert all(edge['length'] > 0 and edge['opacity'] >= .8 and edge['width'] == '1.5px'
+                   and not edge['live'] for edge in graph['cores'])
+        assert {name for edge in graph['cores'] for name in (edge['a'],edge['b'])} == {
+            'Coordinator','Audit','Review','WorkerA','WorkerB','WorkerC','WorkerD'}
+        assert len(graph['trees']) == 5
+        assert all(tree['mail'] and tree['opacity'] == 0 for tree in graph['trees'] if tree['child']!='WorkerE')
+        plain = next(tree for tree in graph['trees'] if tree['child']=='WorkerE')
+        assert not plain['mail'] and plain['opacity'] > 0
+        assert all(edge['stroke'] != plain['stroke'] for edge in graph['cores'])
+    assert result['hidden']['cores'] == []
+    assert all(not tree['mail'] and tree['opacity'] > 0 for tree in result['hidden']['trees'])
+
+
 def test_lineage_delivers_mail_effects_on_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{

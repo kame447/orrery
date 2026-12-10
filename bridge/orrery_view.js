@@ -1587,6 +1587,10 @@ function syncMiniAppearancePanel(){
   if(depthSelect)depthSelect.value=String(miniNetworkDepth);
   const mailSelect=miniAppearancePanel.querySelector('#miniMailLinks');
   if(mailSelect)mailSelect.value=keepMailLinks?'keep':'recent';
+  const lineageMailToggle=miniAppearancePanel.querySelector('#miniLineageMailLines');
+  if(lineageMailToggle)lineageMailToggle.checked=lineageMailLines;
+  const backgroundToggle=miniAppearancePanel.querySelector('#miniLineageBackground');
+  if(backgroundToggle)backgroundToggle.checked=lineageBackground;
   for(const el of miniAppearancePanel.querySelectorAll?.('[data-mini-modes]')||[]){
     if(el.id==='telemetryPhysicsSettings')continue;
     const allowed=(el.dataset.miniModes||'').split(',').map(s=>s.trim()).filter(Boolean);
@@ -1690,6 +1694,8 @@ function installMiniAppearance(){
           <option value="3">3 hops</option>
         </select>
       </label>
+      <label class="settings-toggle-row" data-mini-modes="orrery"><span>Show Mail lines</span><span class="settings-switch">
+        <input id="miniLineageMailLines" type="checkbox" aria-label="Show Mail lines"></span></label>
       <label class="mini-appearance-select-row" for="miniMailLinks" data-mini-modes="network,telemetry,hierarchy">
         <span>Mail links</span>
         <select class="settings-select" id="miniMailLinks" aria-label="Mail links">
@@ -1700,6 +1706,8 @@ function installMiniAppearance(){
     </div>
     <div class="mini-appearance-section" data-mini-section="appearance">
       <div class="mini-appearance-section-title">Appearance</div>
+      <label class="settings-toggle-row" data-mini-modes="orrery"><span>Machine background</span><span class="settings-switch">
+        <input id="miniLineageBackground" type="checkbox" aria-label="Machine background"></span></label>
       ${ranges}
       <label class="settings-toggle-row" data-mini-modes="${MINI_APPEARANCE_MODES.showRoles}"><span>Show role</span><span class="settings-switch">
         <input type="checkbox" data-appearance="showRoles"></span></label>
@@ -1748,6 +1756,12 @@ function installMiniAppearance(){
   });
   miniAppearancePanel.querySelector('#miniNetworkDepth')?.addEventListener('change',event=>{
     setPanelMiniDepth(event.target.value);
+  });
+  miniAppearancePanel.querySelector('#miniLineageMailLines')?.addEventListener('change',event=>{
+    setLineageMailLines(event.target.checked);
+  });
+  miniAppearancePanel.querySelector('#miniLineageBackground')?.addEventListener('change',event=>{
+    setLineageBackground(event.target.checked);
   });
   miniAppearancePanel.querySelector('#miniMailLinks')?.addEventListener('change',event=>{
     setPanelMailLinks(event.target.value);
@@ -4811,7 +4825,43 @@ function renderMini({recenter=false}={}){
 }
 /* Both Lineage surfaces use the same layout and drawing. */
 const LINEAGE_LABEL='Lineage of agents, with their parents above them';
-let lineageMailLines=false;
+const LINEAGE_MAIL_LINES_KEY='oc-mini-lineage-mail-lines';
+const LINEAGE_BACKGROUND_KEY='oc-mini-lineage-background';
+function readLineageBackground(){
+  try{return localStorage.getItem(LINEAGE_BACKGROUND_KEY)!=='0';}catch(_){return true;}
+}
+let lineageBackground=readLineageBackground();
+function setLineageBackground(enabled,{persist=true}={}){
+  const next=Boolean(enabled);
+  if(persist){
+    try{localStorage.setItem(LINEAGE_BACKGROUND_KEY,next?'1':'0');}catch(_){}
+  }
+  if(lineageBackground===next)return;
+  lineageBackground=next;
+  syncMiniAppearancePanel();
+  if(miniMode==='orrery')renderMini();
+  renderPlanetarium();
+}
+function readLineageMailLines(){
+  try{return localStorage.getItem(LINEAGE_MAIL_LINES_KEY)==='1';}catch(_){return false;}
+}
+let lineageMailLines=readLineageMailLines();
+function setLineageMailLines(enabled,{persist=true}={}){
+  const next=Boolean(enabled);
+  if(persist){
+    try{localStorage.setItem(LINEAGE_MAIL_LINES_KEY,next?'1':'0');}catch(_){/* live-only preference */}
+  }
+  if(lineageMailLines===next)return;
+  lineageMailLines=next;
+  planetarium?.querySelector('.lineage-mail-toggle')?.setAttribute('aria-pressed',String(next));
+  syncMiniAppearancePanel();
+  if(miniMode==='orrery')renderMini();
+  renderPlanetarium();
+  if(next){
+    clearTimeout(historyTimer);historyTimer=null;
+    syncMailHistory();
+  }
+}
 function lineageRoster(includeMail){
   const context=collectPeerLocalContext({includeLinks:includeMail});
   const fixture=peerFixture();
@@ -4900,7 +4950,7 @@ function renderLineage(surface,roster,includeMail=false){
   // Poll payloads carry timestamps, raw context counts and Mail metadata that
   // can change without changing anything drawn in the dialog.
   const signature=JSON.stringify([
-    includeMail,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
+    includeMail,lineageBackground,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
     roster.machines.map(m=>[m.id,m.name,m.slug,m.isLocal,m.peer_label,m.tone_token,m.connection?.state,colors.get(m.id)]),
     ordered.map(key=>[key,parents.get(key),lineageAgentDisplay(byKey.get(key).source,roster.multi)]),
     roster.mail.map(edge=>[edge.key,edge.count,edge.live,edge.crossMachine,edge.isLocalOnly,edge.remapped,
@@ -4932,7 +4982,7 @@ function renderLineage(surface,roster,includeMail=false){
       if(child!==nebula.element)child.remove();
     }
   }else target.replaceChildren();
-  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot});
+  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot,mailEdges:includeMail?roster.mail:[]});
   const positions=new Map();
   plan.positions.forEach((spot,key)=>{
     const agent=byKey.get(key).source;
@@ -4956,8 +5006,10 @@ function renderLineage(surface,roster,includeMail=false){
   const machineOf=key=>byKey.get(key).machine;
   const nebulaScene={width:plan.width,height:plan.height,positions:plan.positions,
     parents,machineOf,colors,idPrefix};
-  if(nebula)nebula.update(nebulaScene);
-  else OrreryLineage.drawNebula(svgEl,{...nebulaScene,defs,layer:ground});
+  if(nebula){
+    if(lineageBackground)nebula.update(nebulaScene);
+    else nebula.clear();
+  }else if(lineageBackground)OrreryLineage.drawNebula(svgEl,{...nebulaScene,defs,layer:ground});
   if(plan.dividerY!==null&&plan.roots.length){
     ground.appendChild(svgEl('line',{x1:40,x2:plan.width-40,y1:plan.dividerY,y2:plan.dividerY,stroke:'var(--hair)'}));
     const note=svgEl('text',{class:'lineage-loners',x:40,y:plan.dividerY+18,fill:'var(--ink-faint)','font-size':13});
@@ -4966,13 +5018,24 @@ function renderLineage(surface,roster,includeMail=false){
   }
   OrreryLineage.drawLinks(svgEl,{layer:links,positions:plan.positions,parents,
     nameOf:key=>byKey.get(key).name,machineOf});
+  const treePaths=new Map();
+  if(includeMail)for(const path of links.querySelectorAll('.lineage-edge')){
+    const child=path.dataset.childKey;
+    if(child)treePaths.set(child,path);
+  }
   if(includeMail)for(const edge of roster.mail){
     const from=positions.get(edge.a),to=positions.get(edge.b);
     if(!from||!to)continue;
     const line=drawPeerMailEdge(mailLayer,edge,from,to,positions,dims,true);
-    const d=OrreryLineage.mailPath(from,to);
+    // A parent/child delivery uses the existing tree path; never add a second
+    // curve. Independent agents use the same straight, clipped Mail geometry.
+    const parent=parents.get(edge.a)===edge.b?edge.b:parents.get(edge.b)===edge.a?edge.a:null;
+    const tree=parent!==null;
+    const d=tree?OrreryLineage.linkPath(positions.get(parent),parent===edge.a?to:from)
+      :clipMiniSegment(from,to,positions,36);
+    line.classList.toggle('lineage-mail-tree',tree);
+    if(tree)treePaths.get(parent===edge.a?edge.b:edge.a)?.classList.add('has-mail');
     line.querySelectorAll('path').forEach(path=>path.setAttribute('d',d));
-    line.querySelector('.orrery-mail-edge-core').style.stroke='var(--amber)';
   }
 
   surface.nodes.clear();
@@ -5024,7 +5087,7 @@ function renderLineage(surface,roster,includeMail=false){
     nodes.appendChild(seat);
   });
   target.prepend(defs);
-  target.append(ground,mailLayer,links,nodes,...flights);
+  target.append(ground,links,mailLayer,nodes,...flights);
   syncGraphSelection(surface);
   if(mini){
     pruneMiniRingPhases(miniRingPhases,visibleRings);
@@ -5043,8 +5106,9 @@ function renderMiniLineage(recenter){
   miniSvg.setAttribute('aria-label',LINEAGE_LABEL);
   for(const key of ['peerCloudStyle','peerGraphMode','peerViewport'])delete miniSvg.dataset[key];
   peerLastLayout=null;
-  const roster=lineageRoster(false);
-  renderLineage(miniMotion,roster);
+  const roster=lineageRoster(lineageMailLines);
+  renderLineage(miniMotion,roster,lineageMailLines);
+  if(lineageMailLines)refreshCommEdges();
   syncMiniGraphHeight();
   const width=miniViewport.clientWidth||miniWidth,height=miniViewport.clientHeight||miniHeight;
   if(recenter||width!==miniWidth||height!==miniHeight){
@@ -5103,13 +5167,9 @@ function ensurePlanetarium(){
   mail.innerHTML=OrreryIcons.markup('mail');
   mail.title='Show Mail lines';
   mail.setAttribute('aria-label','Show Mail lines');
-  mail.setAttribute('aria-pressed','false');
+  mail.setAttribute('aria-pressed',String(lineageMailLines));
   mail.style.marginLeft='auto';
-  mail.addEventListener('click',()=>{
-    lineageMailLines=!lineageMailLines;
-    mail.setAttribute('aria-pressed',String(lineageMailLines));
-    renderPlanetarium();
-  });
+  mail.addEventListener('click',()=>setLineageMailLines(!lineageMailLines));
   const close=document.createElement('button');
   close.type='button';
   close.className='oc-btn oc-btn--s lineage-close';
@@ -5374,7 +5434,7 @@ function syncMailHistory(){
   fetch('/telemetry/graph?days=1',{cache:'no-store',signal:request.signal})
     .then(response=>response.ok?response.json():null)
     .then(data=>{
-      if(historyRequest!==request||data?.error||!Array.isArray(data?.edges))return;
+      if(historyRequest!==request||data?.error||data?.degraded||!Array.isArray(data?.edges))return;
       const pairs=new Map();
       for(const {source,target,count} of data.edges){
         if(typeof source!=='string'||typeof target!=='string'||!source||!target||source===target||
@@ -5389,7 +5449,7 @@ function syncMailHistory(){
       }
       if(pairs.size===historyPairs.size&&[...pairs].every(([key,pair])=>historyPairs.get(key)?.count===pair.count))return;
       historyPairs=pairs;
-      if(miniMode!=='orrery')renderMini();
+      if(miniMode!=='orrery'||lineageMailLines)renderMini();
       renderPlanetarium();
     }).catch(()=>{/* keep the last available history and the live Mail highlights */})
     .finally(()=>{
@@ -6066,6 +6126,8 @@ document.addEventListener('oc:mail-phone-sheet',event=>{
 });
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=event.detail&&event.detail.keys;
+  if(keys?.includes(LINEAGE_MAIL_LINES_KEY))setLineageMailLines(readLineageMailLines(),{persist:false});
+  if(keys?.includes(LINEAGE_BACKGROUND_KEY))setLineageBackground(readLineageBackground(),{persist:false});
   if(keys&&keys.some(k=>String(k).startsWith('oc-settings-peer-'))){
     renderMini({recenter:true});
     renderPlanetarium();
@@ -6080,6 +6142,10 @@ document.addEventListener('oc:telemetry-core-ready',()=>{
   syncTelemetryPhysicsPanel();
 });
 window.addEventListener('storage',event=>{
+  if(event&&(event.key===LINEAGE_MAIL_LINES_KEY||event.key===null))
+    setLineageMailLines(readLineageMailLines(),{persist:false});
+  if(event&&(event.key===LINEAGE_BACKGROUND_KEY||event.key===null))
+    setLineageBackground(readLineageBackground(),{persist:false});
   if(event&&(event.key===TELEMETRY_NETPARAMS_STORAGE_KEY||event.key===null)){
     syncTelemetryParams({wake:true});
   }
@@ -6103,6 +6169,7 @@ document.addEventListener('oc:mini-view',event=>{
   if(oldMode==='telemetry'&&miniMode!=='telemetry')stopTelemetrySim({unmount:true});
   syncMiniAppearancePanel();
   renderMini({recenter:miniMode!==oldMode});
+  if(lineageMailLines)renderPlanetarium();
   syncMailHistory();
 });
 window.addEventListener('keydown',event=>{
