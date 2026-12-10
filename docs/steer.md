@@ -10,9 +10,21 @@
 2. 送信ボタンの左にある **Send options**（下向き矢印）を開き、**Current turn** を選びます。
 3. 端末が下書きを受け取ると `Terminal accepted for <名前>` と表示されます。
 
+![Send options から Current turn を選び、端末が受け取ると Terminal accepted と出る](images/guides/steer-current-turn.gif)
+
 既定では **One-shot** 動作です。**Current turn** を選ぶとその 1 回だけ現在のターンへ送られ、次の送信ボタンや **Enter** は通常送信（**Queue**）のままです。
 
+![Send options のメニューに Queue と Current turn が並ぶ](images/guides/steer-current-turn.png)
+
 同じターン中に何度も軌道修正したいときは、**Settings → Terminal → Composer send options** を **Mode toggle** に切り替えます。**Current turn** を選ぶと、送信ボタンと **Enter** が現在のターン向け（**Send to current turn**）に切り替わり、その agent が待機状態に戻るか、別の agent・**Queue** へ切り替えるまで続きます。
+
+### 待っている吹き出しから割り込む
+
+作業中の **Codex CLI**・**dsh**・**Antigravity CLI** に、1 体だけを宛先にして 1 行の平文を通常送信（**Queue**）すると、その prompt は harness 自身の queue に入ります。Reader では、端末の queue の末尾と一致する一番新しい待ちの吹き出しに稲妻のボタン（**Send queued message to the current turn**）が付きます。押すと、その prompt を queue から今の turn に入れます。古い吹き出しや、queue と一致しなくなった吹き出しには付きません。
+
+![待ちの吹き出しの稲妻を押すと、Sent to the current turn と出る](images/guides/queued-current-turn.gif)
+
+結果は `Sent to the current turn`（今の turn に入った）、`Queued message changed`（queue が変わっていたので送らなかった）、`Delivery unconfirmed. Check the terminal.`（確かめられなかった。端末を確認する）のどれかで知らせます。別のコンピューターの agent にも relay を通して使えます（相手のコンピューターにも同じ更新が要ります）。
 
 ## Mobile（スマホ・タブレット）での使い方
 
@@ -21,6 +33,10 @@ Cockpit の **Settings → Phone** で **Phone access** と **Send from phone**�
 1. 作業中の対応 agent の Reader（**Conversation** または **Terminal**）を開き、下の入力欄に 1 行の平文（UTF-8 で 4,096 バイト以内）を書きます。
 2. 現在のターン向け送信（Steer）を選んで確認画面を開き、送信方法・宛先・本文を確かめてから 1 回だけ送信を確定します（確認は 30 秒で失効します。**Edit** で下書きへ戻れます）。
 3. 結果が確認できなかったときは **Outcome unknown** が表示されます。自動再送は行わないため、**Check receipt** で受理状態を確認してください。
+
+スマホの Reader でも、作業中の Codex CLI・dsh・Antigravity CLI に送った待ちの吹き出しに、PC と同じ稲妻が付きます。押すとその prompt を今の turn に入れます。添付や引用のある送信には付きません。古い backend では通常の送信になります。
+
+![スマホの Reader で待ちの吹き出しの稲妻を押すと、端末が受け取る](images/guides/queued-current-turn-mobile.gif)
 
 ## 通常送信・ORRERY Mail との違い
 
@@ -32,7 +48,7 @@ Cockpit の **Settings → Phone** で **Phone access** と **Send from phone**�
 
 ## 送れないとき・効かないとき
 
-**Send options** が出ない、または **Current turn** を選べないときは、次の条件を確認してください。
+**Send options** が出ない、または **Current turn** を選べないときは、次の条件を確認してください。**Send options** に mouse を乗せると、今の下書きで選べない理由が出ます。
 
 - **対応ハーネス**: **Claude Code**・**Codex CLI**・**dsh**・**Hermes**・**Antigravity CLI** の作業中ペインのみ対象です（待機中や、ターミナルを持たない agent、`gemini` 単体では表示されません）。
   - **Antigravity CLI**: 稼働中エディタの実効モード・既定キー割当・空キューを観測できるホスト連携が未接続の通常ペインでは、安全のため拒否されます。
@@ -41,6 +57,6 @@ Cockpit の **Settings → Phone** で **Phone access** と **Send from phone**�
   - **Hermes**: ホストが自動で `/steer <text>` として送るため、先頭に `/steer` と自分で書く必要はありません。
 - **入力の制約**: 1 行の平文のみ受け付けます。複数行、4,096 バイト超、`/`・`!`・`$`・`>` 始まり、制御文字や不可視の書式文字、ファイル添付、**Reference Reply**、複数宛先の選択時は **Queue** を使ってください。
 - **端末の状態**: 承認や質問の選択画面が出ている間、または起動・再起動・終了などの処理中は送れません。
-- **拒否・未確認になったとき**: 拒否された場合は `current turn unavailable`・`current turn changed`・`draft not confirmed` などの理由が表示されます（貼り付け後に拒否されたときは、確認用に下書きが端末に残ることがあります）。`Not confirmed` や **Outcome unknown** のときは端末に届いている可能性があるため、自動再送されません。端末の表示を確認してから再送または取り消しを選んでください。なお、送信直前にターンが終わった場合、現在のターンに入ったか次のターンに回ったかは端末側のタイミングに依存します。
+- **拒否・未確認になったとき**: ホストが断ったときは、入力欄の近くに `Current turn unavailable` と理由、**Send as queue** ボタンが出ます。押すと同じ下書きを通常の **Queue** で送ります。拒否された場合は `current turn unavailable`・`current turn changed`・`draft not confirmed` などの理由が表示されます（貼り付け後に拒否されたときは、確認用に下書きが端末に残ることがあります）。`Not confirmed` や **Outcome unknown** のときは端末に届いている可能性があるため、自動再送されません。端末の表示を確認してから再送または取り消しを選んでください。なお、送信直前にターンが終わった場合、現在のターンに入ったか次のターンに回ったかは端末側のタイミングに依存します。
 
 [English](en/steer.md) · [画面一覧](cockpit-map.md) · [Prompt composer の詳細](usage.md#prompt-composer) · [スマホから使う](mobile.md) · [ホスト側プロトコル（開発者向け）](composer-steer.md)

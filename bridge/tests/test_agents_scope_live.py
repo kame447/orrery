@@ -110,7 +110,7 @@ def test_scope_and_the_history_window_are_the_queries_passed_through():
 def test_verified_unobserved_launch_is_visible_but_not_actionable():
     html = COCKPIT.read_text(encoding="utf-8")
     names = ("isUnobservedNativeAgent", "isVisibleRosterAgent", "normalizeSearchText",
-             "isBulkExitEligibleAgent", "isBulkSelectableAgent")
+             "isBulkExitEligibleAgent", "isBulkSelectableKind", "isBulkSelectableAgent")
     functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
                  for name in names]
     rows = [

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -51,7 +52,10 @@ async def test_prompt_refusal_logs_input_state_without_exposing_it_in_receipt(tm
 
     output = capsys.readouterr()
     assert not output.out and PRIVATE_TEXT not in output.err
-    assert json.loads(output.err.removeprefix('[orrery action] ')) == {
+    record = json.loads(output.err.removeprefix('[orrery action] '))
+    timestamp = record.pop('timestamp')
+    assert datetime.fromisoformat(timestamp).utcoffset() == timedelta(0)
+    assert record == {
         'operation': 'submit-prompt', 'recipient': 'Fixture', 'status': 'refused',
         'confirmed': False, 'reason': reason, 'input_state': INPUT_STATE,
     }
@@ -77,7 +81,10 @@ def test_invalid_input_diagnostics_preserve_legacy_log_without_private_text(caps
                              input_state=input_state)
     output = capsys.readouterr()
     assert not output.out and PRIVATE_TEXT not in output.err
-    assert json.loads(output.err.removeprefix('[orrery action] ')) == {
+    record = json.loads(output.err.removeprefix('[orrery action] '))
+    timestamp = record.pop('timestamp')
+    assert datetime.fromisoformat(timestamp).utcoffset() == timedelta(0)
+    assert record == {
         'operation': 'submit-prompt', 'recipient': 'Fixture', 'status': 'refused',
         'confirmed': False, 'reason': 'editor-not-ready',
     }

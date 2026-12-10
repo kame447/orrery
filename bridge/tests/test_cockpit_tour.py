@@ -213,8 +213,10 @@ def test_any_tour_keeps_its_own_steps_key_and_fold():
              'saved': ['seen', 'open', 'folded', 'done', 'focus']}
 
 
-def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=False):
+def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=False, *, from_enter, status='accepted'):
     source = (BRIDGE / 'cockpit.html').read_text()
+    send_defaults = '\n'.join(re.search(rf'^(?:const|let) {name}=.*;$', source, re.M).group()
+                              for name in ('NATIVE_QUEUE_PROGRAMS', 'composerSendMode', 'PROMPT_DRAFT_KEY'))
     # sendPrompt fixes its target pane when it starts; take those helpers as they are.
     fn = re.search(r'function captureComposerTarget\([^)]*\)\{.*?(?=\n(?:async )?function sendInterrupt)', source, re.S).group()
     pending_action = re.search(r'function pendingAgentAction\(session\)\{.*?\n\}', source, re.S).group()
@@ -230,7 +232,11 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 "const readerApproval=null;"
                 # Recipient keys, used for the note on a retried send.
                 "globalThis.localTabKeyOf=party=>party?.name;globalThis.remoteTabKeyOf=party=>party?.name;"
-                "const events=[];const activeId='pane';const socket={};"
+                "const events=[];const activeId='pane',soloSession=null;let packet;"
+                "const WebSocket={OPEN:1};"
+                f"const socket={{readyState:{1 if connected else 3}}};"
+                "const attachedSessions=new Set(['Test']),hostSnapshotPending=()=>false,currentAgentNamed=()=>null;"
+                "const sessionStorage={setItem(){},removeItem(){}};"
                 f"const promptInput={{value:{json.dumps(text)},"
                 "closest(){return null;},getBoundingClientRect(){return {top:0,right:120,width:120};}};"
                 f"const panes=new Map({json.dumps([['pane', {'session': 'Test', 'meta': {}}]] if pane else [])});"
@@ -239,9 +245,8 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 f"const permissionRestarts=new Map({json.dumps([['Test', {}]] if restarting else [])});"
                 "const pendingAgentExits=new Map(),OrreryDemo={mask:text=>text};"
                 "const promptFiles={entries:[],clear(){}};"
-                "const promptRecipients={names:[],visibility:'visible',close(){},set(){}};"
+                "const promptRecipients={names:[],visibility:'visible',hasRemote:()=>false,close(){},set(){}};"
                 "const promptCard={refresh(){}};const targetProgram=()=> 'claude';"
-                "let selectedSteerTarget=null,promptSteerPending=false;"
                 "function activeRemoteTab(){return null;}"
                 # The composer's notice elements: sendPrompt reads them on every send.
                 "const noticeEl=()=>({hidden:true,title:'',textContent:'',setAttribute(){},removeAttribute(){}});"
@@ -254,8 +259,7 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 # Only the tour step counts here; the receipt events are for the Reader.
                 "const document={getElementById:()=>({}),dispatchEvent:e=>{if(e.type==='oc:tour-action')events.push(e.detail.id);}};"
                 "class CustomEvent{constructor(type,v){this.type=type;this.detail=v.detail;}}"
-                f"function send(p){{if(!{str(connected).lower()})return false;"
-                "queueMicrotask(()=>receiveComposerAck({id:p.inputAck,paneId:p.paneId,status:'accepted'}));return true;}"
+                "function send(p){if(socket.readyState!==WebSocket.OPEN)return false;packet=p;return true;}"
                 f"function inspectPrompt(){{return {'{}' if guarded else 'null'};}}"
                 "function showToast(){}function showSendGuard(){}function hideSendGuard(){}"
                 "function pushPromptHistory(){}function saveDraft(){}function closeSlashMenu(){}const toastEl={classList:{add(){}}};"
@@ -264,18 +268,28 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 "async function fetch(path){"
                 "if(path!=='/telemetry/health')throw Error(path);"
                 "return {json:async()=>({backend:'ok'})};}"
-                + operation_guard + pending_action + fn
-                + ";Promise.resolve(sendPrompt()).then(()=>console.log(JSON.stringify({events,value:promptInput.value})));")
+                + send_defaults + '\n' + operation_guard + pending_action + fn
+                + f""";(async()=>{{
+                  const sending=sendPrompt({{fromEnter:{json.dumps(from_enter)}}});
+                  await new Promise(setImmediate);
+                  const beforeAck={{events:[...events],value:promptInput.value}};
+                  if(packet)receiveComposerAck({{id:packet.inputAck,paneId:packet.paneId,status:{json.dumps(status)}}});
+                  await sending;
+                  await new Promise(setImmediate);
+                  console.log(JSON.stringify({{events,beforeAck,value:promptInput.value}}));
+                }})();""")
 
 
-def test_talk_completes_only_for_a_sent_nonempty_unguarded_prompt():
-    assert prompt()['events'] == ['talk']
-    assert prompt(restarting=True) == {'events': [], 'value': 'Hello'}
-    assert prompt(False)['events'] == []
-    assert prompt(False)['value'] == 'Hello'
-    assert prompt(pane=False)['events'] == []
-    assert prompt(text='   ')['events'] == []
-    assert prompt(guarded=True)['events'] == []
+@pytest.mark.parametrize('from_enter', [False, True], ids=['send-button', 'enter'])
+def test_talk_completes_only_for_a_sent_nonempty_unguarded_prompt(from_enter):
+    assert prompt(from_enter=from_enter) == {
+        'events': ['talk'], 'beforeAck': {'events': [], 'value': '' if from_enter else 'Hello'}, 'value': '',
+    }
+    for options in ({'restarting': True}, {'connected': False}, {'pane': False},
+                    {'text': '   '}, {'guarded': True}, {'status': 'refused'}):
+        result = prompt(from_enter=from_enter, **options)
+        assert result['events'] == [], options
+        assert result['value'] == options.get('text', 'Hello'), options
 
 
 def test_pending_spawn_wait_resolves_for_ready_and_rejects_for_failure():
@@ -503,7 +517,7 @@ def test_dom_map_annotates_every_control_with_a_leader(tour_browser, width, heig
 
 
 def test_dom_map_opens_the_goo_menu_and_lists_every_item(tour_browser):
-    """The map opens the menu, numbers its nine droplets and names them in the
+    """The map opens the menu, numbers its droplets and names them in the
     key from the same ACTIONS entries; closing restores the prior menu state."""
     _, evaluate = tour_browser
     evaluate("""(()=>{
@@ -798,14 +812,13 @@ def test_dom_the_here_tag_covers_no_control_brand_clock_or_terminal(tour_browser
     assert covered == []
 
 
-@pytest.mark.parametrize('step,target', [('full-planetarium', 'gooAnchor'), ('full-telemetry', 'gooAnchor')])
-def test_dom_a_small_header_button_still_gets_its_tag(tour_browser, step, target):
+def test_dom_a_small_header_button_still_gets_its_tag(tour_browser):
     # Its neighbours are buttons and the clock, and below it is the panel:
     # the tag goes in the panel's empty top strip, clear of its words.
     import time
     _, evaluate = tour_browser
     evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo(%s);t.show();})();""" % json.dumps(step))
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-planetarium');t.show();})();""")
     # The mail-pane origin sits under the checklist, so the panel folds once
     # its 500ms check notices; wait for that before reading the tag.
     for _ in range(30):
@@ -813,7 +826,7 @@ def test_dom_a_small_header_button_still_gets_its_tag(tour_browser, step, target
         if state.get('here'):
             break
         time.sleep(.1)
-    assert (state['target'], state['here'], state['label'], state['hereClearOfPanel']) == (target, True, '▲ HERE', True)
+    assert (state['target'], state['here'], state['label'], state['hereClearOfPanel']) == ('gooAnchor', True, '▲ HERE', True)
 
 
 def test_dom_the_shiritori_step_rings_where_the_prompt_is_sent(tour_browser):
@@ -936,7 +949,7 @@ def test_dom_a_target_that_fills_the_window_gets_no_ring(tour_browser):
 def test_dom_the_full_tour_points_the_same_way(tour_browser):
     _, evaluate = tour_browser
     state = evaluate("""(()=>{OrreryTour.firstFlight.el.querySelector('.flight-close').click();
-      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-telemetry');t.show();})();""" + RING_STATE)
+      const t=OrreryFullTour.checklist;t.state.reset();t.show();t.state.goTo('full-planetarium');t.show();})();""" + RING_STATE)
     assert (state['ring'], state['target'], state['around'], state['hereOnScreen'], state['hereClearOfPanel']) == (
         True, 'gooAnchor', True, True, True)
 

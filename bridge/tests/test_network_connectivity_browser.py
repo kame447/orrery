@@ -85,7 +85,7 @@ READ_GRAPH = r"""selector=>{
     positions:nodes.map(({name,x,y,transform})=>({name,x,y,transform})).sort((a,b)=>a.name.localeCompare(b.name)),
     // The Lineage full screen (lineage_view.js, upstream #528) draws parent links
     // as .lineage-edge paths and Mail, once shown, as .orrery-mail-edge-core.
-    lineage:svg.classList.contains('planetarium-svg'),
+    lineage:svg.hasAttribute('data-lineage'),
     spawn:[...svg.querySelectorAll('.orrery-spawn-edge,.lineage-edge')].map(edge=>({
       parent:edge.dataset.parent,child:edge.dataset.child,active:edge.classList.contains('mail-live'),
       coords:edge.classList.contains('lineage-edge')?[edge.getAttribute('d')]
@@ -137,7 +137,7 @@ def test_six_connected_agents_keep_correct_links_and_clear_geometry(mini_browser
         assert surface["visible"]
         assert surface["count"] == 6
         assert surface["names"] == sorted(NAMES)
-        if surface is mini:
+        if not surface["lineage"]:
             assert len(surface["components"]) == 1 and surface["components"][0]
         else:
             # Lineage: Mail never joins families. The agents with a parent or a
@@ -149,11 +149,11 @@ def test_six_connected_agents_keep_correct_links_and_clear_geometry(mini_browser
         assert [edge["child"] for edge in surface["spawn"]] == expected_children
         assert all(edge["parent"] == "Pilot" for edge in surface["spawn"])
         assert sorted(next(name for name in (edge["a"], edge["b"]) if name != "Pilot")
-                      for edge in surface["mail"]) == expected_mail
+                      for edge in surface["mail"]) == ([] if surface is mini else expected_mail)
         assert surface["collisions"] == []
         assert surface["outside"] == []
     assert mini["selected"] == ["Pilot"]
-    assert planet["selected"] == []
+    assert planet["selected"] == ["Pilot"]
 
 
 def test_live_parent_and_visible_edges_survive_graph_and_roster_redraw(mini_browser):
@@ -204,7 +204,7 @@ def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
           name:node.dataset.agent,rank:node.dataset.rank,
           x:Number(node.querySelector('.orrery-hit').getAttribute('cx')),
           y:Number(node.querySelector('.orrery-hit').getAttribute('cy'))})),
-        spawn:[...svg.querySelectorAll('.orrery-spawn-edge')].map(e=>({
+        spawn:[...svg.querySelectorAll('.orrery-spawn-edge,.lineage-edge')].map(e=>({
           parent:e.dataset.parent,child:e.dataset.child,dash:getComputedStyle(e).strokeDasharray,
           visible:e.getTotalLength()>0&&!e.closest('[mask]')})),
         mail:[...svg.querySelectorAll('.orrery-comm-edge')].map(e=>({
@@ -242,7 +242,8 @@ def test_three_graph_modes_preserve_links_and_hierarchy(mini_browser):
         assert surface["arrange"] == (mode if mode != "network" else surface["arrange"])
         assert surface["arrangeShown"] == (mode != "network")
         assert len(surface["nodes"]) == 6
-        assert len(surface["spawn"]) == len(surface["mail"]) == 3
+        assert len(surface["spawn"]) == 3
+        assert len(surface["mail"]) == (0 if mode == "orrery" else 3)
         assert all(e["visible"] for e in surface["spawn"] + surface["mail"])
         assert all(e["parent"] == "DialogueOpus" and e["dash"] == "none" for e in surface["spawn"])
         assert all((e["dash"] != "none") == (mode == "hierarchy") for e in surface["mail"])
@@ -358,6 +359,7 @@ def test_dense_hierarchy_captions_fit_the_scroll_viewport(mini_browser):
 def test_mail_activity_expires_but_dom_links_and_positions_remain(mini_browser):
     client, evaluate = mini_browser
     configure_graph(client, evaluate, "spawn-and-mail")
+    evaluate("setMiniViewMode('network')")
     def expire(selector):
         return evaluate("""(()=>{
           const read=READ_GRAPH;
@@ -462,18 +464,17 @@ def test_component_merge_keeps_nodes_inside_shrinking_viewport_during_motion(min
     assert not result["reduced"]
     assert result["active"] == "Helper"
     for frame in result["frames"]:
-        if selector == "#orrery":
-            # Mail between trees merges their components, which shrinks the graph.
+        if selector == "#orrery" and not frame["lineage"]:
+            # Mail between trees merges their Focus components.
             assert frame["height"] < before["height"]
         else:
-            # Lineage full screen: Mail never joins families, so the layout and
-            # every position stay exactly as they were.
+            # Lineage in both sizes keeps every family position unchanged.
             assert frame["height"] == before["height"]
             assert frame["positions"] == before["positions"]
         assert frame["count"] == tree_count * 2
         assert frame["outside"] == []
         assert frame["collisions"] == []
-        assert frame["selected"] == (["Helper"] if selector == "#orrery" else [])
+        assert frame["selected"] == ["Helper"]
     assert result["expanded"]["height"] == before["height"]
     if selector == "#orrery":
         # Upstream now deliberately snaps Mini Graph coordinates when its
@@ -540,4 +541,4 @@ def test_component_merge_does_not_reposition_hierarchy(mini_browser, selector, t
         assert frame["count"] == tree_count * 2
         assert frame["outside"] == []
         assert frame["collisions"] == []
-        assert frame["selected"] == (["Helper"] if selector == "#orrery" else [])
+        assert frame["selected"] == ["Helper"]

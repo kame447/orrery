@@ -689,6 +689,40 @@ try {
     })) : [];
     document.body.setAttribute('data-tree-metrics', JSON.stringify(rows));
   }
+  if (params.get('measure_stale_shift') === '1') {
+    const LONG = {
+      lead: 'CoordinatorWithAVeryLongAgentName',
+      childA: 'ChildAgentWithAnExtremelyLongDisplayName',
+      childB: 'AnotherChildAgentWithLongDisplayName',
+      grand: 'GrandchildAgentWithTheLongestNameYet',
+    };
+    const snap = stale => ({
+      synthetic: false,
+      machines: [
+        { id: 'inst-local', mail_instance_id: 'inst-local', name: 'Studio', slug: 'studio', glyph: '\u25C6', tone_token: 'local', isLocal: true, shareable: true },
+        { id: 'inst-stale', mail_instance_id: 'inst-stale', name: 'StaleBox', slug: 'stalebox', glyph: '\u25B2', tone_token: 'peer-a', isLocal: false, shareable: true, connection: { state: 'connected', directory_stale: stale } },
+      ],
+      agents: [
+        { mail_instance_id: 'inst-stale', agent_id: '1', name: LONG.lead, isLocal: false, shareable: true, running: true, act_state: 'work', provider: 'anthropic', model: 'claude-sonnet', address_confirmation: { status: 'confirmed' } },
+        { mail_instance_id: 'inst-stale', agent_id: '2', name: LONG.childA, parent_agent: LONG.lead.toLowerCase(), isLocal: false, shareable: true, running: true, act_state: 'wait', provider: 'openai', model: 'codex-default', address_confirmation: { status: 'confirmed' } },
+        { mail_instance_id: 'inst-stale', agent_id: '3', name: LONG.childB, parent_agent: LONG.lead.toLowerCase(), isLocal: false, shareable: true, running: true, act_state: 'work', provider: 'google', model: 'gemini-pro', address_confirmation: { status: 'confirmed' } },
+        { mail_instance_id: 'inst-stale', agent_id: '4', name: LONG.grand, parent_agent: LONG.childA.toLowerCase(), isLocal: false, shareable: true, running: true, act_state: 'wait', provider: 'anthropic', model: 'claude-haiku', address_confirmation: { status: 'confirmed' } },
+      ],
+    });
+    localStorage.setItem('oc-peer-rail-open', JSON.stringify({'inst-stale': true}));
+    const measure = () => [...roster.querySelectorAll('.agent.peer-agent')].map(el => {
+      const name = el.querySelector('.cname');
+      const box = name.getBoundingClientRect();
+      return { name: name.textContent, depth: el.getAttribute('data-roster-depth'), left: box.left, right: box.right, width: box.width };
+    });
+    OrreryPeerFixture.setLiveSnapshot(snap(false));
+    window.__renderer.render({localAgents, rosterEl: roster, beforeNode: past});
+    const fresh = measure();
+    OrreryPeerFixture.setLiveSnapshot(snap(true));
+    window.__renderer.render({localAgents, rosterEl: roster, beforeNode: past});
+    const stale = measure();
+    document.body.setAttribute('data-stale-shift', JSON.stringify({fresh, stale}));
+  }
   if (params.get('local_working') === '1') {
     const localBeacon = document.querySelector('.agent[data-name="Beacon"]');
     if (localBeacon) localBeacon.classList.add('working');
@@ -1170,6 +1204,71 @@ def test_cockpit_local_collision_badge_tracks_live_local_machine_name(cockpit):
     assert "Studio" not in badges["rosterText"]
 
 
+def test_cockpit_machine_tag_layout_follows_roster_grouping_and_peer_toggle(cockpit):
+    js, wait, _, _, _ = cockpit
+    stable_roster(js)
+    js("""rosterAnnotationEpoch++;
+      liveRosterAgents=[
+        {name:'FixtureLocal01',running:true,program:'codex',category:'agent',annot:{role:'Fixture Team'}}];
+      renderRoster();
+      OrreryPeerFixture.setLiveOnly(true);
+      OrreryPeerFixture.setLiveSnapshot({configured:true,machines:[
+        {mail_instance_id:'fixture-local',name:'Fixture Node A',isLocal:true,shareable:true},
+        {mail_instance_id:'fixture-remote',name:'Fixture Node B',isLocal:false,shareable:true}],
+        agents:[{mail_instance_id:'fixture-remote',agent_id:'fixture-agent',name:'FixturePeer01',
+          isLocal:false,shareable:true,running:true,program:'codex',address_confirmation:{status:'confirmed'},
+          annot:{role:'Fixture Team'}}]});
+      OrreryPeerFixture.setEnabled(true);""")
+    wait("document.querySelector('#roster .agent.peer-agent') !== null")
+
+    for mode, enabled, demo in [('machine', True, False), ('team', True, False), ('machine', True, False),
+                                ('team', True, False), ('team', True, True), ('team', False, False)]:
+        js(f"OrreryDemo.on=false; setRosterGrouping('{mode}'); OrreryPeerFixture.setEnabled({str(enabled).lower()});")
+        if demo:
+            assert js("""(async () => {
+              const selector = '#roster .agent:not(.peer-agent) .cbody > .peer-machine-tag';
+              await pollAgents();
+              const tag = document.querySelector(selector);
+              await pollAgents();
+              if (!tag || document.querySelector(selector) !== tag) return false;
+              OrreryDemo.on = true;
+              renderRoster();
+              return !tag.isConnected;
+            })()""")
+        rows = js("""Array.from(document.querySelectorAll('#roster .agent .cbody'), body => ({
+          remote: body.closest('.agent').classList.contains('peer-agent'),
+          tag: [...body.children].some(child => child.classList.contains('peer-machine-tag')),
+          layout: body.hasAttribute('data-peer-machine-tag'),
+        }))""")
+        assert {row['remote'] for row in rows} == ({False, True} if enabled else {False}), (mode, rows)
+        assert all(row['tag'] == row['layout'] == (mode == 'team' and enabled) for row in rows), (mode, rows)
+
+
+def test_cockpit_team_machine_tag_is_reused_when_machine_has_emoji(cockpit):
+    js, _, _, _, _ = cockpit
+    assert js("""(() => {
+      rosterAnnotationEpoch++;
+      liveRosterAgents=[{name:'FixtureLocal01',running:true,program:'codex',category:'agent',
+        annot:{role:'Fixture Team'}}];
+      renderRoster();
+      OrreryPeerFixture.setLiveOnly(true);
+      OrreryPeerFixture.setLiveSnapshot({configured:true,machines:[{
+        mail_instance_id:'fixture-local',name:'Fixture Node A',isLocal:true,shareable:true,emoji:'🧪',
+      }]});
+      OrreryPeerFixture.setEnabled(true);
+      const mutations = new MutationObserver(() => {});
+      mutations.observe(document.getElementById('roster'), {childList:true,subtree:true});
+      const inserts = () => mutations.takeRecords().flatMap(record => [...record.addedNodes])
+        .filter(node => node.matches?.('.peer-machine-tag[data-peer-local-badge="1"]')).length;
+      setRosterGrouping('team');
+      const first = inserts();
+      renderRoster();
+      const second = inserts();
+      mutations.disconnect();
+      return [first, second];
+    })()""") == [1, 0]
+
+
 def test_search_query_matches_remote_name_role_model_and_machine():
     data = run_node(
         """
@@ -1473,6 +1572,28 @@ def test_remote_rows_share_local_row_geometry_and_hide_actions_at_rest(tmp_path)
         assert row["role"]["height"] <= 20
     assert abs(narrow_local["row"]["height"] - narrow_remote["row"]["height"]) <= 3
     assert abs(narrow_local["name"]["left"] - narrow_remote["name"]["left"]) <= 0.5
+
+
+@pytest.mark.skipif(not CHROME, reason="set ORRERY_CHROME or install chromium")
+def test_stale_directory_toggle_keeps_remote_row_name_position_stable(tmp_path):
+    # A directory flipping stale (and back) must not reflow the name row: the
+    # ⚠ indicator takes its own reserved slot instead of stealing width from the
+    # name. Regression for the left pane's "shakes left-right" jitter.
+    doc = parse_html(
+        dump_dom(tmp_path, "?peer_preview=1&measure_stale_shift=1", profile_name="stale-shift")
+    )
+    assert by_attr(doc, "data-peer-error") == []
+    body = doc.find_all(lambda n: n.tag == "body")[0]
+    data = json.loads(body.attrs["data-stale-shift"])
+    fresh = {row["name"]: row for row in data["fresh"]}
+    stale = {row["name"]: row for row in data["stale"]}
+    assert set(fresh) == set(stale) and len(fresh) == 4
+    for name, before in fresh.items():
+        after = stale[name]
+        assert before["depth"] == after["depth"]
+        # Name start position and width are unchanged across the stale flip.
+        assert abs(before["left"] - after["left"]) <= 0.5, (name, before, after)
+        assert abs(before["width"] - after["width"]) <= 0.5, (name, before, after)
 
 
 def test_remote_rows_reuse_shared_row_typography_and_keep_full_names():

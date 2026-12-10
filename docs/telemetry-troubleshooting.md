@@ -1,6 +1,6 @@
 # トラブルシューティング
 
-> English version: [troubleshooting.en.md](en/telemetry-troubleshooting.md)
+> English version: [en/telemetry-troubleshooting.md](en/telemetry-troubleshooting.md)
 
 [前: 設定](telemetry-configuration.md) · [README に戻る](../README.md) · [次: 第三者コンポーネント](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/third-party.md)
 
@@ -42,9 +42,7 @@ missing: dashboard log <install-dir>/runtime/dashboard.log
 | 項目 | これが分かれば判ること |
 |---|---|
 | ORRERY Mail の commit・origin より何コミット先か | 動いているコードが本当はどれか |
-| `AGENT_NAME_ENFORCEMENT_MODE` | 要求した名前がそのまま通るかどうか |
-| passthrough patch の有無 | 上のモードがそもそも受け付けられる版かどうか |
-| requested-name handling | #140 / passthrough / 旧処理を合わせた最終判定。`unknown` は未判定 |
+| requested-name handling | 要求名の扱い（同梱 ORRERY Mail では `honored (passthrough)` を出力） |
 | `agents.retired_at` カラムの有無 | dashboard のクエリが成立するかどうか |
 | open file limit | descriptor を使い切って落ちる側かどうか |
 | tmux / python3 / uv / claude / codex の有無と版 | 前提コマンドが揃っているか |
@@ -149,7 +147,7 @@ launchctl enable "$target"
 launchctl bootout "$target" 2>/dev/null || true
 while launchctl print "$target" >/dev/null 2>&1; do sleep 0.1; done
 launchctl bootstrap "gui/$(id -u)" "$plist"
-tail -f ~/.agentstack/dashboard/dashboard.log
+tail -f ~/.agentstack/runtime/dashboard.log
 ```
 
 `enable` は `bootstrap` より先に行います。無効化された label を先に bootstrap すると
@@ -329,7 +327,7 @@ file /usr/local/bin/git         # Mach-O 64-bit executable x86_64
 
 Claude の子は、入力を受け付ける画面になってから task を渡します。それ以外の画面では、launcher は task を入れずに止まります。そのとき、理由と画面（空行を除いた最大 40 行）を stderr と `AGENTSTACK_RUNTIME_DIR/spawn_incidents.log` に残します。待っている間は、10 秒ごとに経過を stderr に出します。
 
-- **`one-time question about Claude in Chrome`**: Claude Code が「Claude in Chrome extension detected」と、ブラウザ操作の既定を利用者に尋ねています（拡張を入れた後の最初の起動などで出ます）。その答えは、今後のすべての Claude セッションの既定になる可能性があります（保存されるかどうかは確認していません）。そのため、launcher はキーを押さずにすぐ止まります。通常の端末で `claude` を一度開いて自分で答えるか、`/chrome` で決めてから、もう一度起動してください。
+- **`one-time question about Claude in Chrome`**: Claude Code が「Claude in Chrome extension detected」と、ブラウザ操作の既定を利用者に尋ねています（拡張を入れた後の最初の起動などで出ます）。その答えは、今後のすべての Claude セッションの既定になる可能性があります。そのため、launcher はキーを押さずに子の端末を開いたまま終了（終了コード `0`）し、その場で利用者が答えられるようにします。子の pane で直接答えるか、通常の端末の `claude`・`/chrome` で決めてください。
 - **`one-time question (<heading>)`** は、「Claude in Chrome」の通知など、Claude Code が下部に Enter／Esc の案内がある起動画面を表示したときに出ます。通常の端末で `claude` を一度開いて応答し、子を起動し直してください。子が最初の指示にすでに返信している場合は、子の pane で応答できます。
 - **`choice screen ORRERY does not recognise`**: 未知の選択画面が 10 秒続きました。キーは送っていません。incidents.log の画面を確かめ、想定どおりの画面なら通常の `claude` で一度答えてから、もう一度起動してください。
 - **`Claude readiness timeout (60s)`**: 60 秒たっても入力を受け付ける画面になりませんでした。incidents.log の画面と、10 秒ごとの経過で、起動が遅いのか、画面を認識できていないのかを見分けてください。
@@ -342,7 +340,7 @@ Codex の子の最初の task は、画面への貼り付けではなく `codex 
 task が始まったかどうかは、画面の文字ではなく、この起動の Codex の記録（rollout）で確かめます。Codex の history binding（任意の plugin の SessionStart hook）が、この起動の session と記録の場所を receipt に残している場合だけ確かめられます。
 
 - 確かめられた: `spawn_incidents.log` に `task started (<name>, …; recorded in this launch's rollout)`
-- binding が無い・働いていない: 最大90秒見張ったあと `Codex started (<name>); first-task confirmation unknown` と残します。失敗ではなく、子はそのまま作業を続けます。ただし launcher と `/api/spawn`（非同期なら `/api/spawn-status`）の確定は、その90秒のあいだ待たされます
+- binding が無い・働いていない: 最大90秒見張り、画面上でターンが実行中または完了したと確認できれば早期終了します。確認できないまま 90 秒経過した場合は `Codex started (<name>); first-task confirmation unknown` と残します。失敗ではなく、子はそのまま作業を続けます
 - binding はあるが task の記録がまだ無い: `WARNING: first task not yet recorded` と残します。子は残します
 
 見張りのあいだ launcher がキーを送るのは、実際の画面で確かめた形の trust 画面（`Trust this folder?`、`1. Trust and continue` / `2. Quit` と選択カーソル、最下行の `enter continue · esc quit`）だけです。model 選択や sign-in の画面、会話の中に出てきた同じ文言には応じません。その画面で止まっていれば、手で応じてください。
@@ -355,7 +353,7 @@ task は1つのコマンドライン引数になるため、120000 byte を超�
 
 ## Spawn 名が拒否される
 
-指定名は hyphen を除去した後、ASCII letter で始まる2〜64文字の alphabetic 名である必要があります。
+指定名は ASCII 大文字（`[A-Z]`）で始まる 2〜64 文字の英字である必要があります。ハイフンは最大 1 個まで使え、ハイフンの後ろも同じく `[A-Z]` で始まる 2〜64 文字の英字（`[A-Z][A-Za-z]{1,63}(?:-[A-Z][A-Za-z]{1,63})?`）である必要があります。
 
 - `occupied`: 既存 identity
 - `unknown`: DB / auth / transport failure
@@ -369,12 +367,10 @@ ORRERY Mail が名前を受け入れず、生成名に置き換えた状態で�
 
 ```bash
 ~/.agentstack/bin/agentstack-doctor --report \
-  | grep -E 'passthrough patch|requested-name handling'
+  | grep -E 'requested-name handling'
 ```
 
-`requested-name handling: replaced` なら、要求名を受け付けない既知の旧処理です。installer も事前に「要求した名前が生成名に置き換わる」と警告します。`unknown` は source が読めないか命名処理が既知の形でないため、対応しているとも対応していないとも推測していません。`passthrough patch: absent` でも #140 の `validate_explicit_agent_id` があれば `honored` になるため、patch 行だけで判断しないでください。
-
-install 時の判定と根拠は `install-state.json` の `agent_mail.requested_name_honoring` に残ります。同梱 ORRERY Mail は要求名を受け付ける設定で起動します。旧 service がまだ応答している場合は `--retire-legacy-mail` で停止してから installer を再実行し、同梱 service へ切り替えてください。
+同梱 ORRERY Mail は要求名をそのまま受け付け、`agentstack-doctor --report` は `- requested-name handling: honored (passthrough)` を出力します。旧 service がまだ応答している場合は `--retire-legacy-mail` で停止してから installer を再実行し、同梱 service へ切り替えてください。
 
 旧 service が `sqlite+aiosqlite:///./storage.sqlite3` のような相対 DB URL を返す機体で
 `unsupported database URL` が出る場合も、既知の legacy launchd label がロード中なら
@@ -575,9 +571,53 @@ transcript が存在しない agent は mail timeline だけが見えること�
 
 `/delegate` の子は、動いている間は state が「動作中」で、正常に終わると retire され、保持期間のあいだ再開できる state になります。PC が落ちる（強制終了・電源断・OS の再起動で終了の処理が走らない）と retire されないまま残り、dashboard の RESUME も端末の `claude --resume` も「This child did not end normally …」で拒否します。再開を起動した直後に落ちた場合は「A resume of this child started and did not finish …」です。
 
-dashboard は起動したとき（と、その後 1 時間ごと）に、**この machine が起動する前に書かれたまま**の「動作中」の state と、終わらなかった再開を、再開できる state に戻します。その名前の tmux session があるとき、起動の後に書かれた live-session の lease の process が生きているとき、tmux の状態が分からないとき、登録や旧形式の移行が途中のとき、owner credential が state と一致しないときは何も変えません。再起動の後に dashboard が動いていれば、手で retire する必要はありません。まだ拒否されるなら、その子の tmux session が残っていないかを確かめてください。
+dashboard は起動したとき（と、その後 **30 秒ごと**。期限切れの再開データ掃除は 1 時間ごと）に、**この machine が起動する前に書かれたまま**の「動作中」の state や終わらなかった再開に加えて、起動猶予（60 秒）を過ぎても止まっている同一ブートの state も再開できる state に戻します。その名前の tmux session があるとき、起動の後に書かれた live-session の lease の process が生きているとき、tmux の状態が分からないとき、登録や旧形式の移行が途中のとき、owner credential が state と一致しないときは何も変えません。再起動の後に dashboard が動いていれば、手で retire する必要はありません。まだ拒否されるなら、その子の tmux session が残っていないかを確かめてください。
 
 起動の前に書かれた live-session の lease（`runtime/live-sessions/<name>/<pid>`）は、PID が別の process に再利用されていることがあるので、生きている印として数えません。
+
+## 圧縮した Codex の会話が `ZSTANDARD REQUIRED` で開けない
+
+Codex CLI は古い会話を `.jsonl.zst`（Zstandard で圧縮した形）で残します。dashboard は、同じ会話の `.jsonl` が無いときにこの圧縮した会話を History と Resume に使います。展開には、dashboard を動かす Python の `compression.zstd`（Python 3.14 以上）か `zstandard` package、または `zstd` command のどれかが要ります。
+
+どれも無いと、詳細パネルに `ZSTANDARD REQUIRED` と出ます。`zstd` を入れてから（macOS は `brew install zstd`、Ubuntu は `sudo apt install zstd`）、詳細パネルを開き直します。ファイルが壊れているときは `ARCHIVE UNREADABLE` と出ます。
+
+## 作業中の agent の Exit が `Exit needs tmux 3.8 or later` で断られる
+
+Claude Code・Codex・Hermes・Antigravity の Exit は、`/exit` を送る前に pane の出力を tmux で確かめます。この確認には tmux 3.8 以上が要ります。動いている tmux server が 3.8 未満と分かったときだけ、Exit は次の文で断ります。
+
+```text
+Exit needs tmux 3.8 or later for Claude Code, Codex, Hermes, and Antigravity. Update tmux and restart its server, or close the agent from its terminal.
+```
+
+確かめ方: `tmux -V` は入っている tmux の版、`tmux display-message -p '#{version}'` は動いている server の版を出します。tmux を更新しても、server を起動し直すまでは後者が古い版のままです。
+
+直し方: tmux を 3.8 以上に更新し（macOS は `brew upgrade tmux`）、tmux server を起動し直します。agent は既定の tmux server で動くので、server を止めると全 agent が止まります。作業を終えてから、agent の外の端末で `tmux kill-server` を実行します。すぐに閉じたい agent は、その端末で `/exit` を入力して閉じます。
+
+版が分からないときや、3.8 以上でも確かめられなかったときは `Exit could not verify the pane's output generation. Try Exit again.` と出ます。もう一度 Exit を押します。
+
+## 通知が二重に入る、または入力欄に残る（`NO_COLOR`）
+
+Claude Code に同じ通知が二度入る、または Antigravity の入力欄に長い通知が残るときは、tmux server の global 環境に `NO_COLOR` が残っていないかを確かめます。`NO_COLOR` があると、agent は色を使わずに画面を描きます。今の版は色の無い画面も読み、agent の起動時に `NO_COLOR` を外すので、更新すると直ります。
+
+`agentstack-doctor` は global 環境に `NO_COLOR` を見つけると警告し、外す command を出します。
+
+```bash
+tmux set-environment -g -u NO_COLOR
+```
+
+## Linux / WSL で鍵が読めず、子が起動しない
+
+dsh・Hermes の子と、DeepSeek・OpenCode Go の残高は、Secret Service（Linux の鍵束）からキーを読みます。子の起動では、読めない理由を次の 3 つに分けて出します。キーの値は表示しません。
+
+| 理由 | 意味 | 対処 |
+| --- | --- | --- |
+| `credential_item_missing` | 参照に一致する項目が鍵束に無いと確かめた | キーを保存してから起動し直す。default collection が無い環境では警告が出るので、`secret-tool store` の `--collection` に collection の object path を渡す（[保存の手順](wsl-keyring.md)） |
+| `credential_keyring_locked` | 項目はあるが、鍵束が locked | 鍵束を unlock してから起動し直す |
+| `credential_unavailable` | 照会できなかった（D-Bus に届かない、値が読めないなど） | Secret Service が動いているか、dashboard が同じユーザーの D-Bus session を使っているか |
+
+locked を区別するのは、子を起動する前の検査だけです。lookup が失敗したときの内部 reader と残高の worker には locked 専用の結果がありません。reader は、lookup が時間内に終わらないときに `credential_timeout` も返します。
+
+確かめられなかった失敗を「項目なし」とは扱いません。起動に失敗した画面の `The keyring has no item for this connection.` も、項目が無いと確かめたときだけ出ます。残高の欄も、鍵が無いときと認証に失敗したときを分けて表示します。
 
 ## Terminal が開かない
 

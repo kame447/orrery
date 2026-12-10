@@ -17,7 +17,8 @@ from pathlib import Path
 from browser import camera
 from guide_scenes import (
     Gallery, GuideFrames, save_guide_parts, save_guides, save_machine_flow,
-    save_machine_mail, save_multi_send, save_permission_guide,
+    save_machine_mail, save_mini_graph_views, save_multi_send,
+    save_permission_any_harness_guide, save_permission_guide,
 )
 from hero_scene import save_machine_hero, save_readme_phone, save_team_hero
 from PIL import Image, ImageDraw
@@ -56,8 +57,16 @@ def chart(destination):
     image.save(destination)
 
 
+def build_dashboard_bundle(root):
+    subprocess.run(
+        ["bash", str(root / "tel/dashboard/demo/build.sh"), str(root / "demo"), "--enable-dsh"],
+        check=True,
+    )
+
+
 @contextlib.contextmanager
-def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme_phone=False, machines=None):
+def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme_phone=False, machines=None,
+             permission_any_harness=False):
     command = [sys.executable, str(Path(__file__).with_name("fixture.py")), root]
     if guide_board is not None:
         command.extend(["--guide-board", guide_board])
@@ -69,6 +78,8 @@ def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme
         command.append("--readme-phone")
     if machines:
         command.extend(["--machines", machines])
+    if permission_any_harness:
+        command.append("--permission-any-harness")
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, text=True, bufsize=1
     ) as process:
@@ -84,7 +95,7 @@ def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme
                         "The documentation fixture exited during startup"
                     )
                 ports.append(int(line))
-            if set(ports) & {8770, 8765, 8791, 9443}:
+            if len(set(ports)) != 2 or set(ports) & {8765, 8770, 8781, 8791, 9443, 18765}:
                 raise RuntimeError("Fixture port overlaps with the live installation")
             yield tuple(f"http://127.0.0.1:{port}" for port in ports)
         finally:
@@ -127,20 +138,23 @@ def main():
         "--cdp", default=os.environ.get("ORRERY_CDP_URL", "http://127.0.0.1:9250")
     )
     parser.add_argument(
-        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "readme-phone", "machines"), default="all"
+        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "permissions-any-harness", "readme-phone", "machines"), default="all"
+    )
+    parser.add_argument(
+        "--contact-sheet", type=Path, help="Optional contact sheet PNG path for --group permissions-any-harness"
     )
     parser.add_argument(
         "--guide-board", type=Path, help="Tracked task note from the public demo vault (required for guides, hero, reader and permissions)"
     )
     parser.add_argument(
         "--scene",
-        choices=("all", "hero", "open-send", "mail", "planetarium"),
+        choices=("all", "hero", "open-send", "mail", "planetarium", "views"),
         default="all",
         help="Capture one multi-machine scene (--group machines)",
     )
     parser.add_argument(
         "--guide-scene",
-        choices=("all", "map", "start", "usage", "settings", "select", "multi-send", "read-mail"),
+        choices=("all", "map", "start", "usage", "resources", "settings", "select", "multi-send", "read-mail", "need-you", "mini-details", "steer"),
         default="all",
         help="Capture one guide clip in isolation (--group guides)",
     )
@@ -187,45 +201,54 @@ def main():
                 with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
                     with camera(args.cdp, (1120, 680)) as browser:
                         save_machine_mail(browser, Gallery(args.output / "cockpit", GuideFrames(browser)), cockpit, "en")
-            if scene in {"all", "planetarium"}:
+            if scene in {"all", "views"}:
                 with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
-                    with camera(args.cdp, (1320, 760)) as browser:
+                    with camera(args.cdp, (1440, 900)) as browser:
+                        save_mini_graph_views(browser, Gallery(args.output / "cockpit", GuideFrames(browser)), cockpit)
+            if scene in {"all", "planetarium"}:
+                build_dashboard_bundle(root)
+                with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
+                    with camera(args.cdp, (1280, 720)) as browser:
                         save_machine_planetarium(browser, args.output / "cockpit", cockpit)
             return
         if args.group == "permissions":
-            with fixtures(root, guide_board=args.guide_board.resolve()) as (cockpit, _):
+            with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
                 with camera(args.cdp, (1320, 760)) as browser:
                     save_permission_guide(browser, args.output / "cockpit", cockpit)
+            return
+        if args.group == "permissions-any-harness":
+            with fixtures(root, machines="en", permission_any_harness=True) as (cockpit, _):
+                with camera(args.cdp, (1280, 760)) as browser:
+                    save_permission_any_harness_guide(
+                        browser, args.output / "cockpit", cockpit, contact_sheet=args.contact_sheet
+                    )
             return
         if args.group in {"hero", "reader"}:
             save_scene = save_team_hero if args.group == "hero" else save_reader
             key = "team_hero" if args.group == "hero" else "reader_demo"
             viewport = (1320, 760) if args.group == "hero" else (1320, 850)
             for language in ("ja", "en"):
-                with fixtures(root, guide_board=args.guide_board.resolve(), **{key: language}) as (cockpit, _):
+                with fixtures(root, guide_board=args.guide_board.resolve(),
+                              machines=language if key == "team_hero" else None, **{key: language}) as (cockpit, _):
                     with camera(args.cdp, viewport) as browser:
                         save_scene(browser, args.output / "cockpit", cockpit, language)
             return
         if args.group == "guides":
-            with fixtures(root, guide_board=args.guide_board.resolve()) as (cockpit, _):
+            if args.guide_scene == "all":
+                build_dashboard_bundle(root)
+            machines = args.guide_scene in {"map", "read-mail", "need-you", "mini-details"}
+            with fixtures(root, guide_board=args.guide_board.resolve(),
+                          machines="en" if machines else None) as (cockpit, _):
                 with camera(args.cdp, (1320, 760)) as browser:
                     if args.guide_scene == "all":
                         save_guides(browser, args.output / "cockpit", cockpit)
                     else:
                         save_guide_parts(
                             browser, args.output / "cockpit", cockpit,
-                            (args.guide_scene,),
+                            (args.guide_scene,), machines=machines,
                         )
             return
-        subprocess.run(
-            [
-                "bash",
-                str(root / "tel/dashboard/demo/build.sh"),
-                str(root / "demo"),
-                "--enable-dsh",
-            ],
-            check=True,
-        )
+        build_dashboard_bundle(root)
         chart(root / "sample-chart.png")
         staged = root / "staged"
         with fixtures(root) as (cockpit, phone):
