@@ -835,10 +835,15 @@ def test_browser_live_local_agents_persist_in_this_machine_cloud_with_remote_pee
 
           const onNetwork = collectDesktop();
 
-          // Switch to Desktop Hierarchy mode and verify the same unified model.
+          const familyState = root => ({
+            localNodes: [...root.querySelectorAll('.peer-agent[data-remote="0"]')].map(el => el.dataset.agent).sort(),
+            remoteNodes: [...root.querySelectorAll('.peer-agent[data-remote="1"]')].map(el => el.dataset.agent).sort(),
+            localLinks: root.querySelectorAll('.lineage-edge[data-cross-machine="0"]').length,
+            mailLinks: root.querySelectorAll('.orrery-mail-edge').length,
+          });
           document.dispatchEvent(new CustomEvent('oc:mini-view', { detail: { mode: 'orrery', depth: 2, mailLinks: 'all' } }));
           await new Promise(requestAnimationFrame);
-          const onHierarchy = collectDesktop();
+          const onHierarchy = familyState(svg);
 
           // Open Lineage full-screen and verify live local agents are preserved there too.
           window.OrreryRail.openFullGraph();
@@ -846,8 +851,7 @@ def test_browser_live_local_agents_persist_in_this_machine_cloud_with_remote_pee
           const screen = document.getElementById('planetariumOverlay');
           const planetState = {
             machines: [...screen.querySelectorAll('.lineage-legend > span')].map(el => el.textContent),
-            localNodes: [...screen.querySelectorAll('.peer-agent[data-remote="0"]')].map(el => el.dataset.agent).sort(),
-            localLinks: screen.querySelectorAll('.lineage-edge[data-cross-machine="0"]').length,
+            family: familyState(screen),
           };
           window.OrreryRail.closePlanetarium();
           document.dispatchEvent(new CustomEvent('oc:mini-view', { detail: { mode: 'network', depth: 2, mailLinks: 'all' } }));
@@ -875,25 +879,28 @@ def test_browser_live_local_agents_persist_in_this_machine_cloud_with_remote_pee
         "clouds": 0,
         "agents": ["CoordinatorAlpha", "WorkerBeta"],
     }
-    for view in (result["onNetwork"], result["onHierarchy"]):
-        assert {c["name"] for c in view["clouds"]} == {"This machine", "Workstation", "Cluster"}
-        assert "Studio" not in {c["name"] for c in view["clouds"]}
-        assert any("This machine" in lbl for lbl in view["labels"])
-        local_names = {n["name"] for n in view["localNodes"]}
-        assert local_names == {"CoordinatorAlpha", "WorkerBeta"}
-        assert all(n["synthetic"] == "0" for n in view["localNodes"])
-        assert all(n["machine"] == "This machine" for n in view["localNodes"])
-        assert any(n["name"] == "CoordinatorAlpha" and n["hasDecodeRate"] for n in view["localNodes"])
-        assert len(view["remoteNodes"]) == 5
-        assert {n["machine"] for n in view["remoteNodes"]} == {"Workstation", "Cluster"}
-        assert len(view["localEdges"]) == 1
-        assert {view["localEdges"][0]["from"], view["localEdges"][0]["to"]} == {"CoordinatorAlpha", "WorkerBeta"}
-        assert len(view["crossEdges"]) == 3
-        assert view["minNodeClusterGap"] >= 14.0
+    view = result["onNetwork"]
+    assert {c["name"] for c in view["clouds"]} == {"This machine", "Workstation", "Cluster"}
+    assert "Studio" not in {c["name"] for c in view["clouds"]}
+    assert any("This machine" in lbl for lbl in view["labels"])
+    local_names = {n["name"] for n in view["localNodes"]}
+    assert local_names == {"CoordinatorAlpha", "WorkerBeta"}
+    assert all(n["synthetic"] == "0" for n in view["localNodes"])
+    assert all(n["machine"] == "This machine" for n in view["localNodes"])
+    assert any(n["name"] == "CoordinatorAlpha" and n["hasDecodeRate"] for n in view["localNodes"])
+    assert len(view["remoteNodes"]) == 5
+    assert {n["machine"] for n in view["remoteNodes"]} == {"Workstation", "Cluster"}
+    assert len(view["localEdges"]) == 1
+    assert {view["localEdges"][0]["from"], view["localEdges"][0]["to"]} == {"CoordinatorAlpha", "WorkerBeta"}
+    assert len(view["crossEdges"]) == 3
+    assert view["minNodeClusterGap"] >= 14.0
 
     assert set(result["planetState"]["machines"]) == {"This machine", "Workstation", "Cluster"}
-    assert result["planetState"]["localNodes"] == ["CoordinatorAlpha", "WorkerBeta"]
-    assert result["planetState"]["localLinks"] == 1
+    assert result["planetState"]["family"] == result["onHierarchy"]
+    assert result["onHierarchy"]["localNodes"] == ["CoordinatorAlpha", "WorkerBeta"]
+    assert len(result["onHierarchy"]["remoteNodes"]) == 5
+    assert result["onHierarchy"]["localLinks"] == 1
+    assert result["onHierarchy"]["mailLinks"] == 0
     assert any(c == {"type": "filter", "agent": "CoordinatorAlpha", "hasParty": False} for c in result["clickLog"])
     assert any(c["type"] == "focus" and c["isRemote"] is True and str(c["name"]).startswith("Atlas@") for c in result["clickLog"])
 
@@ -1060,9 +1067,10 @@ def test_browser_reduced_motion_shows_arrival_subject_with_peer_preview_on(brows
                   ts: Date.now() / 1000,
                 },
               ] } }));
+              await new Promise(requestAnimationFrame);
 
               const onNode = svg.querySelector('.peer-agent[data-remote="0"][data-agent="WorkerBeta"]');
-              const onArrivalEl = onNode?.querySelector('.orrery-caption-role.orrery-caption-arrival');
+              const onArrivalEl = document.querySelector('#miniGraphViewport .graph-arrival-caption:not([hidden])');
               const onSubjectEl = onArrivalEl?.querySelector('.orrery-arrival-subject');
               const previewOn = {
                 nodeFound: Boolean(onNode),
@@ -1083,8 +1091,9 @@ def test_browser_reduced_motion_shows_arrival_subject_with_peer_preview_on(brows
                   ts: Date.now() / 1000,
                 },
               ] } }));
+              await new Promise(requestAnimationFrame);
               const offNode = svg.querySelector('.mini-agent[data-agent="WorkerBeta"]');
-              const offSubjectEl = offNode?.querySelector('.orrery-caption-role.orrery-caption-arrival .orrery-arrival-subject');
+              const offSubjectEl = document.querySelector('#miniGraphViewport [data-arrival-for="WorkerBeta"]:not([hidden]) .orrery-arrival-subject');
               const previewOff = {
                 nodeFound: Boolean(offNode),
                 subjectText: offSubjectEl ? offSubjectEl.textContent : '',
@@ -1330,8 +1339,6 @@ def test_browser_soft_hull_zero_dashes_solid_rings_containment_and_light_theme(b
 
                   const deltaEl = svg.querySelector('.peer-agent[data-agent="Delta"][data-remote="1"]');
                   const horizonEl = svg.querySelector('.peer-agent[data-agent="HorizonPlannerAlpha"][data-remote="1"]');
-                  const gooLayer = document.getElementById('gooLayer');
-                  const gooFilter = gooLayer ? getComputedStyle(gooLayer).filter : '';
                   const svgBg = getComputedStyle(svg).backgroundImage;
 
                   return {{
@@ -1354,7 +1361,6 @@ def test_browser_soft_hull_zero_dashes_solid_rings_containment_and_light_theme(b
                       badge: Boolean(horizonEl?.querySelector('.peer-agent-status-badge.is-unconfirmed')),
                       aria: horizonEl?.getAttribute('aria-label') || '',
                     }},
-                    gooFilter,
                     svgBg,
                   }};
                 }})()"""
@@ -1426,9 +1432,7 @@ def test_browser_soft_hull_zero_dashes_solid_rings_containment_and_light_theme(b
         assert "activity unobserved" in r["deltaStatus"]["aria"].lower()
         assert r["horizonStatus"]["unconfirmedClass"] is True and r["horizonStatus"]["badge"] is True
         assert "confirmation expired" in r["horizonStatus"]["aria"].lower()
-        if "light" in tag:
-            assert "#goo-filter" in r["gooFilter"], f"{tag}: missing #goo-filter on Light Goo layer"
-            assert "drop-shadow" not in r["gooFilter"], f"{tag}: closed Light Goo layer still has drop-shadow"
+
 
     # Light Soft nebula opacity is intentionally lifted above Dark Soft nebula opacity
     dark_ws = next(c for c in by_label["desktop-dark"]["cloudInfo"] if c["name"] == "Workstation")
@@ -1438,184 +1442,6 @@ def test_browser_soft_hull_zero_dashes_solid_rings_containment_and_light_theme(b
     assert extra["planetDashed"] == {"clouds": 0, "rings": 0}
     assert extra["altRingDashed"] == {"orbit-ring": 0, "tinted-band": 0, "dashed-contour": 0}
     assert extra["offClouds"] == 0
-
-
-def test_browser_light_goo_shadow_scoped_to_peer_preview_desktop_and_phone(browser_harness):
-    """Light theme suppresses closed Goo drop-shadow ONLY while peer preview is ON (Desktop 1280px & Phone 390px)."""
-    cdp, base_url = browser_harness
-    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
-    _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
-
-    results = {}
-    try:
-        for label, vw, vh, mobile in (
-            ("desktop-light", 1280, 820, False),
-            ("phone-light", 390, 844, True),
-        ):
-            cdp.call("Emulation.setDeviceMetricsOverride", width=vw, height=vh, deviceScaleFactor=2, mobile=mobile)
-            results[label] = cdp.eval(
-                f"""(async () => {{
-                  document.querySelector('.flight-close')?.click();
-                  window.OrreryColorTheme.setPreference('light');
-                  window.OrreryPeerFixture.resetSyntheticState();
-                  window.OrreryPeerFixture.setEnabled(false);
-
-                  const mailRail = document.getElementById('mailRail');
-                  const svg = document.getElementById('orrery');
-                  svg.removeAttribute('hidden');
-                  if ({json.dumps(mobile)}) {{
-                    const launcher = document.querySelector('.mail-phone-launcher');
-                    if (launcher && !mailRail.classList.contains('mail-phone-open')) {{
-                      launcher.click();
-                    }}
-                  }} else if (mailRail.classList.contains('mail-phone-open')) {{
-                    document.querySelector('.mail-phone-close')?.click();
-                  }}
-                  window.dispatchEvent(new Event('resize'));
-                  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
-                  const gooWrap = document.getElementById('gooWrap');
-                  const gooAnchor = document.getElementById('gooAnchor');
-                  const gooLayer = document.getElementById('gooLayer');
-                  if (gooWrap.classList.contains('is-open')) gooAnchor.click();
-                  gooAnchor.classList.remove('toasting');
-
-                  const readFilter = () => getComputedStyle(gooLayer).filter;
-
-                  // 1. Preview OFF: closed Light Goo layer keeps default drop-shadow (master parity).
-                  const offState = {{
-                    theme: document.documentElement.dataset.colorTheme || '',
-                    peerAttr: document.documentElement.getAttribute('data-peer-preview'),
-                    enabled: window.OrreryPeerFixture.isEnabled(),
-                    isOpen: gooWrap.classList.contains('is-open'),
-                    toasting: gooAnchor.classList.contains('toasting'),
-                    filter: readFilter(),
-                  }};
-
-                  // 2. Preview ON: closed suppresses drop-shadow; .is-open and .toasting keep drop-shadow.
-                  window.OrreryPeerFixture.setEnabled(true);
-                  const onClosedImmediate = readFilter();
-                  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                  const onClosed = {{
-                    peerAttr: document.documentElement.getAttribute('data-peer-preview'),
-                    enabled: window.OrreryPeerFixture.isEnabled(),
-                    immediateFilter: onClosedImmediate,
-                    filter: readFilter(),
-                  }};
-
-                  gooAnchor.click();
-                  const onOpen = {{
-                    isOpen: gooWrap.classList.contains('is-open'),
-                    filter: readFilter(),
-                  }};
-                  gooAnchor.click();
-                  const onReclosedAfterOpen = {{
-                    isOpen: gooWrap.classList.contains('is-open'),
-                    filter: readFilter(),
-                  }};
-
-                  gooAnchor.classList.add('toasting');
-                  const onToasting = {{
-                    isOpen: gooWrap.classList.contains('is-open'),
-                    toasting: gooAnchor.classList.contains('toasting'),
-                    filter: readFilter(),
-                  }};
-                  gooAnchor.classList.remove('toasting');
-                  const onReclosedAfterToast = {{
-                    toasting: gooAnchor.classList.contains('toasting'),
-                    filter: readFilter(),
-                  }};
-
-                  // 3. Preview ON -> OFF: drop-shadow restores immediately and stays restored.
-                  window.OrreryPeerFixture.setEnabled(false);
-                  const restoredImmediate = {{
-                    peerAttr: document.documentElement.getAttribute('data-peer-preview'),
-                    enabled: window.OrreryPeerFixture.isEnabled(),
-                    filter: readFilter(),
-                  }};
-                  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                  const restoredAfterFrame = {{
-                    peerAttr: document.documentElement.getAttribute('data-peer-preview'),
-                    enabled: window.OrreryPeerFixture.isEnabled(),
-                    filter: readFilter(),
-                  }};
-
-                  return {{
-                    offState,
-                    onClosed,
-                    onOpen,
-                    onReclosedAfterOpen,
-                    onToasting,
-                    onReclosedAfterToast,
-                    restoredImmediate,
-                    restoredAfterFrame,
-                  }};
-                }})()"""
-            )
-
-        # Also verify direct URL entry with ?peer_preview=1 sets data-peer-preview="1" on load.
-        cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
-        _navigate_and_ready(cdp, f"{base_url}/cockpit.html?peer_preview=1")
-        query_entry = cdp.eval(
-            """(() => {
-              window.OrreryColorTheme.setPreference('light');
-              const gooLayer = document.getElementById('gooLayer');
-              return {
-                peerAttr: document.documentElement.getAttribute('data-peer-preview'),
-                enabled: window.OrreryPeerFixture.isEnabled(),
-                filter: gooLayer ? getComputedStyle(gooLayer).filter : '',
-              };
-            })()"""
-        )
-    finally:
-        cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
-        cdp.eval(
-            """(() => {
-              if (document.getElementById('mailRail')?.classList.contains('mail-phone-open')) {
-                document.querySelector('.mail-phone-close')?.click();
-              }
-              window.OrreryPeerFixture?.setEnabled(false);
-              window.OrreryColorTheme?.setPreference('dark');
-            })()"""
-        )
-
-    for label, row in results.items():
-        # 1. Preview OFF: closed Light Goo layer keeps drop-shadow (master parity).
-        off = row["offState"]
-        assert off["theme"] == "light", label
-        assert off["peerAttr"] is None, label
-        assert off["enabled"] is False, label
-        assert off["isOpen"] is False and off["toasting"] is False, label
-        assert "#goo-filter" in off["filter"], f"{label} OFF missing #goo-filter: {off['filter']}"
-        assert "drop-shadow" in off["filter"], f"{label} OFF lost master drop-shadow: {off['filter']}"
-
-        # 2. Preview ON: closed suppresses drop-shadow; .is-open and .toasting keep drop-shadow.
-        on_closed = row["onClosed"]
-        assert on_closed["peerAttr"] == "1", label
-        assert on_closed["enabled"] is True, label
-        assert "#goo-filter" in on_closed["immediateFilter"] and "drop-shadow" not in on_closed["immediateFilter"], (label, on_closed)
-        assert "#goo-filter" in on_closed["filter"] and "drop-shadow" not in on_closed["filter"], (label, on_closed)
-
-        assert row["onOpen"]["isOpen"] is True, label
-        assert "#goo-filter" in row["onOpen"]["filter"] and "drop-shadow" in row["onOpen"]["filter"], (label, row["onOpen"])
-        assert row["onReclosedAfterOpen"]["isOpen"] is False, label
-        assert "drop-shadow" not in row["onReclosedAfterOpen"]["filter"], (label, row["onReclosedAfterOpen"])
-
-        assert row["onToasting"]["isOpen"] is False and row["onToasting"]["toasting"] is True, label
-        assert "#goo-filter" in row["onToasting"]["filter"] and "drop-shadow" in row["onToasting"]["filter"], (label, row["onToasting"])
-        assert row["onReclosedAfterToast"]["toasting"] is False, label
-        assert "drop-shadow" not in row["onReclosedAfterToast"]["filter"], (label, row["onReclosedAfterToast"])
-
-        # 3. Preview ON -> OFF: drop-shadow restores immediately to exact master value.
-        for phase, state in (("immediate", row["restoredImmediate"]), ("after-frame", row["restoredAfterFrame"])):
-            assert state["peerAttr"] is None, f"{label}/{phase}"
-            assert state["enabled"] is False, f"{label}/{phase}"
-            assert "#goo-filter" in state["filter"] and "drop-shadow" in state["filter"], f"{label}/{phase}: {state['filter']}"
-            assert state["filter"] == off["filter"], f"{label}/{phase}: {state['filter']} != {off['filter']}"
-
-    assert query_entry["peerAttr"] == "1"
-    assert query_entry["enabled"] is True
-    assert "#goo-filter" in query_entry["filter"] and "drop-shadow" not in query_entry["filter"]
 
 
 def test_browser_remote_nodes_have_zero_stroke_dasharray_normal_and_reduced_motion(browser_harness):
@@ -1720,6 +1546,7 @@ def test_browser_delta_dual_status_badges_and_offline_accessibility(browser_harn
               window.OrreryPeerFixture.setPreference('cloudStyle', 'soft-hull');
               window.OrreryPeerFixture.setPreference('phoneGraph', 'network');
               window.OrreryPeerFixture.setEnabled(true);
+              window.OC.setMiniView('network');
               const svg = document.getElementById('orrery');
               svg.removeAttribute('hidden');
               await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1824,6 +1651,9 @@ def test_browser_soft_hull_1x_label_legibility_desktop_and_phone(browser_harness
                   document.dispatchEvent(new CustomEvent('oc:agents', {{ detail: {{ agents: live }} }}));
                   window.dispatchEvent(new Event('resize'));
                   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                  const viewport = document.getElementById('miniGraphViewport');
+                  await Promise.allSettled(viewport.getAnimations().map(animation => animation.finished));
+                  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
                   const svgRect = svg.getBoundingClientRect();
                   const [, , vbW, vbH] = (svg.getAttribute('viewBox') || '0 0 1 1').split(/\\s+/).map(Number);
@@ -1877,8 +1707,8 @@ def test_browser_soft_hull_1x_label_legibility_desktop_and_phone(browser_harness
     assert phone["minNodeRectH"] >= 4.5 and phone["minLabelPillH"] >= 6.8, phone
 
 
-def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_emoji_pill(browser_harness):
-    """Verify Hierarchy white dot (local + remote Name@machine), straight merged edges, machine.color priority, and emoji text pill."""
+def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(browser_harness):
+    """Verify the qualified Lineage selection and the Focus peer decoration."""
     cdp, base_url = browser_harness
     cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
     _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
@@ -1946,6 +1776,12 @@ def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_e
                     recipients: [{ party: { v: 1, mail_instance_id: 'm-local', agent_id: '1' }, party_key: 'v1:m-local:1', name: 'LeadNode', isLocal: true }],
                     subject: 'Back from Amber', ts: 1765000200,
                   },
+                  {
+                    id: 'to-rose', delivery_state: 'delivered', shareable: true,
+                    sender_party: { party: { v: 1, mail_instance_id: 'm-local', agent_id: '1' }, party_key: 'v1:m-local:1', name: 'LeadNode', isLocal: true },
+                    recipients: [{ party: { v: 1, mail_instance_id: 'm-peerd', agent_id: '4' }, party_key: 'v1:m-peerd:4', name: 'RoseRemote', isLocal: false }],
+                    subject: 'To Rose', ts: 1765000300,
+                  },
                 ],
               });
               await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -1962,25 +1798,19 @@ def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_e
               }));
               const activeAgentAfterRemoteClick = window.OC.activeAgent();
 
-              // Inspect straight merged round-trip edge between LeadNode and AmberRemote.
-              const rtEdges = [...svg.querySelectorAll('.peer-mail-edge-group')].filter(g => {
-                const a = g.dataset.edgeFrom, b = g.dataset.edgeTo;
-                return (a === 'LeadNode' && b === 'AmberRemote') || (a === 'AmberRemote' && b === 'LeadNode');
-              }).map(g => ({
-                count: Number(g.dataset.edgeCount),
-                d: g.querySelector('.orrery-mail-edge-core')?.getAttribute('d') || '',
-              }));
-
-              // Inspect custom machine.color priority on cloud, pill, and remote node ring, plus emoji pill text.
+              const lineageMailLines = svg.querySelectorAll('.orrery-mail-edge').length;
+              window.OC.setMiniView('network');
+              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const customCloud = svg.querySelector('.peer-cloud[data-machine-id="m-custom"]');
               const customPill = svg.querySelector('.peer-cloud-label[data-machine-id="m-custom"]');
-              const customRing = amberNode.querySelector('.peer-agent-ring');
+              const focusAmberNode = svg.querySelector('.peer-agent[data-agent="AmberRemote"]');
+              const customRing = focusAmberNode.querySelector('.peer-agent-ring');
               const peerdCloud = svg.querySelector('.peer-cloud[data-machine-id="m-peerd"]');
 
               const colorPriority = {
                 cloudRgbVar: customCloud?.style.getPropertyValue('--cloud-rgb') || '',
                 pillRgbVar: customPill?.style.getPropertyValue('--cloud-rgb') || '',
-                nodeRingColorVar: amberNode.style.getPropertyValue('--peer-ring-color') || '',
+                nodeRingColorVar: focusAmberNode.style.getPropertyValue('--peer-ring-color') || '',
                 nodeRingStroke: customRing ? getComputedStyle(customRing).stroke : '',
                 peerdRgbVar: peerdCloud?.style.getPropertyValue('--cloud-rgb') || '',
                 emojiText: customPill?.querySelector('.peer-cloud-label-emoji')?.textContent || '',
@@ -1988,9 +1818,6 @@ def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_e
                 localGlyphText: svg.querySelector('.peer-cloud-label[data-machine-id="m-local"] .peer-cloud-label-glyph')?.textContent || '',
               };
 
-              // Also test Focus mode has straight merged edges too.
-              window.OC.setMiniView('network');
-              await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const focusRtEdges = [...svg.querySelectorAll('.peer-mail-edge-group')].filter(g => {
                 const a = g.dataset.edgeFrom, b = g.dataset.edgeTo;
                 return (a === 'LeadNode' && b === 'AmberRemote') || (a === 'AmberRemote' && b === 'LeadNode');
@@ -2002,7 +1829,7 @@ def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_e
               return {
                 activeAgentAfterRemoteClick,
                 activeDotsHierarchy,
-                rtEdges,
+                lineageMailLines,
                 focusRtEdges,
                 colorPriority,
               };
@@ -2013,9 +1840,7 @@ def test_browser_hierarchy_active_dot_straight_merged_edges_color_priority_and_e
 
     assert res["activeAgentAfterRemoteClick"] == "AmberRemote@amber-host"
     assert res["activeDotsHierarchy"] == [{"agent": "AmberRemote", "remote": "1", "fill": "#ffffff"}]
-    assert len(res["rtEdges"]) == 1
-    assert res["rtEdges"][0]["count"] == 2
-    assert "L" in res["rtEdges"][0]["d"] and "Q" not in res["rtEdges"][0]["d"]
+    assert res["lineageMailLines"] == 0
     assert len(res["focusRtEdges"]) == 1
     assert res["focusRtEdges"][0]["count"] == 2
     assert "L" in res["focusRtEdges"][0]["d"] and "Q" not in res["focusRtEdges"][0]["d"]

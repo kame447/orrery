@@ -118,7 +118,7 @@ The Local LLM server can run on the same machine as ORRERY or on another machine
 
 A credential reference is required. Hermes requires HTTPS, and dsh also accepts compatible HTTP APIs. Check that an API advertised as OpenAI-compatible matches your harness. You can run the LLM server on a Windows PC while ORRERY API launching remains scoped to the standard runtime mode on macOS and Linux, including Ubuntu WSL. See the [connection requirements and verification status](#1-choose-a-provider-and-a-harness).
 
-When the server runs inference itself, model conversation traffic stays between the ORRERY machine and the server. If you enable web search, the configured search service receives the search terms. Claude Code and Codex children still connect to their respective services. See [web search configuration (Japanese)](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.md#native-の-web_search).
+When the server runs inference itself, model conversation traffic stays between the ORRERY machine and the server. If you enable web search, the configured search service receives the search terms. Claude Code and Codex children still connect to their respective services. See [web search configuration](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/managed-catalog.en.md#native-web_search).
 
 **When a LAN Local server is unreachable from macOS:** On macOS, the background dashboard service started by `launchd` can fail to reach a Local server on the LAN (for example with `EHOSTUNREACH` / `No route to host`, with no log on the server and no change after toggling System Settings → Privacy & Security → Local Network). This is suspected to be macOS's Local Network restriction (unconfirmed).
 
@@ -222,6 +222,8 @@ Seeing a model in the picker, receiving a reply, and using tools, Mail, exit and
 | --- | --- |
 | DeepSeek/Local is missing or cannot be selected | Whether you only installed the runtime; check the manifest path, enabled copy and OS-specific key references |
 | `credential_reader_unavailable` | Whether the reader application, such as Ubuntu's secret-tool, is installed |
+| `credential_item_missing` | The keyring has no item matching the reference. Check that the key was saved and that the collection is right ([what to do for each reason](telemetry-troubleshooting.md#a-child-does-not-start-because-the-key-cannot-be-read-linux--wsl)) |
+| `credential_keyring_locked` | The item exists but the keyring is locked. Unlock it and launch again |
 | `credential_unavailable` / `credential_timeout` | Service/account names, keyring unlock and access to the same D-Bus session; do not print the key |
 | Authentication fails | The provider/key combination and API balance; do not confuse Local and DeepSeek keys |
 | The key was saved but launch still fails | Matching storage names and configuration, then browser reload; storage success and connection success are different |

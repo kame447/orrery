@@ -19,7 +19,7 @@ var ORDER_KEY='oc-settings-order';
 // Draw order for a sheet with no saved order. A block missing from a saved
 // order (an older cockpit, or one whose script mounts late) is appended after
 // the saved ones rather than dropped.
-var BLOCKS=Object.freeze(['text-size','getting-started','appearance','browser','phone','power','usage','protected-folders','connections','terminal','orrery']);
+var BLOCKS=Object.freeze(['text-size','getting-started','appearance','browser','phone','power','usage','protected-folders','connections','terminal','orrery','experimental']);
 var LABELS=Object.freeze({
   'text-size':'Text size',
   'getting-started':'Getting started',
@@ -32,6 +32,7 @@ var LABELS=Object.freeze({
   'connections':'Connections',
   'terminal':'Terminal',
   'orrery':'Orrery',
+  'experimental':'Experimental',
 });
 
 function savedList(value){
@@ -435,10 +436,19 @@ if(typeof module!=='undefined'&&module.exports)module.exports=API;
 root.OrrerySettingsRail=API;
 
 if(typeof root.document!=='undefined'){
-  if(root.document.readyState==='loading'){
-    root.document.addEventListener('DOMContentLoaded',function(){mount();},{once:true});
-  }else{
-    mount();
+  function start(){
+    var doc=root.document;
+    if(!doc.documentElement.classList.contains('pane-window')){mount();return;}
+    var popover=doc.getElementById('settingsPopover');
+    if(!popover)return;
+    function onOpen(event){
+      if(event.newState!=='open')return;
+      popover.removeEventListener('beforetoggle',onOpen);
+      mount();
+    }
+    popover.addEventListener('beforetoggle',onOpen);
   }
+  if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',start,{once:true});
+  else start();
 }
 })(typeof window==='undefined'?globalThis:window);

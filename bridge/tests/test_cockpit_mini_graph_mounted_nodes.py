@@ -161,6 +161,16 @@ TELEMETRY_STUB = r"""
 })();
 """
 
+TELEMETRY_RING_CSS = """
+.miniorrery.telemetry-physics .node.act-work .motion-ring {
+  fill: none;
+  stroke: #f2b65a;
+  stroke-dasharray: 30 70;
+  animation: motion-spin 1.5s linear infinite;
+}
+@keyframes motion-spin { to { transform: rotate(360deg); } }
+"""
+
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
@@ -212,6 +222,7 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
         local_agents_fn=lambda: local_agents,
         peer_snapshot_fn=snapshot,
         network_core_js=TELEMETRY_STUB,
+        network_graph_css=TELEMETRY_RING_CSS,
         relay_portrait_fn=serve_portrait,
         local_portrait_fn=serve_portrait,
     )
@@ -250,11 +261,31 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
                 return { error: 'missing nodes',
                   names: [...svg.querySelectorAll('.node[data-agent]')].map(n => n.dataset.agent) };
               }
-              const style = document.createElement('style');
-              style.textContent = '#orrery .node.act-work .motion-ring{'
-                + 'animation:motion-spin 1.5s linear infinite}'
-                + '@keyframes motion-spin{to{transform:rotate(360deg)}}';
-              document.head.appendChild(style);
+              const center = el => {
+                const { x, y, width, height } = el.getBoundingClientRect();
+                return [x + width / 2, y + height / 2];
+              };
+              const leadSprite = () => {
+                const placeholder = node('LocalLead')?.querySelector('.motion-ring[data-composited-motion]');
+                if (!placeholder) return null;
+                const [x, y] = center(placeholder);
+                // The image is mounted outside the SVG. Match it to the lead by its center.
+                return [...document.querySelectorAll('.telemetry-ring-sprite[src]:not([hidden])')]
+                  .find(sprite => {
+                    const [cx, cy] = center(sprite);
+                    return sprite.complete && sprite.naturalWidth > 0 && Math.hypot(cx - x, cy - y) < 0.5;
+                  });
+              };
+              let ring, animation;
+              for (let i = 0; i < 50; i++) {
+                ring = leadSprite();
+                animation = ring?.getAnimations().find(a => a.animationName === 'motion-spin'
+                  && a.playState === 'running' && a.currentTime !== null);
+                if (animation) break;
+                await settle();
+              }
+              if (!animation) return { error: 'no composited working-ring animation',
+                cls: node('LocalLead').getAttribute('class') };
 
               const kept = new Map();
               for (const grp of svg.querySelectorAll('.node[data-agent]')) {
@@ -278,11 +309,6 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
               });
               observer.observe(svg, { childList: true, subtree: true });
 
-              const lead = node('LocalLead');
-              const ring = lead.querySelector('.motion-ring');
-              const animation = ring.getAnimations()[0];
-              if (!animation) return { error: 'no working-ring animation',
-                cls: lead.getAttribute('class') };
               const times = [];
               const sample = () => {
                 times.push(Number(animation.currentTime));
@@ -340,7 +366,7 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
                 const grp = kept.get(name);
                 return !grp.isConnected || !svg.contains(grp);
               });
-              const animationAlive = ring.isConnected
+              const animationAlive = leadSprite() === ring
                 && ring.getAnimations().includes(animation);
               const monotonic = times.every((value, index) => index === 0 || value > times[index - 1]);
 
@@ -356,6 +382,23 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
                 index > lastNode || !(el.classList?.contains('edge')
                   || el.classList?.contains('edge-hit') || el.classList?.contains('edge-count')));
               const labelsAbove = labelIndex === -1 || labelIndex > lastNode;
+
+              observer.disconnect();
+              const angle = () => {
+                const transform = new DOMMatrixReadOnly(getComputedStyle(ring).transform);
+                return Math.atan2(transform.b, transform.a) * 180 / Math.PI;
+              };
+              animation.pause();
+              await animation.ready;
+              const duration = animation.effect.getTiming().duration;
+              animation.currentTime = duration + 4.25 * (duration / 100);
+              const before = angle();
+              const speed = document.getElementById('miniAppearance-workingRingSpeed');
+              // The default is 48%; double it so one turn takes half as long.
+              speed.value = 96;
+              speed.dispatchEvent(new Event('input', { bubbles: true }));
+              const after = angle();
+              const newDuration = animation.effect.getTiming().duration;
 
               return {
                 error: null,
@@ -373,6 +416,7 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
                 noopMutations,
                 underNodes,
                 labelsAbove,
+                duration, newDuration, before, after,
                 names: [...svg.querySelectorAll('.node[data-agent]')].map(n => n.dataset.agent).sort(),
               };
             })()"""
@@ -391,4 +435,8 @@ def test_telemetry_redraws_never_unmount_kept_nodes(tmp_path, monkeypatch):
         assert result["noopMutations"] == 0, result
         assert result["underNodes"] is True, result
         assert result["labelsAbove"] is True, result
+        assert result["duration"] == pytest.approx(150_000 / .48, rel=1e-5)
+        assert result["newDuration"] == pytest.approx(result["duration"] / 2, rel=1e-5)
+        assert result["before"] == pytest.approx(90, abs=.1)
+        assert result["after"] == pytest.approx(result["before"], abs=.1)
         assert result["names"] == ["LocalLead", "RemoteWorker", "WorkerA"], result

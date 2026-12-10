@@ -266,8 +266,28 @@ def test_dragging_a_node_moves_it_without_opening_a_pane(browser):
     cdp, base = browser
     _open(cdp, base, "?peer_preview=0")
     _show_agents(cdp, [
-        {"name": "Alpha", "provider": "openai", "running": True, "act_state": "wait", "annot": {"role": ""}},
+        {"name": "Alpha", "provider": "openai", "running": True, "act_state": "work", "annot": {"role": ""}},
     ])
+    ready = cdp.eval("""(async()=>{
+      const arc=document.querySelector('[data-telemetry-node="Alpha"] .motion-ring');
+      const center=element=>{
+        const {left,top,width,height}=element.getBoundingClientRect();
+        return [left+width/2,top+height/2];
+      };
+      window.workingRingOffset=()=>{
+        const sprite=document.querySelector('#miniGraphViewport .telemetry-ring-sprite[src]:not([hidden])');
+        if(!arc.hasAttribute('data-composited-motion')||!sprite?.naturalWidth)return null;
+        const [x,y]=center(arc),[sx,sy]=center(sprite);
+        return Math.hypot(x-sx,y-sy);
+      };
+      for(let frame=0;frame<60;frame++){
+        const offset=workingRingOffset();
+        if(offset!==null)return offset;
+        await new Promise(requestAnimationFrame);
+      }
+      return null;
+    })()""")
+    assert ready is not None and ready < 0.25, ready
     center = _node_center(cdp, "Alpha")
     cdp.eval(
         "window.__activations = 0;"
@@ -278,6 +298,7 @@ def test_dragging_a_node_moves_it_without_opening_a_pane(browser):
              button="left", buttons=1, clickCount=1)
     cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=center["x"] + 28, y=center["y"] + 18,
              button="left", buttons=1)
+    dragging_offset = cdp.eval("workingRingOffset()")
     cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=center["x"] + 28, y=center["y"] + 18,
              button="left", buttons=0, clickCount=1)
     time.sleep(0.25)
@@ -285,6 +306,7 @@ def test_dragging_a_node_moves_it_without_opening_a_pane(browser):
     activations = cdp.eval("window.__activations")
     assert after != before, (before, after)
     assert activations == 0, activations
+    assert dragging_offset is not None and dragging_offset < 0.25, dragging_offset
 
 
 def test_dragging_the_background_pans_the_view(browser):
@@ -343,8 +365,7 @@ def test_arrival_subject_is_amber_on_role_and_roleless_nodes(browser):
         {"name": "Sender", "provider": "openai", "running": True, "act_state": "work", "annot": {"role": "SenderRole"}},
         {"name": "Plain", "provider": "openai", "running": True, "act_state": "wait", "annot": {"role": ""}},
     ])
-    # A checkout may predate this selector; add it so the specificity conflict
-    # the real screen has is always exercised.
+    # Mirror Telemetry's SVG role colour while testing the HTML subject.
     cdp.eval(
         "(() => {"
         "const style = document.createElement('style');"
@@ -354,7 +375,6 @@ def test_arrival_subject_is_amber_on_role_and_roleless_nodes(browser):
     )
     result = cdp.eval(
         r"""(async () => {
-          const svg = document.getElementById('orrery');
           window.__flights = [];
           const raf = window.requestAnimationFrame;
           window.requestAnimationFrame = cb => {
@@ -369,15 +389,15 @@ def test_arrival_subject_is_amber_on_role_and_roleless_nodes(browser):
           __flights.splice(0).forEach(cb => cb(10000));
           __flights.splice(0).forEach(cb => cb(11700));
           await new Promise(r => setTimeout(r, 250));
-          const arrivals = [...svg.querySelectorAll('.annot-lab.orrery-caption-arrival')];
-          const fills = arrivals.map(node => getComputedStyle(node).fill);
+          const arrivals = [...document.querySelectorAll('#miniGraphViewport .graph-arrival-caption:not([hidden])')];
+          const colors = arrivals.map(node => getComputedStyle(node).color);
           const subjects = arrivals.map(node => node.textContent);
           window.requestAnimationFrame = raf;
-          return { fills, subjects };
+          return { colors, subjects };
         })()"""
     )
     assert result["subjects"] == ["Build done", "Build done"], result
-    assert result["fills"] == ["rgb(242, 182, 90)", "rgb(242, 182, 90)"], result
+    assert result["colors"] == ["rgb(242, 182, 90)", "rgb(242, 182, 90)"], result
 
 
 def test_every_portrait_clip_path_resolves_after_mixed_updates(browser):

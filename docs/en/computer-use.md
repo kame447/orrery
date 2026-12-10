@@ -9,7 +9,7 @@ Choose computer use in NEW AGENT. After launch, open the agent’s details to in
 <a id="new-agent"></a>
 ## Choose in NEW AGENT
 
-On macOS, the dashboard's NEW AGENT offers **Computer use** for Claude Code, Codex CLI, dsh, Hermes, and Antigravity CLI. The same three modes are available from Telemetry's phone view and from the cockpit connected to Telemetry API 53 or later.
+On macOS and legacy-mode WSL2, the dashboard's NEW AGENT offers **Computer use** for Claude Code, Codex CLI, dsh, Hermes, and Antigravity CLI. The same three modes are available from Telemetry's phone view and from the cockpit.
 
 | Mode | Screen access supplied by ORRERY |
 | --- | --- |
@@ -17,7 +17,7 @@ On macOS, the dashboard's NEW AGENT offers **Computer use** for Claude Code, Cod
 | View | List apps and windows and inspect screen state |
 | Control | View plus interaction such as clicking and typing |
 
-In the cockpit and phone NEW AGENT forms, use **Browser** to choose from Off, Temporary Chrome, and My Browser where available. Temporary Chrome uses a temporary profile. My Browser uses the browser selected in **Settings → Browser** (Chrome, Brave, or Edge). If the browser asks for connection permission, respond in the browser. See [browser setup and approvals](delegation.md#browser-and-computer-use-what-is-reachable-and-what-a-person-does).
+In the cockpit and phone NEW AGENT forms, use **Browser** to choose from Off, Temporary Chrome, My Browser, and ego lite where available. Temporary Chrome uses a temporary profile. My Browser uses the browser selected in **Settings → Browser** (Chrome, Brave, or Edge). ego lite uses either a public profile without logins or a login profile. Register these profiles under **ego lite profiles** in **Settings → Browser**. On macOS, install the ego lite CLI. On WSL2, install ego lite on Windows and enable WSL interop ([ego lite for children on WSL2](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/launchers.en.md#ego-lite-for-children-on-wsl2)). When ego lite cannot be used, NEW AGENT shows one line with the reason. If the browser asks for connection permission, respond in the browser. See [browser setup and approvals](delegation.md#browser-and-computer-use-what-is-reachable-and-what-a-person-does).
 
 On macOS, leave the parent field blank to start Antigravity without a parent. Computer use is available for this launch, and Browser is available in the forms that offer it. Git is required when you choose Isolation. Antigravity grants individual screen tools for the session according to the selected screen mode. Existing Ask and Deny rules take precedence. Browser options are hidden if a global Chrome MCP is enabled. See [Antigravity setup and launch](antigravity.md#dashboard-new-agent).
 
@@ -40,7 +40,7 @@ You can pass the same `tools` to `/api/jump` when resuming a Claude conversation
 
 1. Choose the artifact for your OS from the [Cua Driver 0.55.0 release](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.55.0) and verify the publisher's SHA256 and signature.
 2. Prepare the user’s interactive session for the OS.
-3. Use `agentstack-http-operator configure` to set up an operator capability for the dashboard installation. Reuse the capability if it is already configured. See [operator setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/global-delivery-client.en.md#operator-ui-access).
+3. The installer creates the operator capability. Run `agentstack-http-operator configure` yourself only when the installer reports that it could not create one. Reuse the capability if it is already configured. See [operator setup](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/global-delivery-client.en.md#operator-ui-access).
 4. Verify that `python -I -m agentstack_mail.screen_mcp --help` runs with the Python interpreter that will start the relay. If needed, set `AGENTSTACK_SCREEN_PYTHON` to the interpreter's absolute path. For launches and resumes from the dashboard, set it in the dashboard's environment.
 
 | OS | Driver command and requirements |
@@ -50,6 +50,8 @@ You can pass the same `tools` to `/api/jump` when resuming a Claude conversation
 | Linux | `cua-driver mcp`. Use the upstream Linux build in an X11 session or a KDE KWin session the driver supports. |
 
 Set `AGENTSTACK_CUA_DRIVER` to the executable's absolute path if it is missing from PATH. On WSL, use a WSL path such as `/mnt/c/…/cua-driver.exe`. The exposed tool definitions are pinned to the verified definitions from 0.55.0. Calls fail if the runtime version, input schema, or output schema differs. When updating, compare the pinned definitions with the driver's actual `tools/list`.
+
+For non-macOS, non-relay Claude children, View and Control cannot be selected if `cua-driver` is not defined in the user scope of `~/.claude.json` or the child's project. The UI shows the reason and points to `~/.claude.json` or `docs/computer-use.md`. Off can still Restart with current permissions even without that definition.
 
 The WSL relay uses standard stdio pipes. It needs WSL interop on the launch path and an interactive Windows login. Interop and distro lifetime follow WSL settings. Start your checks in Windows Terminal while logged in, unelevated, and using Limited.
 
@@ -83,6 +85,8 @@ If Antigravity CLI has Cua Driver directly enabled in global MCP settings, the l
 ## Check permissions after launch
 
 Computer use and Browser use appear in the cockpit's agent details and the phone Reader. When a launch record exists, the display uses the saved selection and shows the effective screen mode when it can verify the relay's launch generation. For Antigravity, any value that cannot be determined from the available records appears as `Unknown` with a reason.
+
+In ORRERY's agent details and the permission-change dialog, the browser recorded at launch (including ego lite) is shown as selected. Only the choices that Telemetry allows can be selected; hover a disabled choice to see why. When you change only the browser, the dialog also states the current browser setting (`Current browser setting is …`).
 
 For a running legacy Claude Code or Codex CLI agent without a launch record, Telemetry API 52 or later checks launch arguments and descendant processes for local Cua Driver, Codex Chrome DevTools, and explicit Claude Chrome flags. The display shows `Unknown` with a reason when the process, arguments, relay mode, or Claude flag cannot be verified. The displayed values describe the selected or observed tools. Check Chrome's connection and OS permissions separately.
 

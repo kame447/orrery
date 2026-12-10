@@ -331,6 +331,7 @@ PEER_RELAY_TIMEOUT_SECONDS = 35
 PEER_RELAY_SPAWN_TIMEOUT_SECONDS = 100
 PEER_RELAY_GET_TAILS = frozenset({
     "api/edge-messages",
+    "api/machine-resources",
     "view/history",
     "view/conversation",
     "view/conversation/preview",
@@ -348,6 +349,7 @@ PEER_RELAY_GET_TAILS = frozenset({
 })
 PEER_RELAY_POST_TAILS = frozenset({
     "api/agent-role",
+    "api/machine-resources/browsers/close",
     "view/conversation/document",
     "view/terminal/capability",
     "view/terminal/targets",
@@ -355,6 +357,7 @@ PEER_RELAY_POST_TAILS = frozenset({
     "view/terminal/prepare",
     "view/terminal/commit",
     "view/terminal/steer",
+    "view/terminal/queue",
     "view/terminal/file",
     "view/terminal/image",
     "view/terminal/cancel",
@@ -369,7 +372,9 @@ PEER_RELAY_POST_TAILS = frozenset({
 
 
 def peer_relay_timeout(method: str, tail: str) -> int:
-    """Only a spawn POST gets the launch-length wait."""
+    """Keep resource reads within the cockpit's polling window."""
+    if method in {"GET", "HEAD"} and tail == "api/machine-resources":
+        return 5
     return (
         PEER_RELAY_SPAWN_TIMEOUT_SECONDS
         if method == "POST" and tail == "view/spawn"
@@ -955,28 +960,40 @@ PREFS_MAX_KEYS = 200
 MAIL_LAYOUT_VERSION_KEY = "oc-mail-layout-v1"
 MINI_NETWORK_DEFAULT_VERSION_KEY = "oc-mini-network-default-v1"
 MINI_DEFAULTS_VERSION_KEY = "oc-mini-defaults-migrated"
-MINI_DEFAULTS_VERSION = "2026-12-07"
+MINI_DEFAULTS_VERSION = "2026-12-10"
+MINI_DEFAULTS_PREVIOUS_VERSION = "2026-12-07"
 MINI_APPEARANCE_KEY = "oc-mini-appearance-v1"
 MINI_PHYSICS_KEY = "oc-telemetry-netparams"
 # Mirrors MINI_APPEARANCE_RANGES in orrery_view.js and
 # TELEMETRY_MINI_PHYSICS_DEFAULTS in cockpit.html.
-OLD_MINI_APPEARANCE_DEFAULTS = {
+OLDER_MINI_APPEARANCE_DEFAULTS = {
     "haloWidth": 7, "haloOpacity": 12, "coreWidth": 1, "opacityFloor": 50,
     "nodeSize": 100, "nameSize": 9, "ringGap": 4,
 }
-NEW_MINI_APPEARANCE_DEFAULTS = {
-    "haloWidth": 7, "haloOpacity": 26, "coreWidth": 0.5, "opacityFloor": 56,
-    "nodeSize": 135, "nameSize": 11, "ringGap": 0,
-}
-OLD_MINI_PHYSICS_DEFAULTS = {
+OLDER_MINI_PHYSICS_DEFAULTS = {
     "NSIZE": 13, "L": 110, "LWMUL": 1, "KR": 2600, "GR": 0.012, "KS": 0.012,
     "FRAME": 0.25, "MGAP": 72, "MREPEL": 0.008, "MCOHESION": 0.14,
     "XLEN": 1.6, "XSPRING": 0.25,
 }
-NEW_MINI_PHYSICS_DEFAULTS = {
+MINI_APPEARANCE_DEFAULTS_2026_12_07 = {
+    "haloWidth": 7, "haloOpacity": 26, "coreWidth": 0.5, "opacityFloor": 56,
+    "nodeSize": 135, "nameSize": 11, "roleSize": 100, "ringGap": 0,
+    "workingRingSpeed": 65,
+}
+MINI_PHYSICS_DEFAULTS_2026_12_07 = {
     "NSIZE": 18, "L": 205, "LWMUL": 0.9, "KR": 8000, "GR": 0.043, "KS": 0,
     "FRAME": 0.3, "MGAP": 0, "MREPEL": 0, "MCOHESION": 0.02,
     "XLEN": 1.3, "XSPRING": 0.15,
+}
+MINI_APPEARANCE_DEFAULTS = {
+    "haloWidth": 7, "haloOpacity": 26, "coreWidth": 0.5, "opacityFloor": 56,
+    "nodeSize": 95, "nameSize": 11, "roleSize": 90, "ringGap": 0,
+    "workingRingSpeed": 48,
+}
+MINI_PHYSICS_DEFAULTS = {
+    "NSIZE": 19, "L": 215, "LWMUL": 0.9, "KR": 8200, "GR": 0.031, "KS": 0.055,
+    "FRAME": 1.3, "MGAP": 140, "MREPEL": 0.01, "MCOHESION": 0.23,
+    "XLEN": 2.4, "XSPRING": 0.4,
 }
 
 
@@ -1084,17 +1101,31 @@ def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
         migrated = dict(prefs)
         # The physics key is local-only in the current prefs whitelist; the
         # client migrates it too. Keep it here so a whitelist change is safe.
+        if prefs.get(MINI_DEFAULTS_VERSION_KEY) != MINI_DEFAULTS_PREVIOUS_VERSION:
+            for key, old_defaults, new_defaults in (
+                (MINI_APPEARANCE_KEY, OLDER_MINI_APPEARANCE_DEFAULTS,
+                 MINI_APPEARANCE_DEFAULTS_2026_12_07),
+                (MINI_PHYSICS_KEY, OLDER_MINI_PHYSICS_DEFAULTS,
+                 MINI_PHYSICS_DEFAULTS_2026_12_07),
+            ):
+                raw = migrated.get(key)
+                if isinstance(raw, str):
+                    replaced = _migrate_saved_defaults(raw, old_defaults, new_defaults)
+                    if replaced != raw:
+                        migrated[key] = replaced
+            if migrated.get("oc-mini-view") == "network":
+                migrated["oc-mini-view"] = "telemetry"
         for key, old_defaults, new_defaults in (
-            (MINI_APPEARANCE_KEY, OLD_MINI_APPEARANCE_DEFAULTS, NEW_MINI_APPEARANCE_DEFAULTS),
-            (MINI_PHYSICS_KEY, OLD_MINI_PHYSICS_DEFAULTS, NEW_MINI_PHYSICS_DEFAULTS),
+            (MINI_APPEARANCE_KEY, MINI_APPEARANCE_DEFAULTS_2026_12_07,
+             MINI_APPEARANCE_DEFAULTS),
+            (MINI_PHYSICS_KEY, MINI_PHYSICS_DEFAULTS_2026_12_07,
+             MINI_PHYSICS_DEFAULTS),
         ):
             raw = migrated.get(key)
             if isinstance(raw, str):
                 replaced = _migrate_saved_defaults(raw, old_defaults, new_defaults)
                 if replaced != raw:
                     migrated[key] = replaced
-        if migrated.get("oc-mini-view") == "network":
-            migrated["oc-mini-view"] = "telemetry"
         migrated[MINI_DEFAULTS_VERSION_KEY] = MINI_DEFAULTS_VERSION
         prefs = migrated
     return prefs
@@ -2253,9 +2284,14 @@ class SessionBridgeManager:
         steer = message_type == 'steer-prompt'
         submit = steer or message_type == 'submit-prompt'
         interrupt = message_type == 'interrupt'
+        mode = 'steer' if steer else None
         if message_type == 'submit-prompt' and 'mode' in payload:
-            await send_error(peer, None, 'unsupported input mode')
-            return
+            from pane_submission import QUEUE_MODES
+
+            mode = payload['mode']
+            if not isinstance(mode, str) or mode not in QUEUE_MODES:
+                await send_error(peer, None, 'unsupported input mode')
+                return
         ack = payload.get('inputAck') if submit or interrupt or message_type == 'input' else None
         if (submit or interrupt or ack is not None) and (not isinstance(ack, str) or not re.fullmatch(r'[0-9]{1,16}:[0-9]{1,12}', ack)):
             await send_error(peer, None, "invalid input receipt request")
@@ -2304,18 +2340,22 @@ class SessionBridgeManager:
             status = 'refused'
             diagnostics = {'reason': 'target-or-prompt-invalid'}
             receipts = None
-            if steer:
+            if mode is not None:
                 from pane_submission import plain_steer_text
 
                 fields = {'type', 'paneId', 'session', 'incarnation', 'inputAck', 'data',
                           'mail_instance_id', 'mail_agent_id'}
+                if not steer:
+                    fields.add('mode')
                 if (set(payload) - fields or payload.get('session') != session
                         or payload.get('incarnation') != bridge._incarnation or not plain_steer_text(data)):
                     await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id,
                                               status='refused', reason='invalid-steer-input'))
                     return
-                fingerprint = (session, pane_id, bridge._incarnation, hashlib.sha256(data.encode('utf-8')).digest())
-                receipts = self._steer_receipts.setdefault(id(peer), {})
+                fingerprint = (mode, session, pane_id, bridge._incarnation, hashlib.sha256(data.encode('utf-8')).digest())
+                if mode != 'queue-status':
+                    receipts = self._steer_receipts.setdefault(id(peer), {})
+            if receipts is not None:
                 if ack in receipts:
                     original, receipt = receipts[ack]
                     if original != fingerprint:
@@ -2342,8 +2382,8 @@ class SessionBridgeManager:
                 args = () if interrupt else (data,)
                 diagnostics.clear()
                 options = {'diagnostics': diagnostics, 'valid': current} if submit else {} if interrupt else {'acknowledge': True}
-                if steer:
-                    options['mode'] = 'steer'
+                if mode is not None:
+                    options.update(mode=mode, valid=current)
                 try:
                     if isinstance(target, FreshPaneBoundary):
                         proofs = bridge._fresh_peer_proofs.get(peer)
@@ -2361,9 +2401,10 @@ class SessionBridgeManager:
                 reason = None if status == 'accepted' else diagnostics.get('reason') or status
                 candidate = diagnostics.get('detail')
                 detail = candidate if isinstance(candidate, str) and re.fullmatch(r'[a-z][a-z-]{0,31}', candidate) else None
-                log_agent_action(message_type, session, status,
-                                 reason + ':' + detail if isinstance(reason, str) and detail else reason,
-                                 input_state=diagnostics.get('input_state') if status == 'refused' else None)
+                if mode != 'queue-status':
+                    log_agent_action(message_type, session, status,
+                                     reason + ':' + detail if isinstance(reason, str) and detail else reason,
+                                     input_state=diagnostics.get('input_state') if status == 'refused' else None)
             ack_payload = dict(type='input-ack', id=ack, paneId=pane_id, status=status)
             # A refusal without its reason reads as silence in the cockpit; the
             # operator needs the same reason the log keeps.
@@ -3645,7 +3686,7 @@ async def conversation_full_read(request, name, query, cursor, limit, polls, sta
         polls.remember(name,current,result,signature,checked,digest,provider=provider,fingerprint=fingerprint)
     for index,event in enumerate(result['events']):
         event=recorded_mail(event);result['events'][index]=event
-    empty=(cursor is not None and query.get('before') is None and not result['events']
+    empty=(cursor is not None and query.get('before') is None and not result['events'] and not result.get('queue_events')
            and not result.get('has_newer'))
     return dict(result,provider=provider),empty
 
@@ -3754,20 +3795,24 @@ async def conversation_reference(request: web.Request, *, reveal: bool = False) 
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
              'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
     try:
-        thumbnail=mobile=False
+        thumbnail=mobile=html=False
         if reveal:
             if request.query:raise PreviewUnavailable('invalid_query')
             payload=await request.json()
-            if not isinstance(payload,dict) or set(payload)!={'ref'}:raise PreviewUnavailable('invalid_query')
+            if (not isinstance(payload,dict) or set(payload) not in ({'ref'},{'ref','html'})
+                    or payload.get('html',True) is not True):raise PreviewUnavailable('invalid_query')
             ref=payload['ref']
+            html=payload.get('html',False)
         else:
-            if (set(request.query)-{'ref','thumbnail','mobile'}
+            if (set(request.query)-{'ref','thumbnail','mobile','html'}
                     or len(request.query.getall('ref',[]))!=1
-                    or any(request.query.getall(key,['1'])!=['1'] for key in ('thumbnail','mobile'))):
+                    or any(request.query.getall(key,['1'])!=['1'] for key in ('thumbnail','mobile','html'))
+                    or ('html' in request.query and ('mobile' not in request.query or 'thumbnail' in request.query))):
                 raise PreviewUnavailable('invalid_query')
             ref=request.query['ref']
             thumbnail=request.query.get('thumbnail')=='1'
             mobile=request.query.get('mobile')=='1'
+            html=request.query.get('html')=='1'
         if not isinstance(ref,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',ref):raise PreviewUnavailable('invalid_reference')
         # Fresh has only a public text projection. Never bypass it by discovering
         # provider paths through another runtime route.
@@ -3775,10 +3820,12 @@ async def conversation_reference(request: web.Request, *, reveal: bool = False) 
         store=request.app[CONVERSATION_REFERENCES_KEY]
         name=store.owner(ref)
         row=await conversation_bound_row(request,name)
-        result=await asyncio.to_thread(store.read,ref,row,reveal=reveal,thumbnail=thumbnail,mobile=mobile)
+        result=await asyncio.to_thread(store.read,ref,row,reveal=reveal,thumbnail=thumbnail,mobile=mobile,
+                                       **({'html':True} if html else {}))
         current=await conversation_bound_row(request,name)
         if conversation_binding(row)!=conversation_binding(current):raise PreviewUnavailable('reference_expired')
         if reveal:
+            if html:return web.json_response({'ok':True,'path':str(result)},headers=headers)
             # Same file-manager adapter as existing reveal-path, never serves
             # bytes and never accepts a browser path. Explicit click only.
             await asyncio.to_thread(reveal_in_finder,result)
@@ -4225,6 +4272,8 @@ def log_agent_action(action, recipient, status, reason, *, input_state=None):
     state = _input_state_for_log(input_state)
     if state is not None:
         record['input_state'] = state
+    if action in ('submit-prompt', 'steer-prompt'):
+        record['timestamp'] = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
     print('[orrery action] ' + json.dumps(record, ensure_ascii=True), file=sys.stderr, flush=True)
 
 
@@ -5894,7 +5943,7 @@ Start-Process -FilePath ([Console]::In.ReadToEnd()) -ErrorAction Stop
 """
 
 
-def launch_url(url: str) -> None:
+def launch_url(url: str, *, use_wslview: bool = True) -> None:
     """Hand a web URL to the OS default browser (Windows' browser under WSL)."""
     kind = host_kind()
     if kind == "mac":
@@ -5902,7 +5951,7 @@ def launch_url(url: str) -> None:
     elif kind == "wsl":
         if problem := wsl_interop_problem():
             raise OSError(problem)
-        wslview = shutil.which("wslview")
+        wslview = shutil.which("wslview") if use_wslview else None
         powershell = windows_powershell()
         if wslview:
             try:
@@ -6040,6 +6089,20 @@ def windows_path(path: pathlib.Path) -> str:
     if done.returncode != 0 or not converted:
         raise OSError(f"wslpath -w failed: {done.stderr.strip()[:300] or done.returncode}")
     return converted
+
+
+def regular_html(path: pathlib.Path) -> bool:
+    return path.suffix.lower() == '.html' and not path.is_symlink() and path.is_file()
+
+
+def open_pane_path(path: pathlib.Path) -> str:
+    if not regular_html(path):
+        return reveal_in_finder(path)
+    if host_kind() == 'wsl':
+        launch_url(windows_path(path), use_wslview=False)
+    else:
+        launch_url(str(path))
+    return 'html'
 
 
 # Claude Code shortens a long path to fit its pane, with one "…" standing for
@@ -6359,13 +6422,7 @@ FILE_MANAGER_NAMES = {"mac": "Finder", "wsl": "Explorer", "linux": "the file man
 
 
 async def reveal_path(request: web.Request) -> web.Response:
-    """Reveal a filesystem path printed in a cockpit pane in Finder.
-
-    Accepts absolute or ~-relative paths that exist; never executes them and
-    never opens them with an application (that is what the path's own app
-    association would do): a file, a bundle or a link is selected in its
-    folder, a plain folder opens.
-    """
+    """Open a regular HTML file or reveal an existing absolute or home-relative path."""
     try:
         payload = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -6408,9 +6465,9 @@ async def reveal_path(request: web.Request) -> web.Response:
             status=409,
         )
     path = matches[0]
-    manager = FILE_MANAGER_NAMES.get(host_kind(), "the file manager")
+    manager = "the browser" if regular_html(path) else FILE_MANAGER_NAMES.get(host_kind(), "the file manager")
     try:
-        kind = await asyncio.to_thread(reveal_in_finder, path)
+        kind = await asyncio.to_thread(open_pane_path, path)
     except RevealUnavailable as exc:
         # The cockpit shows `show` for the person to open by hand.
         return web.json_response(
@@ -7420,6 +7477,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
     "protected_folders.js", "context_rotation.js", "travel_mode.js",
+    "machine_resources.js", "machine_resources.css",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
@@ -7525,7 +7583,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     async def mobile_viewport(bridge, pane_id, cols, rows, holder):
         return await app[BRIDGE_MANAGER_KEY].remote_viewport(bridge, pane_id, cols, rows, holder)
     coordinator = install_routes(app, InputCoordinator(PaneResolver(app[TMUX_BIN_KEY]), mobile_bridge,
-        viewport=mobile_viewport,
+        viewport=mobile_viewport,audit=log_agent_action,
         enabled=mobile_input_enabled,image_workspace=mobile_image_workspace,
         approval_for=lambda bridge: approval_coordinator(SimpleNamespace(app=app),bridge),
         session_controls=session_controls))

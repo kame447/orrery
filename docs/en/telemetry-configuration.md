@@ -71,14 +71,14 @@ The installer saves and preserves these values across routine updates. Under lau
 | `AGENTSTACK_DASHBOARD_ALLOWED_ORIGINS` | empty | Additional fixed HTTP(S) origins allowed by the legacy dashboard, separated by ASCII spaces; see below |
 | `AGENTSTACK_MAIL_DB` | `~/.agentstack/mail/storage.sqlite3` | ORRERY Mail SQLite database |
 | `AGENTSTACK_MAIL_ENV` | `~/.agentstack/mail/.env` | Compatibility bearer reference for a standalone dashboard. The installer renders it explicitly for services |
-| `AGENTSTACK_MAIL_HTTP_BEARER_MODE` | `disabled` | Do not add a legacy Authorization header |
+| `AGENTSTACK_MAIL_HTTP_BEARER_MODE` | `auto` (`install.sh` writes `disabled` in `env.sh`) | `disabled` omits any legacy Authorization header |
 | `AGENTSTACK_PROJECT_KEY` | unset | Initial working folder (in new **instance scope**, seeds the canonical project row, initial protected folder, and default `logs/` root; in legacy **project scope**, selects the Mail project namespace) |
 | `AGENTSTACK_VAULT` | unset | Fallback when no project key exists, and Obsidian-link hint for Output items inside the vault |
 | `AGENTSTACK_DELIVERABLE_ROOTS` | unset | `:`-separated roots recursively scanned for `LOG_*.md`. Defaults to the project's `logs/` |
 | `AGENTSTACK_LANG` | browser language | Override the murmur language with `ja` / `en` |
 | `AGENTSTACK_MURMUR` | enabled | Set to `off` to disable murmur bubbles |
 | `AGENTSTACK_LABEL_PREFIX` | `org.agentstack` | launchd label prefix |
-| `AGENTSTACK_TERMINAL` | `auto` | `ghostty / iterm / terminal / none` |
+| `AGENTSTACK_TERMINAL` | `auto` | `ghostty / iterm / terminal / wt / none`. `wt` is Windows Terminal on WSL2 (`auto` selects it when `wt.exe` is visible in WSL2) |
 | `AGENTSTACK_HOOKS_DIR` | `~/.agentstack/hooks` | Root for hooks and the default spawn script |
 | `AGENTSTACK_RUNTIME_DIR` | `~/.agentstack/runtime` | Tokens, annotations, session index, child / watcher state |
 | `AGENTSTACK_MAIL_HOME` | `~/.agentstack/mail` | Signal-data root |
@@ -86,7 +86,7 @@ The installer saves and preserves these values across routine updates. Under lau
 | `AGENTSTACK_PORTRAITS_DIR` | unset | Private PNG overlay directory |
 | `AGENTSTACK_CUSTOM_PORTRAITS` | unset | Agent-name → portrait-key JSON |
 | `AGENTSTACK_SPAWN_SCRIPT` | `$AGENTSTACK_HOOKS_DIR/spawn_child.sh` | NEW AGENT launcher |
-| `AGENTSTACK_SPAWN_DIRS` | `~` | `:`-separated spawn-directory presets |
+| `AGENTSTACK_SPAWN_DIRS` | `[project key, "~"]` (`~` in fresh mode) | `:`-separated spawn-directory presets |
 | `AGENTSTACK_SPAWN_ROOTS` | `$HOME` | `:`-separated roots allowed for directory typeahead |
 | `AGENTSTACK_CLAUDE_MODELS` | unset | `,`-separated explicit dashboard Claude model override |
 | `AGENTSTACK_CODEX_MODELS` | `unset` | `,`-separated dashboard Codex model allowlist |
@@ -96,16 +96,9 @@ The installer saves and preserves these values across routine updates. Under lau
 
 Path values expand `~`. An empty string is treated as unset. An invalid integer `AGENTSTACK_PORT` falls back to `8770`.
 
-Set `AGENTSTACK_GEMINI_STANDALONE_SANDBOX` in the environment that starts the
-Dashboard process, or add a literal assignment such as
-`export AGENTSTACK_GEMINI_STANDALONE_SANDBOX=on` to the installed `env.sh`.
-A nonempty process value takes precedence on launch and resume.
+`AGENTSTACK_GEMINI_STANDALONE_SANDBOX` can be persisted into `env.sh`, launchd / systemd, and `install-state.json` via `scripts/install.sh --gemini-standalone-sandbox on|off|inherit`, and is preserved across ordinary reinstalls. When set in the environment that starts the Dashboard process, a nonempty process value takes precedence.
 
-The Dashboard service starts through launchd on macOS and through the service
-launcher on Linux and WSL, so it does not read `~/.zshrc` or `~/.bashrc`. For the
-Dashboard service, add a literal `export` assignment to the installed `env.sh`.
-The installer does not save this variable. Rerunning `scripts/install.sh` regenerates `env.sh`,
-so add the assignment again afterward if you use the file.
+The Dashboard service starts through launchd on macOS and through the service launcher on Linux and WSL, so it does not read `~/.zshrc` or `~/.bashrc`. To change the default for the Dashboard service, run `scripts/install.sh --gemini-standalone-sandbox on|off|inherit`.
 
 The murmur language is selected in the order `?lang=ja` / `?lang=en`, `AGENTSTACK_LANG`, then browser `navigator.language` / `navigator.languages`. A Japanese `ja` locale selects Japanese; all others select English. `?murmur=on` / `?murmur=off` overrides the service default for that URL only, while `AGENTSTACK_MURMUR=off` disables bubbles as the service default. A viewer can also switch murmurs on or off from the dashboard's `SETTINGS` › DISPLAY; that choice is stored in the browser (precedence: URL, then the browser's stored choice, then the service default). To apply `AGENTSTACK_LANG` or `AGENTSTACK_MURMUR` to a resident service, rerun the installer after setting it.
 
@@ -310,7 +303,7 @@ These variables change `spawn_child.sh` and `agentstack-preregister-child` behav
 | `AGENTSTACK_CODEX_CHILD_CONFIG_OVERLAY` | unset | Absolute path to a TOML fragment overlaid on every macOS/Linux Codex child's `config.toml`, persisted by installer `--codex-child-overlay <path>` |
 | `AGENTSTACK_CODEX_NETWORK` | `on` | Allows network access inside `workspace-write` via `-c sandbox_workspace_write.network_access=true`. With `--codex-network off`, Codex's own configuration applies |
 | `AGENTSTACK_CHILD_DEFAULT_TOOLS` | empty | Tools for new Claude, Codex, dsh and Hermes launches via CLI or standard `/api/spawn`. The common list can include provider overrides such as `;dsh=`. Explicit base/tools/MCP profiles take precedence. [Installer defaults](delegation.md#installer-defaults) |
-| `efficient-file-io:on` | off | Add this item to `AGENTSTACK_CHILD_DEFAULT_TOOLS` in `env.sh` for standard Claude Code, Codex, Antigravity, dsh and Hermes launches. It adds startup guidance for reading files in groups and reserving all targets before scripted batch edits. Choose per launch using **Efficient file reads and edits** in New Agent, `--tools efficient-file-io:on` or `--tools efficient-file-io:off` on the CLI, or the boolean `tools.efficient_file_io` in the API. Antigravity reads the common default. |
+| `efficient-file-io:on` | off | To enable this by default for standard Claude Code, Codex, Antigravity, dsh and Hermes launches, add this item to `AGENTSTACK_CHILD_DEFAULT_TOOLS` in `env.sh`. It adds startup guidance for reading files in groups and reserving all targets before scripted batch edits. In the dashboard, toggle **Settings → Experimental → Efficient file reads and edits**. This setting overrides the launcher default for subsequent supported local launches. Choose per launch using `--tools efficient-file-io:on` or `--tools efficient-file-io:off` on the CLI, or the boolean `tools.efficient_file_io` in the API. Antigravity reads the common default. |
 | `AGENTSTACK_CODEX_ADD_DIRS` | unset | Additional writable roots for Codex children (`:`-separated), persisted by `--codex-add-dirs` |
 | `AGENTSTACK_WORKTREE_ROOT` | `$AGENTSTACK_HOME/worktrees` | Persistent root for new isolated worktrees; override and persist it by setting the variable when running the installer |
 | `AGENTSTACK_CLAUDE_CHILD_CHROME` | unset | `1` makes `spawn_child.sh` start Claude children with `--chrome` (Claude in Chrome). Unset or `0` means inherit (the launch command is unchanged). The CLI `--claude-chrome` takes precedence. Ignored for Codex children. [Details](delegation.md#claude-children-and-browser-control-claude-in-chrome) |
@@ -325,7 +318,7 @@ The child sandbox setting applies when a new process starts, including on suppor
 | Claude Code | Disables the Bash sandbox | Enables the Claude Code sandbox |
 | Codex CLI | `danger-full-access` | `workspace-write` |
 | Antigravity CLI | `accept-edits`, terminal sandbox off, adds `command(*)` to the allow list | Requests `auto` and terminal sandboxing |
-| dsh | `danger-full-access` | `workspace-write` |
+| dsh | Ignores `AGENTSTACK_CHILD_SANDBOX`; defaults to `workspace-write` | Ignores `AGENTSTACK_CHILD_SANDBOX`; defaults to `workspace-write` |
 | Hermes | Uses the local terminal backend | Uses the backend configured in Hermes. Isolation requires a backend such as Docker |
 
 Legacy parented Codex launches and resumes use `AGENTSTACK_CODEX_CHILD_APPROVAL` with either sandbox setting. Parented Codex in explicit fresh mode uses `AGENTSTACK_CODEX_APPROVAL` from the launch process environment. [Approval by launch and resume route](launchers.md#codex-specific-startup)
@@ -371,9 +364,9 @@ Normally, use paths generated by the installer. Change these only when operating
 | `AGENTSTACK_ENV_FILE` | unset | Additional env file read by `agentstack-preregister-child` / `agentstack-reregister` before standard `env.sh` |
 | `AGENTSTACK_CLAUDE_JSON` | `~/.claude.json` | Source used to read an existing ORRERY Mail server name when creating Claude-child MCP configuration |
 | `AGENTSTACK_MANAGED_AGENTS_FILE` | `$AGENTSTACK_RUNTIME_DIR/managed_agents.txt` | Agent-name list managed by title / spawn / cleanup helpers |
-| `AGENTSTACK_MCP_HEALTH_URL` | derived from `AGENTSTACK_MCP_URL` | Liveness endpoint for `session-start-reminder.sh` |
+| `AGENTSTACK_MCP_HEALTH_URL` | unset | Liveness endpoint called by `session-start-reminder.sh` only when explicitly set (when unset, it POSTs MCP `health_check` to `AGENTSTACK_MCP_URL`) |
 | `AGENTSTACK_MCP_PROXY` | `$AGENTSTACK_HOME/integrations/codex_app/plugin/scripts/run-mcp.sh` | Authenticated stdio proxy runner for each spawned child |
-| `AGENTSTACK_PREREGISTER_CHILD` | `$AGENTSTACK_HOME/bin/agentstack-preregister-child` | Helper used by `/delegate` to generate a child-owned token |
+| `AGENTSTACK_PREREGISTER_CHILD` | `$AGENTSTACK_HOME/bin/agentstack-preregister-child` | Helper referenced in `/delegate`'s `SKILL.md` instructions to generate a child-owned token (not read directly by runtime scripts) |
 | `AGENTSTACK_MAIL_WATCHER_SESSION` | `mail-watcher` | Name of the watcher tmux session started / reused by launchers |
 | `AGENTSTACK_MAIL_WATCHER_LOCK_DIR` | `$AGENTSTACK_RUNTIME_DIR/mail-watcher.lock` (per user) | Single-instance lock dir for the watcher. If this, `_PIDFILE`, or `_HEARTBEAT` points at a path owned by another user (the file, or a symlink's target, included), the watcher writes nothing, stops, and logs how to fix it |
 | `AGENTSTACK_MAIL_WATCHER_PIDFILE` | `watcher.pid` in the lock dir | Pidfile used by the dashboard to identify the real process of a non-launchd watcher |
@@ -385,7 +378,7 @@ Normally, use paths generated by the installer. Change these only when operating
 
 Notifications are typed directly into the recipient's input field. With several children running, progress reports can interrupt a conversation between a person and the parent. Setting `AGENTSTACK_MAIL_NOTIFY_MIN_IMPORTANCE=high` prevents `normal` and lower messages from interrupting. **The mail is not deleted.** The signal remains, and the next `fetch_inbox` reads it normally. This removes the right to interrupt, not the right to arrive. To receive completion reports reliably, instruct the child to send them with `importance="high"`; `/delegate` does this by default.
 
-The watcher picks up signals from fswatch events and catches missed ones with a recovery scan. On Linux (WSL included), fswatch adds inotify's recursive watches itself, so a signal written into a recipient folder before that folder's new watch is in place is not reported (a known inotify(7) limitation). The recipient folder is removed after each delivery and recreated by the next message, so on WSL most notifications used to wait for the 30-second scan. On Linux the recovery scan now runs every 2 seconds, so these arrive within seconds; macOS (FSEvents) stays at 30 seconds. The retry interval for the same message stays 30 seconds whatever the scan interval. A half-written signal that does not parse as JSON is neither delivered nor recorded; it is left for the next scan.
+The watcher picks up signals from `fswatch` events on macOS and `inotifywait` events on Linux (including WSL), and catches missed ones with a recovery scan. Recipient folders are kept after delivery. On Linux (including WSL), the recovery scan runs every 2 seconds so signals written before a new recipient folder's watch is in place arrive promptly; macOS (FSEvents) runs at 30 seconds. The retry interval for the same message stays 30 seconds whatever the scan interval. A half-written signal that does not parse as JSON is neither delivered nor recorded; it is left for the next scan.
 
 If `AGENTSTACK_MCP_PROXY` is missing, spawn itself continues, but the child falls back to the shared endpoint and must provide its owner token explicitly for authentication. Normally, restore the proxy payload by rerunning `./scripts/install.sh` rather than replacing the path.
 
@@ -537,13 +530,15 @@ An existing installation's `dashboard/annotations.json` is migrated automaticall
 - On reinstall, move the old store into runtime before copying payloads. Failure to remove the old file after migration is only a warning; installation and annotations are preserved
 - Annotations are user state, retained by a normal uninstall and removed with the runtime directory only by `--purge-data`
 
-Input limits and retention rules for role / emoji / group are:
+Input limits and retention rules for role / group / task are (leading and trailing spaces are trimmed):
 
 - role: at most 40 characters
-- emoji: at most 8 characters
 - group: at most 24 characters
+- task: at most 200 characters (a display-only override; clearing it restores the registered description, and Mail registration never changes)
 
-An entry is retained when any of role / emoji / group is present. It is removed only when all three are empty, so a group-only annotation is saved. Dashboard spawn passes role / group and leaves emoji empty.
+An entry is retained when any of role / group / task is present. It is removed only when all three are empty, so a group-only annotation is saved. Dashboard spawn passes role / group.
+
+Role emoji are no longer used. `emoji` is accepted for compatibility with older clients but is never stored or displayed. An `emoji` left in a saved record is ignored when read and dropped the next time that agent's annotation is written; there is no migration step.
 
 ## Security boundary
 

@@ -130,7 +130,7 @@ CODEX_HOME="$HOME/.codex" \
 
 先に read-only の確認だけを行う場合は `--dry-run` を加えます。refresh は exact plugin が installed + enabled で、既存 local marketplace root が一致するときだけ、配置済み integration から snapshot を再構築して正規の `codex plugin add` を実行します。未導入または disabled なら理由付きで skip し、plugin を自動導入・有効化しません。別 marketplace、registry 読取失敗、または CLI が選んだ cache payload の hooks / runner / recorder 不一致はエラーです。
 
-この経路は env、plist、service、install-state を再構成しません。**full installer の `--no-service` は純粋な plugin refresh の代用ではありません。** refresh 後は Codex の `/hooks` で AgentStack の lifecycle hooks を review・承認し、その後に新しい Codex process / thread で SessionStart の ID 対応を確認してください。既に起動中の子で SessionStart が再発火することは保証しません。
+この経路は env、plist、service、install-state を再構成しません。**full installer の `--no-service` は純粋な plugin refresh の代用ではありません。** refresh 後は Codex の `/hooks` で AgentStack の hooks（lifecycle の 6 つと PreToolUse の 3 つ）を review・承認し、その後に新しい Codex process / thread で SessionStart の ID 対応を確認してください。既に起動中の子で SessionStart が再発火することは保証しません。
 
 `--no-service` の install を前面で動かす場合は、生成された runner を実行します。
 
@@ -166,11 +166,12 @@ launchd / supervised background の log はどちらも既定で次にありま�
 
 `SessionStart` / `SubagentStart` hook は、現在の `session_id` と必要なら `agent_id` を使って最初に `agentstack.bootstrap` を呼ぶよう additional context を渡します。最初の bootstrap が MCP process を一つの Bridge binding に固定し、その後の tool call では project key、agent 名、owner token を agent から受け取りません。
 
-proxy の公開 tool は次の10個です。
+proxy の公開 tool は次の11個です。
 
 - `bootstrap`
 - `fetch_inbox`
 - `send_message`
+- `reply_message`
 - `acknowledge_message`
 - `reserve_files`
 - `renew_reservations`
@@ -238,7 +239,7 @@ wake prompt に入るのは message ID、sender、subject だけです。message
 - owner token は private identity store に分離し、agent や dashboard snapshot へ公開しない
 - hook event と dashboard snapshot は field allowlist で検証
 - cold wake は固定 instruction と bounded metadata だけを渡し、stdout / stderr 診断は token pattern を redaction
-- headless wake が一時的に approve するのは上記9個の session-bound proxy tool だけで、shell、sandbox、他 MCP、global approval policy は変更しない
+- headless wake が一時的に approve するのは上記11個の session-bound proxy tool だけで、shell、sandbox、他 MCP、global approval policy は変更しない
 
 `--skip-git-check` は untrusted directory を一般に許可する option ではありません。git 管理外であることを確認済みの workspace に限定し、通常は trusted repository 内で task を開始してください。
 

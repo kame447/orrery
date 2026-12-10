@@ -514,7 +514,10 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
         mailRail.append(new FakeEl('header'), miniViewport); miniViewport.append(miniScroll); miniScroll.append(miniSvg);
         for (const el of [miniViewport, miniSvg, mailRail, appearancePanel]) byId.set(el.id, el);
         const docListeners = new Map();
+        const documentElement = new FakeEl('html');
+        documentElement.dataset.colorTheme = 'dark';
         const document = {{
+          documentElement,
           hidden: false, activeElement: null, head: new FakeEl('head'), body: new FakeEl('body'),
           getElementById: id => byId.get(id) || null,
           createElement: tag => {{
@@ -573,6 +576,7 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
+        sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -580,6 +584,7 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
         const summarizeSvg = () => ({{
           peerClass: miniSvg.classList.contains('peer-preview-graph'),
           clouds: miniSvg.querySelectorAll('.peer-cloud').map(el => el.dataset.machineName),
+          lineageClouds: [...new Set(miniSvg.querySelectorAll('.lineage-cloud').map(el => el.getAttribute('data-machine-id')))],
           labels: miniSvg.querySelectorAll('.peer-cloud-label').map(el => el.dataset.machineName),
           nodes: miniSvg.querySelectorAll('.orrery-agent').map(el => el.dataset.agent).sort(),
         }});
@@ -602,7 +607,7 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
         document.dispatchEvent(new sandbox.CustomEvent('oc:mini-view', {{ detail: {{ mode: 'network', depth: 1, mailLinks: 'keep' }} }}));
         const localOnlyFocus = summarizeSvg();
 
-        // 2) Remote agent 2 hops away + isolated 3rd machine: 1-hop Focus shows only node-a, 2-hop Focus & Hierarchy show only node-a & node-b.
+        // 2) Focus includes machines by hop count. Lineage includes isolated agents in its own section.
         PF.setLiveSnapshot({{
           configured: true, synthetic: false,
           machines: [
@@ -635,7 +640,9 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
     res = subprocess.run([NODE, "-e", script], text=True, capture_output=True, timeout=20)
     assert res.returncode == 0, res.stderr
     data = json.loads(res.stdout)
-    for key in ("localOnlyHier", "localOnlyFocus", "filteredLocalFocus"):
+    assert data["localOnlyHier"]["lineageClouds"] == ["inst-a"]
+    assert data["localOnlyHier"]["nodes"] == ["LocalChild", "LocalCoord"]
+    for key in ("localOnlyFocus", "filteredLocalFocus"):
         view = data[key]
         assert view["peerClass"] is False, (key, view)
         assert view["clouds"] == ["node-a"] and view["labels"] == ["node-a"], (key, view)
@@ -646,8 +653,8 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
     assert "node-c" not in data["remoteFocus"]["clouds"]
     assert data["remoteFocus"]["nodes"] == ["LocalChild", "LocalCoord", "RemoteHop2"]
     assert data["remoteHier"]["peerClass"] is True
-    assert set(data["remoteHier"]["clouds"]) == {"node-a", "node-b", "node-c"}
-    assert set(data["remoteHier"]["labels"]) == {"node-a", "node-b", "node-c"}
+    assert data["remoteHier"]["lineageClouds"] == ["inst-a"]
+    assert data["remoteHier"]["nodes"] == ["IsolatedRemote", "LocalChild", "LocalCoord", "RemoteHop2"]
 
 
 def test_remote_minigraph_nodes_machine_ring_attributes_and_css(tmp_path):
@@ -767,7 +774,10 @@ def test_remote_minigraph_nodes_machine_ring_attributes_and_css(tmp_path):
         mailRail.append(new FakeEl('header'), miniViewport); miniViewport.append(miniScroll); miniScroll.append(miniSvg);
         for (const el of [miniViewport, miniSvg, mailRail, appearancePanel]) byId.set(el.id, el);
         const docListeners = new Map();
+        const documentElement = new FakeEl('html');
+        documentElement.dataset.colorTheme = 'dark';
         const document = {{
+          documentElement,
           hidden: false, activeElement: null, head: new FakeEl('head'), body: new FakeEl('body'),
           getElementById: id => byId.get(id) || null,
           createElement: tag => {{
@@ -879,6 +889,7 @@ def test_remote_minigraph_nodes_machine_ring_attributes_and_css(tmp_path):
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
+        sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -1218,7 +1229,13 @@ def test_hierarchy_active_pane_white_dot_local_and_remote():
             }}
           }}
           getAttribute(k) {{ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }}
-          hasAttribute(k) {{ return Object.prototype.hasOwnProperty.call(this.attrs, k); }}
+          hasAttribute(k) {{
+            if (k.startsWith('data-')) {{
+              const prop = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+              return Object.hasOwn(this.dataset, prop);
+            }}
+            return Object.hasOwn(this.attrs, k);
+          }}
           removeAttribute(k) {{ delete this.attrs[k]; }}
           toggleAttribute(k, on) {{ if (on) this.attrs[k] = ''; else delete this.attrs[k]; }}
           insertAdjacentHTML() {{}}
@@ -1273,7 +1290,10 @@ def test_hierarchy_active_pane_white_dot_local_and_remote():
         mailRail.append(new FakeEl('header'), miniViewport); miniViewport.append(miniScroll); miniScroll.append(miniSvg);
         for (const el of [miniViewport, miniSvg, mailRail, appearancePanel]) byId.set(el.id, el);
         const docListeners = new Map();
+        const documentElement = new FakeEl('html');
+        documentElement.dataset.colorTheme = 'dark';
         const document = {{
+          documentElement,
           hidden: false, activeElement: null, head: new FakeEl('head'), body: new FakeEl('body'),
           getElementById: id => byId.get(id) || null,
           createElement: tag => {{
@@ -1333,6 +1353,7 @@ def test_hierarchy_active_pane_white_dot_local_and_remote():
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
+        sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -1480,8 +1501,10 @@ def test_cloud_pill_monochrome_emoji_uses_machine_color(tmp_path):
         resetBtn.classList.add('mini-appearance-reset');
         appearancePanel.appendChild(resetBtn);
         const docListeners = new Map();
+        const documentElement = new FakeEl('html');
+        documentElement.dataset.colorTheme = 'dark';
         const document = {{
-          documentElement: {{ dataset: {{ colorTheme: 'dark' }} }},
+          documentElement,
           getElementById: id => ({{ orrery: miniSvg, miniGraphViewport: miniViewport, miniGraphScroll: miniScroll, miniGraphAppearance: appearancePanel }}[id] || null),
           createElement: tag => new FakeEl(tag),
           createElementNS: (_ns, tag) => new FakeEl(tag),
@@ -1499,8 +1522,8 @@ def test_cloud_pill_monochrome_emoji_uses_machine_color(tmp_path):
           addEventListener() {{}}, requestAnimationFrame: () => 1, cancelAnimationFrame() {{}},
           OC: {{
             agents: () => currentAgents,
-            activeAgent: () => 'LeadOne',
-            miniView: () => ({{ mode: 'orrery', depth: 2, mailLinks: 'keep' }}),
+            activeAgent: () => '',
+            miniView: () => ({{ mode: 'network', depth: 2, mailLinks: 'keep' }}),
             lineageParent: new Map(),
             lineageHue: new Map(),
             mailBacklog: () => [],

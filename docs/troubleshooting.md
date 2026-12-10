@@ -18,10 +18,11 @@ tmux list-sessions
 
 | カテゴリ | 主な症状とジャンプ先 |
 | --- | --- |
-| **起動・ポート・接続** | [ORRERY.app が offline page のまま](#orreryapp-が-offline-page-のまま) · [backend が起動しない](#backend-が起動しない) · [`pyte` が見つからない](#pyte-が見つからない) · [port `8791` が使用中](#port-8791-が使用中) · [Telemetry `:8770` に届かない](#orrery-telemetry-8770-に届かない) |
+| **起動・ポート・接続** | [ORRERY.app が offline page のまま](#orreryapp-が-offline-page-のまま) · [backend が起動しない](#backend-が起動しない) · [更新したのに backend が古い版のまま](#更新したのに-backend-が古い版のまま) · [`pyte` が見つからない](#pyte-が見つからない) · [port `8791` が使用中](#port-8791-が使用中) · [Telemetry `:8770` に届かない](#orrery-telemetry-8770-に届かない) |
 | **ターミナル・WebSocket・表示** | [roster は見えるが terminal が開かない](#roster-は見えるが-terminal-が一切開かない) · [特定 tile だけ開かない](#特定の-roster-tile-だけ-terminal-が開かない) · [折り返し幅が変わる](#terminal-の折り返し幅が変わる) · [terminal が空 / xterm 不読込](#terminal-が空または-xterm-が読み込まれない) · [WebSocket が切断を繰り返す](#websocket-が切断を繰り返す) · [Split が tmux pane を増やさない](#split-が-tmux-pane-を増やさない) |
 | **操作・送信・外部アプリ** | [prompt が送信されない](#prompt-が送信されない) · [Ghostty が開かない](#ghostty-が開かない) · [履歴が残る／消えない](#履歴が残る消えない) |
 | **権限・ブラウザ・UI 状態** | [Computer use が選べない](#computer-use-unavailable) · [My Browser につながらない](#my-chrome-unavailable) · [mail が表示されない](#mail-が表示されない) · [NETWORK の `?` / `!` が見えない](#network-で介入待ちの----が見えない) · [cockpit の動きが出ない](#cockpit-の動きが出ない) |
+| **更新で直る症状** | [しばらく触らないと `Terminal connection timed out`・agent の端末から起動すると tmux が見えない・更新後に package が足りない](#更新で直る症状) |
 
 ---
 
@@ -53,7 +54,7 @@ dependency を再確認:
 
 ```bash
 bridge/.venv/bin/python -m pip install -r bridge/requirements.txt
-bridge/.venv/bin/python -c "import aiohttp, websockets, PIL, pyte"
+bridge/.venv/bin/python -c "import aiohttp, websockets, PIL, pyte, zstandard"
 ```
 
 backend は Python 3.11 以上が必要です。`bridge/.venv/bin/python --version` で確認してください。古い場合は [Python 環境を作り直します](install.md#repository-と-python-環境)。
@@ -88,7 +89,7 @@ bridge/.venv/bin/python bridge/orrery_backend.py --port 8801
 open http://127.0.0.1:8801/cockpit.html
 ```
 
-`ORRERY.app` の URL は `:8791` 固定なので、変更 port には追随しません。
+macOS 版 `ORRERY.app` の URL は `:8791` 固定なので、変更 port には追随しません。Windows 版 `ORRERY.app` は `ORRERY_WSL_PORT`（`1`〜`65535`）で port を指定できます。
 
 ## ORRERY Telemetry `:8770` に届かない
 
@@ -179,18 +180,60 @@ export ORRERY_PROJECT_KEY=/absolute/path/to/your/project
 
 DB 不在や schema error は backend 全体を停止しません。mail route だけが `ok:false` を返します。
 
+## 更新で直る症状
+
+次の症状は、ORRERY を最新にすると直ります（[更新する](install.md#5-更新する)）。
+
+| 症状 | 原因 | 今の版の動き |
+| --- | --- | --- |
+| 画面を 30 秒以上触らないと、次の操作で `Terminal connection timed out` と出る | aiohttp 3.14.2・3.14.3 の不具合 | `bridge/requirements.txt` がこの 2 つの版を除きます。更新で既存 venv のパッケージを更新します |
+| agent の端末から ORRERY を起動すると、terminal が開かない、または一覧が空になる | 起動元の端末から `TMUX` や `LC_ALL` を引き継ぎ、終了した tmux を見ていた | 起動時にこれらを外します。保存したインストール先と tmux の保存先はそのまま使います |
+| 更新のあと、新しく足された Python package が見つからない | `bridge/requirements.txt` の変更が既存 venv に反映されていない | `scripts/update.sh` は `bridge/requirements.txt` が変わっていれば既存 venv 内でパッケージを更新します |
+
+## 更新したのに backend が古い版のまま
+
+checkout を新しい版に切り替えても、起動中の backend はそのまま古い版で動き続けることがあります。その機械の agent へ別の機械の cockpit から送ると、次のように断られます。
+
+```text
+Not sent to <名前>@<機械> (Remote relay on <機械> refused: the remote terminal could not accept input)
+```
+
+断っているのは送り先の機械の backend で、その機械の backend が古い版のまま動いているためです。
+
+確認:
+
+1. その機械で `/telemetry/health` の `commit` と checkout の HEAD を比べます。
+
+```bash
+curl -s http://127.0.0.1:8791/telemetry/health
+git -C <repo> rev-parse HEAD
+```
+
+2. `backend_lifecycle.py status` は同じ 2 つを比べ、`stale`（古い）・`current`（一致）・`unverified`（root か runtime が合わず判定できない）を返します。
+
+```bash
+bridge/.venv/bin/python bridge/backend_lifecycle.py status 8791 '{"runtime_mode":"legacy"}'
+```
+
+`runtime` 引数は `/telemetry/health` の `runtime` と同じ JSON です。fresh では `mail_instance_id` なども付くので、そのまま渡します。
+
+直し方: ORRERY.app の cockpit は 15 秒ごと（ウィンドウが隠れている間は 60 秒ごと）に版を確かめ、古ければ cockpit の操作（送信・終了・権限の再起動など）が終わるのを待って backend を停止し、新しい backend を起動します。自動で試すのは版ごとに 1 回だけで、`spent` になった後は自動では再試行しません。失敗すると `Backend is out of date · <理由>` と **Restart backend** ボタンが出るので、それを押すと手動でやり直せます。ブラウザーで開いた cockpit にはこの確認もボタンもないため、ORRERY.app を終了して開き直すか、古い backend を止めて新しい checkout から起動し直します（[backend が起動しない](#backend-が起動しない)）。
+
+この版の確認は ORRERY.app の窓の中で動くため、画面を閉じている間や表示が止まっている間は timer ごと止まり、画面を開くと走ります。ほかの機械の cockpit からだけ使っていて、その機械の画面を閉じたままにしている場合は、checkout を切り替えただけでは更新されません。その場合は、その機械の画面を一度開いて確認を走らせるか、backend を起こし直してください（[backend が起動しない](#backend-が起動しない)）。
+
+記録: 自動で試した更新が終わると、`~/.local/state/orrery/backend-updates.jsonl`（`XDG_STATE_HOME` を設定していれば `$XDG_STATE_HOME/orrery/`）に 1 行残ります。`old_sha`・`target_sha`・`new_sha` で版の移り変わり、`error` で失敗の理由が分かります。
+
 ## roster は見えるが terminal が一切開かない
 
 次の症状が同時に出る場合は、個別の agent ではなく backend が tmux executable を解決できているか確認します。
 
 - roster と ORRERY Mail rail は正常に表示される
-- header は `tmux · 0/0`
 - 中央は `waiting for sessions…` のまま
 - terminal から backend を起動すると動くが、Finder から `ORRERY.app` を起動すると再現する
 
 Finder、launchd、Tauri sidecar からの GUI 起動は shell の設定を読まず、`/usr/bin:/bin:/usr/sbin:/sbin` のような短い `PATH` で始まります。そのため terminal では見つかる Homebrew の tmux が、GUI 起動では見つからないことがあります。
 
-現行 backend は起動時に `PATH`、次に既知の install 先から tmux を探します。見つからなければ探索した `PATH` と候補を表示して起動を中止します。解決結果を確実に確認するには、repository root から backend を foreground で起動します。Finder 起動の detached sidecar は stdout / stderr を保存しません。
+現行 backend は起動時に `PATH`、次に既知の install 先から tmux を探します。見つからなければ探索した `PATH` と候補を表示して起動を中止します。Finder 起動の detached sidecar は stdout / stderr を `~/Library/Logs/ORRERY/backend.log` に追記保存します。その場で確認したい場合は repository root から backend を foreground で起動します。
 
 ```bash
 bridge/.venv/bin/python bridge/orrery_backend.py

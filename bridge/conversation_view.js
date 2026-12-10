@@ -4,6 +4,7 @@
 (function(root){
   'use strict';
   const KEY='oc-term-conversation-enabled';
+  const RELOAD_POSITION_KEY='oc-reader-reload-position.v1:';
   const AGY_PROGRAMS=new Set(['agy','antigravity','antigravity-cli','antigravity-agent']);
   const READER_PROGRAMS=new Set(['codex','codex-cli','claude','claude-code','dsh','hermes',...AGY_PROGRAMS]);
   const READER_UNAVAILABLE=new Set(['provider_unavailable','claude_next_phase','dashboard_upgrade_required',
@@ -231,13 +232,29 @@
       if(selected)reference(selected.event,selected.text,'text',()=>root.getSelection()?.removeAllRanges());
     });
     let linkPress=null;
-    listen(panel,'pointerdown',event=>{linkPress={x:event.clientX,y:event.clientY,selected:!root.getSelection()?.isCollapsed};});
+    listen(panel,'pointerdown',event=>{
+      const link=event.target.closest('a'),selection=root.getSelection();
+      const selected=!selection?.isCollapsed;
+      const range=link&&selected&&selection?.rangeCount===1?selection.getRangeAt(0).cloneRange():null;
+      linkPress={x:event.clientX,y:event.clientY,link,selected,range};
+      // A slight move over selected link text can start a WebKit drag and consume the click.
+      if(event.button===0&&!event.shiftKey&&range&&link.contains(range.startContainer)&&link.contains(range.endContainer)&&
+        [...range.getClientRects()].some(rect=>event.clientX>=rect.left&&event.clientX<=rect.right&&
+          event.clientY>=rect.top&&event.clientY<=rect.bottom))event.preventDefault();
+    });
     function activateLink(event){
       if(event.type==='auxclick'&&event.button!==1)return;
       const link=event.target.closest('a');if(!link||!panel.contains(link))return;
       clearTimeout(jumpTimer);event.stopPropagation();
-      const selected=!root.getSelection()?.isCollapsed;
-      if(event.detail>1||selected||event.detail>0&&(linkPress?.selected||linkPress&&Math.hypot(event.clientX-linkPress.x,event.clientY-linkPress.y)>5)){
+      const selection=root.getSelection(),selected=!selection?.isCollapsed;
+      const pointer=event.detail>0,dragged=pointer&&linkPress&&Math.hypot(event.clientX-linkPress.x,event.clientY-linkPress.y)>5;
+      const current=selected&&selection?.rangeCount===1?selection.getRangeAt(0):null;
+      const previous=linkPress?.range;
+      // WebKit may keep the old selection on a stationary click over a link.
+      const retained=event.detail===1&&linkPress?.link===link&&!event.shiftKey&&previous&&
+        (!selected||current&&current.compareBoundaryPoints(Range.START_TO_START,previous)===0&&
+          current.compareBoundaryPoints(Range.END_TO_END,previous)===0);
+      if(event.detail>1||dragged||(!retained&&(selected||pointer&&linkPress?.selected))){
         event.preventDefault();return;
       }
       // Mail links retain the browser's native handling. HTTP links use the
@@ -246,7 +263,7 @@
         event.preventDefault();const path=link.dataset.localPath;
         const article=link.closest('.conversation-event');
         const origin=eventsEl.contains(article)?events.get(article.dataset.eventId):null;
-        if(preview&&(origin||/\.(png|jpe?g|gif|webp)$/i.test(path)))preview.open({path,label:path.split('/').pop(),origin});
+        if(preview&&(origin||/\.(png|jpe?g|gif|webp|html)$/i.test(path)))preview.open({path,label:path.split('/').pop(),origin});
         else source.revealPath(path).catch(error=>message(error.message));
         return;
       }
@@ -262,7 +279,8 @@
     for(const button of [noticeToggle,modeInfo]){button.setAttribute('aria-controls',noticeMenu.id);button.setAttribute('aria-expanded','false');button.setAttribute('aria-haspopup','dialog');}
     let fullWidth=false,tableMutating=false,tableFrame=0;
     const tablePositions=new Map();
-    let toolGroups=[],toolSerial=0;
+    let toolGroups=[],toolSerial=0,shellRows=new Map();
+    const stepRowContent=new WeakMap();
     const toolGroupFor=new Map();
     let submissions=[],submissionTimer=0,flashTimer=0,readSequence=0,coalescingRecord=null;
     const sending=new Map();
@@ -319,9 +337,38 @@
     const tailRoom=document.createElement('div');
     tailRoom.className='conversation-tail-room';tailRoom.hidden=true;tailRoom.setAttribute('aria-hidden','true');
     activityEl.after(tailRoom);
-    let heldTail=null;
+    let heldTail=null,tailIdleTimer=0,tailCollapse=null,tailReleased=false;
+    function stopTailRelease(){
+      if(tailIdleTimer){clearTimeout(tailIdleTimer);tailIdleTimer=0;}
+      if(tailCollapse){tailCollapse.onfinish=null;tailCollapse.cancel();tailCollapse=null;}
+      tailReleased=false;
+    }
+    function scheduleTailRelease(current){
+      if(!opened||!presented||current.act_state==='work'||tailIdleTimer||tailReleased||tailRoom.hidden)return;
+      // An idle roster observation can precede the recorded reply or the next
+      // terminal sample. Give either update time to use the held room.
+      tailIdleTimer=setTimeout(()=>{
+        tailIdleTimer=0;
+        if(!opened||!presented||tailRoom.hidden||getContext()?.act_state==='work')return;
+        heldTail=null;tailReleased=true;
+        const finish=()=>{
+          tailRoom.hidden=true;
+          tailCollapse?.cancel();tailCollapse=null;
+          position();
+        };
+        if(document.hidden||root.matchMedia('(prefers-reduced-motion: reduce)').matches){finish();return;}
+        const {height,marginTop}=tailRoom.style;
+        // Only the space after the last row shrinks. The scroll range clamps
+        // each frame at the end and leaves a reader higher up in place.
+        tailCollapse=tailRoom.animate([{height,marginTop},{height:'0px',marginTop:'0px'}],
+          {duration:250,easing:'ease-in-out',fill:'forwards'});
+        tailCollapse.onfinish=finish;
+      },2500);
+    }
     function reserveTail(current=getContext()||{}){
       if(!(opened&&presented))return;
+      if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
+      if(tailReleased)return;
       const top=scroll.scrollTop;
       tailRoom.hidden=true;
       const row=current.running===true&&!paused?rawRows().findLast(child=>!child.hidden):null;
@@ -334,16 +381,25 @@
       tailRoom.style.marginTop=base?'8px':'0';tailRoom.style.height=base+'px';tailRoom.hidden=!base;
       if(heldTail?.row.isConnected&&heldTail.row.getClientRects().length){
         const short=heldTail.height-below(heldTail.row);
-        if(short>.5){tailRoom.style.height=base+Math.min(short,scroll.clientHeight/2)+'px';tailRoom.hidden=false;}
+        if(short>.5){
+          // At the end of a turn the full difference must survive until
+          // the collapse, including when a long step card folds to Idle.
+          const room=current.act_state==='work'?Math.min(short,scroll.clientHeight/2):short;
+          tailRoom.style.height=base+room+'px';tailRoom.hidden=false;
+        }
       }
       heldTail={row,height:below(row)};
       scroll.scrollTop=top;
+      if(tailRoom.hidden)stopTailRelease();else scheduleTailRelease(current);
     }
     function paintTail(current){
+      if(current.act_state==='work'&&(tailIdleTimer||tailReleased))reserveTail(current);
       // Drop a finished live row first: painted beside the next activity row it
       // would count as room to keep.
       if(liveRow&&!current.reader_live_text)paintLiveText(current);
       paintActivity(current);paintLiveText(current);
+      scheduleTailRelease(current);
+      pinFollowingTail();
     }
     function paintActivity(current=getContext()||{},maintainPosition=true){
       if(opened&&events.size&&stepView?.needsSync(current)){
@@ -351,6 +407,7 @@
         if(maintainPosition){changeTail(()=>{regroupTools();paintActivity(current,false);});return;}
         regroupTools();
       }
+      const atBottom=maintainPosition&&nearBottom(true);
       const stepActivity=stepView?.activity(current,opened&&presented&&!document.hidden);
       const compacting=opened&&presented&&current.running===true&&current.reader_phase==='compacting';
       if(process.hidden===compacting)process.hidden=!compacting;
@@ -369,7 +426,6 @@
       const title=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
       if(activityEl.title!==title)activityEl.title=title;
       if(activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:''))return;
-      const atBottom=nearBottom();
       activityEl.hidden=hidden;activityEl.dataset.state=state;
       if(activityLabel.textContent!==label)activityLabel.textContent=label;
       activityTime.textContent=elapsed?'· '+elapsed:'';
@@ -380,7 +436,7 @@
       }
     }
     function changeTail(change,follow=true){
-      const atBottom=follow&&nearBottom(),top=scroll.scrollTop,saved=anchor();
+      const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
       if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
       position();remember(true);
@@ -398,7 +454,7 @@
         });
         return;
       }
-      const keepBottom=nearBottom(),seen=sample.text.startsWith(seenLiveText)?seenLiveText.length:
+      const keepBottom=nearBottom(true),seen=sample.text.startsWith(seenLiveText)?seenLiveText.length:
         seenLiveText.startsWith(sample.text)?sample.text.length:0;
       changeTail(()=>{
         if(newSample){
@@ -468,6 +524,39 @@
       const {reference,body}=referenceContent(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
       return {reference,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
     }
+    function paintQueueAction(row,item){
+      const previous=row.querySelector('.conversation-queue-promote');
+      if(!item.queueAction||item!==submissions.at(-1)){
+        if(previous){keepReaderFocus(row);previous.remove();}
+        return;
+      }
+      if(previous)return;
+      const button=document.createElement('button');
+      button.type='button';button.hidden=true;
+      button.className='oc-btn oc-btn--quiet oc-btn--s conversation-queue-promote';
+      button.title='Send queued message to the current turn';button.setAttribute('aria-label',button.title);
+      button.innerHTML='<svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+      let inspection=null;
+      button.onclick=async()=>{
+        button.disabled=true;
+        await inspection;
+        const status=await Promise.resolve().then(()=>item.queueAction('promote')).catch(()=>'unknown');
+        item.queueAction=null;renderSubmissions();
+        document.dispatchEvent(new CustomEvent('oc:queued-prompt-promoted',{detail:status}));
+      };
+      row.querySelector('.conversation-byline').appendChild(button);
+      async function inspect(){
+        if(!button.isConnected||button.disabled)return;
+        if(!panel.hidden&&!document.hidden){
+          inspection=Promise.resolve().then(()=>item.queueAction('queue-status')).catch(()=>'unknown');
+          const status=await inspection;
+          inspection=null;
+          if(button.isConnected&&!button.disabled)button.hidden=status!=='accepted';
+        }
+        if(button.isConnected&&!button.disabled)setTimeout(inspect,2000);
+      }
+      queueMicrotask(inspect);
+    }
     function renderSubmissions({preserve=true}={}){
       clearTimeout(submissionTimer);submissionTimer=0;
       const flights=[];
@@ -509,29 +598,33 @@
             wash.append(text,more);
             addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
-          const elapsed=Date.now()-item.at,state=item.sending?'sending':item.unmatched?'unmatched':elapsed>=60000?'late':'awaiting';
-          const status=state==='sending'?'Sending…':state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
+          const elapsed=Date.now()-item.at,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
+            item.unmatched?'unmatched':elapsed>=60000?'late':'awaiting';
+          const status=state==='sending'?'Sending…':state==='queued'?'Queued':
+            state==='withdrawn'?'Removed from queue':
+            state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
           row.dataset.state=state;row.dataset.submissionId=item.id;
           const label=row.querySelector('.conversation-byline');label.title=(item.sending?'Sending to ':'Sent → ')+item.name+' · '+status;
+          paintQueueAction(row,item);
           if(!item.sending)showBroadcast(label,item.broadcastCount||0);
           const copy={mark:state==='sending'?'◌':state==='unmatched'?'ⓘ':'✓',state:item.sending?status:'Sent · '+status,recipient:' → '+item.name};
           for(const [part,value] of Object.entries(copy)){
             const span=label.querySelector('.conversation-submission-'+part);if(span.textContent!==value)span.textContent=value;
           }
-          const dismissible=state==='late'||state==='unmatched';
+          const dismissible=state==='late'||state==='unmatched'||state==='withdrawn';
           let dismiss=label.querySelector('.conversation-submission-dismiss');
           if(dismissible&&!dismiss){
             dismiss=document.createElement('button');dismiss.type='button';dismiss.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-submission-dismiss';dismiss.textContent='Dismiss';dismiss.setAttribute('aria-label','Dismiss send receipt');
             dismiss.addEventListener('click',()=>{keepReaderFocus(row);submissions=submissions.filter(entry=>entry.id!==item.id);renderSubmissions();});label.appendChild(dismiss);
           }else if(!dismissible&&dismiss){keepReaderFocus(dismiss);dismiss.remove();}
-          const note=row.querySelector('.conversation-submission-note');note.hidden=!item.unmatched;
+          const note=row.querySelector('.conversation-submission-note');note.hidden=state!=='unmatched';
           const noteText=item.unmatched?'Check the conversation above.':'';if(note.textContent!==noteText)note.textContent=noteText;
           note.title=item.unmatched?'A user record arrived after this send, but it cannot be matched to this text.':'';
           const after=previous?previous.nextElementSibling:pendingEl.firstElementChild;
           if(row!==after){keepReaderFocus(row);pendingEl.insertBefore(row,after);}
           if(fresh&&item.origin){flights.push([row,item.origin]);item.origin=null;}
           previous=row;
-          if(!item.sending&&!item.unmatched&&elapsed<60000)next=Math.min(next,60000-elapsed);
+          if(state==='awaiting')next=Math.min(next,60000-elapsed);
         }
         updateReferenceCards();
         paintSubmissionExpansion();
@@ -643,6 +736,7 @@
       return {...previous,deferred:{attemptId:pending[0].attemptId,event,sequence}};
     }
     function recordKey(event){
+      if(event.queue_delivery)return 'claude-queue:'+event.queue_delivery;
       // Native Antigravity ids locate JSONL bytes. A step and its block
       // stay the same when an earlier line changes length.
       return Number.isSafeInteger(event.step_index)?'step:'+event.step_index+':'+event.id.split(':').at(-1):event.id;
@@ -668,7 +762,8 @@
     function reconcileSubmissions(incoming,direction,sequence,replayed=null){
       const landings=[];
       if(coalescingRecord&&Date.now()-coalescingRecord.at>COALESCING_MS)coalescingRecord=null;
-      if(!submissions.length&&!coalescingRecord)return landings;
+      if(!submissions.length&&!coalescingRecord&&
+        !(sending.size&&incoming.some(event=>event.kind==='queue_enqueue'||event.kind==='queue_withdraw')))return landings;
       let repairedRows=false;
       // A cursor page is append-only: a record it returns at a cursor is new
       // to this reader even when the poll that carried it began before Enter.
@@ -681,6 +776,23 @@
       for(const [index,original] of incoming.entries()){
         let event=original;
         const key=recordKey(event),body=coalescingText(event),ts=Date.parse(event.ts);
+        if(event.kind==='queue_enqueue'||event.kind==='queue_withdraw'){
+          if(direction!=='older'&&!replayed?.has(key)&&Number.isFinite(ts)){
+            const text=normalizePrompt(event.text);
+            const items=[...submissions,...sending.values()].filter(item=>!item.withdrawn);
+            const sameText=item=>item.matchable&&(item.text??normalizePrompt(item.raw))===text;
+            if(event.kind==='queue_enqueue'){
+              const item=items.find(item=>item.queuedAt===undefined&&!item.known.has(key)&&ts>=item.at&&sameText(item));
+              if(item)item.queuedAt=ts;
+            }else{
+              const queued=items.filter(item=>item.queuedAt!==undefined&&ts>=item.queuedAt);
+              // Claude logs one pop per edited prompt, or a contentless popAll.
+              const withdrawn=event.text?queued.filter(sameText).slice(0,1):queued;
+              for(const item of withdrawn)item.withdrawn=true;
+            }
+          }
+          continue;
+        }
         const candidateIndex=coalescingRecord&&order.get(coalescingRecord.key);
         // A recovery page can reveal a previously hidden user row before the
         // candidate. Only an already seen row before it is safe to ignore.
@@ -721,6 +833,10 @@
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
         const secondsOnly=!fraction||!/[1-9]/.test(fraction[1]);
         const coarseSameSecond=item=>secondsOnly&&Number.isFinite(ts)&&ts===Math.floor(item.at/1000)*1000;
+        // Claude can timestamp an appended attachment slightly before the
+        // enqueue. Only a matching, observed enqueue permits this clock skew.
+        const nearEnqueue=item=>appendOnly&&event.queue_attachment&&!event.truncated&&
+          ts>=item.queuedAt-1000&&ts<=item.queuedAt&&(item.text===text||item.text===imageText);
         // Carry this exclusion into send confirmation if it is still pending.
         // Becoming visible cannot make an earlier row evidence of a later send.
         if(confirmedIndex!==undefined&&index<confirmedIndex){
@@ -737,16 +853,16 @@
             if(sameSecond&&!appendOnly){
               item.uncertain.add(key);
               if(item.text===text||item.text===imageText||event.truncated&&text.length>=256&&item.text.startsWith(text))item.unmatched=true;
-            }else if(!(Number.isFinite(ts)&&(ts>=item.at||appendOnly&&sameSecond)))item.known.add(key);
+            }else if(!(Number.isFinite(ts)&&(ts>=item.at||appendOnly&&sameSecond||nearEnqueue(item))))item.known.add(key);
           }
         }
         if(direction==='older')continue;
-        const unseen=item=>!item.known.has(key)&&!item.uncertain.has(key);
+        const unseen=item=>!item.withdrawn&&!item.known.has(key)&&!item.uncertain.has(key);
         const eligible=submissions.filter(item=>{
           if(!unseen(item))return false;
           if(!Number.isFinite(ts))return sequence>=item.nextRead&&direction==='newer';
           if(ts>=item.at)return true;
-          return coarseSameSecond(item)&&(appendOnly||sequence>=item.nextRead);
+          return nearEnqueue(item)||coarseSameSecond(item)&&(appendOnly||sequence>=item.nextRead);
         });
         let candidates=event.kind==='text'?eligible.filter(item=>item.matchable&&!event.truncated&&item.text===text):[];
         // Prefer a literal exact match before trying a known attachment wrapper.
@@ -785,7 +901,8 @@
           coalescedSubmissions(body,eligible,isRecent,item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
         if(matched.length){
           const receipt=matched[0];
-          let record=rawRows().find(row=>row.dataset.eventId===event.id);
+          let record=rawRows().find(row=>row.dataset.eventId===event.id||
+            event.queue_fallback&&events.get(row.dataset.eventId)?.queue_delivery===event.queue_delivery);
           if(appended.length&&events.has(event.id)&&events.get(event.id).text!==event.text){
             retainedBytes+=byteSize(event)-byteSize(events.get(event.id));events.set(event.id,event);
             if(record){keepReaderFocus(record);const updated=draw(event);record.replaceWith(updated);record=updated;repairedRows=true;}
@@ -811,7 +928,9 @@
         }else if(eligible.length&&event.kind==='text'){
           // A new user record exists, but we cannot assert which send it is.
           // Keep the receipt without claiming that no record has arrived.
-          eligible[0].unmatched=true;matchedSubmissions.add(key);
+          eligible[0].unmatched=true;
+          // A later attachment or text block can carry the matching text.
+          if(!event.queue_delivery)matchedSubmissions.add(key);
         }
       }
       if(repairedRows)updateReferenceCards();
@@ -855,6 +974,7 @@
     let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false,invalidCursor=null;
     let before=null,after=null,hasOlder=false,mode='',newCount=0,events=new Map();
     let presented=true,lastPosition=null,lastWidth=0,lastHeight=0,lastFocused=null;
+    let pendingPosition=null;
     let layoutTimer=0,layoutFrame=0,layoutPending=false,restoring=false,userScrolling=false,layoutStarted=0,lastUserScrollAt=0,layoutScroll=null;
     panel.dataset.conversationLayout="idle";
     let contextKey='',boundContext={},paused=false,retainedBytes=0,providerLabel='Codex',followPending=false,jumpTimer=0;
@@ -869,7 +989,19 @@
       readCommand:(ref,options)=>source.stepCommand(ref,options)});
     const byteSize=event=>new TextEncoder().encode(JSON.stringify(event)).byteLength;
     const fingerprint=root.OrreryConversationSource.bindingIdentity;
-    function nearBottom(){return scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    function followingTail(){
+      // Reflow can clamp scrollTop even when nobody scrolled. Keep the last
+      // settled tail position until input moves the Reader away from it.
+      return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
+        (!userScrolling||performance.now()-lastUserScrollAt>=300);
+    }
+    function nearBottom(keepFollow=false){return (keepFollow&&followingTail())||scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    function pinFollowingTail(){
+      if(!opened||!presented||!followingTail())return;
+      const height=scroll.scrollHeight;
+      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
+      scroll.scrollTop=height;position();
+    }
     function position(){
       const atBottom=nearBottom()||motion?.followingReply();
       if(atBottom)newCount=0;
@@ -929,8 +1061,12 @@
     }
     function modeMessage(text){if(!text&&document.activeElement===modeInfo&&opened)scroll.focus({preventScroll:true});modeInfo.title=text;modeInfo.setAttribute('aria-label',text);paintStatus();}
     function resetReplyMotion(){lastReplyPoll=null;motion?.stop();}
-    function stop(keepFollow=false){resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
-    function clear({keepSubmissions=false}={}){hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();}
+    function stop(keepFollow=false){stopTailRelease();resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
+    function clear({keepSubmissions=false,keepReading=true}={}){
+      pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
+      stopTailRelease();
+      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+    }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
       if(tableMutating)return;
@@ -947,6 +1083,7 @@
     }
     function draw(event,reuse){
       const article=renderEvent?renderEvent(event,node):node(event,{article:reuse});
+      stepRowContent.delete(article);
       motion?.enhanceCopies(article);
       article.querySelectorAll('.conversation-table-scroll').forEach((table,index)=>{
         table.addEventListener('scroll',()=>{
@@ -968,7 +1105,8 @@
       position();remember(true);
     }
     function regroupTools(focused=toolGroups.find(group=>group.button===document.activeElement)){
-      const stepRows=stepView?.sync({events:[...events.values()],provider:providerLabel,mode,rows:rawRows(),
+      const rows=rawRows();
+      const stepRows=stepView?.sync({events:[...events.values()],provider:providerLabel,mode,rows,
         context:getContext()||{},isVisible:opened&&presented&&!document.hidden})||new Set();
       const previous=toolGroups,used=new Set(),groups=[];let run=[];
       const finish=()=>{
@@ -997,22 +1135,29 @@
         button.querySelector('.conversation-tool-names').textContent=names?'· '+names:'';
         button.querySelector('.conversation-tool-times').textContent=times;
         if(button.nextElementSibling!==run[0])run[0].before(button);
-        for(const row of run)row.hidden=!open;
+        for(const row of run)if(row.hidden===open)row.hidden=!open;
         groups.push(group);run=[];
       };
-      for(const row of rawRows()){
+      for(const row of rows){
         const event=events.get(row.dataset.eventId);
         if(event&&stepRows.has(event.id)){
-          finish();row.classList.add('conversation-step-record');
-          row.classList.toggle('conversation-step-files',
-            row.matches(':has(> .conversation-byline:first-child + .conversation-files:last-child)'));
-          const hidden=!row.querySelector('.conversation-files,.conversation-diff,.conversation-mail');
-          if(hidden)keepReaderFocus(row);
-          row.hidden=hidden;continue;
+          finish();
+          let content=stepRowContent.get(row);
+          if(!content){
+            const first=row.firstElementChild,last=row.lastElementChild;
+            content={files:!!(first?.classList.contains('conversation-byline')&&first.nextElementSibling===last&&
+              last.classList.contains('conversation-files')),hidden:!row.querySelector('.conversation-files,.conversation-diff,.conversation-mail')};
+            stepRowContent.set(row,content);
+          }
+          row.classList.toggle('conversation-step-record',true);
+          row.classList.toggle('conversation-step-files',content.files);
+          if(content.hidden)keepReaderFocus(row);
+          if(row.hidden!==content.hidden)row.hidden=content.hidden;
+          continue;
         }
-        row.classList.remove('conversation-step-record','conversation-step-files');
+        if(row.classList.contains('conversation-step-record'))row.classList.remove('conversation-step-record','conversation-step-files');
         if(event&&['tool','tool_result'].includes(event.kind)&&!event.mail?.length)run.push(row);
-        else{finish();row.hidden=false;}
+        else{finish();if(row.hidden)row.hidden=false;}
       }
       finish();
       for(const group of previous)if(!used.has(group)){keepReaderFocus(group.button);group.button.remove();}
@@ -1021,8 +1166,8 @@
       // Keep native IDs and nodes as siblings for cursors and reading anchors,
       // while adjacent shell records share one visible heading and boundary.
       let shellStart=null,compactDetail=null;
-      for(const row of rawRows()){
-        row.classList.remove('conversation-shell-start','conversation-shell-continuation');
+      const nextShellRows=new Map();
+      for(const row of rows){
         const event=events.get(row.dataset.eventId),record=event?.role==='user'&&event.kind==='text'?
           root.OrreryConversationMarkdown?.commandRecord(event.text):null;
         if(providerLabel==='Claude'&&!event?.truncated&&(record?.compactArgs!==undefined||record?.compactOutput)){
@@ -1036,10 +1181,13 @@
         compactDetail=event?.kind==='system'&&event.text==='Context compacted'?row.querySelector('.conversation-system-detail'):null;
         if(!record?.shell){shellStart=null;continue;}
         if(record.command!==null)shellStart=row;
-        else if(shellStart){shellStart.classList.add('conversation-shell-start');row.classList.add('conversation-shell-continuation');}
+        else if(shellStart){nextShellRows.set(shellStart,'conversation-shell-start');nextShellRows.set(row,'conversation-shell-continuation');}
       }
+      for(const [row,cls] of shellRows)if(nextShellRows.get(row)!==cls&&row.parentElement===eventsEl)row.classList.remove(cls);
+      for(const [row,cls] of nextShellRows)row.classList.toggle(cls,true);
+      shellRows=nextShellRows;
       if(focused&&(document.activeElement===document.body||document.activeElement===scroll))(groups.includes(focused)?focused.button:scroll).focus({preventScroll:true});
-      preview?.syncInline(rawRows(),events);
+      preview?.syncInline(rows,events);
       for(const heading of eventsEl.querySelectorAll(':scope > .conversation-steps')){
         let next=heading.nextElementSibling;
         while(next?.hidden)next=next.nextElementSibling;
@@ -1067,13 +1215,13 @@
       const walker=document.createTreeWalker(article,NodeFilter.SHOW_TEXT),nodes=[];
       while(walker.nextNode())if(!walker.currentNode.parentElement?.closest('.conversation-code-head'))nodes.push(walker.currentNode);return nodes;
     }
-    function remember(force=false){
+    function remember(force=false,recordedOnly=false){
       if(!opened||!presented||!panel.isConnected||!scroll.getClientRects().length)return;
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
-      const article=visibleRows().find(child=>child.getBoundingClientRect().bottom>top+1);
+      const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
       const point=document.caretPositionFromPoint?.(bounds.left+parseFloat(getComputedStyle(scroll).paddingLeft)+2,top+2);
       let caret=point?{node:point.offsetNode,offset:point.offset}:null;
@@ -1092,7 +1240,8 @@
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
       const r=range.getBoundingClientRect();
-      lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false};
+      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
+        eventId:article.dataset.eventId};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
@@ -1107,19 +1256,39 @@
       remember(true);userScrolling=false;
       return true;
     }
-    function restoreReading(){
+    function readingPosition(){
+      if(nearBottom(true)||motion?.followingReply())return null;
+      const saved=remember(true,true);
+      if(!saved)return null;
+      const {ts,role,kind,text}=events.get(saved.eventId);
+      return {...saved,ts,role,kind,textHash:readingTextHash(text)};
+    }
+    function storedReading(){
+      try{
+        const value=JSON.parse(root.sessionStorage.getItem(RELOAD_POSITION_KEY+agent));
+        return typeof value?.eventId==='string'&&Number.isSafeInteger(value.offset)&&value.offset>=0&&Number.isFinite(value.top)?value:null;
+      }catch(_){return null;}
+    }
+    function storeReading(value){
+      try{
+        const key=RELOAD_POSITION_KEY+agent;
+        if(value)root.sessionStorage.setItem(key,JSON.stringify(value));
+        else root.sessionStorage.removeItem(key);
+      }catch(_){}
+    }
+    function restoreReading(initial=false){
       if(!opened||!presented||!lastPosition||!scroll.getClientRects().length)return;
       if(motion?.followingReply()&&motion.keepReplyInView())return;
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
-      if(preservePendingScroll())return;
+      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
       if(userScrolling){
         const recent=lastUserScrollAt>=layoutStarted-300;userScrolling=false;
-        if(recent){remember(true);return;}
+        if(recent&&!initial){remember(true);return;}
       }
       if(lastPosition.bottom){scroll.scrollTop=scroll.scrollHeight;return;}
       const article=visibleRows().find(child=>rowKey(child)===lastPosition.id);
@@ -1139,6 +1308,7 @@
       root.OrreryConversationMail?.layout?.(panel);
       if(layoutPending&&!restoring)preservePendingScroll();
       layoutScroll=layoutScrollPosition();
+      pinFollowingTail();
       layoutPending=true;layoutStarted=performance.now();
       panel.dataset.conversationLayout='pending';
       clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);
@@ -1465,6 +1635,7 @@
       // Pages never overlap at the server's cursors; drop a repeated id anyway.
       const events=pages.reverse().flatMap(page=>page.events).filter(event=>!(event?.id&&seen.has(event.id))&&(seen.add(event?.id),true));
       return {...pages[pages.length-1],events,before:oldest.before,has_older:oldest.has_older,
+        queue_events:pages.flatMap(page=>page.queue_events||[]),
         skipped_large_record:pages.some(page=>page.skipped_large_record===true)};
     }
     function repeatsLoadedStep(incoming){
@@ -1498,6 +1669,36 @@
         if(prior&&nativeId(page.after)!==prior)throw Object.assign(new Error('New session'),{code:'history_changed'});
       }
       return {page,sequence};
+    }
+    function readingTextHash(text){
+      let hash=0;
+      for(let i=0;i<text.length;i++)hash=(Math.imul(hash,31)+text.charCodeAt(i))|0;
+      return hash;
+    }
+    function findReadingEvent(records,saved){
+      const candidates=records.filter(event=>event?.ts===saved.ts&&event?.role===saved.role&&event?.kind===saved.kind);
+      const exact=candidates.find(event=>event.id===saved.eventId);
+      if(exact||!saved.ts)return exact;
+      // A rewrite may move byte offsets without changing the message.
+      const moved=candidates.filter(event=>typeof event.text==='string'&&readingTextHash(event.text)===saved.textHash);
+      return moved.length===1?moved[0]:null;
+    }
+    async function readToPosition(name,latest,saved,signal,token){
+      // Rebuild only as much of the older window as a Reader can retain.
+      let page=latest;
+      let bytes=page.events.reduce((total,event)=>total+byteSize(event),0);
+      for(let i=0;i<OLDER_READS;i++){
+        if(findReadingEvent(page.events,saved))return page;
+        if((page.mode||'cursor')!=='cursor'||!page.has_older||!page.before||page.events.length>=MAX_EVENTS)break;
+        let older;
+        try{older=await source.read(name,{signal,before:page.before,limit:Math.min(OLDER_LIMIT,MAX_EVENTS-page.events.length)});}
+        catch(error){if(error.name==='AbortError'||BINDING_ERRORS.includes(error.code))throw error;break;}
+        if(token!==generation||older.before===page.before)break;
+        bytes+=older.events.reduce((total,event)=>total+byteSize(event),0);
+        if(bytes>MAX_BYTES)break;
+        page={...page,events:[...older.events,...page.events],before:older.before,has_older:older.has_older};
+      }
+      return findReadingEvent(page.events,saved)?page:latest;
     }
     function recoveryPrefix(previous,incoming){
       const replayed=new Map(incoming.map(event=>[recordKey(event),event.id]));
@@ -1536,7 +1737,11 @@
         message('');
       }
       try{
-        const {page,sequence}=await readConversationPage(name,options,direction,token);
+        let savedPosition=null;
+        const scrollAt=lastUserScrollAt;
+        if(direction==='initial')savedPosition=events.size?readingPosition():pendingPosition||storedReading();
+        let {page,sequence}=await readConversationPage(name,options,direction,token);
+        if(savedPosition&&token===generation)page=await readToPosition(name,page,savedPosition,options.signal,token);
         waiting.delete(holder);
         if(token!==generation||!opened||!enabled)return;
         const resynchronizing=invalidCursor!==null&&direction!=='older';
@@ -1555,9 +1760,27 @@
         // The server saw no change since this cursor: keep every row as is.
         if(!resynchronizing&&page.unchanged===true&&direction==='newer'&&page.after===after){message('');return;}
         const atBottom=nearBottom()||motion?.followingReply(),oldHeight=scroll.scrollHeight,oldEventsHeight=eventsEl.offsetHeight,oldTop=scroll.scrollTop,saved=anchor();
-        const incoming=page.events.filter(event=>event&&typeof event.id==='string'&&typeof event.text==='string');
+        const records=page.events.filter(event=>event&&typeof event.id==='string'&&typeof event.text==='string');
+        if(page.queue_events?.length){
+          // Cursor IDs start with the native byte offset. Interleave receipts
+          // with user records so repeated sends are reconciled in append order.
+          records.push(...page.queue_events);
+          records.sort((a,b)=>Number(a.id.split(':',1)[0])-Number(b.id.split(':',1)[0]));
+        }
+        // A remove can be polled on its own. Replace its text-only row once
+        // the native attachment is available, including across page boundaries.
+        const deliveries=new Set(records.filter(event=>event.queue_attachment&&event.queue_delivery).map(event=>event.queue_delivery));
+        const superseded=[];
+        if(deliveries.size||records.some(event=>event.queue_fallback)){
+          for(const event of events.values()){
+            if(event.queue_attachment&&event.queue_delivery)deliveries.add(event.queue_delivery);
+            else if(event.queue_fallback&&deliveries.has(event.queue_delivery))superseded.push(event);
+          }
+        }
+        const incoming=records.filter(event=>event.kind!=='queue_enqueue'&&event.kind!=='queue_withdraw'&&
+          !(event.queue_fallback&&deliveries.has(event.queue_delivery)));
         const replayed=new Set();
-        for(const event of incoming){
+        for(const event of records){
           const key=recordKey(event);
           if(observedIds.has(key))replayed.add(key);
           observedIds.add(key);
@@ -1573,8 +1796,9 @@
         const prefix=resynchronizing?recoveryPrefix(previousRows,incoming):[];
         const snapshot=resynchronizing?[...prefix,...incoming]:nativeSnapshot?incoming.slice(-200):null;
         if(!nativeSnapshot&&direction==='newer'&&!atBottom){
-          const count=resynchronizing?snapshot.length:events.size+additions.length;
-          const bytes=(resynchronizing?snapshot:additions).reduce((n,event)=>n+byteSize(event),resynchronizing?0:retainedBytes);
+          const count=resynchronizing?snapshot.length:events.size+additions.length-superseded.length;
+          const replacedBytes=superseded.reduce((n,event)=>n+byteSize(event),0);
+          const bytes=(resynchronizing?snapshot:additions).reduce((n,event)=>n+byteSize(event),resynchronizing?0:retainedBytes-replacedBytes);
           if(count>MAX_EVENTS||bytes>MAX_BYTES){
             paused=true;paintLiveText();message('Updates paused at reader limit. Scroll to the bottom or select Latest to resume.','Updates paused');position();return;
           }
@@ -1622,21 +1846,24 @@
           return article;
         };
         if(!unchangedSnapshot){saveTables();tableMutating=true;}
+        for(const event of superseded){
+          events.delete(event.id);retainedBytes-=byteSize(event);
+          const row=rawRows().find(row=>row.dataset.eventId===event.id);
+          if(row){keepReaderFocus(row);row.remove();}
+        }
         const focusedGroup=toolGroups.find(group=>group.button===document.activeElement);let added=0;
         if(fresh&&!unchangedSnapshot){
           const previous=events;
           const currentRows=rawRows(),existing=new Map(currentRows.map(row=>[row.dataset.eventId,row]));
-          const next=new Map(),ordered=[];let bytes=0,changed=false;
+          const next=new Map(),ordered=[];let bytes=0;
           for(const event of snapshot){
             if(next.has(event.id))continue;
             next.set(event.id,event);bytes+=byteSize(event);
             const prior=previous.get(event.id);
             const same=prior===event||JSON.stringify(prior)===JSON.stringify(event);
-            if(prior&&!same)changed=true;
             if(!previousRecord(event))added++;
             ordered.push(same&&existing.get(event.id)||drawRecorded(event));
           }
-          if(changed||[...previous.keys()].some(id=>!next.has(id)))preview?.close();
           // Stage new records first. Older elements stay connected so their
           // selection, focus and in-progress preview loads survive a poll.
           const keep=new Set(ordered);
@@ -1677,7 +1904,7 @@
         updateReferenceCards();
         for(const key of tablePositions.keys())if(!events.has(JSON.parse(key)[0]))tablePositions.delete(key);
         if(!unchangedSnapshot)restoreTables();
-        const landings=reconcileSubmissions(incoming,direction,sequence,replayed);
+        const landings=reconcileSubmissions(records,direction,sequence,replayed);
         for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key))motion?.prompt(article);
         for(const {article,prefix} of arrivingReplies)motion?.revealReply(article.querySelector('.conversation-text'),prefix);
         for(const article of arrivingMail)motion?.revealMail(article);
@@ -1685,6 +1912,15 @@
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
           if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
+          if(savedPosition&&direction==='initial'){
+            pendingPosition=null;storeReading(null);
+            const target=findReadingEvent(incoming,savedPosition);
+            if(target&&lastUserScrollAt===scrollAt){
+              const group=toolGroupFor.get(target.id);
+              if(group&&!group.open)setGroupOpen(group,true);
+              lastPosition={...savedPosition,id:JSON.stringify(['event',target.id])};restoreReading(true);
+            }
+          }
         }
         else if(direction==='older')restoreAnchor(saved,Math.max(0,oldTop+scroll.scrollHeight-oldHeight));
         else{restoreAnchor(saved,oldTop);newCount+=added;}
@@ -1696,7 +1932,7 @@
           trimmed&&!nativeSnapshot?'Older loaded messages were released. Load earlier to read them again.':
           page.skipped_large_record?'A large record was skipped. Load earlier to continue.':'',
           paused?'Updates paused':trimmed&&!nativeSnapshot?'Older released':page.skipped_large_record?'Record skipped':'');
-        position();if(direction==='initial'||direction==='newer'&&atBottom)remember(true);
+        position();if(direction!=='older')remember(true);
         paintLiveText();
         if(direction!=='older')last.rows=added;
         return true;
@@ -1751,9 +1987,9 @@
       readContext(current);
     }
     function readContext(current,op=null){
-      const key=fingerprint(current),sameBinding=key===contextKey;
-      stop();last={...initialPoll};agent=String(current.name||'');contextKey=key;
-      clear({keepSubmissions:sameBinding});boundContext={...current};
+      const key=fingerprint(current),sameBinding=key===contextKey,name=String(current.name||''),sameAgent=name===agent;
+      stop();last={...initialPoll};agent=name;contextKey=key;
+      clear({keepSubmissions:sameBinding,keepReading:sameAgent});boundContext={...current};
       paintActivity(current);
       panel.setAttribute('aria-label',agent?'Reader for '+agent:'Reader');message('');
       if(!agent){empty.textContent='Select an agent pane to read its conversation.';message('No agent selected');endOp(op);return;}
@@ -1771,7 +2007,7 @@
       hideSelection();
       stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
       screen.style.removeProperty('--conversation-viewport-height');screen.style.removeProperty('--conversation-viewport-top');
-      toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true});onState();onCoverageChange?.();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
+      toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true,keepReading:false});onState();onCoverageChange?.();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
       if(focus&&target&&!target.hidden&&target.getClientRects().length)target.focus();
     }
     function open({automatic=false,full=fullWidth}={}){
@@ -1820,7 +2056,7 @@
     listen(retry,'click',retryRead);
     function resumePaused(){
       if(!paused)return false;
-      stop();clear({keepSubmissions:true});load('initial');
+      stop();clear({keepSubmissions:true,keepReading:false});load('initial');
       return true;
     }
     listen(latest,'click',()=>{
@@ -1866,7 +2102,8 @@
           text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
           known:pending?pending.known:new Set(observedIds),uncertain:new Set(),
-          nextRead:pending?pending.nextRead:readSequence+1,broadcastCount:detail.broadcastCount});
+          nextRead:pending?pending.nextRead:readSequence+1,queuedAt:pending?.queuedAt,withdrawn:pending?.withdrawn,
+          broadcastCount:detail.broadcastCount,queueAction:detail.queueAction});
         if(pending){
           let landings;
           changeTail(()=>{landings=reconcileSubmissions(receiptHistory(attempt),'newer',readSequence,observedIds);});
@@ -1926,6 +2163,7 @@
     listen(document,'visibilitychange',()=>{if(document.hidden)resetReplyMotion();preview?.setVisible(opened&&presented&&!document.hidden);paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
     return Object.freeze({open,close,relocate,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
+      saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
       dispose(){cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
   function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',...options}){
@@ -2006,6 +2244,9 @@
     }
     toggle.addEventListener('click',()=>{sync();const view=current();if(view)view.opened?view.close():view.open();});
     for(const event of ['oc:stage-agent','oc:focus-agent','oc:agents','oc:prefs-changed'])document.addEventListener(event,sync);
+    document.addEventListener('oc:backend-reload',()=>{
+      for(const {view,visible} of views.values())if(visible&&view.opened)view.saveReading();
+    });
     document.getElementById('conversationEnabled').addEventListener('change',event=>{
       try{localStorage.setItem(KEY,event.target.checked?'1':'0');}catch(_){}sync();
     });

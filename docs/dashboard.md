@@ -4,17 +4,13 @@
 
 NETWORK で agent の状態、親子関係、Mail の往来を 1 つのグラフで見ます（`?view=deck` で開いた場合も NETWORK が表示されます）。
 
-> English version: [dashboard.en.md](en/dashboard.md)
+> English version: [en/dashboard.md](en/dashboard.md)
 
 [前: Codex App 統合](codex-app.md) · [README に戻る](../README.md) · [次: API reference](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md)
 
 dashboard は既定で `http://127.0.0.1:8770/` に公開されます。tmux、ORRERY Mail SQLite、runtime state、project log、任意の Obsidian link hint を読み合わせ、観測と安全な control operation を一つの画面にまとめます。
 
 見え方と動きの決まりは [デザイン言語](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/design.md) にあります。UI を足す・直す前にそちらを読んでください。
-
-起動時には `pkill` で前回の browser terminal（ttyd）の残存プロセスを整理します。
-`pkill` がない環境では、この整理だけをスキップして HTTP server を起動します。
-この処理は Windows native の installer や Codex App Bridge を対応済みにするものではありません。
 
 ここでいう ORRERY Mail / mail-watcher は、ORRERY Telemetry 内のエージェント間メッセージを扱う機構です。利用者のメールアカウント、メールクライアント、受信箱には一切アクセスしません。
 
@@ -24,7 +20,7 @@ dashboard は既定で `http://127.0.0.1:8770/` に公開されます。tmux、O
 | --- | --- |
 | 今動いているエージェントを見る | [NETWORK](#network) を開き、グラフ上の node を確認する。node をクリックすると task、live state、History、Output、terminal 操作を詳細 panel でまとめて確認できます。 |
 | 親子関係を見る | [NETWORK](#network) で parent と child を結ぶ spawn edge をたどる。node をクリックすると個別の詳細 panel が開きます。 |
-| エージェント同士が何を話したか読む | NETWORK の communication edge をクリックする。右側の mail drawer に、その2者間の subject、importance、時刻、本文が表示されます。[mail 設定がない場合](#edge-と-mail)は `NOT CONFIGURED` になります。 |
+| エージェント同士が何を話したか読む | NETWORK の communication edge をクリックする。右側の mail drawer に、その2者間の subject、importance、時刻、本文が表示されます。[mail 設定がない場合](#edge-と-mail)は edge に `!`、drawer に未設定メッセージが表示されます。 |
 | 複数のエージェントをまとめて操作する | NETWORK 上部の `Select` を有効にし、node をクリックするか空白部分を矩形 drag する。選択後に画面下部へ出る action bar で、running / finished agent は `Exit N`、2人以上は `Replay N` を選べます。EXIT は同じ button をもう一度押す二段確認です。 |
 | 終了したエージェントを resume する | tmux 型の Claude / Codex CLI agent では、NETWORK の `ALL` で過去 agent を出します。node をクリックして詳細 panel の `RESUME`、または古い Claude row の `VERIFY & RESUME` を1回押すと検証から resume まで続けます。NETWORK の `Select` は、事前検証済みの `resume_capability: ready` の gone / retired node だけを `Resume N` に数えます。resume には検証済み transcript、元の cwd、対応 CLI、本人 credential が必要です。窓を開く場合は terminal adapter も必要で、Codex child では provenance・正式登録・credential・復元可能な設定も必要です。 |
 | 終わったエージェントを見る | NETWORK の time window を `ALL` に切り替える。既定の window 外になった `gone` / `retired` node も含めて登録済み agent を表示します。[完了後の見え方](#child-完了後の表示)も参照してください。 |
@@ -98,10 +94,11 @@ Codex が現在の `Working` 行と入力欄の間に追加指示のキュー（
 | Claude Code（ローカル観測） | statusLine に渡される rate limit を observer が保存したものを読み、account 取得の間も5h・7dを更新します。新しい Claude Code が `model_scoped` を渡した場合は、その session で観測できた model 枠も上記の30分/reset期限まで保持します（observer の保存ファイル自体が古くなった後も window 名は残ります）が、account 取得のように全 model 枠が常に揃うとは限りません | Telemetry の Tier 1 で安全な設定マージを承認すると、`dashboard/claude_quota_observe.py` が Claude Code の `statusLine` に既定で設定されます。既存の独自コマンドは `--exec /bin/sh -c` で自動的に包み、入力と出力をそのまま渡します。管理中のラッパーは `uninstall.sh` で元の設定に戻ります。意図的な削除は再インストールや更新時にも尊重されます。 Tier 1 の安全な設定マージを使わない場合は、`~/.claude/settings.json` の `statusLine.command` に `python3 ~/.agentstack/dashboard/claude_quota_observe.py` を設定します。`--exec` は引数列を直接実行するため、既存のコマンドを包む場合は、実行ファイルと引数なら `--exec <command ...>`、パイプなどのシェル構文を含むなら `--exec /bin/sh -c '<existing command>'` を末尾に付けます。 |
 | Gemini（Antigravity） | 利用枠を読み取ります | Gemini を設定し、利用枠の取得を有効にします。[Antigravity の手順](antigravity.md) |
 | OpenCode Go | Go の 5 時間・週・月の枠を読み、pill には残りが最も少ない 1 つを出します。展開すると 3 つとも表示します | OpenCode Go の接続を設定します。[初期設定](native-setup.md) |
+| DeepSeek | `https://api.deepseek.com/user/balance` から残高を読み取ります | DeepSeek の接続とキーを設定します。[初期設定](native-setup.md) |
 
-API は `GET /api/quotas` です。Claude route はローカルの statusLine を30秒 cache で確認しますが、外向きの account 取得はそれと分離され、成功時も600秒＋正方向 jitter より短い間隔では行いません（Codex は120秒、Antigravity は180秒、provider が指定しない場合は60秒）。Claude の window は取得元・観測時刻・`current` / `previous` / `unknown` を個別に返し、API の `status`（鮮度）と `degraded` / `partial`（取得経路・完全性）は同時に成立し得る別の軸です。cache と backoff は dashboard process 内だけの状態なので、同じマシンで dashboard を複数 process 動かすと、その数だけ問い合わせが増えます。
+API は `GET /api/quotas` です。Claude route はローカルの statusLine を30秒 cache で確認しますが、外向きの account 取得はそれと分離され、成功時も600秒＋正方向 jitter より短い間隔では行いません（Codex は120秒、Antigravity は180秒、OpenCode Go は120秒、DeepSeek は240秒、provider が指定しない場合は60秒）。Claude の window は取得元・観測時刻・`current` / `previous` / `unknown` を個別に返し、API の `status`（鮮度）と `degraded` / `partial`（取得経路・完全性）は同時に成立し得る別の軸です。cache と backoff は dashboard process 内だけの状態なので、同じマシンで dashboard を複数 process 動かすと、その数だけ問い合わせが増えます。
 
-残量の取得でマシンの外に出るのは、Claude のアカウント usage を読む認証付き GET が1本だけです（body なし。プロジェクト名・エージェント名・作業内容は送りません）。redirect は追いません（追うと token が転送先に渡るため）。token はローカルの Claude 認証情報から読み、log にも snapshot にも書きません。429 の再試行は連続回数に応じて600秒、1200秒、2400秒、3600秒（以後3600秒）の待機に正方向 jitter を加え、`Retry-After` の方が長ければそちらを短縮せず使います。この連続回数は credential が変わっても、この dashboard process の中では維持し、認証済みの応答に成功したときだけ指数 backoff を解除します。待機中もローカル観測を読み、同じ credential で最後に成功した account window を上の期限まで併用します。sign-out または credential の変更時は前の snapshot を流用しません。account の取得を off にしている間は認証情報を誰も読まないため sign-out を検知できないので、各回の観測だけで答え、window を読み取りをまたいで持ち越しません。Codex と Antigravity はローカルのプロセスに聞くだけです。
+残量の取得でマシンの外に出る通信は、設定済みの各プロバイダへの認証付き GET（Claude のアカウント usage、OpenCode Go の `GO_API_ROOT/v1/usage`、DeepSeek の `https://api.deepseek.com/user/balance`）です（body なし。プロジェクト名・エージェント名・作業内容は送りません）。Claude 取得は redirect を追いません（追うと token が転送先に渡るため）。token はローカルの Claude 認証情報から読み、log にも snapshot にも書きません。429 の再試行は連続回数に応じて600秒、1200秒、2400秒、3600秒（以後3600秒）の待機に正方向 jitter を加え、`Retry-After` の方が長ければそちらを短縮せず使います。この連続回数は credential が変わっても、この dashboard process の中では維持し、認証済みの応答に成功したときだけ指数 backoff を解除します。待機中もローカル観測を読み、同じ credential で最後に成功した account window を上の期限まで併用します。sign-out または credential の変更時は前の snapshot を流用しません。account の取得を off にしている間は認証情報を誰も読まないため sign-out を検知できないので、各回の観測だけで答え、window を読み取りをまたいで持ち越しません。Codex と Antigravity はローカルのプロセスに聞くだけです。
 
 ### 人の介入待ちを見逃さない
 
@@ -115,6 +112,8 @@ NETWORK では、人の介入を待っているノードが最前面に表示さ
 | `!` | permission の承認待ちで止まっています。 | terminal で許可または拒否を選びます。 |
 
 どちらも解除するまで先へ進みません。ただし process 自体は生きているため、ヘッダの稼働数には含まれたままになります。これが、ヘッダの数と各ノードの状態を分けて読む理由です。
+
+最後の turn が出力の上限か API のエラーで終わり、その後に新しい指示の Mail を受け取っていない子は、`wait` ではなく `stalled` と表示します。子が送った Mail は判定に使いません。node に mouse を乗せると `! stalled` と理由が出ます。人の答えを待つ状態ではないので、NEED YOU には数えません。親には Mail で 1 回だけ知らせ、子へ「続けて」と Mail を送るよう案内します。同じ止まり方では送り直さず、動いてから再び止まれば新しく 1 回送ります。
 
 ### 該当 terminal を開く
 
@@ -158,8 +157,15 @@ running と finished の境目は、pane の先頭 process 名ではなく proce
 - terminal open / focus
 - running agent への二段確認 EXIT。`/api/exit` 自体は finished agent も受け付ける
 - tmux client が attach していない finished / gone agent の KILL / soft retire
+- 稼働中の agent の `effort` 行: slider で reasoning effort を変えると、止めずに次の要求から使います。Claude Code・Codex・Antigravity・dsh・Hermes が対象で、fresh / global mode では変えられません。選べる段が無い model では `This model has no selectable effort.`、途中で変えられない起動では `This harness uses its launch effort only.` と出ます。harness ごとの送り方は [Effort を途中で変える](usage.md#effort-を途中で変える) にあります
 
 KILL の可否は frontend の見た目だけで決めず、server の `build_agents()` category を再検証します。attached client がある session では UI が KILL button を隠し、API を直接呼んでも server が `refusing to kill (detach first)` で hard refusal します。
+
+常駐の headless bridge は、起動記録と実行中の process の環境の印が一致すれば稼働中と表示し、Kill と Mail 登録の退役を断ります（[headless](persistent-agents.md#headless)）。
+
+Codex CLI が圧縮した会話（`.jsonl.zst`）も、同じ照合を経て History で読み、Resume できます。同じ会話の `.jsonl` が残っていればそちらを使います。展開の道具が無いときは `ZSTANDARD REQUIRED`、壊れているときは `ARCHIVE UNREADABLE` と出ます（[対処](telemetry-troubleshooting.md#圧縮した-codex-の会話が-zstandard-required-で開けない)）。旧形式の子の記録も一覧に出し、再開に要る情報が足りなければ `LEGACY RECORD INCOMPLETE` と出します。
+
+生成速度はこの画面には出しません。`GET /api/agents` が、測れた agent の生成速度（`decode_tps`、平均の `decode_avg_tps`、推定かどうかの `decode_estimated` など）を返し、測れない行では省きます。Claude Code・Codex は最近の要求から、dsh は出力の stream から求めます。Hermes・Antigravity は、今の起動と会話に合う値だけを 300 秒間返します。スマホでは稼働中の生成速度をリングと詳細に出します。
 
 Claude / Codex resume は `AGENTSTACK_AUTO_OPEN_CHILD` に従います。`0` なら窓を開かず detached tmux で会話を再開し、roster に現れます。後から Open tmux や cockpit で開けます。未設定 / `1` は自動表示します。API では `POST /api/jump` の boolean `open` が設定より優先します（`false` は detached、`true` は窓を開く）。Claude は保存済み credential の検証と Mail の受信復帰を済ませてから session を作ります。credential 欠落、期限切れ、purge、認証・unretire の失敗では起動しません。top-level Claude も既存 owner token を使います。
 
@@ -196,7 +202,7 @@ Codex App runtime には tmux pane がありません。terminal attach、dashbo
 
 NETWORK は「誰から生まれたか」と「誰と通信したか」を一枚の force graph に重ねます。まず、**ノードはエージェント、線は関係**と読んでください。
 
-次の初期状態では3ノードに対して `0 links · 0 spawn` なので、まだ親子関係も通信もありません。配置の調整は header 右端の `SETTINGS` から開く drawer の NETWORK で行います。
+Mail のやり取りや子の起動が始まる前は、各エージェントが単独のノードとして表示されます。配置の調整は header 右端の `SETTINGS` から開く drawer の NETWORK で行います。
 
 ### Node
 
@@ -218,16 +224,16 @@ NETWORK は「誰から生まれたか」と「誰と通信したか」を一枚
 - drawer に subject、importance、時刻、本文
 - live message は comet animation
 
+系統色のリングが各ツリー内のエージェントを区別し、Mail エッジ上の数字がその 2 者間のメッセージ件数を示します。やり取りが増えると、その 2 者間のエッジの件数も増えていきます。
 
-
-`AGENTSTACK_PROJECT_KEY` / `AGENTSTACK_VAULT` がないと mail edge と drawer は `NOT CONFIGURED` になります。tmux telemetry は残るため、mail 設定不足と dashboard 全停止を区別できます。
+`AGENTSTACK_PROJECT_KEY` / `AGENTSTACK_VAULT` がないと mail edge の件数は `!` になり、drawer には `✕ AGENTSTACK_PROJECT_KEY or AGENTSTACK_VAULT is not configured` が表示されます。tmux telemetry は残るため、mail 設定不足と dashboard 全停止を区別できます。
 
 ### 表示制御
 
 - time window slider / ALL
 - legend
 - node search
-- SETTINGS › NETWORK: `NODE SIZE`、`LINK DIST`、`LINK WIDTH`、`REPEL`、`CENTER`、`LINK FORCE`。header 右端の `SETTINGS` で開く drawer の slider でノード同士の配置を見やすく調整
+- SETTINGS › NETWORK: 常時表示の 7 本（`Node size`、`Link dist`、`Link width`、`Repel`、`Center`、`Link force`、`Frame repel`）に加え、マルチマシン時は 5 本（`Machine gap`、`Machine repel`、`Cloud cohesion`、`Cross link length`、`Cross link spring`）と `DISPLAY › Murmur` トグル。header 右端の `SETTINGS` で開く drawer でノード配置を見やすく調整
 - 値は `localStorage` に保存。同じ drawer の APPEARANCE で dark / light / system も切り替えられる（単体で開いたとき。[cockpit](https://github.com/gyroid-eth/orrery) に埋め込んだときは cockpit が決める）
 - 300 node 超で dense mode
 
@@ -289,6 +295,9 @@ scientist rail の `available` は bare surname ではなく、134 adjective の
 - Codex の effort 候補は model catalog の `model_efforts` / `model_effort_defaults` に従います。明示 effort の最終可否は Codex CLI が判定します
 - OpenCode Go は Go から model 一覧を取得して選びます。既定は DeepSeek V4.1 Flash で、起動には有料の会話 model が必要なため、無料の model と会話用でない model は理由つきで選べません。harness は dsh か Hermes です。接続先ごとの `allowed_workspaces` の外では起動できず、中継を通る接続では Computer use と Browser の既定が Off です
 - DeepSeek / Local は設定済み catalog の Model と Harness（dsh / Hermes）から選びます。model を選んで利用可能な harness を指定し、利用不可の項目は「Coming soon」と表示され、選択できません。Helper と Effort は選んだ model / harness の能力に従います。[設定手順](telemetry-install.md)と[API reference](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md)も参照してください。
+- DeepSeek・Local・OpenCode Go の model も、接続設定（manifest）で宣言した effort の段から選べます（`efforts` / `default_effort`、model ごとは `model_efforts` / `model_effort_defaults`）。宣言に無い段は server へ送る前に断ります。選ばなければ harness の既定を使います
+- dsh を選ぶと **dsh approvals** が出ます。**Workspace**（既定）は workspace の外へ出る前に確認します。**Auto review**（試験的）は、dsh で `/permission auto` を実行すると始まり、review の分だけ model への要求が増えます。承認された tool は dsh の sandbox の外で動きます。**Full access** は dsh の sandbox と承認の確認を外し、tool を OS のユーザー権限で動かします（画面に警告が出ます）。選んだ値は managed resume でも戻します
+- Hermes を選ぶと **Hermes permissions** が出ます。**Use setting**（既定）は、親付きの子なら `AGENTSTACK_CHILD_SANDBOX`、親なしなら Hermes の既定に従います。**Workspace** は Hermes の workspace の terminal backend と通常の承認を使います。**Full access** は local terminal を使い、tool を OS のユーザー権限で動かします。選んだ値は保存し、resume でも保ちます。fresh mode では出ません
 
 server の provider / model / effort allow-list を catalog と validation の両方に使います。
 
@@ -308,6 +317,15 @@ Local Qwen は六角形の中に Qwen のロゴを表示し、DeepSeek は接続
 typeahead は `AGENTSTACK_SPAWN_ROOTS` の外へ出ず、hidden directory、`..`、root 外への symlink を候補にしません。
 
 ORRERY のフォルダ選択画面では、パンくずで検索の起点を選べます。検索欄が空の間はその場所の子フォルダが並び、入力すると配下の一致を現在の場所からの相対パスで表示します。上下キーで移動し、Enter で子フォルダを開くか検索結果を選択します。検索は一覧と同じく backend が答えます。作業ルート（`AGENTSTACK_SPAWN_ROOTS` と `AGENTSTACK_SPAWN_DIRS` の preset）のうち、ホームと同じボリュームにあるものの中では起点から 4 階層まで再帰し、それ以外（ホームなど作業ルートの外、別ボリューム、iCloud などのクラウド領域、`.photoslibrary` などのパッケージとその中）では表示中の階層の名前だけを照合します。どちらの場合も時間と件数の上限で打ち切り、途中なら `truncated` を返します。隠しフォルダと `Library`、`node_modules`、`__pycache__`、`venv`、`vendor`、読めないフォルダ、シンボリックリンクは飛ばします。候補は最大 30 件です。
+
+### Browser
+
+**Browser** には、この起動で使えるものだけが並びます（Use default・Off・Temporary Chrome・My Browser・ego lite）。右の **Browser Settings ↗** で設定を開きます。
+
+- **My Browser**（後ろにブラウザー名が付く）: Settings の Browser で選んだ普段のブラウザー（Chrome が既定。Brave・Edge も選べます）に DevTools MCP でつなぎます。macOS と WSL2 の通常運用で使えます。接続の許可はブラウザー上で人が出します。会話を再開するときも、起動時に選んだブラウザーを使います
+- **ego lite · No sign-in** / **ego lite · Sign in**: Settings の **ego lite profiles** で登録した、ログインなし／ありの profile を使います。起動の前に、その profile が動いている ego lite にあるかを確かめ、無ければ起動しません。使えないときは、理由が Browser の下に 1 行出ます。WSL2 の条件は [WSL2 の子で ego lite を使う](launchers.md#wsl2-の子で-ego-lite-を使う) にあります
+
+ファイルのまとめ読みと、予約を取った一括編集の指示（Efficient file I/O）は、この画面では選びません。API の `tools.efficient_file_io` か、`env.sh` の `AGENTSTACK_CHILD_DEFAULT_TOOLS` で指定します（[Child spawn](telemetry-configuration.md#child-spawn)）。既定はオフです。
 
 ### Task と ADVANCED
 
@@ -425,7 +443,7 @@ legacy dashboard の Host 検査は既定で実待受ポートの loopback だ�
 
 - `http://127.0.0.1:8770/?demo=1` で、手元の dashboard でも同じデモを再生できます（`demo_tour.js` が字幕と対象のリングを重ねるだけで、製品の挙動は変えません）
 - 台本の書き方は [`dashboard/demo/STORY_CONTRACT.md`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/dashboard/demo/STORY_CONTRACT.md)。公開してよい肖像の台帳は `PORTRAITS_CLEARED.txt` で、build はそこに無い肖像を同梱しません
-- 静的 bundle は `bash dashboard/demo/build.sh [outdir]` で作り、どのパスに置いても動きます。全 script に内容ハッシュの版番号を付けるので、CDN の古い写しと新しい HTML が組になる壊れ方をしません
+- 静的 bundle は `bash dashboard/demo/build.sh [outdir]` で作り、どのパスに置いても動きます。デモ用 script（`story_*.js`・`demo_api.js`・`demo_tour.js`）に内容ハッシュの版番号を付けるので、CDN の古い写しと新しい HTML が組になる壊れ方を防ぎます
 
 ## 関連文書
 
@@ -452,8 +470,6 @@ NEW AGENT は固定 client slot を使います。同じ名前は既存 identity
 
 旧 mode の画面と経路は維持します。cockpit の global bridge と右 pane への結線は後続です。新 dashboard と旧 cockpit の組合せでは旧 cockpit の表示を使い、global の画面 capability を推測して有効にしません。
 
-global network の稼働状態は `ACTIVITY UNKNOWN` と表示します。実際の working/waiting・ctx・親子を表示する read 投影は PR7 の切替前に必須です。
-
 登録の回復ボタンは status の `next_operations` に従い、再送・finalize・configure を同じ slot と intent で続けます。Resume は既存 launch の操作です。登録再送と abandon は表示した pending の digest を照合します。Lock は進行中の fetch を中止し、遅い body と tab の capability 引継ぎを失効させます。新 tab は自分の request と一致する500ms以内の返信だけを採用し、Lock 後は明示 Unlock が必要です。storage 拒否時は `BROWSER_SESSION_STORAGE_UNAVAILABLE` を表示して page memory だけで動作し、reload 後は再入力します。
 
 指示の確認は local context の identity で slot を選び、一致した slot だけを server と照合します。配置元は slot の `wrapper_root` が唯一の正本です。Claude/Codex の provider slot を証明できない agent の `PROVIDER_HOME_UNPROVEN` は Settings だけで表示し、会話に毎回案内を重ねません。コピーする cleanup command は検出に使った HOME・provider HOME・install の env を明示します。この指定を外して旧 block を消さないでください。
@@ -463,7 +479,7 @@ Lock は drawer の見出し・件数と accessibility 状態も初期化しま�
 <a id="global-runtime-observation"></a>
 ### global network の稼働状態
 
-API 18 の `global_runtime_observation=1` は、既存の私有 client root と管理 socket の本人照合から、network の working / waiting・context 使用率・親子の色を読み取ります。旧 mode の表示と既定の導入は変わりません。観測のための登録・ファイル作成・Mail DB の直接読取は行いません。
+`global_runtime_observation=1` の capability が有効な場合、既存の私有 client root と管理 socket の本人照合から、network の working / waiting・context 使用率・親子の色を読み取ります。旧 mode の表示と既定の導入は変わりません。観測のための登録・ファイル作成・Mail DB の直接読取は行いません。
 
 各 root の既存 operation mutex を共有・非待機で取得します。writer が使用中、本人・世代・binding が不一致、PID/start/pane の証明が不明なら、その agent だけ `ACTIVITY UNKNOWN` です。応答全体の期限は5秒。pane の揮発 cache は最大4.5秒で、本人・binding・live slot の変更で失効します。複数 session が同時に生きている場合は `MULTIPLE SESSIONS` とし、activity と context を合成しません。終了済みの履歴は現在の session を隠しません。
 
