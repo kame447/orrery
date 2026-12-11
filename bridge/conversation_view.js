@@ -1065,7 +1065,7 @@
     function clear({keepSubmissions=false,keepReading=true}={}){
       pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
       stopTailRelease();
-      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -1307,8 +1307,8 @@
       if(!opened||!presented)return;
       root.OrreryConversationMail?.layout?.(panel);
       if(layoutPending&&!restoring)preservePendingScroll();
-      layoutScroll=layoutScrollPosition();
       pinFollowingTail();
+      layoutScroll=layoutScrollPosition();
       layoutPending=true;layoutStarted=performance.now();
       panel.dataset.conversationLayout='pending';
       clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);
