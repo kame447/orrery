@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -34,7 +36,7 @@ def default_server(monkeypatch):
         tempdir = root / "sockets"
         socket_dir = tempdir / f"tmux-{os.getuid()}"
         socket_dir.mkdir(parents=True, mode=0o700)
-        socket = socket_dir / "default"
+        socket_path = socket_dir / "default"
         for key in list(os.environ):
             if key.startswith(("AGENTSTACK_", "MCP_AGENT_")) or key in (
                 "TMUX", "TMUX_PANE", "AGENT_NAME", "PARENT_AGENT",
@@ -50,31 +52,79 @@ def default_server(monkeypatch):
             pytest.fail("ORRERY_TEST_TELEMETRY_ROOT is required")
         library = runpy.run_path(str(Path(root_value) / "tests/_installed_client_payload.py"))
         library["copy_client_library"](home)
-        command = [tmux, "-S", str(socket)]
+        command = [tmux, "-S", str(socket_path)]
+        old_pid = None
+        last_ps = None
+
+        def old_server_status():
+            status = f"old_pid={old_pid!r}"
+            if last_ps is None:
+                return f"{status}, stop_wait=not checked"
+            return (
+                f"{status}, stop_wait ps_exit_code={last_ps.returncode}, "
+                f"stat={last_ps.stdout.strip()!r}, stderr={last_ps.stderr.strip()!r}"
+            )
+
+        def socket_status():
+            try:
+                info = socket_path.lstat()
+            except FileNotFoundError:
+                return "socket exists=False, owner_uid=unavailable, connectable=False"
+            except OSError as exc:
+                return f"socket exists=unknown, owner_uid=unknown, connectable=unknown, lstat={exc!r}"
+            status = f"socket exists=True, owner_uid={info.st_uid}"
+            if not stat.S_ISSOCK(info.st_mode):
+                return f"{status}, is_socket=False, connectable=False"
+            # Probe only this fixture's socket, without sending a tmux command.
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                    probe.settimeout(0.2)
+                    probe.connect(str(socket_path))
+            except OSError as exc:
+                return f"{status}, connectable=False, connect_error={exc!r}"
+            return f"{status}, connectable=True"
+
+        def startup_diagnostics(exit_code, stderr):
+            return (
+                f"{old_server_status()}; successor exit_code={exit_code}, stderr={stderr!r}; "
+                f"{socket_status()}"
+            )
 
         def run(*args, check=True):
-            old_pid = None
-            if args == ("kill-server",):
+            nonlocal old_pid, last_ps
+            stopping = args == ("kill-server",)
+            starting_successor = args[:1] == ("new-session",) and old_pid is not None
+            if stopping:
                 old_pid = run("display-message", "-p", "#{pid}", check=False).stdout.strip()
-            result = subprocess.run([*command, *args], env=env, capture_output=True,
-                                    text=True, check=False, timeout=8)
+                last_ps = None
+            try:
+                result = subprocess.run([*command, *args], env=env, capture_output=True,
+                                        text=True, check=False, timeout=8)
+            except subprocess.TimeoutExpired as exc:
+                if starting_successor:
+                    exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr))
+                raise
             if check and result.returncode:
-                raise RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
-            if old_pid and old_pid.isdecimal() and not result.returncode:
+                error = RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
+                if starting_successor:
+                    error.add_note(startup_diagnostics(result.returncode, result.stderr))
+                raise error
+            if stopping and old_pid and old_pid.isdecimal() and not result.returncode:
                 # The client can stop taking commands before the server exits.
                 deadline = time.monotonic() + 5
                 while True:
-                    state = subprocess.run(["ps", "-p", old_pid, "-o", "stat="],
-                                           capture_output=True, text=True, timeout=2).stdout.strip()
+                    last_ps = subprocess.run(["ps", "-p", old_pid, "-o", "stat="],
+                                             capture_output=True, text=True, timeout=2)
+                    state = last_ps.stdout.strip()
                     if not state or state.startswith("Z"):
                         break
-                    assert time.monotonic() < deadline, "old tmux server did not exit"
+                    assert time.monotonic() < deadline, f"old tmux server did not exit: {old_server_status()}"
                     time.sleep(0.02)
             return result
 
         run("new-session", "-d", "-s", "before", "sleep", "300")
         try:
-            yield tmux, home, env, socket, run
+            yield tmux, home, env, socket_path, run
         finally:
             run("kill-server", check=False)
 
