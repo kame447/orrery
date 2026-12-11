@@ -286,7 +286,7 @@ POLLS = r"async function pollGraph\(\)\{.*?\n\}\n|async function pollMail\(\)\{.
 FETCH = r"""
 const document={hidden:false,dispatchEvent(){}};const networkOverlay={classList:{contains:()=>false}};
 class CustomEvent{constructor(t,o){this.type=t;this.detail=o&&o.detail;}}
-let lineageParent=new Map([['Kid','Mom']]);const seenMsg=new Set();let mailSince=0;const mailBacklog=[];
+let lineageParent=new Map([['Kid','Mom']]),lineageRevision=0;const seenMsg=new Set();let mailSince=0;const mailBacklog=[];
 let communicationEdges=[],graphTopologyKey='',graphTopologyRetryAt=0;const currentAgents=[];
 function assignLineageHues(){}
 const asked=[];let reply;

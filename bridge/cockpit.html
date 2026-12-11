@@ -8279,7 +8279,7 @@ const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
 let communicationEdges=[],graphTopologyKey="",graphTopologyRetryAt=0;
-let lineageParent=new Map();       // child -> parent (spawn edge)
+let lineageParent=new Map(),lineageRevision=0;       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();
   while(lineageParent.has(cur)&&!seen.has(cur)&&g++<128){seen.add(cur);cur=lineageParent.get(cur);}return cur;}
 // strip the leading activity glyph from a pane title: whitespace + Braille
@@ -11386,7 +11386,7 @@ async function pollAgents(){
       throw new Error(String(response.status));
     }
     const stateSig=[
-      annotationEpoch,lineageParent.size,availableSessions.size,
+      annotationEpoch,lineageRevision,availableSessions.size,
       pendingAgentExits.size,acceptedRestarts.length,finishedExits.size,
       JSON.stringify(restarts.map(([name,restart])=>[name,restart.operation])),
       spawnLaunching?1:0,rosterGrouping,needOnly?1:0,peerSnapshotRev,
@@ -11537,6 +11537,10 @@ async function pollGraph(){
       a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
     const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
     if(key===graphTopologyKey)return;
+    // A legacy roster row may get its parent from the graph even when the
+    // roster body is unchanged and the number of parent links stays the same.
+    if(parent.size!==lineageParent.size||[...parent].some(([child,name])=>lineageParent.get(child)!==name))
+      lineageRevision++;
     lineageParent=parent;
     communicationEdges=edges;
     graphTopologyKey=key;
