@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -149,10 +150,7 @@ async def test_old_shared_layouts_migrate_once_and_keep_later_choices(tmp_path, 
     old = {'oc-mail-view': 'recipient', 'oc-mini-mail-graph': '0', 'oc-mini-view': 'orrery',
            'oc-mini-network-depth': '3'}
     ob.write_prefs(old, path)
-    read, write, response = ob.read_prefs, ob.write_prefs, ob.prefs_response
-    monkeypatch.setattr(ob, 'read_prefs', lambda _path=path: read(path))
-    monkeypatch.setattr(ob, 'write_prefs', lambda value: write(value, path))
-    monkeypatch.setattr(ob, 'prefs_response', lambda: response(path))
+    monkeypatch.setattr(ob, 'PREFS_PATH', path)
 
     async def change():
         return {'set': {'oc-mail-view': 'recipient', 'oc-mini-mail-graph': '0', 'oc-mini-view': 'orrery'}}
@@ -162,10 +160,111 @@ async def test_old_shared_layouts_migrate_once_and_keep_later_choices(tmp_path, 
     markers = {'oc-mail-layout-v1': '1', 'oc-mini-network-default-v1': '1',
                'oc-mini-defaults-migrated': '2026-12-10'}
     assert first['prefs'] == {**old, **markers, 'oc-mail-view': 'timeline', 'oc-mini-mail-graph': '1'}
-    assert read(path) == first['prefs']
+    assert ob.read_prefs(path) == first['prefs']
+    assert first['rev'] == ob.prefs_rev(path)
     await ob.update_prefs(request)
     second = json.loads((await ob.serve_prefs(request)).body)
     assert second['prefs'] == {**old, **markers}
+    assert second['rev'] == ob.prefs_rev(path)
+
+
+@pytest.mark.asyncio
+async def test_prefs_get_reads_once_and_uses_the_revision_of_the_open_file(tmp_path, monkeypatch):
+    path = tmp_path / 'prefs.json'
+    replacement = tmp_path / 'replacement.json'
+    before = ob.migrate_prefs({'oc-term-font': '12'})
+    after = {**before, 'oc-term-font': '16'}
+    old_revision = ob.write_prefs(before, path)
+    ob.write_prefs(after, replacement)
+    new_revision = old_revision + 1_000_000_000
+    os.utime(replacement, ns=(new_revision, new_revision))
+    monkeypatch.setattr(ob, 'PREFS_PATH', path)
+    original_open = Path.open
+    reads = []
+
+    def open_and_replace(target, mode='r', *args, **kwargs):
+        source = original_open(target, mode, *args, **kwargs)
+        if target == path and mode == 'r':
+            reads.append(mode)
+            if len(reads) == 1:
+                os.replace(replacement, path)
+        return source
+
+    monkeypatch.setattr(Path, 'open', open_and_replace)
+    request = SimpleNamespace(app={ob.PREFS_LOCK_KEY: asyncio.Lock()})
+    first = await ob.serve_prefs(request)
+    assert json.loads(first.body) == {'rev': old_revision, 'prefs': before}
+    assert first.headers['Cache-Control'] == 'no-store'
+    assert reads == ['r']
+    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': new_revision, 'prefs': after}
+    assert reads == ['r', 'r']
+
+
+@pytest.mark.asyncio
+async def test_prefs_migration_responds_with_the_revision_it_saved(tmp_path, monkeypatch):
+    path = tmp_path / 'prefs.json'
+    replacement = tmp_path / 'replacement.json'
+    original = {'oc-term-font': '12'}
+    migrated = ob.migrate_prefs(original)
+    later = {**migrated, 'oc-term-font': '16'}
+    ob.write_prefs(original, path)
+    ob.write_prefs(later, replacement)
+    later_revision = 1_800_000_000_000_000_000
+    os.utime(replacement, ns=(later_revision, later_revision))
+    monkeypatch.setattr(ob, 'PREFS_PATH', path)
+    original_replace = os.replace
+    published_revisions = []
+
+    def replace_and_publish_later(source, target):
+        original_replace(source, target)
+        if target == path:
+            published_revisions.append(ob.prefs_rev(path))
+            original_replace(replacement, path)
+
+    monkeypatch.setattr(os, 'replace', replace_and_publish_later)
+    request = SimpleNamespace(app={ob.PREFS_LOCK_KEY: asyncio.Lock()})
+    response = json.loads((await ob.serve_prefs(request)).body)
+    assert published_revisions and published_revisions[0] != later_revision
+    assert response == {'rev': published_revisions[0], 'prefs': migrated}
+    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': later_revision, 'prefs': later}
+
+
+@pytest.mark.asyncio
+async def test_prefs_get_waits_for_concurrent_put(tmp_path, monkeypatch):
+    path = tmp_path / 'prefs.json'
+    before = ob.migrate_prefs({'oc-term-font': '12'})
+    ob.write_prefs(before, path)
+    monkeypatch.setattr(ob, 'PREFS_PATH', path)
+    write_started = asyncio.Event()
+    get_started = asyncio.Event()
+    allow_write = asyncio.Event()
+    to_thread = asyncio.to_thread
+
+    async def hold_write(func, *args):
+        write_started.set()
+        await allow_write.wait()
+        return await to_thread(func, *args)
+
+    async def change():
+        return {'set': {'oc-term-font': '16'}}
+
+    async def get():
+        get_started.set()
+        return await ob.serve_prefs(request)
+
+    monkeypatch.setattr(asyncio, 'to_thread', hold_write)
+    request = SimpleNamespace(app={ob.PREFS_LOCK_KEY: asyncio.Lock()}, json=change)
+    put = asyncio.create_task(ob.update_prefs(request))
+    try:
+        await asyncio.wait_for(write_started.wait(), timeout=5)
+        pending_get = asyncio.create_task(get())
+        await asyncio.wait_for(get_started.wait(), timeout=5)
+        assert not pending_get.done()
+    finally:
+        allow_write.set()
+    put_response, get_response = await asyncio.gather(put, pending_get)
+    expected = {'rev': ob.prefs_rev(path), 'prefs': {**before, 'oc-term-font': '16'}}
+    assert json.loads(put_response.body) == json.loads(get_response.body) == expected
 
 
 @pytest.fixture
