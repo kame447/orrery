@@ -16,10 +16,12 @@ def jobs():
     return yaml.safe_load(path.read_text())["jobs"]
 
 
-def test_supplemental_and_shards_run_independently_but_gate_waits_for_both(jobs):
+def test_parallel_jobs_depend_on_plan_and_are_required_by_the_gate(jobs):
     assert jobs["supplemental"]["needs"] == "plan"
     assert jobs["bridge-shards"]["needs"] == "plan"
-    assert set(jobs["tests"]["needs"]) == {"plan", "bridge-shards", "supplemental"}
+    assert jobs["reader-browser"]["needs"] == "plan"
+    assert jobs["reader-browser"]["if"] == jobs["bridge-shards"]["if"]
+    assert set(jobs["tests"]["needs"]) == {"plan", "bridge-shards", "reader-browser", "supplemental"}
     assert jobs["tests"].get("name", "tests") == "tests"
 
 
@@ -28,6 +30,7 @@ def test_final_gate_reads_every_required_outcome(jobs):
     gate = jobs["tests"]
     step = next(s for s in gate["steps"] if s.get("name") == "Verify test coverage and results")
     assert step["shell"] == "bash"
+    assert step["env"]["READER_RESULT"] == "${{ needs.reader-browser.result }}"
     assert set(k for k in step["env"] if k.startswith("STEP_")) == {
         f"STEP_{k}" for k in expected_outcomes(FULL)
     }
@@ -42,20 +45,25 @@ def test_final_gate_reads_every_required_outcome(jobs):
             assert step["env"][f"STEP_{name}"] == "${{ needs.supplemental.outputs." + source + " }}"
 
 
-@pytest.mark.parametrize(("mode", "scope", "shards", "supplemental", "plan_result", "ok"), [
-    ("full", "all", "success", "success", "success", True),
-    ("selected", "docs", "skipped", "success", "success", True),
-    ("shadow", "docs", "success", "success", "success", True),
-    ("full", "all", "skipped", "success", "success", False),
-    ("full", "all", "failure", "success", "success", False),
-    ("full", "all", "cancelled", "success", "success", False),
-    ("selected", "docs", "success", "success", "success", False),
-    ("full", "all", "success", "failure", "success", False),
-    ("full", "all", "success", "skipped", "success", False),
-    ("full", "all", "success", "cancelled", "success", False),
-    ("full", "all", "success", "success", "failure", False),
+@pytest.mark.parametrize(("mode", "scope", "shards", "reader", "supplemental", "plan_result", "ok"), [
+    ("full", "all", "success", "success", "success", "success", True),
+    ("selected", "docs", "skipped", "skipped", "success", "success", True),
+    ("shadow", "docs", "success", "success", "success", "success", True),
+    ("full", "all", "skipped", "success", "success", "success", False),
+    ("full", "all", "failure", "success", "success", "success", False),
+    ("full", "all", "cancelled", "success", "success", "success", False),
+    ("selected", "docs", "success", "skipped", "success", "success", False),
+    ("full", "all", "success", "success", "failure", "success", False),
+    ("full", "all", "success", "success", "skipped", "success", False),
+    ("full", "all", "success", "success", "cancelled", "success", False),
+    ("full", "all", "success", "success", "success", "failure", False),
+    *((mode, scope, "success", reader, "success", "success", False)
+      for mode, scope in (("full", "all"), ("shadow", "docs"))
+      for reader in ("skipped", "failure", "cancelled", "")),
+    *(("selected", "docs", "skipped", reader, "success", "success", False)
+      for reader in ("success", "failure", "cancelled", "")),
 ])
-def test_gate_rejects_incomplete_dependencies(jobs, tmp_path, mode, scope, shards,
+def test_gate_rejects_incomplete_dependencies(jobs, tmp_path, mode, scope, shards, reader,
                                               supplemental, plan_result, ok):
     # Isolate the shell gate: the independent planner is covered by the plan tests.
     command = next(s["run"] for s in jobs["tests"]["steps"] if s.get("id") == "scope")
@@ -68,6 +76,7 @@ def test_gate_rejects_incomplete_dependencies(jobs, tmp_path, mode, scope, shard
         "PREPLAN_SCOPE": scope,
         "PREPLAN_RESULT": plan_result,
         "SHARDS_RESULT": shards,
+        "READER_RESULT": reader,
         "SUPPLEMENTAL_RESULT": supplemental,
         "MODE": mode,
         "GITHUB_OUTPUT": str(tmp_path / "output"),
@@ -101,6 +110,21 @@ def test_shadow_reports_are_transferred_before_comparison(jobs):
     assert gate.index(download) < next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
 
 
+def test_reader_report_is_saved_and_downloaded_before_shadow_comparison(jobs):
+    upload = next(s for s in jobs["reader-browser"]["steps"]
+                  if s.get("name") == "Upload Reader browser report")
+    gate = jobs["tests"]["steps"]
+    download = next(s for s in gate
+                    if s.get("name") == "Download Reader browser report for shadow comparison")
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert upload["with"]["path"].endswith("/reader-browser.xml")
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["if"] == "${{ !cancelled() }}"
+    assert download["if"] == "${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}"
+    assert download["with"]["path"].endswith("/ci-test-reports")
+    assert gate.index(download) < next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
+
+
 def test_gate_does_not_swallow_verifier_failure(jobs, tmp_path):
     step = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Verify test coverage and results")
     fake = tmp_path / "python3"
@@ -121,11 +145,11 @@ def test_gate_installs_pytest_for_full_bridge_report_verification(jobs):
     assert steps.index(dependency) < next(i for i, s in enumerate(steps) if s.get("id") == "bridge")
 
 
-@pytest.mark.parametrize("failed_step", ["tools", "bridge"])
+@pytest.mark.parametrize("failed_step", ["tools", "bridge", "reader-browser"])
 def test_shadow_failure_is_diagnosed_and_still_rejected(jobs, tmp_path, failed_step):
     reports = tmp_path / "ci-test-reports"
     reports.mkdir()
-    for name in ("mini-graph", "bridge", "bridge-e2e", "tools", "hygiene"):
+    for name in ("mini-graph", "reader-browser", "bridge", "bridge-e2e", "tools", "hygiene"):
         failure = "<failure/>" if name == failed_step else ""
         (reports / f"{name}.xml").write_text(
             f'<testsuite time="1"><testcase classname="{name}" name="case">{failure}</testcase></testsuite>'
@@ -137,6 +161,7 @@ def test_shadow_failure_is_diagnosed_and_still_rejected(jobs, tmp_path, failed_s
                RUNNER_TEMP=str(tmp_path), SCOPE="docs", DESCRIPTOR="success",
                GITHUB_SHA="synthetic", GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
                MODE="shadow", SHARDS_RESULT="failure" if failed_step == "bridge" else "success",
+               READER_RESULT="failure" if failed_step == "reader-browser" else "success",
                SUPPLEMENTAL_RESULT="failure" if failed_step == "tools" else "success")
     # Actual comparison command with synthetic transferred reports.
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", compare],
