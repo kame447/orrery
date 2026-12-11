@@ -36,7 +36,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from local_model_makers import LOCAL_MAKER_ASSETS
 import cockpit_service
@@ -382,7 +382,12 @@ def peer_relay_timeout(method: str, tail: str) -> int:
     )
 
 
-TELEMETRY_STATIC_FILES = frozenset({
+MAIL_NODE_HISTORY = "/api/mail/node-history"
+MAIL_NODE_STATIC_FILES = frozenset({"mail_node_reader.js", "mail_node_reader.css"})
+MAIL_NODE_GLOBAL_READS = frozenset({"/api/version", "/api/agents", "/api/graph",
+                                    "/api/runtime-observations", "/api/mail-watcher-health"})
+LOCAL_DASHBOARD_BASE = re.compile(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}")
+TELEMETRY_STATIC_FILES = MAIL_NODE_STATIC_FILES | frozenset({
     "network_core.js",
     "network_node.js",
     "local_model_makers.js",
@@ -3086,11 +3091,14 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
 
 
 async def proxy_telemetry_static(request: web.Request) -> web.Response:
-    """Proxy strictly allowlisted telemetry dashboard scripts with zero local copies."""
+    """Proxy allowlisted Telemetry assets for Cockpit and its embedded Dashboard."""
     name = request.match_info.get("name", "")
     raw_path = request.raw_path.split("?", 1)[0]
-    if name not in TELEMETRY_STATIC_FILES or raw_path != f"/telemetry/static/{name}":
+    expected_path = f"/{name}" if name in MAIL_NODE_STATIC_FILES else f"/telemetry/static/{name}"
+    if name not in TELEMETRY_STATIC_FILES or raw_path != expected_path:
         return web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store"})
+    if name in MAIL_NODE_STATIC_FILES and not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+        return web.Response(status=503, text="Dashboard unavailable", headers={"Cache-Control": "no-store"})
     http_session = request.app[HTTP_SESSION_KEY]
     url = f"{DASHBOARD_URL}/{name}"
     try:
@@ -4355,6 +4363,67 @@ async def proxy_travel_mode(request: web.Request) -> web.Response:
     return reply(unavailable, 503)
 
 
+def mail_node_local_page(request: web.Request) -> bool:
+    refs = request.headers.getall("Referer", [])
+    if (not request.remote or not ip_address(request.remote).is_loopback
+            or not request_from_own_page(request, strict_same_origin=True)
+            or any(key in request.headers for key in (
+                "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+            ))
+            or len(refs) > 1):
+        return False
+    if refs:
+        try:
+            ref = urlsplit(refs[0])
+            if ref.scheme != "http" or ref.netloc.lower() != request.host.lower():
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def mail_node_error(status: int, reason: str) -> web.Response:
+    return web.json_response({"ok": False, "error": reason}, status=status,
+                             headers={"Cache-Control": "no-store"})
+
+
+async def proxy_mail_node_history(request: web.Request) -> web.Response:
+    """Forward only the caller's authorized view to the fixed Telemetry route."""
+    if request.method != "GET":
+        return mail_node_error(405, "method_not_allowed")
+    authorization = request.headers.getall("Authorization", [])
+    if not mail_node_local_page(request) or len(authorization) > 1:
+        return mail_node_error(403, "mail_reader_forbidden")
+    allowed = {"mail_instance_id", "mail_agent_id", "cursor", "limit"}
+    if authorization:
+        allowed.add("view_as_agent_id")
+    if (len(request.query_string) > 1024
+            or set(request.query) - allowed
+            or any(len(request.query.getall(key)) != 1 for key in request.query)):
+        return mail_node_error(400, "invalid_mail_query")
+    if not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+        return mail_node_error(503, "mail_node_history_unavailable")
+    headers = {"Authorization": authorization[0]} if authorization else {}
+    try:
+        async with request.app[HTTP_SESSION_KEY].get(
+            DASHBOARD_URL + MAIL_NODE_HISTORY, params=request.query, headers=headers,
+            timeout=ClientTimeout(total=6), allow_redirects=False,
+        ) as response:
+            if response.status == 200 and response.content_type == "application/json":
+                return web.Response(body=await response.read(), content_type="application/json",
+                                    headers={"Cache-Control": "no-store"})
+            if response.status == 409:
+                failure = await response.json()
+                if isinstance(failure, dict) and failure.get("error_code") == "ACTOR_RETIRED":
+                    return mail_node_error(403, "mail_reader_forbidden")
+            if response.status in {400, 401, 403, 404, 410}:
+                code = "mail_reader_forbidden" if response.status in {401, 403} else "mail_node_history_unavailable"
+                return mail_node_error(response.status, code)
+    except (ClientError, OSError, ValueError, asyncio.TimeoutError):
+        pass
+    return mail_node_error(503, "mail_node_history_unavailable")
+
+
 async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     """Same-origin embed support: forward /network/*, /api/*, /assets/* to :8770.
 
@@ -4373,6 +4442,16 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     if request.query_string:
         url += "?" + request.query_string
     upstream = URL(url)
+    if upstream.path == MAIL_NODE_HISTORY:
+        return await proxy_mail_node_history(request)
+    authorization = request.headers.getall("Authorization", [])
+    if authorization and request.method == "GET" and upstream.path in MAIL_NODE_GLOBAL_READS:
+        if len(authorization) != 1 or not mail_node_local_page(request):
+            return mail_node_error(403, "mail_reader_forbidden")
+        if not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+            return mail_node_error(503, "mail_node_history_unavailable")
+        return await _forward_dashboard_request(request, upstream, None, {"Authorization": authorization[0]},
+                                                target=upstream.path, allow_redirects=False)
     if upstream.path == "/api/browser-prefs":
         return await proxy_browser_prefs(request)
     # Apply the guard to the path that will be sent after rewriting and
@@ -7473,7 +7552,8 @@ PRIVATE_READ_PREFIXES = ("/telemetry/fs/", "/telemetry/clipboard/", PREVIEW_PATH
 async def own_page_only(request: web.Request, handler):
     allow_navigation = not request.path.startswith(PRIVATE_READ_PREFIXES)
     if not request_from_own_page(request, allow_navigation=allow_navigation):
-        return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+        return web.json_response({"ok": False, "error": "request_denied"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
     return await handler(request)
 
 
@@ -7657,6 +7737,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay, allow_head=True)
     app.router.add_post("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay)
     app.router.add_get("/telemetry/static/{name}", proxy_telemetry_static)
+    app.router.add_get(r"/{name:mail_node_reader\.js|mail_node_reader\.css}", proxy_telemetry_static)
     app.router.add_get("/telemetry/skills", serve_skills)
     app.router.add_post("/telemetry/prompt-attachment", serve_prompt_attachment)
     app.router.add_post("/telemetry/prompt-routing-failure", log_unrouted_prompt)

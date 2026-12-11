@@ -131,8 +131,8 @@
     const needle = text(settings.query).toLocaleLowerCase();
     const list = (Array.isArray(agents) ? agents : []).filter(row =>
       row && typeof row.name === 'string' && row.name &&
-      !live.has(row.name) && row.running !== true &&
-      PAST_CATEGORIES.includes(row.category));
+      (row.node_kind==='external_mcp'||(!live.has(row.name) && row.running !== true &&
+        PAST_CATEGORIES.includes(row.category))));
     const matched = needle ? list.filter(row => searchText(row).includes(needle)) : list;
     return matched.slice().sort((a, b) =>
       activitySeconds(b) - activitySeconds(a) || a.name.localeCompare(b.name));
@@ -141,7 +141,7 @@
   // POST /api/jump: one detached tmux resume, no OS window. `open_terminal` is
   // deliberately absent; the dashboard's `open` is the strict boolean.
   function jumpBody(row) {
-    if (!row || typeof row.name !== 'string' || !row.name ||
+    if (!row || row.node_kind==='external_mcp' || typeof row.name !== 'string' || !row.name ||
         row.running !== false || row.history_binding !== 'bound' ||
         typeof row.program !== 'string' || !row.program ||
         typeof row.history_session_id !== 'string' || !row.history_session_id.trim() ||
