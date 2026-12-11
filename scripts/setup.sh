@@ -72,8 +72,8 @@ Options:
   --project-key PATH  folder the agents work in (first install; default
                       ~/orrery-work, created if missing; nothing asks for it)
   -y, --yes           do not ask; accept the plan (you have read it here)
-  --ask-each          also show orrery-telemetry's installer previews and let
-                      it ask before each of its four changes
+  --ask-each          show orrery-telemetry's installer previews and let it
+                      ask before individual changes
   --mail auto|update|keep
                       ORRERY Mail on update (default keep), passed on to
                       scripts/update.sh every time (stops before changing
@@ -685,13 +685,15 @@ if [ "$mode" = update ]; then check_detached orrery-telemetry "$tel_root" "$TEL_
 mail_choice="${mail_mode:-keep}"
 pass_mail=""
 mail_env=""
+update_help=""
 if [ "$mode" = update ]; then
   case "$mail_choice" in
     keep) mail_line="keep the running ORRERY Mail (the installer says when a newer build is available)" ;;
     update) mail_line="update ORRERY Mail to this orrery-telemetry's build (Mail stops meanwhile; see below)" ;;
     auto) mail_line="update ORRERY Mail only when the installer finds it safe, else keep it (see below)" ;;
   esac
-  if run_update --help 2>/dev/null | grep -q -- '--mail'; then
+  update_help="$(run_update --help 2>/dev/null || true)"
+  if printf '%s\n' "$update_help" | grep -q -- '--mail'; then
     pass_mail="--mail=${mail_choice}"
   elif [ "$mail_choice" = update ]; then
     stop "--mail update was asked for, but this cockpit's update.sh cannot take --mail yet; nothing was changed." \
@@ -765,6 +767,8 @@ say "                                     backup: next to it, AGENTS.md.bak.<tim
 say "        4. ${claude_instructions} (user-wide Claude Code instructions: ORRERY's marked block)"
 say "                                     backup: next to it, CLAUDE.md.bak.<time>"
 say "        5. ${HOME}/.gemini/config/{mcp_config.json,AGENTS.md,skills/} (Antigravity MCP server 'orrery-mail', user-wide instructions, and skills)"
+say "    - register the Codex CLI history plugin if absent and supported by the installer"
+say "      after registration, review /hooks in Codex and start a new child"
 say "    - run 2 background services: dashboard (port ${dash_port:-8770}) and ORRERY Mail"
 say "    - ${mail_line}"
 # Before yes: what updating Mail costs and how to recover, from the one source
@@ -798,7 +802,7 @@ fi
 
 if [ "$dry_run" = true ]; then
   say ""
-  say "Dry run: the installer's own preview of the 4 changes"
+  say "Dry run: the installer's own previews"
   preview_root="$tel_root"
   preview_tmp=""
   if [ "$tel_clone" = true ]; then
@@ -901,8 +905,6 @@ EOF
 fi
 
 mkdir -p "$project_key"
-assume_flag=""
-if [ "$ask_each" != true ]; then assume_flag="--assume-yes"; fi
 
 # install.sh reads some saved settings from env.sh by itself and others only
 # from the environment, so load env.sh first; values set in this shell win.
@@ -948,7 +950,14 @@ run_installer() {
         eval "export ${name}=\"\${saved_${name}}\""
       done
     fi
-    exec ./scripts/install.sh $assume_flag --project-key "$project_key"
+    set -- --project-key "$project_key"
+    if [ "$ask_each" != true ]; then
+      set -- --assume-yes "$@"
+      if grep -q -- '--codex-history-plugin' ./scripts/install.sh; then
+        set -- --codex-history-plugin "$@"
+      fi
+    fi
+    exec ./scripts/install.sh "$@"
   )
 }
 
@@ -1012,7 +1021,11 @@ case "$mode" in
     if [ "$ask_each" != true ]; then export AGENTSTACK_ASSUME_YES=1; fi
     say "  updating orrery-telemetry and the cockpit ..."
     if [ -n "$mail_env" ]; then export AGENTSTACK_MAIL_UPDATE="$mail_env"; fi
-    if logged run_update $pass_mail; then
+    history_arg=""
+    if [ "$ask_each" != true ] && printf '%s\n' "$update_help" | grep -q -- '--codex-history-plugin'; then
+      history_arg="--codex-history-plugin"
+    fi
+    if logged run_update $pass_mail $history_arg; then
       ok "orrery-telemetry: $(head_of "$tel_root") ($(cat "${AGENTSTACK_DIR}/VERSION" 2>/dev/null || printf '?')), cockpit: $(head_of "$COCKPIT_ROOT")"
     else
       update_failed=true
