@@ -12,7 +12,9 @@ from test_conversation_reply import PASSAGE, ready, stage as stage_reference
 def stage(js, wait, client):
     # The reader follows the pending send to the bottom. Move the referenced
     # passage back into view, just as a user would before selecting it again.
-    js("""document.querySelector('.conversation-scroll').dispatchEvent(new Event('pointerdown'));
+    # The synthetic Range used by stage_reference does not blur the composer.
+    js("""promptInput.blur();
+      document.querySelector('.conversation-scroll').dispatchEvent(new Event('pointerdown'));
       document.querySelector('[data-event-id=quote]').scrollIntoView({block:'center',behavior:'instant'});""")
     wait("""(()=>{const q=document.querySelector('[data-event-id=quote] .conversation-text').getBoundingClientRect(),
       v=document.querySelector('.conversation-scroll').getBoundingClientRect();return q.bottom>=v.top&&q.top<=v.bottom;})()""")
