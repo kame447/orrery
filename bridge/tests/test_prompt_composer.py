@@ -135,6 +135,8 @@ def test_composer_typing_respects_the_mail_motion_setting(cockpit, pause):
     js("""currentAgents.push({name:'MailFixture',running:true,program:'codex'});
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
       document.dispatchEvent(new CustomEvent('oc:mini-view',{detail:{mode:'orrery',depth:2,mailLinks:'keep'}}));
+      const mailLines=document.getElementById('miniLineageMailLines');
+      if(!mailLines.checked)mailLines.click();
       document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{
         id:1,sender:'MailFixture',recipients:['ReviewFixture'],subject:'Fixture mail',ts:Date.now()/1000,
       }]}}));
