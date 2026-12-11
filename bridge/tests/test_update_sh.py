@@ -572,6 +572,39 @@ def test_positive_the_mail_choice_reaches_install_sh(stack, dashboard, args, new
     assert stack.install_env() == expected
 
 
+@pytest.mark.parametrize(("requested", "supported", "expected"), [
+    (False, True, "--mail keep"),
+    (True, False, "--mail keep"),
+    (True, True, "--codex-history-plugin --mail keep"),
+])
+def test_update_forwards_consent_only_to_a_supported_history_installer(
+    stack, dashboard, requested, supported, expected,
+):
+    seed = stack.tmp / "telemetry-seed"
+    script = FAKE_INSTALL_MAIL.replace("--update-mail", "--mail auto|update|keep", 1)
+    if supported:
+        script += r"""
+case " $* " in
+  *" --codex-history-plugin "*)
+    receipt="$AGENTSTACK_HOME/integrations/codex_app"
+    mkdir -p "$receipt"
+    printf '%s\n' '{"tool":"agentstack-codex-app","plugin":{"enabled":true}}' > "$receipt/install-state.json"
+    ;;
+esac
+"""
+    (seed / "scripts/install.sh").write_text(script)
+    git(seed, "commit", "-qam", "history installer")
+    git(seed, "push", "-q", "origin", "HEAD:master")
+
+    args = ("--codex-history-plugin",) if requested else ()
+    result = stack.update(*args, ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert stack.install_env() == f"args={expected} env=unset"
+    assert not any(call.startswith("plugin ") for call in stack.calls())
+    if requested and not supported:
+        assert "does not yet support Codex CLI history registration" in result.stdout
+
+
 def test_negative_an_unknown_mail_choice(stack):
     out = stack.update("--mail", "sometimes")
     assert out.returncode == 2 and "auto|update|keep" in out.stderr

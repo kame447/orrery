@@ -190,6 +190,7 @@ set -eu
 dir="${AGENTSTACK_HOME:-$HOME/.agentstack}"
 if [ "${1:-}" = "--help" ]; then
   echo "Usage: install.sh"
+  echo "  --codex-history-plugin"
   if [ -n "${STUB_MAIL_HELP:-}" ]; then
     echo "  --mail auto|update|keep"
     echo "  --print-mail-update-advice"
@@ -255,10 +256,20 @@ DOC
 printf '#!/bin/sh\necho "self-test passed"\n' >"$dir/bin/agentstack-selftest"
 chmod +x "$dir/bin/agentstack-doctor" "$dir/bin/agentstack-selftest"
 echo "installer will provision ORRERY Mail at stub"
-echo "assume-yes: registered orrery-mail in $HOME/.claude.json"
-echo "assume-yes: applied Tier1 settings merge to $HOME/.claude/settings.json"
-echo "assume-yes: applied Codex AGENTS.md managed setup"
-echo "assume-yes: applied Claude CLAUDE.md managed setup"
+case " $* " in
+  *" --assume-yes "*)
+    echo "assume-yes: registered orrery-mail in $HOME/.claude.json"
+    echo "assume-yes: applied Tier1 settings merge to $HOME/.claude/settings.json"
+    echo "assume-yes: applied Codex AGENTS.md managed setup"
+    echo "assume-yes: applied Claude CLAUDE.md managed setup"
+    ;;
+  *)
+    echo "Claude MCP user-config safe-merge dry-run"
+    echo "Tier1 settings safe-merge dry-run"
+    echo "Codex AGENTS.md managed setup dry-run"
+    echo "Claude CLAUDE.md managed setup dry-run"
+    ;;
+esac
 if [ "${STUB_MAIL_RESULT:-}" = switched ]; then
   echo "ORRERY Mail was unavailable for 3s."
   echo "  in each running Claude Code session: STUB-RECONNECT-LINE"
@@ -309,9 +320,14 @@ PY
 EOF
   cat >"$1/orrery/scripts/update.sh" <<'EOF'
 #!/bin/sh
-case "${1:-}" in --help) echo "Usage: update.sh${STUB_UPDATE_MAIL:+ [--mail auto|update|keep]}"; exit 0 ;; esac
+case "${1:-}" in
+  --help)
+    echo "Usage: update.sh${STUB_UPDATE_MAIL:+ [--mail auto|update|keep]}${STUB_UPDATE_HISTORY:+ [--codex-history-plugin]}"
+    exit 0
+    ;;
+esac
 echo "Updating orrery-telemetry ..."
-(cd "$HOME/orrery-telemetry" && ./scripts/install.sh --assume-yes) || exit 1
+(cd "$HOME/orrery-telemetry" && ./scripts/install.sh --assume-yes "$@") || exit 1
 exit "${STUB_UPDATE_EXIT:-0}"
 EOF
   git -C "$1/orrery" -c user.name=t -c user.email=t@t commit --quiet -am "test stubs"
@@ -395,6 +411,18 @@ check "one question: no folder question" sh -c '! printf "%s" "$1" | grep -q "Fo
 check "one question: the default folder is used" test -d "$H/orrery-work"
 check "one question: the plan says how to choose another folder" sh -c 'printf "%s" "$1" | grep -q -- "--project-key"' _ "$out"
 check "one question: ready after a single yes" sh -c 'printf "%s" "$1" | grep -q "is ready"' _ "$out"
+check "one question: the plan shows the Codex CLI history plugin" sh -c 'printf "%s" "$1" | grep -q "Codex CLI history plugin"' _ "$out"
+check "one question: consent reaches the Codex history installer" grep -q -- '--codex-history-plugin' "$H/install-args"
+
+out="$(setup_in "$H" STUB_UPDATE_HISTORY=1 bash "$H/orrery/scripts/setup.sh" --yes --no-start 2>&1)"; status=$?
+check "update: bundled consent reaches the Codex history installer" test "$status" -eq 0
+check "update: the updater forwards the Codex history flag" grep -q -- '--codex-history-plugin' "$H/install-args"
+
+H="$(fresh_home codex-history-ask-each)"
+stub_cockpit "$H"
+out="$(setup_in "$H" bash "$H/orrery/scripts/setup.sh" --yes --ask-each --no-start 2>&1)"; status=$?
+check "ask-each: the installer ran" test "$status" -eq 0
+check "ask-each: installer receives no bundled Codex consent" sh -c '! grep -q -- "--codex-history-plugin" "$1"' _ "$H/install-args"
 H="$(fresh_home project-key-option)"
 stub_cockpit "$H"
 setup_in "$H" bash "$H/orrery/scripts/setup.sh" --yes --no-start --project-key "~/elsewhere" >/dev/null 2>&1
