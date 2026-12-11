@@ -289,6 +289,8 @@ class CustomEvent{constructor(t,o){this.type=t;this.detail=o&&o.detail;}}
 let lineageParent=new Map([['Kid','Mom']]);const seenMsg=new Set();let mailSince=0;const mailBacklog=[];
 let communicationEdges=[],graphTopologyKey='',graphTopologyRetryAt=0;const currentAgents=[];
 function assignLineageHues(){}
+function observeMailNodeScope(){}
+async function observeMailNodeFailure(){}
 const asked=[];let reply;
 function fetch(url,opts){asked.push(url);return Promise.resolve(reply);}
 const json=(status,body)=>({ok:status>=200&&status<300,status,json:()=>Promise.resolve(body)});
@@ -453,7 +455,8 @@ const rosterTag={hidden:true,textContent:''},agentDot={className:'dot open'},rem
 const tiles=new Map([['Kid',{remove(){removed.push('Kid');}}]]);
 let reply;const json=(status,body)=>({ok:status>=200&&status<300,status,headers:{get:()=>null},
   json:()=>Promise.resolve(body)});
-const known={rosterTag,agentDot,tiles,permissionRestarts:new Map(),fetch:()=>Promise.resolve(reply)};
+const known={rosterTag,agentDot,tiles,permissionRestarts:new Map(),fetch:()=>Promise.resolve(reply),
+  observeMailNodeScope(){},async observeMailNodeFailure(){}};
 // everything else pollAgents touches is a do-nothing stand-in
 const nothing=new Proxy(function(){},{get:()=>nothing,apply:()=>nothing});
 const env=new Proxy(known,{has:(t,k)=>k in t||!(k in globalThis),

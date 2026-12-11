@@ -48,6 +48,8 @@ const rosterTag={hidden:true,textContent:''},agentDot={className:''};
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
 function noteBackendBoot(){}
 function noteStartupAgentsReady(){}
+function observeMailNodeScope(){}
+async function observeMailNodeFailure(){}
 function pruneRetiredPins(answer){return new Set(answer.retired||[]);}
 function prepareRosterRow(agent){return agent;}
 function observeSharedSessionActions(){}

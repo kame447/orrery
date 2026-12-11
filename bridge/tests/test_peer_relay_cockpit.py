@@ -405,7 +405,7 @@ def test_minigraph_remote_click_invokes_open_remote_tab_with_mail_fallback():
     script = f"""
     const fs = require('fs');
     const src = fs.readFileSync({json.dumps(str(BRIDGE / "orrery_view.js"))}, 'utf8');
-    const fnMatch = src.match(/function activatePeerAgent\\(agent,machine\\)\\{{[\\s\\S]*?\\n\\}}/);
+    const fnMatch = src.match(/function activatePeerAgent\\(agent,machine,trigger\\)\\{{[\\s\\S]*?\\n\\}}/);
     if (!fnMatch) throw new Error('activatePeerAgent not found');
 
     const calls = [];
