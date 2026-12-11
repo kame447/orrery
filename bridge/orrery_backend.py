@@ -7721,6 +7721,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/mail/recent", serve_mail_recent)
     app.router.add_get("/telemetry/mail/message", serve_mail_message)
     app.router.add_get("/telemetry/mail/thread", serve_mail_thread)
+    app.router.add_get("/telemetry/mail/node-history", proxy_mail_node_history, allow_head=False)
     app.router.add_get("/telemetry/portrait", serve_portrait)
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)

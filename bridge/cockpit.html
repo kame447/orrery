@@ -8314,6 +8314,8 @@ async function mailNodeVersion(signal){
   const response=await fetch('/api/version',{cache:'no-store',signal,redirect:'error'});
   const version=response.ok?await response.json():null;
   if(signal?.aborted)return false;
+  // Use the Reader's offline path when the bridge cannot reach Telemetry.
+  if(response.status>=500)throw new TypeError('Telemetry unavailable');
   if(!response.ok)await observeMailNodeFailure(response);
   if(version){
     const mode=version.runtime_mode||'legacy';
@@ -8343,7 +8345,7 @@ function openExternalMailNode(row,trigger){
       if(!await mailNodeVersion(signal)||(mailNodeRuntimeMode==='fresh'&&!mailNodeScope.mail_reader_scope)){
         throw Object.assign(new Error('Mail history unavailable'),{status:403});
       }
-      return component.fetchJSON('/api/mail/node-history?'+component.query(target,cursor),signal);
+      return component.fetchJSON('/telemetry/mail/node-history?'+component.query(target,cursor),signal);
     },
   });
   blurTerminalFocus();
@@ -8351,7 +8353,9 @@ function openExternalMailNode(row,trigger){
   return true;
 }
 document.addEventListener('oc:backend-reload',()=>mailNodeReader?.clear());
-document.addEventListener('visibilitychange',()=>{if(document.hidden)mailNodeReader?.clear();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&mailNodeReader?.opened)document.getElementById('mail-node-reader').close();
+});
 addEventListener('DOMContentLoaded',()=>void mailNodeVersion().catch(()=>{}),{once:true});
 let lineageParent=new Map();       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();

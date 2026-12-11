@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import sys
 import time
 from http.client import HTTPConnection
 from pathlib import Path
@@ -126,17 +128,18 @@ def test_history_proxy_keeps_viewer_admission_and_fixed_route(cockpit_mail):
         assert result.getheader("Cache-Control") == "no-store"
         return json.loads(result.read())
 
+    routes = ("/api/mail/node-history", "/telemetry/mail/node-history", "/network/api/mail/node-history")
     try:
-        for route in ("/api/mail/node-history", "/network/api/mail/node-history"):
+        for route in routes:
             assert get(route + query, 200)["messages"][0]["body_md"] == BODY
-        assert [path for path, _ in hits] == ["/api/mail/node-history"] * 2
+        assert [path for path, _ in hits] == ["/api/mail/node-history"] * len(routes)
         for headers in ({"Origin": "http://localhost:8000"}, {"Sec-Fetch-Site": "cross-site"},
                         {"Referer": "http://localhost:8000/"}, {"X-Forwarded-For": "127.0.0.1"}):
-            for route in ("/api/mail/node-history", "/network/api/mail/node-history"):
+            for route in routes:
                 get(route + query, 403, **headers)
         get("/api/mail/node-history" + query + "&mail_agent_id=8", 400)
         get("/api/mail/node-history" + query + "&view_as_agent_id=8", 400)
-        assert len(hits) == 2
+        assert len(hits) == len(routes)
         assert get("/api/mail/node-history" + query + "&view_as_agent_id=2", 200,
                    Authorization="Bearer fixture-operator")["messages"][0]["body_md"] == BODY
         state["allow"] = False
@@ -159,6 +162,75 @@ def wait(page, expression):
     raise AssertionError(expression)
 
 
+def open_past_mail(page, port):
+    page.call("Page.navigate", url=f"http://127.0.0.1:{port}/cockpit.html")
+    wait(page, "!!window.OrreryMailNodeReader && !!window.OC")
+    page.eval("toggleRosterSearch(true);setPastPeriod('all');true")
+    row = "document.querySelector('[data-past-name=FixtureMCP]')"
+    wait(page, f"!!{row}")
+    page.eval(f"{row}.click();true")
+    wait(page, "!!document.querySelector('#mail-node-reader[open] .mail-node-body')")
+    return row
+
+
+@CHROME_READER
+def test_reader_keeps_cached_mail_when_telemetry_goes_offline(cockpit_mail, tmp_path, monkeypatch):
+    port, hits, _ = cockpit_mail
+    backend = sys.modules["_cockpit_fixture_backend"]
+    with _launch_chromium(str(tmp_path)) as page, socket.socket() as unavailable:
+        row = open_past_mail(page, port)
+        close = "document.querySelector('#mail-node-reader .mail-node-header button').click();true"
+        page.eval(close)
+        previous_hits = len(hits)
+        unavailable.bind(("127.0.0.1", 0))
+        with monkeypatch.context() as patch:
+            patch.setattr(backend, "DASHBOARD_URL", f"http://127.0.0.1:{unavailable.getsockname()[1]}")
+            assert page.eval("fetch('/api/version',{cache:'no-store'}).then(response=>response.status)") == 502
+            assert page.eval("navigator.onLine")
+            page.eval(f"{row}.click();true")
+            status = wait(page, """(()=>{
+                const text=document.querySelector('.mail-node-status')?.textContent;
+                return text&&!text.startsWith('Loading')&&text;
+            })()""")
+            assert status.startswith("Offline · records shown as last observed · Last checked ")
+            assert page.eval("document.querySelector('.mail-node-body').textContent") == BODY
+            assert len(hits) == previous_hits
+
+            page.eval(close)
+            page.eval(f"{row}.nextElementSibling.click();true")
+            wait(page, "document.querySelector('.mail-node-status')?.textContent.includes('not yet retrieved')")
+            assert not page.eval("!!document.querySelector('.mail-node-body')")
+        page.eval(close)
+        page.eval(f"{row}.click();true")
+        wait(page, "document.querySelector('.mail-node-status')?.textContent.startsWith('Last checked ')")
+        assert len(hits) == previous_hits + 1
+
+
+@CHROME_READER
+def test_reader_keeps_cached_mail_on_return_to_the_same_offline_tab(cockpit_mail, tmp_path):
+    port, hits, _ = cockpit_mail
+    with _launch_chromium(str(tmp_path)) as page:
+        row = open_past_mail(page, port)
+        previous_hits = len(hits)
+        page.eval("""Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+            dispatchEvent(new Event('offline'));true""")
+        wait(page, "document.querySelector('.mail-node-status').textContent.includes('last observed')")
+        original = page.call("Target.getTargetInfo")["targetInfo"]["targetId"]
+        other = page.call("Target.createTarget", url="about:blank")["targetId"]
+        try:
+            page.call("Target.activateTarget", targetId=other)
+            wait(page, "document.hidden")
+            assert not page.eval("!!document.querySelector('#mail-node-reader[open]')")
+            page.call("Target.activateTarget", targetId=original)
+            wait(page, "!document.hidden")
+            page.eval(f"{row}.click();true")
+            assert "last observed" in page.eval("document.querySelector('.mail-node-status').textContent")
+            assert page.eval("document.querySelector('.mail-node-body').textContent") == BODY
+            assert len(hits) == previous_hits
+        finally:
+            page.call("Target.closeTarget", targetId=other)
+
+
 @CHROME_READER
 def test_cockpit_external_nodes_open_mail_without_terminal_actions(cockpit_mail, tmp_path):
     port, hits, state = cockpit_mail
@@ -173,9 +245,10 @@ def test_cockpit_external_nodes_open_mail_without_terminal_actions(cockpit_mail,
             return wait(page, expression)
 
         ready("!!window.OC && !!window.OrreryMailNodeReader")
-        page.eval(r"""window.unexpected=[];window.originalFetch=window.fetch;
+        page.eval(r"""window.unexpected=[];window.historyReads=[];window.originalFetch=window.fetch;
           window.fetch=(url,...args)=>{
             const path=new URL(url,location.href).pathname;
+            if(path.endsWith('/mail/node-history'))historyReads.push(path);
             if(/\/telemetry\/conversation(?:\/|$)|\/api\/(jump|send|terminal|pane)(?:\/|$)/.test(path))
               unexpected.push(path);
             return originalFetch(url,...args);
@@ -201,6 +274,7 @@ def test_cockpit_external_nodes_open_mail_without_terminal_actions(cockpit_mail,
         page.eval("document.querySelector('[data-past-name=FixtureMCP]').click();true")
         ready("!!document.querySelector('#mail-node-reader[open] .mail-node-body')")
         assert hits[-1][1]["mail_agent_id"] == "7"
+        assert page.eval("historyReads") == ["/telemetry/mail/node-history"]
         assert page.eval("document.querySelector('#mail-node-reader').contains(document.activeElement)") is True
         assert page.eval("document.querySelector('.mail-node-body').textContent") == BODY
         assert not page.eval("!!document.querySelector('.mail-node-body img')")
