@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from asset_server import AssetServer
+from tools.browser_startup import chrome_command
 
 BRIDGE = Path(__file__).resolve().parents[1]
 CHROMIUM = (
@@ -224,12 +225,7 @@ def _launch_chromium():
     port = _free_port()
     user_dir = tempfile.mkdtemp(prefix="orrery-peer-row-")
     proc = subprocess.Popen(
-        [
-            CHROMIUM, "--headless=new", "--disable-gpu", "--no-sandbox",
-            "--use-mock-keychain", "--password-store=basic",
-            f"--remote-debugging-port={port}", f"--user-data-dir={user_dir}",
-            "--window-size=1280,900", "about:blank",
-        ],
+        chrome_command(CHROMIUM, user_dir, port, window_size="1280,900"),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
