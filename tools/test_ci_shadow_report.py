@@ -1,8 +1,9 @@
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
-from scripts.ci_reader_browser import TEST_NAMES
+from scripts.ci_reader_browser import TEST_IDS
 from scripts.ci_shadow_report import FULL, report
 
 
@@ -53,15 +54,19 @@ def test_decode_ring_failure_counts_on_both_sides_when_bridge_skips_it(tmp_path)
 
 
 def test_reader_results_count_once_when_shards_skip_or_run_the_same_cases(tmp_path):
-    classname = "tests.test_reader_restore_bottom"
     for step in ("mini-graph", "bridge-e2e", "tools"):
         results(tmp_path, step, 1, [(step, None)])
-    results(tmp_path, "bridge", 1, [(name, "skipped") for name in TEST_NAMES[:-1]]
-            + [(TEST_NAMES[-1], None)], classname=classname)
-    results(tmp_path, "reader-browser", 1, [(name, None) for name in TEST_NAMES], classname=classname)
+    for step in ("bridge", "reader-browser"):
+        suite = ElementTree.Element("testsuite", time="1")
+        for node_id in TEST_IDS:
+            filename, name = node_id.split("::")
+            case = ElementTree.SubElement(suite, "testcase", classname=f"tests.{Path(filename).stem}", name=name)
+            if step == "bridge" and node_id != TEST_IDS[-1]:
+                ElementTree.SubElement(case, "skipped")
+        ElementTree.ElementTree(suite).write(tmp_path / f"{step}.xml")
 
     summary = report(tmp_path, "all", "success", "a" * 40)
-    assert "| Full suite | 6 | 0 | 5.00 |" in summary
+    assert "| Full suite | 18 | 0 | 5.00 |" in summary
 
 
 def test_teardown_error_counts_even_when_the_test_was_skipped(tmp_path):
