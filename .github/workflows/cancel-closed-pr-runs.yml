@@ -27,12 +27,32 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
           THIS_RUN: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          # GitHub timestamps use UTC; leave runs created in the close event's second alone.
           ids=$(gh api --paginate "repos/$REPO/actions/runs?event=pull_request&head_sha=$HEAD_SHA&per_page=100" \
-            --jq '.workflow_runs[] | select(.status != "completed") | select(.id != ('"$THIS_RUN"')) | select(any(.pull_requests[]?; .number == ('"$PR_NUMBER"'))) | .id')
+            | jq -r --arg closed_at "${CLOSED_AT:?missing close event timestamp}" \
+                --argjson this_run "$THIS_RUN" --argjson pr_number "$PR_NUMBER" '
+              .workflow_runs[]
+              | select(.status != "completed" and .id != $this_run)
+              | select(any(.pull_requests[]?; .number == $pr_number))
+              | select((.created_at | type) == "string" and .created_at < $closed_at)
+              | .id')
+          failed=0
           for id in $ids; do
             echo "cancelling run $id"
-            gh api -X POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null || echo "run $id already finished"
+            run="repos/$REPO/actions/runs/$id"
+            if response=$(gh api --include -X POST "$run/cancel"); then
+              continue
+            fi
+            if [[ ${response%%$'\n'*} == HTTP/*" 409 "* ]] &&
+               status=$(gh api "$run" --jq '.status') && [[ $status == completed ]]; then
+              echo "run $id already finished"
+            else
+              echo "::error::could not cancel run $id"
+              failed=1
+            fi
           done
+          exit "$failed"
