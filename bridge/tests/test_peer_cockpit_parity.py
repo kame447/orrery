@@ -301,11 +301,7 @@ async def test_peer_agent_select_message_exit_and_mail_link(tmp_path, monkeypatc
         return web.json_response({"ok": True, "now": 1765000000, "messages": []})
 
     monkeypatch.setattr(backend, "serve_mail_recent", fixture_mail_recent)
-    prefs_path = tmp_path / "prefs.json"
-    read_prefs, write_prefs, prefs_response = backend.read_prefs, backend.write_prefs, backend.prefs_response
-    monkeypatch.setattr(backend, "read_prefs", lambda path=prefs_path: read_prefs(prefs_path))
-    monkeypatch.setattr(backend, "write_prefs", lambda prefs: write_prefs(prefs, prefs_path))
-    monkeypatch.setattr(backend, "prefs_response", lambda path=prefs_path: prefs_response(prefs_path))
+    monkeypatch.setattr(backend, "PREFS_PATH", tmp_path / "prefs.json")
     monkeypatch.syspath_prepend(root)
     fixture = telemetry_fixture(Path(root))
     from dashboard import mobile_relay
