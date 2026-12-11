@@ -199,6 +199,21 @@ stop_browser() {
         supervisor_pid=$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || :)
         supervisor_started=$(cat "$SUPERVISOR_START_FILE" 2>/dev/null || :)
         stop_pid "$supervisor_pid" "$supervisor_started" 65 || stop_unverified=yes
+        # The supervisor can disappear while its detached browser survives.
+        # Keep the PID and launch records whenever that browser may still be live.
+        if [ "$stop_unverified" = no ]; then
+            browser_pid=$(cat "$PID_FILE" 2>/dev/null || :)
+            browser_started=$(cat "$START_FILE" 2>/dev/null || :)
+            if [ "$browser_pid" != "$supervisor_pid" ]; then
+                browser_status=0
+                same_process "$browser_pid" "$browser_started" || browser_status=$?
+                case "$browser_status" in
+                    0) printf '%s\n' 'test-browser: browser is still running after supervisor exit. Browser state was preserved' >&2
+                       return 1 ;;
+                    2) cannot_verify_process; return 1 ;;
+                esac
+            fi
+        fi
     else
         # Recover a browser created before supervised launches were added.
         pid=$(cat "$PID_FILE" 2>/dev/null || :)

@@ -317,6 +317,50 @@ def test_stop_without_a_browser_is_success(tool):
     assert stopped.returncode == 0, stopped.stderr
 
 
+@pytest.mark.parametrize("browser", ["still-running", "gone", "reused"])
+def test_stop_checks_recorded_browser_after_supervisor_disappears(tmp_path, browser):
+    tool = _build_tool(tmp_path)
+    profile = _state_dir(tool).parent / "profile.SUPERVISOR-GONE"
+    profile.mkdir(parents=True)
+    state = _record_state(tool, 78002, profile, started="recorded-browser-start")
+    (state / "supervisor-pid").write_text("78001\n")
+    (state / "supervisor-started").write_text("recorded-supervisor-start\n")
+    (state / "launch-group").write_text("78002\n")
+    signals = tmp_path / "signals"
+    inspect_and_stop = """
+ps() {
+    case "$*:$TB_BROWSER" in
+        "-p 78002 -o stat=:still-running"|"-p 78002 -o stat=:reused") printf '%s\\n' S ;;
+        "-p 78002 -o lstart=:still-running") printf '%s\\n' recorded-browser-start ;;
+        "-p 78002 -o lstart=:reused") printf '%s\\n' later-browser-start ;;
+        *) return 1 ;;
+    esac
+}
+kill() {
+    if [ "$1" != "-0" ]; then
+        printf '%s\\n' "$*" >> "$TB_SIGNALS"
+    fi
+    return 1
+}
+script=$1
+shift
+. "$script"
+"""
+    result = subprocess.run(["/bin/sh", "-c", inspect_and_stop, str(tool["script"]),
+                             str(tool["script"]), "stop"],
+                            env=dict(tool["env"], TB_BROWSER=browser, TB_SIGNALS=str(signals)),
+                            text=True, capture_output=True, timeout=5)
+    assert not signals.exists()
+    if browser == "still-running":
+        assert result.returncode == 1, result.stderr
+        assert "browser is still running" in result.stderr
+        assert state.is_dir() and profile.is_dir()
+        assert (state / "launch-group").read_text() == "78002\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert not state.exists() and not profile.exists()
+
+
 def test_stop_does_not_kill_the_same_browser_binary_with_another_profile(tool):
     fake = tool["env"]["ORRERY_TEST_BROWSER_BIN"]
     decoy_profile = tool["tmp"] / "decoy-profile"
