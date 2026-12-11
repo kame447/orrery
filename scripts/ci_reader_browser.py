@@ -32,6 +32,11 @@ TEST_IDS = (
     "tests/test_planetarium_network.py::test_closing_pauses_and_reopening_resumes_the_same_document[dashboard_page]",
     "tests/test_mail_feed_avatar.py::test_old_mail_preferences_migrate_once_across_reloads",
     "tests/test_settings_rail.py::test_alt_arrow_reorders_saves_focuses_and_survives_a_reload",
+    "tests/test_spawn_machine.py::test_machine_choice_uses_the_remote_catalog_and_opens_the_agent",
+    "tests/test_spawn_draft.py::test_two_launches_can_be_pending_and_recover_their_own_drafts",
+    "tests/test_split_reattach.py::test_old_output_new_reset_then_closed_cannot_remove_a_different_incarnation[old-True]",
+    "tests/test_conversation_held_poll_hidden.py::test_becoming_hidden_ends_a_held_poll",
+    "tests/test_travel_mode.py::test_stop_bypasses_a_pending_start_and_ignores_the_late_response",
 )
 
 
