@@ -17955,7 +17955,7 @@ recoverHeldPrompt();
    wrong order and lose mail when the tab comes back, while a pace of 15 to
    20 s only blurs those stamps by that much. Nothing here is shown to
    anyone while the tab is hidden, and showing it asks again at once. */
-function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
+function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
   let inFlight=null,timer=0,started=-Infinity;
   function run(){
     clearTimeout(timer);timer=0;
@@ -17966,7 +17966,15 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
       // the pace is chosen when the answer is in, so a tab that went to the
       // background mid-request slows down and one that came back speeds up
       const every=document.hidden?Math.max(ms,hiddenMs):ms;
-      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,started+every-Date.now()));
+      const now=Date.now();
+      let due=started+every;
+      if(!failed&&!document.hidden&&alignVisible?.()){
+        // Let independent tabs reach the bridge on the same tick and share
+        // its in-flight read. A missed tick keeps the ordinary poll deadline.
+        const aligned=Math.round(due/ms)*ms;
+        if(aligned>=now)due=aligned;
+      }
+      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,due-now));
     });
     return inFlight;
   }
@@ -17984,7 +17992,10 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
 }
 const KICK_FRESH_MS=1000;
 const HIDDEN_AGENTS_MS=15000,HIDDEN_GRAPH_MS=30000;
-const agentsPoll=startPoll(pollAgents,3000,{whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS});
+const agentsPoll=startPoll(pollAgents,3000,{
+  whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS,
+  alignVisible:()=>!soloSession&&pendingAgentExits.size===0,
+});
 // a tab opened in the background still takes its first lineage, so the roster
 // it shows when brought forward has the right colours from the start
 const graphPoll=soloSession?null:startPoll(pollGraph,6000,{whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS});
