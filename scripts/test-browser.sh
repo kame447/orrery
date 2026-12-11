@@ -53,8 +53,10 @@ valid_pid() {
 }
 
 process_start_time() {
-    start_line=$(ps -p "$1" -o lstart= 2>/dev/null) || return 1
-    printf '%s\n' "$start_line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+    start_line=$(TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null) || return 1
+    start_line=$(printf '%s\n' "$start_line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    [ -n "$start_line" ] || return 1
+    printf 'UTC0 %s\n' "$start_line"
 }
 
 process_running() {
@@ -85,6 +87,8 @@ lock_owner_pid() {
 same_process() {
     # Use the supplied generation for every check, including just before TERM.
     process_running "$1" || return "$?"
+    # A live PID with an old, local-time record has an unknown generation.
+    case "$2" in "UTC0 "*) ;; *) return 2 ;; esac
     observed_start=$(process_start_time "$1") || observed_start=""
     if [ -z "$2" ] || [ -z "$observed_start" ]; then
         # The process may have exited between the state and start-time probes.
