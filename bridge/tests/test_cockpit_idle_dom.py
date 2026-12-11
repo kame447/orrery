@@ -383,6 +383,35 @@ def test_roster_keeps_descendants_together_and_orders_siblings_by_activity(cockp
     })()""") == len(NAMES)
 
 
+def test_roster_fold_and_copy_have_separate_hit_targets(cockpit):
+    js, _, state = cockpit
+    state['agents'][2].update(parent_state='child', parent_agent='AlphaNode')
+    state['agents'][3].update(parent_state='child', parent_agent='GammaNode')
+    js("pollAgents()")
+    js("tiles.get('AlphaNode').querySelector('.cname').textContent='WintryRamanujanLongParentName'")
+    for width in (240, 272, 340):
+        js(f"document.querySelector('.grid').style.setProperty('--roster-width','{width}px')")
+        for expanded in (True, False):
+            js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            metrics = js("""(() => {
+              const row=tiles.get('AlphaNode');
+              const rect=selector=>{const b=row.querySelector(selector).getBoundingClientRect();
+                return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,x:b.x+b.width/2,y:b.y+b.height/2};};
+              return {fold:rect('.roster-fold'),copy:rect('.name-copy'),name:rect('.cname')};
+            })()""")
+            fold, copy, name = (metrics[key] for key in ('fold', 'copy', 'name'))
+            js.client.call('Input.dispatchMouseEvent', type='mouseMoved', x=fold['x'], y=fold['y'], buttons=0)
+            assert fold['right'] <= copy['left'], (width, expanded, metrics)
+            assert name['right'] <= fold['left'], (width, expanded, metrics)
+            for key, selector in [('fold','.roster-fold'),('copy','.name-copy')]:
+                point = metrics[key]
+                assert js(f"Boolean(document.elementFromPoint({point['x']},{point['y']}).closest('{selector}'))"), (width, expanded, key)
+            js.client.call('Input.dispatchMouseEvent', type='mousePressed', x=fold['x'], y=fold['y'], button='left', buttons=1, clickCount=1)
+            js.client.call('Input.dispatchMouseEvent', type='mouseReleased', x=fold['x'], y=fold['y'], button='left', buttons=0, clickCount=1)
+            assert js("tiles.get('AlphaNode').querySelector('.roster-fold').getAttribute('aria-expanded')") == str(not expanded).lower()
+            assert js("tiles.get('GammaNode').classList.contains('folded-out')") == expanded
+
+
 def test_folded_descendants_are_counted_and_revealed_for_search_or_select(cockpit):
     js, _, state = cockpit
     js.client.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
