@@ -65,7 +65,7 @@ def run(scenario, dashboard: FakeDashboard, upstream_timeout: float = 6, *, conf
         up_runner, up_url = await start(upstream)
         old_url, ob.DASHBOARD_URL = ob.DASHBOARD_URL, up_url
         ob._annotations_cache = (0.0, {})
-        backend = web.Application()
+        backend = web.Application(middlewares=[ob.own_page_only])
         backend[ob.TMUX_BIN_KEY] = ob.LegacyTargetBoundary("tmux")
         backend[ob.HTTP_SESSION_KEY] = ClientSession(timeout=ClientTimeout(total=upstream_timeout))
         backend[ob.PROXY_INFLIGHT_KEY] = {}
@@ -298,6 +298,34 @@ def test_live_roster_etag_uses_the_final_representation_after_a_current_read(mon
                 assert "ETag" not in response.headers
 
     run(scenario, dash, configure=configure)
+
+
+def test_a_shared_live_roster_checks_each_tabs_etag_after_admission():
+    dash = FakeDashboard()
+
+    async def scenario(_get, client, url, _backend):
+        live = url + "/telemetry/agents?scope=live"
+        opt_in = {"X-Orrery-Live-ETag": "1"}
+        async with client.get(live, headers=opt_in) as response:
+            assert response.status == 200
+            roster = await response.read()
+            tag = response.headers["ETag"]
+
+        async def poll(validator, origin):
+            headers = {**opt_in, "If-None-Match": validator, "Origin": origin}
+            async with client.get(live, headers=headers) as response:
+                return response.status, response.headers.get("ETag"), await response.read()
+
+        matched, outdated, denied = await asyncio.gather(
+            poll(tag, url), poll('W/"outdated"', url), poll(tag, "https://other.invalid"),
+        )
+        assert matched == (304, tag, b"")
+        assert outdated == (200, tag, roster)
+        assert denied[:2] == (403, None)
+        assert json.loads(denied[2]) == {"ok": False, "error": "request_denied"}
+
+    run(scenario, dash)
+    assert dash.asked.count("/api/agents?scope=live") == 2
 
 
 def test_an_error_status_is_passed_on_to_every_waiting_tab():
