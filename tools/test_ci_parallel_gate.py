@@ -112,10 +112,10 @@ def test_shadow_reports_are_transferred_before_comparison(jobs):
 
 def test_reader_report_is_saved_and_downloaded_before_shadow_comparison(jobs):
     upload = next(s for s in jobs["reader-browser"]["steps"]
-                  if s.get("name") == "Upload Reader browser report")
+                  if s.get("name") == "Upload required browser report")
     gate = jobs["tests"]["steps"]
     download = next(s for s in gate
-                    if s.get("name") == "Download Reader browser report for shadow comparison")
+                    if s.get("name") == "Download required browser report for shadow comparison")
     assert upload["with"]["name"] == download["with"]["name"]
     assert upload["with"]["path"].endswith("/reader-browser.xml")
     assert upload["with"]["if-no-files-found"] == "error"

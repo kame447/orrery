@@ -1,39 +1,46 @@
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
-from scripts.ci_reader_browser import TEST_NAMES, verify_report
+from scripts.ci_reader_browser import TEST_IDS, verify_report
 
 
-CLASSNAME = "tests.test_reader_restore_bottom"
+CASES = tuple(
+    (f"tests.{Path(filename).stem}", name)
+    for filename, name in (node_id.split("::") for node_id in TEST_IDS)
+)
 
 
-def write_report(path, names=TEST_NAMES, *, classname=CLASSNAME, outcome=None):
+def write_report(path, cases=CASES, *, outcome=None):
     suite = ElementTree.Element("testsuite")
-    for name in names:
+    for classname, name in cases:
         ElementTree.SubElement(suite, "testcase", classname=classname, name=name)
     if outcome:
         ElementTree.SubElement(suite[-1], outcome)
     ElementTree.ElementTree(suite).write(path)
 
 
-def test_reader_report_accepts_all_three_cases_in_any_order(tmp_path):
+def test_reader_report_accepts_all_fifteen_cases_in_any_order(tmp_path):
+    assert len(set(CASES)) == len(CASES) == 15
+    assert len({classname for classname, _ in CASES}) == 6
     report = tmp_path / "reader-browser.xml"
-    write_report(report, reversed(TEST_NAMES))
+    write_report(report, reversed(CASES))
     verify_report(report)
 
 
-@pytest.mark.parametrize("names,classname", [
-    ((), CLASSNAME),
-    (TEST_NAMES[:-1], CLASSNAME),
-    (TEST_NAMES[:-1] + (TEST_NAMES[0],), CLASSNAME),
-    (TEST_NAMES[:-1] + ("unrelated_case",), CLASSNAME),
-    (TEST_NAMES, "tests.unrelated_file"),
+@pytest.mark.parametrize("cases", [
+    (),
+    CASES[:-1],
+    (*CASES[:-1], CASES[0]),
+    (*CASES[:-1], (CASES[-1][0], "unrelated_case")),
+    (*CASES[:-1], ("tests.unrelated_file", CASES[-1][1])),
+    tuple((classname, name.replace("[codex]", "[claude]")) for classname, name in CASES),
 ])
-def test_reader_report_rejects_missing_or_unexpected_ids(tmp_path, names, classname):
+def test_reader_report_rejects_missing_or_unexpected_ids(tmp_path, cases):
     report = tmp_path / "reader-browser.xml"
-    write_report(report, names, classname=classname)
-    with pytest.raises(ValueError, match="Reader test IDs differ"):
+    write_report(report, cases)
+    with pytest.raises(ValueError, match="Required browser test IDs differ"):
         verify_report(report)
 
 

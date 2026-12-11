@@ -112,7 +112,7 @@ jobs:
 
 
   reader-browser:
-    name: Reader scroll browser regressions
+    name: Required browser regressions
     needs: plan
     if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
     runs-on: ubuntu-24.04
@@ -124,8 +124,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install pytest
-      - name: Run the three Reader scroll tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest
+      - name: Run required browser tests
         working-directory: bridge
         shell: bash
         env:
@@ -140,7 +146,7 @@ jobs:
           export "$browser"
           export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
           python ../scripts/ci_reader_browser.py "$RUNNER_TEMP/reader-browser.xml"
-      - name: Upload Reader browser report
+      - name: Upload required browser report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
@@ -383,7 +389,7 @@ jobs:
           name: supplemental-test-reports
           path: ${{ runner.temp }}/ci-test-reports
 
-      - name: Download Reader browser report for shadow comparison
+      - name: Download required browser report for shadow comparison
         if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
         uses: actions/download-artifact@v4
         with:
