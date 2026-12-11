@@ -23,6 +23,15 @@ TEST_IDS = (
     "tests/test_reader_pane_ownership.py::test_reader_does_not_fallback_to_another_agent[terminal-less]",
     "tests/test_reader_pane_ownership.py::test_reader_does_not_fallback_to_another_agent[pending-stage]",
     "tests/test_conversation_load_earlier_batch.py::test_a_conversation_switched_mid_click_reads_no_further_and_shows_nothing_old",
+    "tests/test_reader_mail_card.py::test_preview_with_message_id_fetches_the_full_body_once",
+    "tests/test_reader_mail_card.py::test_mismatched_mail_body_stays_a_preview",
+    "tests/test_peer_mail_view.py::test_browser_real_local_mail_isolation_and_cross_tab_filter_menu_cleanup",
+    "tests/test_conversation_reply_motion.py::test_older_pages_reconnect_and_reader_visibility_do_not_replay_replies",
+    "tests/test_planetarium_network.py::test_an_unanswered_dashboard_says_so_and_the_next_open_retries",
+    "tests/test_planetarium_network.py::test_focus_and_planetarium_expand_the_same_graph[telemetry-Planetarium-window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))]",
+    "tests/test_planetarium_network.py::test_closing_pauses_and_reopening_resumes_the_same_document[dashboard_page]",
+    "tests/test_mail_feed_avatar.py::test_old_mail_preferences_migrate_once_across_reloads",
+    "tests/test_settings_rail.py::test_alt_arrow_reorders_saves_focuses_and_survives_a_reload",
 )
 
 
