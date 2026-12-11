@@ -37,6 +37,13 @@ TEST_IDS = (
     "tests/test_split_reattach.py::test_old_output_new_reset_then_closed_cannot_remove_a_different_incarnation[old-True]",
     "tests/test_conversation_held_poll_hidden.py::test_becoming_hidden_ends_a_held_poll",
     "tests/test_travel_mode.py::test_stop_bypasses_a_pending_start_and_ignores_the_late_response",
+    "tests/test_conversation_reference_receipt.py::test_a_truncated_quote_reply_cannot_choose_between_two_pending_sends",
+    "tests/test_mail_delivery_path_browser.py::test_direct_mail_uses_the_drawn_path_instead_of_the_parent_links",
+    "tests/test_mail_delivery_path_browser.py::test_mail_follows_the_same_lineage_curve_in_both_surfaces[False]",
+    "tests/test_mail_delivery_path_browser.py::test_mail_follows_the_same_lineage_curve_in_both_surfaces[True]",
+    "tests/test_mail_delivery_path_browser.py::test_mail_without_a_drawn_path_still_shows_the_arrival[False]",
+    "tests/test_mail_delivery_path_browser.py::test_mail_without_a_drawn_path_still_shows_the_arrival[True]",
+    "tests/test_mail_delivery_path_browser.py::test_network_comet_tracks_a_clipped_and_offset_path_after_zoom",
 )
 
 
