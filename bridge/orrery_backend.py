@@ -36,7 +36,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from local_model_makers import LOCAL_MAKER_ASSETS
 import cockpit_service
@@ -382,7 +382,12 @@ def peer_relay_timeout(method: str, tail: str) -> int:
     )
 
 
-TELEMETRY_STATIC_FILES = frozenset({
+MAIL_NODE_HISTORY = "/api/mail/node-history"
+MAIL_NODE_STATIC_FILES = frozenset({"mail_node_reader.js", "mail_node_reader.css"})
+MAIL_NODE_GLOBAL_READS = frozenset({"/api/version", "/api/agents", "/api/graph",
+                                    "/api/runtime-observations", "/api/mail-watcher-health"})
+LOCAL_DASHBOARD_BASE = re.compile(r"http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}")
+TELEMETRY_STATIC_FILES = MAIL_NODE_STATIC_FILES | frozenset({
     "network_core.js",
     "network_node.js",
     "local_model_makers.js",
@@ -395,12 +400,14 @@ PEER_STYLE_MAX_POST_BYTES = 4096
 _ANNOTATIONS_CACHE_SECONDS = 4.5
 _annotations_cache: tuple[float, dict[str, dict[str, str]]] = (0.0, {})
 _annotations_generation = 0
+_annotations_written_at = 0
 
 
 def invalidate_annotations_cache() -> None:
     """A completed annotation write fences every older compatibility read."""
-    global _annotations_cache, _annotations_generation
+    global _annotations_cache, _annotations_generation, _annotations_written_at
     _annotations_generation += 1
+    _annotations_written_at = int(time.time())
     _annotations_cache = (0.0, {})
 
 
@@ -615,10 +622,33 @@ def pane_has_pending_user_question(session: str, tmux_bin="tmux",
     return pending
 
 
+def _parse_roster(payload: bytes) -> dict | None:
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("agents"), list) else None
+
+
+def _has_current_annotations(roster: dict) -> bool:
+    # Dashboard stamps a roster in whole seconds when observation begins.
+    # A roster from the second of a save can still contain the previous value.
+    stamp = roster.get("ts")
+    now = time.time()
+    return (type(stamp) is int and _annotations_written_at < stamp <= now
+            and stamp > now - _ANNOTATIONS_CACHE_SECONDS
+            and roster.get("ok") is not False and not (roster.get("degraded") or roster.get("error"))
+            and all(isinstance(row, dict) and "annot" in row
+                    and (row["annot"] is None or isinstance(row["annot"], dict))
+                    for row in roster["agents"]))
+
+
 def prepare_agents_payload(
     payload: bytes,
     labels: dict[str, dict[str, str]],
     tmux_bin="tmux",
+    *,
+    roster: dict | None = None,
 ) -> bytes:
     """The roster as the cockpit shows it: self-test agents dropped, cockpit
     annotations and conservative prose-question state added.
@@ -627,13 +657,10 @@ def prepare_agents_payload(
     is about half a megabyte every 3 s; dropping the self-test rows used to
     parse and write it a second time, once for every waiting tab.
     """
-    try:
-        data = json.loads(payload)
-    except (TypeError, ValueError):
+    data = roster if roster is not None else _parse_roster(payload)
+    if data is None:
         return payload
-    agents = data.get("agents") if isinstance(data, dict) else None
-    if not isinstance(agents, list):
-        return payload
+    agents = data["agents"]
     kept = [agent for agent in agents if not is_selftest_entry(agent)]
     changed = len(kept) != len(agents)
     roster_pass: dict[str, Any] = {}  # shared by this answer's question probes
@@ -759,6 +786,10 @@ TMUX_BIN_KEY = web.AppKey("tmux_bin", LegacyTargetBoundary)
 USAGE_CACHE_KEY = web.AppKey("usage_cache", UsageCache)
 USAGE_LOCKS_KEY = web.AppKey("usage_locks", dict)
 USAGE_LOG = logging.getLogger("orrery.usage")
+# Telemetry may wait for several provider adapters, including a 10 s
+# credential lookup followed by an 8 s account request. Its quota route
+# must not inherit the short timeout used for ordinary dashboard reads.
+QUOTA_REQUEST_TIMEOUT_SECONDS = 30
 PREFS_PATH = Path(os.path.expanduser(os.environ.get("ORRERY_PREFS_PATH") or "~/.orrery/prefs.json"))
 PREFS_LOCK_KEY = web.AppKey("prefs_lock", asyncio.Lock)
 PROXY_INFLIGHT_KEY = web.AppKey("proxy_inflight", dict)
@@ -1030,15 +1061,25 @@ def prefs_key_ok(key: object) -> bool:
     )
 
 
-def read_prefs(path: Path = PREFS_PATH) -> dict[str, str]:
+def _read_prefs_file(path: Path | None = None, *, with_revision: bool = True) -> tuple[int, dict[str, str]]:
+    path = PREFS_PATH if path is None else path
+    revision = 0
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        with path.open(encoding="utf-8") as source:
+            if with_revision:
+                # An atomic replacement can change the path while this file is open.
+                revision = os.fstat(source.fileno()).st_mtime_ns
+            raw = json.load(source)
     except (OSError, ValueError):
-        return {}
+        return revision, {}
     prefs = raw.get("prefs") if isinstance(raw, dict) else None
     if not isinstance(prefs, dict):
-        return {}
-    return {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)}
+        return revision, {}
+    return revision, {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)}
+
+
+def read_prefs(path: Path | None = None) -> dict[str, str]:
+    return _read_prefs_file(path, with_revision=False)[1]
 
 
 def merge_prefs(current: dict[str, str], body: object) -> dict[str, str]:
@@ -1063,13 +1104,16 @@ def merge_prefs(current: dict[str, str], body: object) -> dict[str, str]:
     return merged
 
 
-def write_prefs(prefs: dict[str, str], path: Path = PREFS_PATH) -> int:
+def write_prefs(prefs: dict[str, str], path: Path | None = None) -> int:
+    path = PREFS_PATH if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps({"version": 1, "prefs": prefs}, ensure_ascii=False, indent=2, sort_keys=True),
                    encoding="utf-8")
+    # Capture the staged file's revision before another writer can replace the destination.
+    revision = prefs_rev(tmp)
     os.replace(tmp, path)
-    return prefs_rev(path)
+    return revision
 
 
 def prefs_rev(path: Path = PREFS_PATH) -> int:
@@ -1079,9 +1123,13 @@ def prefs_rev(path: Path = PREFS_PATH) -> int:
         return 0
 
 
-def prefs_response(path: Path = PREFS_PATH) -> web.Response:
-    return web.json_response({"rev": prefs_rev(path), "prefs": read_prefs(path)},
+def _prefs_json(revision: int, prefs: dict[str, str]) -> web.Response:
+    return web.json_response({"rev": revision, "prefs": prefs},
                              headers={"Cache-Control": "no-store"})
+
+
+def prefs_response(path: Path | None = None) -> web.Response:
+    return _prefs_json(*_read_prefs_file(path))
 
 
 def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
@@ -1133,17 +1181,17 @@ def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
 
 async def serve_prefs(request: web.Request) -> web.Response:
     async with request.app[PREFS_LOCK_KEY]:
-        current = read_prefs()
+        revision, current = _read_prefs_file()
         migrated = migrate_prefs(current)
         if migrated != current:
             try:
-                await asyncio.to_thread(write_prefs, migrated)
+                revision = await asyncio.to_thread(write_prefs, migrated)
             except OSError:
                 return web.json_response({"error": "write_failed"}, status=500)
         rotation = request.app.get(ROTATION_KEY)
         if rotation is not None:
             rotation.configure(migrated)
-    return prefs_response()
+        return _prefs_json(revision, migrated)
 
 
 async def update_prefs(request: web.Request) -> web.Response:
@@ -1220,7 +1268,10 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
     received = False
     requested_at = time.time()
     try:
-        async with http_session.get(DASHBOARD_URL + "/api/quotas") as response:
+        async with http_session.get(
+            DASHBOARD_URL + "/api/quotas",
+            timeout=ClientTimeout(total=QUOTA_REQUEST_TIMEOUT_SECONDS),
+        ) as response:
             if response.status == 200:
                 payload = await response.json(content_type=None)
                 received = True
@@ -2737,13 +2788,19 @@ async def fetch_proxied(
     options = {"timeout": ClientTimeout(total=timeout)} if timeout is not None else {}
     if rotation_evidence:
         options["headers"] = {EVIDENCE_HEADER: "1"}
+    annotations_generation = _annotations_generation
     async with http_session.get(url, **options) as response:
         body = await response.read()
         status = response.status
         content_type = response.headers.get("Content-Type", "application/octet-stream")
     if path == "/telemetry/agents" and status == 200:
-        labels = await annotations_by_agent(http_session)
-        body = await asyncio.to_thread(prepare_agents_payload, body, labels, tmux_bin)
+        roster = await asyncio.to_thread(_parse_roster, body)
+        labels = {}
+        if (roster is None or annotations_generation != _annotations_generation
+                or not _has_current_annotations(roster)):
+            labels = await annotations_by_agent(http_session)
+        if roster is not None:
+            body = await asyncio.to_thread(prepare_agents_payload, body, labels, tmux_bin, roster=roster)
     if path == SPAWN_CATALOG_ROUTE and status == 200:
         mode = 'fresh' if isinstance(tmux_bin, FreshTargetBoundary) else 'legacy'
         body = merge_spawn_catalog(body, runtime_mode=mode)
@@ -2989,11 +3046,13 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         for key in allowed
         if key in request.query and request.query[key]
     }
-    action_check = (request.path == "/telemetry/agents" and kept.get("scope") == "live"
-                    and request.headers.get("X-Orrery-Action-Check") == "1")
+    live_roster = request.path == "/telemetry/agents" and kept.get("scope") == "live"
+    action_check = live_roster and request.headers.get("X-Orrery-Action-Check") == "1"
+    conditional = (live_roster and not action_check
+                   and request.headers.get("X-Orrery-Live-ETag") == "1" and request.method == "GET")
     rotation = None
     poll_generation = None
-    if request.path == "/telemetry/agents" and kept.get("scope") == "live" and not action_check:
+    if live_roster and not action_check:
         rotation = request.app.get(ROTATION_KEY)
         if rotation is not None:
             poll_generation = rotation.poll_generation
@@ -3028,7 +3087,7 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
             from session_actions import ACTIONS_KEY
             actions = request.app.get(ACTIONS_KEY)
             action_progress = actions is not None and (actions.active or actions.recent)
-            if action_progress or poll_generation is not None:
+            if action_progress or poll_generation is not None or conditional:
                 roster = _action_object(body)
                 if action_progress:
                     roster["session_actions"] = actions.progress()
@@ -3042,7 +3101,23 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
                         for agent in roster["agents"]:
                             if isinstance(agent, dict):
                                 agent.pop("context_rotation_evidence", None)
-                body = json.dumps(roster).encode()
+                if (conditional and (poll_generation is None or current_rotation_poll())
+                        and isinstance(roster.get("agents"), list) and roster.get("ok") is not False
+                        and not (roster.get("error") or roster.get("degraded"))):
+                    # The cockpit calculates relative activity from its clock.
+                    # Keep the absolute timestamps and the rest of the roster.
+                    display = {key: value for key, value in roster.items() if key != "ts"}
+                    display["agents"] = [
+                        {key: value for key, value in agent.items() if key != "last_active_rel"}
+                        if isinstance(agent, dict) else agent for agent in roster["agents"]
+                    ]
+                    scoped = (BACKEND_BOOT_ID, url, poll_generation, display)
+                    value = hashlib.sha256(json.dumps(scoped, sort_keys=True).encode()).hexdigest()
+                    headers["ETag"] = f'W/"{value}"'
+                    if any(tag.value in (value, "*") for tag in request.if_none_match or ()):
+                        return web.Response(status=304, headers=headers)
+                if action_progress or poll_generation is not None:
+                    body = json.dumps(roster).encode()
         elif current_rotation_poll():
             rotation.invalidate()
         return web.Response(
@@ -3069,11 +3144,14 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
 
 
 async def proxy_telemetry_static(request: web.Request) -> web.Response:
-    """Proxy strictly allowlisted telemetry dashboard scripts with zero local copies."""
+    """Proxy allowlisted Telemetry assets for Cockpit and its embedded Dashboard."""
     name = request.match_info.get("name", "")
     raw_path = request.raw_path.split("?", 1)[0]
-    if name not in TELEMETRY_STATIC_FILES or raw_path != f"/telemetry/static/{name}":
+    expected_path = f"/{name}" if name in MAIL_NODE_STATIC_FILES else f"/telemetry/static/{name}"
+    if name not in TELEMETRY_STATIC_FILES or raw_path != expected_path:
         return web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store"})
+    if name in MAIL_NODE_STATIC_FILES and not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+        return web.Response(status=503, text="Dashboard unavailable", headers={"Cache-Control": "no-store"})
     http_session = request.app[HTTP_SESSION_KEY]
     url = f"{DASHBOARD_URL}/{name}"
     try:
@@ -4338,6 +4416,67 @@ async def proxy_travel_mode(request: web.Request) -> web.Response:
     return reply(unavailable, 503)
 
 
+def mail_node_local_page(request: web.Request) -> bool:
+    refs = request.headers.getall("Referer", [])
+    if (not request.remote or not ip_address(request.remote).is_loopback
+            or not request_from_own_page(request, strict_same_origin=True)
+            or any(key in request.headers for key in (
+                "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+            ))
+            or len(refs) > 1):
+        return False
+    if refs:
+        try:
+            ref = urlsplit(refs[0])
+            if ref.scheme != "http" or ref.netloc.lower() != request.host.lower():
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def mail_node_error(status: int, reason: str) -> web.Response:
+    return web.json_response({"ok": False, "error": reason}, status=status,
+                             headers={"Cache-Control": "no-store"})
+
+
+async def proxy_mail_node_history(request: web.Request) -> web.Response:
+    """Forward only the caller's authorized view to the fixed Telemetry route."""
+    if request.method != "GET":
+        return mail_node_error(405, "method_not_allowed")
+    authorization = request.headers.getall("Authorization", [])
+    if not mail_node_local_page(request) or len(authorization) > 1:
+        return mail_node_error(403, "mail_reader_forbidden")
+    allowed = {"mail_instance_id", "mail_agent_id", "cursor", "limit"}
+    if authorization:
+        allowed.add("view_as_agent_id")
+    if (len(request.query_string) > 1024
+            or set(request.query) - allowed
+            or any(len(request.query.getall(key)) != 1 for key in request.query)):
+        return mail_node_error(400, "invalid_mail_query")
+    if not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+        return mail_node_error(503, "mail_node_history_unavailable")
+    headers = {"Authorization": authorization[0]} if authorization else {}
+    try:
+        async with request.app[HTTP_SESSION_KEY].get(
+            DASHBOARD_URL + MAIL_NODE_HISTORY, params=request.query, headers=headers,
+            timeout=ClientTimeout(total=6), allow_redirects=False,
+        ) as response:
+            if response.status == 200 and response.content_type == "application/json":
+                return web.Response(body=await response.read(), content_type="application/json",
+                                    headers={"Cache-Control": "no-store"})
+            if response.status == 409:
+                failure = await response.json()
+                if isinstance(failure, dict) and failure.get("error_code") == "ACTOR_RETIRED":
+                    return mail_node_error(403, "mail_reader_forbidden")
+            if response.status in {400, 401, 403, 404, 410}:
+                code = "mail_reader_forbidden" if response.status in {401, 403} else "mail_node_history_unavailable"
+                return mail_node_error(response.status, code)
+    except (ClientError, OSError, ValueError, asyncio.TimeoutError):
+        pass
+    return mail_node_error(503, "mail_node_history_unavailable")
+
+
 async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     """Same-origin embed support: forward /network/*, /api/*, /assets/* to :8770.
 
@@ -4356,6 +4495,16 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     if request.query_string:
         url += "?" + request.query_string
     upstream = URL(url)
+    if upstream.path == MAIL_NODE_HISTORY:
+        return await proxy_mail_node_history(request)
+    authorization = request.headers.getall("Authorization", [])
+    if authorization and request.method == "GET" and upstream.path in MAIL_NODE_GLOBAL_READS:
+        if len(authorization) != 1 or not mail_node_local_page(request):
+            return mail_node_error(403, "mail_reader_forbidden")
+        if not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+            return mail_node_error(503, "mail_node_history_unavailable")
+        return await _forward_dashboard_request(request, upstream, None, {"Authorization": authorization[0]},
+                                                target=upstream.path, allow_redirects=False)
     if upstream.path == "/api/browser-prefs":
         return await proxy_browser_prefs(request)
     # Apply the guard to the path that will be sent after rewriting and
@@ -7456,7 +7605,8 @@ PRIVATE_READ_PREFIXES = ("/telemetry/fs/", "/telemetry/clipboard/", PREVIEW_PATH
 async def own_page_only(request: web.Request, handler):
     allow_navigation = not request.path.startswith(PRIVATE_READ_PREFIXES)
     if not request_from_own_page(request, allow_navigation=allow_navigation):
-        return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+        return web.json_response({"ok": False, "error": "request_denied"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
     return await handler(request)
 
 
@@ -7624,6 +7774,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/mail/recent", serve_mail_recent)
     app.router.add_get("/telemetry/mail/message", serve_mail_message)
     app.router.add_get("/telemetry/mail/thread", serve_mail_thread)
+    app.router.add_get("/telemetry/mail/node-history", proxy_mail_node_history, allow_head=False)
     app.router.add_get("/telemetry/portrait", serve_portrait)
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
@@ -7640,6 +7791,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay, allow_head=True)
     app.router.add_post("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay)
     app.router.add_get("/telemetry/static/{name}", proxy_telemetry_static)
+    app.router.add_get(r"/{name:mail_node_reader\.js|mail_node_reader\.css}", proxy_telemetry_static)
     app.router.add_get("/telemetry/skills", serve_skills)
     app.router.add_post("/telemetry/prompt-attachment", serve_prompt_attachment)
     app.router.add_post("/telemetry/prompt-routing-failure", log_unrouted_prompt)

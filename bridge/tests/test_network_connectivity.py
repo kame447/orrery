@@ -25,7 +25,7 @@ HARNESS = r"""
 let clock=1800000000000;
 const RealDate=Date;
 Date=class extends RealDate{static now(){return clock;}};
-let lineageParent=new Map(),communicationEdges=[],graphTopologyKey='',graphTopologyRetryAt=0;
+let lineageParent=new Map(),lineageRevision=0,communicationEdges=[],graphTopologyKey='',graphTopologyRetryAt=0;
 let currentAgents=[],liveAgents=[],miniPositions=new Map(),planetPositions=new Map();
 const commPairs=new Map(),observedConnections=new Map();
 let commRefreshTimer=null,planetarium=null,planetSvg=null,planetMotion=null;
@@ -62,6 +62,8 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
+function observeMailNodeScope(){}
+async function observeMailNodeFailure(){}
 function rememberEdgeSubjects(){}
 function focusedEdgeKey(){return null;}
 function restoreEdgeFocus(){}

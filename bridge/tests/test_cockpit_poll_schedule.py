@@ -71,6 +71,7 @@ let lineageParent=new Map(),lineageAnswer=[['Kid','Mom']];
 const graphStand=stand('graph');
 const pollGraph=()=>graphStand().then(ok=>{if(ok!==false)lineageParent=new Map(lineageAnswer);return ok;});
 const pollAgents=stand('agents'),pollMail=stand('mail');
+const pendingAgentExits=new Map();
 let pollMailStalls=()=>{};
 async function answer(kind){waiting[kind].splice(0).forEach(res=>res());await flush();}
 const count=kind=>calls.filter(c=>c[0]===kind).length;
@@ -144,6 +145,33 @@ def test_quick_answers_keep_the_old_pace():
     r = run("await advance(12000);return {graph:count('graph'),agents:count('agents'),mail:count('mail')};")
     # at 0 s, then every 6 / 3 / 4 s, as the fixed intervals did
     assert r == {"graph": 3, "agents": 5, "mail": 4}
+
+
+def test_visible_idle_roster_tabs_converge_on_the_same_tick():
+    result = run("""
+      const other=[];
+      await advance(900);
+      await startPoll(()=>{other.push(now);},3000,{alignVisible:()=>true}).kick();
+      await advance(7850);
+      return {first:calls.filter(c=>c[0]==='agents').map(c=>c[1]),other};
+    """, setup="now=250;")
+    assert result == {"first": [250, 3000, 6000, 9000], "other": [1150, 3000, 6000, 9000]}
+
+
+def test_a_missed_roster_tick_keeps_the_original_deadline():
+    result = run("""
+      await advance(2500);await answer('agents');await advance(500);
+      return calls.filter(c=>c[0]==='agents').map(c=>c[1]);
+    """, setup="now=1000;mode.agents='slow';")
+    assert result == [1000, 4000]
+
+
+def test_roster_polls_keep_their_own_pace_while_tracking_an_exit():
+    result = run("""
+      await advance(6000);
+      return calls.filter(c=>c[0]==='agents').map(c=>c[1]);
+    """, setup="now=250;pendingAgentExits.set('Kid',{original:{category:'finished'}});")
+    assert result == [250, 3250, 6250]
 
 
 def test_the_pace_counts_from_when_a_request_started():
@@ -286,9 +314,11 @@ POLLS = r"async function pollGraph\(\)\{.*?\n\}\n|async function pollMail\(\)\{.
 FETCH = r"""
 const document={hidden:false,dispatchEvent(){}};const networkOverlay={classList:{contains:()=>false}};
 class CustomEvent{constructor(t,o){this.type=t;this.detail=o&&o.detail;}}
-let lineageParent=new Map([['Kid','Mom']]);const seenMsg=new Set();let mailSince=0;const mailBacklog=[];
+let lineageParent=new Map([['Kid','Mom']]),lineageRevision=0;const seenMsg=new Set();let mailSince=0;const mailBacklog=[];
 let communicationEdges=[],graphTopologyKey='',graphTopologyRetryAt=0;const currentAgents=[];
 function assignLineageHues(){}
+function observeMailNodeScope(){}
+async function observeMailNodeFailure(){}
 const asked=[];let reply;
 function fetch(url,opts){asked.push(url);return Promise.resolve(reply);}
 const json=(status,body)=>({ok:status>=200&&status<300,status,json:()=>Promise.resolve(body)});
@@ -453,7 +483,8 @@ const rosterTag={hidden:true,textContent:''},agentDot={className:'dot open'},rem
 const tiles=new Map([['Kid',{remove(){removed.push('Kid');}}]]);
 let reply;const json=(status,body)=>({ok:status>=200&&status<300,status,headers:{get:()=>null},
   json:()=>Promise.resolve(body)});
-const known={rosterTag,agentDot,tiles,permissionRestarts:new Map(),fetch:()=>Promise.resolve(reply)};
+const known={rosterTag,agentDot,tiles,permissionRestarts:new Map(),fetch:()=>Promise.resolve(reply),
+  observeMailNodeScope(){},async observeMailNodeFailure(){}};
 // everything else pollAgents touches is a do-nothing stand-in
 const nothing=new Proxy(function(){},{get:()=>nothing,apply:()=>nothing});
 const env=new Proxy(known,{has:(t,k)=>k in t||!(k in globalThis),
@@ -537,7 +568,7 @@ def test_switching_back_within_a_second_does_not_ask_again():
       await advance(4500);return {quick,later,paced:count('agents')};""")
     assert r["quick"] == {"graph": 1, "agents": 1, "mail": 1}
     assert r["later"] == {"graph": 2, "agents": 2, "mail": 2}   # 1.5 s after the first round
-    assert r["paced"] == 3   # agents at 0, 1.5 (shown again), then 3 s from that: 4.5
+    assert r["paced"] == 3   # agents at 0, 1.5 (shown again), then the shared 6 s tick
 
 
 def test_showing_the_tab_right_after_a_hidden_poll_returns_to_the_three_second_pace():

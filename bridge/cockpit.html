@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
+<link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
 <link rel="stylesheet" href="goo_menu.css">
@@ -23,6 +24,7 @@
 <script src="theme_controller.js"></script>
 <script src="icons.js"></script>
 <script src="button_language.js"></script>
+<script src="/mail_node_reader.js" defer></script>
 <script>
 /* pane window (?solo=1&session=NAME): hide the cockpit chrome before first paint */
 (function(){var q=new URLSearchParams(location.search);if(q.get('solo')!=='1'||!q.get('session'))return;
@@ -636,7 +638,13 @@
   /* usage: a header pill beside Settings carries the binding window per
      provider (the lowest remaining %); the popover opens the dials. */
   .usage-pill{min-height:40px;min-width:32px;padding:0 4px;gap:13px}
-  .usage-pill .up-p{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;--usage-accent:var(--ln-local)}
+  .usage-pill .up-p{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  /* One palette for quota remaining; pace is shown by the caret and tooltip. */
+  .usage-pill .up-p,.usage-popover :is(.up-prov,.up-bar){--usage-accent:var(--ln-local)}
+  .usage-pill .up-p.warn,.usage-popover :is(.up-prov,.up-bar).tier-warn{--usage-accent:var(--amber)}
+  .usage-pill .up-p.low,.usage-popover :is(.up-prov,.up-bar).tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
+  .usage-pill .up-p:is(.stale,.previous,.none),.usage-popover :is(.up-dial,.up-bar).up-previous,
+  .usage-popover .up-bar.up-unknown{--usage-accent:var(--ink-dim)}
   .usage-pill .up-p[hidden]{display:none}
   .usage-pill:has(.up-p:not([hidden])) .usage-fallback{display:none}
   /* the provider is named by its logo (bridge/assets: CC0 marks from Simple Icons and SVG Logos; see CREDITS.md) */
@@ -652,12 +660,8 @@
   .usage-popover .up-name .up-logo{width:20px;height:20px;margin-right:8px;vertical-align:-4px}
   /* The arc uses the ledger's three tiers. Balances have only the numeric value. */
   .usage-pill .up-p b{font-weight:600;color:var(--ink);font-size:13px;font-variant-numeric:tabular-nums}
-  .usage-pill .up-p.warn{--usage-accent:var(--amber)}
-  .usage-pill .up-p.low{--usage-accent:var(--theme-status-alert,#d2685e)}
-  .usage-pill .up-p:is(.warn,.low) b{color:var(--usage-accent)}
-  .usage-pill .up-p.none b{color:var(--ink-faint);font-weight:500}
-  .usage-pill .up-p.stale,.usage-pill .up-p.previous{--usage-accent:var(--ink-dim)}
-  .usage-pill .up-p.stale b,.usage-pill .up-p.previous b{color:var(--ink-dim)}
+  .usage-pill .up-p:not([data-provider="dsh"]) b,.usage-pill .up-p:is(.warn,.low,.stale,.previous,.none) b{color:var(--usage-accent)}
+  .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
@@ -683,15 +687,11 @@
   .usage-popover .up-dial-mark path{fill:rgb(var(--theme-ink-rgb) / .5);stroke:rgb(var(--theme-ink-rgb) / .5);
     stroke-width:.9;stroke-linejoin:round}
   .usage-popover .up-track{fill:none;stroke:rgb(var(--theme-ink-rgb) / .13);stroke-width:4.5}
-  .usage-popover .up-arc{fill:none;stroke:var(--ln-local);stroke-width:4.5;stroke-linecap:round;
+  .usage-popover .up-arc{fill:none;stroke:var(--usage-accent);stroke-width:4.5;stroke-linecap:round;
     stroke-dasharray:var(--arc,0) 100;transition:stroke-dasharray .55s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .tier-warn .up-arc{stroke:var(--amber)}
-  .usage-popover .tier-low .up-arc{stroke:var(--theme-status-alert,#d2685e)}
-  .usage-popover .up-dial.up-previous .up-arc{stroke:var(--ink-dim)}
-  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--ink);
+  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--usage-accent);
     font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum","tnum"}
-  .usage-popover .up-num i{font-style:normal;font-size:9px;color:var(--ink-dim);margin-left:1px}
-  .usage-popover .tier-low .up-num{color:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-num i{font-style:normal;font-size:9px;color:inherit;margin-left:1px}
   .usage-popover .up-num.up-glyph{font-size:16px;color:var(--ink-dim)}
   /* A balance has no denominator; the dial column stays empty so its name still
      lines up with every provider that has one. */
@@ -708,6 +708,7 @@
     font-variant-numeric:lining-nums tabular-nums}
   .usage-popover .up-amount.up-balance-warning{color:var(--amber)}
   .usage-popover .up-amount.up-balance-low{color:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-amount.up-balance-neutral{color:var(--ink-dim)}
   .usage-popover .up-bars{display:grid;gap:6px;margin-top:7px}
   /* Columns are fixed and shared by every row, so bars start and percents end on
      the same two vertical lines in every provider. */
@@ -722,12 +723,8 @@
   .usage-popover .up-bar-mark path{fill:rgb(var(--theme-ink-rgb) / .5);stroke:rgb(var(--theme-ink-rgb) / .5);
     stroke-width:1.1;stroke-linejoin:round}
   .usage-popover .up-bar-meter b{position:absolute;inset:0 auto 0 0;width:calc(var(--v,0) * 1%);
-    border-radius:2px;background:var(--ln-local);transition:width .5s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .up-bar.tier-warn .up-bar-meter b{background:var(--amber)}
-  .usage-popover .up-bar.tier-low .up-bar-meter b{background:var(--theme-status-alert,#d2685e)}
-  .usage-popover .up-bar.up-previous .up-bar-meter b{background:var(--ink-dim)}
-  .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
-  .usage-popover .up-bar.up-pace-over .up-bar-pct{color:var(--theme-status-alert,#d2685e)}
+    border-radius:2px;background:var(--usage-accent);transition:width .5s cubic-bezier(.2,.9,.2,1)}
+  .usage-popover .up-bar-pct{text-align:right;color:var(--usage-accent);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
   .usage-popover .up-bar:is(.up-previous,.up-unknown) .up-bar-when{color:var(--ink-dim)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
@@ -2854,7 +2851,7 @@ function isUnobservedNativeAgent(agent){
     agent.category==='unknown'&&agent.retired!==true;
 }
 function isVisibleRosterAgent(a){
-  return Boolean(a&&((a.running||a.category==='agent')&&a.category!=='warmup'||
+  return Boolean(a&&a.node_kind!=='external_mcp'&&((a.running||a.category==='agent')&&a.category!=='warmup'||
     isUnobservedNativeAgent(a)));
 }
 function isBulkExitEligibleAgent(agent){
@@ -5819,6 +5816,7 @@ function installCodexWheel(p){
 
 function createPane(session,meta,{render=true,readerOwner=Symbol()}={}){
   if(!session||!meta||!meta.paneId)return;
+  if(sessionGroups.get(session)?.shortcutClosedPanes?.has(meta.paneId))return;
   const normalized={...meta,session};
   const previous=panes.get(meta.paneId);
   if(previous){
@@ -6126,6 +6124,22 @@ function closePane(paneId,deferFocus=false,{render=true}={}){
   }
   if(render){refreshSessionGroup(session);renderStage();}
 }
+function closeDesktopPane(){
+  // The parent document sees the iframe while its terminal has focus.
+  const floating=document.activeElement?.closest('.pane-float');
+  if(floating){returnPaneSession(floating.dataset.session);return true;}
+  if(splitVisible&&focusedSplitSession)return closeSplitCellPane(focusedSplitSession);
+  if(activeRemoteSession)return closeRemoteTab(activeRemoteSession);
+  const pane=panes.get(activeId);if(!pane)return false;
+  if(panesInSession(pane.session).length===1)detachSession(pane.session,true);
+  else{
+    // Keep the other panes attached, and ignore a queued reset for this one.
+    const group=sessionGroups.get(pane.session);
+    (group.shortcutClosedPanes??=new Set()).add(activeId);
+    closePane(activeId);
+  }
+  return true;
+}
 function closeSessionPanes(session,deferFocus=false,{render=true}={}){
   const ids=[...panes.entries()].filter(([,p])=>p.session===session).map(([id])=>id);
   const lostActive=ids.includes(activeId);
@@ -6248,6 +6262,8 @@ function resetSession(msg){
   // A reset replaces the terminal objects in one turn. An intermediate stage
   // event would dispose the Reader and lose its pending send receipt.
   closeSessionPanes(session,true,{render:false});
+  if(group.sessionCreated!==msg.sessionCreated&&Number.isSafeInteger(msg.sessionCreated))
+    group.shortcutClosedPanes?.clear();
   group.incarnation=typeof msg.incarnation==='string'?msg.incarnation:null;
   group.sessionCreated=msg.sessionCreated;
   group.attachGeneration=typeof msg.attachGeneration==='string'?msg.attachGeneration:null;
@@ -7265,6 +7281,7 @@ if(soloSession){
   }
 }else{
   postPaneMessage({type:'hello'});
+  if(appInvoke())window.orreryCloseActivePane=closeDesktopPane;
   const tauriEvents=window.__TAURI__&&window.__TAURI__.event;
   if(tauriEvents&&typeof tauriEvents.listen==='function'){
     tauriEvents.listen('orrery://pane-window-closed',event=>{
@@ -7335,6 +7352,7 @@ function handle(msg){
     case "add":createPane(msg.session,msg.pane);break;
     case "update":updatePane(msg.session,msg.pane);break;
     case "close":{
+      sessionGroups.get(msg.session)?.shortcutClosedPanes?.delete(msg.paneId);
       const p=panes.get(msg.paneId);
       if(p&&p.session===msg.session){
         if((permissionRestarts.get(p.session)?.keepTab||pendingAgentExits.has(p.session))&&panesInSession(p.session).length===1){
@@ -7443,7 +7461,11 @@ OrreryDemo.ready.then(connect);
 function tick(){const d=new Date();
   document.getElementById('clock').textContent=
     [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');}
-if(!soloSession){tick();setInterval(tick,1000);}
+if(!soloSession){
+  tick();
+  // Expire roster indicators even when its HTTP response is unchanged.
+  setInterval(()=>{tick();if(!document.hidden)tickRosterClock(Date.now());},1000);
+}
 
 /* ── usage pill (account windows; /telemetry/usage) ── */
 const USAGE_BALANCE_LOW=5;
@@ -7543,7 +7565,7 @@ const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
 }
-const USAGE_LOGO={claude:'assets/anthropic.svg',codex:'assets/openai.svg',antigravity:'assets/google.svg',
+const USAGE_LOGO={claude:providerLogoSrc('anthropic'),codex:providerLogoSrc('openai'),antigravity:providerLogoSrc('google'),
   'opencode-go':OPENCODE_LOGO,dsh:'cockpit-assets/deepseek.svg'};
 // The same bundled files the roster uses, served by the cockpit itself. The
 // Telemetry `assets/` route can time out or answer 503 under load (#64), so a
@@ -7788,9 +7810,9 @@ function usageBarRow(key,label,w,bind,stale){
   const known=usageHasValue(w),previous=usagePrevious(w,stale);
   const left=known?Math.max(0,Math.min(100,w.remaining_percent)):null,countdown=usageWindowCountdown(w,stale);
   const pace=usageWindowPace(w,stale);
-  const tier=pace?pace.tier:known?usageTier(left):'';
+  const tier=known?usageTier(left):'';
   const row=document.createElement('div');
-  row.className='up-bar'+(tier?' tier-'+tier:'')+(pace?.tier==='low'?' up-pace-over':'')
+  row.className='up-bar'+(tier?' tier-'+tier:'')
     +(bind?' up-bar-bind':'')+(!known?' up-unknown':previous?' up-previous':'');
   row.title=`${usageWindowLabel(w)}: ${usageWindowReading(w,stale)}`
     +(countdown?`, resets at ${usageClock(w.resets_at)} (in ${countdown})`
@@ -7834,10 +7856,10 @@ function usageProviderRow(prov){
     const balance=usageBalance(prov);
     const amountText=balance?(balance.total_balance===null?'No USD balance':'$'+usageUsd(balance.total_balance)):'$?';
     const low=usageBalanceLow(prov),warn=!!balance&&!balance.is_available;
-    sec.classList.add('tier-'+(warn?'warn':low?'low':'ok'));
+    sec.classList.add('tier-'+(stale?'ok':low?'low':warn?'warn':'ok'));
     const mark=usageEmptyDial();
     const amount=document.createElement('span');
-    amount.className='up-amount'+(warn?' up-balance-warning':'')+(low?' up-balance-low':'');
+    amount.className='up-amount'+(warn?' up-balance-warning':'')+(low?' up-balance-low':'')+(stale||!balance?' up-balance-neutral':'');
     amount.textContent=amountText;
     head.append(name);
     const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
@@ -7877,7 +7899,7 @@ function usageProviderRow(prov){
   head.append(name);
   const asof=usageAsOfEl(prov);if(asof)head.appendChild(asof);
   if(bind){
-    const bindTier=previous?'ok':bindPace?bindPace.tier:usageTier(bind.remaining_percent);
+    const bindTier=previous?'ok':usageTier(bind.remaining_percent);
     sec.classList.add('tier-'+bindTier);
     dial.classList.toggle('up-previous',previous);
     const observed=usageWindowObserved(bind)||(stale&&prov.observed_at?'last read '+usageClock(prov.observed_at):'');
@@ -8278,7 +8300,87 @@ const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
 let communicationEdges=[],graphTopologyKey="",graphTopologyRetryAt=0;
-let lineageParent=new Map();       // child -> parent (spawn edge)
+let mailNodeReader=null,mailNodeHistoryEnabled=false,mailNodeRuntimeMode=null;
+const mailNodeScope={};
+const MAIL_NODE_REVOCATIONS=new Set([
+  'ACTOR_RETIRED','CREDENTIAL_BURNED','CREDENTIAL_GENERATION_MISMATCH','OWNER_CREDENTIAL_MISMATCH',
+  'INSTANCE_MISMATCH','FRESH_CLIENT_CONTEXT_CHANGED','FRESH_CLIENT_CONTEXT_INVALID',
+  'FRESH_CLIENT_CONFIG_MISMATCH','FRESH_BINDING_CHANGED','FRESH_BINDING_INVALID','FRESH_ENDPOINT_INVALID',
+]);
+function clearMailNodeScope(){
+  mailNodeReader?.clear();
+  document.dispatchEvent(new Event('oc:mail-node-scope'));
+}
+async function observeMailNodeFailure(response,payload){
+  if(response.status===409&&payload===undefined)payload=await response.json().catch(()=>null);
+  if(response.status!==401&&response.status!==403&&
+      !(response.status===409&&MAIL_NODE_REVOCATIONS.has(payload?.error_code)))return;
+  mailNodeScope.mail_reader_scope=null;
+  clearMailNodeScope();
+}
+function observeMailNodeScope(data,{roster=false}={}){
+  let changed=false;
+  for(const key of ['project_key','scope_mode','mail_instance_id']){
+    if(!data||!Object.hasOwn(data,key))continue;
+    const value=typeof data[key]==='string'?data[key]:null;
+    if(mailNodeScope[key]!==undefined&&mailNodeScope[key]!==value)changed=true;
+    mailNodeScope[key]=value;
+  }
+  if(typeof data?.mail_reader_scope==='string'||(roster&&mailNodeRuntimeMode==='fresh')){
+    const scope=typeof data.mail_reader_scope==='string'&&data.mail_reader_scope||null;
+    if(mailNodeScope.mail_reader_scope!==undefined&&mailNodeScope.mail_reader_scope!==scope)changed=true;
+    mailNodeScope.mail_reader_scope=scope;
+  }
+  if(changed)clearMailNodeScope();
+}
+async function mailNodeVersion(signal){
+  const response=await fetch('/api/version',{cache:'no-store',signal,redirect:'error'});
+  const version=response.ok?await response.json():null;
+  if(signal?.aborted)return false;
+  // Use the Reader's offline path when the bridge cannot reach Telemetry.
+  if(response.status>=500)throw new TypeError('Telemetry unavailable');
+  if(!response.ok)await observeMailNodeFailure(response);
+  if(version){
+    const mode=version.runtime_mode||'legacy';
+    if(mailNodeRuntimeMode!==null&&mailNodeRuntimeMode!==mode){
+      mailNodeScope.mail_reader_scope=null;
+      clearMailNodeScope();
+    }
+    mailNodeRuntimeMode=mode;
+  }
+  observeMailNodeScope(version);
+  const available=mailNodeRuntimeMode!=='global'&&version?.capabilities?.mail_node_history===1;
+  if(available!==mailNodeHistoryEnabled){
+    mailNodeHistoryEnabled=available;
+    document.dispatchEvent(new Event('oc:mail-node-capability'));
+  }
+  return available;
+}
+function openExternalMailNode(row,trigger){
+  if(row?.node_kind!=='external_mcp')return false;
+  const component=window.OrreryMailNodeReader;
+  if(!component){
+    showToast('Mail history unavailable',true);
+    return true;
+  }
+  mailNodeReader??=component.create({
+    async request(target,cursor,signal){
+      if(!await mailNodeVersion(signal)||(mailNodeRuntimeMode==='fresh'&&!mailNodeScope.mail_reader_scope)){
+        throw Object.assign(new Error('Mail history unavailable'),{status:403});
+      }
+      return component.fetchJSON('/telemetry/mail/node-history?'+component.query(target,cursor),signal);
+    },
+  });
+  blurTerminalFocus();
+  mailNodeReader.open(row.mailNodeTarget||row,{trigger,available:row.isLocal!==false});
+  return true;
+}
+document.addEventListener('oc:backend-reload',()=>mailNodeReader?.clear());
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&mailNodeReader?.opened)document.getElementById('mail-node-reader').close();
+});
+addEventListener('DOMContentLoaded',()=>void mailNodeVersion().catch(()=>{}),{once:true});
+let lineageParent=new Map(),lineageRevision=0;       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();
   while(lineageParent.has(cur)&&!seen.has(cur)&&g++<128){seen.add(cur);cur=lineageParent.get(cur);}return cur;}
 // strip the leading activity glyph from a pane title: whitespace + Braille
@@ -8293,8 +8395,17 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 /* Floor the argument as well as the clock: observed_active comes from
    time.time() and carries a fraction, which rendered as
    "11.976186990737915s ago" beside rows reading "3h ago". */
-function relTime(ts){if(!ts)return'';const d=Math.max(0,Math.floor(Date.now()/1000)-Math.floor(ts));
-  if(d<60)return d+'s';if(d<3600)return Math.floor(d/60)+'m';if(d<86400)return Math.floor(d/3600)+'h';return Math.floor(d/86400)+'d';}
+function relTime(ts,now=Date.now()){
+  if(!ts)return'';
+  const d=Math.max(0,Math.floor(now/1000)-Math.floor(ts));
+  if(d<60)return d+'s';
+  if(d<3600)return Math.floor(d/60)+'m';
+  if(d<86400)return Math.floor(d/3600)+'h';
+  return Math.floor(d/86400)+'d';
+}
+function rosterActivityLabel(ts,now){
+  return Number.isFinite(ts)&&ts>0?relTime(ts,now)+' ago':'—';
+}
 function svgEl(tag,attrs){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
   for(const k in attrs)e.setAttribute(k,attrs[k]);return e;}
 
@@ -10277,6 +10388,12 @@ function setHidden(node,hidden){hidden=!!hidden;if(node.hidden!==hidden)node.hid
 function setTitle(node,value){value=String(value);if(node.title!==value)node.title=value;}
 function setBox(node,name,value){value=String(value);if(node.style.getPropertyValue(name)!==value)node.style.setProperty(name,value);}
 
+function paintRosterActivityTime(dot,ts,now){
+  const status=dot.getAttribute('aria-label');
+  const age=rosterActivityLabel(ts,now);
+  setTitle(dot,age==='—'?status:status+' · '+age);
+}
+
 function tileFor(a){
   let el=tiles.get(a.name);
   if(!el){
@@ -10299,6 +10416,7 @@ function tileFor(a){
       </div>
       <span class="agent-status" role="img"></span>
       <span class="bulk-check" aria-hidden="true"></span>`;
+    el.statusDot=el.querySelector('.agent-status');
     el.onclick=event=>handleRosterTileClick(a.name,event);
     el.dataset.agent=a.name;
     el.querySelector('.pin-toggle').onclick=event=>handlePinToggle(a.name,event);
@@ -10338,10 +10456,10 @@ function paintTile(el,a){
   setTitle(stall,a.stall_reason||'Stalled');
   const observationLabel=el.querySelector('.roster-observation');
   setHidden(observationLabel,!unobserved);
-  const dot=el.querySelector('.agent-status');
+  const dot=el.statusDot;
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
-  setTitle(dot,status);
+  paintRosterActivityTime(dot,a.last_active);
   paintAgentPortrait(el.querySelector('.face'),a.name);
   const name=el.querySelector('.cname');
   setTitle(name,label);
@@ -10765,7 +10883,8 @@ function rosterOrder(agents,reveal,peerModel){
       children.get(parent).push(item);
     }
   }
-  const visited=new Set(),rows=[],recent=Date.now()-60000;
+  const activityWindow=60_000;
+  const visited=new Set(),rows=[],recent=Date.now()-activityWindow;
   const visit=(item,depth,isPinned,hidden=false)=>{
     const {key,name,element,remote,agent,working,needsInput}=item;
     if(visited.has(key))return null;
@@ -10773,19 +10892,23 @@ function rosterOrder(agents,reveal,peerModel){
     const folded=!reveal&&item.folded;
     const row={name,element,remote,depth,isPinned,hidden,index:rows.length};
     rows.push(row);
-    let activity=0,hasWorkingChild=false;
+    let activity=0,hasWorkingChild=false,activityUntil=0;
     for(const child of children.get(key)||[]){
       const branch=visit(child,depth+1,isPinned,hidden||folded);
       if(!branch)continue;
       activity=Math.max(activity,branch.activity);
       hasWorkingChild||=branch.working;
+      activityUntil=Math.max(activityUntil,branch.activityUntil);
     }
     row.end=rows.length;
     row.folded=folded&&row.end>row.index+1;
     row.activity=activity;
     row.foldedWorking=row.folded&&hasWorkingChild;
-    const ownActivity=agent.running&&(working||(remote?serverActivity(agent):activityOf(agent))>recent)?1:0;
-    return {activity:Math.max(activity,needsInput?2:ownActivity),working:working||hasWorkingChild};
+    row.activityUntil=activityUntil;
+    const at=agent.running?(remote?serverActivity(agent):activityOf(agent)):0;
+    const ownActivity=agent.running&&(working||at>recent)?1:0;
+    return {activity:Math.max(activity,needsInput?2:ownActivity),working:working||hasWorkingChild,
+      activityUntil:Math.max(activityUntil,ownActivity&&!working?at+activityWindow:0)};
   };
   for(const a of pinned)visit(a,0,true);
   for(const a of roots)visit(a,0,false);
@@ -10813,6 +10936,15 @@ function paintRosterFold(el,row,reveal){
     setTitle(button,label);
   }
   setText(button.querySelector('.roster-fold-count'),row.folded?count:'');
+}
+function tickRosterClock(now){
+  for(const agent of liveRosterAgents){
+    const tile=tiles.get(agent.name);
+    if(tile&&!tile.matches('.folded-out,.filtered-out'))
+      paintRosterActivityTime(tile.statusDot,agent.last_active,now);
+  }
+  if(rosterRows.some(row=>row.folded&&row.activity===1&&!row.foldedWorking&&row.activityUntil<=now))
+    reorderRoster(currentAgents);
 }
 function reorderRoster(live,positions=null){
   const reveal=rosterSelectMode||needOnly||Boolean(normalizeSearchText(rosterFilter.value));
@@ -11010,10 +11142,11 @@ async function loadPastAgents(period){
   try{
     const response=await fetch(url,{cache:'no-store',signal:controller.signal});
     if(controller.signal.aborted)return;
-    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    if(!response.ok){await observeMailNodeFailure(response);throw new Error(`HTTP ${response.status}`);}
     const data=await response.json();
     if(controller.signal.aborted)return;
     if(!Array.isArray(data?.agents))throw new Error('Unexpected roster answer');
+    observeMailNodeScope(data,{roster:true});
     pastAgents=data.agents.map(prepareRosterRow);
     pastStatus='';
   }catch(error){
@@ -11053,8 +11186,10 @@ function pastRowBody(agent,{time=true,cwd=true}={}){
     const role=document.createElement('span');role.className='roster-role';role.textContent=roleText;role.title=roleText;
     body.append(role);
   }
-  if(!info.resumable){
-    const reason=document.createElement('span');reason.className='past-reason';reason.textContent=info.reason;reason.title=info.reason;
+  if(agent.node_kind==='external_mcp'||!info.resumable){
+    const reason=document.createElement('span');reason.className='past-reason';
+    reason.textContent=agent.node_kind==='external_mcp'?'External MCP · Mail history':info.reason;
+    reason.title=reason.textContent;
     body.append(reason);
   }
   if(cwd){
@@ -11069,20 +11204,23 @@ function pastRowBody(agent,{time=true,cwd=true}={}){
 }
 function pastRowElement(agent){
   const info=RosterHistory.resumeInfo(agent);
+  const external=agent.node_kind==='external_mcp';
   const row=document.createElement('button');
   row.type='button';
-  row.className='agent past'+(info.resumable?'':' unavailable');
+  row.className='agent past'+(external||info.resumable?'':' unavailable');
   row.dataset.pastName=agent.name;
   const role=RosterHistory.rowRole(agent);
-  row.setAttribute('aria-label',[agent.name,role,info.resumable?'Resume':info.reason].filter(Boolean).join(', '));
-  row.title=info.resumable?`Resume ${agent.name}`:info.reason;
-  if(!info.resumable){row.setAttribute('aria-disabled','true');row.tabIndex=-1;}
+  row.setAttribute('aria-label',[agent.name,role,external?'External MCP, Open Mail history':
+    info.resumable?'Resume':info.reason].filter(Boolean).join(', '));
+  row.title=external?`Open Mail history for ${agent.name}`:info.resumable?`Resume ${agent.name}`:info.reason;
+  if(!external&&!info.resumable){row.setAttribute('aria-disabled','true');row.tabIndex=-1;}
   row.append(pastRowMedal(agent),pastRowBody(agent));
   row.addEventListener('click',event=>{
     event.stopPropagation();
+    if(openExternalMailNode(agent,row))return;
     if(!info.resumable)return;
     const body=RosterHistory.jumpBody(agent);
-    if(!body||pastAgents.filter(row=>row.name===agent.name).length!==1){
+    if(!body||pastAgents.filter(row=>row.node_kind!=='external_mcp'&&row.name===agent.name).length!==1){
       showToast('Cannot verify the saved conversation. Review Resume again.',true);return;
     }
     pastConfirmBody=body;
@@ -11144,7 +11282,7 @@ function renderPastRoster(){
   }
   const rows=RosterHistory.rows(pastAgents,{liveNames:liveRosterAgents.map(agent=>agent.name),query:rosterFilter.value});
   const key=JSON.stringify([pastPeriod,rosterFilter.value,pastStatus,pastConfirmName,pastResumeBusy,
-    rows.map(row=>row.name)]);
+    rows.map(row=>[row.name,row.node_kind,row.mail_instance_id,row.mail_agent_id])]);
   if(key===pastRenderKey)return rows.length;
   pastRenderKey=key;
   rosterPast.hidden=false;
@@ -11172,14 +11310,15 @@ function renderPastRoster(){
     rosterPast.append(state);return 0;
   }
   for(const agent of rows){
-    rosterPast.append(agent.name===pastConfirmName?pastConfirmElement(agent):pastRowElement(agent));
+    rosterPast.append(agent.node_kind!=='external_mcp'&&agent.name===pastConfirmName
+      ?pastConfirmElement(agent):pastRowElement(agent));
   }
   return rows.length;
 }
 async function resumePastAgent(name){
   if(pastResumeBusy||pastConfirmName!==name)return;
   const body=pastConfirmBody;
-  const matches=pastAgents.filter(row=>row.name===name);
+  const matches=pastAgents.filter(row=>row.node_kind!=='external_mcp'&&row.name===name);
   const agent=matches.length===1?matches[0]:null;
   if(!agent||!body||!RosterHistory.resumeInfo(agent).resumable||
       JSON.stringify(RosterHistory.jumpBody(agent))!==JSON.stringify(body)){
@@ -11230,6 +11369,7 @@ function finishSharedPermissionRestart(name,operation,result){
   const restart=permissionRestarts.get(name);
   if(!restart?.shared||restart.accepted||restart.operation&&restart.operation!==operation)return;
   if(result==='restarted'){
+    clearTimeout(restart.timer);
     restart.accepted=true;
     permissionRefusals.delete(permissionRefusalKey(restart.original));
     reconnectPermissionRestartTab(name,restart);
@@ -11246,12 +11386,24 @@ function observeSharedSessionActions(progress){
     }
   }
   for(const [name,restart] of permissionRestarts){
-    if(!restart.shared||restart.accepted||active[name]==='restarting')continue;
+    if(!restart.shared||restart.accepted)continue;
+    if(active[name]==='restarting'){
+      clearTimeout(restart.timer);
+      restart.timer=null;
+      continue;
+    }
     const outcome=outcomes[name];
     if(!restart.operation||outcome?.operation===restart.operation){
       finishSharedPermissionRestart(name,outcome?.operation,outcome?.result);
-    }else if(performance.now()-restart.startedAt>240000){
-      finishPermissionRestart(name,{failed:true});
+    }else{
+      // The last roster could not confirm this operation. Its deadline must
+      // still run when subsequent polls reuse that result without rendering.
+      const remaining=240000-(performance.now()-restart.startedAt);
+      if(remaining<0)finishPermissionRestart(name,{failed:true});
+      else if(!restart.timer)restart.timer=setTimeout(()=>{
+        if(permissionRestarts.get(name)===restart&&!restart.accepted)
+          finishPermissionRestart(name,{failed:true});
+      },Math.ceil(remaining)+1);
     }
   }
   for(const [name,action] of pendingAgentExits){
@@ -11304,10 +11456,12 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
   return next;
 }
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
+let lastAgentsETag='';
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
   // A poll already in flight when Resume returned can still describe the old launch.
-  const acceptedRestarts=[...permissionRestarts].filter(([,restart])=>restart.accepted);
+  const restarts=[...permissionRestarts];
+  const acceptedRestarts=restarts.filter(([,restart])=>restart.accepted);
   const finishedExits=new Set();
   pendingAgentExits.forEach(action=>{
     if(action.original.category==='finished')finishedExits.add(action);
@@ -11315,33 +11469,47 @@ async function pollAgents(){
   try{
     // only the live rows and the retired names: the full 30-day roster is
     // ~30x larger, but a finished shell is already missing from the live list.
-    const response=await (finishedExits.size
-      ?fetch('/telemetry/agents',{cache:'no-store'})
-      :fetch('/telemetry/agents?scope=live',{cache:'no-store'}));
+    const liveOnly=finishedExits.size===0;
+    const validator=liveOnly&&lastAgentsRawText&&lastAgentsETag;
+    const headers={'X-Orrery-Live-ETag':'1'};
+    if(validator)headers['If-None-Match']=validator;
+    const response=await (liveOnly
+      ?fetch('/telemetry/agents?scope=live',{cache:'no-store',headers})
+      :fetch('/telemetry/agents',{cache:'no-store'}));
     noteBackendBoot(response.headers.get('X-Orrery-Boot'));
+    const unchanged=response.status===304;
+    const responseTag=liveOnly?(response.headers.get('ETag')||''):'';
+    if(unchanged){
+      if(!validator||validator!==lastAgentsETag)return false;
+      if(responseTag!==validator){lastAgentsETag='';return false;}
+    }
     // a 502/503 is no roster: keep the tiles. Slow is not offline: the backend
     // gave up after 6 s ("dashboard slow"), or the dashboard itself said it is
     // busy (503 {"error":"busy"}); either way the next tick asks again
-    if(!response.ok){
-      lastAgentsRawText='';
+    if(!response.ok&&!unchanged){
+      lastAgentsRawText=lastAgentsETag='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
+      await observeMailNodeFailure(response,why);
       if(why&&(why.error==='dashboard slow'||why.error==='busy')){
         rosterTag.hidden=false;rosterTag.textContent='dashboard slow';return false;}
       throw new Error(String(response.status));
     }
     const stateSig=[
-      annotationEpoch,lineageParent.size,availableSessions.size,
+      annotationEpoch,lineageRevision,availableSessions.size,
       pendingAgentExits.size,acceptedRestarts.length,finishedExits.size,
+      JSON.stringify(restarts.map(([name,restart])=>[name,restart.operation])),
       spawnLaunching?1:0,rosterGrouping,needOnly?1:0,peerSnapshotRev,
       window.OrreryPeerFixture?.isEnabled?.()?1:0,pinnedAgents.size,
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',
     ].join('|');
     let d,rawText='';
-    if(typeof response.text==='function'){
-      rawText=await response.text();
+    if(unchanged||typeof response.text==='function'){
+      // Keep the last successful live body in this tab for local UI changes.
+      rawText=unchanged?lastAgentsRawText:await response.text();
       if(annotationEpoch!==rosterAnnotationEpoch)return false;
       if(rawText&&rawText===lastAgentsRawText&&stateSig===lastAgentsStateSig&&currentAgents.length>0){
+        lastAgentsETag=responseTag;
         if(!rosterTag.hidden)rosterTag.hidden=true;
         if(rosterTag.textContent!=='')rosterTag.textContent='';
         if(agentDot.className!=='dot open')agentDot.className='dot open';
@@ -11350,11 +11518,13 @@ async function pollAgents(){
       }
       d=JSON.parse(rawText);
     }else{
-      lastAgentsRawText='';
+      lastAgentsRawText=lastAgentsETag='';
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
+    observeMailNodeScope(d,{roster:true});
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
+    lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
     liveRetiredNames=pruneRetiredPins(d);
     // warmup(warm-*/pending-*) はプール予熱でありエージェントではない。
@@ -11396,7 +11566,7 @@ async function pollAgents(){
     if(agentDot.className!=='dot open')agentDot.className='dot open';
     noteStartupAgentsReady();
   }catch(e){
-    lastAgentsRawText='';
+    lastAgentsRawText=lastAgentsETag='';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
     rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;
   }
@@ -11460,9 +11630,10 @@ async function pollGraph(){
       graphTopologyRetryAt=Date.now()+60000;
       response=await fetch('/telemetry/graph?all=1',{cache:'no-store'});
     }
-    if(!response.ok)return false;
+    if(!response.ok){await observeMailNodeFailure(response);return false;}
     const g=await response.json();
     if(!g||g.error||g.degraded||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
+    observeMailNodeScope(g,{roster:true});
     const valid=edge=>edge&&typeof edge.source==='string'&&edge.source.trim()&&
       typeof edge.target==='string'&&edge.target.trim();
     if(!g.spawn.every(valid)||!g.edges.every(valid))return false;
@@ -11478,6 +11649,10 @@ async function pollGraph(){
       a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
     const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
     if(key===graphTopologyKey)return;
+    // A legacy roster row may get its parent from the graph even when the
+    // roster body is unchanged and the number of parent links stays the same.
+    if(parent.size!==lineageParent.size||[...parent].some(([child,name])=>lineageParent.get(child)!==name))
+      lineageRevision++;
     lineageParent=parent;
     communicationEdges=edges;
     graphTopologyKey=key;
@@ -13227,6 +13402,7 @@ window.addEventListener('storage',event=>{
 });
 window.OC=Object.freeze({
   esc,relTime,jumpToAgent,rootOf,providerPresentation,providerLogoSrc,
+  openExternalMailNode,observeMailNodeScope,observeMailNodeFailure,mailNodeHistoryEnabled:()=>mailNodeHistoryEnabled,
   pendingAgentAction,paintActionText,decodeRingValues,
   graphPendingAgents:()=>[...permissionRestarts.values(),...pendingAgentExits.values()].map(action=>action.original),
   bindMiniAgentDetail:node=>bindAgentDetail(node,true),syncMiniAgentDetail,showAgentDetail,
@@ -15828,11 +16004,13 @@ function openNetwork(options){
      A caller may name an agent to focus; the header and Planetarium do not. */
   const focus=options&&typeof options.focus==='string'?options.focus:'';
   const loaded=networkFrame.hasAttribute('src');
+  blurTerminalFocus();
   if(!loaded){
     networkOffline.hidden=true;networkFrame.hidden=false;
     networkFrame.src='/network/?embed=1&view=net'+(focus?'&focus='+encodeURIComponent(focus):'');
   }
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
+  document.getElementById('networkClose').focus({preventScroll:true});
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
   if(loaded&&networkFrame.contentWindow){
     networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
@@ -17891,7 +18069,7 @@ recoverHeldPrompt();
    wrong order and lose mail when the tab comes back, while a pace of 15 to
    20 s only blurs those stamps by that much. Nothing here is shown to
    anyone while the tab is hidden, and showing it asks again at once. */
-function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
+function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
   let inFlight=null,timer=0,started=-Infinity;
   function run(){
     clearTimeout(timer);timer=0;
@@ -17902,7 +18080,15 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
       // the pace is chosen when the answer is in, so a tab that went to the
       // background mid-request slows down and one that came back speeds up
       const every=document.hidden?Math.max(ms,hiddenMs):ms;
-      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,started+every-Date.now()));
+      const now=Date.now();
+      let due=started+every;
+      if(!failed&&!document.hidden&&alignVisible?.()){
+        // Let independent tabs reach the bridge on the same tick and share
+        // its in-flight read. A missed tick keeps the ordinary poll deadline.
+        const aligned=Math.round(due/ms)*ms;
+        if(aligned>=now)due=aligned;
+      }
+      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,due-now));
     });
     return inFlight;
   }
@@ -17920,7 +18106,10 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
 }
 const KICK_FRESH_MS=1000;
 const HIDDEN_AGENTS_MS=15000,HIDDEN_GRAPH_MS=30000;
-const agentsPoll=startPoll(pollAgents,3000,{whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS});
+const agentsPoll=startPoll(pollAgents,3000,{
+  whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS,
+  alignVisible:()=>!soloSession&&pendingAgentExits.size===0,
+});
 // a tab opened in the background still takes its first lineage, so the roster
 // it shows when brought forward has the right colours from the start
 const graphPoll=soloSession?null:startPoll(pollGraph,6000,{whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS});

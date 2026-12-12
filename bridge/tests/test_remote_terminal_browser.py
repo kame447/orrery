@@ -166,11 +166,7 @@ async def test_remote_terminal_reaches_peer_pane(tmp_path, monkeypatch, busy):
     monkeypatch.setenv('ORRERY_HISTORY_DIR', str(tmp_path / 'history'))
     monkeypatch.setattr(backend, 'DASHBOARD_URL', 'http://127.0.0.1:1')
     monkeypatch.setattr(backend, 'CONFIG_PATH', tmp_path / 'config.json')
-    prefs_path = tmp_path / 'prefs.json'
-    read_prefs, write_prefs, prefs_response = backend.read_prefs, backend.write_prefs, backend.prefs_response
-    monkeypatch.setattr(backend, 'read_prefs', lambda path=prefs_path: read_prefs(prefs_path))
-    monkeypatch.setattr(backend, 'write_prefs', lambda prefs: write_prefs(prefs, prefs_path))
-    monkeypatch.setattr(backend, 'prefs_response', lambda path=prefs_path: prefs_response(prefs_path))
+    monkeypatch.setattr(backend, 'PREFS_PATH', tmp_path / 'prefs.json')
     monkeypatch.syspath_prepend(root)
     fixture = telemetry_fixture(Path(root))
     from dashboard import mobile_relay
