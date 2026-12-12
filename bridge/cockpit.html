@@ -663,6 +663,7 @@
   .usage-pill .up-p:not([data-provider="dsh"]) b,.usage-pill .up-p:is(.warn,.low,.stale,.previous,.none) b{color:var(--usage-accent)}
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
+  .up-account-label{font-size:10px;color:var(--ink-dim);max-width:64px;overflow:hidden;text-overflow:ellipsis}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -7652,7 +7653,9 @@ function usageBalanceStaleness(prov){
   const day=new Date(prov.observed_at*1000).toLocaleDateString('en',{dateStyle:'medium'});
   return `stale · observed ${day} ${usageClock(prov.observed_at)}`;
 }
-function usageProviderName(p){return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
+function usageNamedCodex(p){return /^codex:[a-z][a-z0-9-]{0,31}$/.test(p);}
+function usageLogoKey(p){return usageNamedCodex(p)?'codex':p;}
+function usageProviderName(p){return usageNamedCodex(p)?'Codex · '+p.slice(6):p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;}
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
   return asset==='opencode-go'?OPENCODE_LOGO:'cockpit-assets/'+asset+'.svg';
@@ -7720,16 +7723,23 @@ function paintUsageHeaderPercent(slot,percent,tier,unavailable='—'){
   return value;
 }
 function usageHeaderSlot(provider){
-  const logo=usageLogoImage(USAGE_LOGO[provider],usageProviderName(provider),false,USAGE_LOGO_LOCAL[provider]);
+  const logo=usageLogoImage(USAGE_LOGO[usageLogoKey(provider)],usageProviderName(provider),false,USAGE_LOGO_LOCAL[usageLogoKey(provider)]);
   logo.classList.toggle('opencode-brand',provider==='opencode-go');
   const slot=createUsageHeaderReading(logo,provider!=='dsh');
   slot.dataset.provider=provider;
+  if(usageNamedCodex(provider)){
+    const account=document.createElement('span');account.className='up-account-label';account.textContent=provider.slice(6);slot.insertBefore(account,slot.querySelector('b'));
+  }
   return slot;
 }
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
   pill.classList.toggle('stale',!!usageData&&usageData.providers.filter(usageShown).some(p=>p.status==='stale'));
-  const orderedProviders=Object.keys(USAGE_LOGO);
+  const named=(usageData?.providers||[]).map(p=>p.provider).filter(usageNamedCodex).sort();
+  const orderedProviders=[...Object.keys(USAGE_LOGO),...new Set(named)];
+  for(const slot of pill.querySelectorAll('.up-p[data-provider]')){
+    if(usageNamedCodex(slot.dataset.provider)&&!named.includes(slot.dataset.provider))slot.remove();
+  }
   for(const [index,provider] of orderedProviders.entries()){
     const shownByDefault=provider==='claude'||provider==='codex';
     const reported=shownByDefault||usageData?.providers.some(p=>p.provider===provider&&(provider!=='dsh'||p.measurement_kind==='balance'));
@@ -7937,8 +7947,8 @@ function usageProviderRow(prov){
   const name=document.createElement('span');name.className='up-name';name.textContent=shown;
   name.classList.toggle('stale',stale);
   name.title=providerName+(stale?' · stale'+(prov.observed_at?' · observed '+usageClock(prov.observed_at):''):'');
-  const logo=USAGE_LOGO[prov.provider];
-  if(logo){const img=usageLogoImage(logo,providerName,true,USAGE_LOGO_LOCAL[prov.provider]);
+  const logo=USAGE_LOGO[usageLogoKey(prov.provider)];
+  if(logo){const img=usageLogoImage(logo,providerName,true,USAGE_LOGO_LOCAL[usageLogoKey(prov.provider)]);
     img.classList.toggle('opencode-brand',prov.provider==='opencode-go');name.prepend(img);}
   const head=document.createElement('div');head.className='up-head';
   const body=document.createElement('div');body.className='up-body-of';
@@ -8065,7 +8075,7 @@ async function pollUsage(force){
   }catch(e){
     if(generation!==usagePollGeneration)return;
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?{...p,status:'unavailable',windows:[],observed_at:null,reason:'telemetry_unavailable'}:p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }

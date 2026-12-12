@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import threading
 import time
@@ -508,6 +509,7 @@ class UsageCache:
                                      and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
                     and not claude_boundary
+                    and not is_named_codex_provider(snapshot.provider)
                     and not authoritative_catalog
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
@@ -539,6 +541,10 @@ class UsageCache:
 # dashboard cannot answer we keep the last observation rather than reaching for
 # the endpoint, which would put the two mouths back.
 
+def is_named_codex_provider(provider: str) -> bool:
+    return re.fullmatch(r"codex:[a-z][a-z0-9-]{0,31}", provider) is not None
+
+
 def windows_from_quota_buckets(buckets: Any, *, provider: str = "") -> tuple[UsageWindow, ...]:
     """`/api/quotas` buckets → cockpit windows with grouping and freshness."""
     windows: list[UsageWindow] = []
@@ -562,7 +568,8 @@ def windows_from_quota_buckets(buckets: Any, *, provider: str = "") -> tuple[Usa
         # The dashboard names an extra limit "<limit> · <window>"; the ordinary
         # one carries the provider's own name.
         limit, _, tail = label.partition(" · ")
-        extra = bool(tail) and limit.strip().lower() != str(bucket.get("provider", provider) or "").lower()
+        base_provider = "codex" if is_named_codex_provider(provider) else provider
+        extra = bool(tail) and limit.strip().lower() != str(bucket.get("provider", base_provider) or "").lower()
         windows.append(UsageWindow(
             identity,
             (tail or label).strip(),

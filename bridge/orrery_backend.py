@@ -68,6 +68,7 @@ from usage_probe import (
     ProviderUsage,
     UsageCache,
     provider_from_quota_payload,
+    is_named_codex_provider,
 )
 from conversation_history import (HistoryUnavailable, UnchangedPolls, bound_agent, bound_signature, conversation_binding, open_reader)
 from conversation_mail import received as recorded_mail
@@ -1290,6 +1291,12 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
 
     if isinstance(entries, list):
         reported = [p for p in ("antigravity", "opencode-go", "dsh") if p in by_provider]
+        reported.extend(sorted(p for p in by_provider if is_named_codex_provider(p)))
+        with cache.lock:
+            for p in list(cache.entries):
+                if is_named_codex_provider(p) and p not in by_provider:
+                    cache.entries.pop(p, None)
+                    cache.blocked_until.pop(p, None)
         omitted = "dsh" in cache.reported_providers and "dsh" not in by_provider
         if omitted:
             USAGE_LOG.warning("Telemetry /api/quotas omitted DeepSeek")
@@ -1314,6 +1321,9 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             if type(checked_at) is not int or not 0 <= checked_at <= received_at:
                 checked_at = requested_at
             snapshots.append(cache.put(snapshot, received_at, telemetry_checked_at=checked_at))
+            continue
+        if is_named_codex_provider(provider):
+            snapshots.append(cache.put(ProviderUsage(provider, "unavailable", None, reason=reason), received_at))
             continue
         last = cache.last(provider, reason=reason)
         snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
