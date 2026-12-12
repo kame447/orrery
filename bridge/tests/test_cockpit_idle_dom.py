@@ -389,6 +389,9 @@ def test_roster_fold_and_copy_have_separate_hit_targets(cockpit):
     state['agents'][3].update(parent_state='child', parent_agent='GammaNode')
     js("pollAgents()")
     js("tiles.get('AlphaNode').querySelector('.cname').textContent='WintryRamanujanLongParentName'")
+    js("""window.copiedNames=[];
+      Object.defineProperty(navigator,'clipboard',{configurable:true,
+        value:{writeText:async text=>window.copiedNames.push(text)}});""")
     for width in (240, 272, 340):
         js(f"document.querySelector('.grid').style.setProperty('--roster-width','{width}px')")
         for expanded in (True, False):
@@ -406,6 +409,11 @@ def test_roster_fold_and_copy_have_separate_hit_targets(cockpit):
             for key, selector in [('fold','.roster-fold'),('copy','.name-copy')]:
                 point = metrics[key]
                 assert js(f"Boolean(document.elementFromPoint({point['x']},{point['y']}).closest('{selector}'))"), (width, expanded, key)
+            js.client.call('Input.dispatchMouseEvent', type='mouseMoved', x=copy['x'], y=copy['y'], buttons=0)
+            js.client.call('Input.dispatchMouseEvent', type='mousePressed', x=copy['x'], y=copy['y'], button='left', buttons=1, clickCount=1)
+            js.client.call('Input.dispatchMouseEvent', type='mouseReleased', x=copy['x'], y=copy['y'], button='left', buttons=0, clickCount=1)
+            assert js("copiedNames.at(-1)") == 'AlphaNode'
+            assert js("tiles.get('AlphaNode').querySelector('.roster-fold').getAttribute('aria-expanded')") == str(expanded).lower()
             js.client.call('Input.dispatchMouseEvent', type='mousePressed', x=fold['x'], y=fold['y'], button='left', buttons=1, clickCount=1)
             js.client.call('Input.dispatchMouseEvent', type='mouseReleased', x=fold['x'], y=fold['y'], button='left', buttons=0, clickCount=1)
             assert js("tiles.get('AlphaNode').querySelector('.roster-fold').getAttribute('aria-expanded')") == str(not expanded).lower()

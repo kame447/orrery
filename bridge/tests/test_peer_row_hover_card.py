@@ -280,7 +280,9 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
               return true; })()"""
         )
         time.sleep(0.5)
-        cdp.eval("document.querySelector('.grid').style.setProperty('--roster-width','340px')")
+        # Compare the complete local/remote components with room for the copy
+        # control's reserved flex width. Narrow-name ellipsis is checked below.
+        cdp.eval("document.querySelector('.grid').style.setProperty('--roster-width','360px')")
         cdp.eval(
             """(() => { const group = document.querySelector('[data-peer-machine-group="1"]');
               const button = group && group.querySelector('button');
@@ -334,7 +336,8 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
                     const rect = element.getBoundingClientRect();
                     const style = getComputedStyle(element);
                     return {width: rect.width, height: rect.height, left: rect.left, top: rect.top,
-                      opacity: style.opacity, whiteSpace: style.whiteSpace};
+                      opacity: style.opacity, whiteSpace: style.whiteSpace,
+                      overflow: style.overflow, textOverflow: style.textOverflow};
                   };
                   const row = element => ({
                     row: box(element),
@@ -440,6 +443,17 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
         for row in (narrow["local"], narrow["remote"]):
             assert row["role"]["whiteSpace"] == "nowrap"
             assert row["role"]["height"] <= 20
+            assert row["name"]["clientWidth"] > 0
+            assert row["name"]["scrollWidth"] > row["name"]["clientWidth"]
+            assert row["name"]["overflow"] == "hidden"
+            assert row["name"]["textOverflow"] == "ellipsis"
+        # A clipped rail label still exposes its full name in the hover card.
+        for selector, name in (
+            ('.agent[data-name="HorizonPlannerAlpha"]', "HorizonPlannerAlpha"),
+            ('.agent.peer-agent[data-peer-machine-id="inst-remote"]', "WorkerAlphaLongRemote"),
+        ):
+            card = hover(selector)
+            assert card["hidden"] is False and card["name"] == name
 
         # The remote card drives the peer's own session controls, not a local
         # lookup. Intercept the relay calls and check the actions it sends.

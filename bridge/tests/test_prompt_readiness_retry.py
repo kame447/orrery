@@ -47,7 +47,12 @@ def snapshot(state='empty', text=''):
         mode = 1
     elif state == 'paste-disabled':
         bracketed = 0
-    metadata = f'/tmp/fixture.sock\t100\t%1\t{process}\t{cursor}\t{mode}\t{column}\t{bracketed}\tclaude'
+    command = 'claude'
+    if state == 'other-command':
+        command = 'codex'
+    if state == 'other-editor':
+        rows = [RULE, '› ', RULE, '  gpt-6-sol · 100% context left']
+    metadata = f'/tmp/fixture.sock\t100\t%1\t{process}\t{cursor}\t{mode}\t{column}\t{bracketed}\t{command}'
     return metadata, rows
 
 
@@ -68,6 +73,7 @@ class ComposerFixture:
         monkeypatch.setattr(self.bridge, '_read_ready', lambda: None)
         monkeypatch.setattr(self.bridge, '_write_master', self.write)
         monkeypatch.setattr(control, 'admit_command', self.admit)
+        monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: ('fixture', 201, 'birth', 'claude'))
         monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
         monkeypatch.setattr(submission, 'POLL', .002)
         monkeypatch.setattr(submission, 'REDRAW_GRACE', .04)
@@ -160,7 +166,7 @@ async def test_readiness_does_not_wait_past_a_known_blocker(monkeypatch, tmp_pat
     result, diagnostics = await fixture.submit()
     assert result == 'refused', diagnostics
     assert fixture.effects == []
-    assert fixture.captures == 2
+    assert fixture.captures == 1
 
 
 @pytest.mark.asyncio
@@ -186,6 +192,119 @@ async def test_final_readiness_capture_cannot_forget_a_blocker(monkeypatch, tmp_
     assert fixture.effects == ['load-buffer'] * loads
     assert not fixture.pasted and not fixture.entered
     assert sum(args[0] == 'delete-buffer' for args in fixture.calls) == loads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('state', ['selected', 'waiting', 'copy-mode', 'paste-disabled', 'draft'])
+async def test_first_frame_blocker_survives_an_unreadable_then_empty_editor(monkeypatch, tmp_path, state):
+    fixture = ComposerFixture(monkeypatch, tmp_path, [state, 'unreadable', 'empty'])
+    result, _ = await fixture.submit()
+    assert result == 'refused'
+    assert fixture.effects == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('replacement', ['other-command', 'other-editor'])
+@pytest.mark.parametrize('after_load', [False, True])
+async def test_same_pane_editor_change_refuses_before_paste(monkeypatch, tmp_path, replacement, after_load):
+    first = submission.frame(*snapshot('empty'), '%1')
+    changed = submission.frame(*snapshot(replacement), '%1')
+    assert first.identity == changed.identity and changed.empty
+    assert (first.editor, first.foreground_command) != (changed.editor, changed.foreground_command)
+    states = ['empty', 'empty', 'unreadable'] if after_load else ['empty', 'unreadable']
+    fixture = ComposerFixture(monkeypatch, tmp_path, [*states, replacement])
+    result, _ = await fixture.submit()
+    assert result == 'refused'
+    assert fixture.effects == ['load-buffer'] * after_load
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change_at', ['readiness', 'paste', 'screen-before-paste'])
+async def test_retried_paste_rechecks_foreground_job_and_screen(monkeypatch, tmp_path, change_at):
+    fixture = ComposerFixture(monkeypatch, tmp_path, ['unreadable', 'unreadable', 'empty'])
+    job = (200, 'first')
+    original_write = fixture.bridge._write_master
+
+    async def write(data, *, before_first=None):
+        nonlocal job
+        if shlex.split(data.decode())[0] == 'paste-buffer':
+            if change_at == 'paste':
+                job = (200, 'replacement')
+            elif change_at == 'screen-before-paste':
+                fixture.bridge._approval_layout_revision += 1
+        await original_write(data, before_first=before_first)
+        if change_at == 'readiness' and fixture.captures >= 2:
+            job = (200, 'replacement')
+
+    monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: job)
+    monkeypatch.setattr(fixture.bridge, '_write_master', write)
+    result, diagnostics = await fixture.submit()
+    assert (result, diagnostics['reason']) == ('refused', 'editor-changed')
+    assert fixture.effects == ([] if change_at == 'readiness' else ['load-buffer'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('initial', ['empty', 'unreadable'])
+@pytest.mark.parametrize('change', ['none', 'foreground', 'screen'])
+async def test_waited_lock_checks_first_write(monkeypatch, tmp_path, initial, change):
+    fixture = ComposerFixture(monkeypatch, tmp_path, [initial, 'empty'])
+    try_lock = submission.try_lock
+    attempts = 0
+
+    def contended(view):
+        nonlocal attempts
+        attempts += 1
+        return None if attempts == 1 else try_lock(view)
+
+    job = (200, 'original')
+    write = fixture.write
+
+    async def before_write(data, *, before_first=None):
+        nonlocal job
+        if shlex.split(data.decode())[0] == 'paste-buffer':
+            if change == 'foreground':
+                job = (200, 'replacement')
+            elif change == 'screen':
+                fixture.bridge._approval_layout_revision += 1
+        await write(data, before_first=before_first)
+
+    monkeypatch.setattr(submission, 'try_lock', contended)
+    monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: job)
+    monkeypatch.setattr(fixture.bridge, '_write_master', before_write)
+    result, diagnostics = await fixture.submit()
+    assert attempts == 2
+    if change == 'none':
+        assert result == 'accepted', diagnostics
+        assert fixture.pasted and fixture.entered
+    else:
+        assert (result, diagnostics['reason']) == ('refused', 'editor-changed')
+        assert not fixture.pasted and not fixture.entered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('after_output', ['empty', 'draft'])
+async def test_output_before_first_paste_rechecks_the_editor(monkeypatch, tmp_path, after_output):
+    fixture = ComposerFixture(monkeypatch, tmp_path, ['empty'])
+    changed = False
+    write = fixture.write
+
+    async def before_write(data, *, before_first=None):
+        nonlocal changed
+        if not changed and shlex.split(data.decode())[0] == 'paste-buffer':
+            changed = True
+            fixture.states = [after_output]
+            fixture.bridge._approval_revisions['%1'] = fixture.bridge._approval_generation('%1')[0] + 1
+        await write(data, before_first=before_first)
+
+    monkeypatch.setattr(fixture.bridge, '_write_master', before_write)
+    result, diagnostics = await fixture.submit()
+    assert changed
+    if after_output == 'empty':
+        assert result == 'accepted', diagnostics
+        assert fixture.effects == ['load-buffer', 'paste-buffer', 'send-keys']
+    else:
+        assert result == 'refused'
+        assert fixture.effects == ['load-buffer']
 
 
 @pytest.mark.asyncio
