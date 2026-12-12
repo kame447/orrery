@@ -516,12 +516,45 @@ def test_named_codex_accounts_remain_separate_and_drop_old_values(monkeypatch):
     assert not result['codex:lab']['windows']
 
 
-def test_named_codex_rows_show_distinct_labels(tour_browser):
+def test_named_codex_rows_show_dual_ring_and_paired_windows(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
-    entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab')]
+    entries = [QUOTAS[0]]
+    for provider, values in [('codex', (87, 63)), ('codex:lab', (32, 12))]:
+        entries.append(dict(provider=provider, status='ok', observed_at=1792370000, buckets=[
+            dict(id='five_hour', label='5h', remaining_percent=values[0], window_seconds=18000),
+            dict(id='weekly', label='7d', remaining_percent=values[1], window_seconds=604800)]))
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
-    dom = usage_dom(evaluate, payload)
-    assert 'Codex · lab' in dom['body']
-    assert 'data-provider="codex:lab"' in dom['pill']
-    assert 'up-account-label' in dom['pill']
+    result = evaluate("""(()=>{
+      usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
+      const header=document.querySelector('#usageBtn .up-codex-group');
+      const group=document.querySelector('#usageDials .up-codex-group');
+      const accounts=el=>[...el.querySelectorAll('.up-account-arc')].map(e=>e.dataset.account);
+      return {header:accounts(header),dial:accounts(group),rows:[...group.querySelectorAll('[data-period]')].map(e=>[e.dataset.period,e.dataset.account,e.querySelector('.up-bar-pct').textContent]),
+        numbers:[...header.querySelectorAll('.up-codex-value')].map(e=>e.lastChild.textContent),
+        ringRadii:[...header.querySelectorAll('.up-account-arc')].map(e=>Number(e.getAttribute('r'))),
+        groups:document.querySelectorAll('#usageDials .up-codex-group').length,separate:!!document.querySelector('#usageBtn [data-provider="codex:lab"]')};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    outer, inner = result.pop('ringRadii')
+    assert outer > inner > 0
+    assert result == {'header':['codex','codex:lab'],'dial':['codex','codex:lab'],
+                      'rows':[['5h','codex','87%'],['5h','codex:lab','32%'],['7d','codex','63%'],['7d','codex:lab','12%']],
+                      'numbers':['63%','12%'],'groups':1,'separate':False}
+
+
+def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab', status='unavailable', buckets=[])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    result = evaluate("""(()=>{
+      usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
+      const group=document.querySelector('#usageDials .up-codex-group');
+      const unknown=[...group.querySelectorAll('[data-account="codex:lab"][data-period] .up-bar-pct')].map(e=>e.textContent);
+      const arcs=[...group.querySelectorAll('.up-account-arc')].map(e=>e.dataset.account);
+      usageHidden.add('codex');renderUsagePill();renderUsagePopover();
+      const labOnly=[...document.querySelectorAll('#usageBtn .up-codex-value')].map(e=>e.dataset.account);
+      usageHidden=new Set(['codex:lab']);renderUsagePill();renderUsagePopover();
+      return {unknown,arcs,labOnly,backToSingle:!document.querySelector('#usageBtn .up-codex-group')&&!!document.querySelector('#usageBtn [data-provider="codex"] b')};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'unknown':['—','—'],'arcs':['codex'],'labOnly':['codex:lab'],'backToSingle':True}

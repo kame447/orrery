@@ -664,6 +664,21 @@
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .up-account-label{font-size:10px;color:var(--ink-dim);max-width:64px;overflow:hidden;text-overflow:ellipsis}
+  .usage-pill .up-p.up-codex-group .up-mark{width:32px;height:32px}
+  .usage-pill .up-p.up-codex-group .up-logo{width:11px;height:11px}
+  .up-codex-values{display:grid;gap:1px;line-height:1.05}
+  .up-codex-value{display:flex;align-items:baseline;gap:4px;font-size:10px;font-variant-numeric:tabular-nums;color:var(--ink-dim)}
+  .up-codex-value span:last-child{color:var(--usage-accent);font-weight:600;margin-left:auto}
+  .up-codex-group :is(.up-codex-value,.up-account-arc){--usage-accent:var(--ln-local)}
+  .up-codex-group :is(.up-codex-value,.up-account-arc).tier-warn{--usage-accent:var(--amber)}
+  .up-codex-group :is(.up-codex-value,.up-account-arc).tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
+  .up-codex-group :is(.up-codex-value,.up-account-arc).up-previous,.up-codex-group :is(.up-codex-value,.up-account-arc).up-unknown{--usage-accent:var(--ink-dim)}
+  .usage-popover .up-codex-group .up-dial .up-logo{width:20px;height:20px;z-index:1}
+  .usage-popover .up-codex-group .up-bar{grid-template-columns:76px minmax(0,1fr) 34px 60px}
+  .usage-popover .up-codex-group .up-bar-name{font-size:10px}
+  .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
+  .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
+  @media(max-width:560px){.usage-popover .up-codex-group .up-bar{grid-template-columns:68px minmax(0,1fr) 32px 56px;column-gap:8px}}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -7734,18 +7749,65 @@ function usageHeaderSlot(provider){
   }
   return slot;
 }
+function usageCodexAccounts(){
+  return (usageData?.providers||[]).filter(p=>(p.provider==='codex'||usageNamedCodex(p.provider))&&usageShown(p))
+    .sort((a,b)=>a.provider.localeCompare(b.provider));
+}
+function usageCodexAccountLabel(provider){return provider==='codex'?'Default':provider.slice(6);}
+function usageCodexReading(prov){
+  const bind=usageBinding(prov),stale=prov.status==='stale';
+  return {bind,stale,previous:!!bind&&usagePrevious(bind,stale),
+    value:bind?Math.round(bind.remaining_percent)+'%':'—',
+    detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
+}
+function usageCodexTone(el,reading){
+  el.classList.add(!reading.bind?'up-unknown':reading.previous?'up-previous':'tier-'+usageTier(reading.bind.remaining_percent));
+}
+function usageCodexRings(accounts,header){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  const size=header?32:54,center=size/2,outer=header?14:24;
+  const width=Math.min(header?1.8:3.5,(outer-(header?6:11))/(accounts.length*1.6));
+  svg.setAttribute('class',header?'up-meter':'up-ring');svg.setAttribute('viewBox',`0 0 ${size} ${size}`);svg.setAttribute('aria-hidden','true');
+  for(const [i,prov] of accounts.entries()){
+    const reading=usageCodexReading(prov),radius=outer-i*width*1.8;
+    for(const track of [true,false]){
+      if(!track&&!reading.bind)continue;
+      const arc=document.createElementNS(ns,'circle');
+      arc.setAttribute('class',track?(header?'up-meter-track':'up-track'):(header?'up-meter-fill up-account-arc':'up-arc up-account-arc'));
+      arc.setAttribute('cx',center);arc.setAttribute('cy',center);arc.setAttribute('r',radius);arc.style.strokeWidth=String(width);
+      if(!track){arc.dataset.account=prov.provider;arc.setAttribute('pathLength','100');if(header)arc.setAttribute('transform',`rotate(-90 ${center} ${center})`);
+        usageCodexTone(arc,reading);
+        if(header)arc.style.setProperty('--usage-left',String(reading.bind.remaining_percent));
+        else usageSweep(arc,usageFrom('codex-ring:'+prov.provider+':'+reading.bind.id,reading.bind.remaining_percent),reading.bind.remaining_percent);
+      }else arc.dataset.accountTrack=prov.provider;
+      svg.appendChild(arc);
+    }
+  }
+  return svg;
+}
+function usageCodexHeader(accounts){
+  const slot=document.createElement('span');slot.className='up-p up-codex-group';slot.dataset.provider='codex';
+  const mark=document.createElement('span');mark.className='up-mark';
+  mark.append(usageCodexRings(accounts,true),usageLogoImage(USAGE_LOGO.codex,'Codex',false,USAGE_LOGO_LOCAL.codex));
+  const values=document.createElement('span');values.className='up-codex-values';
+  const titles=[];
+  for(const prov of accounts){const reading=usageCodexReading(prov),line=document.createElement('span');line.className='up-codex-value';line.dataset.account=prov.provider;usageCodexTone(line,reading);
+    const label=document.createElement('span'),value=document.createElement('span');label.textContent=usageCodexAccountLabel(prov.provider);value.textContent=reading.value;line.append(label,value);values.appendChild(line);titles.push(label.textContent+': '+reading.detail);}
+  slot.append(mark,values);slot.title='Codex · outer to inner\n'+titles.join('\n');return slot;
+}
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
   pill.classList.toggle('stale',!!usageData&&usageData.providers.filter(usageShown).some(p=>p.status==='stale'));
-  const named=(usageData?.providers||[]).map(p=>p.provider).filter(usageNamedCodex).sort();
-  const orderedProviders=[...Object.keys(USAGE_LOGO),...new Set(named)];
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const orderedProviders=Object.keys(USAGE_LOGO);
   for(const slot of pill.querySelectorAll('.up-p[data-provider]')){
-    if(usageNamedCodex(slot.dataset.provider)&&!named.includes(slot.dataset.provider))slot.remove();
+    if(usageNamedCodex(slot.dataset.provider)||slot.classList.contains('up-codex-group'))slot.remove();
   }
   for(const [index,provider] of orderedProviders.entries()){
     const shownByDefault=provider==='claude'||provider==='codex';
     const reported=shownByDefault||usageData?.providers.some(p=>p.provider===provider&&(provider!=='dsh'||p.measurement_kind==='balance'));
-    const slot=pill.querySelector(`[data-provider="${provider}"]`);
+    let slot=pill.querySelector(`[data-provider="${provider}"]`);
+    if(provider==='codex'&&grouped){if(slot)slot.replaceWith(usageCodexHeader(accounts));else pill.insertBefore(usageCodexHeader(accounts),pill.querySelector('[data-provider="antigravity"],[data-provider="opencode-go"],[data-provider="dsh"]'));continue;}
     if(reported&&!slot){
       const following=orderedProviders.slice(index+1).map(key=>`[data-provider="${key}"]`).join(',');
       pill.insertBefore(usageHeaderSlot(provider),following?pill.querySelector(following):null);
@@ -7754,6 +7816,7 @@ function renderUsagePill(){
   }
   const values=[];
   for(const slot of pill.querySelectorAll('.up-p')){
+    if(slot.classList.contains('up-codex-group')){values.push(slot.title.replace(/\n/g,', '));continue;}
     const prov=usageData&&usageData.providers.find(p=>p.provider===slot.dataset.provider);
     slot.hidden=usageHidden.has(slot.dataset.provider);
     const b=slot.querySelector('b');
@@ -8048,6 +8111,33 @@ function usageProviderRow(prov){
     for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w,stale);
   sec.append(dial,body);
   return sec;}
+function usageCodexGroupRow(accounts){
+  const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
+  const dial=document.createElement('div');dial.className='up-dial';dial.append(usageCodexRings(accounts,false),usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
+  const body=document.createElement('div');body.className='up-body-of';
+  const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Rings: outer to inner';head.append(name,legend);body.appendChild(head);
+  const bars=document.createElement('div');bars.className='up-bars';
+  const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
+  for(const [label,seconds] of periods){
+    for(const [i,prov] of accounts.entries()){
+      const reading=usageCodexReading(prov),found=usageMainWindows(prov).find(w=>w.window_seconds===seconds||w.label===label);
+      if(found)used.get(prov.provider).add(found);
+      const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
+      const accountLabel=usageCodexAccountLabel(prov.provider);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' · '+row.title;
+      if(!i)row.classList.add('up-bar-period-start');bars.appendChild(row);
+    }
+  }
+  for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
+    if(used.get(prov.provider).has(w))continue;
+    const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+  }
+  body.appendChild(bars);sec.append(dial,body);
+  sec.setAttribute('aria-label','Codex · '+accounts.map(p=>usageCodexAccountLabel(p.provider)+': '+usageCodexReading(p).detail).join('; '));return sec;
+}
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
   const body=document.getElementById('usageDials'),kicker=document.getElementById('usageKicker');
@@ -8061,7 +8151,12 @@ function renderUsagePopover(opening=false){
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
     +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
-  const rows=providers.map(prov=>usageProviderRow(prov));
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const rows=[];let codexDrawn=false;
+  for(const prov of providers){
+    if(grouped&&(prov.provider==='codex'||usageNamedCodex(prov.provider))){if(!codexDrawn){rows.push(usageCodexGroupRow(accounts));codexDrawn=true;}continue;}
+    rows.push(usageProviderRow(prov));
+  }
   body.replaceChildren(...rows);}
 
 async function pollUsage(force){
