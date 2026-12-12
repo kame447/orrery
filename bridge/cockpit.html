@@ -2689,6 +2689,7 @@
         <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text spawn-chip" id="spawnModelButton" type="button" aria-expanded="false" aria-controls="spawnModelSheet" title="Model and effort" aria-label="Model and effort">
           <span id="spawnModelMark"></span><span id="spawnModelLabel">Model</span><span class="spawn-pips" id="spawnPips" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         </button>
+        <select id="spawnCodexAccount" class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto spawn-chip" aria-label="Codex account" title="Codex account" hidden><option value="">Default login</option></select>
         <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text spawn-chip" id="spawnDirButton" type="button" aria-expanded="false" aria-controls="spawnDirSheet" title="Folder" aria-label="Folder">
           <svg class="spawn-icon" aria-hidden="true"><use href="#spawn-icon-folder"/></svg><span id="spawnDirSelected">Folder</span>
         </button>
@@ -2916,6 +2917,7 @@ function buildSpawnPayload(values){
     parent:parent||null,
     name:String(source.name||'').trim()||null,
     provider:String(source.provider||'claude').trim(),
+    ...(source.provider==='codex'&&typeof source.codex_account==='string'&&source.codex_account?{codex_account:source.codex_account}:{}),
     ...(source.harness?{harness:String(source.harness)}:{}),
     ...(source.helper_model&&source.helper_model!=='same'?{helper_model:String(source.helper_model)}:{}),
     ...(source.base?{base:source.base}:{}),
@@ -15238,7 +15240,25 @@ function spawnWorkspaceDenied(provider){
   }
   return spawnWorkspaceCheck.allowed===false;
 }
+function syncSpawnCodexAccount(){
+  const select=document.getElementById('spawnCodexAccount');
+  const ids=Array.isArray(spawnCatalog?.codex_accounts)?spawnCatalog.codex_accounts.filter(usageId=>typeof usageId==='string'&&/^[a-z][a-z0-9-]{0,31}$/.test(usageId)):[];
+  const selected=select.value;
+  const signature=JSON.stringify([...new Set(ids)]);
+  if(select.dataset.accounts!==signature){
+    select.replaceChildren(new Option('Default login',''));
+    for(const id of new Set(ids))select.add(new Option(id,id));
+    if(selected&&!ids.includes(selected))select.add(new Option(selected+' (unavailable)',selected));
+    select.value=selected;
+    select.dataset.accounts=signature;
+  }
+  const active=selProvider==='codex'&&!(typeof spawnRemoteMode==='function'&&spawnRemoteMode());
+  select.hidden=!active||(!ids.length&&!selected);
+  select.disabled=spawnFormIsBusy();
+  return active&&!!selected&&(!ids.includes(selected)||spawnCatalog?.stale||spawnCatalog?.unavailable);
+}
 function updateSpawnAvailability(){
+  const accountUnavailable=syncSpawnCodexAccount();
   if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
     const busy=spawnFormIsBusy();
     const model=remoteSpawnModel(),route=remoteSpawnRoute(),dir=remoteSpawnDirectory();
@@ -15294,12 +15314,12 @@ function updateSpawnAvailability(){
   const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
   const egoBlocked=spawnEgoNotice;
   egoBlocked.hidden=!egoState.reason;egoBlocked.textContent=egoState.reason||'';
-  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
+  const message=spawnProblem||(accountUnavailable?'Selected Codex account is unavailable. Choose again.':'')||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
   const busy=spawnFormIsBusy();
   if(busy)spawnForm.setAttribute('aria-busy','true');
   else spawnForm.removeAttribute('aria-busy');
   spawnTask.readOnly=busy;
-  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing
+  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing||accountUnavailable
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
@@ -15814,6 +15834,7 @@ function prepareSpawnForm(raw,task=''){
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
+  document.getElementById('spawnCodexAccount').value='';
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   spawnRole.value=spawnDraftText(draft?.role).slice(0,spawnRole.maxLength);
   spawnAdjective.value=spawnDraftText(draft?.adjective).slice(0,spawnAdjective.maxLength);
@@ -15891,6 +15912,7 @@ function showToast(message,isError=false,ms=4200){
   toastEl.className='toast on'+(isError?' error':'');
   toastTimer=setTimeout(()=>{toastEl.className='toast';},ms);
 }
+document.getElementById('spawnCodexAccount').addEventListener('change',updateSpawnAvailability);
 function spawnPayloadFromForm(){
   const dir=spawnDirPath;
   const legacyHarness={claude:'claude-code',codex:'codex',gemini:'gemini'}[selProvider];
@@ -15898,6 +15920,7 @@ function spawnPayloadFromForm(){
     task:spawnTask.value,role:spawnRole.value,
     name:composedName(),
     provider:selProvider,
+    codex_account:selProvider==='codex'?document.getElementById('spawnCodexAccount').value:null,
     harness:selHarness&&SpawnPicker.harnessKey(selHarness)!==legacyHarness?selHarness:null,
     helper_model:!spawnHelper.disabled?spawnHelper.value:null,
     ...spawnToolOptions(),
@@ -16041,7 +16064,7 @@ async function submitSpawn(event){
     await submitRemoteSpawn();
     return;
   }
-  if(spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||(selScientist&&!spawnAdjective.value.trim()))return;
+  if(spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||syncSpawnCodexAccount()||(selScientist&&!spawnAdjective.value.trim()))return;
   const p=providerById(selProvider),model=selectedSpawnModel();
   if(!p||!model||!SpawnPicker.harnesses(p,model).some(h=>h.id===selHarness&&h.available)||spawnExplicitEffortMissing(p,selModel))return;
   const payload=spawnPayloadFromForm();
