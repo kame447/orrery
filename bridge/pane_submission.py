@@ -149,7 +149,7 @@ AGY_STEER_PROOF = re.compile(r'v1:(\d{1,10}):(queue|send-immediately):defaults:0
 AGY_STEER_UNSUPPORTED = re.compile(r'v1:unsupported-version:\d{1,4}(?:\.\d{1,6}){1,3}')
 CODEX_CONTEXT_FOOTER = re.compile(r'(?:Context (?:100|[1-9]?\d)% (?:left|used)|(?:100|[1-9]?\d)% context left)')
 CODEX_EFFORT_FOOTER = re.compile(
-    r'[^·\n]+\s+(?:default|none|minimal|low|medium|high|xhigh|max|ultra)(?:\s+·(?:\s+.*)?)?', re.I)
+    r'[^·\n]+\s+(?:default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)(?:\s+·(?:\s+.*)?)?', re.I)
 # Codex marks the viewport edge with a dim arrow, even flush against the text.
 CODEX_SCROLL_ARROW = re.compile(rf'{DIM.pattern}([↑↓])(?:{SGR.pattern})*[ \t]*$')
 NOTICE_TRAILER = re.compile(

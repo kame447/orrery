@@ -176,3 +176,45 @@ def test_shadow_failure_is_diagnosed_and_still_rejected(jobs, tmp_path, failed_s
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", final],
                             env=env, capture_output=True, text=True)
     assert result.returncode != 0
+
+
+@pytest.mark.parametrize(("installed", "update_status", "version_status"), [
+    (True, 0, 0), (True, 100, 0), (True, 0, 9), (False, 0, 0), (False, 100, 0),
+])
+def test_tmux_prerequisite_reuses_installed_binary_and_keeps_failures(jobs, tmp_path,
+                                                                   installed, update_status, version_status):
+    commands = [step["run"] for job in jobs.values() for step in job.get("steps", [])
+                if step.get("name") == "Install tmux"]
+    assert len(commands) == 3 and len(set(commands)) == 1
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    calls = tmp_path / "calls"
+    tmux = binary / "tmux"
+    payload = '#!/bin/sh\nprintf "tmux fixture\\n"\nexit "$TMUX_VERSION_STATUS"\n'
+    if installed:
+        tmux.write_text(payload)
+        tmux.chmod(0o700)
+    sudo = binary / "sudo"
+    sudo.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TMUX_SETUP_CALLS"\n'
+        'if [ "$*" = "apt-get update" ]; then exit "$TMUX_UPDATE_STATUS"; fi\n'
+        'if [ "$*" = "apt-get install -y tmux" ]; then\n'
+        '  printf "%s" "$TMUX_SETUP_PAYLOAD" > "$TMUX_SETUP_BIN/tmux"\n'
+        '  /bin/chmod 700 "$TMUX_SETUP_BIN/tmux"\n'
+        '  exit 0\nfi\nexit 64\n'
+    )
+    sudo.chmod(0o700)
+    result = subprocess.run(
+        ["/bin/bash", "-ec", commands[0]], capture_output=True, text=True,
+        env={"PATH": str(binary), "TMUX_SETUP_BIN": str(binary), "TMUX_SETUP_CALLS": str(calls),
+             "TMUX_SETUP_PAYLOAD": payload, "TMUX_UPDATE_STATUS": str(update_status),
+             "TMUX_VERSION_STATUS": str(version_status)},
+    )
+    expected = version_status if installed or update_status == 0 else update_status
+    assert result.returncode == expected, result.stdout + result.stderr
+    assert (calls.read_text().splitlines() if calls.exists() else []) == (
+        [] if installed else ["apt-get update"] if update_status else
+        ["apt-get update", "apt-get install -y tmux"]
+    )
+    if expected == 0:
+        assert result.stdout.strip() == "tmux fixture"

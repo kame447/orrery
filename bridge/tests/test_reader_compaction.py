@@ -17,6 +17,12 @@ for(const text of [status+'\n\n• Completed reply.'+input,status+'\nContext com
   status+input+'\n• Later reply\n'+input,status+'\n› pending\nHooks need review']){
   assert.equal(compaction(text,'codex'),null,text);
 }
+// Synthetic status rows use the efforts reported by the model catalog.
+for(const glyph of ['›','»'])for(const effort of ['high','persistent']){
+  const footer='\n\n'+glyph+' Ask Codex to do anything\n\n  gpt-6.3-astra '+effort+'\n';
+  assert.deepEqual(compaction(status+footer,'codex'),{reader_phase:'compacting',reader_phase_elapsed:'12s'});
+  assert.equal(compaction(status+'\n\n• Completed reply.'+footer,'codex'),null);
+}
 assert.equal(compaction(status+input,'hermes'),null);
 assert.equal(compaction(status+input,'claude-code'),null);
 assert.equal(compaction('x'.repeat(65537),'codex'),null);
