@@ -62,6 +62,8 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
+function observeMailNodeScope(){}
+async function observeMailNodeFailure(){}
 function rememberEdgeSubjects(){}
 function focusedEdgeKey(){return null;}
 function restoreEdgeFocus(){}

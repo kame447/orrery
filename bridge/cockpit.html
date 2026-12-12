@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
+<link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
 <link rel="stylesheet" href="goo_menu.css">
@@ -23,6 +24,7 @@
 <script src="theme_controller.js"></script>
 <script src="icons.js"></script>
 <script src="button_language.js"></script>
+<script src="/mail_node_reader.js" defer></script>
 <script>
 /* pane window (?solo=1&session=NAME): hide the cockpit chrome before first paint */
 (function(){var q=new URLSearchParams(location.search);if(q.get('solo')!=='1'||!q.get('session'))return;
@@ -2846,7 +2848,7 @@ function isUnobservedNativeAgent(agent){
     agent.category==='unknown'&&agent.retired!==true;
 }
 function isVisibleRosterAgent(a){
-  return Boolean(a&&((a.running||a.category==='agent')&&a.category!=='warmup'||
+  return Boolean(a&&a.node_kind!=='external_mcp'&&((a.running||a.category==='agent')&&a.category!=='warmup'||
     isUnobservedNativeAgent(a)));
 }
 function isBulkExitEligibleAgent(agent){
@@ -8295,6 +8297,86 @@ const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
 let communicationEdges=[],graphTopologyKey="",graphTopologyRetryAt=0;
+let mailNodeReader=null,mailNodeHistoryEnabled=false,mailNodeRuntimeMode=null;
+const mailNodeScope={};
+const MAIL_NODE_REVOCATIONS=new Set([
+  'ACTOR_RETIRED','CREDENTIAL_BURNED','CREDENTIAL_GENERATION_MISMATCH','OWNER_CREDENTIAL_MISMATCH',
+  'INSTANCE_MISMATCH','FRESH_CLIENT_CONTEXT_CHANGED','FRESH_CLIENT_CONTEXT_INVALID',
+  'FRESH_CLIENT_CONFIG_MISMATCH','FRESH_BINDING_CHANGED','FRESH_BINDING_INVALID','FRESH_ENDPOINT_INVALID',
+]);
+function clearMailNodeScope(){
+  mailNodeReader?.clear();
+  document.dispatchEvent(new Event('oc:mail-node-scope'));
+}
+async function observeMailNodeFailure(response,payload){
+  if(response.status===409&&payload===undefined)payload=await response.json().catch(()=>null);
+  if(response.status!==401&&response.status!==403&&
+      !(response.status===409&&MAIL_NODE_REVOCATIONS.has(payload?.error_code)))return;
+  mailNodeScope.mail_reader_scope=null;
+  clearMailNodeScope();
+}
+function observeMailNodeScope(data,{roster=false}={}){
+  let changed=false;
+  for(const key of ['project_key','scope_mode','mail_instance_id']){
+    if(!data||!Object.hasOwn(data,key))continue;
+    const value=typeof data[key]==='string'?data[key]:null;
+    if(mailNodeScope[key]!==undefined&&mailNodeScope[key]!==value)changed=true;
+    mailNodeScope[key]=value;
+  }
+  if(typeof data?.mail_reader_scope==='string'||(roster&&mailNodeRuntimeMode==='fresh')){
+    const scope=typeof data.mail_reader_scope==='string'&&data.mail_reader_scope||null;
+    if(mailNodeScope.mail_reader_scope!==undefined&&mailNodeScope.mail_reader_scope!==scope)changed=true;
+    mailNodeScope.mail_reader_scope=scope;
+  }
+  if(changed)clearMailNodeScope();
+}
+async function mailNodeVersion(signal){
+  const response=await fetch('/api/version',{cache:'no-store',signal,redirect:'error'});
+  const version=response.ok?await response.json():null;
+  if(signal?.aborted)return false;
+  // Use the Reader's offline path when the bridge cannot reach Telemetry.
+  if(response.status>=500)throw new TypeError('Telemetry unavailable');
+  if(!response.ok)await observeMailNodeFailure(response);
+  if(version){
+    const mode=version.runtime_mode||'legacy';
+    if(mailNodeRuntimeMode!==null&&mailNodeRuntimeMode!==mode){
+      mailNodeScope.mail_reader_scope=null;
+      clearMailNodeScope();
+    }
+    mailNodeRuntimeMode=mode;
+  }
+  observeMailNodeScope(version);
+  const available=mailNodeRuntimeMode!=='global'&&version?.capabilities?.mail_node_history===1;
+  if(available!==mailNodeHistoryEnabled){
+    mailNodeHistoryEnabled=available;
+    document.dispatchEvent(new Event('oc:mail-node-capability'));
+  }
+  return available;
+}
+function openExternalMailNode(row,trigger){
+  if(row?.node_kind!=='external_mcp')return false;
+  const component=window.OrreryMailNodeReader;
+  if(!component){
+    showToast('Mail history unavailable',true);
+    return true;
+  }
+  mailNodeReader??=component.create({
+    async request(target,cursor,signal){
+      if(!await mailNodeVersion(signal)||(mailNodeRuntimeMode==='fresh'&&!mailNodeScope.mail_reader_scope)){
+        throw Object.assign(new Error('Mail history unavailable'),{status:403});
+      }
+      return component.fetchJSON('/telemetry/mail/node-history?'+component.query(target,cursor),signal);
+    },
+  });
+  blurTerminalFocus();
+  mailNodeReader.open(row.mailNodeTarget||row,{trigger,available:row.isLocal!==false});
+  return true;
+}
+document.addEventListener('oc:backend-reload',()=>mailNodeReader?.clear());
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&mailNodeReader?.opened)document.getElementById('mail-node-reader').close();
+});
+addEventListener('DOMContentLoaded',()=>void mailNodeVersion().catch(()=>{}),{once:true});
 let lineageParent=new Map(),lineageRevision=0;       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();
   while(lineageParent.has(cur)&&!seen.has(cur)&&g++<128){seen.add(cur);cur=lineageParent.get(cur);}return cur;}
@@ -11057,10 +11139,11 @@ async function loadPastAgents(period){
   try{
     const response=await fetch(url,{cache:'no-store',signal:controller.signal});
     if(controller.signal.aborted)return;
-    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    if(!response.ok){await observeMailNodeFailure(response);throw new Error(`HTTP ${response.status}`);}
     const data=await response.json();
     if(controller.signal.aborted)return;
     if(!Array.isArray(data?.agents))throw new Error('Unexpected roster answer');
+    observeMailNodeScope(data,{roster:true});
     pastAgents=data.agents.map(prepareRosterRow);
     pastStatus='';
   }catch(error){
@@ -11100,8 +11183,10 @@ function pastRowBody(agent,{time=true,cwd=true}={}){
     const role=document.createElement('span');role.className='roster-role';role.textContent=roleText;role.title=roleText;
     body.append(role);
   }
-  if(!info.resumable){
-    const reason=document.createElement('span');reason.className='past-reason';reason.textContent=info.reason;reason.title=info.reason;
+  if(agent.node_kind==='external_mcp'||!info.resumable){
+    const reason=document.createElement('span');reason.className='past-reason';
+    reason.textContent=agent.node_kind==='external_mcp'?'External MCP · Mail history':info.reason;
+    reason.title=reason.textContent;
     body.append(reason);
   }
   if(cwd){
@@ -11116,20 +11201,23 @@ function pastRowBody(agent,{time=true,cwd=true}={}){
 }
 function pastRowElement(agent){
   const info=RosterHistory.resumeInfo(agent);
+  const external=agent.node_kind==='external_mcp';
   const row=document.createElement('button');
   row.type='button';
-  row.className='agent past'+(info.resumable?'':' unavailable');
+  row.className='agent past'+(external||info.resumable?'':' unavailable');
   row.dataset.pastName=agent.name;
   const role=RosterHistory.rowRole(agent);
-  row.setAttribute('aria-label',[agent.name,role,info.resumable?'Resume':info.reason].filter(Boolean).join(', '));
-  row.title=info.resumable?`Resume ${agent.name}`:info.reason;
-  if(!info.resumable){row.setAttribute('aria-disabled','true');row.tabIndex=-1;}
+  row.setAttribute('aria-label',[agent.name,role,external?'External MCP, Open Mail history':
+    info.resumable?'Resume':info.reason].filter(Boolean).join(', '));
+  row.title=external?`Open Mail history for ${agent.name}`:info.resumable?`Resume ${agent.name}`:info.reason;
+  if(!external&&!info.resumable){row.setAttribute('aria-disabled','true');row.tabIndex=-1;}
   row.append(pastRowMedal(agent),pastRowBody(agent));
   row.addEventListener('click',event=>{
     event.stopPropagation();
+    if(openExternalMailNode(agent,row))return;
     if(!info.resumable)return;
     const body=RosterHistory.jumpBody(agent);
-    if(!body||pastAgents.filter(row=>row.name===agent.name).length!==1){
+    if(!body||pastAgents.filter(row=>row.node_kind!=='external_mcp'&&row.name===agent.name).length!==1){
       showToast('Cannot verify the saved conversation. Review Resume again.',true);return;
     }
     pastConfirmBody=body;
@@ -11191,7 +11279,7 @@ function renderPastRoster(){
   }
   const rows=RosterHistory.rows(pastAgents,{liveNames:liveRosterAgents.map(agent=>agent.name),query:rosterFilter.value});
   const key=JSON.stringify([pastPeriod,rosterFilter.value,pastStatus,pastConfirmName,pastResumeBusy,
-    rows.map(row=>row.name)]);
+    rows.map(row=>[row.name,row.node_kind,row.mail_instance_id,row.mail_agent_id])]);
   if(key===pastRenderKey)return rows.length;
   pastRenderKey=key;
   rosterPast.hidden=false;
@@ -11219,14 +11307,15 @@ function renderPastRoster(){
     rosterPast.append(state);return 0;
   }
   for(const agent of rows){
-    rosterPast.append(agent.name===pastConfirmName?pastConfirmElement(agent):pastRowElement(agent));
+    rosterPast.append(agent.node_kind!=='external_mcp'&&agent.name===pastConfirmName
+      ?pastConfirmElement(agent):pastRowElement(agent));
   }
   return rows.length;
 }
 async function resumePastAgent(name){
   if(pastResumeBusy||pastConfirmName!==name)return;
   const body=pastConfirmBody;
-  const matches=pastAgents.filter(row=>row.name===name);
+  const matches=pastAgents.filter(row=>row.node_kind!=='external_mcp'&&row.name===name);
   const agent=matches.length===1?matches[0]:null;
   if(!agent||!body||!RosterHistory.resumeInfo(agent).resumable||
       JSON.stringify(RosterHistory.jumpBody(agent))!==JSON.stringify(body)){
@@ -11398,6 +11487,7 @@ async function pollAgents(){
       lastAgentsRawText=lastAgentsETag='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
+      await observeMailNodeFailure(response,why);
       if(why&&(why.error==='dashboard slow'||why.error==='busy')){
         rosterTag.hidden=false;rosterTag.textContent='dashboard slow';return false;}
       throw new Error(String(response.status));
@@ -11429,6 +11519,7 @@ async function pollAgents(){
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
+    observeMailNodeScope(d,{roster:true});
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
     lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
@@ -11536,9 +11627,10 @@ async function pollGraph(){
       graphTopologyRetryAt=Date.now()+60000;
       response=await fetch('/telemetry/graph?all=1',{cache:'no-store'});
     }
-    if(!response.ok)return false;
+    if(!response.ok){await observeMailNodeFailure(response);return false;}
     const g=await response.json();
     if(!g||g.error||g.degraded||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
+    observeMailNodeScope(g,{roster:true});
     const valid=edge=>edge&&typeof edge.source==='string'&&edge.source.trim()&&
       typeof edge.target==='string'&&edge.target.trim();
     if(!g.spawn.every(valid)||!g.edges.every(valid))return false;
@@ -13307,6 +13399,7 @@ window.addEventListener('storage',event=>{
 });
 window.OC=Object.freeze({
   esc,relTime,jumpToAgent,rootOf,providerPresentation,providerLogoSrc,
+  openExternalMailNode,observeMailNodeScope,observeMailNodeFailure,mailNodeHistoryEnabled:()=>mailNodeHistoryEnabled,
   pendingAgentAction,paintActionText,decodeRingValues,
   graphPendingAgents:()=>[...permissionRestarts.values(),...pendingAgentExits.values()].map(action=>action.original),
   bindMiniAgentDetail:node=>bindAgentDetail(node,true),syncMiniAgentDetail,showAgentDetail,
@@ -15908,11 +16001,13 @@ function openNetwork(options){
      A caller may name an agent to focus; the header and Planetarium do not. */
   const focus=options&&typeof options.focus==='string'?options.focus:'';
   const loaded=networkFrame.hasAttribute('src');
+  blurTerminalFocus();
   if(!loaded){
     networkOffline.hidden=true;networkFrame.hidden=false;
     networkFrame.src='/network/?embed=1&view=net'+(focus?'&focus='+encodeURIComponent(focus):'');
   }
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
+  document.getElementById('networkClose').focus({preventScroll:true});
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
   if(loaded&&networkFrame.contentWindow){
     networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
