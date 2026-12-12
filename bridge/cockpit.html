@@ -664,21 +664,6 @@
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .up-account-label{font-size:10px;color:var(--ink-dim);max-width:64px;overflow:hidden;text-overflow:ellipsis}
-  .usage-pill .up-p.up-codex-group .up-mark{width:32px;height:32px}
-  .usage-pill .up-p.up-codex-group .up-logo{width:11px;height:11px}
-  .up-codex-values{display:grid;gap:1px;line-height:1.05}
-  .up-codex-value{display:flex;align-items:baseline;gap:4px;font-size:10px;font-variant-numeric:tabular-nums;color:var(--ink-dim)}
-  .up-codex-value span:last-child{color:var(--usage-accent);font-weight:600;margin-left:auto}
-  .up-codex-group :is(.up-codex-value,.up-account-arc){--usage-accent:var(--ln-local)}
-  .up-codex-group :is(.up-codex-value,.up-account-arc).tier-warn{--usage-accent:var(--amber)}
-  .up-codex-group :is(.up-codex-value,.up-account-arc).tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
-  .up-codex-group :is(.up-codex-value,.up-account-arc).up-previous,.up-codex-group :is(.up-codex-value,.up-account-arc).up-unknown{--usage-accent:var(--ink-dim)}
-  .usage-popover .up-codex-group .up-dial-values{position:relative;display:grid;justify-items:center;align-content:center;gap:1px;line-height:1.05;pointer-events:none}
-  .usage-popover .up-codex-group .up-dial-values .up-num{font-size:12px;line-height:1.05}
-  .usage-popover .up-codex-group .up-dial-values .up-num i{font-size:8px;margin-left:0}
-  .usage-popover .up-codex-group .up-dial-values .up-num.tier-warn{--usage-accent:var(--amber)}
-  .usage-popover .up-codex-group .up-dial-values .up-num.tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
-  .usage-popover .up-codex-group .up-dial-values .up-num.up-previous,.usage-popover .up-codex-group .up-dial-values .up-num.up-unknown{--usage-accent:var(--ink-dim)}
   .usage-popover .up-codex-group .up-bar-name{font-size:10px}
   .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
   .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
@@ -7763,40 +7748,24 @@ function usageCodexReading(prov){
     value:bind?Math.round(bind.remaining_percent)+'%':'—',
     detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
 }
-function usageCodexTone(el,reading){
-  el.classList.add(!reading.bind?'up-unknown':reading.previous?'up-previous':'tier-'+usageTier(reading.bind.remaining_percent));
-}
-function usageCodexRings(accounts,header){
-  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
-  const size=header?32:54,center=size/2,outer=header?14:24;
-  const width=Math.min(header?1.8:3.5,(outer-(header?6:11))/(accounts.length*1.6));
-  svg.setAttribute('class',header?'up-meter':'up-ring');svg.setAttribute('viewBox',`0 0 ${size} ${size}`);svg.setAttribute('aria-hidden','true');
-  for(const [i,prov] of accounts.entries()){
-    const reading=usageCodexReading(prov),radius=outer-i*width*1.8;
-    for(const track of [true,false]){
-      if(!track&&!reading.bind)continue;
-      const arc=document.createElementNS(ns,'circle');
-      arc.setAttribute('class',track?(header?'up-meter-track':'up-track'):(header?'up-meter-fill up-account-arc':'up-arc up-account-arc'));
-      arc.setAttribute('cx',center);arc.setAttribute('cy',center);arc.setAttribute('r',radius);arc.style.strokeWidth=String(width);
-      if(!track){arc.dataset.account=prov.provider;arc.setAttribute('pathLength','100');if(header)arc.setAttribute('transform',`rotate(-90 ${center} ${center})`);
-        usageCodexTone(arc,reading);
-        if(header)arc.style.setProperty('--usage-left',String(reading.bind.remaining_percent));
-        else usageSweep(arc,usageFrom('codex-ring:'+prov.provider+':'+reading.bind.id,reading.bind.remaining_percent),reading.bind.remaining_percent);
-      }else arc.dataset.accountTrack=prov.provider;
-      svg.appendChild(arc);
-    }
-  }
-  return svg;
+// Account percentages are normalized to equal capacity, not absolute tokens.
+// A missing account must never silently shrink the denominator.
+function usageCodexTotal(accounts){
+  const readings=accounts.map(usageCodexReading);
+  const complete=readings.length>0&&readings.every(r=>r.bind);
+  const percent=complete?readings.reduce((sum,r)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent)),0)/readings.length:null;
+  const previous=complete&&readings.some(r=>r.previous);
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+': '+readings[i].detail);
+  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
+    +' · equal-weight average of account limiting windows\n'+details.join('\n');
+  return {percent,previous,title};
 }
 function usageCodexHeader(accounts){
-  const slot=document.createElement('span');slot.className='up-p up-codex-group';slot.dataset.provider='codex';
-  const mark=document.createElement('span');mark.className='up-mark';
-  mark.append(usageCodexRings(accounts,true),usageLogoImage(USAGE_LOGO.codex,'Codex',false,USAGE_LOGO_LOCAL.codex));
-  const values=document.createElement('span');values.className='up-codex-values';
-  const titles=[];
-  for(const prov of accounts){const reading=usageCodexReading(prov),line=document.createElement('span');line.className='up-codex-value';line.dataset.account=prov.provider;usageCodexTone(line,reading);
-    const label=document.createElement('span'),value=document.createElement('span');label.textContent=usageCodexAccountLabel(prov.provider);value.textContent=reading.value;line.append(label,value);values.appendChild(line);titles.push(label.textContent+': '+reading.detail);}
-  slot.append(mark,values);slot.title='Codex · outer to inner\n'+titles.join('\n');return slot;
+  const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
+  slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
+  paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
+  if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
+  slot.title=total.title;return slot;
 }
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
@@ -8116,24 +8085,19 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const dial=document.createElement('div');dial.className='up-dial';
-  const values=document.createElement('span');values.className='up-dial-values';
-  // The most usable account owns the center; the rings and bars still show both.
-  const candidates=accounts.map(prov=>({prov,reading:usageCodexReading(prov)})).filter(x=>x.reading.bind);
-  candidates.sort((a,b)=>Number(a.reading.previous)-Number(b.reading.previous)||b.reading.bind.remaining_percent-a.reading.bind.remaining_percent);
-  const best=candidates[0];
-  const num=document.createElement('span');num.className='up-num';
-  if(best){
-    const {prov,reading}=best;num.dataset.account=prov.provider;usageCodexTone(num,reading);
-    dial.title=usageCodexAccountLabel(prov.provider)+': '+reading.detail;
-    const value=Math.round(reading.bind.remaining_percent);usageCount(num,usageFrom('codex-num:'+prov.provider+':'+reading.bind.id,value),value);
-  }else{num.classList.add('up-unknown');num.textContent='—';dial.title='Codex: current value unknown';}
-  values.appendChild(num);
-  dial.append(usageCodexRings(accounts,false),values);
+  const total=usageCodexTotal(accounts);
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  if(total.percent!==null){
+    sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
+    dial.classList.toggle('up-previous',total.previous);
+    const key='codex-total:'+accounts.map(p=>p.provider).join(',');
+    usageSweep(arc,usageFrom('arc:'+key,total.percent),total.percent);
+    usageCount(num,usageFrom('num:'+key,total.percent),total.percent);
+  }else sec.classList.add('up-missing');
   const body=document.createElement('div');body.className='up-body-of';
   const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
   name.prepend(usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
-  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Rings: outer to inner';head.append(name,legend);body.appendChild(head);
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Equal-weight average of the displayed accounts; individual windows below';head.append(name,legend);body.appendChild(head);
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
   for(const [label,seconds] of periods){
@@ -8153,7 +8117,7 @@ function usageCodexGroupRow(accounts){
     const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
   }
   body.appendChild(bars);sec.append(dial,body);
-  sec.setAttribute('aria-label','Codex · '+accounts.map(p=>usageCodexAccountLabel(p.provider)+': '+usageCodexReading(p).detail).join('; '));return sec;
+  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
 }
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
