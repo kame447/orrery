@@ -578,6 +578,8 @@ def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
       const a=group.querySelector('.up-bar-meter').getBoundingClientRect(),b=document.querySelector('#usageDials .up-prov:not(.up-codex-group) .up-bar-meter').getBoundingClientRect();
       return {logo:group.querySelectorAll('.up-name .up-logo').length,centerLogo:dial.querySelectorAll('.up-logo').length,
         values:[...values.querySelectorAll('.up-num')].map(e=>e.textContent),centered:Math.abs((d.x+d.width/2)-(v.x+v.width/2))<1&&Math.abs((d.y+d.height/2)-(v.y+v.height/2))<1,
-        aligned:Math.abs(a.x-b.x)<1};
+        aligned:Math.abs(a.x-b.x)<1,
+        compact:parseFloat(getComputedStyle(values.querySelector('.up-num')).fontSize)===12,
+        clearance:v.width+4<2*(Number(dial.querySelector('.up-account-arc[data-account=\"codex:lab\"]').getAttribute('r'))-1.75)*d.width/54};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'logo':1,'centerLogo':0,'values':['100%'],'centered':True,'aligned':True}
+    assert result == {'logo':1,'centerLogo':0,'values':['100%'],'centered':True,'aligned':True,'compact':True,'clearance':True}
