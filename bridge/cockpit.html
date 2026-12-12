@@ -664,6 +664,9 @@
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .up-account-label{font-size:10px;color:var(--ink-dim);max-width:64px;overflow:hidden;text-overflow:ellipsis}
+  .usage-popover .up-codex-group .up-bar-name{font-size:10px}
+  .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
+  .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -7734,18 +7737,49 @@ function usageHeaderSlot(provider){
   }
   return slot;
 }
+function usageCodexAccounts(){
+  return (usageData?.providers||[]).filter(p=>(p.provider==='codex'||usageNamedCodex(p.provider))&&usageShown(p))
+    .sort((a,b)=>a.provider.localeCompare(b.provider));
+}
+function usageCodexAccountLabel(provider){return provider==='codex'?'Default':provider.slice(6);}
+function usageCodexReading(prov){
+  const bind=usageBinding(prov),stale=prov.status==='stale';
+  return {bind,stale,previous:!!bind&&usagePrevious(bind,stale),
+    value:bind?Math.round(bind.remaining_percent)+'%':'—',
+    detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
+}
+// Account percentages are normalized to equal capacity, not absolute tokens.
+// A missing account must never silently shrink the denominator.
+function usageCodexTotal(accounts){
+  const readings=accounts.map(usageCodexReading);
+  const complete=readings.length>0&&readings.every(r=>r.bind);
+  const percent=complete?readings.reduce((sum,r)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent)),0)/readings.length:null;
+  const previous=complete&&readings.some(r=>r.previous);
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+': '+readings[i].detail);
+  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
+    +' · equal-weight average of account limiting windows\n'+details.join('\n');
+  return {percent,previous,title};
+}
+function usageCodexHeader(accounts){
+  const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
+  slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
+  paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
+  if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
+  slot.title=total.title;return slot;
+}
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
   pill.classList.toggle('stale',!!usageData&&usageData.providers.filter(usageShown).some(p=>p.status==='stale'));
-  const named=(usageData?.providers||[]).map(p=>p.provider).filter(usageNamedCodex).sort();
-  const orderedProviders=[...Object.keys(USAGE_LOGO),...new Set(named)];
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const orderedProviders=Object.keys(USAGE_LOGO);
   for(const slot of pill.querySelectorAll('.up-p[data-provider]')){
-    if(usageNamedCodex(slot.dataset.provider)&&!named.includes(slot.dataset.provider))slot.remove();
+    if(usageNamedCodex(slot.dataset.provider)||slot.classList.contains('up-codex-group'))slot.remove();
   }
   for(const [index,provider] of orderedProviders.entries()){
     const shownByDefault=provider==='claude'||provider==='codex';
     const reported=shownByDefault||usageData?.providers.some(p=>p.provider===provider&&(provider!=='dsh'||p.measurement_kind==='balance'));
-    const slot=pill.querySelector(`[data-provider="${provider}"]`);
+    let slot=pill.querySelector(`[data-provider="${provider}"]`);
+    if(provider==='codex'&&grouped){if(slot)slot.replaceWith(usageCodexHeader(accounts));else pill.insertBefore(usageCodexHeader(accounts),pill.querySelector('[data-provider="antigravity"],[data-provider="opencode-go"],[data-provider="dsh"]'));continue;}
     if(reported&&!slot){
       const following=orderedProviders.slice(index+1).map(key=>`[data-provider="${key}"]`).join(',');
       pill.insertBefore(usageHeaderSlot(provider),following?pill.querySelector(following):null);
@@ -7754,6 +7788,7 @@ function renderUsagePill(){
   }
   const values=[];
   for(const slot of pill.querySelectorAll('.up-p')){
+    if(slot.classList.contains('up-codex-group')){values.push(slot.title.replace(/\n/g,', '));continue;}
     const prov=usageData&&usageData.providers.find(p=>p.provider===slot.dataset.provider);
     slot.hidden=usageHidden.has(slot.dataset.provider);
     const b=slot.querySelector('b');
@@ -8048,6 +8083,42 @@ function usageProviderRow(prov){
     for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w,stale);
   sec.append(dial,body);
   return sec;}
+function usageCodexGroupRow(accounts){
+  const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
+  const total=usageCodexTotal(accounts);
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  if(total.percent!==null){
+    sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
+    dial.classList.toggle('up-previous',total.previous);
+    const key='codex-total:'+accounts.map(p=>p.provider).join(',');
+    usageSweep(arc,usageFrom('arc:'+key,total.percent),total.percent);
+    usageCount(num,usageFrom('num:'+key,total.percent),total.percent);
+  }else sec.classList.add('up-missing');
+  const body=document.createElement('div');body.className='up-body-of';
+  const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
+  name.prepend(usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Equal-weight average of the displayed accounts; individual windows below';head.append(name,legend);body.appendChild(head);
+  const bars=document.createElement('div');bars.className='up-bars';
+  const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
+  for(const [label,seconds] of periods){
+    for(const [i,prov] of accounts.entries()){
+      const reading=usageCodexReading(prov),found=usageMainWindows(prov).find(w=>w.window_seconds===seconds||w.label===label);
+      if(found)used.get(prov.provider).add(found);
+      const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
+      const accountLabel=usageCodexAccountLabel(prov.provider);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' · '+row.title;
+      if(!i)row.classList.add('up-bar-period-start');bars.appendChild(row);
+    }
+  }
+  for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
+    if(used.get(prov.provider).has(w))continue;
+    const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+  }
+  body.appendChild(bars);sec.append(dial,body);
+  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
+}
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
   const body=document.getElementById('usageDials'),kicker=document.getElementById('usageKicker');
@@ -8061,7 +8132,12 @@ function renderUsagePopover(opening=false){
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
     +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
-  const rows=providers.map(prov=>usageProviderRow(prov));
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const rows=[];let codexDrawn=false;
+  for(const prov of providers){
+    if(grouped&&(prov.provider==='codex'||usageNamedCodex(prov.provider))){if(!codexDrawn){rows.push(usageCodexGroupRow(accounts));codexDrawn=true;}continue;}
+    rows.push(usageProviderRow(prov));
+  }
   body.replaceChildren(...rows);}
 
 async function pollUsage(force){

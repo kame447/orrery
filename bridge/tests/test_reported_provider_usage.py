@@ -516,12 +516,83 @@ def test_named_codex_accounts_remain_separate_and_drop_old_values(monkeypatch):
     assert not result['codex:lab']['windows']
 
 
-def test_named_codex_rows_show_distinct_labels(tour_browser):
+def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
-    entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab')]
+    entries = [QUOTAS[0]]
+    for provider, values in [('codex', (87, 63)), ('codex:lab', (32, 12))]:
+        entries.append(dict(provider=provider, status='ok', observed_at=1792370000, buckets=[
+            dict(id='five_hour', label='5h', remaining_percent=values[0], window_seconds=18000),
+            dict(id='weekly', label='7d', remaining_percent=values[1], window_seconds=604800)]))
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
-    dom = usage_dom(evaluate, payload)
-    assert 'Codex · lab' in dom['body']
-    assert 'data-provider="codex:lab"' in dom['pill']
-    assert 'up-account-label' in dom['pill']
+    result = evaluate("""(async()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};
+      usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
+      await new Promise(r=>setTimeout(r,700));
+      const header=document.querySelector('#usageBtn .up-codex-group');
+      const group=document.querySelector('#usageDials .up-codex-group');
+      return {header:header.querySelector('b').textContent,headerArc:header.querySelectorAll('.up-meter-fill').length,
+        headerValue:header.style.getPropertyValue('--usage-left'),dial:group.querySelector('.up-num').textContent,
+        dialArc:group.querySelectorAll('.up-arc').length,dialValue:group.querySelector('.up-arc').style.getPropertyValue('--arc'),
+        rows:[...group.querySelectorAll('[data-period]')].map(e=>[e.dataset.period,e.dataset.account,e.querySelector('.up-bar-pct').textContent]),
+        groups:document.querySelectorAll('#usageDials .up-codex-group').length,separate:!!document.querySelector('#usageBtn [data-provider="codex:lab"]')};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'header':'38%','headerArc':1,'headerValue':'37.5','dial':'38%','dialArc':1,'dialValue':'37.5',
+                      'rows':[['5h','codex','87%'],['5h','codex:lab','32%'],['7d','codex','63%'],['7d','codex:lab','12%']],
+                      'groups':1,'separate':False}
+
+
+def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab', status='unavailable', buckets=[])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    result = evaluate("""(()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};
+      usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
+      const group=document.querySelector('#usageDials .up-codex-group');
+      const unknown=[...group.querySelectorAll('[data-account="codex:lab"][data-period] .up-bar-pct')].map(e=>e.textContent);
+      const arc=group.querySelectorAll('.up-arc').length;
+      const center=group.querySelector('.up-num').textContent;
+      const header=document.querySelector('#usageBtn .up-codex-group b').textContent;
+      usageHidden.add('codex');renderUsagePill();renderUsagePopover();
+      const labOnly=document.querySelector('#usageBtn .up-codex-group b').textContent;
+      usageHidden=new Set(['codex:lab']);renderUsagePill();renderUsagePopover();
+      return {unknown,arc,center,header,labOnly,backToSingle:!document.querySelector('#usageBtn .up-codex-group')&&!!document.querySelector('#usageBtn [data-provider="codex"] b')};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'unknown':['—','—'],'arc':0,'center':'—','header':'—','labOnly':'—','backToSingle':True}
+
+
+def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = [QUOTAS[0], QUOTAS[1], dict(QUOTAS[1], provider='codex:lab', buckets=[
+        dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    result = evaluate("""(async()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};
+      usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
+      const pop=document.getElementById('usagePopover');if(!pop.matches(':popover-open'))pop.showPopover();
+      await new Promise(r=>setTimeout(r,700));
+      const group=document.querySelector('#usageDials .up-codex-group');
+      const dial=group.querySelector('.up-dial'),num=dial.querySelector('.up-num');
+      const d=dial.getBoundingClientRect(),v=num.getBoundingClientRect();
+      const a=group.querySelector('.up-bar-meter').getBoundingClientRect(),b=document.querySelector('#usageDials .up-prov:not(.up-codex-group) .up-bar-meter').getBoundingClientRect();
+      return {logo:group.querySelectorAll('.up-name .up-logo').length,centerLogo:dial.querySelectorAll('.up-logo').length,
+        value:num.textContent,centered:Math.abs((d.x+d.width/2)-(v.x+v.width/2))<1&&Math.abs((d.y+d.height/2)-(v.y+v.height/2))<1,
+        aligned:Math.abs(a.x-b.x)<1};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'logo':1,'centerLogo':0,'value':'74%','centered':True,'aligned':True}
+
+
+def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};
+      const make=(provider,remaining_percent,status='ok')=>({provider,status,windows:[{id:'5h',label:'5h',remaining_percent,window_seconds:18000}]});
+      usageData={providers:[make('codex',0),make('codex:lab',100,'stale')]};usageHidden=new Set();renderUsagePill();renderUsagePopover();
+      const header=document.querySelector('#usageBtn .up-codex-group'),group=document.querySelector('#usageDials .up-codex-group');
+      return {value:header.querySelector('b').textContent,previous:header.classList.contains('previous'),flag:header.querySelector('.up-prev-label').textContent,
+        gray:group.querySelector('.up-dial').classList.contains('up-previous'),title:group.querySelector('.up-dial').title.includes('includes previous values')};
+    })()""")
+    assert result == {'value':'50%','previous':True,'flag':'Prev','gray':True,'title':True}
