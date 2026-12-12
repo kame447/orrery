@@ -558,3 +558,25 @@ def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser
       return {unknown,arcs,labOnly,backToSingle:!document.querySelector('#usageBtn .up-codex-group')&&!!document.querySelector('#usageBtn [data-provider="codex"] b')};
     })()""".replace('PAYLOAD',json.dumps(payload)))
     assert result == {'unknown':['—','—'],'arcs':['codex'],'labOnly':['codex:lab'],'backToSingle':True}
+
+
+def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = [QUOTAS[0], QUOTAS[1], dict(QUOTAS[1], provider='codex:lab', buckets=[
+        dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    result = evaluate("""(async()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};
+      usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
+      const pop=document.getElementById('usagePopover');if(!pop.matches(':popover-open'))pop.showPopover();
+      await new Promise(r=>setTimeout(r,700));
+      const group=document.querySelector('#usageDials .up-codex-group');
+      const dial=group.querySelector('.up-dial'),values=dial.querySelector('.up-dial-values');
+      const d=dial.getBoundingClientRect(),v=values.getBoundingClientRect();
+      const a=group.querySelector('.up-bar-meter').getBoundingClientRect(),b=document.querySelector('#usageDials .up-prov:not(.up-codex-group) .up-bar-meter').getBoundingClientRect();
+      return {logo:group.querySelectorAll('.up-name .up-logo').length,centerLogo:dial.querySelectorAll('.up-logo').length,
+        values:[...values.querySelectorAll('.up-num')].map(e=>e.textContent),centered:Math.abs((d.x+d.width/2)-(v.x+v.width/2))<1&&Math.abs((d.y+d.height/2)-(v.y+v.height/2))<1,
+        aligned:Math.abs(a.x-b.x)<1};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'logo':1,'centerLogo':0,'values':['47%','100%'],'centered':True,'aligned':True}

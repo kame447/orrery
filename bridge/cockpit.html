@@ -673,12 +673,15 @@
   .up-codex-group :is(.up-codex-value,.up-account-arc).tier-warn{--usage-accent:var(--amber)}
   .up-codex-group :is(.up-codex-value,.up-account-arc).tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
   .up-codex-group :is(.up-codex-value,.up-account-arc).up-previous,.up-codex-group :is(.up-codex-value,.up-account-arc).up-unknown{--usage-accent:var(--ink-dim)}
-  .usage-popover .up-codex-group .up-dial .up-logo{width:20px;height:20px;z-index:1}
-  .usage-popover .up-codex-group .up-bar{grid-template-columns:76px minmax(0,1fr) 34px 60px}
+  .usage-popover .up-codex-group .up-dial-values{position:relative;display:grid;justify-items:center;align-content:center;gap:1px;line-height:1.05;pointer-events:none}
+  .usage-popover .up-codex-group .up-dial-values .up-num{font-size:12px;line-height:1.05}
+  .usage-popover .up-codex-group .up-dial-values .up-num i{font-size:8px;margin-left:0}
+  .usage-popover .up-codex-group .up-dial-values .up-num.tier-warn{--usage-accent:var(--amber)}
+  .usage-popover .up-codex-group .up-dial-values .up-num.tier-low{--usage-accent:var(--theme-status-alert,#d2685e)}
+  .usage-popover .up-codex-group .up-dial-values .up-num.up-previous,.usage-popover .up-codex-group .up-dial-values .up-num.up-unknown{--usage-accent:var(--ink-dim)}
   .usage-popover .up-codex-group .up-bar-name{font-size:10px}
   .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
   .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
-  @media(max-width:560px){.usage-popover .up-codex-group .up-bar{grid-template-columns:68px minmax(0,1fr) 32px 56px;column-gap:8px}}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -8113,9 +8116,19 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const dial=document.createElement('div');dial.className='up-dial';dial.append(usageCodexRings(accounts,false),usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
+  const dial=document.createElement('div');dial.className='up-dial';
+  const values=document.createElement('span');values.className='up-dial-values';
+  for(const prov of accounts){
+    const reading=usageCodexReading(prov),num=document.createElement('span');num.className='up-num';num.dataset.account=prov.provider;usageCodexTone(num,reading);
+    num.title=usageCodexAccountLabel(prov.provider)+': '+reading.detail;
+    if(reading.bind){const value=Math.round(reading.bind.remaining_percent);usageCount(num,usageFrom('codex-num:'+prov.provider+':'+reading.bind.id,value),value);}
+    else num.textContent='—';
+    values.appendChild(num);
+  }
+  dial.append(usageCodexRings(accounts,false),values);
   const body=document.createElement('div');body.className='up-body-of';
   const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
+  name.prepend(usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
   const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Rings: outer to inner';head.append(name,legend);body.appendChild(head);
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
