@@ -5015,6 +5015,7 @@ function renderLineage(surface,roster,includeMail=false){
   });
   const dims={...PLANET,width:plan.width,height:plan.height,nodeScale:1.3,showRoles:miniAppearance.showRoles};
   prepareMotion(surface,{width:plan.width,height:plan.height,positions,parentOf:parents},true,dims);
+  surface.parentOf=parents;
   // A Mail event names a local agent; its seat is found by name and machine.
   surface.states.forEach((state,key)=>{state.machine=machines.get(byKey.get(key).machine);});
   target.setAttribute('viewBox',`0 0 ${plan.width} ${plan.height}`);
@@ -6007,12 +6008,10 @@ function playNewPeerDeliveries(messages,fixture,telemetryNodeNames=null){
 }
 function drawnMailDeliveryPath(surface,fromName,toName){
   const {target,parentOf}=surface;
-  if(target.hasAttribute('data-lineage')){
-    const child=parentOf.get(fromName)===toName?fromName:parentOf.get(toName)===fromName?toName:null;
-    if(child!==null){
-      const path=target.querySelector(`.lineage-edge[data-child-key="${CSS.escape(child)}"]`);
-      if(path)return {path,reverse:child===fromName};
-    }
+  const child=parentOf?.get(fromName)===toName?fromName:parentOf?.get(toName)===fromName?toName:null;
+  if(child!==null){
+    const path=target.querySelector(`.lineage-edge[data-child-key="${CSS.escape(child)}"]`);
+    if(path)return {path,reverse:child===fromName};
   }
   const from=CSS.escape(fromName),to=CSS.escape(toName);
   const path=target.querySelector(`.orrery-mail-edge-core:is([data-a="${from}"][data-b="${to}"],`
@@ -6033,27 +6032,22 @@ function showMailDelivery(surface,fromName,toName,message){
     arrivals.show(toName,message.subject);
     return;
   }
-  let route,length;
-  const pathAvailable=()=>{
-    if(telemetry())return true;
-    // Layout changes can replace the edge or change its geometry mid-flight.
-    if(!route?.path.isConnected)route=drawnMailDeliveryPath(surface,fromName,toName);
-    length=route?.path.getTotalLength()||0;
-    if(length>0)return true;
-    arrivals.show(toName,message.subject);
-    return false;
-  };
-  if(!pathAvailable())return;
+  let route;
   // The layout coordinates can have very different viewBox scales.
   const scale=()=>MINI_MIN_FIT_SCALE/(target.getScreenCTM()?.a||1);
   return mailEffects.animateComet({
     target,fromName,toName,message,scale,node,pauseWithMini:!large,
     path:(from,to)=>{
-      if(!telemetry())return {point:t=>route.path.getPointAtLength(length*(route.reverse?1-t:t))};
+      if(!telemetry()){
+        // Keep the lookup result, including a miss, unless the selected edge was replaced.
+        if(route===undefined||route&&!route.path.isConnected)route=drawnMailDeliveryPath(surface,fromName,toName);
+        const length=route?.path.getTotalLength()||0;
+        if(length>0)return {point:t=>route.path.getPointAtLength(length*(route.reverse?1-t:t))};
+      }
       const offset=surface.edgeOffsets?.get(pairKey(fromName,toName));
       return commPathBetween(from,to,positions,MINI,offset);
     },
-    visible:()=>visible()&&pathAvailable(),
+    visible,
     reduced:motionIsReduced,
     onArrival:()=>{
       ripples.get(toName)?.remove();

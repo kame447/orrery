@@ -11,6 +11,21 @@ from xml.etree import ElementTree
 import pytest
 
 
+# 2026-12-11: median file seconds from 9 PRs' bridge JUnit reports × 7 cases/second.
+FILE_WEIGHTS = {
+    "tests/test_prompt_submission_e2e.py": 1160,
+    "tests/test_conversation_unchanged.py": 411,
+    "tests/test_demo_mode_browser.py": 340,
+    "tests/test_fresh_targets.py": 295,
+    "tests/test_prompt_input.py": 273,
+    "tests/test_update_sh.py": 270,
+    "tests/test_start_cockpit_telemetry.py": 251,
+    "tests/test_test_browser_script.py": 222,
+    "tests/test_question_probe_pane.py": 220,
+    "tests/test_start_cockpit_dashboard_probe.py": 186,
+}
+
+
 def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 
@@ -40,7 +55,7 @@ def partition(nodeids, count, profile=None):
 
     def weight(path, group):
         if profile is None:
-            return len(group)
+            return FILE_WEIGHTS.get(path, len(group))
         if path not in profile:
             return 150 * len(group)  # conservative estimate for unmeasured files
         cases, milliseconds = profile[path]

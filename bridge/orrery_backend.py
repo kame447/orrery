@@ -2434,7 +2434,7 @@ class SessionBridgeManager:
                 diagnostics.clear()
                 options = {'diagnostics': diagnostics, 'valid': current} if submit else {} if interrupt else {'acknowledge': True}
                 if mode is not None:
-                    options.update(mode=mode, valid=current)
+                    options['mode'] = mode
                 try:
                     if isinstance(target, FreshPaneBoundary):
                         proofs = bridge._fresh_peer_proofs.get(peer)
