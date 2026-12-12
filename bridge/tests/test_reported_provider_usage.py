@@ -495,3 +495,33 @@ def test_quota_read_does_not_inherit_the_short_shared_dashboard_timeout(monkeypa
 
     assert ob.QUOTA_REQUEST_TIMEOUT_SECONDS >= 20
     asyncio.run(scenario())
+
+
+def test_named_codex_accounts_remain_separate_and_drop_old_values(monkeypatch):
+    import orrery_backend as ob
+    monkeypatch.setattr(ob.time, 'time', lambda: 1792370000)
+    personal = dict(QUOTAS[1], provider='codex:personal')
+    lab = dict(QUOTAS[1], provider='codex:lab', buckets=[dict(QUOTAS[1]['buckets'][0], remaining_percent=90)])
+    dashboard = Dashboard({'providers': QUOTAS + [personal, lab]})
+    request = request_for(dashboard)
+    result = {p['provider']: p for p in get_usage(request)}
+    assert result['codex:personal']['windows'][0]['remaining_percent'] == 47
+    assert result['codex:lab']['windows'][0]['remaining_percent'] == 90
+    assert not result['codex:lab']['windows'][0]['extra']
+    dashboard.payload = {'providers': QUOTAS + [dict(lab, status='unavailable', buckets=[], reason='provider_read_failed')]}
+    request.query = {'refresh': '1'}
+    result = {p['provider']: p for p in get_usage(request)}
+    assert 'codex:personal' not in result
+    assert result['codex:lab']['status'] == 'unavailable'
+    assert not result['codex:lab']['windows']
+
+
+def test_named_codex_rows_show_distinct_labels(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab')]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    dom = usage_dom(evaluate, payload)
+    assert 'Codex · lab' in dom['body']
+    assert 'data-provider="codex:lab"' in dom['pill']
+    assert 'up-account-label' in dom['pill']
