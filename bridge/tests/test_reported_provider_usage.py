@@ -552,12 +552,13 @@ def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser
       const group=document.querySelector('#usageDials .up-codex-group');
       const unknown=[...group.querySelectorAll('[data-account="codex:lab"][data-period] .up-bar-pct')].map(e=>e.textContent);
       const arcs=[...group.querySelectorAll('.up-account-arc')].map(e=>e.dataset.account);
+      const center=group.querySelector('.up-dial-values .up-num').dataset.account;
       usageHidden.add('codex');renderUsagePill();renderUsagePopover();
       const labOnly=[...document.querySelectorAll('#usageBtn .up-codex-value')].map(e=>e.dataset.account);
       usageHidden=new Set(['codex:lab']);renderUsagePill();renderUsagePopover();
-      return {unknown,arcs,labOnly,backToSingle:!document.querySelector('#usageBtn .up-codex-group')&&!!document.querySelector('#usageBtn [data-provider="codex"] b')};
+      return {unknown,arcs,center,labOnly,backToSingle:!document.querySelector('#usageBtn .up-codex-group')&&!!document.querySelector('#usageBtn [data-provider="codex"] b')};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'unknown':['—','—'],'arcs':['codex'],'labOnly':['codex:lab'],'backToSingle':True}
+    assert result == {'unknown':['—','—'],'arcs':['codex'],'center':'codex','labOnly':['codex:lab'],'backToSingle':True}
 
 
 def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
@@ -579,4 +580,4 @@ def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
         values:[...values.querySelectorAll('.up-num')].map(e=>e.textContent),centered:Math.abs((d.x+d.width/2)-(v.x+v.width/2))<1&&Math.abs((d.y+d.height/2)-(v.y+v.height/2))<1,
         aligned:Math.abs(a.x-b.x)<1};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'logo':1,'centerLogo':0,'values':['47%','100%'],'centered':True,'aligned':True}
+    assert result == {'logo':1,'centerLogo':0,'values':['100%'],'centered':True,'aligned':True}
