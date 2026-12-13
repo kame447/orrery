@@ -76,8 +76,17 @@ def test_mini_lineage_comet_tracks_the_parent_curve_without_mail_lines(mini_brow
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("shape,command", [("orthogonal","L"),("rounded","Q"),("curved","C")])
-def test_mail_follows_the_same_lineage_curve_in_both_surfaces(mini_browser, reverse, shape, command):
+def test_mail_follows_the_same_lineage_curve_in_both_surfaces(mini_browser, reverse):
+    _assert_mail_follows_lineage_path(mini_browser, reverse, "curved", "C")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("shape,command", [("orthogonal", "L"), ("rounded", "Q")])
+def test_mail_follows_custom_lineage_shape_in_both_surfaces(mini_browser, reverse, shape, command):
+    _assert_mail_follows_lineage_path(mini_browser, reverse, shape, command)
+
+
+def _assert_mail_follows_lineage_path(mini_browser, reverse, shape, command):
     client, evaluate = mini_browser
     client.call("Emulation.setEmulatedMedia", features=[
         {"name": "prefers-reduced-motion", "value": "no-preference"}])
