@@ -2081,6 +2081,7 @@
 <link rel="stylesheet" href="button_language.css">
 <link rel="stylesheet" href="cockpit_tour.css">
 <link rel="stylesheet" href="machine_resources.css">
+<link rel="stylesheet" href="local_inference.css">
 </head>
 <body>
 <div class="app">
@@ -2111,6 +2112,9 @@
       <div class="topstat link" id="linkStat" title="connecting" hidden><span class="dot connecting" id="linkDot"></span><span id="linkText">connecting</span></div>
     </div>
     <div class="header-usage">
+      <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill local-inference-trigger" id="localInferenceBtn"
+              type="button" popovertarget="localInferencePopover" aria-haspopup="dialog" aria-expanded="false"
+              aria-label="GPU and local models" title="GPU and local models" hidden>GPU / Models</button>
       <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill machine-resources-trigger" id="machineResourcesBtn"
               type="button" popovertarget="machineResourcesPopover" aria-haspopup="dialog" aria-expanded="false"
               aria-label="Machine resources and agent browsers" title="Machine resources and agent browsers"
@@ -2633,6 +2637,47 @@
          role="dialog" aria-label="Machine resources and agent browsers" tabindex="-1">
   <div id="machineResourcesReading"><p class="machine-resources-note">Loading machine resources…</p></div>
   <p class="machine-resources-note" id="machineResourcesStatus" role="status" hidden></p>
+</section>
+
+<section class="local-inference-popover" id="localInferencePopover" popover="auto"
+         role="dialog" aria-labelledby="localInferenceTitle" tabindex="-1">
+  <div class="local-inference-heading">
+    <h2 id="localInferenceTitle">GPU / Models</h2>
+    <button class="oc-btn oc-btn--quiet oc-btn--m" type="button" popovertarget="localInferencePopover"
+            popovertargetaction="hide" aria-label="Close GPU and models" title="Close" data-icon="close"></button>
+  </div>
+  <div class="local-inference-content">
+    <div class="local-inference-machine">
+      <label for="localInferenceMachine">Machine</label>
+      <select id="localInferenceMachine"></select>
+      <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceRefresh" type="button">Refresh</button>
+    </div>
+    <p id="localInferenceStatus" class="local-inference-note" role="status" aria-live="polite"></p>
+    <div id="localInferenceBody" hidden>
+      <div class="local-inference-vram">
+        <span>VRAM</span><span id="localInferenceVRAM">Not available</span>
+        <progress id="localInferenceVRAMMeter" aria-label="GPU memory in use" hidden></progress>
+      </div>
+      <p id="localInferenceState" class="local-inference-note"></p>
+      <fieldset class="local-inference-models">
+        <legend>Model</legend>
+        <div id="localInferenceModels"></div>
+      </fieldset>
+      <div class="local-inference-actions">
+        <button class="oc-btn oc-btn--standard oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceLoad" type="button" disabled>Load model</button>
+        <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceUnload" type="button" disabled>Unload / release VRAM</button>
+      </div>
+      <p id="localInferenceReason" class="local-inference-note"></p>
+      <form id="localInferenceIdleForm" class="local-inference-idle">
+        <label for="localInferenceIdle">Unload after idle</label>
+        <input id="localInferenceIdle" type="number" min="60" max="3600" step="1" inputmode="numeric" aria-describedby="localInferenceIdleHint" required>
+        <span>seconds</span>
+        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceSave" type="submit">Save</button>
+        <p class="local-inference-note" id="localInferenceIdleHint">60–3600 seconds. Active requests and sessions keep their model loaded.</p>
+      </form>
+    </div>
+    <p id="localInferenceUpdated" class="local-inference-updated"></p>
+  </div>
 </section>
 
 <div class="overlay" id="paletteOverlay" role="dialog" aria-modal="true"
@@ -18441,6 +18486,7 @@ const openMailFilePreview=(()=>{
 <script src="context_rotation.js"></script>
 <script src="travel_mode.js"></script>
 <script src="machine_resources.js"></script>
+<script src="local_inference.js"></script>
 <script>
 /* The Reader loads its view and starts history reads only when enabled. */
 const conversationView=(()=>{

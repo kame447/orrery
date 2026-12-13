@@ -1,0 +1,103 @@
+/* Header utility with an overlay: model controls never displace the crew. */
+.local-inference-trigger { flex: none; font: 600 11px var(--rail-sans); }
+.local-inference-trigger[aria-expanded="true"] { background: var(--oc-hover); }
+.local-inference-popover {
+  --inference-width: min(540px, calc(100vw - 24px));
+  position: fixed;
+  inset: var(--inference-top, 62px) clamp(12px, var(--inference-right, 18px), calc(100vw - var(--inference-width) - 12px)) auto auto;
+  width: var(--inference-width);
+  max-height: calc(100dvh - var(--inference-top, 62px) - 12px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font: 12px/1.5 var(--rail-sans);
+  font-variant-numeric: tabular-nums;
+}
+.local-inference-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.local-inference-heading h2 { margin: 0; font: 500 20px var(--serif); }
+.local-inference-content { padding: 12px 16px; }
+.local-inference-machine {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.local-inference-popover :is(select, input[type="number"]) {
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.local-inference-popover :is(select, input, button):focus-visible {
+  outline: 2px solid var(--accent-control, var(--amber));
+  outline-offset: 2px;
+}
+.local-inference-popover :is(input, select, button):disabled { opacity: .55; }
+.local-inference-note { margin: 8px 0; color: var(--ink-dim); overflow-wrap: anywhere; }
+.local-inference-note:empty { display: none; }
+.local-inference-note[data-error] { color: var(--theme-status-alert, var(--alert)); }
+.local-inference-vram { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin-top: 14px; }
+#localInferenceVRAM { text-align: right; font-family: var(--mono); }
+.local-inference-vram progress {
+  grid-column: 1 / -1;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--hair);
+  color: var(--ink-dim);
+  overflow: hidden;
+}
+.local-inference-vram progress::-webkit-progress-bar { background: var(--hair); }
+.local-inference-vram progress::-webkit-progress-value { background: var(--ink-dim); }
+.local-inference-vram progress::-moz-progress-bar { background: var(--ink-dim); }
+.local-inference-models { min-width: 0; margin: 16px 0 12px; padding: 0; border: 0; }
+.local-inference-models legend { padding: 0 0 6px; color: var(--ink-dim); }
+.local-inference-model {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+  cursor: pointer;
+}
+.local-inference-model input { margin: 3px 0 0; accent-color: var(--accent-control, var(--amber)); }
+.local-inference-model-name { overflow-wrap: anywhere; }
+.local-inference-model-state { color: var(--ink-dim); white-space: nowrap; }
+.local-inference-model-detail { grid-column: 2 / -1; margin: -5px 0 0; color: var(--ink-dim); font-size: 11px; overflow-wrap: anywhere; }
+.local-inference-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.local-inference-idle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px auto auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.local-inference-idle .local-inference-note { grid-column: 1 / -1; margin: 0; font-size: 11px; }
+.local-inference-updated { margin: 12px 0 0; color: var(--ink-dim); font-size: 11px; }
+@media (max-width: 480px) {
+  .local-inference-idle { grid-template-columns: 72px auto 1fr; }
+  .local-inference-idle > label { grid-column: 1 / -1; }
+  .local-inference-idle > button { justify-self: end; }
+  .local-inference-model { grid-template-columns: auto minmax(0, 1fr); }
+  .local-inference-model-state { grid-column: 2; }
+}
