@@ -107,10 +107,11 @@
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
 /* Lineage uses geometry, not stroke weight, to distinguish family and Mail.
    Keep the same screen-space width on both surfaces, including when zoomed. */
-[data-lineage]{--lineage-link-width:1.5px}
+[data-lineage]{--lineage-link-width:1.5px;--lineage-background-opacity:1}
+[data-lineage] .lineage-background{opacity:var(--lineage-background-opacity);pointer-events:none}
 [data-lineage] .lineage-edge,
 [data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
-  stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;
+  stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;stroke-linejoin:round;
 }
 [data-lineage] .lineage-mail-layer .orrery-mail-edge-halo{display:none}
 /* Delivered Mail remains distinguishable from a plain parent link when idle.

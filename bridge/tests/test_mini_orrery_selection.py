@@ -353,6 +353,64 @@ def test_lineage_background_can_be_disabled_without_losing_the_tree(mini_browser
     assert result['checked'] and result['saved'] == '0'
 
 
+def test_lineage_appearance_previews_and_syncs_both_surfaces(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const key='oc-mini-lineage-appearance-v1';
+      const graph=document.getElementById('orrery');
+      currentAgents=['Pilot','Helper','Watcher'].map(name=>({name,running:true,category:'agent',
+        act_state:'wait',provider:'openai',parent_state:name==='Pilot'?'top':'child',
+        parent_agent:name==='Pilot'?null:'Pilot'}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      OrreryRail.openPlanetarium();
+      const full=document.querySelector('.planetarium-svg');
+      const panel=document.getElementById('miniGraphAppearance');
+      const fields=[...panel.querySelectorAll('[data-lineage-appearance]')];
+      const change=(id,value,type='input')=>{
+        const el=document.getElementById(id);el.value=value;
+        el.dispatchEvent(new Event(type,{bubbles:true}));
+      };
+      const read=()=>[graph,full].map(svg=>{
+        const path=svg.querySelector('.lineage-edge[data-child="Helper"]');
+        return {d:path.getAttribute('d'),width:getComputedStyle(path).strokeWidth,
+          bg:getComputedStyle(svg.querySelector('.lineage-background')).opacity};
+      });
+      const defaults=read();
+      change('miniLineageShape','rounded','change');
+      const rounded=read();
+      const old=graph.querySelector('.lineage-seat');
+      change('miniLineageWidth','2.4');
+      change('miniLineageBackgroundOpacity','35');
+      const changed=read(),saved=JSON.parse(localStorage.getItem(key));
+      const sameNode=old===graph.querySelector('.lineage-seat');
+      localStorage.setItem(key,JSON.stringify({shape:'curved',width:3.1,backgroundOpacity:0}));
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:[key]}}));
+      const synced=read(),values=fields.map(el=>el.value);
+      panel.querySelector('.mini-appearance-reset').click();
+      const reset=read();
+      const resetSaved=JSON.parse(localStorage.getItem(key));
+      OrreryRail.closeMiniAppearance();
+      setMiniViewMode('network');
+      const hidden=fields.every(el=>el.closest('[data-mini-modes]').hidden);
+      return {defaults,rounded,changed,saved,sameNode,synced,values,reset,resetSaved,hidden,
+        syncedKey:OrreryPrefs.synced(key)};
+    })()""")
+    for row in result['defaults']:
+        assert ' L' in row['d'] and 'C' not in row['d'] and 'Q' not in row['d']
+        assert row['width'] == '1.5px' and row['bg'] == '1'
+    assert all('Q' in row['d'] for row in result['rounded'])
+    assert all(row['width'] == '2.4px' and row['bg'] == '0.35' for row in result['changed'])
+    assert result['sameNode']
+    assert result['saved'] == {'shape':'rounded','width':2.4,'backgroundOpacity':35}
+    assert all('C' in row['d'] and row['width']=='3.1px' and row['bg']=='0' for row in result['synced'])
+    assert result['values'] == ['curved','3.1','0']
+    assert result['reset'] == result['defaults']
+    assert result['resetSaved'] == {'shape':'orthogonal','width':1.5,'backgroundOpacity':100}
+    assert result['hidden'] and result['syncedKey']
+
+
 def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(()=>{
