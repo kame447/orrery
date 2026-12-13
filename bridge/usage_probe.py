@@ -67,9 +67,12 @@ class ProviderUsage:
 
     measurement_kind: str = ""  # absent on the existing percentage-window providers
     balance: dict[str, Any] | None = None
+    plan_type: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
+        if self.plan_type is None:
+            data.pop("plan_type")
         if not self.measurement_kind:
             data.pop("measurement_kind")
             data.pop("balance")
@@ -599,6 +602,10 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
                              observed if isinstance(observed, int) else None,
                              reason="" if ok else str(entry.get("reason") or "balance_invalid_response"),
                              measurement_kind="balance", balance=balance)
+    plan_type = entry.get("plan_type")
+    if not ((provider == "codex" or is_named_codex_provider(provider))
+            and isinstance(plan_type, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", plan_type)):
+        plan_type = None
     windows = windows_from_quota_buckets(entry.get("buckets"), provider=provider)
     status = str(entry.get("status") or "unavailable")
     observed_at = entry.get("observed_at")
@@ -608,11 +615,12 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     if not windows:
         return ProviderUsage(provider, "unavailable",
                              observed_at if isinstance(observed_at, int) else None,
-                             reason=reason or "no_windows_returned")
+                             reason=reason or "no_windows_returned", plan_type=plan_type)
     return ProviderUsage(
         provider,
         "ok" if status in {"ok", "degraded"} else status,
         observed_at if isinstance(observed_at, int) else None,
         windows,
         reason=reason,
+        plan_type=plan_type,
     )

@@ -596,3 +596,20 @@ def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
         gray:group.querySelector('.up-dial').classList.contains('up-previous'),title:group.querySelector('.up-dial').title.includes('includes previous values')};
     })()""")
     assert result == {'value':'50%','previous':True,'flag':'Prev','gray':True,'title':True}
+
+
+def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = [dict(QUOTAS[1], plan_type='prolite'), dict(QUOTAS[1], provider='codex:lab', plan_type='sci_plus', buckets=[dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    assert [e['plan_type'] for e in payload['providers']] == ['prolite','sci_plus']
+    result = evaluate("""(()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};usageHidden=new Set();usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
+      const h=()=>document.querySelector('#usageBtn .up-codex-group');
+      const first=h().querySelector('b').textContent, title=h().title;
+      const missing=document.querySelector('#usageDials [data-account="codex"][data-period="5h"] .up-bar-when').textContent;
+      usageData.providers[0].plan_type='plus';renderUsagePill();
+      return {first,title: title.includes('Pro 100, 10×')&&title.includes('Researchers Plus, 1× assumed'),missing,changed:h().querySelector('b').textContent};
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    assert result == {'first':'52%','title':True,'missing':'N/A','changed':'74%'}

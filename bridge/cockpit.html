@@ -7748,16 +7748,27 @@ function usageCodexReading(prov){
     value:bind?Math.round(bind.remaining_percent)+'%':'—',
     detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
 }
-// Account percentages are normalized to equal capacity, not absolute tokens.
-// A missing account must never silently shrink the denominator.
+// Estimated relative included Codex capacity (Plus = 1). Keep this table
+// independent from login identity. Pro 100 allowance doubled on 2026-10-29.
+// Researcher Plus is a provisional Plus-equivalent estimate, not a published cap.
+const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,sci_plus:1});
+const CODEX_PLAN_LABELS=Object.freeze({plus:'Plus',prolite:'Pro 100',pro:'Pro 200',promax:'Pro 500',sci_plus:'Researchers Plus'});
+function usageCodexPlan(prov){
+  const plan=prov.plan_type;
+  const known=Object.hasOwn(CODEX_PLAN_WEIGHTS,plan);
+  const label=Object.hasOwn(CODEX_PLAN_LABELS,plan)?CODEX_PLAN_LABELS[plan]:plan||'Plan unknown';
+  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'};
+}
+// Do not shrink the denominator if a quota is missing; never fabricate an
+// absent 5h window or sum different time windows as independent capacity.
 function usageCodexTotal(accounts){
-  const readings=accounts.map(usageCodexReading);
+  const readings=accounts.map(usageCodexReading),plans=accounts.map(usageCodexPlan);
   const complete=readings.length>0&&readings.every(r=>r.bind);
-  const percent=complete?readings.reduce((sum,r)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent)),0)/readings.length:null;
+  const percent=complete?readings.reduce((sum,r,i)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
   const previous=complete&&readings.some(r=>r.previous);
-  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+': '+readings[i].detail);
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '+readings[i].detail);
   const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
-    +' · equal-weight average of account limiting windows\n'+details.join('\n');
+    +' · estimated plan-weighted average of account limiting windows (Plus = 1)\n'+details.join('\n');
   return {percent,previous,title};
 }
 function usageCodexHeader(accounts){
@@ -8097,7 +8108,7 @@ function usageCodexGroupRow(accounts){
   const body=document.createElement('div');body.className='up-body-of';
   const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
   name.prepend(usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
-  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title='Equal-weight average of the displayed accounts; individual windows below';head.append(name,legend);body.appendChild(head);
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=total.title;head.append(name,legend);body.appendChild(head);
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
   for(const [label,seconds] of periods){
@@ -8107,7 +8118,8 @@ function usageCodexGroupRow(accounts){
       const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
       const accountLabel=usageCodexAccountLabel(prov.provider);
       const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
-      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' · '+row.title;
+      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
+      if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
       if(!i)row.classList.add('up-bar-period-start');bars.appendChild(row);
     }
   }
