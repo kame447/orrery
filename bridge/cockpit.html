@@ -873,6 +873,15 @@
     color:var(--ink);background:var(--panel);font:13px/1.45 var(--rail-sans);
   }
   .agent-permission-confirm::backdrop{background:rgb(0 0 0 / .42)}
+  .bulk-exit-results{width:min(510px,calc(100vw - 24px));max-height:80vh;overflow:auto}
+  .bulk-exit-results h2{margin:0 0 6px;font-size:15px}
+  .bulk-exit-results ul{list-style:none;padding:0;margin:12px 0}
+  .bulk-exit-results li{padding:9px 0;border-top:1px solid var(--hair)}
+  .bulk-exit-result-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .bulk-exit-result-head span{color:var(--ink-dim);font-size:11px}
+  .bulk-exit-results li p{margin:5px 0 0;color:var(--ink-dim);white-space:pre-wrap}
+  .bulk-exit-results li button{margin-top:7px;cursor:pointer}
+
   .agent-permission-confirm p{margin:0;overflow-wrap:anywhere}
   .agent-permission-confirm [hidden]{display:none}
   .agent-permission-confirm .agent-detail-permissions{margin:12px 0}
@@ -2161,6 +2170,7 @@
             <button class="oc-btn oc-btn--quiet oc-btn--m roster-layer-close" id="rosterCloseBtn" type="button" aria-label="Close" title="Close" hidden data-icon="close"></button>
           </span>
         </div>
+        <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" id="rosterExitResultsBtn" type="button" aria-haspopup="dialog" hidden>Last Exit results</button>
         <div class="roster-layer roster-search-layer" id="rosterSearch" hidden>
           <div class="roster-search-field">
             <svg class="roster-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
@@ -2816,6 +2826,12 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<dialog class="agent-permission-confirm bulk-exit-results" id="bulkExitResults" aria-labelledby="bulkExitResultsTitle">
+  <h2 id="bulkExitResultsTitle">Exit results</h2>
+  <p id="bulkExitResultsSummary"></p>
+  <ul id="bulkExitResultsList"></ul>
+  <form method="dialog" class="agent-permission-actions"><button type="submit" autofocus>Close</button></form>
+</dialog>
 
 <script src="vendor/xterm-5.5.0/xterm.js"></script>
 <script src="vendor/addon-fit-0.10.0/addon-fit.js"></script>
@@ -9091,13 +9107,55 @@ function exitError(name,action,message){
   if(clearAgentExit(name,action))
     showToast(`Exit failed for ${OrreryDemo.mask(name)} · ${OrreryDemo.mask(message)}`,true,9000);
 }
+function setBulkExitOutcome(action, outcome){
+  if(!action)return;
+  action.exitOutcome=outcome;
+  if(action.exitResultLabel?.isConnected)action.exitResultLabel.textContent=outcome;
+}
+function showBulkExitResults(outcomes, accepted, failed){
+  const dialog=document.getElementById('bulkExitResults');
+  const list=document.getElementById('bulkExitResultsList');
+  document.getElementById('bulkExitResultsSummary').textContent=
+    `${accepted} accepted · ${failed} failed or not confirmed`;
+  list.replaceChildren();
+  for(const result of outcomes){
+    const row=document.createElement('li');
+    const head=document.createElement('div');head.className='bulk-exit-result-head';
+    const name=document.createElement('strong');name.textContent=OrreryDemo.mask(result.label);
+    const status=document.createElement('span');
+    status.textContent=result.error?'Exit not confirmed':
+      result.peer?'Stopped':result.action?.exitOutcome||'Accepted · awaiting roster';
+    if(result.action&&!result.error)result.action.exitResultLabel=status;
+    head.append(name,status);row.append(head);
+    if(result.error){
+      const detail=document.createElement('p');detail.textContent=OrreryDemo.mask(result.error);row.append(detail);
+      const open=document.createElement('button');open.type='button';open.textContent='Open terminal';
+      open.addEventListener('click',event=>{
+        dialog.close();
+        if(result.peer)openRemoteAgentTab(result.peer,null,event);
+        else jumpToAgent(result.label);
+      });
+      row.append(open);
+    }
+    list.append(row);
+  }
+  document.getElementById('rosterExitResultsBtn').hidden=false;
+  if(!dialog.open)dialog.showModal();
+}
+document.getElementById('rosterExitResultsBtn').addEventListener('click',()=>{
+  const dialog=document.getElementById('bulkExitResults');
+  if(!dialog.open)dialog.showModal();
+});
+document.getElementById('bulkExitResults').addEventListener('keydown',event=>event.stopPropagation());
 function waitForAgentToLeaveRoster(name,action){
   if(pendingAgentExits.get(name)!==action)return;
   action.accepted=true;
+  setBulkExitOutcome(action,'Accepted · awaiting roster');
   if(action.departed){finishAgentExits([[name,action]]);return;}
   action.timer=setTimeout(()=>{
     // Release the action while normal roster polling continues.
     if(clearAgentExit(name,action)){
+      setBulkExitOutcome(action,'Accepted · stop not confirmed');
       showToast(`Exit accepted for ${OrreryDemo.mask(name)} · Still waiting for roster confirmation`,false,9000);
     }
   },30000);
@@ -9116,6 +9174,7 @@ function finishAgentExits(exits){
     dust?.play(tiles.get(name),rosterEl);
     dust?.play(group?.el,tabsEl);
     document.dispatchEvent(new CustomEvent('oc:agent-exit-confirmed',{detail:{name}}));
+    setBulkExitOutcome(action,'Exited');
     clearAgentExit(name,action,{repaint:false});
     if(group)detachSession(name,false);
   }
@@ -9225,32 +9284,35 @@ async function runBulkExit(){
   const exits=names.map(name=>[name,beginAgentExit(name)]);
   void Promise.all(exits.map(([,action])=>action?.settled)).finally(release);
   let accepted=0,failed=0;
-  const failures=[];
+  const failures=[],outcomes=[];
   for(const [name,action] of exits){
     try{
       await postBulkAgentAction('exit',sessionExitBody(name,action?.original));
       waitForAgentToLeaveRoster(name,action);
-      accepted+=1;
+      accepted+=1;outcomes.push({label:name,action});
     }catch(error){
       clearAgentExit(name,action);
-      failed+=1;failures.push(`${name}: ${String(error&&error.message||error)}`);
+      const reason=String(error?.message||error);
+      failed+=1;failures.push(`${name}: ${reason}`);outcomes.push({label:name,error:reason});
     }
   }
   for(const peer of peers){
-    const label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
+    const label=peer.name+'@'+(peer.machine_slug||peer.machine_name||'remote');
     try{
       const tab=await exitPeerAgent(peer);
       if(tab?.key&&remoteTabs.has(tab.key))closeRemoteTab(tab.key);
-      accepted+=1;
+      accepted+=1;outcomes.push({label,peer});
     }catch(error){
-      failed+=1;failures.push(`${label}: ${String(error&&error.message||error)}`);
+      const reason=String(error?.message||error);
+      failed+=1;failures.push(`${OrreryDemo.mask(label)}: ${reason}`);outcomes.push({label,peer,error:reason});
     }
   }
   if(peers.length)syncPeerAgentsRoster();
   if(failures.length)console.warn('bulk exit failures',failures);
   bulkActionBusy=null;setRosterSelectMode(false);
   showToast(`BULK EXIT · ${accepted} accepted${failed?` · ${failed} failed — ${failures.join(' · ')}`:''}`,failed>0,failed?9000:4200);
-  if(failures.length)toastEl.classList.add('multiline');
+  if(failures.length){toastEl.classList.add('multiline');showBulkExitResults(outcomes,accepted,failed);}
+  else document.getElementById('rosterExitResultsBtn').hidden=true;
 }
 async function runBulkReboot(){
   if(bulkActionBusy||permissionChangeBusy)return;

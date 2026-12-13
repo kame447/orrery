@@ -808,6 +808,12 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     assert js("tiles.get('IndigoFixture').querySelector('.cname.terminal-action-wave').textContent") == 'Exiting IndigoFixture…'
     js("allowBulkExit()")
     wait("toastEl.textContent.includes('Exit was refused')")
+    assert js("document.getElementById('bulkExitResults').open")
+    assert js("Array.from(document.querySelectorAll('#bulkExitResultsList li strong'), e=>e.textContent)") == [
+        'CopperFixture', 'IndigoFixture']
+    assert js("Array.from(document.querySelectorAll('#bulkExitResultsList li .bulk-exit-result-head span'), e=>e.textContent)") == [
+        'Accepted · awaiting roster', 'Exit not confirmed']
+    assert js("document.querySelector('#bulkExitResultsList li p').textContent") == 'Exit was refused'
     assert js("Array.from(pendingAgentExits.keys())") == ['CopperFixture']
     assert js("!tiles.get('IndigoFixture').querySelector('.terminal-action-wave')")
     js("""
@@ -819,6 +825,13 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     """)
     wait("!tiles.has('CopperFixture')")
     assert js("pendingAgentExits.size===0&&!stageEl.querySelector('.terminal-action-notice')")
+    assert js("document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent") == 'Exited'
+    js("window.exitResultJump=null;jumpToAgent=name=>{window.exitResultJump=name};document.querySelector('#bulkExitResultsList li button').click()")
+    assert js("window.exitResultJump") == 'IndigoFixture'
+    assert not js("document.getElementById('bulkExitResults').open")
+    js("document.getElementById('rosterExitResultsBtn').click()")
+    assert js("document.getElementById('bulkExitResults').open")
+    assert js("document.querySelector('#bulkExitResultsList li p').textContent") == 'Exit was refused'
 
 
 def test_accepted_bulk_exit_waiting_for_a_slow_roster_does_not_show_failure(roster):
