@@ -1723,13 +1723,20 @@ function installMiniAppearance(){
       <label class="mini-appearance-select-row" for="miniLineageShape" data-mini-modes="orrery">
         <span>Parent link shape</span>
         <select class="settings-select" id="miniLineageShape" data-lineage-appearance="shape">
+          <option value="curved">Curve (standard)</option>
           <option value="orthogonal">Right angle</option>
           <option value="rounded">Rounded corners</option>
-          <option value="curved">Curve</option>
+        </select>
+      </label>
+      <label class="mini-appearance-select-row" for="miniLineageWidthMode" data-mini-modes="orrery">
+        <span>Line width mode</span>
+        <select class="settings-select" id="miniLineageWidthMode" data-lineage-appearance="widthMode">
+          <option value="standard">Standard (scales with zoom)</option>
+          <option value="fixed">Fixed screen width</option>
         </select>
       </label>
       <div class="mini-appearance-range" data-mini-modes="orrery">
-        <label for="miniLineageWidth">Line width</label>
+        <label for="miniLineageWidth">Fixed width</label>
         <input class="settings-range" id="miniLineageWidth" type="range" min="0.5" max="4" step="0.1" data-lineage-appearance="width"><output for="miniLineageWidth"></output>
       </div>
       <div class="mini-appearance-range" data-mini-modes="orrery">
@@ -1767,7 +1774,7 @@ function installMiniAppearance(){
     const input=event.target,field=input.dataset?.appearance;
     if(field)applyMiniAppearance({...miniAppearance,[field]:input.type==='checkbox'?input.checked:input.valueAsNumber},true,field);
     const lineageField=input.dataset?.lineageAppearance;
-    if(lineageField&&input.type==='range')
+    if(lineageField&&input.type==='range'&&!input.disabled)
       applyLineageAppearance({...lineageAppearance,[lineageField]:input.valueAsNumber},{persist:true});
   });
   miniAppearancePanel.querySelector('#miniViewOrrery')?.addEventListener('change',event=>{
@@ -1797,12 +1804,15 @@ function installMiniAppearance(){
   miniAppearancePanel.querySelector('#miniMailLinks')?.addEventListener('change',event=>{
     setPanelMailLinks(event.target.value);
   });
-  miniAppearancePanel.querySelector('#miniLineageShape')?.addEventListener('change',event=>{
-    applyLineageAppearance({...lineageAppearance,shape:event.target.value},{persist:true});
+  miniAppearancePanel.addEventListener('change',event=>{
+    const input=event.target,field=input.dataset?.lineageAppearance;
+    if(field&&input.tagName==='SELECT')
+      applyLineageAppearance({...lineageAppearance,[field]:input.value},{persist:true});
   });
   miniAppearancePanel.querySelector('.mini-appearance-reset')?.addEventListener('click',()=>{
     applyMiniAppearance(null,true);
     applyLineageAppearance(null,{persist:true});
+    setLineageBackground(true);
   });
   document.addEventListener('oc:prefs-changed',event=>{
     if(event.detail?.keys?.includes(MINI_APPEARANCE_KEY))applyMiniAppearance(readMiniAppearance());
@@ -4888,6 +4898,7 @@ function syncLineageAppearancePanel(){
     const key=input.dataset.lineageAppearance;
     input.value=lineageAppearance[key];
     if(input.type==='range'){
+      if(key==='width')input.disabled=lineageAppearance.widthMode!=='fixed';
       const text=`${lineageAppearance[key]}${key==='width'?' px':' %'}`;
       input.nextElementSibling.value=text;
       input.setAttribute('aria-valuetext',text);
@@ -4896,6 +4907,7 @@ function syncLineageAppearancePanel(){
 }
 function paintLineageAppearance(target){
   if(!target)return;
+  target.dataset.lineageWidthMode=lineageAppearance.widthMode;
   target.style.setProperty('--lineage-link-width',`${lineageAppearance.width}px`);
   target.style.setProperty('--lineage-background-opacity',lineageAppearance.backgroundOpacity/100);
 }

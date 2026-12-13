@@ -375,12 +375,13 @@ def test_lineage_appearance_previews_and_syncs_both_surfaces(mini_browser):
       const read=()=>[graph,full].map(svg=>{
         const path=svg.querySelector('.lineage-edge[data-child="Helper"]');
         return {d:path.getAttribute('d'),width:getComputedStyle(path).strokeWidth,
-          bg:getComputedStyle(svg.querySelector('.lineage-background')).opacity};
+          vector:getComputedStyle(path).vectorEffect,bg:getComputedStyle(svg.querySelector('.lineage-background')).opacity};
       });
-      const defaults=read();
+      const defaults=read(),defaultDisabled=document.getElementById('miniLineageWidth').disabled;
       change('miniLineageShape','rounded','change');
       const rounded=read();
       const old=graph.querySelector('.lineage-seat');
+      change('miniLineageWidthMode','fixed','change');
       change('miniLineageWidth','2.4');
       change('miniLineageBackgroundOpacity','35');
       const changed=read(),saved=JSON.parse(localStorage.getItem(key));
@@ -388,26 +389,30 @@ def test_lineage_appearance_previews_and_syncs_both_surfaces(mini_browser):
       localStorage.setItem(key,JSON.stringify({shape:'curved',width:3.1,backgroundOpacity:0}));
       document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:[key]}}));
       const synced=read(),values=fields.map(el=>el.value);
+      document.getElementById('miniLineageBackground').click();
       panel.querySelector('.mini-appearance-reset').click();
       const reset=read();
       const resetSaved=JSON.parse(localStorage.getItem(key));
+      const resetDisabled=document.getElementById('miniLineageWidth').disabled;
+      const resetBackground=document.getElementById('miniLineageBackground').checked;
       OrreryRail.closeMiniAppearance();
       setMiniViewMode('network');
       const hidden=fields.every(el=>el.closest('[data-mini-modes]').hidden);
-      return {defaults,rounded,changed,saved,sameNode,synced,values,reset,resetSaved,hidden,
+      return {defaults,defaultDisabled,rounded,changed,saved,sameNode,synced,values,reset,resetSaved,resetDisabled,resetBackground,hidden,
         syncedKey:OrreryPrefs.synced(key)};
     })()""")
     for row in result['defaults']:
-        assert ' L' in row['d'] and 'C' not in row['d'] and 'Q' not in row['d']
-        assert row['width'] == '1.5px' and row['bg'] == '1'
+        assert 'C' in row['d'] and 'Q' not in row['d']
+        assert row['width'] == '3.4px' and row['vector'] == 'none' and row['bg'] == '1'
     assert all('Q' in row['d'] for row in result['rounded'])
-    assert all(row['width'] == '2.4px' and row['bg'] == '0.35' for row in result['changed'])
+    assert all(row['width'] == '2.4px' and row['vector'] == 'non-scaling-stroke' and row['bg'] == '0.35' for row in result['changed'])
     assert result['sameNode']
-    assert result['saved'] == {'shape':'rounded','width':2.4,'backgroundOpacity':35}
+    assert result['saved'] == {'shape':'rounded','widthMode':'fixed','width':2.4,'backgroundOpacity':35}
     assert all('C' in row['d'] and row['width']=='3.1px' and row['bg']=='0' for row in result['synced'])
-    assert result['values'] == ['curved','3.1','0']
+    assert result['values'] == ['curved','fixed','3.1','0']
     assert result['reset'] == result['defaults']
-    assert result['resetSaved'] == {'shape':'orthogonal','width':1.5,'backgroundOpacity':100}
+    assert result['resetSaved'] == {'shape':'curved','widthMode':'standard','width':1.5,'backgroundOpacity':100}
+    assert result['defaultDisabled'] and result['resetDisabled'] and result['resetBackground']
     assert result['hidden'] and result['syncedKey']
 
 
@@ -422,6 +427,9 @@ def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_brows
       OC.lineageParent.clear();
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
       setMiniViewMode('orrery');
+      const widthMode=document.getElementById('miniLineageWidthMode');
+      widthMode.value='fixed';
+      widthMode.dispatchEvent(new Event('change',{bubbles:true}));
       setMiniMailLinks('recent');
       document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
         {sender:'A',recipients:['B','C'],ts:Date.now()},
@@ -538,6 +546,9 @@ def test_idle_lineage_mail_is_visible_for_all_delivered_pairs(mini_browser):
       OC.lineageParent.clear();
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
       setMiniViewMode('orrery');
+      const widthMode=document.getElementById('miniLineageWidthMode');
+      widthMode.value='fixed';
+      widthMode.dispatchEvent(new Event('change',{bubbles:true}));
       setMiniMailLinks('recent');
       const originalFetch=window.fetch;
       window.fetch=(url,...args)=>url==='/telemetry/graph?days=1'

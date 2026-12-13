@@ -178,7 +178,7 @@ function layout(keys,parents,{compact=false,slot=SLOT,mailEdges=[]}={}){
   return {width,height:total,positions,roots,loners,dividerY};
 }
 
-const APPEARANCE_DEFAULTS=Object.freeze({shape:'orthogonal',width:1.5,backgroundOpacity:100});
+const APPEARANCE_DEFAULTS=Object.freeze({shape:'curved',widthMode:'standard',width:1.5,backgroundOpacity:100});
 function normalizeAppearance(saved){
   const range=(key,min,max,step)=>{
     const value=saved?.[key];
@@ -187,6 +187,9 @@ function normalizeAppearance(saved){
   };
   return {
     shape:['orthogonal','rounded','curved'].includes(saved?.shape)?saved.shape:APPEARANCE_DEFAULTS.shape,
+    // Preserve explicit fixed widths saved by the first version of this setting.
+    widthMode:['standard','fixed'].includes(saved?.widthMode)?saved.widthMode:
+      Number.isFinite(saved?.width)?'fixed':APPEARANCE_DEFAULTS.widthMode,
     width:range('width',.5,4,.1),
     backgroundOpacity:range('backgroundOpacity',0,100,1),
   };
@@ -330,7 +333,7 @@ function drawLinks(svgEl,{layer,positions,parents,nameOf,machineOf,shape}){
     if(!from||!to)return;
     layer.appendChild(svgEl('path',{
       class:'lineage-edge',d:linkPath(from,to,shape),fill:'none',
-      stroke:'var(--ink)','stroke-opacity':.86,'stroke-linecap':'round',
+      stroke:'var(--ink)','stroke-opacity':.86,'stroke-width':3.4,'stroke-linecap':'round',
       'data-parent':nameOf(parent),'data-child':nameOf(child),'data-child-key':child,
       'data-cross-machine':machineOf(parent)===machineOf(child)?'0':'1',
     }));
