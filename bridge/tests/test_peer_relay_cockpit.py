@@ -176,6 +176,8 @@ def test_peer_relay_backend_proxy_allowlist_headers_binary_and_errors(monkeypatc
             return web.json_response({"ok": True, "text": "remote pane line 1\nremote pane line 2"})
         if tail in {"view/terminal/commit", "view/terminal/steer"}:
             return web.json_response({"ok": True, "state": "accepted"})
+        if tail == "api/local-inference/action":
+            return web.json_response({"supported": True, "phase": "loading"}, status=202)
         if tail == "api/agent-role":
             payload = json.loads(body)
             role = payload["role"]
@@ -341,10 +343,29 @@ def test_peer_relay_backend_proxy_allowlist_headers_binary_and_errors(monkeypatc
                     assert resp.status == 200
                 assert recorded[-1]["tail"] == "api/edge-messages"
 
+                # Model controls use two exact paths and preserve asynchronous status.
+                async with client.get("/telemetry/peer-relay/host-b/api/local-inference") as resp:
+                    assert resp.status == 200
+                    assert recorded[-1]["tail"] == "api/local-inference"
+                model_payload = {"action": "load", "model": "fixture-model"}
+                async with client.post(
+                    "/telemetry/peer-relay/host-b/api/local-inference/action", json=model_payload,
+                ) as resp:
+                    assert resp.status == 202
+                    assert (await resp.json())["phase"] == "loading"
+                    assert recorded[-1]["origin"] == dash_url
+                    assert json.loads(recorded[-1]["body"]) == model_payload
+
                 # Disallowed paths MUST fail closed with 404 and never reach upstream
                 before_disallowed = len(recorded)
                 for method, bad_path in (
                     ("GET", "/telemetry/peer-relay/host-b/view/spawn-extra"),
+                    ("POST", "/telemetry/peer-relay/host-b/api/local-inference"),
+                    ("HEAD", "/telemetry/peer-relay/host-b/api/local-inference"),
+                    ("GET", "/telemetry/peer-relay/host-b/api/local-inference?model=fixture-model"),
+                    ("POST", "/telemetry/peer-relay/host-b/api/local-inference/action?force=1"),
+                    ("GET", "/telemetry/peer-relay/host-b/api/local-inference/action"),
+                    ("POST", "/telemetry/peer-relay/host-b/api/local-inference/execute"),
                     ("POST", "/telemetry/peer-relay/host-b/view/spawn/status"),
                     ("GET", "/telemetry/peer-relay/host-b/view/push"),
                     ("POST", "/telemetry/peer-relay/host-b/view/push-notify"),
@@ -1100,3 +1121,12 @@ def test_peer_relay_spawn_allowlist_and_timeout():
     assert ob.peer_relay_timeout("GET", "view/spawn") == 35
     assert ob.peer_relay_timeout("POST", "view/spawn/status") == 35
     assert ob.peer_relay_timeout("POST", "view/terminal/commit") == 35
+
+
+def test_local_inference_relay_timeout_and_static_assets():
+    import orrery_backend as ob
+
+    assert ob.peer_relay_timeout("GET", "api/local-inference") == 5
+    assert ob.peer_relay_timeout("POST", "api/local-inference/action") == 35
+    assert ob.PUBLIC_FILES["/local_inference.js"] == "local_inference.js"
+    assert ob.PUBLIC_FILES["/local_inference.css"] == "local_inference.css"

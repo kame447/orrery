@@ -333,6 +333,7 @@ PEER_RELAY_SPAWN_TIMEOUT_SECONDS = 100
 PEER_RELAY_GET_TAILS = frozenset({
     "api/edge-messages",
     "api/machine-resources",
+    "api/local-inference",
     "view/history",
     "view/conversation",
     "view/conversation/preview",
@@ -351,6 +352,7 @@ PEER_RELAY_GET_TAILS = frozenset({
 PEER_RELAY_POST_TAILS = frozenset({
     "api/agent-role",
     "api/machine-resources/browsers/close",
+    "api/local-inference/action",
     "view/conversation/document",
     "view/terminal/capability",
     "view/terminal/targets",
@@ -374,7 +376,7 @@ PEER_RELAY_POST_TAILS = frozenset({
 
 def peer_relay_timeout(method: str, tail: str) -> int:
     """Keep resource reads within the cockpit's polling window."""
-    if method in {"GET", "HEAD"} and tail == "api/machine-resources":
+    if method in {"GET", "HEAD"} and tail in {"api/machine-resources", "api/local-inference"}:
         return 5
     return (
         PEER_RELAY_SPAWN_TIMEOUT_SECONDS
@@ -4646,6 +4648,10 @@ def _validate_peer_relay_target(request: web.Request) -> tuple[str, str] | None:
     machine, tail = parts
     if not PEER_RELAY_MACHINE_RE.fullmatch(machine):
         return None
+    if tail in {"api/local-inference", "api/local-inference/action"} and "?" in request.raw_path:
+        return None
+    if tail == "api/local-inference" and request.method != "GET":
+        return None
     if request.method in {"GET", "HEAD"}:
         if tail not in PEER_RELAY_GET_TAILS:
             return None
@@ -7638,6 +7644,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
     "protected_folders.js", "context_rotation.js", "travel_mode.js",
     "machine_resources.js", "machine_resources.css",
+    "local_inference.js", "local_inference.css",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
