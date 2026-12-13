@@ -608,8 +608,30 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
       ++usagePollGeneration;pollUsage=async()=>{};usageHidden=new Set();usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
       const h=()=>document.querySelector('#usageBtn .up-codex-group');
       const first=h().querySelector('b').textContent, title=h().title;
-      const missing=document.querySelector('#usageDials [data-account="codex"][data-period="5h"] .up-bar-when').textContent;
-      usageData.providers[0].plan_type='plus';renderUsagePill();
-      return {first,title: title.includes('Pro 100, 10×')&&title.includes('Researchers Plus, 1× assumed'),missing,changed:h().querySelector('b').textContent};
+      const row=()=>document.querySelector('#usageDials [data-account="codex"][data-period="5h"]');
+      const missing=!row();
+      usageData.providers[0].plan_type='plus';renderUsagePill();renderUsagePopover();
+      return {first,title: title.includes('Pro 100, 10×')&&title.includes('Researchers Plus, 1× assumed'),missing,plusMissing:row().querySelector('.up-bar-when').textContent,changed:h().querySelector('b').textContent};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'first':'52%','title':True,'missing':'N/A','changed':'74%'}
+    assert result == {'first':'52%','title':True,'missing':True,'plusMissing':'N/A','changed':'74%'}
+
+
+def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      ++usagePollGeneration;pollUsage=async()=>{};usageHidden=new Set();
+      const week={id:'weekly',label:'7d',remaining_percent:85,window_seconds:604800};
+      const five={id:'5h',label:'5h',remaining_percent:90,window_seconds:18000};
+      const lab={provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:[five,week]};
+      const check=(plan_type,status,windows)=>{
+        usageData={providers:[{provider:'codex',plan_type,status,windows},lab]};renderUsagePopover();
+        const row=document.querySelector('#usageDials [data-account="codex"][data-period="5h"]');
+        return row?row.querySelector('.up-bar-when').textContent:null;
+      };
+      return {pro:['prolite','pro','promax'].map(p=>check(p,'ok',[week])),reported:check('prolite','ok',[five,week]),failed:check('prolite','unavailable',[]),stale:check('prolite','stale',[week]),unknown:check(null,'ok',[week])};
+    })()""")
+    assert result['pro'] == [None, None, None]
+    assert result['reported'] is not None
+    assert result['failed'] == 'Unknown'
+    assert result['stale'] == 'Unknown'
+    assert result['unknown'] == 'N/A'

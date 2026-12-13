@@ -8112,15 +8112,20 @@ function usageCodexGroupRow(accounts){
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
   for(const [label,seconds] of periods){
-    for(const [i,prov] of accounts.entries()){
+    let first=true;
+    for(const prov of accounts){
       const reading=usageCodexReading(prov),found=usageMainWindows(prov).find(w=>w.window_seconds===seconds||w.label===label);
+      // A successful Pro reading without a 5h limit does not need a placeholder.
+      // Preserve any reported window, and never hide a failed account read.
+      if(label==='5h'&&!found&&prov.status==='ok'&&reading.bind&&!reading.previous
+        &&['prolite','pro','promax'].includes(prov.plan_type))continue;
       if(found)used.get(prov.provider).add(found);
       const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
       const accountLabel=usageCodexAccountLabel(prov.provider);
       const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
       row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
       if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
-      if(!i)row.classList.add('up-bar-period-start');bars.appendChild(row);
+      if(first){row.classList.add('up-bar-period-start');first=false;}bars.appendChild(row);
     }
   }
   for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
