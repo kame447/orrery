@@ -4648,6 +4648,10 @@ def _validate_peer_relay_target(request: web.Request) -> tuple[str, str] | None:
     machine, tail = parts
     if not PEER_RELAY_MACHINE_RE.fullmatch(machine):
         return None
+    if tail in {"api/local-inference", "api/local-inference/action"} and "?" in request.raw_path:
+        return None
+    if tail == "api/local-inference" and request.method != "GET":
+        return None
     if request.method in {"GET", "HEAD"}:
         if tail not in PEER_RELAY_GET_TAILS:
             return None

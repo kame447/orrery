@@ -361,6 +361,9 @@ def test_peer_relay_backend_proxy_allowlist_headers_binary_and_errors(monkeypatc
                 for method, bad_path in (
                     ("GET", "/telemetry/peer-relay/host-b/view/spawn-extra"),
                     ("POST", "/telemetry/peer-relay/host-b/api/local-inference"),
+                    ("HEAD", "/telemetry/peer-relay/host-b/api/local-inference"),
+                    ("GET", "/telemetry/peer-relay/host-b/api/local-inference?model=fixture-model"),
+                    ("POST", "/telemetry/peer-relay/host-b/api/local-inference/action?force=1"),
                     ("GET", "/telemetry/peer-relay/host-b/api/local-inference/action"),
                     ("POST", "/telemetry/peer-relay/host-b/api/local-inference/execute"),
                     ("POST", "/telemetry/peer-relay/host-b/view/spawn/status"),
