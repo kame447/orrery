@@ -693,7 +693,7 @@
   .usage-popover .up-track{fill:none;stroke:rgb(var(--theme-ink-rgb) / .13);stroke-width:4.5}
   .usage-popover .up-arc{fill:none;stroke:var(--usage-accent);stroke-width:4.5;stroke-linecap:round;
     stroke-dasharray:var(--arc,0) 100;transition:stroke-dasharray .55s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--usage-accent);
+  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--ink);
     font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum","tnum"}
   .usage-popover .up-num i{font-style:normal;font-size:9px;color:inherit;margin-left:1px}
   .usage-popover .up-num.up-glyph{font-size:16px;color:var(--ink-dim)}
@@ -728,7 +728,7 @@
     stroke-width:1.1;stroke-linejoin:round}
   .usage-popover .up-bar-meter b{position:absolute;inset:0 auto 0 0;width:calc(var(--v,0) * 1%);
     border-radius:2px;background:var(--usage-accent);transition:width .5s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .up-bar-pct{text-align:right;color:var(--usage-accent);font-variant-numeric:tabular-nums}
+  .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
   .usage-popover .up-bar:is(.up-previous,.up-unknown) .up-bar-when{color:var(--ink-dim)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
@@ -2892,15 +2892,16 @@ function resolveJump(agentName,sessionNames,readyNames,requestingNames,sessionPa
 function normalizeSearchText(value){
   return String(value==null?'':value).trim().toLocaleLowerCase();
 }
-function rosterNameMatches(name,query,agents){
+function rosterNameMatches(name,query,a){
   const needle=normalizeSearchText(query);
   if(!needle)return true;
-  const a=(agents||[]).find(x=>x&&x.name===name);
   // Search and paint consume the same descriptor. Latest inbox subjects stay
   // out: assignments, completion reports, and reservation mail are mixed.
   const descriptor=a&&a.descriptor;
   const hay=descriptor&&Array.isArray(descriptor.tokens)?descriptor.tokens.join(' '):name;
-  return normalizeSearchText(hay).includes(needle);
+  if(normalizeSearchText(hay).includes(needle))return true;
+  return Boolean(a&&[a.model,a.model_id,a.model_raw,a.provider,a.program]
+    .some(value=>normalizeSearchText(value).includes(needle)));
 }
 // A validated unended native launch is presence, not OS liveness.
 function isUnobservedNativeAgent(agent){
@@ -6260,6 +6261,19 @@ function closeDesktopPane(){
   }
   return true;
 }
+function closeAllDesktopPanes(){
+  if(!sessionGroups.size&&!paneWindows.size&&!remoteTabs.size&&!splitSessions.length&&!pendingJump)return;
+  // Clear split and pending focus first so removing a tab cannot attach the next one.
+  replaceSplitSessions([]);splitVisible=false;focusedSplitSession=null;
+  pendingJump=null;pendingJumpReader=false;
+  activeId=null;activeRemoteSession=null;paneWindowSelection=null;terminalLessAgent=null;
+  resetHead();
+  for(const session of paneWindows.keys())returnPaneSession(session,{redock:false});
+  for(const key of remoteTabs.keys())closeRemoteTab(key);
+  // Remote tabs shared the group map. Only local sessions remain, one per tab.
+  for(const session of sessionGroups.keys())detachSession(session,true);
+  renderStage();
+}
 function closeSessionPanes(session,deferFocus=false,{render=true}={}){
   const ids=[...panes.entries()].filter(([,p])=>p.session===session).map(([id])=>id);
   const lostActive=ids.includes(activeId);
@@ -7118,7 +7132,7 @@ function renderPaneOutChip(session){
     ?`${session} is floating over the cockpit — click to bring it forward`
     :`${session} is in its own window — click to bring it forward`;
 }
-function returnPaneSession(session,{close=true}={}){
+function returnPaneSession(session,{close=true,redock=true}={}){
   const entry=paneWindows.get(session);if(!entry)return;
   discardPanePrompt(session);
   paneWindows.delete(session);
@@ -7135,8 +7149,9 @@ function returnPaneSession(session,{close=true}={}){
     else if(invoke)invoke('close_pane_window',{session}).catch(()=>postPaneMessage({type:'close',session}));
     else postPaneMessage({type:'close',session});
   }
-  manualDetached.delete(session);
   refreshHeaderStats();
+  if(!redock)return; // takeSessionOut already marked it manually detached.
+  manualDetached.delete(session);
   takeBackPaneDraft(session);
   if(availableSessions.has(session))jumpToSessionTarget(session);
 }
@@ -7424,7 +7439,10 @@ if(soloSession){
   }
 }else{
   postPaneMessage({type:'hello'});
-  if(appInvoke())window.orreryCloseActivePane=closeDesktopPane;
+  if(appInvoke()){
+    window.orreryCloseActivePane=closeDesktopPane;
+    window.orreryCloseAllPanes=closeAllDesktopPanes;
+  }
   const tauriEvents=window.__TAURI__&&window.__TAURI__.event;
   if(tauriEvents&&typeof tauriEvents.listen==='function'){
     tauriEvents.listen('orrery://pane-window-closed',event=>{
@@ -7588,7 +7606,7 @@ function connect(){
 let reconnectTimer=null;
 function scheduleReconnect(){clearTimeout(reconnectTimer);reconnectTimer=setTimeout(connect,1500);}
 
-window.addEventListener('resize',scheduleFit);
+window.addEventListener('resize',()=>{scheduleFit();promptCard.requestMeasure();});
 window.addEventListener('resize',queueTabOverflow);
 window.addEventListener('resize',positionLayoutPicker);
 tabsEl.addEventListener('scroll',updateTabOverflow,{passive:true});
@@ -7878,11 +7896,13 @@ function renderUsagePill(){
       +(countdown?`, resets in ${countdown}`:'')
       +(prov.status==='stale'&&bind.value_status!=='previous'?`, stale${prov.observed_at?', last read '+usageClock(prov.observed_at):''}`:'')
       :(unknown?'current value unknown':prov?usageProviderReason(prov,'unavailable'):'waiting for update');
+    const paceNote=paintUsagePaceTail(slot,bind,stale);
+    slot.title+=paceNote;
     for(const w of windows){
       if(w!==bind&&(usagePrevious(w,stale)||!usageHasValue(w)))slot.title+='\n'+usageWindowTitle(w,stale);
     }
     if(!slot.hidden)values.push(name+' '+(unknown&&!bind?'current value unknown':b.textContent)
-      +(previous?', previous value':''));
+      +(previous?', previous value':'')+paceNote);
   }
   setAttr(pill,'aria-label',values.length?'Usage left. '+values.join(', '):'Usage left');
 }
@@ -7961,6 +7981,19 @@ function usageWindowPace(w,stale){
 function usagePaceSummary(pace){
   const d=Math.round(pace.delta)||0;
   return `${d>=0?'+':''}${d}% vs pace`;
+}
+function paintUsagePaceTail(slot,w,stale){
+  slot.querySelector('.up-pace-tail')?.remove();
+  const pace=w&&usageWindowPace(w,stale);
+  if(!pace||pace.delta>-3)return '';
+  // The meter starts at noon and runs clockwise. Draw only the shortfall.
+  const start=(pace.pacePct+pace.delta)*3.6-90;
+  slot.querySelector('.up-meter').insertAdjacentHTML('beforeend',
+    `<g class="up-pace-tail"><circle cx="14" cy="14" r="11.5" transform="rotate(${start} 14 14)" `
+    +`pathLength="100" stroke-dasharray="${-pace.delta} 100" stroke="var(--ink)" stroke-opacity=".55" stroke-width="1"/>`
+    +`<circle transform="rotate(${pace.pacePct*3.6} 14 14)" cx="14" cy="2.5" r="2.05" `
+    +`fill="var(--ink)" stroke="var(--panel)" stroke-width=".8"/></g>`);
+  return ', '+usagePaceSummary(pace);
 }
 function usageDialCaretMarkup(pacePct){
   const r=22,ro=r+6.2,a=pacePct/100*2*Math.PI;
@@ -9045,9 +9078,9 @@ function reconcileBulkSelection(agents){
   }
   refreshBulkTileStates();updateRosterBulkUI();
 }
-async function postBulkAgentAction(action,body){
+async function postBulkAgentAction(action,body,headers={}){
   const response=await fetch(action==='session-action'?'/telemetry/session-action':`/api/${action}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+    method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),
   });
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result?.ok){
@@ -9067,8 +9100,7 @@ function sessionExitBody(name,agent){
   }
   return body;
 }
-function beginAgentExit(name){
-  const agent=currentAgentNamed(name);
+function beginAgentExit(name,agent=currentAgentNamed(name)){
   if(!agent||pendingAgentAction(name))return null;
   const action={original:agent};
   action.settled=new Promise(resolve=>{action.settle=resolve;});
@@ -9140,7 +9172,7 @@ function observeNetworkExits(view,fetchInFrame){
     if(!action)return fetchInFrame(input,options);
     unresolved.set(action,name);
     const body=JSON.parse(options.body);
-    options={...options,body:JSON.stringify({...sessionExitBody(name,action.original),...body})};
+    options={...options,headers:{...options.headers,Prefer:'respond-async'},body:JSON.stringify({...sessionExitBody(name,action.original),...body})};
     try{
       const release=await beginBackendOperation('exit');
       void action.settled.finally(release);
@@ -9223,19 +9255,23 @@ async function runBulkExit(){
     bulkActionBusy=null;updateRosterBulkUI();showToast(error.message,true);return;
   }
   const exits=names.map(name=>[name,beginAgentExit(name)]);
-  void Promise.all(exits.map(([,action])=>action?.settled)).finally(release);
   let accepted=0,failed=0;
   const failures=[];
-  for(const [name,action] of exits){
-    try{
-      await postBulkAgentAction('exit',sessionExitBody(name,action?.original));
-      waitForAgentToLeaveRoster(name,action);
-      accepted+=1;
-    }catch(error){
-      clearAgentExit(name,action);
-      failed+=1;failures.push(`${name}: ${String(error&&error.message||error)}`);
+  const pending=exits.values();
+  async function worker(){
+    for(const [name,action] of pending){
+      try{
+        if(!action)throw new Error('The agent is unavailable or already changing');
+        await postBulkAgentAction('exit',sessionExitBody(name,action.original),{Prefer:'respond-async'});
+        waitForAgentToLeaveRoster(name,action);
+        accepted+=1;
+      }catch(error){
+        if(action)clearAgentExit(name,action);
+        failed+=1;failures.push(`${name}: ${String(error&&error.message||error)}`);
+      }
     }
   }
+  await Promise.all(Array.from({length:Math.min(3,exits.length)},worker)).finally(release);
   for(const peer of peers){
     const label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
     try{
@@ -9422,8 +9458,9 @@ function applyRosterFilter(animate=false,positions=null){
   let shown=0;
   const byName=new Map((currentAgents||[]).map(a=>[a.name,a]));
   tiles.forEach((el,name)=>{
-    const visible=rosterNameMatches(name,query,currentAgents)
-      &&(!needOnly||agentNeedsYou(byName.get(name)));
+    const agent=byName.get(name);
+    const visible=rosterNameMatches(name,query,agent)
+      &&(!needOnly||agentNeedsYou(agent));
     el.classList.toggle('filtered-out',!visible);
     if(visible)shown+=1;
   });
@@ -11622,7 +11659,7 @@ function finishSharedPermissionRestart(name,operation,result){
     reconnectPermissionRestartTab(name,restart);
   }else finishPermissionRestart(name,{failed:true});
 }
-function observeSharedSessionActions(progress){
+function observeSharedSessionActions(progress,liveByName){
   const active=progress?.active||{},outcomes=progress?.outcomes||{};
   for(const [name,phase] of Object.entries(active)){
     if(phase==='restarting'){beginSharedPermissionRestart(name);continue;}
@@ -11653,10 +11690,22 @@ function observeSharedSessionActions(progress){
       },Math.ceil(remaining)+1);
     }
   }
+  // A fast POST can finish between roster updates in another window.
+  for(const [name,outcome] of Object.entries(outcomes)){
+    if(outcome.result!=='sent'||active[name]||pendingAgentAction(name))continue;
+    const agent=liveByName.get(name);
+    if(!agent||(outcome.session_action_revision&&outcome.session_action_revision!==agent.session_action_revision))continue;
+    const exit=beginAgentExit(name,agent);
+    if(exit)exit.shared=true;
+  }
   for(const [name,action] of pendingAgentExits){
-    if(!action.shared||action.accepted||active[name]==='exiting')continue;
-    if(outcomes[name]?.result==='exited')waitForAgentToLeaveRoster(name,action);
-    else clearAgentExit(name,action,{repaint:false});
+    if(!action.shared||active[name]==='exiting')continue;
+    // Use the server's 30s outcome lifetime for shared sends. The current
+    // roster pass already checks departure, so no extra poll or timer.
+    if(outcomes[name]?.result==='sent')action.accepted=true;
+    else if(outcomes[name]?.result==='exited'){
+      if(!action.accepted)waitForAgentToLeaveRoster(name,action);
+    }else clearAgentExit(name,action,{repaint:false});
   }
 }
 function rosterAnswerIncomplete(answer){
@@ -11784,8 +11833,8 @@ async function pollAgents(){
       pendingLaunch:spawnLaunching&&!(spawnLaunchName&&
         d.agents.some(agent=>agent&&agent.name===spawnLaunchName))});
     liveRosterAgents=rosterRows.filter(isVisibleRosterAgent).map(prepareRosterRow);
-    observeSharedSessionActions(d.session_actions);
     const liveByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
+    observeSharedSessionActions(d.session_actions,liveByName);
     const finishedNames=new Set(finishedExits.size
       ?d.agents.filter(agent=>agent.category==='finished').map(agent=>agent.name):[]);
     const completed=[];
@@ -14374,8 +14423,9 @@ function remoteSpawnCatalogProblem(response,data){
   if(!response.ok){
     switch(data?.error){
       case 'mobile_relay_unavailable':return 'Remote launch relay is not configured or running. Check Phone access on that machine.';
-      case 'launch_disabled':return 'Remote launch is disabled. Check Send from phone on that machine.';
+      case 'launch_disabled':return 'Send from phone is disabled or that machine is running an outdated version of Telemetry.';
       case 'peer_relay_unavailable':return 'Cannot reach the peer relay. Check the machine connection and retry.';
+      case 'peer_relay_timeout':return 'The peer relay timed out. Please retry.';
       case 'dashboard_unavailable':return 'The remote dashboard is unavailable. Check Telemetry on that machine.';
       case 'launch_unavailable':return 'Remote launch service is unavailable. Check the Cockpit backend on that machine.';
       case 'request_denied':return 'Remote launch was denied by the target machine. Check its access settings.';
