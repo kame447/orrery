@@ -138,3 +138,56 @@ def test_scheduler_uses_local_explicit_arguments(tmp_path, monkeypatch):
     assert plist["StartInterval"] == 300
     assert plist["ProgramArguments"][-3:] == ["--restart", "desktop", "--apply"]
     assert logs.is_relative_to(tmp_path)
+
+
+def test_status_report_omits_paths_and_dry_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    args = Namespace(apply=False)
+    sync.report(args, "deferred", current={"cockpit": A, "telemetry": B})
+    assert not sync.status_path().exists()
+    args.apply = True
+    sync.report(args, "deferred", current={"cockpit": A, "telemetry": B},
+                target={"cockpit": C, "telemetry": D}, manifest=manifest(),
+                running=A, reason="live agent sessions exist; update deferred")
+    data = json.loads(sync.status_path().read_text())
+    assert data["status"] == "deferred"
+    assert data["installed"]["cockpit"] == A and data["released"]["telemetry"] == D
+    assert data["running_cockpit"] == A
+    assert data["repositories"] == {"cockpit": CORE, "telemetry": TELEMETRY}
+    assert "root" not in data
+    sync.report(args, "current", current={"cockpit": C, "telemetry": D},
+                target={"cockpit": C, "telemetry": D}, running=C)
+    assert sync.read_state(sync.status_path())["repositories"] == data["repositories"]
+
+
+def test_settings_status_distinguishes_missing_stale_mismatched_and_verified():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is unavailable")
+    js = Path(__file__).resolve().parents[1] / "fleet_sync_status.js"
+    subprocess.run([node, "-e", """
+const assert=require('node:assert/strict');
+const {normalize,compareRelease,machines}=require(process.argv[1]);
+const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40);
+const row={schema:1,status:'current',checked_at:1000,running_cockpit:a,
+  installed:{cockpit:a,telemetry:b},released:{cockpit:a,telemetry:b}};
+const state=normalize(row,1000);
+assert.equal(state.label,'Synced');
+assert.equal(normalize({...row,running_cockpit:c},1000).label,'Not verified');
+assert.equal(normalize({...row,checked_at:1},1000).label,'Status stale');
+assert.equal(normalize(null,1000),null);
+assert.equal(normalize({...row,reason:'<script>unsafe</script>'},1000).reason,null);
+assert.equal(compareRelease(state,normalize({...row,released:{cockpit:c,telemetry:b}},1000)),true);
+assert.equal(compareRelease(state,state),false);
+const peers=machines({configured:true,machines:[{name:'Mac',isLocal:true},
+  {name:'Lab',peer_id:'lab',connection:{state:'offline'}},
+  {name:'Legacy',peer_id:'legacy'},{name:'Invalid',peer_id:'../invalid'}]});
+assert.equal(peers.length,4);
+assert.equal(peers[0].url,'/api/machine-resources');
+assert.equal(peers[1].offline,true);
+assert.equal(peers[2].url,'/telemetry/peer-relay/legacy/api/machine-resources');
+assert.equal(peers[3].url,null);
+assert.equal(machines({synthetic:true,machines:[{name:'fake'}]}).length,1);
+""", str(js)], check=True)

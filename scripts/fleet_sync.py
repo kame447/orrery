@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import urllib.error
 
 from fleet_release import COMMIT, RELEASE_BRANCH, RELEASE_FILE, REPOSITORY, validate_manifest
 
@@ -147,17 +148,52 @@ def installed_root():
     return Path(json.loads((home / "install-state.json").read_text())["repo_root"]).resolve()
 
 
+def status_path():
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "orrery/fleet/status.json"
+
+
+def report(args, status, *, current=None, target=None, manifest=None, running=None, reason=None):
+    """Machine-level public display data; never include local paths or raw errors."""
+    if not args.apply:
+        return
+    path = status_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        previous = read_state(path)
+    except (OSError, ValueError):
+        previous = {}
+    if not isinstance(previous, dict):
+        previous = {}
+    def repo(name):
+        row = (manifest or {}).get(name, {})
+        return row.get("repository")
+    data = {"schema": 1, "status": status, "checked_at": int(time.time()),
+            "installed": current if current is not None else previous.get("installed"),
+            "released": target if target is not None else previous.get("released"),
+            "running_cockpit": running,
+            "repositories": ({key: repo(key) for key in ("cockpit", "telemetry")}
+                             if manifest is not None else previous.get("repositories")),
+            "reason": reason}
+    write_state(path, **data)
+
+
 def run(args, state_path):
     root = args.cockpit_root.resolve()
     telemetry = installed_root()
     current = {"cockpit": git(root, "rev-parse", "HEAD"), "telemetry": git(telemetry, "rev-parse", "HEAD")}
     state = read_state(state_path)
+    args.status_current = current
+    args.status_target = state.get("target")
+    args.status_manifest = None
+    args.status_running = None
     if args.apply and state.get("status") in {"updating", "failed"} and not args.retry:
         raise Deferred("previous update needs operator review; use --retry only after resolving it")
     # A completed installer followed by a delayed restart must finish that
     # release before attempting a newer pair.
     if args.apply and state.get("status") == "pending_restart":
         target = state["target"]
+        args.status_target = target
+        report(args, "pending_restart", current=current, target=target)
         if current != target:
             raise ValueError("checkouts changed while a restart was pending")
         try:
@@ -169,21 +205,35 @@ def run(args, state_path):
             write_state(state_path, **{**state, "status": "failed", "error": str(exc)})
             raise
         write_state(state_path, status="current", target=target, previous=state["previous"])
+        report(args, "current", current=target, target=target, running=target["cockpit"])
         print("Fleet revision is running:", json.dumps(target))
         return
-    manifest = release_for(root, telemetry, args.cockpit_remote, args.telemetry_remote)
+    try:
+        manifest = release_for(root, telemetry, args.cockpit_remote, args.telemetry_remote)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise Deferred("No fleet release published yet") from exc
+        raise Deferred("Fleet release check unavailable") from exc
+    except (OSError, TimeoutError) as exc:
+        raise Deferred("Fleet release check unavailable") from exc
     target = {key: manifest[key]["commit"] for key in current}
+    args.status_target = target
+    args.status_manifest = manifest
     print(json.dumps({"installed": current, "released": target}, indent=2))
     if not args.apply:
         return
     if (current == target and state.get("status") == "current"
             and state.get("target") == target):
-        if local_health(args.port, root)["commit"] != target["cockpit"]:
+        args.status_running = local_health(args.port, root)["commit"]
+        if args.status_running != target["cockpit"]:
             write_state(state_path, status="pending_restart", target=target, previous=state.get("previous", current))
             raise Deferred("running cockpit is behind its installed revision")
         check_dashboard(args.telemetry_port)
+        report(args, "current", current=current, target=target, manifest=manifest,
+               running=args.status_running)
         return
     health = local_health(args.port, root)
+    args.status_running = health["commit"]
     if health["commit"] != current["cockpit"]:
         raise Deferred("existing cockpit update is not yet running")
     require_idle(args.port)
@@ -197,12 +247,17 @@ def run(args, state_path):
     # the process is interrupted, stop automatic retries; rollback of an
     # installed database or service is not safe as a blind Git reset.
     write_state(state_path, status="updating", target=target, previous=current)
+    report(args, "updating", current=current, target=target, manifest=manifest,
+           running=args.status_running)
     try:
         subprocess.run(update, check=True, env={**os.environ, "ORRERY_COCKPIT_ROOT": str(root)})
         actual = {"cockpit": git(root, "rev-parse", "HEAD"), "telemetry": git(telemetry, "rev-parse", "HEAD")}
         if actual != target or installed_root() != telemetry:
             raise RuntimeError("installer did not leave the exact selected revisions")
         write_state(state_path, status="pending_restart", target=target, previous=current)
+        args.status_current = target
+        report(args, "pending_restart", current=target, target=target, manifest=manifest,
+               running=args.status_running)
         restart_cockpit(args, root, target["cockpit"])
         check_dashboard(args.telemetry_port)
     except Deferred:
@@ -211,6 +266,7 @@ def run(args, state_path):
         write_state(state_path, status="failed", target=target, previous=current, error=str(exc))
         raise
     write_state(state_path, status="current", target=target, previous=current)
+    report(args, "current", current=target, target=target, manifest=manifest, running=target["cockpit"])
 
 
 def main():
@@ -241,7 +297,18 @@ def main():
         try:
             run(args, directory / "state.json")
         except Deferred as exc:
+            # Only our fixed human-readable Deferred messages enter the shared status.
+            report(args, "deferred", current=getattr(args, "status_current", None),
+                   target=getattr(args, "status_target", None),
+                   manifest=getattr(args, "status_manifest", None),
+                   running=getattr(args, "status_running", None), reason=str(exc))
             print("Fleet update deferred:", exc)
+        except Exception:
+            report(args, "failed", current=getattr(args, "status_current", None),
+                   target=getattr(args, "status_target", None),
+                   manifest=getattr(args, "status_manifest", None),
+                   reason="Update check failed; see local scheduler log")
+            raise
 
 
 if __name__ == "__main__":

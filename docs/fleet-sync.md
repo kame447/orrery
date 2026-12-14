@@ -47,3 +47,15 @@ Telemetry の実行中バイナリのコミットは現在 API が返さない�
 停止時は Linux の `systemctl --user disable --now orrery-fleet-sync.timer` を使います
 （進行中の service は停止しません）。macOS は更新処理が終了したことをログで
 確認してから LaunchAgent を unload してください。
+
+## 同期状態の表示
+
+Settings → Orrery → Fleet sync から、登録済みマシンごとの最終確認結果を閲覧できます。
+Cockpit は稼働中の SHA、Telemetry はインストール済み SHA を配布対象と比較します。
+自動同期を実行したマシンの状態は `~/.local/state/orrery/fleet/status.json`
+（XDG_STATE_HOME が設定されていればその配下）に保存されます。
+マシンごとに1つのスケジューラを設定してください。
+古い Telemetry、スケジューラ未設定、通信できないマシンは同期済みとは表示しません。
+15分を超える最終確認結果には古い状態である旨を表示します。
+設定画面の表示中だけ60秒ごとに読み取り、Refresh で手動再取得できます。
+表示は確認専用で、peer への更新指示を行うものではありません。

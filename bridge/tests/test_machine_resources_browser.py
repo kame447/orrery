@@ -509,3 +509,36 @@ def test_peer_sections_and_close_are_scoped_to_the_machine(cockpit):
     assert telemetry.peer_close_requests == [{"id": "fixture-browser-1"}] * 2
     assert page.js(f"Boolean(document.querySelector({json.dumps(local_close)}))")
     assert not page.js(f"Boolean(document.querySelector({json.dumps(PEER_CLOSE)}))")
+
+
+def test_fleet_sync_settings_show_verified_deferred_and_unreported_machines(cockpit, monkeypatch):
+    import time
+    telemetry, page, url = cockpit
+    telemetry.peers = True
+    a, b, c = ("a" * 40, "b" * 40, "c" * 40)
+    base = {"schema": 1, "status": "current", "checked_at": int(time.time()),
+            "running_cockpit": a,
+            "installed": {"cockpit": a, "telemetry": b},
+            "released": {"cockpit": a, "telemetry": b},
+            "repositories": {"cockpit": "example/core", "telemetry": "example/telemetry"}}
+    local = telemetry.resources
+    remote = telemetry.peer_resources
+    monkeypatch.setattr(telemetry, "resources", lambda: {**local(), "fleet_sync": base})
+    deferred = {**base, "status": "deferred", "running_cockpit": c,
+                "installed": {"cockpit": c, "telemetry": b},
+                "reason": "live agent sessions exist; update deferred"}
+    monkeypatch.setattr(telemetry, "peer_resources", lambda: {**remote(), "fleet_sync": deferred})
+    navigate_cockpit(page, url)
+    page.wait("document.querySelector('[data-block=orrery]') && window.OC?.peer?.enabled()", timeout=60)
+    page.js("document.getElementById('settingsPopover').showPopover()")
+    page.click('[data-block=orrery]')
+    page.wait("document.querySelector('[data-fleet-machine=local]')?.innerText.includes('Synced')", timeout=30)
+    page.wait("document.querySelector('[data-fleet-machine=fixture-route]')?.innerText.includes('Deferred')", timeout=30)
+    row = page.js("document.querySelector('[data-fleet-machine=fixture-route]').innerText")
+    assert "Live agent sessions" in row
+    assert "cccccccc" in row and "aaaaaaaa" in row
+    assert "example/core" in row
+    page.wait("document.querySelector('[data-fleet-machine=fixture-unavailable]')?.innerText.includes('Unavailable')", timeout=30)
+    monkeypatch.setattr(telemetry, "peer_resources", lambda: {k: v for k, v in remote().items() if k != "fleet_sync"})
+    page.click("#fleetSyncRefresh")
+    page.wait("document.querySelector('[data-fleet-machine=fixture-route]')?.innerText.includes('Not reported')", timeout=30)

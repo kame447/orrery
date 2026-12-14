@@ -54,3 +54,16 @@ To stop scheduling on Linux, run
 `systemctl --user disable --now orrery-fleet-sync.timer` (this does not stop
 an in-progress service). On macOS, confirm in the logs that any update has
 finished before unloading the LaunchAgent.
+
+## Viewing synchronization status
+
+Settings → Orrery → Fleet sync displays the latest reported status of each
+linked machine. The running Cockpit commit and installed Telemetry commit
+are compared with the selected release pair. Each machine has one configured
+scheduler; its display report is stored at
+`~/.local/state/orrery/fleet/status.json` (or under XDG_STATE_HOME).
+Old Telemetry releases, unconfigured schedulers, and unavailable peers do
+not appear as synchronized. Reports older than 15 minutes are marked stale.
+The visible Settings section checks once per minute and Refresh reads it
+on demand. These are read-only observations; the panel cannot instruct a
+peer to install an update.
