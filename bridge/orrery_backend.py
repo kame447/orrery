@@ -1293,10 +1293,22 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
 
     if isinstance(entries, list):
         reported = [p for p in ("antigravity", "opencode-go", "dsh") if p in by_provider]
-        reported.extend(sorted(p for p in by_provider if is_named_codex_provider(p)))
+        observed_named = {p for p in by_provider if is_named_codex_provider(p)}
+        previous_named = {p for p in cache.reported_providers if is_named_codex_provider(p)}
+        catalog = payload.get("registered_codex_providers")
+        # A quota read is not an account registry. Only a valid, consistent
+        # registration catalog may remove a named row. Older dashboards can
+        # omit one temporarily; retain its identity, never its old quota.
+        if (isinstance(catalog, list)
+                and all(isinstance(p, str) and is_named_codex_provider(p) for p in catalog)
+                and observed_named.issubset(catalog)):
+            named = set(catalog)
+        else:
+            named = previous_named | observed_named
+        reported.extend(sorted(named))
         with cache.lock:
             for p in list(cache.entries):
-                if is_named_codex_provider(p) and p not in by_provider:
+                if is_named_codex_provider(p) and p not in named:
                     cache.entries.pop(p, None)
                     cache.blocked_until.pop(p, None)
         omitted = "dsh" in cache.reported_providers and "dsh" not in by_provider

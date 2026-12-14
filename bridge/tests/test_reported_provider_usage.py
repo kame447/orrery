@@ -1,7 +1,7 @@
 """Providers Telemetry reports reach the cockpit without a second probe.
 
-A provider Telemetry stops reporting is absent from the response, so the
-cockpit draws no row for it.
+Optional rows follow Telemetry reports. Named Codex accounts additionally
+follow an explicit registration catalog, independently of usage availability.
 """
 import json
 
@@ -508,12 +508,54 @@ def test_named_codex_accounts_remain_separate_and_drop_old_values(monkeypatch):
     assert result['codex:personal']['windows'][0]['remaining_percent'] == 47
     assert result['codex:lab']['windows'][0]['remaining_percent'] == 90
     assert not result['codex:lab']['windows'][0]['extra']
-    dashboard.payload = {'providers': QUOTAS + [dict(lab, status='unavailable', buckets=[], reason='provider_read_failed')]}
+    dashboard.payload = {'registered_codex_providers': ['codex:lab'],
+                         'providers': QUOTAS + [dict(lab, status='unavailable', buckets=[], reason='provider_read_failed')]}
     request.query = {'refresh': '1'}
     result = {p['provider']: p for p in get_usage(request)}
     assert 'codex:personal' not in result
     assert result['codex:lab']['status'] == 'unavailable'
     assert not result['codex:lab']['windows']
+
+
+@pytest.mark.parametrize("catalog", [None, ['codex:lab'], ['invalid'], []])
+def test_named_codex_omission_keeps_identity_until_confirmed_removal(monkeypatch, catalog):
+    import orrery_backend as ob
+    monkeypatch.setattr(ob.time, 'time', lambda: 1792370000)
+    lab = dict(QUOTAS[1], provider='codex:lab')
+    dashboard = Dashboard({'providers': QUOTAS + [lab]})
+    request = request_for(dashboard)
+    assert get_usage(request)[-1]['provider'] == 'codex:lab'
+    request.query = {'refresh': '1'}
+    # An empty but inconsistent catalog is not evidence of deregistration.
+    other = dict(QUOTAS[1], provider='codex:other')
+    dashboard.payload = {'providers': QUOTAS + ([other] if catalog == [] else [])}
+    if catalog is not None:
+        dashboard.payload['registered_codex_providers'] = catalog
+    result = {p['provider']: p for p in get_usage(request)}
+    assert result['codex:lab']['status'] == 'unavailable'
+    assert result['codex:lab']['windows'] == []
+    assert result['codex:lab']['reason'] == 'provider_not_reported'
+    # Transport failure also keeps the row without reviving stale quota.
+    dashboard.payload = None
+    result = {p['provider']: p for p in get_usage(request)}
+    assert result['codex:lab']['windows'] == []
+    dashboard.payload = {'registered_codex_providers': ['codex:lab'], 'providers': QUOTAS + [lab]}
+    result = {p['provider']: p for p in get_usage(request)}
+    assert result['codex:lab']['status'] == 'ok'
+    assert result['codex:lab']['windows'][0]['remaining_percent'] == 47
+    dashboard.payload = {'registered_codex_providers': [], 'providers': QUOTAS}
+    assert 'codex:lab' not in {p['provider'] for p in get_usage(request)}
+    assert 'codex:lab' not in request.app[ob.USAGE_CACHE_KEY].entries
+
+
+def test_registered_named_codex_without_initial_observation_is_visible(monkeypatch):
+    import orrery_backend as ob
+    monkeypatch.setattr(ob.time, 'time', lambda: 1792370000)
+    dashboard = Dashboard({'registered_codex_providers': ['codex:lab'], 'providers': QUOTAS})
+    request = request_for(dashboard)
+    result = {p['provider']: p for p in get_usage(request)}
+    assert result['codex:lab']['status'] == 'unavailable'
+    assert result['codex:lab']['windows'] == []
 
 
 def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
