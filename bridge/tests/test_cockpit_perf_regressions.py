@@ -427,6 +427,8 @@ def test_prompt_composer_refresh_coalesces_height_measure_and_skips_when_unchang
         const card = {{ clientWidth: 400 }};
         globalThis.document = {{ hidden: true, addEventListener(){{}} }};
         globalThis.window = globalThis;
+        const windowListeners = new Map();
+        globalThis.addEventListener = (type, callback) => windowListeners.set(type, callback);
         const rafQueue = [];
         globalThis.requestAnimationFrame = cb => {{ rafQueue.push(cb); return rafQueue.length; }};
         globalThis.cancelAnimationFrame = () => {{}};
@@ -463,7 +465,7 @@ def test_prompt_composer_refresh_coalesces_height_measure_and_skips_when_unchang
         input.scrollTop = 32;
         const atCap = {{ height: input.style.height, scrollTop: input.scrollTop }};
         window.innerHeight = 600;
-        comp.requestMeasure();
+        windowListeners.get('resize')();
         flushRaf();
         const atShortViewport = {{ height: input.style.height, overflow: input.style.overflowY }};
         input.value = 'short';
