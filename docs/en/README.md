@@ -62,6 +62,7 @@ Short task-focused guides for daily work. Use the numbered [Cockpit map](cockpit
 | Area | Guide | Covers |
 | --- | --- | --- |
 | **Updates & config** | [Update](install.md#5-update) · [Configuration](configuration.md) | Updating while preserving settings, environment variables, storage, and privacy |
+| **Multi-machine updates** | [Automatic updates across machines](fleet-sync.md) | Opt-in tracking of CI-verified revision pairs |
 | **Telemetry maintenance** | [Telemetry settings](telemetry-configuration.md) · [Install, update, or remove Telemetry on its own](telemetry-install.md) · [Update and recover ORRERY Mail](agentstack-mail-update.md) · [Migrate ORRERY instructions](instruction-migration.md) | Telemetry-side configuration, standalone lifecycle, Mail recovery, and instruction migration |
 | **Windows & WSL2** | [WSL2 install (recommended)](install.md#for-first-time-installers-browser-mac--windows-wsl2) · [Store an API key in the WSL keyring](wsl-keyring.md) · [Windows UI differences](usage.md#differences-on-windows-wsl2) · [Try the native Windows development launcher](windows-local.md) | Standard Ubuntu-on-WSL2 setup, Secret Service keyring, and UI differences (`windows-local.md` is an experimental developer helper; for daily Windows use, see WSL2 or community [orrery-windows](https://github.com/KMYsqHRK/orrery-windows)) |
 | **Troubleshooting** | [Troubleshooting](troubleshooting.md) · [Troubleshoot Telemetry](telemetry-troubleshooting.md) | Isolating startup, connection, port, `tmux`, CDN, and Mail issues |
