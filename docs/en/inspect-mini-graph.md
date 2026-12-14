@@ -12,6 +12,8 @@ Use **Mini graph view** in **...** (Graph and mail tools) in the **ORRERY Mail**
 
 With **Lineage** selected, **Full screen** in the **...** menu opens the family tree with parents above their children, including children started on another machine. Node ring and background colors identify each machine. Mail travels as comets. Select the envelope button at the top right to show Mail lines.
 
+In **Mini graph → Appearance** with Lineage (Tree) selected, choose the parent link shape (Curve by default, Right angle, or Rounded corners), keep the standard zoom-scaled parent width or select a fixed screen width for parent and Mail links, or dim the machine background. Background strength is relative to the original intensity (0–100%); the Machine background switch still disables it entirely. The mini and full-screen trees use the same saved settings.
+
 ## While an agent restarts
 
 ![After confirming a permission change, the same node shows Restarting until the agent resumes](../images/guides/mini-graph-restart.gif)

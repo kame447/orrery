@@ -105,12 +105,18 @@
 .orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}
 .planetarium-svg .orrery-rank-bands text{font-size:10px}
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
-/* Lineage uses geometry, not stroke weight, to distinguish family and Mail.
-   Keep the same screen-space width on both surfaces, including when zoomed. */
-[data-lineage]{--lineage-link-width:1.5px}
+/* Standard parent links retain upstream's zoom-scaled 3.4-unit stroke.
+   A Mail path replacing a parent link uses the same weight; independent Mail
+   links retain the standard Mail core width. A fixed width is opt-in. */
+[data-lineage]{--lineage-link-width:1.5px;--lineage-background-opacity:1}
+[data-lineage] .lineage-background{opacity:var(--lineage-background-opacity);pointer-events:none}
 [data-lineage] .lineage-edge,
-[data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
-  stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;
+[data-lineage] .lineage-mail-layer .lineage-mail-tree>.orrery-mail-edge-core{
+  stroke-width:3.4;vector-effect:none;stroke-linejoin:round;
+}
+[data-lineage][data-lineage-width-mode="fixed"] .lineage-edge,
+[data-lineage][data-lineage-width-mode="fixed"] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
+  stroke-width:var(--lineage-link-width);vector-effect:non-scaling-stroke;stroke-linejoin:round;
 }
 [data-lineage] .lineage-mail-layer .orrery-mail-edge-halo{display:none}
 /* Delivered Mail remains distinguishable from a plain parent link when idle.
