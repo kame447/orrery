@@ -2622,9 +2622,18 @@ function applyLocalMultiMachineAttrs(group,machine=null){
   }
   return true;
 }
+function graphContextPercent(agent){
+  // The live API already reports ctx_used as a percentage. Reuse the peer
+  // roster's normalization, including its legacy token-count compatibility.
+  // The graph script can initialize before peer_agents.js has loaded.
+  const normalize=window.OrreryPeerAgents?.contextPercentFor;
+  if(normalize)return normalize(agent);
+  const used=agent?.ctx_used;
+  return Number.isFinite(used)&&used>=0&&used<=100?Math.round(used):null;
+}
 function peerContextLabel(agent){
-  return Number(agent.ctx_window)>0&&Number(agent.ctx_used)>=0
-    ?`ctx ${Math.round((Number(agent.ctx_used)/Number(agent.ctx_window))*100)}%`:'';
+  const used=graphContextPercent(agent);
+  return used===null?'':`ctx ${used}%`;
 }
 function drawPeerMiniAgent(target,defs,node,dimensions,prefs,allAgents,collidingNames,large=false,index=0,idPrefix=large?'peer-planet':'peer-mini'){
   const {agent,machine,x,y}=node;
@@ -3613,9 +3622,7 @@ function ensureTelemetryPortrait(grp,g,name){
   }
 }
 function toTelemetryNodeRecord(agent,extra={}){
-  const ctxUsed=(Number(agent.ctx_window)>0&&Number(agent.ctx_used)>=0)
-    ?Math.round((Number(agent.ctx_used)/Number(agent.ctx_window))*100)
-    :undefined;
+  const ctxUsed=graphContextPercent(agent)??undefined;
   const running=agent.running!==false;
   const role=roleOf(agent);
   const baseName=telemetryBaseName(extra,agent.name);
@@ -3751,6 +3758,9 @@ function buildTelemetrySubgraph(core){
         return {
           ...(agent?toTelemetryNodeRecord(agent):{}),
           ...node,
+          // The resolved agent is the roster's current observation. Do not
+          // let a merged network record override it with a stale gauge.
+          ctxUsed:agent?(graphContextPercent(agent)??undefined):node.ctxUsed,
           avatar,
           machineId:node.machineId||agent?.machine_id||'',
           machineName:node.machineName||meta?.machine?.name||agent?.machine_name||'',
