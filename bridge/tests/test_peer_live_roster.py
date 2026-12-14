@@ -1557,6 +1557,7 @@ def test_cloud_pill_monochrome_emoji_uses_machine_color(tmp_path):
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
+        sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;

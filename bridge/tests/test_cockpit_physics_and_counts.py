@@ -295,6 +295,7 @@ def test_orrery_view_forwards_netparams_and_wakes_simulation_on_change():
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE_JS))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS_JS))}, 'utf8'), sandbox);
+        sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW))}, 'utf8'), sandbox);
 
         const initialStepParams = stepCalls[stepCalls.length - 1].params;
