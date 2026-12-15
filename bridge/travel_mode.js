@@ -44,6 +44,7 @@
   let visible = false;
   let visibilityRevision = 0;
   let nextPoll = 0;
+  let clock = null;
 
   function setLine(element, value) {
     if (element.textContent !== value) element.textContent = value;
@@ -144,8 +145,27 @@
     if (visible && !pending) refresh();
   }
 
+  function suspend() {
+    if (clock !== null) window.clearInterval(clock);
+    clock = null;
+    setVisible(false);
+  }
+
   function syncVisibility() {
-    setVisible(!document.hidden && settings.matches(':popover-open') && panel.getClientRects().length > 0);
+    if (document.hidden || !settings.matches(':popover-open')) {
+      suspend();
+      return;
+    }
+    // A layout change can reveal Power without changing any observed attribute.
+    if (clock === null) clock = window.setInterval(tick, 500);
+    setVisible(panel.getClientRects().length > 0);
+  }
+
+  function tick() {
+    syncVisibility();
+    if (!visible) return;
+    if (!pending && !polling && performance.now() >= nextPoll) refresh();
+    render();
   }
 
   minutes.addEventListener('input', render);
@@ -153,17 +173,12 @@
   closed.addEventListener('click', () => change({mode: 'closed', minutes: minutes.valueAsNumber}));
   stop.addEventListener('click', () => change({mode: 'off'}));
   settings.addEventListener('beforetoggle', event => {
-    if (event.newState === 'closed') setVisible(false);
+    if (event.newState === 'closed') suspend();
   });
   settings.addEventListener('toggle', syncVisibility);
   document.addEventListener('visibilitychange', syncVisibility);
   const visibilityObserver = new MutationObserver(syncVisibility);
   visibilityObserver.observe(settings, {attributes: true, attributeFilter: ['data-find']});
   visibilityObserver.observe(panel, {attributes: true, attributeFilter: ['data-active', 'data-match']});
-  window.setInterval(() => {
-    syncVisibility();
-    if (!visible) return;
-    if (!pending && !polling && performance.now() >= nextPoll) refresh();
-    render();
-  }, 500);
+  syncVisibility();
 })();
