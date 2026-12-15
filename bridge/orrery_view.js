@@ -275,7 +275,7 @@ function connectedComponents(forest){
     adjacent.get(a).add(b);adjacent.get(b).add(a);
   };
   forest.parentOf.forEach((parent,child)=>connect(parent,child));
-  communicationPairs().forEach(pair=>connect(pair.a,pair.b));
+  forEachGraphMailPair(communicationPairs(),pair=>connect(pair.a,pair.b));
   const visited=new Set(),components=[];
   [...adjacent.keys()].sort((a,b)=>a.localeCompare(b)).forEach(start=>{
     if(visited.has(start))return;
@@ -444,8 +444,8 @@ function telemetryNetworkSubset(live,focus,depth,now=Date.now()){
     if(!adjacent.has(pair.a)||!adjacent.has(pair.b))return;
     adjacent.get(pair.a).add(pair.b);adjacent.get(pair.b).add(pair.a);
   };
-  if(keepMailLinks){historyPairs.forEach(connect);communicationPairs().forEach(connect);}
-  commPairs.forEach(pair=>{
+  if(keepMailLinks){forEachGraphMailPair(historyPairs,connect);forEachGraphMailPair(communicationPairs(),connect);}
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts<MAIL_EDGE_LIFETIME)connect(pair);
   });
   const distances=new Map([[focus,0]]);
@@ -513,7 +513,7 @@ function ringNetworkOffsets(names,focus,dimensions){
 function telemetryMiniLayout(subset,focus,dimensions){
   const names=[...subset.distances.keys()].filter(name=>name!==focus);
   const {width,height}=dimensions;
-  const mailCount=name=>historyPairs.get(pairKey(focus,name))?.count||0;
+  const mailCount=name=>historyPairs.get(pairKey(graphMailName(focus),graphMailName(name)))?.count||0;
   names.sort((a,b)=>mailCount(b)-mailCount(a)||
     subset.distances.get(a)-subset.distances.get(b)||a.localeCompare(b));
   const offsets=ringNetworkOffsets(names,focus,dimensions);
@@ -872,7 +872,8 @@ function setMiniEdgeVolume(group,count){
 }
 function appendMailEdge(layer,edge,a,b,mini,count=0){
   if(!mini){layer.appendChild(edge);return;}
-  const label=`Show mail between ${a} and ${b}`;
+  const from=graphMailName(a),to=graphMailName(b);
+  const label=`Show mail between ${from} and ${to}`;
   const group=svgEl('g',{class:'orrery-mail-edge',role:'button',tabindex:'0',
     'aria-label':label,'aria-controls':'mail','data-edge-from':a,'data-edge-to':b,
     'data-edge-key':`${edge.getAttribute('class')}:${pairKey(a,b)}`});
@@ -883,7 +884,7 @@ function appendMailEdge(layer,edge,a,b,mini,count=0){
   const halo=svgEl('path',{class:'orrery-mail-edge-halo',d,'aria-hidden':'true'});
   const hit=svgEl('path',{class:'orrery-mail-edge-hit',d});
   group.append(halo,edge,hit);
-  const activate=()=>document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{detail:{a,b}}));
+  const activate=()=>document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{detail:{a:from,b:to}}));
   group.addEventListener('click',activate);
   group.addEventListener('keydown',event=>{
     if(event.key!=='Enter'&&event.key!==' ')return;
@@ -2062,10 +2063,10 @@ function collectPeerLocalContext({useNetworkSubset=false,includeLinks=true}={}){
   const now=Date.now();
   const mailByPair=new Map();
   if(keepMailLinks){
-    historyPairs.forEach(({a,b,count})=>{
+    forEachGraphMailPair(historyPairs,({a,b,count})=>{
       if(!visibleByName.has(a)||!visibleByName.has(b)||a===b)return;
       const pk=pairKey(a,b);
-      const subjectInfo=latestEdgeSubjects.get(pk);
+      const subjectInfo=latestEdgeSubjects.get(pairKey(graphMailName(a),graphMailName(b)));
       mailByPair.set(pk,{
         a,b,count:count||1,
         latestTs:subjectInfo?.ts||0,
@@ -2074,11 +2075,11 @@ function collectPeerLocalContext({useNetworkSubset=false,includeLinks=true}={}){
       });
     });
   }
-  commPairs.forEach(pair=>{
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts>=MAIL_EDGE_LIFETIME)return;
     if(!visibleByName.has(pair.a)||!visibleByName.has(pair.b)||pair.a===pair.b)return;
     const pk=pairKey(pair.a,pair.b);
-    const subjectInfo=latestEdgeSubjects.get(pk);
+    const subjectInfo=latestEdgeSubjects.get(pairKey(graphMailName(pair.a),graphMailName(pair.b)));
     const existing=mailByPair.get(pk);
     if(existing){
       existing.live=true;
@@ -2448,6 +2449,7 @@ function drawPeerCloudLabel(layer,cloud){
 }
 function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,peerLayout=null){
   const agentA=fromNode.agent,agentB=toNode.agent;
+  const nameA=agentA.mailNodeTarget?.name||agentA.name,nameB=agentB.mailNodeTarget?.name||agentB.name;
   const radius=large?30:miniEdgeRadius(dimensions);
   const d=clipMiniSegment(fromNode,toNode,positions,radius);
   const isSpawn=Boolean(edge.isSpawn);
@@ -2472,7 +2474,7 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
       ?`Spawn link between ${agentA.name} and ${agentB.name}. Show mail between ${agentA.name} and ${agentB.name}`
       :`Spawn link between ${agentA.name} and ${agentB.name} (${agentA.machine_name})`)
     :(isLocalOnly
-      ?`Show mail between ${agentA.name} and ${agentB.name}`
+      ?`Show mail between ${nameA} and ${nameB}`
       :`Show ${edge.count===1?'1 delivered Mail message':`${edge.count} delivered Mail messages`} between ${agentA.name} (${agentA.machine_name}) and ${agentB.name} (${agentB.machine_name})`);
   const edgeKind=isSpawn?'spawn':(isLocalOnly?'local-mail':'peer-mail');
   const group=svgEl('g',{
@@ -2483,8 +2485,8 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
     role:'button',tabindex:'0',
     'aria-label':label,
     'aria-controls':'mail',
-    'data-edge-from':agentA.name,
-    'data-edge-to':agentB.name,
+    'data-edge-from':nameA,
+    'data-edge-to':nameB,
     'data-edge-from-key':edge.a,
     'data-edge-to-key':edge.b,
     'data-edge-count':String(edge.count||0),
@@ -2502,7 +2504,7 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
   const activate=()=>{
     if(isLocalOnly){
       document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{
-        detail:{a:agentA.name,b:agentB.name},
+        detail:{a:nameA,b:nameB},
       }));
       return;
     }
@@ -3886,13 +3888,13 @@ function buildTelemetrySubgraph(core){
   const now=Date.now();
   const edgeMap=new Map();
   if(keepMailLinks){
-    historyPairs.forEach(({a,b,count})=>{
+    forEachGraphMailPair(historyPairs,({a,b,count})=>{
       if(!filteredByName.has(a)||!filteredByName.has(b)||a===b)return;
       const pk=pairKey(a,b);
       edgeMap.set(pk,{source:a,target:b,count:Math.max(1,Number(count)||1)});
     });
   }
-  commPairs.forEach(pair=>{
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts>=MAIL_EDGE_LIFETIME)return;
     if(!filteredByName.has(pair.a)||!filteredByName.has(pair.b)||pair.a===pair.b)return;
     const pk=pairKey(pair.a,pair.b);
@@ -4667,7 +4669,8 @@ function renderTelemetryMini({recenter=false}={}){
       if(!s||!t)return;
       const fromG=telemetrySim.gmap.get(s),toG=telemetrySim.gmap.get(t);
       document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{
-        detail:{a:fromG?.displayName||s,b:toG?.displayName||t},
+        detail:{a:fromG?._agent?.mailNodeTarget?.name||fromG?.displayName||s,
+          b:toG?._agent?.mailNodeTarget?.name||toG?.displayName||t},
       }));
     },
   });
@@ -5447,6 +5450,28 @@ function observedMailTime(message,serverNowMs){
 function pairKey(a,b){
   return a.localeCompare(b)<=0?`${a}\u001f${b}`:`${b}\u001f${a}`;
 }
+// Telemetry aggregates Mail by display name, but the graph deliberately keys
+// verified readers by (instance, id). Only translate *edges* into those keys,
+// never identities or reader targets. A name collision is not an identity.
+const graphKeyByMailName=new Map(),mailNameByGraphKey=new Map();
+function graphMailKey(name){
+  if(!graphKeyByMailName.has(name))return mailNameByGraphKey.has(name)?null:name;
+  const key=graphKeyByMailName.get(name);
+  if(!key||liveAgents.some(agent=>agent.name===name)||
+     OC.graphPendingAgents?.().some(agent=>agent?.name===name))return null;
+  return key;
+}
+function graphMailName(key){
+  return mailNameByGraphKey.get(key)||key;
+}
+function forEachGraphMailPair(pairs,visit){
+  pairs.forEach((pair,key)=>{
+    const a=graphMailKey(pair.a),b=graphMailKey(pair.b);
+    if(!a||!b||a===b)return;
+    if(a===pair.a&&b===pair.b)visit(pair,key,key);
+    else visit({...pair,a,b},pairKey(a,b),key);
+  });
+}
 function rememberEdgeSubjects(messages){
   for(const message of messages||[]){
     const sender=senderName(message);
@@ -5487,7 +5512,7 @@ function syncMiniEdgeSubject(){
   const isPeerEdge=Boolean(edge&&edge.dataset.edgeFromKey&&edge.dataset.edgeToKey);
   const key=edge?(isPeerEdge
     ?pairKey(edge.dataset.edgeFromKey,edge.dataset.edgeToKey)
-    :pairKey(edge.dataset.edgeFrom,edge.dataset.edgeTo)):'';
+    :pairKey(graphMailName(edge.dataset.edgeFrom),graphMailName(edge.dataset.edgeTo))):'';
   const subject=isPeerEdge?peerEdgeSubjects.get(key):latestEdgeSubjects.get(key)?.subject;
   if(key!==miniEdgeSubjectKey){
     miniEdgeSubjectKey=key;
@@ -5495,8 +5520,8 @@ function syncMiniEdgeSubject(){
     if(edge&&!subject&&!isPeerEdge&&!peerPreviewEnabled()){
       const {edgeFrom,edgeTo}=edge.dataset;
       miniEdgeSubjectTimer=setTimeout(()=>{
-        loadEdgeSubjects(edgeFrom);
-        loadEdgeSubjects(edgeTo);
+        loadEdgeSubjects(graphMailName(edgeFrom));
+        loadEdgeSubjects(graphMailName(edgeTo));
       },140);
     }
   }
@@ -5574,7 +5599,7 @@ function renderMailHistory(){
   const spawn=new Map(miniMotion.spawnEdges.map(edge=>[pairKey(edge.dataset.parent,edge.dataset.child),edge]));
   spawn.forEach(edge=>edge.parentElement.style.removeProperty('--mini-edge-volume-width'));
   if(!keepMailLinks)return;
-  historyPairs.forEach(({a,b,count})=>{
+  forEachGraphMailPair(historyPairs,({a,b,count})=>{
     if(!miniPositions.has(a)||!miniPositions.has(b))return;
     const existing=spawn.get(pairKey(a,b));
     if(existing){
@@ -5607,19 +5632,30 @@ function syncMailHistory(){
     .then(data=>{
       if(historyRequest!==request||data?.error||data?.degraded||!Array.isArray(data?.edges))return;
       OC.observeMailNodeScope?.(data,{roster:true});
-      const mailNodes=new Map();
-      for(const row of Array.isArray(data.nodes)?data.nodes:[]){
+      const rows=Array.isArray(data.nodes)?data.nodes:[];
+      const mailNodes=new Map(),nameCounts=new Map();
+      for(const row of rows)if(row?.name)nameCounts.set(row.name,(nameCounts.get(row.name)||0)+1);
+      for(const row of rows){
         if(row?.node_kind!=='external_mcp'||typeof row.name!=='string'||!row.name||
            typeof row.mail_instance_id!=='string'||!row.mail_instance_id||
            !Number.isSafeInteger(row.mail_agent_id)||row.mail_agent_id<1)continue;
         const name='External MCP '+JSON.stringify([row.mail_instance_id,row.mail_agent_id]);
         const mailNodeTarget={name:row.name,node_kind:row.node_kind,
           mail_instance_id:row.mail_instance_id,mail_agent_id:row.mail_agent_id};
-        mailNodes.set(name,{name,mailNodeTarget,node_kind:row.node_kind,running:false,parent_state:'top'});
+        mailNodes.set(name,{name,mailNodeTarget,node_kind:row.node_kind,running:false,parent_state:'top',
+          ambiguousMailName:nameCounts.get(row.name)!==1});
       }
       const nodes=[...mailNodes.values()];
       const nodesChanged=JSON.stringify(nodes)!==JSON.stringify(externalMailGraphNodes);
-      if(nodesChanged)externalMailGraphNodes=nodes;
+      if(nodesChanged){
+        externalMailGraphNodes=nodes;
+        graphKeyByMailName.clear();mailNameByGraphKey.clear();
+        for(const node of nodes){
+          const label=node.mailNodeTarget.name;
+          graphKeyByMailName.set(label,node.ambiguousMailName?null:node.name);
+          mailNameByGraphKey.set(node.name,label);
+        }
+      }
       const pairs=new Map();
       for(const {source,target,count} of data.edges){
         if(typeof source!=='string'||typeof target!=='string'||!source||!target||source===target||
@@ -5647,6 +5683,7 @@ document.addEventListener('oc:mail-node-capability',syncMailHistory);
 document.addEventListener('oc:mail-node-scope',()=>{
   if(!externalMailGraphNodes.length)return;
   externalMailGraphNodes=[];
+  graphKeyByMailName.clear();mailNameByGraphKey.clear();
   renderMini();
   renderPlanetarium();
 });
@@ -5796,6 +5833,7 @@ function resolveSurfaceNode(surface,name,partyObj){
   const fixture=peerFixture();
   const key=partyObj&&fixture?fixture.partyKey(partyObj):'';
   if(key&&surface.states.has(key))return surface.states.get(key);
+  if(partyObj?.isLocal!==false)name=graphMailKey(name);
   if(name&&surface.states.has(name))return surface.states.get(name);
   const localKey=name&&mailEffects&&mailEffects.peerGraph?mailEffects.peerGraph.localPartyKey(name):'';
   if(localKey&&surface.states.has(localKey))return surface.states.get(localKey);
@@ -5875,10 +5913,10 @@ function renderCommLayer(target,positions,dimensions){
   const lineage=new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child)));
   const activeHistory=new Set();
   const visiblePairs=keepMailLinks?communicationPairs():commPairs;
-  visiblePairs.forEach((pair,key)=>{
+  forEachGraphMailPair(visiblePairs,(pair,key,rawKey)=>{
     const from=positions.get(pair.a),to=positions.get(pair.b);
     if(!from||!to||from.removing||to.removing)return;
-    const recent=commPairs.get(key);
+    const recent=commPairs.get(rawKey);
     const life=recent?Math.max(0,Math.min(1,1-(now-recent.ts)/MAIL_EDGE_LIFETIME)):0;
     if(!keepMailLinks&&life<=0)return;
     if(lineage.has(key)){
@@ -6214,6 +6252,7 @@ function resolvePositionKey(positions,name,partyObj=null){
   const fixture=peerFixture();
   const partyKey=partyObj&&fixture&&typeof fixture.partyKey==='function'?fixture.partyKey(partyObj):'';
   if(partyKey&&positions.has(partyKey))return partyKey;
+  if(partyObj?.isLocal!==false)name=graphMailKey(name);
   if(name&&positions.has(name))return name;
   const localKey=name&&mailEffects&&mailEffects.peerGraph?mailEffects.peerGraph.localPartyKey(name):'';
   if(localKey&&positions.has(localKey))return localKey;
