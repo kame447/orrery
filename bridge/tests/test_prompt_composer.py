@@ -404,7 +404,7 @@ def test_card_fills_stage_and_resizes_the_textarea(cockpit):
         const stage=document.querySelector('.termstage').getBoundingClientRect();
         return [card.left-stage.left,stage.right-card.right]})()""") == [18, 18]
     js(r"promptInput.value='Several lines\n'.repeat(20);promptInput.dispatchEvent(new Event('input'))")
-    wait("promptInput.clientHeight===Math.min(224,Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax'))) && promptInput.scrollHeight>promptInput.clientHeight")
+    wait("promptInput.clientHeight===Math.min(280,Math.floor(innerHeight*35/100),Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax'))) && promptInput.scrollHeight>promptInput.clientHeight")
     assert js("packets.filter(packet=>packet.type==='resize')") == []
     js("promptInput.value='';promptInput.dispatchEvent(new Event('input'))")
     wait('promptInput.clientHeight===32')
@@ -420,7 +420,7 @@ def test_expand_collapse_and_drag_preserve_the_exact_draft(cockpit):
         window.originalPrompt=promptInput;window.originalRevision=promptDraftRevision;
         window.expandControl=document.getElementById('promptExpand');
         window.resizeControl=document.getElementById('promptResizeHandle');""")
-    wait("promptInput.clientHeight===Math.min(224,Number(resizeControl.getAttribute('aria-valuemax')))")
+    wait("promptInput.clientHeight===Math.min(280,Math.floor(innerHeight*35/100),Number(resizeControl.getAttribute('aria-valuemax')))")
     compact = js('promptInput.clientHeight')
     js('expandControl.click()')
     wait("expandControl.getAttribute('aria-expanded')==='true' && promptInput.clientHeight>"+str(compact))

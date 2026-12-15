@@ -53,10 +53,9 @@ function observeMailNodeScope(){}
 async function observeMailNodeFailure(){}
 function pruneRetiredPins(answer){return new Set(answer.retired||[]);}
 function prepareRosterRow(agent){return agent;}
-function observeSharedSessionActions(){}
+function refreshAgentActionDisplay(){}
 function renderRoster(){currentAgents=liveRosterAgents;}
 function finishAgentExits(){}
-function clearAgentExit(){}
 function maybeFinishPermissionRestart(){}
 let lastAgentsETag='';
 let answer=null;
@@ -68,9 +67,9 @@ async function fetch(){
 
 def _functions(html: str) -> str:
     parts = []
-    for name in ("normalizeSearchText", "isUnobservedNativeAgent", "isVisibleRosterAgent",
-                 "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
-                 "reconcileIncompleteRoster"):
+    for name in ("normalizeSearchText", "isUnobservedNativeAgent", "isVisibleRosterAgent", "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
+                 "reconcileIncompleteRoster", "observeSharedSessionActions", "pendingAgentAction",
+                 "beginAgentExit", "clearAgentExit"):
         match = re.search(r"^function " + name + r"\(.*?^}", html, re.M | re.S)
         assert match, f"missing {name} in cockpit.html"
         parts.append(match.group(0))
@@ -459,3 +458,18 @@ def test_a_retired_agent_is_not_carried(answer):
       out.names=liveRosterAgents.map(agent=>agent.name);
     """)
     assert out == {"names": []}
+
+
+def test_shared_exit_between_polls_only_marks_the_matching_launch():
+    row = {**ORIGINAL, "session_action_revision": "a"*64}
+    outcome = {"result": "sent", "session_action_revision": "a"*64}
+    sent = {"agents": [row], "session_actions": {"outcomes": {"FixtureBot": outcome}}}
+    out = run(f"""
+      {_poll(sent)}
+      out.exiting=pendingAgentExits.get('FixtureBot')?.accepted;
+      {_poll({"agents": [row]})}
+      out.expired=pendingAgentExits.size;
+      {_poll({**sent, "agents": [{**row, "session_action_revision": "b"*64}]})}
+      out.reused=pendingAgentExits.size;
+    """)
+    assert out == {"exiting": True, "expired": 0, "reused": 0}

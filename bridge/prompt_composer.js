@@ -15,21 +15,25 @@
     let lastMeasureValue=null,lastMeasureWidth=-1;
     let measureFrame=0;
     let lastHeight='',lastOverflow='',lastArrow='',lastSquare='';
-    const MIN_HEIGHT=32,AUTO_HEIGHT=expandButton?224:88;
-    let maxHeight=AUTO_HEIGHT,autoHeight=AUTO_HEIGHT,manualHeight=null,drag=null;
+    const MIN_HEIGHT=32;
+    let maxHeight=280,autoHeight=280,manualHeight=null,drag=null;
     const clampHeight=(value,limit=maxHeight)=>Math.max(MIN_HEIGHT,Math.min(limit,Math.round(value)));
     function updateBounds(){
-      if(!expandButton)return false;
-      const height=screen.clientHeight;
-      if(!height)return false;
-      // On a phone the keyboard can shrink the visual viewport without
-      // changing the layout viewport. Keep a usable slice of the reader.
-      const viewport=root.innerWidth<=600&&root.visualViewport
-        ?Math.min(height,root.visualViewport.height-94):height;
-      const overhead=Math.max(76,Math.round(host.getBoundingClientRect().height-input.getBoundingClientRect().height));
-      const next=Math.max(MIN_HEIGHT,Math.floor(viewport-overhead-130));
-      if(next===maxHeight)return false;
-      maxHeight=next;autoHeight=Math.min(AUTO_HEIGHT,maxHeight);
+      // Upstream's automatic cap is independent of the fork's manual expansion.
+      const automatic=Math.max(MIN_HEIGHT,Math.min(280,Math.floor(root.innerHeight*35/100)));
+      let next=automatic;
+      if(expandButton){
+        const height=screen.clientHeight;
+        if(height){
+          const viewport=root.innerWidth<=600&&root.visualViewport
+            ?Math.min(height,root.visualViewport.height-94):height;
+          const overhead=Math.max(76,Math.round(host.getBoundingClientRect().height-input.getBoundingClientRect().height));
+          next=Math.max(MIN_HEIGHT,Math.floor(viewport-overhead-130));
+        }
+      }
+      const auto=Math.min(automatic,next);
+      if(next===maxHeight&&auto===autoHeight)return false;
+      maxHeight=next;autoHeight=auto;
       lastMeasureValue=null;
       resizeHandle?.setAttribute('aria-valuemax',String(maxHeight));
       return true;
@@ -42,9 +46,6 @@
       expandButton.setAttribute('aria-label',title);
       expandButton.title=title;
       resizeHandle?.setAttribute('aria-valuenow',String(clampHeight(field.value)));
-    }
-    function requestMeasure(){
-      if(!measureFrame)measureFrame=requestAnimationFrame(measureHeight);
     }
     function setManualHeight(value,{immediate=false}={}){
       manualHeight=value===null?null:clampHeight(value);
@@ -94,9 +95,13 @@
         if(!frame&&springs.some(unsettled)){last=0;frame=requestAnimationFrame(tick);}
       }
     }
+    function requestMeasure(){
+      if(!measureFrame)measureFrame=requestAnimationFrame(measureHeight);
+    }
     function measureHeight(){
       measureFrame=0;
       const value=input.value;
+      updateBounds();
       if(value===lastMeasureValue&&width===lastMeasureWidth)return;
       lastMeasureValue=value;
       lastMeasureWidth=width;
@@ -199,6 +204,7 @@
         if(updateBounds())requestMeasure();
       });
     }
+    root.addEventListener('resize',()=>{if(updateBounds())requestMeasure();});
     reduced.addEventListener('change',animate);
     document.addEventListener('visibilitychange',animate);
     const observer=new ResizeObserver(()=>{
@@ -215,7 +221,7 @@
     observer.observe(host,{box:"border-box"});
     if(expandButton)observer.observe(screen,{box:"border-box"});
     refresh();snap();
-    return {refresh,get resizing(){return resizing;}};
+    return {refresh,requestMeasure,get resizing(){return resizing;}};
   }
   root.OrreryPromptComposer=Object.freeze({mount});
 })(window);
