@@ -62,7 +62,8 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
-function observeMailNodeScope(){}
+let scopeUpdates=0;
+function observeMailNodeScope(){scopeUpdates++;}
 async function observeMailNodeFailure(){}
 function rememberEdgeSubjects(){}
 function focusedEdgeKey(){return null;}
@@ -368,6 +369,31 @@ class NetworkConnectivityTests(unittest.TestCase):
           return {before,after};
         """)
         self.assertEqual(result["after"], [result["before"]] * 7)
+
+    def test_graph_accepts_only_usable_topology_with_bad_message_timestamps(self):
+        result = run_js("""
+          roster(['A','B','C']);reply={spawn:[{source:'A',target:'B'}],edges:[]};
+          await pollGraph();
+          const partial={degraded:true,topology_only:true,spawn:[{source:'B',target:'C'}],
+            edges:[{source:'A',target:'C'}],
+            timestamp_diagnostics:{invalid_count:1,fields:{'messages.created_ts':1}}};
+          reply=partial;await pollGraph();const updated=topology(),after=[];
+          await pollGraph();after.push(topology());
+          for(const change of [{error:'unavailable'},{degraded:'true'},{topology_only:false},
+            {timestamp_diagnostics:{invalid_count:0,fields:{}}},
+            {timestamp_diagnostics:{invalid_count:2,fields:{'messages.created_ts':1,'agents.inception_ts':1}}},
+            {timestamp_diagnostics:{invalid_count:2,fields:{'messages.created_ts':1}}},
+            {spawn:[],edges:[]},{spawn:[],edges:[{source:'A',target:'A'}]},
+            {spawn:[null]}]){
+            reply={...partial,spawn:[{source:'C',target:'B'}],...change};
+            await pollGraph();after.push(topology());
+          }
+          return {updated,after,scopeUpdates};
+        """)
+        self.assertEqual(result["updated"], {"parentOf": [["C", "B"]],
+                         "edges": [{"source": "A", "target": "C"}], "events": 2})
+        self.assertEqual(result["after"], [result["updated"]] * 10)
+        self.assertEqual(result["scopeUpdates"], 1)
 
     def test_malformed_edge_rows_cannot_replace_good_topology_with_an_empty_graph(self):
         result = run_js("""

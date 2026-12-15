@@ -11928,8 +11928,15 @@ async function pollGraph(){
     }
     if(!response.ok){await observeMailNodeFailure(response);return false;}
     const g=await response.json();
-    if(!g||g.error||g.degraded||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
-    observeMailNodeScope(g,{roster:true});
+    if(!g||g.error||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
+    if(g.degraded){
+      // Telemetry skips invalid message times when deriving parents. Accept
+      // only this diagnostic, never a truncated or otherwise degraded graph.
+      const {invalid_count:count,fields}=g.timestamp_diagnostics||{};
+      if(g.degraded!==true||g.topology_only!==true||!Number.isSafeInteger(count)||count<=0||
+         fields?.['messages.created_ts']!==count||Object.keys(fields).length!==1)return false;
+    }
+    if(!g.degraded)observeMailNodeScope(g,{roster:true});
     const valid=edge=>edge&&typeof edge.source==='string'&&edge.source.trim()&&
       typeof edge.target==='string'&&edge.target.trim();
     if(!g.spawn.every(valid)||!g.edges.every(valid))return false;
@@ -11941,6 +11948,7 @@ async function pollGraph(){
       const pair=[edge.source,edge.target].sort((a,b)=>a.localeCompare(b));
       pairs.set(JSON.stringify(pair),{source:pair[0],target:pair[1]});
     });
+    if(g.degraded&&!parent.size&&!pairs.size)return false;
     const edges=[...pairs.values()].sort((a,b)=>
       a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
     const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
