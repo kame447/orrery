@@ -13716,7 +13716,8 @@ document.addEventListener('oc:peer-preview-changed',()=>{
     if(peerSnapshotConfigState!=='unconfigured'){
       window.OrreryPeerFixture?.setLiveOnly?.(true);
     }
-    if(justEnabled||peerSnapshotConfigState!=='unconfigured'){
+    // Auto-enabling fires this event while the first snapshot is already being applied.
+    if(!peerAutoEnabling&&(justEnabled||peerSnapshotConfigState!=='unconfigured')){
       void pollPeerSnapshot();
     }
   }
