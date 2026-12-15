@@ -69,14 +69,20 @@ def test_roster_proxy_reads_compatibility_annotations_only_when_needed(monkeypat
 
 
 @asynccontextmanager
-async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=200):
-    """API 37 rows omit annot; annotation reads may capture a delayed snapshot."""
+async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, inline=False):
+    """Hold a snapshot of either the legacy annotation lookup or a newer inline roster."""
     state = {'role': 'builder', 'annotation_reads': 0}
     started, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def upstream(request):
         if request.path == '/api/agents':
-            return web.json_response({'agents': [{'name': 'BuilderFixture', 'category': 'agent'}]})
+            row = {'name': 'BuilderFixture', 'category': 'agent'}
+            if inline:
+                row['annot'] = {'role': state['role']} if state['role'] else None
+                if state.pop('hold_next_roster', False):
+                    started.set()
+                    await release.wait()
+            return web.json_response({'agents': [row]})
         if request.path == '/api/annotations':
             state['annotation_reads'] += 1
             role = state['role']
@@ -107,7 +113,8 @@ async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=
     upstream_runner, upstream_url = await start(app)
     monkeypatch.setattr(ob, 'DASHBOARD_URL', upstream_url)
     monkeypatch.setattr(ob, '_annotations_cache', (0.0, {}))
-    monkeypatch.setattr(ob, '_annotations_generation', 0, raising=False)
+    monkeypatch.setattr(ob, '_annotations_generation', 0)
+    monkeypatch.setattr(ob, '_annotations_written_at', 0)
     bridge = web.Application()
     session = ClientSession(timeout=ClientTimeout(total=3))
     bridge[ob.HTTP_SESSION_KEY] = session
@@ -125,8 +132,11 @@ async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=
     runner, base = await start(bridge)
     try:
         async with ClientSession(timeout=ClientTimeout(total=3)) as client:
-            async def roster():
-                async with client.get(base + '/telemetry/agents') as response:
+            async def roster(headers=None):
+                url = base + '/telemetry/agents' + ('?scope=live' if headers else '')
+                async with client.get(url, headers=headers) as response:
+                    if headers:
+                        return response.status, response.headers.get('ETag'), await response.read()
                     assert response.status == 200
                     return (await response.json())['agents'][0]
             async def save():
@@ -146,9 +156,10 @@ async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=
 @pytest.mark.parametrize('status', [200, 204, 400])
 def test_legacy_roster_after_annotation_save_uses_current_role(monkeypatch, status):
     async def scenario():
-        async with legacy_annotation_proxy(monkeypatch, status=status) as (roster, save, state, _, __, ___):
+        async with annotation_proxy(monkeypatch, status=status) as (roster, save, state, _, __, ___):
             assert (await roster())['annot']['role'] == 'builder'
             assert await save() == status
+            assert ob._annotations_generation == int(status < 300)
             after = await roster()
             expected = 'reviewer' if status < 300 else 'builder'
             assert after['annot']['role'] == expected
@@ -158,11 +169,11 @@ def test_legacy_roster_after_annotation_save_uses_current_role(monkeypatch, stat
 
 def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
     async def scenario():
-        async with legacy_annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, joined):
+        async with annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, joined):
             old = asyncio.create_task(roster())
             await asyncio.wait_for(started.wait(), 2)
             assert await save() == 200
-            # A post-save poll can join the old in-flight roster request.
+            # Start the next poll while the pre-save annotation lookup is pending.
             current = asyncio.create_task(roster())
             await asyncio.wait_for(joined.wait(), 2)
             release.set()
@@ -171,4 +182,29 @@ def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
             # The delayed snapshot must not poison the next cache hit either.
             assert (await roster())['annot']['role'] == 'reviewer'
             assert state['annotation_reads'] == 2
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('old_role', ['builder', None])
+def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, old_role):
+    async def scenario():
+        async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+            state['role'] = old_role
+            headers = {'X-Orrery-Live-ETag': '1'}
+            status, old_tag, _ = await roster(headers)
+            assert status == 200 and old_tag
+            headers['If-None-Match'] = old_tag
+            state['hold_next_roster'] = True
+            old = asyncio.create_task(roster(headers))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                assert await save() == 200
+                status, new_tag, body = await asyncio.wait_for(roster(headers), 2)
+                assert status == 200 and new_tag and new_tag != old_tag
+                assert json.loads(body)['agents'][0]['annot'] == {'role': 'reviewer'}
+            finally:
+                release.set()
+                await old
+            headers['If-None-Match'] = new_tag
+            assert await roster(headers) == (304, new_tag, b'')
     asyncio.run(scenario())
