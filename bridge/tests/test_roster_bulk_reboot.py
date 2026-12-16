@@ -848,6 +848,47 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     js("document.getElementById('rosterExitResultsBtn').click()")
     assert js("document.getElementById('bulkExitResults').open")
     assert js("document.querySelector('#bulkExitResultsList li p').textContent") == reason
+    js("""
+      const previousLookup=currentAgentNamed;
+      const replacement={...previousLookup('IndigoFixture'),created:999999};
+      currentAgentNamed=name=>name==='IndigoFixture'?replacement:previousLookup(name);
+      window.exitResultJump=null;
+      document.querySelector('#bulkExitResultsList li button').click();
+    """)
+    assert js("window.exitResultJump") is None
+    assert js("document.getElementById('bulkExitResults').open")
+    assert 'The selected session changed' in js("toastEl.textContent")
+
+
+def test_bulk_exit_does_not_request_a_replacement_session_during_backend_wait(roster):
+    js, wait, _ = roster
+    js("""
+      const originalLookup=currentAgentNamed;
+      window.selectedExitRow={...originalLookup('CopperFixture'),
+        session_action_revision:'a'.repeat(64),mail_agent_id:17,
+        mail_instance_id:'3f2b8c1a-9d4e-4b7a-8c5f-2a6d9e0b1c7d'};
+      currentAgentNamed=name=>name==='CopperFixture'?window.selectedExitRow:originalLookup(name);
+      beginBackendOperation=()=>new Promise(resolve=>{window.allowBulkExit=()=>resolve(()=>{});});
+      window.exitRequests=[];
+      const fallbackExitFetch=window.fetch;
+      window.fetch=(url,options)=>{
+        if(url!=='/api/exit')return fallbackExitFetch(url,options);
+        exitRequests.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({ok:false,error:'Mock refusal'}, {status:409}));
+      };
+      tiles.get('CopperFixture').click();rosterBulkExit.click();rosterBulkExit.click();
+    """)
+    wait("typeof allowBulkExit==='function'")
+    js("""
+      window.selectedExitRow={...window.selectedExitRow,
+        session_action_revision:'b'.repeat(64),mail_agent_id:18};
+      allowBulkExit();
+    """)
+    wait("document.getElementById('bulkExitResults').open")
+    assert js("exitRequests") == []
+    assert js("pendingAgentExits.size") == 0
+    assert js("document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent") == 'Exit not confirmed'
+    assert 'The selected session changed' in js("document.querySelector('#bulkExitResultsList li p').textContent")
 
 
 @pytest.mark.parametrize("completion", ['timeout', 'replacement'])

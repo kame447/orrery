@@ -9144,6 +9144,11 @@ function setBulkExitOutcome(action, outcome){
   action.exitOutcome=outcome;
   if(action.exitResultLabel?.isConnected)action.exitResultLabel.textContent=outcome;
 }
+const BULK_EXIT_TARGET_CHANGED='The selected session changed. Choose it again.';
+function sameBulkExitTarget(original,current){
+  return Boolean(original&&current&&['name','session_action_revision','mail_instance_id','mail_agent_id',
+    'history_session_id','created'].every(key=>(original[key]??null)===(current[key]??null)));
+}
 function showBulkExitResults(outcomes, accepted, failed){
   const dialog=document.getElementById('bulkExitResults');
   const list=document.getElementById('bulkExitResultsList');
@@ -9163,6 +9168,9 @@ function showBulkExitResults(outcomes, accepted, failed){
       const detail=document.createElement('p');detail.textContent=OrreryDemo.mask(result.error);row.append(detail);
       const open=document.createElement('button');open.type='button';open.textContent='Open terminal';
       open.addEventListener('click',event=>{
+        if(!result.peer&&!sameBulkExitTarget(result.original,currentAgentNamed(result.label))){
+          showToast(BULK_EXIT_TARGET_CHANGED,true);return;
+        }
         dialog.close();
         if(result.peer)openRemoteAgentTab(result.peer,null,event);
         else jumpToAgent(result.label);
@@ -9301,19 +9309,24 @@ async function rebootPeerAgent(agent){
 }
 async function runBulkExit(){
   if(bulkActionBusy||permissionChangeBusy)return;
-  const names=[...bulkSelectedAgents].filter(name=>{
-    const agent=currentAgentNamed(name);
-    return !pendingAgentAction(name)&&isBulkSelectableAgent(agent)&&isBulkExitEligibleAgent(agent);
+  const exits=[...bulkSelectedAgents].flatMap(label=>{
+    const agent=currentAgentNamed(label);
+    return !pendingAgentAction(label)&&isBulkSelectableAgent(agent)&&isBulkExitEligibleAgent(agent)
+      ? [{label,original:{...agent}}]:[];
   });
   const peers=[...bulkSelectedPeers.values()].filter(isBulkPeerExitEligible);
-  if((!names.length&&!peers.length)||!confirmBulkAction('exit'))return;
+  if((!exits.length&&!peers.length)||!confirmBulkAction('exit'))return;
   clearBulkActionArm();bulkActionBusy='exit';updateRosterBulkUI();
   let release;
   try{release=await beginBackendOperation('exit');}
   catch(error){
     bulkActionBusy=null;updateRosterBulkUI();showToast(error.message,true);return;
   }
-  const exits=names.map(label=>({label,action:beginAgentExit(label)}));
+  // Keep the launch shown at confirmation, not a later row with the same name.
+  for(const result of exits){
+    if(sameBulkExitTarget(result.original,currentAgentNamed(result.label)))
+      result.action=beginAgentExit(result.label,result.original);
+  }
   const remoteExits=peers.map(peer=>({
     peer,label:OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote'),
   }));
@@ -9322,8 +9335,9 @@ async function runBulkExit(){
   const pending=exits.values();
   async function worker(){
     for(const result of pending){
-      const {label:name,action}=result;
+      const {label:name,original,action}=result;
       try{
+        if(!sameBulkExitTarget(original,currentAgentNamed(name)))throw new Error(BULK_EXIT_TARGET_CHANGED);
         if(!action)throw new Error('The agent is unavailable or already changing');
         await postBulkAgentAction('exit',sessionExitBody(name,action.original),{Prefer:'respond-async'});
         waitForAgentToLeaveRoster(name,action);
