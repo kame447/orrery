@@ -11,6 +11,7 @@ TEST_IDS = (
     "tests/test_reader_restore_bottom.py::test_bottom_wins_over_a_restore_scheduled_just_before_it",
     "tests/test_reader_restore_bottom.py::test_partial_move_during_the_same_window_is_reported",
     "tests/test_reader_restore_bottom.py::test_partial_move_after_old_wheel_survives_rescheduled_restore",
+    "tests/test_reader_restore_bottom.py::test_old_wheel_does_not_suppress_a_later_reading_restore",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-new-outer-scroll-after-close]",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-new-snapshot-after-close]",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-snapshot-pending-at-close]",
