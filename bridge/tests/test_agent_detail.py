@@ -623,3 +623,85 @@ def test_dsh_pressure_overflow_keeps_label_but_bounds_meter():
     for change in (dict(harness_kind="codex"), dict(ctx_window=33000), dict(ctx_window=None),
                    dict(ctx_window="not a size"), dict(ctx_used=44000)):
         assert "% used" not in render({**row, **change})
+
+def test_effort_card_distinguishes_unobserved_from_an_explicit_default():
+    slider = Path(__file__).resolve().parents[1] / "effort_slider.js"
+    info = "function effortInfoOf(" + SOURCE.split("function effortInfoOf(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    mock_dom = r"""
+globalThis.window = globalThis;
+function node(tag) {
+  return {tag, children:[], attributes:{}, style:{setProperty(){}},
+    classList:{toggle(){}}, setAttribute(k,v){this.attributes[k]=v},getAttribute(k){return this.attributes[k]??null},
+    append(...items){this.children.push(...items)}, replaceChildren(){this.children=[]},
+    addEventListener(){}};
+}
+globalThis.document = {createElement:node};
+function descendants(parent){return [parent,...parent.children.flatMap(descendants)];}
+"""
+    probe = r"""
+function label(source, effort, useCard = true) {
+  const host = node('div');
+  const data = {efforts:['low','high'], effort, effort_source:source, effort_default:'low'};
+  const options = useCard ? effortInfoOf(data) : {levels:data.efforts, value:effort, fallback:'low'};
+  EffortSlider.mount(host, {...options, compact:true, onChange(){}});
+  const control = descendants(host).find(x=>x.tag==='input');
+  const word = descendants(host).find(x=>x.className==='effort-compact-word');
+  return [word.textContent,control.attributes['aria-valuetext']];
+}
+process.stdout.write(JSON.stringify([
+  label(undefined,null), label('config',null), label('default',null),
+  label('pending',null),label('observed','high'),label(undefined,null,false),
+]));
+"""
+    script = mock_dom + slider.read_text(encoding="utf-8") + "\n" + info + "\n" + probe
+    output = subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                            text=True, timeout=10).stdout
+    assert json.loads(output) == [
+        ["unknown", "Not observed"], ["unknown", "Not observed"],
+        ["default", "Default (low)"], ["default", "Default (low)"],
+        ["high", "high"], ["default", "Default (low)"],
+    ]
+
+def test_effort_unknown_reset_requires_confirmation_but_dedupes_known_or_queued_default():
+    handlers = "\n".join(
+        marker + SOURCE.split(marker, 1)[1].split("\nfunction ", 1)[0]
+        for marker in ("function effortController(", "async function commitEffort(")
+    )
+    script = r"""
+const effortControllers=new Map(),effortBusy=new Set();
+const currentAgentNamed=name=>({name});
+const effortInfoOf=a=>({value:null,unobserved:a.unknown,live:true,source:a.unknown?'unknown':'default'});
+const Ore={mask:x=>x},OrreryDemo=Ore, syncEffortViews=()=>{},showToast=()=>{};
+const permissionApi=99,effortChangeAvailable=async()=>true,effortExpected=()=>({});
+let calls=0,mode='ok';
+async function postBulkAgentAction(_path, request){
+  if(request.action!=='effort'||request.value!==null)throw Error('unexpected request');
+  calls++;
+  if(mode==='reject')throw Error('denied');
+  return {value:null,pending:mode==='pending'};
+}
+""" + handlers + r"""
+(async()=>{
+  const out=[];
+  for(const [name,unknown,result] of [['known',false,'ok'],['unknown',true,'ok'],
+      ['queued',true,'pending'],['rejected',true,'reject']]){
+    mode=result; calls=0;
+    const state=effortController({name,unknown});
+    state.unobserved=false;
+    await commitEffort(name,null);
+    const first=[calls,state.unobserved];
+    if(result==='reject') mode='ok';
+    state.unobserved=false;
+    await commitEffort(name,null);
+    out.push([first,[calls,state.unobserved]]);
+  }
+  process.stdout.write(JSON.stringify(out));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    output = subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                            text=True, timeout=10).stdout
+    assert json.loads(output) == [
+        [[0, False], [0, False]], [[1, False], [1, False]],
+        [[1, False], [1, False]], [[1, True], [2, False]],
+    ]
