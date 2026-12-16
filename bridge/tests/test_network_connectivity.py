@@ -370,6 +370,25 @@ class NetworkConnectivityTests(unittest.TestCase):
         """)
         self.assertEqual(result["after"], [result["before"]] * 7)
 
+    def test_graph_time_notice_tracks_accepted_data_even_if_links_are_unchanged(self):
+        self.assertTrue('id="graphTimeNotice" role="status" hidden' in (BRIDGE / "cockpit.html").read_text())
+        result = run_js("""
+          const writes=[],notice={get hidden(){return writes.at(-1)??true;},set hidden(v){writes.push(v);}};
+          document.getElementById=id=>id==='graphTimeNotice'?notice:null;
+          const clean={spawn:[],edges:[{source:'A',target:'B'}]};
+          const partial={...clean,topology_only:true,degraded:true,
+            timestamp_diagnostics:{invalid_count:1,fields:{'messages.created_ts':1}}};
+          const visibility=[];
+          for(reply of [clean,{...partial,edges:[]},partial,partial,{...partial,error:'offline'},clean]){
+            await pollGraph();visibility.push(!notice.hidden);
+          }
+          return {writes,visibility,graph:topology(),scopeUpdates};
+        """)
+        self.assertEqual(result["visibility"], [False, False, True, True, True, False])
+        self.assertEqual(result["writes"], [False, True])
+        self.assertEqual(result["graph"], {"parentOf": [], "edges": [{"source": "A", "target": "B"}], "events": 1})
+        self.assertEqual(result["scopeUpdates"], 2)
+
     def test_graph_accepts_only_usable_topology_with_bad_message_timestamps(self):
         result = run_js("""
           roster(['A','B','C']);reply={spawn:[{source:'A',target:'B'}],edges:[]};
