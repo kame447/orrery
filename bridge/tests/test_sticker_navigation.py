@@ -29,6 +29,8 @@ class StickerNavigation(unittest.TestCase):
         # boundaries. No app, active terminal or desktop permissions required.
         program = "\n".join([
             "const assert = require('node:assert/strict');",
+            between(cockpit, "function isUnobservedNativeAgent(", "function isVisibleRosterAgent("),
+            between(cockpit, "function currentAgentNamed(", "function peerAgentForDisplayName("),
             between(cockpit, "function agentHasNoTerminal(", "function jumpToAgent("),
             between(reader, "const referenceCards=new WeakMap", "function referenceCard("),
             "const conversationView=(()=>{",
