@@ -9,7 +9,7 @@
 Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・Local LLM を普段の CLI のまま 1 画面にまとめ、コンピューターをまたいでも中継サーバーを通さず ORRERY Mail で直接連携・操作できます。<br>
 Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない統括として起動でき、[子のエージェントに仕事を任せられます](docs/delegation.md#親無しの統括から子を起こす)。
 
-[English](README.en.md) · [90 秒紹介動画](https://youtu.be/JXoa93TQolU) · [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
+[English](README.en.md) · [90 秒紹介動画](https://youtu.be/hqcrfper85Y) · [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
 
 </div>
 
@@ -24,8 +24,8 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/JXoa93TQolU"><img src="https://i.ytimg.com/vi/JXoa93TQolU/hqdefault.jpg" width="480" alt="紹介動画「Orrery」（YouTube）"></a><br>
-  <em>90 秒紹介動画（日本語）：エージェント同士が直接話すと開発の流れがどう変わるかを図と実画面でまとめています。</em>
+  <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="紹介動画「Orrery」（YouTube）"></a><br>
+  <em>90 秒紹介動画（日本語）：エージェント同士が直接話すと開発の流れがどう変わるか、離れた PC・スマホ、その場でも席を外したあとでも返せる付箋とあわせて図でまとめています。</em>
 </p>
 
 ---
@@ -63,6 +63,12 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="スマホでエージェントを選び、作業を読み、指示を送る" width="220"></a></div>
       <strong>6. スマホから指揮 &amp; 割り込み（Steer）</strong> — 外出先から Tailscale 経由で確認・承認・途中からの軌道修正。
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
+      <a href="docs/images/guides/desktop-stickers.gif"><img src="docs/images/guides/desktop-stickers.gif" alt="別のアプリで作業中に届いた付箋にその場で返信し、翌朝は並んだ判断待ちのうち1件に返す"></a><br>
+      <strong>7. 判断が要るときに届き、都合のよい時に返せる付箋</strong> — こちらから様子を聞きに行かなくても、エージェントの側から届き、返すまで消えません（Mac・Windows）。
     </td>
   </tr>
 </table>
@@ -180,6 +186,21 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれを使っていても�
 ![スマホの Reader で待ちの吹き出しの稲妻を押すと、端末が受け取る](docs/images/guides/queued-current-turn-mobile.gif)
 
 詳しくは [スマホから使う](docs/mobile.md) · [作業中の割り込みの指示（Steer）](docs/steer.md)。
+
+</details>
+
+<details>
+<summary><strong>7. 判断が要るときにエージェントから届き、都合のよい時に付箋で返す</strong></summary>
+
+エージェント同士が連携して長く自律的に働く間、ORRERY の画面を見ていないこともよくあります。これまでは人間の側から「今どうなってる？」と聞きに行く必要がありました。付箋なら判断が要るときにエージェント側から届き、返すか `×` で閉じるまで消えません。離席や外出から戻ったときや、朝起きたときに判断待ちが並んで見渡せ、まとめて片づけられます。別の作業中も入力を奪わず前面に出て気づかせてくれるため、その場のやり取りにも使え、**Mac** でも **Windows** でも利用できます。[デモを見る](docs/images/guides/desktop-stickers.gif)
+
+- **返すまで消えずに待つ**: 付箋はほかのアプリの前面を奪わず、時間切れやスリープ、画面・操作スペースの切り替えでは消えません。顔をドラッグして並べ替えたり切り離してまとめたりでき、見出し右端のボタンで画面端の件数バッジに畳めます（バッジを押せば元の位置と下書きが戻ります）。畳んだり `×` で閉じたりしても、回答や承認にはなりません（承認は Reader で行います）。
+- **都合のよい時にその場で返す**: 戻ったときに付箋を開いて入力し、Mac は `⌘Return`、Windows は `Ctrl+Enter`（または送信ボタン。日本語入力の確定の Enter では送られません）で元のエージェントへ直接送れます。ORRERY で担当のタブを閉じていても、画面共有時に名前や本文を隠す **Demo モード**のままでも返信できます。Mac ではクリップからファイル添付もできます（Windows の付箋では添付は無効）。以前の Mail をお使いの場合、返信（Mac では添付も）には [Mail の切り替え](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.md) が必要です。
+- **こちらからの質問も付箋で受け取る**: ORRERY の入力欄で `/sticker`（Codex は `$sticker`）を選び、質問を続けます。結論が付箋に届き、詳しい回答は会話に残ります。
+
+Windows では、Windows 版 ORRERY アプリが起動していて送り主を確かめられた場合だけ付箋が出ます（起動していないときは通常の通知になります）。[Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.md) で別のコンピューターから届く付箋は表示専用です。返信は送信元の会話で行います。
+
+詳しくは [付箋の操作と Mac・Windows の違い](docs/computer-use.md#判断待ちの質問を付箋にまとめる)。
 
 </details>
 

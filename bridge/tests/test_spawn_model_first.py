@@ -207,22 +207,28 @@ def test_dynamic_same_id_per_url_survives_normalization_and_payload():
 def test_dynamic_local_real_controls_keep_route_and_refuse_lost_selection(tour_browser):
     _,evaluate=tour_browser
     result=evaluate('''(()=>{
-      const row=(url_index,id='shared-model',model_state='available')=>({id,display_name:id,url_index,url_key:String(url_index).repeat(64),model_state,
-        context:64000,context_source:'default',harnesses:[{id:'hermes',available:model_state!=='unloaded',default:true,efforts:null,effort_source:'unknown'}]});
+      const row=(url_index,id='shared-model',model_state='available',available=true)=>({id,display_name:id,url_index,url_key:String(url_index).repeat(64),model_state,
+        context:64000,context_source:'default',harnesses:[{id:'hermes',available,default:true,efforts:null,effort_source:'unknown'}]});
       spawnCatalog={providers:[{id:'remote',kind:'strata',label:'Remote server',locality:'local',dynamic_models:true,models:[row(0)]},
         {id:'workstation',kind:'strata',label:'Workstation',locality:'local',dynamic_models:true,
-         models:[row(0),row(1),row(2),row(2,'sleeping','unloaded')]}]};
+         models:[row(0),row(1),row(2),row(2,'sleeping','unloaded'),row(1,'unavailable','unloaded',false)]}]};
       selFamily='local';selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;selHarness=null;spawnModelSearch.value='';renderProviderTabs();
       modelChoices.querySelector('[data-connection=workstation][data-url-index="2"]').click();
       const payload=spawnPayloadFromForm(),metadata=modelChoices.querySelector('input:checked').closest('label').title;
-      const disabled=[...modelChoices.querySelectorAll('input')].find(e=>e.value==='sleeping').disabled;
+      const sleeping=modelChoices.querySelector('input[value="sleeping"]');
+      const selectable=!sleeping.disabled,loading= sleeping.closest('label').title;
+      sleeping.click();const coldPayload=spawnPayloadFromForm();
+      const disabled=modelChoices.querySelector('input[value="unavailable"]').disabled;
       spawnCatalog.providers[1].models=spawnCatalog.providers[1].models.filter(m=>m.url_index!==2);
       renderProviderTabs();renderProviderTabs();
-      return {payload,metadata,disabled,lost:selModel===null,blocked:spawnSubmit.disabled};
+      return {payload,metadata,selectable,loading,coldPayload,disabled,lost:selModel===null,blocked:spawnSubmit.disabled};
     })()''')
     assert (result['payload']['provider'],result['payload']['model'],result['payload']['url_index'])==('workstation','shared-model',2)
     assert result['payload']['url_key']=='2'*64
     assert 'Workstation' in result['metadata'] and 'URL 3' in result['metadata']
+    assert result['selectable'] and 'Loads on first request' in result['loading']
+    assert (result['coldPayload']['provider'],result['coldPayload']['model'],result['coldPayload']['url_index'])==('workstation','sleeping',2)
+    assert result['coldPayload']['url_key']=='2'*64
     assert result['disabled'] and result['lost'] and result['blocked']
 
 
@@ -1078,6 +1084,23 @@ def test_own_null_effort_metadata_keeps_provider_default_unresolved(model,fields
     assert result is None
 
 
+def test_dynamic_local_effort_stays_implicit_until_selected():
+    source = (BRIDGE / 'cockpit.html').read_text()
+    names = ['effortsForModel', 'resolveSpawnEffort', 'effectiveSpawnEffort']
+    functions = '\n'.join(re.search(r'function '+name+r'\([^\n]*\)\{.*?\n\}', source, re.S).group() for name in names)
+    assert node('const SpawnPicker=picker;'+functions+"""
+let selHarness='hermes',selEffort=null,selUrlIndex=0,selUrlKey='fixture-key';
+const h={id:'hermes',available:true,efforts:null};
+const p={id:'local',models:[{id:'fixture',url_index:0,url_key:'fixture-key',efforts:['low','high'],harnesses:[h]}]};
+const read=()=>effectiveSpawnEffort(p,'fixture');
+const before=read();
+Object.assign(h,{efforts:['low','high'],default_effort:'high',effort_source:'config'});
+const implicit=read();
+selEffort='low';
+console.log(JSON.stringify([before,implicit,read()]));
+""") == [None, None, 'low']
+
+
 def test_required_effort_starts_on_the_reported_default_and_accepts_another(tour_browser):
     _,evaluate=tour_browser
     result=evaluate('''(async()=>{
@@ -1274,3 +1297,27 @@ def test_long_folder_only_compresses_the_folder_chip(tour_browser, width):
     assert result['long']['folderShortened'] and result['long']['modelFits'] and result['long']['modelOnscreen']
     assert result['long']['pips']==5 and result['generic']=='Qwen3.8-Flas…XXS'
     assert result['home']==dict(label='~',title=home,modelWidth=result['long']['modelWidth'])
+
+
+def test_peer_local_effort_is_optional_after_redraw(tour_browser):
+    _, evaluate = tour_browser
+    assert evaluate("""(async()=>{
+      spawnMachineSlug='peer';spawnRemoteModel=spawnRemoteDir=0;
+      spawnRemoteCatalog={catalog:'fixture',directories:[{path:'/fixture'}],models:[
+        {model:'fixture',url_index:0,harnesses:[{id:'dsh',effort_required:false,
+         default_effort:null,efforts:['off','low','high','xhigh']}]}]};
+      spawnTask.value='Fixture';pickRemoteSpawnRoute();renderRemoteSpawnForm();
+      const original=window.fetch,posts=[];
+      window.fetch=async(url,options)=>{
+        if(url!=='/telemetry/peer-relay/peer/view/spawn')return original(url,options);
+        posts.push(JSON.parse(options.body).effort);
+        return {ok:false,json:async()=>({error:'fixture'})};
+      };
+      try{
+        await submitRemoteSpawn();
+        const input=effortChoices.querySelector('input');
+        input.value=2;input.dispatchEvent(new Event('input'));await submitRemoteSpawn();
+        effortChoices.querySelector('.effort-reset').click();renderRemoteSpawnForm();
+        await submitRemoteSpawn();return posts;
+      }finally{window.fetch=original;}
+    })()""") == [None, 'high', None]
