@@ -66,9 +66,13 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
     </td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top">
-      <a href="docs/images/guides/desktop-stickers.gif"><img src="docs/images/guides/desktop-stickers.gif" alt="別のアプリで作業中に届いた付箋にその場で返信し、翌朝は並んだ判断待ちのうち1件に返す"></a><br>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/desktop-stickers.gif"><img src="docs/images/guides/desktop-stickers.gif" alt="翌朝、判断待ち一覧から3件に順番に返信し、別のアプリで作業中に届いた付箋にはその場で返信する" width="252"></a></div>
       <strong>7. 判断が要るときに届き、都合のよい時に返せる付箋</strong> — こちらから様子を聞きに行かなくても、エージェントの側から届き、返すまで消えません（Mac・Windows）。
+    </td>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot から Studio に依頼し、Workstation と Cluster でリリース前の確認を行う様子" width="252"></a></div>
+      <strong>8. 声だけで全マシンのエージェントを指揮（OpenAI dot）</strong> — 画面やキーボードを触れない実験室や移動中でも、スマホの音声だけで全マシンの稼働状況を把握し、任意のエージェントへ指示を出して結果を受け取れます。
     </td>
   </tr>
 </table>
@@ -201,6 +205,23 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれを使っていても�
 Windows では、Windows 版 ORRERY アプリが起動していて送り主を確かめられた場合だけ付箋が出ます（起動していないときは通常の通知になります）。[Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.md) で別のコンピューターから届く付箋は表示専用です。返信は送信元の会話で行います。
 
 詳しくは [付箋の操作と Mac・Windows の違い](docs/computer-use.md#判断待ちの質問を付箋にまとめる)。
+
+</details>
+
+<details>
+<summary><strong>8. 手も画面も使わず、OpenAI dot から声だけで全マシンを指揮する</strong></summary>
+
+OpenAI dot を ORRERY につなぐと、**スマホから手を使わずに、音声だけで全てのマシンの全てのエージェントを操作できます。** PC の前にいないときや、実験室で手袋をはめていて画面すら触れないときでも、dot が各マシンの稼働状況を把握したうえで、手元や離れた PC にいるオーケストレーター・Local LLM・Obsidian 連携エージェントへ ORRERY Mail で指示を送り、返信の件名に結論をまとめるよう頼めば、自動通知で受け取れます。[デモを見る](docs/images/guides/dot-commander.gif)
+
+- **ハンズフリーで全マシンの状態を把握し、任意のエージェントへ指示**: `orrery_list_agents` でペアリング済み全マシンの稼働状況を確認し、ローカルや別マシンのエージェント（`@名前@マシン名`、Claude Code・Codex CLI・dsh・Hermes・Antigravity）へ直接 ORRERY Mail を送れます。
+- **音声対話と星図（Planetarium）がそのままつながる**: dot 自身も 1 体のエージェントとして Agents 一覧と Mini Graph（Planetarium / Lineage）に並び、音声依頼から複数マシンのエージェントが動き出し、結果が dot へ戻るまでの流れが光（comet）で見えます。
+- **オプトインで境界を厳格に制御**: `legacy` モードで明示的に設定した場合のみ有効になります。`scope_policy` で稼働確認・送信・自動通知の対象をエージェントとマシン単位で絞り込め、自動通知には送り主や件名などのメタデータのみを渡し（本文は必要なときに `orrery_read_inbox` で取得）、送信レート上限・署名付き Webhook・SSRF 防御を備えています。
+
+**たとえばこんな使い方:**
+- **実験室や現場でのハンズフリー協働**: 手袋をしたまま「次の条件、試薬は何グラムずつ準備すればいい？」と実験計画担当エージェントに確認し、実験中に出た予期せぬ現象をそのまま口頭で伝えて、別 PC の論文担当エージェントに Obsidian 内の過去論文から類似事例を探させ、原因と対処の要点だけを声で受け取る。
+- **外出先・移動中からのマルチマシン調査と議論**: 移動中や会議の合間にスマホの dot からオーケストレーターへ議題を投げ、自宅の Mac や Windows にいる Local LLM 同士に議論・検証させて、まとまった結果だけを自動通知で受け取る。
+
+詳しくは [OpenAI dot 連携（dot 司令塔）](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.md)（デモ GIF は架空の 3 台の Planetarium に音声波形と通信の流れを説明用に重ねたものです）。
 
 </details>
 

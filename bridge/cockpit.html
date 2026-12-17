@@ -885,6 +885,8 @@
     color:var(--ink);background:var(--panel);font:13px/1.45 var(--rail-sans);
   }
   .agent-permission-confirm::backdrop{background:rgb(0 0 0 / .42)}
+  .agent-permission-confirm .spawn-ego-auth button{width:100%;height:auto}
+  .agent-permission-confirm .spawn-ego-auth button[aria-pressed=true]{border-color:var(--amber)}
   .agent-permission-confirm p{margin:0;overflow-wrap:anywhere}
   .agent-permission-confirm [hidden]{display:none}
   .agent-permission-confirm .agent-detail-permissions{margin:12px 0}
@@ -10509,7 +10511,42 @@ document.body.appendChild(permissionConfirm);
 const permissionComputer=permissionConfirm.querySelector('[name="computer"]');
 const permissionBrowser=permissionConfirm.querySelector('[name="browser"]');
 const permissionApply=permissionConfirm.querySelector('[value="apply"]');
+const permissionEgo=document.getElementById('spawnEgoAuth').cloneNode(true);
+permissionEgo.removeAttribute('id');
+permissionEgo.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
+const permissionNotice=document.createElement('p');
+permissionNotice.setAttribute('role','status');
+permissionEgo.append(permissionNotice);
+permissionApply.parentElement.before(permissionEgo);
 let pendingPermissionChange=null;
+permissionEgo.addEventListener('click',event=>{
+  const button=event.target.closest('[data-ego-auth]');
+  if(!button||!pendingPermissionChange)return;
+  pendingPermissionChange.auth=button.dataset.egoAuth;
+  pendingPermissionChange.profile='';
+  syncPermissionSubmit();
+});
+permissionEgo.querySelector('select').addEventListener('change',event=>{
+  if(pendingPermissionChange)pendingPermissionChange.profile=event.target.value;
+});
+function permissionEgoNotice(change){
+  permissionEgo.hidden=!change||permissionBrowser.disabled||permissionBrowser.value!=='ego'||change.currentBrowser==='ego';
+  if(permissionEgo.hidden)return '';
+  const blocked=change.peer?'Choose ego lite on the remote machine.':
+    permissionApi<84?'Update Telemetry to API 84 or later to switch to ego lite.':'';
+  if(!blocked&&!change.loading&&!change.catalog&&!change.error){
+    change.loading=fetchBrowserSettings('/telemetry/browser-prefs')
+      .then(prefs=>{change.catalog=prefs||{};})
+      .catch(()=>{change.error='Could not load ego lite profiles. Check Browser Settings.';})
+      .finally(()=>{
+        change.loading=null;
+        if(pendingPermissionChange===change)syncPermissionSubmit();
+      });
+  }
+  const catalog=change.catalog||{};
+  change.profile=paintEgoChoice(permissionEgo,catalog,change.auth,change.profile);
+  return blocked||change.error||(change.loading?'Loading ego lite profiles…':egoChoiceNotice(catalog,change.auth,change.profile));
+}
 function selectedPermissionChanges(change){
   const changes={};
   if(permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
@@ -10519,7 +10556,9 @@ function selectedPermissionChanges(change){
 function syncPermissionSubmit(){
   const change=pendingPermissionChange;
   const restart=change?.agent?.running===true;
-  permissionApply.disabled=Boolean(change?.combined&&!Object.keys(selectedPermissionChanges(change)).length&&!restart);
+  const notice=permissionEgoNotice(change);
+  permissionNotice.textContent=notice;
+  permissionApply.disabled=Boolean(notice||change?.combined&&!Object.keys(selectedPermissionChanges(change)).length&&!restart);
 }
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
 function approvalTarget(){
@@ -10620,9 +10659,10 @@ permissionConfirm.addEventListener('submit',event=>{
   permissionConfirm.close();
   if(change&&event.submitter===permissionApply){
     const {agent:raw,peer,key,modes,combined,currentComputer,currentBrowser}=change;
+    const ego=permissionEgo.hidden?{}:{browser_auth:change.auth,browser_profile:change.profile};
     const apply=(agent,key,value,same)=>peer
       ?changePeerPermission(peer,key,value,same)
-      :changeAgentPermission(agent,key,value,same);
+      :changeAgentPermission(agent,key,value,same,false,ego);
     if(combined){
       const changes=selectedPermissionChanges(change);
       const entries=Object.entries(changes);
@@ -10751,7 +10791,7 @@ function permissionRefusalReason(reason){
     ?'The agent is working. Try again when it is waiting for input.'
     :reason;
 }
-async function changeAgentPermission(original,key,value,sameValue=false,confirmed=false){
+async function changeAgentPermission(original,key,value,sameValue=false,confirmed=false,ego={}){
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(name))return;
@@ -10790,7 +10830,7 @@ async function changeAgentPermission(original,key,value,sameValue=false,confirme
       }
     }
     const result=await postBulkAgentAction('session-action',{
-      session:name,action:browserMode?'browser_mode':key,value,api,expected,
+      session:name,action:browserMode?'browser_mode':key,value,api,expected,...ego,
       ...(confirmed?{confirmed:true}:{}),
       ...(personal_browser?{personal_browser}:{}),
     });
@@ -14522,9 +14562,16 @@ function chooseSpawnMachine(slug){
   if(spawnMachineMenu.matches(':popover-open'))spawnMachineMenu.hidePopover();
   for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
   dismissSpawnSheet();
+  // A new machine must never inherit another machine's grants or profile.
+  spawnComputerChosen=spawnBrowserChosen=false;
+  spawnBrowserAuth=spawnBrowserProfile='';
+  spawnToolsRoute=null;
   spawnMachineSlug=slug;
   spawnRemoteCatalog=null;spawnRemoteModel=0;spawnRemoteRoute=null;spawnRemoteEffort=null;spawnRemoteDir=0;
-  spawnRemoteBusyText='';spawnProblem='';spawnModelSearch.value='';
+  spawnModelSearch.value='';
+  if(!slug&&selFamily==='local')restoreSpawnModelSearch();
+  spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
+  spawnRemoteBusyText='';spawnProblem='';
   spawnNameButton.hidden=Boolean(slug);
   if(slug)spawnApproval.hidden=true;
   document.getElementById('remoteApprovalHint').hidden=true;
@@ -14552,6 +14599,7 @@ function chooseSpawnMachine(slug){
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
     document.getElementById('spawnHelperField').hidden=true;
     modelChoices.replaceChildren();effortRow.hidden=true;
+    renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
   }
@@ -14590,80 +14638,58 @@ function renderRemoteSpawnHarnesses(){
     button.addEventListener('click',()=>{
       if(spawnFormIsBusy()||remoteSpawnRoute()?.id===route.id)return;
       spawnRemoteRoute=route.id;pickRemoteSpawnRoute();spawnProblem='';
-      renderRemoteSpawnForm();updateSpawnAvailability();saveSpawnDraft();
+      renderRemoteSpawnForm(false);updateSpawnAvailability();saveSpawnDraft();
       spawnHarnesses.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
     });
     spawnHarnesses.append(button);
   }
   moveSpawnMarker(spawnHarnesses,spawnHarnessMarker);
 }
-// Remote catalogs use stable array indices for launch, even when two rows
-// have the same model ID on different connections. Adapt only the UI.
-function remoteSpawnPickerEntries(){
-  return (spawnRemoteCatalog?.models||[]).map((item,index)=>{
-    const provider={id:item.provider,label:item.provider_label,locality:item.locality};
-    const model={...item,id:item.model,index};
-    return {provider,model,family:SpawnPicker.family(provider,model)};
-  });
+function remoteModelFamily(model){
+  return SpawnPicker.family({id:model.provider||'other'},model);
 }
-function selectRemoteSpawnModel(index){
-  if(spawnFormIsBusy()||index===spawnRemoteModel)return;
-  spawnRemoteModel=index;spawnProblem='';spawnRemoteRoute=null;pickRemoteSpawnRoute();
-  renderRemoteSpawnForm();updateSpawnAvailability();saveSpawnDraft();
+function selectRemoteModel(index,changeFamily=false){
+  spawnRemoteModel=index;spawnProblem='';pickRemoteSpawnRoute();
+  renderRemoteSpawnForm(changeFamily);updateSpawnAvailability();saveSpawnDraft();
 }
-function renderRemoteSpawnModels(entries=remoteSpawnPickerEntries()){
-  const family=entries.find(entry=>entry.model.index===spawnRemoteModel)?.family;
-  const rows=entries.filter(entry=>entry.family===family).map(entry=>entry.model);
-  const {current,older}=family==='local'||family==='opencode-go'?{current:rows,older:[]}:splitOverflowModels({models:rows});
-  const query=spawnModelSearch.hidden?'':spawnModelSearch.value.trim().toLowerCase();
-  const addModel=(parent,model)=>{
-    const label=document.createElement('label');label.className='model-choice';
-    const input=document.createElement('input');input.type='radio';input.name='spawnModel';
-    input.value=String(model.index);input.checked=model.index===spawnRemoteModel;
-    input.addEventListener('change',()=>selectRemoteSpawnModel(model.index));
-    const name=document.createElement('span');name.className='model-choice-name';
-    name.textContent=model.label||model.id||'Model';
-    const note=document.createElement('span');note.className='model-choice-note';
-    note.textContent=[family==='local'?model.provider_label:'',Number.isInteger(model.url_index)?'URL '+(model.url_index+1):'',
-      model.id&&model.id!==name.textContent?model.id:''].filter(Boolean).join(' · ');
-    label.title=[name.textContent,note.textContent].filter(Boolean).join(' · ');
-    label.append(input,name);
-    if(note.textContent)label.append(note);
-    parent.appendChild(label);
-  };
-  renderSpawnModelRows(current,older,query,{
-    selected:model=>model.index===spawnRemoteModel,addModel,
-    matches:model=>[model.id,model.label,model.provider_label].some(value=>String(value||'').toLowerCase().includes(query)),
+function renderRemoteModels(searchOnly=false){
+  const models=spawnRemoteCatalog?.models||[],current=remoteSpawnModel();
+  const grouped=spawnRemoteChoices()&&Boolean(current);
+  providerTabs.hidden=!grouped;
+  const family=grouped?remoteModelFamily(current):null;
+  const groups=grouped&&!searchOnly?new Map():null,rows=[];
+  // Keep the peer's original catalog index even for identical IDs on different URLs.
+  models.forEach((model,index)=>{
+    const id=remoteModelFamily(model);
+    if(groups&&(!groups.has(id)||(model.default&&!groups.get(id).default))){
+      groups.set(id,{id,label:model.provider_label||model.provider||'Other',index,default:model.default});
+    }
+    if(grouped&&id!==family)return;
+    const note=!grouped||id==='local'?[model.provider_label,Number.isInteger(model.url_index)?'URL '+(model.url_index+1):'',
+      model.model!==model.label&&model.label?model.model:''].filter(Boolean).join(' · '):'';
+    rows.push({...model,id:model.model||model.label||'Model',index,note,pickerLabel:model.label||model.model||'Model'});
   });
-  if(!rows.length){
+  if(groups){
+    const families=spawnFamilies.filter(f=>groups.has(f.id));
+    for(const group of groups.values())if(!spawnFamilies.some(f=>f.id===group.id))families.push(group);
+    drawProviderTabs(localFamilyLast(families),family,id=>{
+      spawnModelSearch.value='';
+      selectRemoteModel(groups.get(id).index,true);
+    });
+  }
+  setSpawnSearchVisible(family,grouped?rows.length:0);
+  renderModelRows({id:family},rows,spawnRemoteModel,model=>selectRemoteModel(model.index),true);
+  if(!models.length){
     const empty=document.createElement('p');empty.className='spawn-empty';
     empty.textContent=spawnRemoteBusyText||'No models on this machine.';
     modelChoices.append(empty);
   }
 }
-function renderRemoteSpawnPicker(){
-  const entries=remoteSpawnPickerEntries();
-  const family=entries.find(entry=>entry.model.index===spawnRemoteModel)?.family;
-  const {families,hasFamily}=spawnPickerFamilies(entries.map(entry=>entry.provider),entries);
-  providerTabs.hidden=!entries.length;
-  const rows=entries.filter(entry=>entry.family===family);
-  paintSpawnProviderTabs(families,family,hasFamily,id=>{
-    if(id===family||spawnFormIsBusy())return;
-    const choices=entries.filter(entry=>entry.family===id);
-    const next=choices.find(entry=>entry.model.default)||choices[0];
-    if(!next)return;
-    spawnModelSearch.value='';
-    selectRemoteSpawnModel(next.model.index);
-    providerTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-  });
-  spawnModelSearch.hidden=spawnModelSearchField.hidden=!entries.length||(family!=='local'&&rows.length<spawnSearchThreshold);
-  renderRemoteSpawnModels(entries);
-}
-function renderRemoteSpawnForm(){
+function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
-  renderRemoteSpawnPicker();
   renderRemoteSpawnHarnesses();
   document.getElementById('spawnHelperField').hidden=true;
+  if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
   effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
@@ -14671,13 +14697,29 @@ function renderRemoteSpawnForm(){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
     EffortSlider.mount(effortChoices,{levels:efforts,value:spawnRemoteEffort,
       fallback:efforts.includes(route.default_effort)?route.default_effort:null,
-      onChange:value=>{spawnRemoteEffort=value;updateSpawnAvailability();saveSpawnDraft();}});
+      onChange:value=>{spawnRemoteEffort=value;renderSpawnModelChip();updateSpawnAvailability();saveSpawnDraft();}});
   }
   const dir=remoteSpawnDirectory();
   if(dir){spawnDirPath=dir.path;renderSpawnDirPath();}
   renderRemoteSpawnTools();
   renderSpawnModelChip();
   if(spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnModelButton);
+}
+function applySpawnToolRoute(computerModes,modes,computerOn,relayed,browserDefault='off'){
+  const remote=spawnToolsRemote();
+  // A relayed provider needs a new opt-in. Legacy switches only support two states.
+  const allowed=!relayed&&!spawnTools.hidden;
+  if(!spawnComputerChosen||!allowed||spawnComputerReason()||
+      !(computerModes??(remote?[]:['off','control'])).includes(spawnComputerMode)){
+    spawnComputerMode=computerOn&&!spawnComputerChosen?'control':'off';
+    spawnComputerChosen=false;
+  }
+  if(!spawnBrowserChosen||!allowed||!(modes??(remote?[]:['off','personal'])).includes(spawnBrowserMode)||
+      (spawnBrowserMode==='personal'&&spawnPersonalBrowserStatus()?.unavailable)){
+    spawnBrowserChosen=false;
+    spawnBrowserAuth='';spawnBrowserProfile='';
+    spawnBrowserMode=browserDefault;
+  }
 }
 function renderRemoteSpawnTools(){
   const model=remoteSpawnModel(),route=spawnChoiceRoute();
@@ -14700,9 +14742,7 @@ function renderRemoteSpawnTools(){
     for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
     // The same first choice as this machine's form for that harness.
     const computerOn=Boolean(route)&&route.key!=='dsh'&&!antigravity&&route.computer_use_transport!=='orrery-screen'&&model?.relayed!==true;
-    spawnComputerMode=computerOn?'control':'off';
-    spawnComputerChosen=false;spawnBrowserChosen=false;
-    spawnBrowserMode='off';spawnBrowserAuth='';spawnBrowserProfile='';
+    applySpawnToolRoute(computerModes,modes,computerOn,model?.relayed===true);
   }
   spawnToolsRoute=key;
   if(!spawnComputerUse.hidden)paintSpawnComputer(computerModes);
@@ -14759,8 +14799,11 @@ function remoteSpawnCatalogProblem(response,data){
   if(!data.directories.length)return 'No launch folders on this machine. Configure a workspace on the target.';
   return '';
 }
+let remoteCatalogRequest=0;
 async function loadRemoteSpawnCatalog(){
   const slug=spawnMachineSlug;if(!slug)return;
+  const request=++remoteCatalogRequest,revision=spawnFormRevision;
+  const stale=()=>request!==remoteCatalogRequest||slug!==spawnMachineSlug||revision!==spawnFormRevision;
   spawnRemoteCatalog=null;spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
   updateSpawnAvailability();
   try{
@@ -14768,7 +14811,7 @@ async function loadRemoteSpawnCatalog(){
     const data=await response.json().catch(()=>null);
     const problem=remoteSpawnCatalogProblem(response,data);
     if(problem)throw new Error(problem);
-    if(slug!==spawnMachineSlug)return;
+    if(stale())return;
     spawnRemoteCatalog=data;
     spawnRemoteModel=Math.max(0,data.models.findIndex(model=>model.default));
     spawnRemoteRoute=null;pickRemoteSpawnRoute();
@@ -14780,7 +14823,7 @@ async function loadRemoteSpawnCatalog(){
       if(selScientist)refreshSpawnAdjectives();else updateNameCard();
     }
   }catch(error){
-    if(slug!==spawnMachineSlug)return;
+    if(stale())return;
     spawnRemoteBusyText='';spawnProblem=String(error?.message||'Launch options unavailable.');
     renderRemoteSpawnForm();
   }
@@ -14903,7 +14946,6 @@ const spawnBrowserChoices=Object.entries(spawnBrowserLabels).map(([mode,label])=
 });
 const spawnEgoAuth=document.getElementById('spawnEgoAuth');
 spawnBrowserMenu.append(spawnEgoAuth);
-const spawnEgoProfileRow=document.getElementById('spawnEgoProfileRow');
 const spawnEgoProfile=document.getElementById('spawnEgoProfile');
 for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
   button.addEventListener('click',()=>{
@@ -15267,7 +15309,37 @@ function moveSpawnMarker(group,marker){
   marker.style.width=selected.offsetWidth+'px';
   marker.style.transform=`translateX(${selected.offsetLeft}px)`;
 }
-function spawnPickerFamilies(providers,entries){
+function setSpawnSearchVisible(family,count){
+  spawnModelSearch.hidden=spawnModelSearchField.hidden=family!=='local'&&count<spawnSearchThreshold;
+}
+function localFamilyLast(families){
+  const localIndex=families.findIndex(f=>f.id==='local');
+  if(localIndex>=0)families.push(...families.splice(localIndex,1));
+  return families;
+}
+function drawProviderTabs(families,active,select,hasFamily=()=>true){
+  providerTabs.replaceChildren(spawnProviderMarker);
+  families.forEach(f=>{
+    const b=document.createElement('button');b.type='button';b.dataset.family=f.id;
+    b.setAttribute('aria-pressed',String(f.id===active));
+    b.disabled=!hasFamily(f.id);b.title=f.label;b.setAttribute('aria-label',f.label);
+    if(f.asset)b.append(spawnBrand(f.asset));
+    else if(f.id==='local')b.append(spawnIcon('local'));
+    else{
+      const name=document.createElement('span');name.textContent=f.label;b.append(name);
+    }
+    b.addEventListener('click',()=>{
+      if(active===f.id)return;
+      select(f.id);
+      providerTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    });
+    providerTabs.append(b);
+  });
+  moveSpawnMarker(providerTabs,spawnProviderMarker);
+}
+function renderProviderTabs(keepChoice=false){
+  const entries=SpawnPicker.entries(spawnCatalog);
+  const providers=spawnCatalog.providers||[];
   const hasFamily=id=>entries.some(e=>e.family===id)||providers.some(p=>SpawnPicker.family(p,{})===id);
   const families=spawnFamilies.filter(f=>!f.catalogOnly||hasFamily(f.id)).map(f=>({...f}));
   for(const provider of providers){
@@ -15279,45 +15351,20 @@ function spawnPickerFamilies(providers,entries){
   for(const entry of entries)if(!families.some(f=>f.id===entry.family)){
     families.push({id:entry.family,label:entry.provider.label||entry.family});
   }
-  const localIndex=families.findIndex(f=>f.id==='local');
-  families.push(...families.splice(localIndex,1));
-  return {families,hasFamily};
-}
-function paintSpawnProviderTabs(families,selectedFamily,hasFamily,onSelect){
-  providerTabs.replaceChildren(spawnProviderMarker);
-  families.forEach(f=>{
-    const b=document.createElement('button');b.type='button';b.dataset.family=f.id;
-    b.setAttribute('aria-pressed',String(f.id===selectedFamily));
-    b.disabled=!hasFamily(f.id);b.title=f.label;b.setAttribute('aria-label',f.label);
-    if(f.asset)b.append(spawnBrand(f.asset));
-    else if(f.id==='local')b.append(spawnIcon('local'));
-    else{
-      const name=document.createElement('span');name.textContent=f.label;b.append(name);
-    }
-    b.addEventListener('click',()=>onSelect(f.id));
-    providerTabs.append(b);
-  });
-  moveSpawnMarker(providerTabs,spawnProviderMarker);
-}
-function renderProviderTabs(keepChoice=false){
-  const entries=SpawnPicker.entries(spawnCatalog),providers=spawnCatalog.providers||[];
-  const {families,hasFamily}=spawnPickerFamilies(providers,entries);
+  localFamilyLast(families);
   if(!selFamily||!hasFamily(selFamily))selFamily=(families.find(f=>hasFamily(f.id))||families[0]).id;
-  providerTabs.hidden=false;
-  paintSpawnProviderTabs(families,selFamily,hasFamily,id=>{
-      if(selFamily===id)return;
-      selFamily=id;selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
-      selEffort=null;selHarness=null;spawnToolsRoute=null;spawnProblem='';spawnChooseAgain=false;
-      if(id!=='local')spawnModelSearch.value='';
-      else restoreSpawnModelSearch();
-      renderProviderTabs();
-      saveSpawnDraft();
-      providerTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-  });
+  drawProviderTabs(families,selFamily,id=>{
+    selFamily=id;selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
+    selEffort=null;selHarness=null;spawnToolsRoute=null;spawnProblem='';spawnChooseAgain=false;
+    if(id!=='local')spawnModelSearch.value='';
+    else restoreSpawnModelSearch();
+    renderProviderTabs();
+    saveSpawnDraft();
+  },hasFamily);
   const local=selFamily==='local',choices=entries.filter(e=>e.family===selFamily);
   const rowCount=selFamily==='gemini'?[...new Set(choices.map(e=>e.provider))].reduce((count,provider)=>count+
     SpawnPicker.displayModels(provider,choices.filter(e=>e.provider===provider).map(e=>e.model),selModel).length,0):choices.length;
-  spawnModelSearch.hidden=spawnModelSearchField.hidden=!local&&rowCount<spawnSearchThreshold;
+  setSpawnSearchVisible(selFamily,rowCount);
   const hadDynamicSelection=Number.isInteger(selUrlIndex);
   let selected=choices.find(e=>e.provider.id===selProvider&&e.model.id===selModel&&
     (!Number.isInteger(e.model.url_index)||e.model.url_index===selUrlIndex)&&(!e.model.url_key||e.model.url_key===selUrlKey));
@@ -15334,7 +15381,6 @@ function renderProviderTabs(keepChoice=false){
   selUrlKey=selected?selected.model.url_key??null:hadDynamicSelection?selUrlKey:null;
   if(local)renderLocalModels();else renderModels();
   renderHarnesses();
-  moveSpawnMarker(providerTabs,spawnProviderMarker);
 }
 function restoreSpawnModelSearch(){
   try{spawnModelSearch.value=spawnViewerStorage?.getItem(SPAWN_SEARCH_STORAGE_KEY)||'';}
@@ -15532,30 +15578,43 @@ function spawnEgoCatalog(){
   return {...(browser.ego||{}),public_profile:browser.public_profile||null,
     login_profiles:Array.isArray(browser.login_profiles)?browser.login_profiles:[]};
 }
-function spawnLoginProfiles(){
-  const list=spawnEgoCatalog().login_profiles;
+function spawnLoginProfiles(catalog=spawnEgoCatalog()){
+  const list=catalog.login_profiles;
   return Array.isArray(list)?list.filter(entry=>entry&&entry.id):[];
 }
+function egoChoiceNotice(catalog,auth,profile){
+  if(!auth)return 'Choose No sign-in or Sign in for ego lite.';
+  if(auth==='login'&&!spawnLoginProfiles(catalog).length)return 'Set a login profile in Settings.';
+  if(auth==='public'&&!catalog.public_profile?.id)return 'Set the public profile in Settings, or choose Sign in.';
+  const valid=auth==='public'?catalog.public_profile.id===profile:
+    spawnLoginProfiles(catalog).some(entry=>entry.id===profile);
+  return valid?'':'The ego lite profile changed. Choose your sign-in setting again.';
+}
+function paintEgoChoice(box,catalog,auth,profile){
+  for(const button of box.querySelectorAll('[data-ego-auth]')){
+    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===auth));
+  }
+  const profiles=spawnLoginProfiles(catalog);
+  const show=auth==='login'&&profiles.length>=2;
+  box.querySelector('label').hidden=!show;
+  // Keep the confirmed ID even when Settings changes. A missing ID blocks
+  // submission until the user chooses again, including single-profile cases.
+  if(!auth)return '';
+  const selected=profile||(auth==='public'?catalog.public_profile?.id:profiles[0]?.id)||'';
+  if(!show)return selected;
+  const select=box.querySelector('select');
+  const ids=JSON.stringify([globalThis.OrreryDemo?.on,profiles.map(entry=>entry.id)]);
+  if(select.dataset.ids!==ids){
+    select.replaceChildren(...profiles.map((entry,index)=>
+      new Option(globalThis.OrreryDemo?.on?'[profile '+(index+1)+']':entry.name||entry.id,entry.id)));
+    select.dataset.ids=ids;
+  }
+  select.value=selected;
+  return selected;
+}
 function paintSpawnEgoAuth(){
-  const ego=spawnBrowserMode==='ego';
-  spawnEgoAuth.hidden=!ego;
-  for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
-    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===spawnBrowserAuth));
-  }
-  const profiles=spawnLoginProfiles();
-  const show=ego&&spawnBrowserAuth==='login'&&profiles.length>=2;
-  spawnEgoProfileRow.hidden=!show;
-  if(!show)return;
-  const ids=profiles.map(entry=>entry.id).join('\u0000');
-  if(spawnEgoProfile.dataset.ids!==ids){
-    spawnEgoProfile.replaceChildren(...profiles.map((entry,index)=>{
-      const option=document.createElement('option');option.value=entry.id;
-      option.textContent=globalThis.OrreryDemo?.on?'[profile '+(index+1)+']':entry.name||entry.id;return option;
-    }));
-    spawnEgoProfile.dataset.ids=ids;
-  }
-  if(!profiles.some(entry=>entry.id===spawnBrowserProfile))spawnBrowserProfile=profiles[0].id;
-  spawnEgoProfile.value=spawnBrowserProfile;
+  spawnEgoAuth.hidden=spawnBrowserMode!=='ego';
+  if(!spawnEgoAuth.hidden)spawnBrowserProfile=paintEgoChoice(spawnEgoAuth,spawnEgoCatalog(),spawnBrowserAuth,spawnBrowserProfile);
 }
 function placeSpawnBrowserMenu(){
   if(!spawnBrowserMenu.matches(':popover-open'))return;
@@ -15623,11 +15682,8 @@ function renderSpawnTools(){
     if(spawnComputerMenu.matches(':popover-open'))spawnComputerMenu.hidePopover();
     if(spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
     const computerOn=Boolean(route)&&harness!=='dsh'&&!antigravity&&!managedScreen&&!relayed;
-    spawnComputerMode=computerOn?'control':'off';
-    spawnComputerChosen=false;
-    spawnBrowserChosen=false;
-    spawnBrowserAuth='';spawnBrowserProfile='';
-    spawnBrowserMode=route&&!modes&&standard&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
+    const browserDefault=route&&!modes&&standard&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
+    applySpawnToolRoute(computerModes,modes,computerOn,relayed,browserDefault);
   }
   spawnToolsRoute=route;
   paintSpawnComputer(spawnTools.hidden?null:computerModes);
@@ -15666,7 +15722,7 @@ function spawnToolOptions(){
     ...(spawnBrowserMode==='personal'&&modes?.includes('personal')&&spawnManagedBrowser()
       ?{personal_browser:spawnManagedBrowser().id}:{}),
     ...(spawnBrowserMode==='ego'&&spawnBrowserAuth?{browser_auth:spawnBrowserAuth}:{}),
-    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth==='login'&&spawnLoginProfiles().length>=2&&spawnBrowserProfile
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth&&spawnBrowserProfile
       ?{browser_profile:spawnBrowserProfile}:{})}};
   const browser=!spawnBrowserUse.hidden&&spawnBrowserUse.getAttribute('aria-checked')==='true';
   const supportsBrowserOff=spawnCatalog?.supports_browser_off===true;
@@ -15746,39 +15802,29 @@ function paintSpawnModelMark(family,model,local){
   spawnModelMark.title=maker?maker.label+' · Local':'';
 }
 function renderSpawnModelChip(){
-  if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
-    const model=remoteSpawnModel(),route=remoteSpawnRoute();
-    const name=model?.label||model?.model||'Model';
-    const id=model&&SpawnPicker.family({id:model.provider,locality:model.locality},model);
-    const family=spawnFamilies.find(f=>f.id===id);
-    if(model)paintSpawnModelMark(family,model.model,id==='local');
-    else{spawnModelMark.hidden=true;spawnModelMark.replaceChildren();spawnModelMark.title='';}
-    spawnModelLabel.textContent=compactSpawnModelLabel(name);
-    const efforts=Array.isArray(route?.efforts)?route.efforts:[];
-    const description=[name,model?.model&&model.model!==name?model.model:'',model?.provider_label,route?.label,spawnRemoteEffort].filter(Boolean).join(' · ');
-    spawnModelButton.title=description;spawnModelButton.setAttribute('aria-label','Model and effort: '+description);
-    spawnPips.hidden=!efforts.length;
-    const index=efforts.indexOf(spawnRemoteEffort);
-    const lit=index<0?0:efforts.length===1?5:1+Math.round(index*4/(efforts.length-1));
-    [...spawnPips.children].forEach((pip,i)=>pip.classList.toggle('on',i<lit));
-    return;
-  }
-  spawnModelMark.hidden=false;
-  const provider=providerById(selProvider),model=selectedSpawnModel();
-  const family=spawnFamilies.find(f=>f.id===selFamily);
-  const local=Boolean(provider&&model&&SpawnPicker.locality(provider,model)==='local');
-  paintSpawnModelMark(family,model?.id,local);
-  const geminiFamily=SpawnPicker.geminiFamily(provider,model?.id);
-  const name=geminiFamily||model?.display_name||model?.id||'Model';
+  const remote=typeof spawnRemoteMode==='function'&&spawnRemoteMode();
+  const provider=remote?null:providerById(selProvider),model=remote?remoteSpawnModel():selectedSpawnModel();
+  const familyId=remote?(model?remoteModelFamily(model):null):selFamily;
+  const family=spawnFamilies.find(f=>f.id===familyId);
+  const id=remote?model?.model:model?.id;
+  const maker=familyId==='local'&&id?ROSTER_PROVIDER[rosterProviderKey({provider:'local',model:id})]:null;
+  spawnModelMark.hidden=remote&&!family;
+  const mark=family?.asset?spawnBrand(family.asset):spawnIcon('local');
+  spawnModelMark.replaceChildren(mark);
+  if(maker)spawnModelMark.append(spawnBrand(maker.asset+'.svg'));
+  spawnModelMark.classList.toggle('spawn-local-maker',Boolean(maker));
+  spawnModelMark.title=maker?maker.label+' · Local':'';
+  const geminiFamily=SpawnPicker.geminiFamily(provider,id);
+  const name=geminiFamily||(remote?model?.label:model?.display_name)||id||'Model';
   spawnModelLabel.textContent=compactSpawnModelLabel(name);
-  const info=effortsForModel(provider,selModel);
-  const effort=effectiveSpawnEffort(provider,selModel);
-  const harness=provider&&model&&SpawnPicker.harnesses(provider,model).find(h=>h.id===selHarness);
-  const description=[name,!geminiFamily&&model?.id!==name?model?.id:'',spawnModelMark.title,harness?.label,effort].filter(Boolean).join(' · ');
+  const harness=remote?remoteSpawnRoute():provider&&model&&SpawnPicker.harnesses(provider,model).find(h=>h.id===selHarness);
+  const efforts=(remote?harness:effortsForModel(provider,selModel))?.efforts||[];
+  const effort=remote?spawnRemoteEffort:effectiveSpawnEffort(provider,selModel);
+  const description=[name,!geminiFamily&&id!==name?id:'',spawnModelMark.title,remote&&model?.provider_label,harness?.label,effort].filter(Boolean).join(' · ');
   spawnModelButton.title=description;spawnModelButton.setAttribute('aria-label','Model and effort: '+description);
-  spawnPips.hidden=!info.efforts?.length;
-  const index=info.efforts?.indexOf(effort)??-1;
-  const lit=index<0?0:info.efforts.length===1?5:1+Math.round(index*4/(info.efforts.length-1));
+  spawnPips.hidden=!efforts.length;
+  const index=efforts.indexOf(effort);
+  const lit=index<0?0:efforts.length===1?5:1+Math.round(index*4/(efforts.length-1));
   [...spawnPips.children].forEach((pip,i)=>pip.classList.toggle('on',i<lit));
 }
 let spawnWorkspaceCheck;
@@ -15870,11 +15916,8 @@ function updateSpawnAvailability(){
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
   const egoCatalog=spawnEgoCatalog();
   const ego=!spawnTools.hidden&&spawnBrowserMode==='ego';
-  const egoMissing=ego&&(!spawnBrowserAuth
-    ||(spawnBrowserAuth==='public'&&!egoCatalog.public_profile)
-    ||(spawnBrowserAuth==='login'&&!(egoCatalog.login_profiles||[]).length));
-  const egoNotice=egoMissing?(spawnBrowserAuth==='login'
-    ?'Set a login profile in Settings.':'Set the public profile in Settings, or choose Sign in.'):'';
+  const egoNotice=ego?egoChoiceNotice(egoCatalog,spawnBrowserAuth,spawnBrowserProfile):'';
+  const egoMissing=Boolean(egoNotice);
   const workspaceDenied=spawnWorkspaceDenied(provider);
   const workspaceNotice=workspaceDenied?'This connection cannot launch in that folder. Choose an allowed workspace.':'';
   const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
@@ -15895,7 +15938,7 @@ function updateSpawnAvailability(){
   spawnBrowserSettings.disabled=busy;
 }
 spawnModelSearch.addEventListener('input',()=>{
-  if(spawnRemoteMode())renderRemoteSpawnModels();
+  if(spawnRemoteMode())renderRemoteModels(true);
   else if(selFamily==='local'){
     try{spawnViewerStorage?.setItem(SPAWN_SEARCH_STORAGE_KEY,spawnModelSearch.value);}catch(_){}
     renderLocalModels();
@@ -15911,8 +15954,10 @@ function sizeSpawnTask(){
   if(spawnOpenSheet)positionSpawnSheet(spawnOpenSheet,spawnOpenChip);
 }
 spawnModelButton.addEventListener('click',()=>{
-  toggleSpawnSheet(spawnModelSheet,spawnModelButton,spawnModelSearchField.hidden?
-    providerTabs.querySelector('[aria-pressed="true"]:enabled')||modelChoices.querySelector('button'):spawnModelSearch);
+  const focus=providerTabs.hidden?
+    modelChoices.querySelector('input[type=radio]:checked:enabled')||modelChoices.querySelector('input[type=radio]:enabled'):
+    !spawnModelSearchField.hidden?spawnModelSearch:providerTabs.querySelector('[aria-pressed="true"]:enabled');
+  toggleSpawnSheet(spawnModelSheet,spawnModelButton,focus||modelChoices.querySelector('button'));
   moveSpawnMarker(providerTabs,spawnProviderMarker);
   moveSpawnMarker(spawnHarnesses,spawnHarnessMarker);
 });
@@ -15988,34 +16033,11 @@ function renderModels(){
   if(!spawnChooseAgain&&(!selModel||!models.some(model=>model.id===selModel))){
     selModel=(models.find(model=>model.default)||models[0])?.id||null;
   }
-  const query=spawnModelSearch.hidden?'':spawnModelSearch.value.trim().toLowerCase();
-  const go=provider.id==='opencode-go';
-  const rows=SpawnPicker.displayModels(provider,models,selModel);
-  const {current,older}=go?{current:rows,older:[]}:splitOverflowModels({...provider,models:rows});
-  const addModel=(parent,model)=>{
-    const label=document.createElement('label');label.className='model-choice';
-    const input=document.createElement('input');
-    input.type='radio';input.name='spawnModel';input.value=model.id;input.checked=model.id===selModel;
-    input.addEventListener('change',()=>{
-      selModel=model.id;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
-      saveSpawnDraft();
-    });
-    const name=document.createElement('span');name.className='model-choice-name';name.textContent=model.pickerLabel||(go&&model.display_name)||model.id;
-    label.append(input,name);
-    const harnesses=go?SpawnPicker.harnesses(provider,model):[];
-    input.disabled=go&&!harnesses.some(h=>h.available);
-    if(input.disabled){
-      label.classList.add('unavailable');
-      const reason=document.createElement('span');reason.className='model-choice-note';
-      reason.textContent=SpawnPicker.unavailableReason(harnesses[0]);label.append(reason);
-    }
-    label.title=[name.textContent,go&&model.id!==name.textContent?model.id:'',model.badge].filter(Boolean).join(' · ');
-    parent.appendChild(label);
-  };
-  renderSpawnModelRows(current,older,query,{
-    selected:model=>model.id===selModel,addModel,
-    matches:model=>(model.variantIds||[model.id,...(go&&model.display_name?[model.display_name]:[])]).some(id=>id.toLowerCase().includes(query)),
+  renderModelRows(provider,SpawnPicker.displayModels(provider,models,selModel),selModel,model=>{
+    selModel=model.id;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
+    saveSpawnDraft();
   });
+  const go=provider.id==='opencode-go';
   if(go&&!models.length&&provider.model_error&&provider.model_error!=='discovery_required'){
     const status=document.createElement('p');status.className='spawn-empty';
     status.textContent='OpenCode Go models are unavailable.';
@@ -16025,6 +16047,54 @@ function renderModels(){
     const retry=document.createElement('button');retry.type='button';retry.className='spawn-sheet-action';retry.textContent='Retry catalog';
     retry.addEventListener('click',()=>{retry.disabled=true;loadSpawnCatalog();});
     modelChoices.append(retry);
+  }
+}
+function renderModelRows(provider,rows,selected,select,remote=false){
+  const key=model=>remote?model.index:model.id;
+  modelChoices.replaceChildren();
+  const query=spawnModelSearch.hidden?'':spawnModelSearch.value.trim().toLowerCase();
+  const go=!remote&&provider.id==='opencode-go';
+  const {current,older}=['local','opencode-go',null].includes(provider.id)?{current:rows,older:[]}:splitOverflowModels({...provider,models:rows});
+  const addModel=(parent,model)=>{
+    const label=document.createElement('label');label.className='model-choice';
+    const input=document.createElement('input');
+    input.type='radio';input.name='spawnModel';input.value=String(key(model));input.checked=key(model)===selected;
+    input.addEventListener('change',()=>select(model));
+    const name=document.createElement('span');name.className='model-choice-name';name.textContent=model.pickerLabel||(go&&model.display_name)||model.id;
+    label.append(input,name);
+    if(remote&&model.note){
+      const note=document.createElement('span');note.className='model-choice-note';note.textContent=model.note;label.append(note);
+    }
+    const harnesses=go?SpawnPicker.harnesses(provider,model):[];
+    input.disabled=go&&!harnesses.some(h=>h.available);
+    if(input.disabled){
+      label.classList.add('unavailable');
+      const reason=document.createElement('span');reason.className='model-choice-note';
+      reason.textContent=SpawnPicker.unavailableReason(harnesses[0]);label.append(reason);
+    }
+    label.title=[name.textContent,(remote||go)&&model.id!==name.textContent?model.id:'',model.badge].filter(Boolean).join(' · ');
+    parent.appendChild(label);
+  };
+  if(query){
+    const matches=[...current,...older].filter(model=>{
+      const terms=remote?[model.id,model.pickerLabel,model.note]:model.variantIds||[model.id,go&&model.display_name];
+      return terms.some(term=>term&&term.toLowerCase().includes(query));
+    });
+    matches.forEach(model=>addModel(modelChoices,model));
+    if(!matches.length){
+      const empty=document.createElement('p');empty.className='spawn-empty';empty.textContent='No models found. Try another name.';
+      modelChoices.append(empty);
+    }
+  }else{
+    current.forEach(model=>addModel(modelChoices,model));
+    if(older.length){
+      const fold=document.createElement('details');fold.className='model-overflow';
+      fold.open=older.some(model=>key(model)===selected);
+      const summary=document.createElement('summary');summary.textContent=`More models (${older.length})`;
+      const list=document.createElement('div');list.className='model-choices';
+      fold.append(summary,list);modelChoices.appendChild(fold);
+      older.forEach(model=>addModel(list,model));
+    }
   }
 }
 /* The telemetry's per-model effort list wins over the provider's; an empty
@@ -16356,7 +16426,7 @@ function spawnDraftSelection(){
     helper:spawnHelper.disabled?null:spawnHelper.value,
     tools:spawnTools.hidden?null:spawnToolSwitches.map(control=>control.getAttribute('aria-checked')==='true'),
     computerMode:spawnTools.hidden?null:spawnComputerMode,
-    ...(providerById(selProvider)?.relayed&&spawnComputerChosen?{computerChosen:true}:{}),
+    ...(spawnComputerChosen?{computerChosen:true}:{}),
     browserMode:spawnTools.hidden?null:spawnBrowserMode,
     browserChosen:!spawnTools.hidden&&spawnBrowserChosen,
     browserAuth:spawnTools.hidden?null:spawnBrowserAuth,
@@ -16462,8 +16532,10 @@ function openSpawnModal({from=document.getElementById('newAgentBtn').getBounding
   sizeSpawnTask();
   // A fresh form needs its catalog rendered even if the same tab already has it.
   spawnCatalogSignature=null;
+  const revision=spawnFormRevision;
   loadSpawnCatalog().then(()=>{
-    if(!spawnRemoteMode()&&selFamily==='local'){restoreSpawnModelSearch();renderLocalModels();}
+    if(spawnRemoteMode()||!spawnOverlay.classList.contains('on')||revision!==spawnFormRevision)return;
+    if(selFamily==='local'){restoreSpawnModelSearch();renderLocalModels();}
     updateNameCard();
   });
   requestAnimationFrame(()=>{
@@ -16645,6 +16717,9 @@ async function submitSpawn(event){
   if(spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||syncSpawnCodexAccount()||(selScientist&&!spawnAdjective.value.trim()))return;
   const p=providerById(selProvider),model=selectedSpawnModel();
   if(!p||!model||!SpawnPicker.harnesses(p,model).some(h=>h.id===selHarness&&h.available)||spawnExplicitEffortMissing(p,selModel))return;
+  if(!spawnTools.hidden&&spawnBrowserMode==='ego'&&egoChoiceNotice(spawnEgoCatalog(),spawnBrowserAuth,spawnBrowserProfile)){
+    updateSpawnAvailability();return;
+  }
   const payload=spawnPayloadFromForm();
   const validationError=validateSpawnPayload(payload,spawnTaken);
   if(validationError){
@@ -17667,6 +17742,10 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(formatted&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
         receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries,records.length===1&&!options.pendingPrompt);
         const onLate=late=>{
+          if(options.sticker){
+            if(late.status==='accepted'||late.status==='sent')options.onStickerAccepted?.();
+            return;
+          }
           if(options.pendingPrompt){options.pendingPrompt(late);return;}
           if(!manageDraft)return;
           if(records.length!==1||(late.status!=='accepted'&&late.status!=='sent'))return;
@@ -17786,7 +17865,7 @@ async function stickerPortrait(name){
     return {face:canvas.toDataURL('image/png').split(',')[1]};
   }catch{return {};}finally{clearTimeout(timer);}
 }
-async function sendStickerReply({session:name,pin,text,question,files}){
+async function sendStickerReply({session:name,pin,text,question,files,onStickerAccepted}){
   const agent=currentAgentNamed(name);
   // A local sticker identifies its author by name. Only instance scope
   // guarantees that the name cannot also refer to a different project.
@@ -17862,7 +17941,7 @@ async function sendStickerReply({session:name,pin,text,question,files}){
   };
   const compose=body=>'[Sticker] '+question+'\n\n'+body;
   const [result]=await sendPreparedPrompt([record],text,compose,valid,entries,true,null,null,
-    {manageDraft:false,quiet:true,sticker:true});
+    {manageDraft:false,quiet:true,sticker:true,onStickerAccepted});
   if(approval)return {status:'approval'};
   return {status:result?.status||'unknown'};
 }
@@ -17971,6 +18050,7 @@ async function stickerDisplayRequest(record,agent,sender){
     title:displayName,
     items:[item],
     replyReady:true,
+    replyRoute:record.route,
     attachmentsEnabled:false,
   };
   if(demo){
@@ -18011,6 +18091,7 @@ async function receiveStickerDisplay(msg){
     try{
       const state=await sendStickerReply({session:agent.name});
       if(state&&typeof state.pin==='string')record.pin=state.pin;
+      if(typeof state?.route==='string')record.route=state.route;
       if(state&&typeof state.face==='string')record.portrait=state.face;
     }catch{}
   }
@@ -18026,7 +18107,13 @@ async function receiveStickerDisplay(msg){
           mailRequest:requestId,nonce}));
       }catch{} // In-memory replies still work when storage is unavailable.
     }
-    try{shown=await invoke('sticker_show',{request:await stickerDisplayRequest(record,agent,msg.sender)});}
+    try{
+      const request=await stickerDisplayRequest(record,agent,msg.sender);
+      // A blocked Demo display may contain placeholders. Only the native
+      // pending store needs the original question for a later restart.
+      const original=request.mask?.blocked?{text:record.question,detail:record.detail||null}:null;
+      shown=await invoke('sticker_show',{request,original});
+    }
     catch(error){shown={status:'display_failed',error:String(error||'')};}
   }else shown={status:'display_failed',error:'unavailable'};
   if(target!==socket)return;
@@ -18051,24 +18138,30 @@ function stickerReplyRecord(payload){
 }
 async function receiveStickerReply(payload){
   const p=payload||{};
-  const record=stickerReplyRecord(p);
+  // The desktop retains only the original stable route across restarts.
+  // Never probe by name to replace a missing or obsolete destination.
+  const record=stickerReplyRecord(p)??(typeof p.route==='string'&&p.route?
+    {requestId:p.requestId,agent:p.agent,question:p.question,pin:p.route}:null);
   const text=typeof p.text==='string'?p.text:'';
   const files=Array.isArray(p.files)?p.files:[];
+  const report=async status=>{
+    const invoke=appInvoke();
+    if(invoke)try{await invoke('sticker_reply_result',{
+      requestId:record?record.requestId:(typeof p.requestId==='string'?p.requestId:''),
+      id:p.id,status});}catch{}
+  };
   let status=record?'invalid':'unavailable';
   if(record&&files.length===0){
     if(typeof record.pin!=='string')status='unavailable';
     else{
       try{
         const result=await sendStickerReply({session:record.agent,pin:record.pin,text,
-          question:record.question,files:[]});
+          question:record.question,files:[],onStickerAccepted:()=>report('accepted')});
         status=result&&typeof result.status==='string'?result.status:'unknown';
       }catch{status='unknown';}
     }
   }
-  const invoke=appInvoke();
-  if(invoke)try{await invoke('sticker_reply_result',{
-    requestId:record?record.requestId:(typeof p.requestId==='string'?p.requestId:''),
-    id:p.id,status});}catch{}
+  await report(status);
   return status;
 }
 function receiveStickerClosed(payload){

@@ -337,6 +337,9 @@ PEER_RELAY_GET_TAILS = frozenset({
     "api/edge-messages",
     "api/machine-resources",
     "api/local-inference",
+
+    "view/mail",
+    "view/message",
     "view/history",
     "view/conversation",
     "view/conversation/preview",

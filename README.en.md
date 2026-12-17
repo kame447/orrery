@@ -66,9 +66,13 @@ Click any image to open it full size.
     </td>
   </tr>
   <tr>
-    <td colspan="2" align="center" valign="top">
+    <td width="50%" valign="top">
       <a href="docs/images/guides/desktop-stickers.en.gif"><img src="docs/images/guides/desktop-stickers.en.gif" alt="Reply to a sticker while working in another app, then answer one of the pending questions the next morning"></a><br>
       <strong>7. Async stickers that come to you and wait</strong> — Instead of checking in to ask what needs a decision, agents send stickers that stay until you reply (Mac &amp; Windows).
+    </td>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot asks Studio to check a release with Workstation and Cluster" width="252"></a></div>
+      <strong>8. Command every machine hands-free with OpenAI dot</strong> — Even in a lab wearing gloves or on the move, check every paired machine by voice, direct any agent, and receive results automatically.
     </td>
   </tr>
 </table>
@@ -201,6 +205,23 @@ While agents collaborate on their own, ORRERY isn’t always in front. Until now
 On Windows, stickers appear only when the Windows ORRERY app is running and the sender is verified. When the app isn't running, you get a regular notification. Stickers delivered from another machine over [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) are read-only—reply in the sending agent’s conversation.
 
 See [how stickers work on Mac and Windows](docs/en/computer-use.md#group-questions-on-the-desktop).
+
+</details>
+
+<details>
+<summary><strong>8. Command every machine hands-free by voice with OpenAI dot</strong></summary>
+
+Connect OpenAI dot to ORRERY to **control every agent across all your machines from your phone using only your voice—completely hands-free.** Even when you are away from your desk—or in a lab wearing gloves where you cannot touch a keyboard or screen—dot sees which agents are running across your paired computers, sends ORRERY Mail directly to any permitted orchestrator, local LLM, or Obsidian-backed agent, and automatically notifies you when they reply. Ask them to summarize the result in the subject line. [Watch demo](docs/images/guides/dot-commander.gif)
+
+- **See every machine and direct any agent hands-free**: Inspect running agents across paired machines with `orrery_list_agents` and send ORRERY Mail to any permitted local or `@name@machine` agent across Claude Code, Codex CLI, dsh, Hermes, and Antigravity.
+- **Voice control tied directly into Planetarium**: dot appears as a first-class agent in the Agents list and Mini Graph (Planetarium / Lineage), so you can watch comets trace work from your voice request across machines and back to dot.
+- **Opt-in with strict boundaries**: Active only when explicitly configured in `legacy` mode. `scope_policy` restricts roster visibility, outgoing Mail, and automatic notifications per agent and machine; push notifications carry only metadata such as the sender and subject (bodies are read on demand via `orrery_read_inbox`), backed by send rate limits, signed webhooks, and SSRF protection.
+
+**Examples in practice:**
+- **Hands-free lab and bench workflow**: Without taking off your gloves, ask your experiment-planning agent how many grams of each reagent to weigh, then describe an unexpected observation aloud so a literature agent on another PC searches past papers in Obsidian and reports matching cases and next steps back by voice.
+- **Multi-machine synthesis on the go**: While commuting or between meetings, speak a question to dot so an orchestrator has local LLMs on your home Mac and Windows PC debate and verify it, sending only the distilled conclusion back to dot automatically.
+
+See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.en.md) for setup and security details. *(The demo GIF overlays explanatory voice waveforms and comets onto a fictional three-machine Planetarium.)*
 
 </details>
 
