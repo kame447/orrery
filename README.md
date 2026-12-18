@@ -72,8 +72,15 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
     </td>
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot から Studio に依頼し、Workstation と Cluster でリリース前の確認を行う様子" width="252"></a></div>
-      <strong>8. 声だけで全マシンのエージェントを指揮（OpenAI dot）</strong> — 画面やキーボードを触れない実験室や移動中でも、スマホの音声だけで全マシンの稼働状況を把握し、任意のエージェントへ指示を出して結果を受け取れます。
+      <strong>8. 声だけで全マシンのエージェントを指揮（OpenAI dot・Meta Muse）</strong> — 画面やキーボードを触れない実験室や移動中でも、スマホの音声だけで全マシンの稼働状況を把握し、任意のエージェントへ指示を出して結果を受け取れます。
     </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="マイク起動から Dictation、1 クリックの Converse 切替と 02 Fold、Local LLM の Qwen と Claude Code への音声会話と声割り込み（Barge-in）即停止"></a><br>
+      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — マイク 1 クリックで完全ローカルの音声会話へ切り替え、読み上げ途中でも声だけで割り込んで止められます。
+    </td>
+    <td width="50%" valign="top"></td>
   </tr>
 </table>
 
@@ -209,19 +216,40 @@ Windows では、Windows 版 ORRERY アプリが起動していて送り主を�
 </details>
 
 <details>
-<summary><strong>8. 手も画面も使わず、OpenAI dot から声だけで全マシンを指揮する</strong></summary>
+<summary><strong>8. 手も画面も使わず、OpenAI dot・Meta Muse から声だけで全マシンを指揮する</strong></summary>
 
-OpenAI dot を ORRERY につなぐと、**スマホから手を使わずに、音声だけで全てのマシンの全てのエージェントを操作できます。** PC の前にいないときや、実験室で手袋をはめていて画面すら触れないときでも、dot が各マシンの稼働状況を把握したうえで、手元や離れた PC にいるオーケストレーター・Local LLM・Obsidian 連携エージェントへ ORRERY Mail で指示を送り、返信の件名に結論をまとめるよう頼めば、自動通知で受け取れます。[デモを見る](docs/images/guides/dot-commander.gif)
+OpenAI dot や Meta Muse を ORRERY につなぐと、**スマホから手を使わずに、音声だけで全てのマシンの全てのエージェントを操作できます。** PC の前にいないときや、実験室で手袋をはめていて画面すら触れないときでも、各マシンの稼働状況を把握したうえで、手元や離れた PC にいるオーケストレーター・Local LLM・Obsidian 連携エージェントへ ORRERY Mail で指示を送り、結果を受け取れます。[デモを見る](docs/images/guides/dot-commander.gif)
 
 - **ハンズフリーで全マシンの状態を把握し、任意のエージェントへ指示**: `orrery_list_agents` でペアリング済み全マシンの稼働状況を確認し、ローカルや別マシンのエージェント（`@名前@マシン名`、Claude Code・Codex CLI・dsh・Hermes・Antigravity）へ直接 ORRERY Mail を送れます。
-- **音声対話と星図（Planetarium）がそのままつながる**: dot 自身も 1 体のエージェントとして Agents 一覧と Mini Graph（Planetarium / Lineage）に並び、音声依頼から複数マシンのエージェントが動き出し、結果が dot へ戻るまでの流れが光（comet）で見えます。
-- **オプトインで境界を厳格に制御**: `legacy` モードで明示的に設定した場合のみ有効になります。`scope_policy` で稼働確認・送信・自動通知の対象をエージェントとマシン単位で絞り込め、自動通知には送り主や件名などのメタデータのみを渡し（本文は必要なときに `orrery_read_inbox` で取得）、送信レート上限・署名付き Webhook・SSRF 防御を備えています。
+- **2 つの外部 AI 司令塔を同じ MCP ゲートウェイで接続**:
+  - **OpenAI dot**: Secure MCP Tunnel と MCP Events（署名付き Webhook）により、返信の件名に結論をまとめるよう頼めば、自動プッシュ通知で受け取れます。
+  - **Meta Muse**: Custom Connector（Streamable HTTP + `Authorization: Bearer` 認証、Tailscale Funnel や Named Cloudflare Tunnel 等の公開 HTTPS 経由）で接続でき、着信は `orrery_read_inbox`（および Muse 側のスケジュール確認）で受け取れます。
+- **音声対話と星図（Planetarium）がそのままつながる**: dot・Muse 自身も 1 体のエージェントとして Agents 一覧と Mini Graph（Planetarium / Lineage）に並び（専用バッジ＋`AGENTSTACK_PORTRAITS_DIR` で任意アバター設定可）、音声依頼から複数マシンのエージェントが動き出し、結果が戻るまでの流れが光（comet）で見えます。
+- **オプトインで境界を厳格に制御**: `legacy` モードで明示的に設定した場合のみ有効になります。`scope_policy` で稼働確認・送信・自動通知の対象をエージェントとマシン単位で絞り込め、自動通知には送り主や件名などのメタデータのみを渡し（本文は必要なときに `orrery_read_inbox` で取得）、送信レート上限・署名付き Webhook・Host 検証・SSRF 防御・即時遮断（`pause`）を備えています。
 
 **たとえばこんな使い方:**
 - **実験室や現場でのハンズフリー協働**: 手袋をしたまま「次の条件、試薬は何グラムずつ準備すればいい？」と実験計画担当エージェントに確認し、実験中に出た予期せぬ現象をそのまま口頭で伝えて、別 PC の論文担当エージェントに Obsidian 内の過去論文から類似事例を探させ、原因と対処の要点だけを声で受け取る。
-- **外出先・移動中からのマルチマシン調査と議論**: 移動中や会議の合間にスマホの dot からオーケストレーターへ議題を投げ、自宅の Mac や Windows にいる Local LLM 同士に議論・検証させて、まとまった結果だけを自動通知で受け取る。
+- **外出先・移動中からのマルチマシン調査と議論**: 移動中や会議の合間にスマホの dot や Muse からオーケストレーターへ議題を投げ、自宅の Mac や Windows にいる Local LLM 同士に議論・検証させて、まとまった結果だけを受け取る。
 
-詳しくは [OpenAI dot 連携（dot 司令塔）](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.md)（デモ GIF は架空の 3 台の Planetarium に音声波形と通信の流れを説明用に重ねたものです）。
+詳しくは [OpenAI dot 連携（dot 司令塔）](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.md) および [Meta Muse 連携（Custom Connector）](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/muse-connector.md) を参照してください（デモ GIF は架空の 3 台の Planetarium に音声波形と通信の流れを説明用に重ねたものです）。
+
+</details>
+
+<details>
+<summary><strong>9. どの AI モデル・Local LLM とも、割り込み付きでそのまま音声会話する（Dictation &amp; Converse）</strong></summary>
+
+Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM のどのエージェントとも、入力欄のマイクを 1 回押すだけで **そのまま声で対話できます。** 文字起こしを下書きに入れる **Dictation** と、送信から読み上げまでハンズフリーで続ける **Converse** を、読み込み中でも 1 クリックで切り替えられます。[デモを見る](docs/images/guides/voice-converse.gif)
+
+- **どのモデル・別マシンのエージェントとも音声会話**: 特定のチャットサービスに限らず、手元や別コンピューターで動く Local LLM を含む全 5 ハーネスのエージェントと、自然な会話テンポでそのままやり取りできます。
+- **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では波形クリック・`Esc` で即時停止）。
+- **100% ローカル完結の音声認識と音声合成（日英自動判定）**: 認識（Whisper）も読み上げ（日本語 Irodori / 英語 Phonon・エージェント別の話者声）もすべて自分のコンピューター内で動き、音声データや会話内容を外部の音声 API へ送りません。言語は既定で **Auto**（日英自動判定）です。
+- **会話の邪魔にならない UI（02 Fold）**: Converse 中は入力欄をスリムに畳み、キーボードを打ち始めたりファイルを添付したりした瞬間だけ展開します。Reader 側も内部タグを隠し、吹き出し右端の小さなマイク印だけで音声発話を見分けられます。
+
+**たとえばこんな使い方:**
+- **思考を止めずに壁打ち・方針決め**: 設計のアイデアを口頭で話しながら、エージェントが長く説明し始めたら「そこは B 案でいこう」と途中で割り込んで方向を絞り、決まった内容だけそのまま実装へ流す。
+- **手元の Local LLM とオフライン音声対話**: 外部クラウドへ出せないメモや資料を扱う Local LLM に対しても、完全ローカルの音声認識・音声合成のままハンズフリーで質問と深掘りを続ける。
+
+詳しくは [音声会話（Live dock）](docs/voice.md) を参照してください。
 
 </details>
 
@@ -233,8 +261,7 @@ OpenAI dot を ORRERY につなぐと、**スマホから手を使わずに、�
 | --- | --- |
 | **CLI / ハーネス** | **Claude Code** · **Codex** · **[Gemini（Antigravity）](docs/antigravity.md)** · **[dsh / Hermes](docs/native-setup.md)**（OpenCode Go・DeepSeek・Local LLM） |
 | **モデル / 接続先** | Claude · OpenAI Codex · Gemini · DeepSeek · OpenCode Go · Local LLM（認証付き互換 API ほか — 詳細は [導入ガイド](docs/install.md)） |
-| **対応 OS（公式）** | **macOS** · **Windows**（導入時は WSL2 を利用） · **Linux**（Ubuntu 24.04 以降）（複数のコンピューターの連携は Mac 2 台・Windows 1 台の全 6 方向で実機確認済み） |
-| **コミュニティ実装** | Windows ネイティブ版（WSL2 不要）: [KMYsqHRK/orrery-windows](https://github.com/KMYsqHRK/orrery-windows) · エージェントのチームの掲示板: [sxdxmx/orrery-board](https://github.com/sxdxmx/orrery-board) |
+| **対応 OS** | **macOS** · **Windows**（導入時は WSL2 を利用） · **Linux**（Ubuntu 24.04 以降）（複数のコンピューターの連携は Mac 2 台・Windows 1 台の全 6 方向で実機確認済み） |
 
 Claude / ChatGPT の契約アカウントがなくても、**OpenCode Go・DeepSeek・Local LLM だけ**ですぐに始められます。
 
