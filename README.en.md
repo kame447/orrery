@@ -9,7 +9,7 @@
 Use Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, and local LLMs through the CLIs you already run—collaborating directly over ORRERY Mail with no relay server, watched and operated from one screen.<br>
 Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orchestrator and [hand work to child agents](docs/en/delegation.md#start-a-top-level-orchestrator-and-its-children).
 
-[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/JXoa93TQolU) · [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
+[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/hqcrfper85Y) · [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
 
 </div>
 
@@ -24,8 +24,8 @@ Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orche
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/JXoa93TQolU"><img src="https://i.ytimg.com/vi/JXoa93TQolU/hqdefault.jpg" width="480" alt="“Orrery” introductory video on YouTube"></a><br>
-  <em>90-second overview (Japanese, with visual diagrams and live UI walkthrough): see how workflows change when AI agents talk directly to each other.</em>
+  <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="“Orrery” introductory video on YouTube"></a><br>
+  <em>90-second overview (Japanese, with visual diagrams): see how workflows change when AI agents talk directly to each other—across PCs, from a phone, and with desktop stickers you can answer on the spot or when you return.</em>
 </p>
 
 ---
@@ -63,6 +63,16 @@ Click any image to open it full size.
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="Select an agent on a phone, read its work, and send an instruction" width="220"></a></div>
       <strong>6. Phone control &amp; mid-turn Steer</strong> — Monitor, approve, and steer active agents over Tailscale from your phone or tablet.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/desktop-stickers.en.gif"><img src="docs/images/guides/desktop-stickers.en.gif" alt="Reply to a sticker while working in another app, then answer one of the pending questions the next morning"></a><br>
+      <strong>7. Async stickers that come to you and wait</strong> — Instead of checking in to ask what needs a decision, agents send stickers that stay until you reply (Mac &amp; Windows).
+    </td>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot asks Studio to check a release with Workstation and Cluster" width="252"></a></div>
+      <strong>8. Command every machine hands-free with OpenAI dot</strong> — Even in a lab wearing gloves or on the move, check every paired machine by voice, direct any agent, and receive results automatically.
     </td>
   </tr>
 </table>
@@ -180,6 +190,38 @@ Keep your agents moving while you are away from your desk using any mobile or ta
 ![Press the lightning button on a waiting bubble in the phone Reader, and the terminal receives it](docs/images/guides/queued-current-turn-mobile.gif)
 
 Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Steer a working agent mid-turn](docs/en/steer.md).
+
+</details>
+
+<details>
+<summary><strong>7. Let agents bring decisions to you—and reply on your own schedule</strong></summary>
+
+While agents collaborate on their own, ORRERY isn’t always in front. Until now, you had to check in and ask, “Where are things?” With desktop stickers, agents reach out when a decision is needed and cards stay until you reply or click `×`. Step away, go out, or start your morning, and the pending decisions are lined up at a glance to clear together. Even while you work in another app, stickers float to the front without stealing focus, so they work for quick, in-the-moment replies too, on both **Mac** and **Windows**. [Watch the demo](docs/images/guides/desktop-stickers.en.gif)
+
+- **They wait until you are ready**: Stickers never steal focus from your active app and do not expire on a timer, sleep, or display/Space changes. Drag a portrait to reorder cards, pull sideways to detach and snap them together, or fold the stack into an edge count badge with the header button (click the badge to restore positions and drafts). Folding or clicking `×` never answers or approves anything—handle approvals in Reader.
+- **Reply on the spot when you return**: Open a card, type your answer, and send with `⌘Return` on Mac or `Ctrl+Enter` on Windows (or the send button; pressing Enter to confirm Japanese or other IME input does not send). You can reply even with the agent’s tab closed in ORRERY, and while **Demo mode** (which masks names and text for screen sharing) is on. On Mac, use the paperclip to attach files (attachments are disabled on Windows stickers). If you still use the older Mail setup, complete the [Mail cutover](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.en.md) to enable replies (and attachments on Mac).
+- **Ask for an answer on a sticker too**: Pick `/sticker` (`$sticker` in Codex) in ORRERY’s composer and ask your question. The conclusion arrives on a sticker while the full answer stays in chat.
+
+On Windows, stickers appear only when the Windows ORRERY app is running and the sender is verified. When the app isn't running, you get a regular notification. Stickers delivered from another machine over [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) are read-only—reply in the sending agent’s conversation.
+
+See [how stickers work on Mac and Windows](docs/en/computer-use.md#group-questions-on-the-desktop).
+
+</details>
+
+<details>
+<summary><strong>8. Command every machine hands-free by voice with OpenAI dot</strong></summary>
+
+Connect OpenAI dot to ORRERY to **control every agent across all your machines from your phone using only your voice—completely hands-free.** Even when you are away from your desk—or in a lab wearing gloves where you cannot touch a keyboard or screen—dot sees which agents are running across your paired computers, sends ORRERY Mail directly to any permitted orchestrator, local LLM, or Obsidian-backed agent, and automatically notifies you when they reply. Ask them to summarize the result in the subject line. [Watch demo](docs/images/guides/dot-commander.gif)
+
+- **See every machine and direct any agent hands-free**: Inspect running agents across paired machines with `orrery_list_agents` and send ORRERY Mail to any permitted local or `@name@machine` agent across Claude Code, Codex CLI, dsh, Hermes, and Antigravity.
+- **Voice control tied directly into Planetarium**: dot appears as a first-class agent in the Agents list and Mini Graph (Planetarium / Lineage), so you can watch comets trace work from your voice request across machines and back to dot.
+- **Opt-in with strict boundaries**: Active only when explicitly configured in `legacy` mode. `scope_policy` restricts roster visibility, outgoing Mail, and automatic notifications per agent and machine; push notifications carry only metadata such as the sender and subject (bodies are read on demand via `orrery_read_inbox`), backed by send rate limits, signed webhooks, and SSRF protection.
+
+**Examples in practice:**
+- **Hands-free lab and bench workflow**: Without taking off your gloves, ask your experiment-planning agent how many grams of each reagent to weigh, then describe an unexpected observation aloud so a literature agent on another PC searches past papers in Obsidian and reports matching cases and next steps back by voice.
+- **Multi-machine synthesis on the go**: While commuting or between meetings, speak a question to dot so an orchestrator has local LLMs on your home Mac and Windows PC debate and verify it, sending only the distilled conclusion back to dot automatically.
+
+See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.en.md) for setup and security details. *(The demo GIF overlays explanatory voice waveforms and comets onto a fictional three-machine Planetarium.)*
 
 </details>
 

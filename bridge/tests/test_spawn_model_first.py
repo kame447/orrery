@@ -207,22 +207,28 @@ def test_dynamic_same_id_per_url_survives_normalization_and_payload():
 def test_dynamic_local_real_controls_keep_route_and_refuse_lost_selection(tour_browser):
     _,evaluate=tour_browser
     result=evaluate('''(()=>{
-      const row=(url_index,id='shared-model',model_state='available')=>({id,display_name:id,url_index,url_key:String(url_index).repeat(64),model_state,
-        context:64000,context_source:'default',harnesses:[{id:'hermes',available:model_state!=='unloaded',default:true,efforts:null,effort_source:'unknown'}]});
+      const row=(url_index,id='shared-model',model_state='available',available=true)=>({id,display_name:id,url_index,url_key:String(url_index).repeat(64),model_state,
+        context:64000,context_source:'default',harnesses:[{id:'hermes',available,default:true,efforts:null,effort_source:'unknown'}]});
       spawnCatalog={providers:[{id:'remote',kind:'strata',label:'Remote server',locality:'local',dynamic_models:true,models:[row(0)]},
         {id:'workstation',kind:'strata',label:'Workstation',locality:'local',dynamic_models:true,
-         models:[row(0),row(1),row(2),row(2,'sleeping','unloaded')]}]};
+         models:[row(0),row(1),row(2),row(2,'sleeping','unloaded'),row(1,'unavailable','unloaded',false)]}]};
       selFamily='local';selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;selHarness=null;spawnModelSearch.value='';renderProviderTabs();
       modelChoices.querySelector('[data-connection=workstation][data-url-index="2"]').click();
       const payload=spawnPayloadFromForm(),metadata=modelChoices.querySelector('input:checked').closest('label').title;
-      const disabled=[...modelChoices.querySelectorAll('input')].find(e=>e.value==='sleeping').disabled;
+      const sleeping=modelChoices.querySelector('input[value="sleeping"]');
+      const selectable=!sleeping.disabled,loading= sleeping.closest('label').title;
+      sleeping.click();const coldPayload=spawnPayloadFromForm();
+      const disabled=modelChoices.querySelector('input[value="unavailable"]').disabled;
       spawnCatalog.providers[1].models=spawnCatalog.providers[1].models.filter(m=>m.url_index!==2);
       renderProviderTabs();renderProviderTabs();
-      return {payload,metadata,disabled,lost:selModel===null,blocked:spawnSubmit.disabled};
+      return {payload,metadata,selectable,loading,coldPayload,disabled,lost:selModel===null,blocked:spawnSubmit.disabled};
     })()''')
     assert (result['payload']['provider'],result['payload']['model'],result['payload']['url_index'])==('workstation','shared-model',2)
     assert result['payload']['url_key']=='2'*64
     assert 'Workstation' in result['metadata'] and 'URL 3' in result['metadata']
+    assert result['selectable'] and 'Loads on first request' in result['loading']
+    assert (result['coldPayload']['provider'],result['coldPayload']['model'],result['coldPayload']['url_index'])==('workstation','sleeping',2)
+    assert result['coldPayload']['url_key']=='2'*64
     assert result['disabled'] and result['lost'] and result['blocked']
 
 
@@ -294,8 +300,8 @@ def test_tool_defaults_follow_harness_and_keep_manual_choices_on_render(tour_bro
     assert "config.toml" in result.pop("codexTitle")
     assert "chrome-devtools" in result.pop("codexNotice")
     assert result.pop("dshNotice") == ""
-    assert result == dict(claude=[True, True], edited=[False, True], codex=[True, False],
-                         dsh=[False, False], hermes=[True, True], dshAgain=[False, False])
+    assert result == dict(claude=[True, True], edited=[False, True], codex=[False, False],
+                         dsh=[False, True], hermes=[False, True], dshAgain=[False, True])
 
 
 def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(tour_browser):
@@ -333,7 +339,7 @@ def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(
         return {posted,cloudModels,hidden,recent:SpawnPicker.recent(localStorage,SPAWN_RECENT_STORAGE_KEY)};
       }finally{window.fetch=originalFetch;}
     })()''')
-    claude,codex_off,codex,dsh_off,dsh_on,local=result['posted']
+    claude,codex_off,codex,dsh_browser,dsh_screen,local=result['posted']
     assert result['cloudModels'] == ['claude-fixture']
     assert claude['provider'] == 'claude' and 'effort' not in claude
     assert codex['provider'] == 'codex' and codex['effort']=='high'
@@ -342,8 +348,8 @@ def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(
     assert claude['tools'] == {'mcp': ['cua-driver'], 'browser': {}}
     assert codex['tools'] == {'browser': {}} and codex['base'] == 'mail-only'
     assert codex_off['tools'] == {} and codex_off['base'] == 'mail-only'
-    assert dsh_off['tools'] == {} and dsh_off['base'] == 'mail-only'
-    assert dsh_on['tools'] == {'mcp': ['cua-driver', 'chrome-devtools']}
+    assert dsh_browser['tools'] == {'mcp': ['chrome-devtools']}
+    assert dsh_screen['tools'] == {'mcp': ['cua-driver']} and dsh_screen['base'] == 'mail-only'
     assert local['provider'] == 'local-fixture' and local['harness'] == 'example-tool' and local['helper_model'] == 'small'
     assert result['hidden'] and 'tools' not in local
     assert result['recent'][0] == json.dumps(['local-fixture','local-one'],separators=(',',':'))
@@ -542,8 +548,8 @@ def test_browser_off_keeps_the_standard_base_on_current_telemetry(tour_browser):
         'claude': {'tools': {'mcp': ['cua-driver'], 'browser_off': True}},
         'codex': {'tools': {'browser_off': True}},
         'codexBrowserOn': {'tools': {'browser': {}}},
-        'dsh': {'tools': {'browser_off': True}},
-        'hermes': {'tools': {'mcp': ['cua-driver'], 'browser_off': True}},
+        'dsh': {'tools': {'mcp': ['chrome-devtools']}},
+        'hermes': {'tools': {'browser_off': True}},
     }
 
 
@@ -1078,6 +1084,23 @@ def test_own_null_effort_metadata_keeps_provider_default_unresolved(model,fields
     assert result is None
 
 
+def test_dynamic_local_effort_stays_implicit_until_selected():
+    source = (BRIDGE / 'cockpit.html').read_text()
+    names = ['effortsForModel', 'resolveSpawnEffort', 'effectiveSpawnEffort']
+    functions = '\n'.join(re.search(r'function '+name+r'\([^\n]*\)\{.*?\n\}', source, re.S).group() for name in names)
+    assert node('const SpawnPicker=picker;'+functions+"""
+let selHarness='hermes',selEffort=null,selUrlIndex=0,selUrlKey='fixture-key';
+const h={id:'hermes',available:true,efforts:null};
+const p={id:'local',models:[{id:'fixture',url_index:0,url_key:'fixture-key',efforts:['low','high'],harnesses:[h]}]};
+const read=()=>effectiveSpawnEffort(p,'fixture');
+const before=read();
+Object.assign(h,{efforts:['low','high'],default_effort:'high',effort_source:'config'});
+const implicit=read();
+selEffort='low';
+console.log(JSON.stringify([before,implicit,read()]));
+""") == [None, None, 'low']
+
+
 def test_required_effort_starts_on_the_reported_default_and_accepts_another(tour_browser):
     _,evaluate=tour_browser
     result=evaluate('''(async()=>{
@@ -1181,6 +1204,7 @@ def test_scientist_grid_scrolls_filters_and_remembers_successful_names(tour_brow
     evaluate('''(async()=>{
       const catalog=CATALOG;
       window.fetch=async url=>({ok:true,json:async()=>url==='/telemetry/spawn'?{ok:true, child_name:'CalmCurie'}:
+        url.startsWith('/telemetry/suggest-name?')?{adjectives:catalog.naming.adjectives}:
         url.startsWith('/telemetry/fs/dirs')?{path:'/work',dirs:[]}:catalog});
       SpawnPicker.remember(spawnViewerStorage,SPAWN_NAME_RECENT_KEY,'Noether');
       openSpawnModal();await loadSpawnCatalog();
@@ -1208,7 +1232,9 @@ def test_scientist_grid_scrolls_filters_and_remembers_successful_names(tour_brow
     assert evaluate("({chosen:selScientist,name:composedName(),option:spawnScientistOptions()[0].getAttribute('aria-selected')})")==dict(chosen='Curie',name='CalmCurie',option='true')
     assert evaluate("spawnNameSheet.querySelectorAll('svg use[href=\"#spawn-icon-dice\"]').length")==1
     assert evaluate("spawnScientistOptions()[0].click();spawnPayloadFromForm().name") is None
-    assert evaluate("spawnScientistOptions()[0].click();spawnPayloadFromForm().name")=='CalmCurie'
+    # The click fetches the available adjectives before composing the name.
+    evaluate("spawnScientistOptions()[0].click()")
+    assert evaluate("spawnPayloadFromForm().name") == 'CalmCurie'
     saved=evaluate('''(async()=>{
       spawnTask.value='Review the launcher';await submitSpawn(new Event('submit',{cancelable:true}));
       openSpawnModal();await loadSpawnCatalog();spawnNameButton.click();
@@ -1274,3 +1300,27 @@ def test_long_folder_only_compresses_the_folder_chip(tour_browser, width):
     assert result['long']['folderShortened'] and result['long']['modelFits'] and result['long']['modelOnscreen']
     assert result['long']['pips']==5 and result['generic']=='Qwen3.8-Flas…XXS'
     assert result['home']==dict(label='~',title=home,modelWidth=result['long']['modelWidth'])
+
+
+def test_peer_local_effort_is_optional_after_redraw(tour_browser):
+    _, evaluate = tour_browser
+    assert evaluate("""(async()=>{
+      spawnMachineSlug='peer';spawnRemoteModel=spawnRemoteDir=0;
+      spawnRemoteCatalog={catalog:'fixture',directories:[{path:'/fixture'}],models:[
+        {model:'fixture',url_index:0,harnesses:[{id:'dsh',effort_required:false,
+         default_effort:null,efforts:['off','low','high','xhigh']}]}]};
+      spawnTask.value='Fixture';pickRemoteSpawnRoute();renderRemoteSpawnForm();
+      const original=window.fetch,posts=[];
+      window.fetch=async(url,options)=>{
+        if(url!=='/telemetry/peer-relay/peer/view/spawn')return original(url,options);
+        posts.push(JSON.parse(options.body).effort);
+        return {ok:false,json:async()=>({error:'fixture'})};
+      };
+      try{
+        await submitRemoteSpawn();
+        const input=effortChoices.querySelector('input');
+        input.value=2;input.dispatchEvent(new Event('input'));await submitRemoteSpawn();
+        effortChoices.querySelector('.effort-reset').click();renderRemoteSpawnForm();
+        await submitRemoteSpawn();return posts;
+      }finally{window.fetch=original;}
+    })()""") == [None, 'high', None]
