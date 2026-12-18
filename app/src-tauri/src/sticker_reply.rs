@@ -38,6 +38,31 @@ fn request(bytes: &[u8]) -> Option<(String, Value)> {
     if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
+    if let Some(sync) = v.get("sync") {
+        match v["action"].as_str()? {
+            "check" if v.as_object()?.len() == 2 => (),
+            "reply" | "dismiss" if v.as_object()?.len() == 3 && v["operation_id"].as_str()?.len() == 36 => (),
+            _ => return None,
+        }
+        super::sticker_model::parse_sync(sync.as_str()?)?;
+        return Some((format!("sticker-ack-{nonce}"), v));
+    }
+    if let Some(peer) = v.get("peerSender") {
+        let id = v.get("requestId")?.as_str()?.strip_prefix('s')?;
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !super::sticker_model::valid_peer_sender(peer.as_str()?)
+            || v.get("question")?.as_str()?.len() > 1024
+        {
+            return None;
+        }
+        let size = v.as_object()?.len();
+        if size != 3 && (size != 6 || v.get("pin")?.as_str()?.is_empty()
+            || v.get("text")?.as_str()?.len() > 32768 || !v.get("files")?.as_array()?.is_empty())
+        {
+            return None;
+        }
+        return Some((format!("sticker-ack-{nonce}"), v));
+    }
     let dest = serde_json::json!({"session": v.get("session")?});
     super::sticker_link::destination(&serde_json::to_vec(&dest).ok()?)?;
     if v != dest {
@@ -106,7 +131,6 @@ pub fn start(app: &AppHandle, dir: &Path) -> io::Result<()> {
         .join("Helpers/Annotations.app/Contents/MacOS/orrery-annotate");
     let path = super::sticker_link::socket_path(dir, "reply")?;
     let socket = UnixListener::bind(&path)?;
-    let restore_editor = editor.clone();
     let handle_app = app.clone();
     std::thread::Builder::new()
         .name("sticker-reply".into())
@@ -125,7 +149,21 @@ pub fn start(app: &AppHandle, dir: &Path) -> io::Result<()> {
                 }
             }
         })?;
-    // A running list owns its display and ignores restore requests.
+    struct ReplySocket {
+        _path: super::sticker_link::SocketPath,
+    }
+    app.manage(ReplySocket {
+        _path: super::sticker_link::SocketPath(path),
+    });
+    Ok(())
+}
+
+// Wait for verified registration before restoring synchronized cards.
+pub fn reconcile(app: &AppHandle, key: Option<String>) -> io::Result<()> {
+    let restore_editor = std::env::current_exe()?
+        .parent().and_then(Path::parent)
+        .ok_or_else(|| io::Error::other("missing app Contents directory"))?
+        .join("Helpers/Annotations.app/Contents/MacOS/orrery-annotate");
     // Run directory discovery and child reaping off the app startup thread.
     let state = app
         .path()
@@ -150,10 +188,16 @@ pub fn start(app: &AppHandle, dir: &Path) -> io::Result<()> {
                 match std::process::Command::new(&restore_editor)
                     .arg("restore-stickers")
                     .arg(id.to_string())
-                    .stdin(std::process::Stdio::null())
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
                     .spawn()
                 {
                     Ok(mut child) => {
+                        if let Some(mut input) = child.stdin.take() {
+                            if let Some(raw) = &key {
+                                let _ = input.write_all(raw.as_bytes());
+                            }
+                        }
                         std::thread::spawn(move || {
                             let _ = child.wait();
                         });
@@ -162,12 +206,6 @@ pub fn start(app: &AppHandle, dir: &Path) -> io::Result<()> {
                 }
             }
         })?;
-    struct ReplySocket {
-        _path: super::sticker_link::SocketPath,
-    }
-    app.manage(ReplySocket {
-        _path: super::sticker_link::SocketPath(path),
-    });
     Ok(())
 }
 
@@ -193,6 +231,15 @@ mod tests {
         let mut data =
             serde_json::json!({"nonce":"12345678123456781234567812345678","session":"Agent"});
         let valid = |d: &Value| request(&serde_json::to_vec(d).unwrap()).is_some();
+        let mut peer = serde_json::json!({"nonce":data["nonce"],"peerSender":"Agent@lab",
+            "requestId":"s12345678123456781234567812345678","question":"Review?"});
+        assert!(valid(&peer));
+        peer["pin"] = "key".into();
+        peer["text"] = "Yes".into();
+        peer["files"] = serde_json::json!([]);
+        assert!(valid(&peer));
+        peer["files"] = serde_json::json!(["sample"]);
+        assert!(!valid(&peer));
         assert!(valid(&data));
         data["files"] = serde_json::json!([{"path":"/tmp/a b","sourceVersion":"1:2:3:4:5"}]);
         data["pin"] = "key".into();
