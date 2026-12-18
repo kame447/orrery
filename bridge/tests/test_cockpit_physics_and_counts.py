@@ -786,7 +786,14 @@ def test_cockpit_settings_physics_sliders_and_shared_crew_counts(tmp_path, monke
             """(async () => {
               await pollPeerSnapshot();
               await new Promise(r => setTimeout(r, 120));
-              // Also verify oc:agents recomputes immediately.
+              const readCounts = () => ({
+                crewWork: document.getElementById('crewWork').textContent,
+                crewWait: document.getElementById('crewWait').textContent,
+                visibleMulti: [...document.querySelectorAll('#telemetryPhysicsSettings [data-multimachine-param="1"]')].filter(el => !el.hidden).length,
+              });
+              const before = readCounts();
+              // The listener is synchronous. A roster poll can publish a different
+              // snapshot as soon as we yield, so read in the dispatch's own turn.
               document.dispatchEvent(new CustomEvent('oc:agents', {
                 detail: {
                   agents: [
@@ -795,15 +802,11 @@ def test_cockpit_settings_physics_sliders_and_shared_crew_counts(tmp_path, monke
                   ],
                 },
               }));
-              await new Promise(r => setTimeout(r, 40));
-              return {
-                crewWork: document.getElementById('crewWork').textContent,
-                crewWait: document.getElementById('crewWait').textContent,
-                visibleMulti: [...document.querySelectorAll('#telemetryPhysicsSettings [data-multimachine-param="1"]')].filter(el => !el.hidden).length,
-              };
+              return {before, after: readCounts()};
             })()"""
         )
-        assert multi_again == {"crewWork": "3", "crewWait": "1", "visibleMulti": 5}
+        assert multi_again["before"] == {"crewWork": "2", "crewWait": "2", "visibleMulti": 5}
+        assert multi_again["after"] == {"crewWork": "3", "crewWait": "1", "visibleMulti": 5}
     finally:
         cdp.close()
         proc.terminate()
