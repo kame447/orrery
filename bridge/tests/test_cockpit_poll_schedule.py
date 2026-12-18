@@ -132,6 +132,58 @@ def test_startup_poll_updates_the_stuck_mail_indicator_and_restores_it_after_a_h
                           requests=[0, 10000, 35000])
 
 
+def test_initial_mail_history_status_only_shows_explicit_instance_refusal():
+    html = COCKPIT.read_text(encoding="utf-8")
+    assert 'id="mailTag" role="status" hidden' in html
+    handler = re.search(r"async function showMailConfigurationState\(\)\{.*?\n\}", html, re.DOTALL)
+    assert handler, "missing the initial Mail configuration check"
+    script = handler.group(0) + r"""
+      async function read(status, payload){
+        const calls=[];
+        const tag={hidden:true,textContent:'',title:''};
+        const cards={innerHTML:'existing mail',items:[],appendChild(node){this.items.push(node);}};
+        globalThis.document={getElementById:id=>id==='mailTag'?tag:null,
+          querySelector:selector=>selector==='#mail .mailcards'?cards:null,createElement:()=>({})};
+        globalThis.fetch=async (url,options)=>{
+          calls.push([url,options.cache]);
+          if(status===0)throw Error('fixture offline');
+          return {status,json:async()=>payload};
+        };
+        await showMailConfigurationState();
+        return {tag:[tag.hidden,tag.textContent,tag.title],mail:[cards.innerHTML,cards.items],calls};
+      }
+      (async()=>{
+        const scopeError='mail_instance_scope_unavailable';
+        const blocked={ok:false,error:scopeError,messages:[]};
+        return {
+          unavailable:await read(503,blocked),
+          unrelated:await read(503,{ok:false,error:'fixture_unavailable'}),
+          conflict:await read(409,blocked),
+          malformed:await read(503,{error:scopeError}),
+          empty:await read(200,{ok:true,messages:[]}),
+          offline:await read(0,null),
+          unconfigured:await read(200,{ok:false,error:'project key not configured'}),
+        };
+      })().then(result=>console.log(JSON.stringify(result)));
+    """
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=False, timeout=30)
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    calls = [["/telemetry/mail/recent?limit=1", "no-store"]]
+    unchanged = dict(tag=[True, "", ""], mail=["existing mail", []], calls=calls)
+    for key in ("unrelated", "conflict", "malformed", "empty", "offline"):
+        assert result[key] == unchanged
+    assert result["unconfigured"] == dict(
+        tag=[False, "Mail project is not configured", "Mail project is not configured"],
+        mail=["", [{"className": "mailempty", "textContent": "project key not configured"}]],
+        calls=calls,
+    )
+    assert result["unavailable"] == dict(
+        tag=[False, "Mail history unavailable: instance could not be verified", ""],
+        mail=unchanged["mail"], calls=calls,
+    )
+
+
 def test_the_first_round_asks_for_the_lineage_before_the_roster():
     r = run("""
       const before=calls.map(c=>c[0]).sort();
