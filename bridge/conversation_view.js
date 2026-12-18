@@ -116,7 +116,7 @@
   const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
-  function mount({getContext,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null}){
+  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -188,6 +188,7 @@
     function reference(event,text,kind,beforeFocus){
       const key=contextKey,signature=JSON.stringify(event),owner=agent;
       const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,
+        sourceName:kind==='text'?referenceSourceName(owner):owner,
         isCurrent:()=>fingerprint(getContext()||{})===key&&(!events.has(event.id)||JSON.stringify(events.get(event.id))===signature)};
       return onReference?.(value,()=>{
         hideSelection();onActivate();beforeFocus();
@@ -419,7 +420,7 @@
       const elapsed=state==='work'&&typeof current.work_disp==='string'?current.work_disp.trim():'';
       activityEl.classList.toggle('activity-paused',document.hidden||!presented||!opened);
       panel.classList.toggle('conversation-inactive',document.hidden||!presented||!opened);
-      const hidden=!state||compacting||stepActivity||state==='work'&&Boolean(liveRow);
+      const hidden=!state||compacting||stepActivity||state==='work'&&Boolean(liveRow)||!events.size&&(!mode||last.failed)&&['work','wait'].includes(state);
       const speaking=state==='work'&&!hidden;
       workingByline.hidden=!speaking;
       if(speaking)root.OrreryConversationSpeaker?.paint(workingSpeaker,{name:agent,model:'',harness:providerLabel,context:current,renderAvatar,configureAgentButton});
@@ -520,9 +521,42 @@
       const attachmentOnly=displayText!==wireText&&parse?.(wireText);
       return {reference:attachmentOnly||null,body:attachmentOnly?'':displayText};
     }
+    const VOICE_TAG=/ \[Voice [a-f0-9]{8} · Reply briefly in spoken language\.(?: Converse mode: reply in 1-3 spoken sentences of plain text with no markdown, lists, symbols, or code, using natural spoken phrasing such as katakana for English terms in Japanese\. Before searching or running tools, say a short phrase like "Let me check\." in the user's language first so the user does not wait in silence\.)?(?: Previous spoken reply was interrupted; treat any unplayed part as unheard\.)?\]$/;
+    // Presentation only. Receipt reconciliation and voice matching need the wire text.
+    function humanPresentation(wire,shown){
+      const result=referenceContent(wire,shown);
+      const {body,reference}=result;
+      const tag=VOICE_TAG.exec(body);
+      if(!tag||!tag.index||(!reference&&shown.startsWith('Reference: ')))return result;
+      const clean=body.slice(0,tag.index);
+      if(!clean.trim()||clean.startsWith('[Sticker]')||root.OrreryConversationMarkdown?.commandRecord(clean)||
+         root.OrreryConversationMotion?.promptAuthor(clean,agent,(getContext()||{}).parent_agent))return result;
+      return {body:clean,reference,voice:true};
+    }
+    function markVoice(row,content,at){
+      row.dataset.demoCopyMasked='';
+      content.classList.add('conversation-voice');
+      const button=document.createElement('button');
+      button.className='conversation-voice-source';button.type='button';
+      button.title='Voice input';button.setAttribute('aria-label',button.title);
+      button.setAttribute('aria-expanded','false');
+      const date=new Date(at);
+      const time=Number.isFinite(date.getTime())?date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+      button.dataset.detail=button.title+(time?' · '+time:'');
+      button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>';
+      const show=open=>{
+        button.setAttribute('aria-expanded',String(open));
+        if(open)root.OrreryTooltip?.hide();
+        button.setAttribute('aria-label',open?button.dataset.detail:'Voice input');
+      };
+      button.onclick=()=>{button.focus({preventScroll:true});show(button.getAttribute('aria-expanded')!=='true');};
+      button.onblur=()=>show(false);
+      button.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();show(false);}};
+      content.append(button);
+    }
     function submissionPreview(detail){
-      const {reference,body}=referenceContent(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
-      return {reference,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
+      const {reference,body,voice}=humanPresentation(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
+      return {reference,voice,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
     }
     function paintQueueAction(row,item){
       const previous=row.querySelector('.conversation-queue-promote');
@@ -596,6 +630,7 @@
             label.innerHTML='<span class="conversation-submission-mark" aria-hidden="true"></span><span class="conversation-submission-state"></span><span class="conversation-submission-recipient"></span>';
             const note=document.createElement('div');note.className='conversation-submission-note';
             wash.append(text,more);
+            if(item.voice)markVoice(row,wash,item.at);
             addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
           const elapsed=Date.now()-item.at,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
@@ -770,6 +805,9 @@
       // A snapshot repeats its whole window, so the same whole-second
       // timestamp there may still name a record written before the send.
       const appendOnly=mode==='cursor';
+      // Peer timestamps use another machine's clock. For unseen records
+      // from a newer read begun after send, use read order as evidence.
+      const remoteRead=direction==='newer'&&getContext()?.isRemote===true;
       const order=new Map(incoming.map((event,index)=>[recordKey(event),index]));
       const confirmedIndex=order.get(coalescingRecord?.key),confirmedAt=coalescingRecord?.at;
       const canCompete=(key,index,candidateIndex)=>!replayed?.has(key)||(candidateIndex??Infinity)<index;
@@ -860,6 +898,7 @@
         const unseen=item=>!item.withdrawn&&!item.known.has(key)&&!item.uncertain.has(key);
         const eligible=submissions.filter(item=>{
           if(!unseen(item))return false;
+          if(remoteRead&&sequence>=item.nextRead)return true;
           if(!Number.isFinite(ts))return sequence>=item.nextRead&&direction==='newer';
           if(ts>=item.at)return true;
           return nearEnqueue(item)||coarseSameSecond(item)&&(appendOnly||sequence>=item.nextRead);
@@ -1065,7 +1104,7 @@
     function clear({keepSubmissions=false,keepReading=true}={}){
       pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
       stopTailRelease();
-      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -1256,8 +1295,8 @@
       remember(true);userScrolling=false;
       return true;
     }
-    function readingPosition(){
-      if(nearBottom(true)||motion?.followingReply())return null;
+    function readingPosition(allowNonWheel=false){
+      if((!allowNonWheel&&nearBottom(true))||nearBottom()||motion?.followingReply())return null;
       const saved=remember(true,true);
       if(!saved)return null;
       const {ts,role,kind,text}=events.get(saved.eventId);
@@ -1375,7 +1414,7 @@
       article.classList.add('conversation-human');article.setAttribute('aria-label','You');article.title='You';
     }
     const referenceCards=new WeakMap();
-    let referenceJump=null,referenceFlash=null,referenceTimer=0;
+    let referenceJump=null,referenceFlash=null,referenceTimer=0,initialRead=null;
     function clearReferenceFlash(){
       clearTimeout(referenceTimer);referenceFlash?.classList.remove('conversation-reference-target');referenceFlash=null;
     }
@@ -1395,27 +1434,65 @@
       for(const button of panel.querySelectorAll('.conversation-reference-link')){
         const ref=referenceCards.get(button);
         if(!ref)continue;
-        const available=Boolean(referenceRow(ref.id)||canReadReference(ref));
+        // Recorded ids are scoped to the source conversation.
+        const available=ref.sameConversation&&Boolean(referenceRow(ref.id)||canReadReference(ref));
         button.setAttribute('aria-disabled',String(!available));
         button.title=ref.label+'\n'+ref.quote+(available?'':'\n\n'+missingReference);
         button.setAttribute('aria-label',available?'Jump to '+ref.label:ref.label+'. '+missingReference);
       }
     }
+    async function revealSticker({session,eventID,eventTime}){
+      const token=generation;
+      await initialRead;
+      const current=()=>opened&&presented&&token===generation&&agent===session;
+      if(!current()||referenceJump)return;
+      const moment=eventID==='sticker:moment:v1';
+      const at=moment?Date.parse(eventTime):null;
+      if(eventID&&eventTime&&(!moment||Number.isFinite(at))){
+        const found=await jumpReference(null,moment?{at}:{id:eventID,stickerTime:eventTime});
+        if(found||!current())return found;
+      }
+      clearReferenceFlash();latest.click();
+      return false;
+    }
+    // Native stickers without an explicit reference carry their display time.
+    // Equal timestamps are common in second-resolution histories. Prefer the
+    // last visible assistant message in recording order for that instant.
+    function stickerRow(ref){
+      let best=-Infinity,row=null;
+      for(const event of [...events.values()].reverse()){
+        if(event.role!=='assistant'||event.kind!=='text'||!event.id)continue;
+        const time=Date.parse(event.ts);
+        if(!Number.isFinite(time)||time>ref.at||time<=best)continue;
+        const candidate=referenceRow(event.id);
+        if(candidate?.dataset.eventId!==event.id)continue;
+        best=time;row=candidate;ref.id=event.id;
+      }
+      return row;
+    }
     async function jumpReference(button,ref){
-      if(referenceJump||button.getAttribute('aria-disabled')==='true')return;
+      if(referenceJump||button?.getAttribute('aria-disabled')==='true')return;
       const token=generation,key=contextKey,cursors=new Set();
       const current=()=>token===generation&&opened&&presented&&fingerprint(getContext()||{})===key;
       if(!current())return;
-      referenceJump=button;button.setAttribute('aria-busy','true');
+      const action=button||ref;referenceJump=action;button?.setAttribute('aria-busy','true');
       try{
-        let row=referenceRow(ref.id);
+        const locate=()=>ref.at===undefined?referenceRow(ref.id):stickerRow(ref);
+        let row=locate();
         while(!row&&canReadReference(ref)&&!cursors.has(before)&&cursors.size<MAX_EVENTS){
           cursors.add(before);
           const loaded=await loadEarlier();
           if(!current()||!loaded)return;
-          row=referenceRow(ref.id);
+          row=locate();
         }
         if(!row){ref.failedCursor=before;return;}
+        if(ref.stickerTime){
+          // Record offsets can recur after an agent restarts. Do not follow
+          // image aliases, a different recording or a non-assistant row.
+          const event=events.get(ref.id);
+          if(row.dataset.eventId!==ref.id||event?.role!=='assistant'||event.kind!=='text'||
+             event.ts!==ref.stickerTime)return false;
+        }
         const group=toolGroupFor.get(ref.id);
         if(group&&!group.open)setGroupOpen(group,true);
         userScroll();userScrolling=false;
@@ -1424,16 +1501,18 @@
         position();remember(true);
         clearReferenceFlash();referenceFlash=row;row.classList.add('conversation-reference-target');
         referenceTimer=setTimeout(clearReferenceFlash,1550);
+        return true;
       }finally{
-        if(referenceJump===button)referenceJump=null;
-        button.removeAttribute('aria-busy');if(current())updateReferenceCards();
+        if(referenceJump===action)referenceJump=null;
+        button?.removeAttribute('aria-busy');if(current())updateReferenceCards();
       }
     }
     function referenceCard(ref){
       const button=document.createElement('button');button.type='button';button.className='conversation-reference-link';
       const at=ref.ts?referenceClock.format(Date.parse(ref.ts)):'';
       ref.label='quoted message from '+ref.agent+(at?' at '+at+' JST':'');
-      const avatar=renderAvatar?.(ref.agent,events.get(ref.id)?.model)||renderPeerAvatar?.(ref.agent);
+      ref.sameConversation=ref.agent===agent||ref.agent===referenceSourceName(agent);
+      const avatar=(ref.sameConversation&&renderAvatar?.(agent,events.get(ref.id)?.model))||renderPeerAvatar?.(ref.agent);
       if(avatar)button.append(avatar);
       const name=document.createElement('span');name.className='conversation-reference-name';name.textContent=ref.agent;
       const quote=document.createElement('span');quote.className='conversation-reference-quote';quote.textContent=ref.quote.trimStart().split('\n',1)[0].trimEnd();
@@ -1444,6 +1523,7 @@
     }
     function node(event,{article=document.createElement('article'),live=false}={}){
       article.replaceChildren();article.className='conversation-event';
+      delete article.dataset.demoCopyMasked;
       if(live)article.classList.add('conversation-live');else article.dataset.eventId=event.id;
       article.dataset.role=event.role;article.dataset.kind=event.kind;
       if(event.step_turn){article.hidden=true;return article;}
@@ -1472,8 +1552,8 @@
       if(human)humanBubble(article);
       const markers=human?splitImageMarkers(event,shownText):{body:shownText,prefix:[],suffix:''};
       const wireBody=event.input_display_text===undefined?markers.body:splitImageMarkers(event).body;
-      const {reference:ref,body}=human&&!event.truncated
-        ?referenceContent(wireBody,markers.body):{reference:null,body:markers.body};
+      const {reference:ref,body,voice}=human&&!event.truncated
+        ?humanPresentation(wireBody,markers.body):{reference:null,body:markers.body};
       let content=article;
       if(ref){
         article.classList.add('conversation-has-reference');
@@ -1528,6 +1608,7 @@
         content.appendChild(text);
       }
       if(live)return article;
+      if(voice)markVoice(article,content,event.ts);
       if(human)showRecordedBroadcast(article,broadcasted.get(recordKey(event))||0);
       if(event.truncated){const note=document.createElement('div');note.className='conversation-truncated';note.textContent='Long message shortened in this reader.';article.appendChild(note);}
       const target=article.querySelector('.conversation-text')||byline;
@@ -1572,7 +1653,7 @@
     // conversation_legacy_read: the server lets it take over its own held slot.
     const readerId=Array.from(root.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     // What the last answer said, for plan().
-    const initialPoll={hold:false,slot:false,refused:false,rows:0,catchUp:false,failed:false};
+    const initialPoll={hold:false,slot:false,refused:false,rows:0,catchUp:false,failed:false,bindingId:null};
     let last={...initialPoll};
     // Load earlier gives way to the end of this pane's held poll and
     // releases other panes' held polls while the request runs.
@@ -1643,30 +1724,95 @@
         typeof event.id==='string').map(recordKey));
       return keys.size>0&&[...events.values()].some(event=>keys.has(recordKey(event)));
     }
+    const nativeFileId=cursor=>/^([0-9a-f]{24}):\d+:\d+:\d+$/.exec(cursor)?.[1]||null;
+    const validBindingId=value=>typeof value==='string'&&/^[a-f0-9]{24}$/.test(value);
+    function claudeEventKey(event){
+      const block=typeof event?.id==='string'?event.id.split(':')[2]||'':'';
+      return JSON.stringify([event?.kind||'',event?.role||'',event?.ts||'',event?.variant||'',
+        event?.step?.id||'',event?.queue_delivery||'',event?.system_detail||'',Boolean(event?.truncated),block,event?.text||'']);
+    }
+    function alignClaudeEvents(previousRows,incoming){
+      const matched=new Map();
+      if(!previousRows.length||!incoming.length)return matched;
+      const prevKeys=previousRows.map(claudeEventKey);
+      const incKeys=incoming.map(claudeEventKey);
+      const positions=new Map();
+      for(let i=0;i<prevKeys.length;i++){
+        let list=positions.get(prevKeys[i]);
+        if(!list){list=[];positions.set(prevKeys[i],list);}
+        list.push(i);
+      }
+      let bestStart={pi:previousRows.length,ii:incoming.length,score:0};
+      for(let ii=0;ii<incoming.length&&bestStart.score<8;ii++){
+        const list=positions.get(incKeys[ii]);
+        if(!list)continue;
+        for(const pi of list.slice(0,8)){
+          let score=0;
+          for(let k=0;pi+k<prevKeys.length&&ii+k<incKeys.length&&k<16;k++){
+            if(prevKeys[pi+k]===incKeys[ii+k])score++;
+          }
+          if(score>bestStart.score)bestStart={pi,ii,score};
+        }
+        if(bestStart.score>=2)break;
+      }
+      if(!bestStart.score)return matched;
+      let pi=bestStart.pi,ii=bestStart.ii;
+      while(pi<previousRows.length&&ii<incoming.length){
+        if(prevKeys[pi]===incKeys[ii]){
+          matched.set(incoming[ii],previousRows[pi]);
+          pi++;ii++;
+          continue;
+        }
+        const nextPrev=positions.get(incKeys[ii])?.find(index=>index>=pi&&index<pi+6);
+        if(nextPrev!==undefined){pi=nextPrev;continue;}
+        ii++;
+      }
+      return matched;
+    }
     async function readConversationPage(name,options,direction,token){
       let sequence=++readSequence;
       if(direction==='older')return {page:await readOlder(name,options,token),sequence};
       const canRecover=()=>direction==='newer'&&options.after&&providerLabel==='Antigravity'&&
         token===generation&&!options.signal.aborted;
-      let page,retryLatest=false;
+      const canResyncClaude=()=>direction==='newer'&&options.after&&providerLabel==='Claude'&&
+        token===generation&&!options.signal.aborted;
+      let page,retryLatest=false,claudeResync=false;
       try{page=await source.read(name,options);}
       catch(error){
-        if(error.code!=='invalid_cursor'||!canRecover())throw error;
-        retryLatest=true;
+        if(error.code==='invalid_cursor'&&canRecover()){
+          retryLatest=true;
+        }else if(error.code==='history_changed'&&canResyncClaude()){
+          claudeResync=true;
+        }else{
+          throw error;
+        }
       }
-      if(retryLatest||(canRecover()&&repeatsLoadedStep(page.events))){
-        // A rewrite can leave the old byte offset on a different valid line.
-        // Reread the latest page before publishing a repeated native step.
+      if(retryLatest||claudeResync||(canRecover()&&repeatsLoadedStep(page.events))){
+        // A rewrite can leave the old byte offset on a different valid line,
+        // or move a Claude transcript to a new inode within the same session.
         invalidCursor=options.after;after=null;
         sequence=++readSequence;
         page=await source.read(name,{signal:options.signal});
       }
       if(invalidCursor!==null){
-        // Native cursors carry the recording's identity before the offset.
-        // Dropping the offset must not carry receipts into another recording.
-        const nativeId=cursor=>/^([0-9a-f]{24}):\d+:\d+:\d+$/.exec(cursor)?.[1];
-        const prior=nativeId(invalidCursor);
-        if(prior&&nativeId(page.after)!==prior)throw Object.assign(new Error('New session'),{code:'history_changed'});
+        if(claudeResync){
+          const incoming=Array.isArray(page.events)?page.events.filter(e=>e&&typeof e.id==='string'&&typeof e.text==='string'):[];
+          if(page.provider!=='claude'||!validBindingId(last.bindingId)||!validBindingId(page.binding_id)||
+             page.binding_id!==last.bindingId||(events.size>0&&!incoming.length)){
+            throw Object.assign(new Error('New session'),{code:'history_changed'});
+          }
+          if(events.size>0&&!nearBottom()&&!motion?.followingReply()){
+            const savedReading=readingPosition(true);
+            if(savedReading&&!findReadingEvent(incoming,savedReading)){
+              page=await readToPosition(name,page,savedReading,options.signal,token,{requireBinding:true});
+            }
+          }
+        }else{
+          // Native cursors carry the recording's identity before the offset.
+          // Dropping the offset must not carry receipts into another recording.
+          const prior=nativeFileId(invalidCursor);
+          if(prior&&nativeFileId(page.after)!==prior)throw Object.assign(new Error('New session'),{code:'history_changed'});
+        }
       }
       return {page,sequence};
     }
@@ -1683,7 +1829,7 @@
       const moved=candidates.filter(event=>typeof event.text==='string'&&readingTextHash(event.text)===saved.textHash);
       return moved.length===1?moved[0]:null;
     }
-    async function readToPosition(name,latest,saved,signal,token){
+    async function readToPosition(name,latest,saved,signal,token,{requireBinding=false}={}){
       // Rebuild only as much of the older window as a Reader can retain.
       let page=latest;
       let bytes=page.events.reduce((total,event)=>total+byteSize(event),0);
@@ -1693,6 +1839,9 @@
         let older;
         try{older=await source.read(name,{signal,before:page.before,limit:Math.min(OLDER_LIMIT,MAX_EVENTS-page.events.length)});}
         catch(error){if(error.name==='AbortError'||BINDING_ERRORS.includes(error.code))throw error;break;}
+        if(requireBinding&&(!validBindingId(older.binding_id)||older.binding_id!==last.bindingId)){
+          throw Object.assign(new Error('New session'),{code:'history_changed'});
+        }
         if(token!==generation||older.before===page.before)break;
         bytes+=older.events.reduce((total,event)=>total+byteSize(event),0);
         if(bytes>MAX_BYTES)break;
@@ -1733,8 +1882,8 @@
       // Load earlier stays usable while the poll only waits in the background.
       earlier.disabled=!holding;paintStatus();
       if(direction!=='newer'||op){
-        if(direction==='initial'&&!events.size)empty.hidden=true;
-        message('');
+        if(direction==='initial'&&!events.size&&!last.failed)empty.hidden=true;
+        if(!last.failed||op)message('');
       }
       try{
         let savedPosition=null;
@@ -1759,6 +1908,10 @@
         if(direction!=='older'&&presented&&!document.hidden&&(!page.has_newer||replySince!==null))lastReplyPoll=started;
         // The server saw no change since this cursor: keep every row as is.
         if(!resynchronizing&&page.unchanged===true&&direction==='newer'&&page.after===after){message('');return;}
+        if(direction!=='older'&&validBindingId(page.binding_id)){
+          if(validBindingId(last.bindingId)&&page.binding_id!==last.bindingId)throw Object.assign(new Error('New session'),{code:'history_changed'});
+          last.bindingId=page.binding_id;
+        }
         const atBottom=nearBottom()||motion?.followingReply(),oldHeight=scroll.scrollHeight,oldEventsHeight=eventsEl.offsetHeight,oldTop=scroll.scrollTop,saved=anchor();
         const records=page.events.filter(event=>event&&typeof event.id==='string'&&typeof event.text==='string');
         if(page.queue_events?.length){
@@ -1779,21 +1932,40 @@
         }
         const incoming=records.filter(event=>event.kind!=='queue_enqueue'&&event.kind!=='queue_withdraw'&&
           !(event.queue_fallback&&deliveries.has(event.queue_delivery)));
-        const replayed=new Set();
-        for(const event of records){
-          const key=recordKey(event);
-          if(observedIds.has(key))replayed.add(key);
-          observedIds.add(key);
-        }
         const previousMode=mode;
         mode=page.mode||'cursor';
         providerLabel=({codex:'Codex',claude:'Claude',dsh:'dsh',hermes:'Hermes',antigravity:'Antigravity'})[page.provider]||providerLabel;
         const nativeSnapshot=['fresh_tail','snapshot'].includes(mode),fresh=nativeSnapshot||resynchronizing;
+        const resyncClaude=resynchronizing&&providerLabel==='Claude';
         const previousRows=fresh?[...events.values()]:null;
-        const previousRecords=resynchronizing?new Map(previousRows.map(event=>[recordKey(event),event])):events;
-        const previousRecord=event=>previousRecords.get(resynchronizing?recordKey(event):event.id);
+        const matchedPrior=resyncClaude?alignClaudeEvents(previousRows,incoming):null;
+        const prevObserved=resyncClaude?new Set(observedIds):null;
+        const prevMatched=resyncClaude?new Set(matchedSubmissions):null;
+        const prevBroadcasted=resyncClaude?new Map(broadcasted):null;
+        const replayed=new Set();
+        if(resyncClaude){
+          observedIds.clear();matchedSubmissions.clear();broadcasted.clear();
+          for(const key of prevObserved)if(key.startsWith('claude-queue:'))observedIds.add(key);
+          for(const key of prevMatched)if(key.startsWith('claude-queue:'))matchedSubmissions.add(key);
+          for(const [key,count] of prevBroadcasted)if(key.startsWith('claude-queue:'))broadcasted.set(key,count);
+        }
+        for(const event of records){
+          const key=recordKey(event);
+          const prior=matchedPrior?.get(event);
+          const priorKey=prior?recordKey(prior):null;
+          if(resyncClaude){
+            if(priorKey&&prevObserved.has(priorKey))replayed.add(key);
+            if(priorKey&&prevMatched.has(priorKey))matchedSubmissions.add(key);
+            if(priorKey&&prevBroadcasted.has(priorKey))broadcasted.set(key,prevBroadcasted.get(priorKey));
+          }else{
+            if(observedIds.has(key))replayed.add(key);
+          }
+          observedIds.add(key);
+        }
+        const previousRecords=resynchronizing&&!resyncClaude?new Map(previousRows.map(event=>[recordKey(event),event])):events;
+        const previousRecord=event=>resyncClaude?matchedPrior.get(event):previousRecords.get(resynchronizing?recordKey(event):event.id);
         const additions=incoming.filter(event=>!previousRecord(event));
-        const prefix=resynchronizing?recoveryPrefix(previousRows,incoming):[];
+        const prefix=resynchronizing?((resyncClaude&&nativeFileId(invalidCursor)!==nativeFileId(page.after))?[]:recoveryPrefix(previousRows,incoming)):[];
         const snapshot=resynchronizing?[...prefix,...incoming]:nativeSnapshot?incoming.slice(-200):null;
         if(!nativeSnapshot&&direction==='newer'&&!atBottom){
           const count=resynchronizing?snapshot.length:events.size+additions.length-superseded.length;
@@ -1855,14 +2027,69 @@
         if(fresh&&!unchangedSnapshot){
           const previous=events;
           const currentRows=rawRows(),existing=new Map(currentRows.map(row=>[row.dataset.eventId,row]));
-          const next=new Map(),ordered=[];let bytes=0;
+          const next=new Map(),ordered=[],migratedIds=new Map();let bytes=0;
           for(const event of snapshot){
             if(next.has(event.id))continue;
             next.set(event.id,event);bytes+=byteSize(event);
-            const prior=previous.get(event.id);
-            const same=prior===event||JSON.stringify(prior)===JSON.stringify(event);
+            const prior=resyncClaude?previousRecord(event):previous.get(event.id);
+            if(prior&&prior.id!==event.id)migratedIds.set(prior.id,event.id);
+            const same=Boolean(prior)&&(prior===event||(resyncClaude
+              ?claudeEventKey(prior)===claudeEventKey(event)&&
+                JSON.stringify(prior.mail||null)===JSON.stringify(event.mail||null)&&
+                JSON.stringify(prior.references||null)===JSON.stringify(event.references||null)&&
+                JSON.stringify(prior.input_image_aliases||null)===JSON.stringify(event.input_image_aliases||null)&&
+                (prior.diff||null)===(event.diff||null)&&(prior.diff_status||null)===(event.diff_status||null)
+              :JSON.stringify(prior)===JSON.stringify(event)));
             if(!previousRecord(event))added++;
-            ordered.push(same&&existing.get(event.id)||drawRecorded(event));
+            const reusedRow=same&&existing.get(prior.id);
+            if(reusedRow){
+              if(prior.id!==event.id)reusedRow.dataset.eventId=event.id;
+              ordered.push(reusedRow);
+            }else{
+              ordered.push(drawRecorded(event));
+            }
+          }
+          if(migratedIds.size){
+            const migratedNewIds=new Set(migratedIds.values());
+            const migrateRowKey=value=>{
+              if(typeof value!=='string')return value;
+              try{
+                const parsed=JSON.parse(value);
+                if(Array.isArray(parsed)&&parsed[0]==='event'&&migratedIds.has(parsed[1])){
+                  return JSON.stringify(['event',migratedIds.get(parsed[1])]);
+                }
+              }catch(_){}
+              return value;
+            };
+            if(saved){
+              saved.id=migrateRowKey(saved.id);
+              if(saved.next)saved.next.id=migrateRowKey(saved.next.id);
+            }
+            if(typeof lastPosition!=='undefined'&&lastPosition?.eventId&&migratedIds.has(lastPosition.eventId)){
+              const newId=migratedIds.get(lastPosition.eventId);
+              lastPosition.eventId=newId;
+              lastPosition.id=JSON.stringify(['event',newId]);
+            }
+            if(typeof toolGroupFor!=='undefined'){
+              const prevGroups=new Map(toolGroupFor);
+              for(const oldId of migratedIds.keys())toolGroupFor.delete(oldId);
+              for(const newId of migratedNewIds)toolGroupFor.delete(newId);
+              for(const [oldId,newId] of migratedIds){
+                const group=prevGroups.get(oldId);
+                if(group)toolGroupFor.set(newId,group);
+              }
+            }
+            const prevTables=new Map(tablePositions);
+            tablePositions.clear();
+            for(const [key,value] of prevTables){
+              const parsed=JSON.parse(key);
+              const oldId=parsed[0];
+              if(migratedIds.has(oldId)){
+                tablePositions.set(JSON.stringify([migratedIds.get(oldId),parsed[1]]),value);
+              }else if(!migratedNewIds.has(oldId)){
+                tablePositions.set(key,value);
+              }
+            }
           }
           // Stage new records first. Older elements stay connected so their
           // selection, focus and in-progress preview loads survive a poll.
@@ -1964,7 +2191,7 @@
             position();
           }
         }
-        paintStatus();
+        paintActivity(getContext()||{},false);paintStatus();
       }finally{
         if(token===generation){
           busy=false;controller=null;earlier.disabled=false;paintStatus();
@@ -1995,7 +2222,7 @@
       if(!agent){empty.textContent='Select an agent pane to read its conversation.';message('No agent selected');endOp(op);return;}
       providerLabel=AGY_PROGRAMS.has(current.program)?'Antigravity':
         ({'claude-code':'Claude',claude:'Claude',dsh:'dsh',hermes:'Hermes'})[current.program]||'Codex';
-      load('initial',op);
+      initialRead=load('initial',op);
     }
     function retryRead(){
       scroll.focus({preventScroll:true});
@@ -2097,7 +2324,7 @@
       if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending)renderSubmissions();return;}
       if(typeof detail.text==='string'&&typeof detail.id==='string'&&!submissions.some(item=>item.id===detail.id)){
         const text=normalizePrompt(detail.text);
-        const presentation=pending?{reference:pending.reference,preview:pending.preview}:submissionPreview(detail);
+        const presentation=pending?{reference:pending.reference,voice:pending.voice,preview:pending.preview}:submissionPreview(detail);
         submissions.push({id:detail.id,attemptId:pending?attempt:null,name:agent,at:Number.isFinite(detail.submittedAt)?detail.submittedAt:Date.now(),
           text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
@@ -2162,7 +2389,7 @@
     listen(window,'online',resetReplyMotion);
     listen(document,'visibilitychange',()=>{if(document.hidden)resetReplyMotion();preview?.setVisible(opened&&presented&&!document.hidden);paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
-    return Object.freeze({open,close,relocate,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
+    return Object.freeze({open,close,relocate,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
       dispose(){cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
@@ -2253,7 +2480,8 @@
     });
     window.addEventListener('storage',event=>{if(event.key===KEY)sync();});window.addEventListener('resize',sync);
     sync();
-    return Object.freeze({open:()=>{sync();current()?.open();},close:()=>current()?.close(),refresh:()=>current()?.refresh(),
+    return Object.freeze({open:()=>{sync();current()?.open();},revealSticker:target=>current()?.revealSticker(target),
+      close:()=>current()?.close(),refresh:()=>current()?.refresh(),
       openState:name=>{
         const entry=views.get(name);
         return entry?.owner===getOwner(name)?entry?.view.opened:undefined;
