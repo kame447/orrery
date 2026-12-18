@@ -9,7 +9,7 @@
 Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・Local LLM を普段の CLI のまま 1 画面にまとめ、コンピューターをまたいでも中継サーバーを通さず ORRERY Mail で直接連携・操作できます。<br>
 Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない統括として起動でき、[子のエージェントに仕事を任せられます](docs/delegation.md#親無しの統括から子を起こす)。
 
-[English](README.en.md) · [90 秒紹介動画](https://youtu.be/JXoa93TQolU) · [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
+[English](README.en.md) · [90 秒紹介動画](https://youtu.be/hqcrfper85Y) · [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
 
 </div>
 
@@ -24,8 +24,8 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/JXoa93TQolU"><img src="https://i.ytimg.com/vi/JXoa93TQolU/hqdefault.jpg" width="480" alt="紹介動画「Orrery」（YouTube）"></a><br>
-  <em>90 秒紹介動画（日本語）：エージェント同士が直接話すと開発の流れがどう変わるかを図と実画面でまとめています。</em>
+  <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="紹介動画「Orrery」（YouTube）"></a><br>
+  <em>90 秒紹介動画（日本語）：エージェント同士が直接話すと開発の流れがどう変わるか、離れた PC・スマホ、その場でも席を外したあとでも返せる付箋とあわせて図でまとめています。</em>
 </p>
 
 ---
@@ -63,6 +63,16 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="スマホでエージェントを選び、作業を読み、指示を送る" width="220"></a></div>
       <strong>6. スマホから指揮 &amp; 割り込み（Steer）</strong> — 外出先から Tailscale 経由で確認・承認・途中からの軌道修正。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/desktop-stickers.gif"><img src="docs/images/guides/desktop-stickers.gif" alt="翌朝、判断待ち一覧から3件に順番に返信し、別のアプリで作業中に届いた付箋にはその場で返信する" width="252"></a></div>
+      <strong>7. 判断が要るときに届き、都合のよい時に返せる付箋</strong> — こちらから様子を聞きに行かなくても、エージェントの側から届き、返すまで消えません（Mac・Windows）。
+    </td>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot から Studio に依頼し、Workstation と Cluster でリリース前の確認を行う様子" width="252"></a></div>
+      <strong>8. 声だけで全マシンのエージェントを指揮（OpenAI dot）</strong> — 画面やキーボードを触れない実験室や移動中でも、スマホの音声だけで全マシンの稼働状況を把握し、任意のエージェントへ指示を出して結果を受け取れます。
     </td>
   </tr>
 </table>
@@ -180,6 +190,38 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれを使っていても�
 ![スマホの Reader で待ちの吹き出しの稲妻を押すと、端末が受け取る](docs/images/guides/queued-current-turn-mobile.gif)
 
 詳しくは [スマホから使う](docs/mobile.md) · [作業中の割り込みの指示（Steer）](docs/steer.md)。
+
+</details>
+
+<details>
+<summary><strong>7. 判断が要るときにエージェントから届き、都合のよい時に付箋で返す</strong></summary>
+
+エージェント同士が連携して長く自律的に働く間、ORRERY の画面を見ていないこともよくあります。これまでは人間の側から「今どうなってる？」と聞きに行く必要がありました。付箋なら判断が要るときにエージェント側から届き、返すか `×` で閉じるまで消えません。離席や外出から戻ったときや、朝起きたときに判断待ちが並んで見渡せ、まとめて片づけられます。別の作業中も入力を奪わず前面に出て気づかせてくれるため、その場のやり取りにも使え、**Mac** でも **Windows** でも利用できます。[デモを見る](docs/images/guides/desktop-stickers.gif)
+
+- **返すまで消えずに待つ**: 付箋はほかのアプリの前面を奪わず、時間切れやスリープ、画面・操作スペースの切り替えでは消えません。顔をドラッグして並べ替えたり切り離してまとめたりでき、見出し右端のボタンで画面端の件数バッジに畳めます（バッジを押せば元の位置と下書きが戻ります）。畳んだり `×` で閉じたりしても、回答や承認にはなりません（承認は Reader で行います）。
+- **都合のよい時にその場で返す**: 戻ったときに付箋を開いて入力し、Mac は `⌘Return`、Windows は `Ctrl+Enter`（または送信ボタン。日本語入力の確定の Enter では送られません）で元のエージェントへ直接送れます。ORRERY で担当のタブを閉じていても、画面共有時に名前や本文を隠す **Demo モード**のままでも返信できます。Mac ではクリップからファイル添付もできます（Windows の付箋では添付は無効）。以前の Mail をお使いの場合、返信（Mac では添付も）には [Mail の切り替え](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.md) が必要です。
+- **こちらからの質問も付箋で受け取る**: ORRERY の入力欄で `/sticker`（Codex は `$sticker`）を選び、質問を続けます。結論が付箋に届き、詳しい回答は会話に残ります。
+
+Windows では、Windows 版 ORRERY アプリが起動していて送り主を確かめられた場合だけ付箋が出ます（起動していないときは通常の通知になります）。[Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.md) で別のコンピューターから届く付箋は表示専用です。返信は送信元の会話で行います。
+
+詳しくは [付箋の操作と Mac・Windows の違い](docs/computer-use.md#判断待ちの質問を付箋にまとめる)。
+
+</details>
+
+<details>
+<summary><strong>8. 手も画面も使わず、OpenAI dot から声だけで全マシンを指揮する</strong></summary>
+
+OpenAI dot を ORRERY につなぐと、**スマホから手を使わずに、音声だけで全てのマシンの全てのエージェントを操作できます。** PC の前にいないときや、実験室で手袋をはめていて画面すら触れないときでも、dot が各マシンの稼働状況を把握したうえで、手元や離れた PC にいるオーケストレーター・Local LLM・Obsidian 連携エージェントへ ORRERY Mail で指示を送り、返信の件名に結論をまとめるよう頼めば、自動通知で受け取れます。[デモを見る](docs/images/guides/dot-commander.gif)
+
+- **ハンズフリーで全マシンの状態を把握し、任意のエージェントへ指示**: `orrery_list_agents` でペアリング済み全マシンの稼働状況を確認し、ローカルや別マシンのエージェント（`@名前@マシン名`、Claude Code・Codex CLI・dsh・Hermes・Antigravity）へ直接 ORRERY Mail を送れます。
+- **音声対話と星図（Planetarium）がそのままつながる**: dot 自身も 1 体のエージェントとして Agents 一覧と Mini Graph（Planetarium / Lineage）に並び、音声依頼から複数マシンのエージェントが動き出し、結果が dot へ戻るまでの流れが光（comet）で見えます。
+- **オプトインで境界を厳格に制御**: `legacy` モードで明示的に設定した場合のみ有効になります。`scope_policy` で稼働確認・送信・自動通知の対象をエージェントとマシン単位で絞り込め、自動通知には送り主や件名などのメタデータのみを渡し（本文は必要なときに `orrery_read_inbox` で取得）、送信レート上限・署名付き Webhook・SSRF 防御を備えています。
+
+**たとえばこんな使い方:**
+- **実験室や現場でのハンズフリー協働**: 手袋をしたまま「次の条件、試薬は何グラムずつ準備すればいい？」と実験計画担当エージェントに確認し、実験中に出た予期せぬ現象をそのまま口頭で伝えて、別 PC の論文担当エージェントに Obsidian 内の過去論文から類似事例を探させ、原因と対処の要点だけを声で受け取る。
+- **外出先・移動中からのマルチマシン調査と議論**: 移動中や会議の合間にスマホの dot からオーケストレーターへ議題を投げ、自宅の Mac や Windows にいる Local LLM 同士に議論・検証させて、まとまった結果だけを自動通知で受け取る。
+
+詳しくは [OpenAI dot 連携（dot 司令塔）](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.md)（デモ GIF は架空の 3 台の Planetarium に音声波形と通信の流れを説明用に重ねたものです）。
 
 </details>
 
