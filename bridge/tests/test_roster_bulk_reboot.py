@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -858,6 +860,78 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     assert js("window.exitResultJump") is None
     assert js("document.getElementById('bulkExitResults').open")
     assert 'The selected session changed' in js("toastEl.textContent")
+
+
+def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    html = (ROOT / "bridge" / "cockpit.html").read_text(encoding="utf-8")
+
+    def section(start):
+        index = html.index(start)
+        return html[index:html.index("\n}", index) + 2]
+
+    functions = "\n".join(section(name) for name in (
+        "function showBulkExitResults(", "async function exitPeerAgent(", "async function runBulkExit(",
+    ))
+    fixture = r'''
+      class Element {
+        constructor(tag){this.tag=tag;this.children=[];}
+        append(...children){this.children.push(...children);}
+        replaceChildren(){this.children=[];}
+        addEventListener(name,callback){this[name]=callback;}
+        showModal(){this.open=true;}
+        close(){this.open=false;}
+      }
+      const ids=['bulkExitResults','bulkExitResultsList','bulkExitResultsSummary','rosterExitResultsBtn'];
+      const dom=Object.fromEntries(ids.map(id=>[id,new Element(id)]));
+      const document={createElement:tag=>new Element(tag),getElementById:id=>dom[id]};
+      const peer=id=>({name:'Fixture',machine_slug:id,party_key:'v1:'+id+':2'});
+      const stopped=peer('node-a'), refused=peer('node-b');
+      const bulkSelectedAgents=new Set(), remoteTabs=new Map(), posts=[];
+      const bulkSelectedPeers=new Map([stopped,refused].map(p=>[p.party_key,p]));
+      let bulkActionBusy=null,permissionChangeBusy=false,confirmed=false,opened=null;
+      const OrreryDemo={mask:value=>value},toastEl={classList:{add(){}}};
+      const isBulkPeerExitEligible=()=>true,confirmBulkAction=()=>confirmed;
+      const clearBulkActionArm=()=>{},updateRosterBulkUI=()=>{},setRosterSelectMode=()=>{};
+      const beginBackendOperation=async()=>()=>{},syncPeerAgentsRoster=()=>{},showToast=()=>{};
+      const remoteTabForParty=p=>({name:p.name,machine:p.machine_slug,key:p.party_key});
+      const acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'fixture'});
+      const reason='Approval is waiting.';
+      async function postPeerSession(machine,{action,ticket}){
+        posts.push([machine,action]);
+        if(action==='view')return {can_exit:true,ticket:machine};
+        if(action!=='exit'||ticket!==machine)throw Error('Unexpected fixture action');
+        return machine===stopped.machine_slug ? {ok:true,stopped:true} : {ok:true,stopped:false,error:reason};
+      }
+      const openRemoteAgentTab=p=>{opened=p.party_key;};
+    '''
+    exercise = r'''
+      (async()=>{
+        await runBulkExit();
+        const beforeConfirmation=posts.length;
+        confirmed=true;
+        await runBulkExit();
+        const rows=dom.bulkExitResultsList.children;
+        const wasOpen=dom.bulkExitResults.open;
+        const visible=rows.map(row=>row.children.flatMap(el=>
+          el.children.length ? el.children.map(child=>child.textContent) : [el.textContent]));
+        rows[1].children.find(el=>el.tag==='button').click({});
+        console.log(JSON.stringify({beforeConfirmation,posts,visible,wasOpen,opened}));
+      })().catch(error=>{console.error(error);process.exitCode=1;});
+    '''
+    result = subprocess.run([node, "-e", fixture + "\n" + functions + "\n" + exercise],
+                            capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "beforeConfirmation": 0,
+        "posts": [["node-a", "view"], ["node-a", "exit"], ["node-b", "view"], ["node-b", "exit"]],
+        "visible": [["Fixture@node-a", "Stopped"],
+                    ["Fixture@node-b", "Exit not confirmed", "Approval is waiting.", "Open terminal"]],
+        "wasOpen": True,
+        "opened": "v1:node-b:2",
+    }
 
 
 def test_bulk_exit_does_not_request_a_replacement_session_during_backend_wait(roster):
