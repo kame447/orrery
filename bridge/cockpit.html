@@ -14348,9 +14348,17 @@ async function showMailConfigurationState(){
   try{
     const response=await fetch('/telemetry/mail/recent?limit=1',{cache:'no-store'});
     const data=await response.json();
-    if(!data||data.ok!==false||data.error!=='project key not configured')return;
+    if(!data||data.ok!==false)return;
+    const noProject=data.error==='project key not configured';
+    const unknownInstance=response.status===503&&data.error==='mail_instance_scope_unavailable';
+    if(!noProject&&!unknownInstance)return;
     const tag=document.getElementById('mailTag');
-    if(tag){tag.textContent='Mail project is not configured';tag.title=tag.textContent;tag.hidden=false;}
+    if(tag){
+      tag.textContent=unknownInstance?'Mail history unavailable: instance could not be verified':'Mail project is not configured';
+      if(!unknownInstance)tag.title=tag.textContent;
+      tag.hidden=false;
+    }
+    if(unknownInstance)return;
     const cards=document.querySelector('#mail .mailcards');
     if(cards){
       cards.innerHTML='';
