@@ -10,6 +10,14 @@ final class StickerReplies {
     private let restored: Bool
     private var attempted = false
     var unverified: Bool { (restored || attempted) && !ready }
+    let peerRequest: String?
+    let peerQuestion: String?
+    private var destinationFields: [String:Any] {
+        if let peerRequest, let peerQuestion {
+            return ["peerSender":agent,"requestId":peerRequest,"question":peerQuestion]
+        }
+        return ["session":agent]
+    }
     private var pin: String?
     private var socketPath: String?
     var receiver: () -> String? = StickerLink.receiver
@@ -17,7 +25,9 @@ final class StickerReplies {
     var updated: ((NSImage?) -> Void)?
     var ready: Bool { pin != nil }
     private(set) var needsCutover = false
-    init(_ agent:String, restored:Bool = false, route:String? = nil) {
+    init(_ agent:String, restored:Bool = false, route:String? = nil, peer:Note? = nil) {
+        self.peerRequest = peer?.id
+        self.peerQuestion = peer?.text
         self.agent = agent
         self.restored = restored
         self.route = route
@@ -36,7 +46,7 @@ final class StickerReplies {
         guard let path else { return }
         let destination = (path as NSString).deletingPathExtension + ".reply"
         socketPath = destination
-        exchange(destination, ["session":agent]) { [weak self] response in
+        exchange(destination, destinationFields) { [weak self] response in
             guard let self else { return }
             self.needsCutover = response["status"] == "cutover"
             guard response["status"] == "ready", let key = response["pin"],
@@ -54,18 +64,24 @@ final class StickerReplies {
     }
 
     func send(_ question:String, text:String, files:[[String:String]], completion:@escaping (String)->Void) {
+        guard peerRequest == nil || files.isEmpty else { completion("invalid"); return }
         guard let pin, let socketPath else { completion("unavailable"); return }
         guard let path = receiver() else { completion("unavailable"); return }
         let destination = (path as NSString).deletingPathExtension + ".reply"
         func submit() {
-            exchange(destination, ["session":agent, "pin":pin, "text":text, "files":files, "question":question]) {
+            var fields = destinationFields
+            fields["pin"] = pin
+            fields["text"] = text
+            fields["files"] = files
+            fields["question"] = peerQuestion ?? question
+            exchange(destination, fields) {
                 completion($0["status"] ?? "unknown")
             }
         }
         if destination == socketPath { submit(); return }
 
         // Probe a restarted cockpit without sending the draft.
-        exchange(destination, ["session":agent]) { response in
+        exchange(destination, destinationFields) { response in
             guard response["status"] == "ready", let fresh = response["pin"] else {
                 // No draft was sent. Only an uncertain submit must lock the editor.
                 completion("unavailable"); return
@@ -94,7 +110,21 @@ final class StickerReplies {
         }
     }
 
-    private static func request(_ path:String, _ data:Data) -> [String:String] {
+    // Use the same executable-checked socket as replies. Never send a draft
+    // or a display name as part of a ledger operation.
+    static func sync(_ metadata:StickerSync, _ action:String, operation:String? = nil) -> String {
+        guard metadata.valid, let path = StickerLink.receiver(),
+              let encoded = try? JSONEncoder().encode(metadata),
+              let raw = String(data:encoded,encoding:.utf8) else { return "unknown" }
+        var fields = ["nonce":UUID().uuidString.replacingOccurrences(of:"-",with:""),
+                      "action":action,"sync":raw]
+        fields["operation_id"] = operation
+        guard let data = try? JSONEncoder().encode(fields) else { return "unknown" }
+        return request((path as NSString).deletingPathExtension + ".reply",data,
+                       seconds:action == "check" ? 5 : 10)["status"] ?? "unknown"
+    }
+
+    private static func request(_ path:String, _ data:Data, seconds:Int = 32) -> [String:String] {
         let offline = ["status":"unavailable"]
         guard let pid = Int32(((path as NSString).lastPathComponent as NSString).deletingPathExtension),
               let app = NSRunningApplication(processIdentifier:pid),
@@ -103,7 +133,7 @@ final class StickerReplies {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return offline }
         defer { close(fd) }
-        var flag:Int32 = 1, timeout = timeval(tv_sec:32,tv_usec:0)
+        var flag:Int32 = 1, timeout = timeval(tv_sec:seconds,tv_usec:0)
         guard setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&flag,4) == 0,
               setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size)) == 0,
               setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,socklen_t(MemoryLayout<timeval>.size)) == 0
@@ -149,11 +179,19 @@ final class ReplyText: NSTextView {
     }
     override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+    override func keyDown(with event:NSEvent) {
+        // Check before AppKit interprets Return. The IME may clear marked text
+        // during this very event, before insertNewline is dispatched.
+        guard (event.keyCode == 36 || event.keyCode == 76),
+              event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty,
+              !hasMarkedText() else { super.keyDown(with:event); return }
+        if !event.isARepeat { submit?() }
+    }
     override func performKeyEquivalent(with event:NSEvent) -> Bool {
         guard window?.firstResponder === self, event.modifierFlags.intersection([.command,.option,.control,.shift]) == .command,
               !hasMarkedText() else { return super.performKeyEquivalent(with:event) }
         switch event.charactersIgnoringModifiers {
-        case "\r": submit?()
+        case "\r", "\u{3}": if !event.isARepeat { submit?() }
         case "a": selectAll(nil)
         case "c": copy(nil)
         case "v": pasteAsPlainText(nil)
@@ -230,12 +268,12 @@ final class StickerReply: NSView, NSTextViewDelegate {
         input.textContainer?.containerSize = NSSize(width:input.frame.width,height:CGFloat.greatestFiniteMagnitude)
         input.delegate = self
         input.setAccessibilityLabel(StickerMask.shared.text("Reply to " + channel.agent))
-        input.toolTip = StickerMask.shared.text("Return for a new line. ⌘↵ to send.")
+        input.toolTip = StickerMask.shared.text("Return or ⌘↵ to send. Shift+Return for a new line.")
         scroll.documentView = input
         addSubview(scroll)
         send.isSend = true
         attach.symbol("paperclip", help:"Attach up to five files")
-        send.symbol("arrow.up", help:"Send reply (⌘↵)")
+        send.symbol("arrow.up", help:"Send reply (Return or ⌘↵)")
         send.setAccessibilityLabel(StickerMask.shared.text("Send reply to " + channel.agent))
         for button in [attach,send] { addSubview(button) }
         attach.invoke = { [weak self] in self?.chooseFiles() }
@@ -286,7 +324,7 @@ final class StickerReply: NSView, NSTextViewDelegate {
     }
     func redrawLabels() {
         let mask = StickerMask.shared
-        input.toolTip = mask.text("Return for a new line. ⌘↵ to send.")
+        input.toolTip = mask.text("Return or ⌘↵ to send. Shift+Return for a new line.")
         attach.refreshHint()
         send.refreshHint()
         input.setAccessibilityLabel(mask.text("Reply to " + channel.agent))
@@ -320,7 +358,8 @@ final class StickerReply: NSView, NSTextViewDelegate {
         status.textColor = Ink.gold.color
         status.toolTip = status.stringValue
         send.isEnabled = ready
-        attach.isEnabled = !locked && !picking && selectedFiles.count < 5
+        attach.isHidden = channel.peerRequest != nil
+        attach.isEnabled = !attach.isHidden && !locked && !picking && selectedFiles.count < 5
         for button in removeButtons { button.isEnabled = !locked && !picking }
         input.isEditable = !locked
         fitContent()
@@ -328,7 +367,7 @@ final class StickerReply: NSView, NSTextViewDelegate {
     }
 
     private func chooseFiles() {
-        guard !locked, !picking, let window else { return }
+        guard channel.peerRequest == nil, !locked, !picking, let window else { return }
         picking = true
         refresh()
         let panel = NSOpenPanel()
@@ -420,6 +459,8 @@ final class StickerReply: NSView, NSTextViewDelegate {
                 let reasons = ["busy":"Another message is being sent", "approval":"Review approval in Reader",
                                "changed":"Recipient changed. Check Reader.", "invalid":"Check the reply and files"]
                 self.refresh(reasons[status] ?? "Couldn’t send. Draft kept.")
+            case "screen-changed-before-key":
+                self.refresh("Key withheld. Check terminal draft.")
             default:
                 self.unconfirmed()
             }

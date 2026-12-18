@@ -215,6 +215,7 @@ impl StickerItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShowRequest {
+    pub sync: Option<Value>,
     pub reply_route: Option<String>,
     pub verified_peer: bool,
     pub request_id: String,
@@ -416,6 +417,22 @@ pub fn window_title_for_show(request_title: Option<&str>, demo: Option<&Value>) 
         .to_owned()
 }
 
+pub fn valid_sync_key(key: &Value) -> bool {
+    let token = |value: &Value, limit: usize| value.as_str().is_some_and(|s|
+        !s.is_empty() && s.len() <= limit &&
+        s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'));
+    key.as_object().is_some_and(|o| o.len() == 3)
+        && token(&key["origin_instance"], 64)
+        && token(&key["request_id"], 48)
+        && key["sender_id"].as_i64().is_some_and(|n| n > 0)
+}
+
+pub fn parse_sync(raw: &str) -> Option<Value> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    (value.as_object()?.len() == 2 && valid_sync_key(&value["key"])
+        && value["revision"].as_i64()? > 0).then_some(value)
+}
+
 pub fn validate_request(value: &Value) -> Result<ShowRequest, String> {
     let bytes = serde_json::to_vec(value).map_err(|_| "invalid sticker request")?;
     if bytes.len() > MAX_REQUEST_BYTES {
@@ -492,7 +509,7 @@ pub fn validate_request(value: &Value) -> Result<ShowRequest, String> {
         }
     }
     let verified_peer = bool_field(object, "verifiedPeer", false)?;
-    if verified_peer && (agent.is_some() || reply_ready || attachments_enabled
+    if verified_peer && (agent.is_some() || reply_ready || attachments_enabled || cutover
         || !items[0].forwarded_from.as_deref().is_some_and(valid_peer_sender))
     {
         return Err("invalid peer Reader request".to_owned());
@@ -506,7 +523,14 @@ pub fn validate_request(value: &Value) -> Result<ShowRequest, String> {
                     && fields.iter().all(|v| v.is_string() || v.is_number() || v.is_null())
             })
     });
+    let sync = match string_field(object, "sync")? {
+        None => None,
+        Some(raw) if items.len() == 1 && items[0].id == request_id =>
+            Some(parse_sync(raw).ok_or("invalid sticker sync")?),
+        Some(_) => return Err("invalid synchronized card".into()),
+    };
     Ok(ShowRequest {
+        sync,
         reply_route: reply_route.map(str::to_owned),
         verified_peer,
         request_id,
@@ -967,6 +991,10 @@ pub struct StickerSession {
 }
 
 impl StickerSession {
+    pub fn sync_for(&self, id: &str) -> Option<&Value> {
+        self.routes.get(id)?.request.sync.as_ref()
+    }
+
     fn prepend(&mut self, mut request: ShowRequest, serial: u64) {
         self.demo = request.demo.take();
         let mut items = std::mem::take(&mut request.items);
@@ -1048,7 +1076,7 @@ impl StickerSession {
             return Err("unavailable".to_owned());
         }
         let item = self.item(id).ok_or_else(|| "invalid".to_owned())?;
-        if item.forwarded() {
+        if item.forwarded() && !request.verified_peer {
             return Err("invalid".to_owned());
         }
         if self.sending.contains(id) {
@@ -1078,11 +1106,12 @@ impl StickerSession {
                 value["displayAgent"] = serde_json::json!(request.display_agent);
                 value["provider"] = serde_json::json!(request.provider);
                 value["readerAvailable"] = Value::Bool(request.agent.is_some() || request.verified_peer);
+                value["verifiedPeer"] = Value::Bool(request.verified_peer);
                 value["attachmentsEnabled"] = Value::Bool(request.attachments_enabled);
                 if let Some(object) = value.as_object_mut() {
                     object.insert(
                         "replyReady".to_owned(),
-                        Value::Bool(request.reply_ready && !request.cutover && !item.forwarded()),
+                        Value::Bool(request.reply_ready && !request.cutover && (!item.forwarded() || request.verified_peer)),
                     );
                     object.insert("needsCutover".to_owned(), Value::Bool(request.cutover && !item.forwarded()));
                     object.insert("sending".to_owned(), Value::Bool(self.sending.contains(&item.id)));
@@ -1514,6 +1543,18 @@ impl StickerStore {
         }
     }
 
+    pub fn enable_peer_reply(&mut self, request: &str) -> Option<(String, String)> {
+        let label = self.label_for_request(request)?;
+        let session = self.sessions.get_mut(&label)?;
+        let id = session.local_id(request, request)?;
+        let route = session.routes.get_mut(&id)?;
+        if !route.request.verified_peer {
+            return None;
+        }
+        std::sync::Arc::make_mut(&mut route.request).reply_ready = true;
+        Some((label, id))
+    }
+
     pub fn mark_shown(&mut self, label: &str) {
         if let Some(session) = self.sessions.get_mut(label) {
             session.shown = true;
@@ -1656,7 +1697,7 @@ impl StickerStore {
     #[allow(dead_code)]
     pub fn add_files(&mut self, label: &str, id: &str, picked: Vec<PickedFile>) -> Result<Vec<PickedFile>, String> {
         let session = self.sessions.get_mut(label).ok_or("unavailable")?;
-        if session.item(id).is_none() {
+        if !session.item(id).is_some_and(|item| !item.forwarded()) {
             return Err("invalid".to_owned());
         }
         let list = session.files.entry(id.to_owned()).or_default();
@@ -1782,6 +1823,25 @@ mod tests {
                 "eventTime": "2026-01-02T12:00:00Z"
             }]
         })
+    }
+
+    #[test]
+    fn sync_requires_the_complete_key_and_int64_revision() {
+        let sync = json!({"key":{"origin_instance":"example","request_id":"one","sender_id":i64::MAX},
+                          "revision":i64::MAX});
+        let mut card = request("q1", "Proceed?");
+        card["sync"] = json!(sync.to_string());
+        assert_eq!(validate_request(&card).unwrap().sync, Some(sync.clone()));
+        for field in ["origin_instance", "request_id", "sender_id"] {
+            let mut invalid = sync.clone();
+            invalid["key"][field] = Value::Null;
+            assert!(parse_sync(&invalid.to_string()).is_none());
+        }
+        for revision in [json!(0), json!(true), json!(u64::MAX)] {
+            let mut invalid = sync.clone();
+            invalid["revision"] = revision;
+            assert!(parse_sync(&invalid.to_string()).is_none());
+        }
     }
 
     #[test]
@@ -1959,7 +2019,7 @@ mod tests {
     }
 
     #[test]
-    fn forwarded_and_peer_stickers_cannot_reply_or_open_a_local_reader() {
+    fn only_verified_peers_can_reply_without_a_local_destination() {
         let mut store = StickerStore::new();
         let monitors = monitors();
         let mut value = request("req-1", "Proceed?");
@@ -1987,13 +2047,18 @@ mod tests {
         assert!(validate_request(&value).is_err());
         let verified = validate_request(&json!({
             "requestId": "peer-2", "verifiedPeer": true, "replyReady": false,
-            "items": [{"id": "peer", "text": "Review?", "forwardedFrom": "Peer@lab"}]
+            "items": [{"id": "peer-2", "text": "Review?", "forwardedFrom": "Peer@lab"}]
         })).unwrap();
         let url = store.session(&label).unwrap().url.clone();
         store.begin_show(verified, url, &monitors).unwrap();
-        let key = store.session(&label).unwrap().local_id("peer-2", "peer").unwrap();
+        let key = store.session(&label).unwrap().local_id("peer-2", "peer-2").unwrap();
         assert_eq!(store.destination(&label, &key).unwrap().to_json(), json!({"peerSender":"Peer@lab"}));
         assert!(store.begin_reply(&label, &key, "Hello").is_err());
+        assert!(store.enable_peer_reply("peer-1").is_none());
+        assert_eq!(store.enable_peer_reply("peer-2"), Some((label.clone(), key.clone())));
+        assert!(store.add_files(&label, &key, vec![]).is_err());
+        let attempt = store.begin_reply(&label, &key, "Hello").unwrap();
+        assert!(attempt.agent.is_none() && attempt.files.is_empty());
     }
 
     #[test]

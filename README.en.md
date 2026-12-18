@@ -72,8 +72,15 @@ Click any image to open it full size.
     </td>
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot asks Studio to check a release with Workstation and Cluster" width="252"></a></div>
-      <strong>8. Command every machine hands-free with OpenAI dot</strong> — Even in a lab wearing gloves or on the move, check every paired machine by voice, direct any agent, and receive results automatically.
+      <strong>8. Command every machine hands-free (OpenAI dot &amp; Meta Muse)</strong> — Even in a lab wearing gloves or on the move, check every paired machine by voice, direct any agent, and receive results.
     </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start the mic in Dictation, switch in one click to Converse with 02 Fold, talk with a local Qwen LLM and Claude Code, and interrupt mid-reply with voice barge-in"></a><br>
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking.
+    </td>
+    <td width="50%" valign="top"></td>
   </tr>
 </table>
 
@@ -209,19 +216,40 @@ See [how stickers work on Mac and Windows](docs/en/computer-use.md#group-questio
 </details>
 
 <details>
-<summary><strong>8. Command every machine hands-free by voice with OpenAI dot</strong></summary>
+<summary><strong>8. Command every machine hands-free by voice with OpenAI dot &amp; Meta Muse</strong></summary>
 
-Connect OpenAI dot to ORRERY to **control every agent across all your machines from your phone using only your voice—completely hands-free.** Even when you are away from your desk—or in a lab wearing gloves where you cannot touch a keyboard or screen—dot sees which agents are running across your paired computers, sends ORRERY Mail directly to any permitted orchestrator, local LLM, or Obsidian-backed agent, and automatically notifies you when they reply. Ask them to summarize the result in the subject line. [Watch demo](docs/images/guides/dot-commander.gif)
+Connect OpenAI dot or Meta Muse to ORRERY to **control every agent across all your machines from your phone using only your voice—completely hands-free.** Even when you are away from your desk—or in a lab wearing gloves where you cannot touch a keyboard or screen—your assistant sees which agents are running across your paired computers, sends ORRERY Mail directly to any permitted orchestrator, local LLM, or Obsidian-backed agent, and brings the results back to you. [Watch demo](docs/images/guides/dot-commander.gif)
 
 - **See every machine and direct any agent hands-free**: Inspect running agents across paired machines with `orrery_list_agents` and send ORRERY Mail to any permitted local or `@name@machine` agent across Claude Code, Codex CLI, dsh, Hermes, and Antigravity.
-- **Voice control tied directly into Planetarium**: dot appears as a first-class agent in the Agents list and Mini Graph (Planetarium / Lineage), so you can watch comets trace work from your voice request across machines and back to dot.
-- **Opt-in with strict boundaries**: Active only when explicitly configured in `legacy` mode. `scope_policy` restricts roster visibility, outgoing Mail, and automatic notifications per agent and machine; push notifications carry only metadata such as the sender and subject (bodies are read on demand via `orrery_read_inbox`), backed by send rate limits, signed webhooks, and SSRF protection.
+- **Two personal AI commanders over the same opt-in MCP gateway**:
+  - **OpenAI dot**: Connects over OpenAI Secure MCP Tunnel with MCP Events (signed webhooks), so replies can notify you automatically—ask agents to put the conclusion in the subject line.
+  - **Meta Muse**: Connects as a Custom Connector over Streamable HTTP with `Authorization: Bearer` authentication (e.g., via Tailscale Funnel or a Named Cloudflare Tunnel) and checks replies via `orrery_read_inbox` (on demand or on Muse's schedule).
+- **Voice control tied directly into Planetarium**: Both dot and Muse appear as first-class agents in the Agents list and Mini Graph (Planetarium / Lineage), with dedicated badges and optional custom avatars via `AGENTSTACK_PORTRAITS_DIR`, so you can watch comets trace work from your voice request across machines and back.
+- **Opt-in with strict boundaries**: Active only when explicitly configured in `legacy` mode. `scope_policy` restricts roster visibility, outgoing Mail, and automatic notifications per agent and machine; push notifications carry only metadata such as the sender and subject (bodies are read on demand via `orrery_read_inbox`), backed by send rate limits, signed webhooks, Host allow-listing, SSRF protection, and instant `pause`.
 
 **Examples in practice:**
 - **Hands-free lab and bench workflow**: Without taking off your gloves, ask your experiment-planning agent how many grams of each reagent to weigh, then describe an unexpected observation aloud so a literature agent on another PC searches past papers in Obsidian and reports matching cases and next steps back by voice.
-- **Multi-machine synthesis on the go**: While commuting or between meetings, speak a question to dot so an orchestrator has local LLMs on your home Mac and Windows PC debate and verify it, sending only the distilled conclusion back to dot automatically.
+- **Multi-machine synthesis on the go**: While commuting or between meetings, speak a question to dot or Muse so an orchestrator has local LLMs on your home Mac and Windows PC debate and verify it, returning only the distilled conclusion.
 
-See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.en.md) for setup and security details. *(The demo GIF overlays explanatory voice waveforms and comets onto a fictional three-machine Planetarium.)*
+See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.en.md) and [Meta Muse Custom Connector](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/muse-connector.en.md) for setup and security details. *(The demo GIF overlays explanatory voice waveforms and comets onto a fictional three-machine Planetarium.)*
+
+</details>
+
+<details>
+<summary><strong>9. Talk naturally with any AI model or local LLM—with live barge-in (Dictation &amp; Converse)</strong></summary>
+
+Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.gif)
+
+- **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
+- **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
+- **100% on-device speech pipeline (auto JA/EN)**: Speech recognition (Whisper) and local text-to-speech (Japanese Irodori / English Phonon with distinct agent speaker voices) run entirely on your machine with **Auto** language detection—no cloud speech API fees or audio uploads.
+- **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.
+
+**Examples in practice:**
+- **Fast spoken brainstorming and steering**: Think out loud with an orchestrator, interrupt mid-explanation with "let's go with option B instead," and turn the decision straight into delegated work.
+- **Private offline voice chat with a local LLM**: Discuss sensitive notes or local datasets hands-free with a local LLM while keeping both inference and speech 100% on-device.
+
+See [Voice conversation (Live dock)](docs/en/voice.md) for setup, model downloads, and controls.
 
 </details>
 
