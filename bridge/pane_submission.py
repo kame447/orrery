@@ -62,6 +62,15 @@ CLAUDE_QUEUE_HINT = 'Press up to edit queued messages'
 CLAUDE_INTERRUPT_HINT = ' · esc to interrupt'
 CLAUDE_ACTIVE_SPINNER = re.compile(r'^[✢✳✶✻✽] [A-Z][\w -]*…(?: \([^)]*\))?$')
 CLAUDE_SPINNER_STYLE = re.compile(rf'^(?:{SGR.pattern})+[✢✳✶✻✽]')
+# Claude also cycles through ordinary list markers. Require live counters
+# on these frames so styled bullets in a completed reply don't enable Enter.
+CLAUDE_DURATION = r'(?:\d+h )?(?:\d+m )?\d+s'
+CLAUDE_COUNTERS = rf' [A-Z][\w -]*… \({CLAUDE_DURATION} · [↓↑] \d+(?:\.\d+)?k? tokens?'
+CLAUDE_TIMED_LABEL = CLAUDE_COUNTERS + r'(?: · [^)]*)?\)'
+CLAUDE_TIMED_SPINNER = re.compile(r'[*·]' + CLAUDE_COUNTERS + rf'(?: · thought for {CLAUDE_DURATION})?\)')
+CLAUDE_UPDATE_NOTICE = re.compile(r' *✔ Update installed · (?:/restart to apply|Restart to update|Restart to u…)')
+# tmux may reset the previous row's background before painting the glyph.
+CLAUDE_TIMED_STYLE = re.compile(r'^\x1b\[38;5;174m(?:\x1b\[49m)?[*·]\x1b\[39m ')
 CLAUDE_SPINNER_TIP = re.compile(r'^\s+[⎿└]\s+Tip:\s+\S')
 CLAUDE_SUGGESTION = re.compile(r'^[  ]*\x1b\[(?:[0-9]+;)*2(?:;[0-9]+)*m[^\x1b]+(?:\x1b\[(?:0|22)?m[  ]*)?$')
 CLAUDE_CURSOR_HINT = re.compile(
@@ -130,13 +139,19 @@ AGY_WORKING = re.compile(r'^[\u2800-\u28ff]\s+Working(?:…|\.\.\.)$')
 # step, agy appends the elapsed time.
 AGY_SPINNER = re.compile(r'^[\u2800-\u28ff]\s+\S.*(?:…|\.\.\.)(?: (?:\d+h )?(?:\d+m )?\d+s)?$')
 AGY_TOOL_RUNNING = re.compile(r'^● \[\d{2}:\d{2}:\d{2}\] \S.* running$')
-CODEX_WORKING = re.compile(r'^• (?:Working|Compacting context) \(.*\besc to interrupt\b')
+CODEX_WORK_LABEL = r'[^\s()\n·•][^()\n·•]{0,159}'
+CODEX_WORK_CLOCK = r'\((?:\d{1,16}h )?(?:[0-5]?\dm )?[0-5]?\ds • esc to interrupt\)'
 CODEX_PASTE = re.compile(r'\[PastedContent([1-9][0-9]{0,8})chars\]')
 CODEX_PASTE_STYLE = re.compile(r'\x1b\[(?:36|38;5;6)m(?=\[Pasted)')
 CODEX_QUEUE_HINT = 'tab to queue message'
-CODEX_STEER_WORKING = re.compile(
-    r'^[•◦] Working \([^)]*\besc to interrupt\b[^)]*\)'
-    r'(?: · \d+ background terminals? running(?: · /ps to (?:view|\S*…))?)?$')
+CODEX_FIXED_WORKING = re.compile(r'^• (?:Working|Compacting context) \(.*\besc to interrupt\b')
+CODEX_WORKING = re.compile(
+    r'^[•◦] (?P<label>' + CODEX_WORK_LABEL + ') ' + CODEX_WORK_CLOCK
+    + r'(?: · [1-9]\d* background terminals? running'
+    r'(?: · /ps to(?:…| (?:view(?: · /stop to close)?|(?:v(?:i(?:e(?:w)?)?)?)?…)))?)?$')
+CODEX_USAGE_WARNING = re.compile(
+    r' *⚠ (?:5h|daily|weekly|monthly|annual|(?:secondary )?usage)'
+    r'(?: limit: (?:only )?| )(?:100|[1-9]?\d|<1)% left(?: · /status)?')
 QUEUE_MODES = frozenset({'queue', 'queue-status', 'promote'})
 QUEUE_PROMOTE_KEYS = {'codex': 'S-Left', 'dsh': 'M-Up', 'agy': 'M-m'}
 STEER_OVERLAY = re.compile(
@@ -330,40 +345,46 @@ def foreground_job(view, editor):
         return None
     if Path(leader['executable']).name.lower() in SHELLS:
         # A wrapper shell can survive a change of editor in the same process group.
-        return steer_process(replace(view, editor=editor)) if editor else None
+        return steer_process(replace(view, editor=editor), allow_unlinked_agy=False) if editor else None
     return leader['pid'], leader['birth'], pane['birth'], leader['executable']
 
 
-def steer_process(view):
+def steer_process(view, *, allow_unlinked_agy=False):
     """Resolve the foreground editor and its kernel birth in the pane's tty."""
     from mobile_input import OSObserver
 
     if view.editor not in EDITOR_EXECUTABLES:
         return None
     observer = OSObserver()
-    root = observer.process(view.process, terminal=True)
+    native_agy = view.editor == 'agy'
+    allow_unlinked = allow_unlinked_agy and native_agy
+    process_kwargs = {'allow_unlinked_agy': True} if allow_unlinked else {}
+    root = observer.process(view.process, terminal=True, **process_kwargs)
     if not root or root['uid'] != os.getuid() or not root['tty'] or root['foreground'] <= 0:
         return None
     executable = Path(root['executable']).name.lower()
-    native_agy = view.editor == 'agy'
     if root['group'] == root['foreground'] and (
-            _native_agy(root['executable']) if native_agy else
+            _steer_agy_process(root, allow_unlinked_agy=allow_unlinked) if native_agy else
             _editor_process(view.editor, view.process, executable, root['executable'])):
         child = root
     else:
         # macOS ps can take longer than the editor's redraw interval. Linux
         # and WSL keep the existing tty and /proc stdin checks.
         if sys.platform == 'darwin':
-            pids = list(_darwin_foreground_editors(root, view.editor, observer))
+            pids = list(_darwin_foreground_editors(
+                root, view.editor, observer, allow_unlinked_agy=allow_unlinked))
         else:
             pids = list(_foreground_editors(view.process, view.editor, native_agy=native_agy))
         if len(pids) != 1:
             return None
-        child = observer.process(pids[0], terminal=True)
+        child = observer.process(pids[0], terminal=True, **process_kwargs)
         if (not child or child['uid'] != root['uid'] or child['tty'] != root['tty']
                 or child['group'] != root['foreground'] or child['foreground'] != root['foreground']):
             return None
-    if native_agy and not _native_agy(child['executable']):
+    if native_agy:
+        if not _steer_agy_process(child, allow_unlinked_agy=allow_unlinked):
+            return None
+    elif not child['executable']:
         return None
     return child['pid'], child['birth'], root['birth'], child['executable']
 
@@ -550,10 +571,11 @@ def _darwin_child_pids(pid):
     return children[:count]
 
 
-def _darwin_foreground_editors(root, editor, observer):
+def _darwin_foreground_editors(root, editor, observer, *, allow_unlinked_agy=False):
     pending = [root['pid']]
     visited = set(pending)
     matches = []
+    process_kwargs = {'allow_unlinked_agy': True} if allow_unlinked_agy and editor == 'agy' else {}
     try:
         while pending:
             parent = pending.pop()
@@ -561,14 +583,14 @@ def _darwin_foreground_editors(root, editor, observer):
                 if pid in visited:
                     continue
                 visited.add(pid)
-                child = observer.process(pid, terminal=True)
+                child = observer.process(pid, terminal=True, **process_kwargs)
                 if not child or child['ppid'] != parent or child['uid'] != root['uid']:
                     continue
                 pending.append(pid)
                 if child['tty'] != root['tty'] or child['group'] != root['foreground'] or child['foreground'] != root['foreground']:
                     continue
                 path = child['executable']
-                if (_native_agy(path) if editor == 'agy' else
+                if (_steer_agy_process(child, allow_unlinked_agy=allow_unlinked_agy) if editor == 'agy' else
                         _editor_process(editor, pid, Path(path).name.lower(), path)):
                     matches.append(pid)
     except OSError:
@@ -578,6 +600,16 @@ def _darwin_foreground_editors(root, editor, observer):
 
 def _native_agy(path):
     return Path(path).name.lower() in {'agy', 'agy.exe'}
+
+
+def _steer_agy_process(entry, *, allow_unlinked_agy=False):
+    if _native_agy(entry['executable']):
+        return True
+    # After an in-place macOS binary update, proc_pidpath returns ENOENT
+    # (executable == ''). Allow steer only when explicitly opted in for Darwin
+    # agy steer and kernel comm matches 'agy'; AGY_STEER_PROOF guards key dispatch.
+    return (allow_unlinked_agy and sys.platform == 'darwin'
+            and entry.get('executable') == '' and entry.get('comm') == 'agy')
 
 
 def _claude_version_path(path, executable):
@@ -1021,7 +1053,7 @@ def _agy_running(above, tail, *, menu):
             and AGY_TOOL_RUNNING.fullmatch(tail[1]) is not None)
 
 
-def _claude_running(lines, plain, start, tail, *, pasted_draft):
+def _claude_running(lines, plain, start, tail, *, pasted_draft, pane_width):
     if any(CLAUDE_INTERRUPT_HINT in row
            or (row.endswith('…') and (hint_start := row.rfind(' · esc')) >= 0
                and CLAUDE_INTERRUPT_HINT.startswith(row[hint_start:-1]))
@@ -1032,9 +1064,23 @@ def _claude_running(lines, plain, start, tail, *, pasted_draft):
     # A typed draft hides the cancel hint in Claude Code 2.1.341. A tip
     # between the spinner and editor can occupy two rows in a narrow pane.
     for index in range(start - 2, max(-1, start - 6), -1):
-        if not (CLAUDE_ACTIVE_SPINNER.fullmatch(plain[index].strip()) and CLAUDE_SPINNER_STYLE.match(lines[index])):
+        row = plain[index].strip()
+        list_marker = row.startswith(('*', '·'))
+        if list_marker:
+            if not (CLAUDE_TIMED_SPINNER.fullmatch(row) and CLAUDE_TIMED_STYLE.match(lines[index])):
+                continue
+        elif not (CLAUDE_ACTIVE_SPINNER.fullmatch(row) and CLAUDE_SPINNER_STYLE.match(lines[index])):
             continue
         following = [row for row in plain[index + 1:start - 1] if row.strip()]
+        if list_marker and len(following) == 2:
+            if following[1].lstrip().startswith(('Hooks', CLAUDE_QUEUE_HINT)):
+                return False
+            if _row_width(following[0]) != pane_width or plain[index + 1:index + 3] != following:
+                return False
+        # Match the dashboard's update notices, but require counters even
+        # on decorative frames before authorizing Enter without a cancel hint.
+        if len(following) == 1 and CLAUDE_UPDATE_NOTICE.fullmatch(following[0].rstrip()):
+            return re.fullmatch(CLAUDE_TIMED_LABEL, row[1:]) is not None
         return not following or (len(following) <= 2 and CLAUDE_SPINNER_TIP.match(following[0]) is not None
                                  and (len(following) == 1 or following[1].startswith('     ')))
     return False
@@ -1357,8 +1403,8 @@ def _frame(fields, lines, pane, *, steer=False, pane_width=0, agy_completion=Fal
             (flat_busy and not steer)
             or (hermes_busy and _hermes_running(lines, plain, start, steer=steer))
             or (editor == 'claude' and _claude_running(
-                lines, plain, start, tail, pasted_draft=bool(steer and framed and draft)))
-            or (editor == 'codex' and any(CODEX_WORKING.match(row.strip()) for row in plain[max(0,start-16):start]))
+                lines, plain, start, tail, pasted_draft=bool(steer and framed and draft), pane_width=pane_width))
+            or (editor == 'codex' and _codex_running(plain[max(0,start-16):start], steer=steer))
             or (editor == 'dsh' and 'esc to interrupt' in tail[1:])
             or (editor == 'agy' and _agy_running(above, tail, menu=menu))
         )
@@ -1376,8 +1422,7 @@ def _frame(fields, lines, pane, *, steer=False, pane_width=0, agy_completion=Fal
             blocked = (question_candidate(chrome) or KNOWN_MENU.search(chrome) or STEER_OVERLAY.search(chrome)
                        or (editor == 'dsh' and any(DSH_COMMAND_MENU.fullmatch(row) for row in above)))
             if editor == 'codex':
-                codex_activity = [row.strip() for row in plain[max(0,start-16):start]]
-                running = any(CODEX_STEER_WORKING.fullmatch(row) for row in codex_activity)
+                codex_activity = plain[max(0,start-16):start]
                 blocked = blocked or any(re.search(r'\b(?:plan mode|plan generation)\b', row, re.I)
                                          for row in [*codex_activity, *tail])
             native_queue_ready = (editor in QUEUE_PROMOTE_KEYS and not blocked
@@ -1555,6 +1600,33 @@ class AgyDraftProof:
         if target == 0:
             return 'C-Home', None, 0
         return 'Up', page.cursor-target, target
+
+
+def _codex_running(rows, *, steer=False):
+    # Native queues can separate fixed status lines from the editor.
+    # Keep the existing interrupt check, but never extend it to Steer or arbitrary labels.
+    if not steer and any(CODEX_FIXED_WORKING.match(row.strip()) for row in rows):
+        return True
+    rows = [row.rstrip() for row in rows if row.strip() and not CODEX_USAGE_WARNING.fullmatch(row.rstrip())]
+    if rows and BORDER.fullmatch(rows[-1]):
+        rows.pop()
+    # Enter during automatic compaction steers. Manual /compact automatically
+    # submits the first message as a new turn when compaction finishes.
+    if steer and rows and rows[-1].startswith('  ↳ '):
+        while rows and rows[-1].startswith('  ↳ '):
+            rows.pop()
+        if not rows or rows.pop() != (
+                '• Messages to be submitted after next tool call '
+                '(press esc to interrupt and send immediately)'):
+            return False
+    if steer and rows and rows[-1] == '  └ Making room to continue.':
+        rows.pop()
+        match = CODEX_WORKING.fullmatch(rows[-1]) if rows else None
+        return bool(match and match['label'] == 'Compacting context')
+    if rows and rows[-1].startswith('  └ Tip: '):
+        rows.pop()
+    match = CODEX_WORKING.fullmatch(rows[-1]) if rows else None
+    return bool(match and not (steer and re.match(r'Compacting context\b', match['label'])))
 
 
 def bare_slash(text):

@@ -820,7 +820,7 @@ class ApprovalCoordinator:
         keys = cls._move(question['selected'], choice)
         return keys + (['Tab'] if raw is not None else ['Enter'])
 
-    async def _question_keys(self, pane, snapshot, question, choice, keys, raw, proof, valid):
+    async def _question_keys(self, pane, snapshot, question, choice, keys, raw, proof, valid, *, check=None):
         """Validate the active question again after entering an answer editor."""
         async def observe():
             if valid is not None and not valid():
@@ -830,24 +830,31 @@ class ApprovalCoordinator:
                 raise RuntimeError('question pane changed')
             return parse_screen(current['text'], current['command'], question['harness'])
 
+        reverify = False
+
         async def wait_for(test):
+            nonlocal reverify
             while True:
                 view = await observe()
                 if view is not None:
                     if not same_question(question, view):
                         raise RuntimeError('question changed during input')
                     if test(view):
+                        reverify = True
                         return view
                 await asyncio.sleep(.06)
 
         async def write(batch):
+            nonlocal wrote
+            if check is not None and (wrote or reverify) and not await check():
+                raise RuntimeError('question target changed')
             await self.bridge.approval_keys_locked(pane, batch, proof=proof)
+            wrote = True
 
         wrote = False
         try:
             if keys:
                 await write(keys)
-                wrote = True
             if question['multiple'] and question['mode'] == 'choice':
                 wanted = {option['id'] for option in question['choices']
                           if option['id'] in choice and (question['harness'] == 'hermes' or not option.get('other'))}
@@ -861,7 +868,6 @@ class ApprovalCoordinator:
                         other = next(option['id'] for option in question['choices'] if option.get('other'))
                         commit = self._move(current['selected'], other) + ['Enter']
                 await write(commit)
-                wrote = True
             if raw is None:
                 return
             if question['mode'] == 'choice':
@@ -870,7 +876,6 @@ class ApprovalCoordinator:
                     raise RuntimeError('Other editor changed or is occupied')
             batch = b'\x1b[200~' + raw + b'\x1b[201~'
             await write(['-H', *(f'{byte:02x}' for byte in batch)])
-            wrote = True
             wanted = raw.decode('utf-8').strip()
             previous = None
             def settled(view):
@@ -918,6 +923,7 @@ class ApprovalCoordinator:
         started = False;row = None;keys = [];record_digest = None
         refusal_reason = None
         hermes = False
+        dsh_question = False
         try:
             async with asyncio.timeout(5):
                 async with self.bridge._write_lock:
@@ -930,6 +936,7 @@ class ApprovalCoordinator:
                     row = item['row']
                     original = row['parsed']
                     hermes = original['kind'] == 'permission' and original.get('harness') == 'hermes'
+                    dsh_question = original['kind'] == 'question' and original.get('harness') == 'dsh'
                     if row['used']:
                         return dict(state='refused', message='Response not sent — already answered or changed')
                     if self.screens.get(pane) is not row or (hermes and pane in self.hermes_terminal_review):
@@ -992,7 +999,7 @@ class ApprovalCoordinator:
                     warning = self._log(pane, operation, choice, keys, 'dispatching', record_digest)
                     started = True
                     if is_question:
-                        await self._question_keys(pane, snapshot, parsed, choice, keys, raw, proof, valid)
+                        await self._question_keys(pane, snapshot, parsed, choice, keys, raw, proof, valid, check=check)
                     else:
                         def current():
                             return (self._valid(pane) and self.screens.get(pane) is row
@@ -1022,11 +1029,16 @@ class ApprovalCoordinator:
             if row is not None:
                 row['used'] = False
             refusal_reason = exc.reason
+            message = 'Response not sent — terminal changed or input refused'
+            if dsh_question and refusal_reason == 'screen_revision_changed':
+                message = 'Response not sent — terminal redrew before input. Review the question and try again.'
             result = (self._hermes_changed(pane) if hermes else
-                      dict(state='refused', message='Response not sent — terminal changed or input refused', retryable=True))
+                      dict(state='refused', message=message, retryable=True))
         except (Exception, asyncio.CancelledError):
+            message = ('Response not sent — could not verify the current question. Please try again.'
+                       if dsh_question else 'Response not sent')
             result = dict(state='unknown' if started else 'refused',
-                          message='Outcome unknown — check terminal' if started else 'Response not sent', retryable=not started)
+                          message='Outcome unknown — check terminal' if started else message, retryable=not started)
         if row is not None and started:
             log_warning = self._log(pane, operation, choice, keys, result['state'], record_digest,
                                     refusal_reason=refusal_reason)
