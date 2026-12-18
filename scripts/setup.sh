@@ -754,6 +754,7 @@ case "$mode" in
   update)
     say "    - update orrery-telemetry (${tel_root}) and the cockpit (${COCKPIT_ROOT})"
     say "      with scripts/update.sh: git pull --ff-only, then the installer again"
+    if [ "$os" = mac ]; then say "    - install or update /Applications/ORRERY.app when available (keep local builds)"; fi
     ;;
 esac
 say "    - change these user settings (existing files are backed up first):"
@@ -1021,11 +1022,8 @@ case "$mode" in
     if [ "$ask_each" != true ]; then export AGENTSTACK_ASSUME_YES=1; fi
     say "  updating orrery-telemetry and the cockpit ..."
     if [ -n "$mail_env" ]; then export AGENTSTACK_MAIL_UPDATE="$mail_env"; fi
-    history_arg=""
-    if [ "$ask_each" != true ] && printf '%s\n' "$update_help" | grep -q -- '--codex-history-plugin'; then
-      history_arg="--codex-history-plugin"
-    fi
-    if logged run_update $pass_mail $history_arg; then
+    if logged run_update $pass_mail; then
+      if [ "$os" = mac ] && [ "$ask_each" != true ]; then grep '^  Mac app:' "$LOG" || true; fi
       ok "orrery-telemetry: $(head_of "$tel_root") ($(cat "${AGENTSTACK_DIR}/VERSION" 2>/dev/null || printf '?')), cockpit: $(head_of "$COCKPIT_ROOT")"
     else
       update_failed=true

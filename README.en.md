@@ -9,7 +9,7 @@
 Use Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, and local LLMs through the CLIs you already run—collaborating directly over ORRERY Mail with no relay server, watched and operated from one screen.<br>
 Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orchestrator and [hand work to child agents](docs/en/delegation.md#start-a-top-level-orchestrator-and-its-children).
 
-[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/JXoa93TQolU) · [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
+[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/hqcrfper85Y) · [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
 
 </div>
 
@@ -24,8 +24,8 @@ Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orche
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/JXoa93TQolU"><img src="https://i.ytimg.com/vi/JXoa93TQolU/hqdefault.jpg" width="480" alt="“Orrery” introductory video on YouTube"></a><br>
-  <em>90-second overview (Japanese, with visual diagrams and live UI walkthrough): see how workflows change when AI agents talk directly to each other.</em>
+  <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="“Orrery” introductory video on YouTube"></a><br>
+  <em>90-second overview (Japanese, with visual diagrams): see how workflows change when AI agents talk directly to each other—across PCs, from a phone, and with desktop stickers you can answer on the spot or when you return.</em>
 </p>
 
 ---
@@ -64,6 +64,23 @@ Click any image to open it full size.
       <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="Select an agent on a phone, read its work, and send an instruction" width="220"></a></div>
       <strong>6. Phone control &amp; mid-turn Steer</strong> — Monitor, approve, and steer active agents over Tailscale from your phone or tablet.
     </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/desktop-stickers.en.gif"><img src="docs/images/guides/desktop-stickers.en.gif" alt="Reply to a sticker while working in another app, then answer one of the pending questions the next morning"></a><br>
+      <strong>7. Async stickers that come to you and wait</strong> — Instead of checking in to ask what needs a decision, agents send stickers that stay until you reply (Mac &amp; Windows).
+    </td>
+    <td width="50%" valign="top">
+      <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot asks Studio to check a release with Workstation and Cluster" width="252"></a></div>
+      <strong>8. Command every machine hands-free (OpenAI dot &amp; Meta Muse)</strong> — Even in a lab wearing gloves or on the move, check every paired machine by voice, direct any agent, and receive results.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start the mic in Dictation, switch in one click to Converse with 02 Fold, talk with a local Qwen LLM and Claude Code, and interrupt mid-reply with voice barge-in"></a><br>
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking.
+    </td>
+    <td width="50%" valign="top"></td>
   </tr>
 </table>
 
@@ -183,6 +200,59 @@ Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Steer a working agent
 
 </details>
 
+<details>
+<summary><strong>7. Let agents bring decisions to you—and reply on your own schedule</strong></summary>
+
+While agents collaborate on their own, ORRERY isn’t always in front. Until now, you had to check in and ask, “Where are things?” With desktop stickers, agents reach out when a decision is needed and cards stay until you reply or click `×`. Step away, go out, or start your morning, and the pending decisions are lined up at a glance to clear together. Even while you work in another app, stickers float to the front without stealing focus, so they work for quick, in-the-moment replies too, on both **Mac** and **Windows**. [Watch the demo](docs/images/guides/desktop-stickers.en.gif)
+
+- **They wait until you are ready**: Stickers never steal focus from your active app and do not expire on a timer, sleep, or display/Space changes. Drag a portrait to reorder cards, pull sideways to detach and snap them together, or fold the stack into an edge count badge with the header button (click the badge to restore positions and drafts). Folding or clicking `×` never answers or approves anything—handle approvals in Reader.
+- **Reply on the spot when you return**: Open a card, type your answer, and send with `⌘Return` on Mac or `Ctrl+Enter` on Windows (or the send button; pressing Enter to confirm Japanese or other IME input does not send). You can reply even with the agent’s tab closed in ORRERY, and while **Demo mode** (which masks names and text for screen sharing) is on. On Mac, use the paperclip to attach files (attachments are disabled on Windows stickers). If you still use the older Mail setup, complete the [Mail cutover](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.en.md) to enable replies (and attachments on Mac).
+- **Ask for an answer on a sticker too**: Pick `/sticker` (`$sticker` in Codex) in ORRERY’s composer and ask your question. The conclusion arrives on a sticker while the full answer stays in chat.
+
+On Windows, stickers appear only when the Windows ORRERY app is running and the sender is verified. When the app isn't running, you get a regular notification. Stickers delivered from another machine over [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) are read-only—reply in the sending agent’s conversation.
+
+See [how stickers work on Mac and Windows](docs/en/computer-use.md#group-questions-on-the-desktop).
+
+</details>
+
+<details>
+<summary><strong>8. Command every machine hands-free by voice with OpenAI dot &amp; Meta Muse</strong></summary>
+
+Connect OpenAI dot or Meta Muse to ORRERY to **control every agent across all your machines from your phone using only your voice—completely hands-free.** Even when you are away from your desk—or in a lab wearing gloves where you cannot touch a keyboard or screen—your assistant sees which agents are running across your paired computers, sends ORRERY Mail directly to any permitted orchestrator, local LLM, or Obsidian-backed agent, and brings the results back to you. [Watch demo](docs/images/guides/dot-commander.gif)
+
+- **See every machine and direct any agent hands-free**: Inspect running agents across paired machines with `orrery_list_agents` and send ORRERY Mail to any permitted local or `@name@machine` agent across Claude Code, Codex CLI, dsh, Hermes, and Antigravity.
+- **Two personal AI commanders over the same opt-in MCP gateway**:
+  - **OpenAI dot**: Connects over OpenAI Secure MCP Tunnel with MCP Events (signed webhooks), so replies can notify you automatically—ask agents to put the conclusion in the subject line.
+  - **Meta Muse**: Connects as a Custom Connector over Streamable HTTP with `Authorization: Bearer` authentication (e.g., via Tailscale Funnel or a Named Cloudflare Tunnel) and checks replies via `orrery_read_inbox` (on demand or on Muse's schedule).
+- **Voice control tied directly into Planetarium**: Both dot and Muse appear as first-class agents in the Agents list and Mini Graph (Planetarium / Lineage), with dedicated badges and optional custom avatars via `AGENTSTACK_PORTRAITS_DIR`, so you can watch comets trace work from your voice request across machines and back.
+- **Opt-in with strict boundaries**: Active only when explicitly configured in `legacy` mode. `scope_policy` restricts roster visibility, outgoing Mail, and automatic notifications per agent and machine; push notifications carry only metadata such as the sender and subject (bodies are read on demand via `orrery_read_inbox`), backed by send rate limits, signed webhooks, Host allow-listing, SSRF protection, and instant `pause`.
+
+**Examples in practice:**
+- **Hands-free lab and bench workflow**: Without taking off your gloves, ask your experiment-planning agent how many grams of each reagent to weigh, then describe an unexpected observation aloud so a literature agent on another PC searches past papers in Obsidian and reports matching cases and next steps back by voice.
+- **Multi-machine synthesis on the go**: While commuting or between meetings, speak a question to dot or Muse so an orchestrator has local LLMs on your home Mac and Windows PC debate and verify it, returning only the distilled conclusion.
+
+See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/dot-commander.en.md) and [Meta Muse Custom Connector](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/muse-connector.en.md) for setup and security details. *(The demo GIF overlays explanatory voice waveforms and comets onto a fictional three-machine Planetarium.)*
+
+</details>
+
+<details>
+<summary><strong>9. Talk naturally with any AI model or local LLM—with live barge-in (Dictation &amp; Converse)</strong></summary>
+
+Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.gif)
+
+- **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
+- **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
+- **100% on-device speech pipeline (auto JA/EN)**: Speech recognition (Whisper) and local text-to-speech (Japanese Irodori / English Phonon with distinct agent speaker voices) run entirely on your machine with **Auto** language detection—no cloud speech API fees or audio uploads.
+- **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.
+
+**Examples in practice:**
+- **Fast spoken brainstorming and steering**: Think out loud with an orchestrator, interrupt mid-explanation with "let's go with option B instead," and turn the decision straight into delegated work.
+- **Private offline voice chat with a local LLM**: Discuss sensitive notes or local datasets hands-free with a local LLM while keeping both inference and speech 100% on-device.
+
+See [Voice conversation (Live dock)](docs/en/voice.md) for setup, model downloads, and controls.
+
+</details>
+
 ---
 
 ## Supported agents & platforms
@@ -191,8 +261,7 @@ Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Steer a working agent
 | --- | --- |
 | **CLIs & harnesses** | **Claude Code** · **Codex** · **[Gemini (Antigravity)](docs/en/antigravity.md)** · **[dsh / Hermes](docs/en/native-setup.md)** (OpenCode Go, DeepSeek, local LLMs) |
 | **Models & providers** | Claude · OpenAI Codex · Gemini · DeepSeek · OpenCode Go · Local LLMs (authenticated compatible APIs — see the [installation guide](docs/en/install.md)) |
-| **Official OS support** | **macOS** · **Windows** (uses WSL2 under the hood) · **Linux** (Ubuntu 24.04+) (cross-machine pairing verified live across two Macs and one Windows PC in all six directions) |
-| **Community projects** | Native Windows (no WSL2 required): [KMYsqHRK/orrery-windows](https://github.com/KMYsqHRK/orrery-windows) · Bulletin board for agent teams: [sxdxmx/orrery-board](https://github.com/sxdxmx/orrery-board) |
+| **Supported OS** | **macOS** · **Windows** (uses WSL2 under the hood) · **Linux** (Ubuntu 24.04+) (cross-machine pairing verified live across two Macs and one Windows PC in all six directions) |
 
 No Claude or ChatGPT subscription is required—you can start with **OpenCode Go, DeepSeek, or a local LLM** alone.
 
