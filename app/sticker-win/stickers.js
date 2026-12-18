@@ -215,7 +215,7 @@
   }
 
   function sendShortcutHint() {
-    return config.platform === 'macos' ? '⌘↵' : 'Ctrl+Enter';
+    return config.platform === 'macos' ? 'Enter or ⌘↵' : 'Enter or Ctrl+Enter';
   }
 
   const root = document.getElementById('sticker-root');
@@ -531,7 +531,7 @@
   function checkHasDraft() {
     let has = false;
     for (const item of state.items) {
-      if (item.forwardedFrom) continue;
+      if (item.forwardedFrom && !item.verifiedPeer) continue;
       const rt = getRuntime(item.id);
       if (rt.draft.length > 0 || rt.files.length > 0 || rt.picking) {
         has = true;
@@ -886,7 +886,7 @@
 
     let replyHeight = 0;
     const replyEl = cardEl.querySelector('.sticker-reply');
-    if (replyEl && !forwarded) {
+    if (replyEl) {
       replyEl.style.top = `${rowY}px`;
       const statusEl = replyEl.querySelector('.sticker-reply-status');
       const boxEl = replyEl.querySelector('.sticker-reply-box');
@@ -1032,7 +1032,8 @@
       if (textarea.value !== rt.draft) textarea.value = rt.draft;
       textarea.readOnly = rt.locked;
       textarea.placeholder = maskText('Write a reply');
-      textarea.title = maskText(`Return for a new line. ${sendShortcutHint()} to send.`);
+      textarea.title = maskText(`${sendShortcutHint()} to send. Shift+Enter for a new line.`);
+      textarea.setAttribute('aria-description', textarea.title);
       textarea.setAttribute('aria-label', maskText(`Reply to ${shownAgentName(item)}`));
       syncFieldMask(textarea, maskEl);
     }
@@ -1777,7 +1778,7 @@
       bodyEl.appendChild(fileBtn);
     }
 
-    if (!forwarded) {
+    if (!forwarded || (item.verifiedPeer && item.replyReady)) {
       const replyEl = document.createElement('div');
       replyEl.className = 'sticker-reply';
       replyEl.innerHTML = `
@@ -1828,15 +1829,17 @@
         const isSendMod = config.platform === 'macos'
           ? (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)
           : (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey);
-        if (e.key === 'Enter' && isSendMod) {
+        const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+        if (e.key === 'Enter' && (plain || isSendMod)) {
           // Never submit during IME composition (isComposing or legacy keyCode 229).
           if (composing || e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
-          submitReply(cardEl, item);
+          if (!e.repeat) submitReply(cardEl, item);
         }
       });
 
-      attachBtn.addEventListener('click', (e) => {
+      if (forwarded) attachBtn.style.display = 'none';
+      else attachBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (rt.locked || rt.picking || rt.files.length >= 5) return;
         rt.picking = true;
@@ -1854,7 +1857,7 @@
     }
 
     cardEl.appendChild(bodyEl);
-    if (!forwarded) refreshReplyDom(cardEl, item);
+    if (!forwarded || (item.verifiedPeer && item.replyReady)) refreshReplyDom(cardEl, item);
     attachCardInteractions(cardEl, item);
     return cardEl;
   }
@@ -1990,10 +1993,11 @@
       rt.files = [];
       rt.sendState = 'accepted';
       rt.sendStatus = customMessage || 'Sent';
-    } else if (status === 'unknown') {
+    } else if (status === 'unknown' || status === 'screen-changed-before-key') {
       rt.locked = true;
       rt.sendState = 'unknown';
-      rt.sendStatus = customMessage || 'Delivery unconfirmed. Check Reader.';
+      rt.sendStatus = customMessage || (status === 'screen-changed-before-key'
+        ? 'Key withheld. Check terminal draft.' : 'Delivery unconfirmed. Check Reader.');
     } else if (status === 'cutover') {
       item.needsCutover = true;
       rt.locked = true;
@@ -2057,6 +2061,22 @@
     updateCardHeading(cardEl, item);
     measureCardMetrics(cardEl, item);
     applyPositionsToDom();
+  }
+
+  function enablePeerReply(id) {
+    const item = state.items.find(it => it.id === id);
+    if (!item?.verifiedPeer || item.replyReady) return;
+    const previous = root.querySelector(`.sticker-card[data-id="${CSS.escape(id)}"]`);
+    if (!previous) return;
+    item.replyReady = true;
+    // Leave other cards' active editors and IME composition intact.
+    const card = createCardElement(item);
+    card.style.width = stackWidth() + 'px';
+    previous.replaceWith(card);
+    measureCardMetrics(card, item);
+    arrangeStack();
+    applyPositionsToDom();
+    emitLayoutIfChanged();
   }
 
   function setReaderAvailable(available, id) {
@@ -2308,6 +2328,7 @@
     setReplyStatus,
     addFiles,
     setFileUnavailable,
+    enablePeerReply,
     setReaderAvailable,
     toggleExpand,
     toggleFold,
