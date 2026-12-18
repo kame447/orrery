@@ -62,7 +62,8 @@
   }
   function publish(value){
     if(bootstrap||!window.OrreryPrefs?.flush)return Promise.resolve(true);
-    const encoded=JSON.stringify({version:1,on:value,words:value?words(location.search):[]});
+    const encoded=JSON.stringify({version:1,on:value,words:value?words(location.search):[],
+      ...(value&&storedLocations()?{hideLocations:true}:{})});
     try{localStorage.setItem(SHARED_KEY,encoded);}catch(_){return Promise.resolve(false);}
     return window.OrreryPrefs.flush().then(data=>data?.prefs?.[SHARED_KEY]===encoded);
   }
@@ -291,7 +292,8 @@
       let node=walker.currentNode.nodeType===3?walker.currentNode:walker.nextNode();
       for(;node;node=walker.nextNode()){
         if(!range.intersectsNode(node))continue;
-        const kept=originals.get(node);
+        // Voice turns copy the displayed transcript, including Demo redactions.
+        const kept=!node.parentElement?.closest?.('[data-demo-copy-masked]')&&originals.get(node);
         const from=node===range.startContainer?range.startOffset:0;
         const to=node===range.endContainer?range.endOffset:node.nodeValue.length;
         if(to<=from)continue;

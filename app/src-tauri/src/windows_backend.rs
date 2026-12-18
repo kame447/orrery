@@ -5,6 +5,7 @@ use std::{
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -17,6 +18,38 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 const WSL_LAUNCHER: &str = include_str!("wsl-backend.sh");
 const COCKPIT_CAPABILITY: &str = include_str!("../capabilities/default.json");
 const DESKTOP_NOTIFY_CAPABILITY: &str = include_str!("../capabilities/desktop-notifications.json");
+const STICKER_CAPABILITY: &str = include_str!("../windows-capabilities/stickers.json");
+const STICKER_MAIN_CAPABILITY: &str = include_str!("../windows-capabilities/stickers-main.json");
+
+fn sticker_token_slot() -> &'static Mutex<Option<Value>> {
+    static TOKEN: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    TOKEN.get_or_init(|| Mutex::new(None))
+}
+
+fn sticker_token_from(raw: &str) -> Option<Value> {
+    let value: Value = serde_json::from_str(raw).ok()?;
+    let boot = value["boot"].as_str().filter(|boot| !boot.is_empty())?;
+    let token = value["token"].as_str().filter(|token| {
+        token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })?;
+    if value["version"].as_i64() != Some(1) {
+        return None;
+    }
+    Some(json!({"boot": boot, "token": token}))
+}
+
+fn store_sticker_token(raw: Option<&str>) {
+    let Some(token) = raw.and_then(sticker_token_from) else {
+        return;
+    };
+    if let Ok(mut slot) = sticker_token_slot().lock() {
+        *slot = Some(token);
+    }
+}
+
+fn take_sticker_token() -> Option<Value> {
+    sticker_token_slot().lock().ok().and_then(|mut slot| slot.take())
+}
 
 fn configured_port() -> Result<u16, String> {
     match env::var("ORRERY_WSL_PORT") {
@@ -148,9 +181,16 @@ fn run_in_wsl(port: u16, mode: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|_| "Invalid WSL cockpit response.".to_owned())
 }
 
-fn parse_wsl_health(port: u16, output: &str) -> Result<Value, String> {
-    let mut fields = output.splitn(3, '\0');
-    let (Some(plan), Some(root), Some(health)) = (fields.next(), fields.next(), fields.next())
+static STICKER_SCOPE: Mutex<Option<Value>> = Mutex::new(None);
+
+pub(super) fn sticker_scope() -> Option<Value> {
+    STICKER_SCOPE.lock().ok()?.clone()
+}
+
+fn verify_wsl_health(port: u16, output: &str) -> Result<(), String> {
+    let mut fields = output.split('\0');
+    let (Some(plan), Some(root), Some(health), token) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
     else {
         return Err("Could not verify WSL cockpit startup.".to_owned());
     };
@@ -169,15 +209,21 @@ fn parse_wsl_health(port: u16, output: &str) -> Result<Value, String> {
                 .to_owned(),
         );
     }
-    Ok(health)
+    wait_for_forwarding(port, &health)?;
+    if let Ok(mut scope) = STICKER_SCOPE.lock() {
+        *scope = fields.next().zip(fields.next())
+            .filter(|(distro, user)| !distro.is_empty() && !user.is_empty())
+            .map(|(distro, user)| json!([distro, user, port]));
+    }
+    store_sticker_token(token);
+    Ok(())
 }
 
 fn verified_port() -> Result<u16, String> {
     let port = configured_port()?;
     let existing = windows_health(port)?;
     let output = run_in_wsl(port, if existing.is_none() { "start" } else { "probe" }, &[])?;
-    let expected = parse_wsl_health(port, &output)?;
-    wait_for_forwarding(port, &expected)?;
+    verify_wsl_health(port, &output)?;
     Ok(port)
 }
 
@@ -237,13 +283,26 @@ pub(super) fn restart_backend(boot: &str, commit: &str, automatic: bool) -> Resu
         return Ok(result);
     }
     let (boot, commit) = super::stopped_backend_identity(&result)?;
-    let new_health = parse_wsl_health(port, startup)?;
-    wait_for_forwarding(port, &new_health)?;
+    verify_wsl_health(port, startup)?;
     super::verify_restarted_backend(backend_status_at(port)?, boot, commit)
 }
 
 pub(super) fn record_backend_restart(entry: &str) -> Result<String, String> {
     run_in_wsl(configured_port()?, "record", &[entry])
+}
+
+/// Hand the verified main window a fresh one-shot sticker registration token.
+/// A reloaded cockpit consumes its previous token, so an empty cache probes
+/// the running WSL backend once more to obtain another.
+pub(super) async fn sticker_registration_token() -> Result<Option<Value>, String> {
+    if let Some(token) = take_sticker_token() {
+        return Ok(Some(token));
+    }
+    let port = tauri::async_runtime::spawn_blocking(verified_port)
+        .await
+        .map_err(|error| error.to_string())??;
+    let _ = port;
+    Ok(take_sticker_token())
 }
 
 pub(super) async fn connect(window: WebviewWindow) -> Result<bool, String> {
@@ -256,12 +315,21 @@ pub(super) async fn connect(window: WebviewWindow) -> Result<bool, String> {
     for (template, identifier) in [
         (COCKPIT_CAPABILITY, "windows-cockpit"),
         (DESKTOP_NOTIFY_CAPABILITY, "windows-desktop-notifications"),
+        (STICKER_CAPABILITY, "windows-stickers"),
+        (STICKER_MAIN_CAPABILITY, "windows-stickers-main"),
     ] {
         let mut capability: Value =
             serde_json::from_str(template).map_err(|error| error.to_string())?;
         capability["identifier"] = json!(identifier);
         capability["local"] = json!(false);
-        capability["remote"]["urls"] = json!([format!("http://127.0.0.1:{port}/*")]);
+        capability["remote"]["urls"] = if matches!(identifier, "windows-stickers" | "windows-stickers-main") {
+            json!([
+                format!("http://127.0.0.1:{port}/*"),
+                format!("http://localhost:{port}/*"),
+            ])
+        } else {
+            json!([format!("http://127.0.0.1:{port}/*")])
+        };
         window
             .app_handle()
             .add_capability(capability.to_string())
