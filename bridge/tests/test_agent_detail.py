@@ -613,3 +613,29 @@ process.stdout.write(JSON.stringify([
         "The agent has an unsent draft. Clear it and try again.",
         "",
     ]
+
+
+def test_dsh_pressure_overflow_keeps_label_but_bounds_meter():
+    row = dict(name="Local", harness_kind="dsh", ctx_used=136, ctx_window="33K", ctx_window_tokens=33000)
+    card = render(row)
+    assert "<strong>136%</strong>" in card and "width:100%" in card
+    assert "width:136%" not in card
+    for change in (dict(harness_kind="codex"), dict(ctx_window=33000), dict(ctx_window=None),
+                   dict(ctx_window="not a size"), dict(ctx_used=44000)):
+        assert "% used" not in render({**row, **change})
+
+
+def test_native_approval_uses_launch_labels_and_requires_verified_live_controls():
+    agent = dict(name="Fixture", harness_kind="dsh", running=True, history_binding="bound",
+                 history_session_id="fixture", session_action_revision="a"*64, approval_mode="workspace-write",
+                 permission_controls={"approval_mode":dict(value="workspace-write", can_change=True,
+                     action="restart", options=["workspace-write", "danger-full-access"])})
+    for mini in (False, True):
+        card = render(agent, api=83, mini=mini)
+        assert "Current Workspace" in card and "Full access" in card
+        assert 'title="danger-full-access"' in card
+        assert "data-native-approval" not in render(agent, api=82, mini=mini)
+        assert "data-native-approval" not in render(dict(agent, running=False), api=83, mini=mini)
+        for mode, label in [("local", "Local terminal"), ("inherit", "Follows profile")]:
+            card = render(dict(agent, harness_kind="hermes", approval_mode=mode), api=83, mini=mini)
+            assert label in card and "limits are not verified" in card and "data-native-approval" not in card

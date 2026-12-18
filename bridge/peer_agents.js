@@ -471,7 +471,7 @@
     var hay = [
       agent.name, agent.role, agent.model, agent.program, agent.provider,
       agent.machineName, agent.machineSlug, agent.workDisp, agent.parentAgent,
-      raw.name, raw.model, raw.program, raw.work_disp, raw.model_id, annot.role,
+      raw.name, raw.model, raw.program, raw.work_disp, raw.model_id, annot.role, raw.model_raw,
     ].filter(Boolean).join(' ');
     return normalizeQuery(hay).indexOf(needle) >= 0;
   }
@@ -654,6 +654,12 @@
     }
     if(agent.ctx_used <= 100){
       return Math.round(agent.ctx_used);
+    }
+    // A dsh display window marks a pressure percentage. A numeric window
+    // below still belongs to the legacy absolute-token wire format.
+    if((agent.harness_kind || agent.program) === 'dsh' && typeof agent.ctx_window === 'string' &&
+       /^[1-9]\d*(?:\.\d+)?[KM]$/i.test(agent.ctx_window) && Number.isInteger(agent.ctx_used) && agent.ctx_used <= 999){
+      return agent.ctx_used;
     }
     if(typeof agent.ctx_window === 'number' && Number.isFinite(agent.ctx_window) && agent.ctx_window > 0){
       return Math.max(0, Math.min(100, Math.round((agent.ctx_used / agent.ctx_window) * 100)));
@@ -1451,8 +1457,11 @@
     if(hasRuntime || agent.program){
       var runtime = el(doc, 'span', 'roster-runtime');
       if(agent.program) setAttr(runtime, 'data-peer-program', agent.program);
-      var modelEl = el(doc, 'span', 'roster-model', displayModel || '');
-      if(displayModel) setAttr(modelEl, 'title', displayModel);
+      var approval = agent.raw && agent.raw.approval_mode;
+      var label = new Map([['workspace-write','Workspace'],['auto-review','Auto review'],
+        ['danger-full-access','Full access'],['inherit','Follows profile'],['local','Local terminal']]).get(approval);
+      var modelEl = el(doc, 'span', 'roster-model', displayModel && label ? displayModel + ' · ' + label : displayModel || '');
+      if(displayModel) setAttr(modelEl, 'title', displayModel + (approval ? ' · Approval: ' + approval : ''));
       setHidden(modelEl, !displayModel);
       runtime.appendChild(modelEl);
 
@@ -1467,10 +1476,12 @@
       var pctText = el(doc, 'span');
       setAttr(pctText, 'aria-hidden', 'true');
       if(ctxPct !== null){
-        setAttr(contextEl, 'aria-valuenow', ctxPct);
+        var fillPct = Math.min(100, ctxPct);
+        setAttr(contextEl, 'aria-valuenow', fillPct);
+        if(ctxPct > 100) setAttr(contextEl, 'aria-valuetext', ctxPct + '% used');
         setAttr(contextEl, 'title', 'Context window: ' + ctxPct + '% used');
-        if(fill.style) fill.style.width = ctxPct + '%';
-        setAttr(fill, 'style', 'width:' + ctxPct + '%');
+        if(fill.style) fill.style.width = fillPct + '%';
+        setAttr(fill, 'style', 'width:' + fillPct + '%');
         pctText.textContent = ctxPct + '%';
         setHidden(contextEl, false);
       }else{
@@ -1856,6 +1867,7 @@
       agent.provider || '',
       agent.model || '',
       maskText(agent.model),
+      raw.model_id || '', raw.model_raw || '',
       agent.ctxUsed == null ? '' : String(agent.ctxUsed),
       agent.machineId,
       agent.machineSlug || '',

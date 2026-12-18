@@ -69,7 +69,9 @@ def test_machine_choice_uses_the_remote_catalog_and_opens_the_agent(tour_browser
         gammaNameLeft:document.querySelector('#spawnMachineMenu [data-machine-slug=gamma] .spawn-machine-name').getBoundingClientRect().left};
       document.querySelector('#spawnMachineMenu [data-machine-slug=beta]').click();
       await new Promise(resolve=>setTimeout(resolve,120));
-      const remote={model:document.getElementById('spawnModelLabel').textContent,
+      spawnModelButton.click();
+      const remote={focused:document.activeElement===modelChoices.querySelector('input:checked'),
+        model:document.getElementById('spawnModelLabel').textContent,
         folder:document.getElementById('spawnDirSelected').textContent,
         tools:document.getElementById('spawnTools').hidden,
         providers:document.getElementById('providerTabs').hidden,
@@ -100,6 +102,7 @@ def test_machine_choice_uses_the_remote_catalog_and_opens_the_agent(tour_browser
     assert result['remote']['folder'] == 'work'
     assert result['remote']['tools'] is True
     assert result['remote']['providers'] is True
+    assert result['remote']['focused']
     assert result['remote']['launch'] is True
     assert result['remote']['effort'] == 'high'
     assert result['ready'] is False
@@ -309,7 +312,7 @@ def test_returning_to_this_machine_and_reopening_restore_the_provider_tabs(tour_
       const reopenedHidden=tabHidden();
       return {remoteHidden,localHidden,localButtons,reopenedHidden};
     })()''')
-    assert result['remoteHidden'] is True
+    assert result['remoteHidden'] is False
     assert result['localHidden'] is False
     assert result['localButtons'] > 0
     assert result['reopenedHidden'] is False
@@ -423,11 +426,120 @@ CHOICES_SETUP = r'''
 '''
 
 
+def test_late_local_catalog_keeps_remote_picker(tour_browser):
+    _, evaluate = tour_browser
+    assert evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
+      let finish;
+      const pending=new Promise(resolve=>{finish=resolve;});
+      loadSpawnCatalog=()=>pending;
+      openSpawnModal();
+      spawnCatalog={providers:[{id:'connection',locality:'local',models:[{id:'local-only'}]}]};
+      selFamily='local';renderProviderTabs();
+      await chooseMachine('beta');
+      const row=modelChoices.querySelector('input:checked');
+      finish();await pending;
+      return [row?.isConnected,modelChoices.querySelector('.model-choice-name')?.textContent];
+    })()''') == [True, 'inkling-2-mini']
+
+
+def test_remote_catalog_ignores_stale_success_and_failure_after_return(tour_browser):
+    _, evaluate = tour_browser
+    assert evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
+      openSpawnModal();await loadSpawnCatalog();
+      const requests=[],loads=[],load=loadRemoteSpawnCatalog,original=window.fetch;
+      window.fetch=(url,options)=>url.endsWith('/view/spawn')?
+        new Promise((resolve,reject)=>requests.push({resolve,reject})):original(url,options);
+      loadRemoteSpawnCatalog=()=>loads.push(load());
+      for(const slug of ['beta','gamma','beta','gamma','beta'])chooseSpawnMachine(slug);
+      requests[4].resolve(reply(remoteCatalog));await loads[4];
+      const row=modelChoices.querySelector('input:checked');
+      requests[0].resolve(reply({...remoteCatalog,models:[{...remoteCatalog.models[0],model:'obsolete'}]}));
+      requests[2].reject(new Error('obsolete'));
+      for(const i of [1,3])requests[i].resolve(reply(remoteCatalog));
+      await Promise.all(loads);
+      return [row?.isConnected,remoteSpawnModel()?.model,spawnProblem];
+    })()''') == [True, 'inkling-2-mini', '']
+
+
+def test_remote_picker_families_search_and_catalog_identity(tour_browser):
+    client, evaluate = tour_browser
+    evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
+      document.querySelectorAll('.flight-close').forEach(e=>e.click());
+      const models=['claude','codex','gemini','opencode-go','deepseek','connection'].flatMap(provider=>
+        Array.from({length:provider==='codex'?8:provider==='connection'?2:1},(_,index)=>({
+          provider,provider_label:provider,model:provider==='connection'?'glm-5.3-flash':provider+'-test-'+index,
+          ...(provider==='connection'?{locality:'local',url_index:index,url_key:'key-'+index}:{}),
+          harnesses:remoteCatalog.models[0].harnesses})));
+      remoteCatalog.models=models;
+      localCatalog.providers=[...new Set(models.map(m=>m.provider))].map(id=>({
+        id,locality:id==='connection'?'local':'cloud',dynamic_models:id==='connection',
+        models:models.filter(m=>m.provider===id).map(m=>({...m,id:m.model,
+          harnesses:m.harnesses.map(h=>({...h,available:true}))}))}));
+      window.showPicker=async remote=>{
+        if(remote){dismissSpawnSheet();await chooseMachine('beta');}
+        spawnModelButton.click();
+        providerTabs.querySelector('[data-family=codex]').click();
+        spawnModelSearch.focus();
+      };
+      window.postedModels=state.posts;
+      openSpawnModal();await wait(200);await showPicker(false);
+    })()''')
+    for target in ('local', 'remote'):
+        if target == 'remote':
+            evaluate('showPicker(true)')
+        if folder := os.environ.get('ORRERY_PICKER_SHOTS'):
+            evaluate('new Promise(resolve=>setTimeout(resolve,650))')
+            shot = client.call('Page.captureScreenshot', format='png')
+            (Path(folder) / f'{target}.png').write_bytes(base64.b64decode(shot['data']))
+    client.call('Emulation.setDeviceMetricsOverride', width=740, height=800, deviceScaleFactor=1, mobile=False)
+    result = evaluate(r'''(async()=>{
+      window.dispatchEvent(new Event('resize'));
+      const box=spawnModelSheet.getBoundingClientRect();
+      const fits=box.width>0&&box.left>=0&&box.right<=innerWidth&&box.bottom<=innerHeight;
+      const tabs=[...providerTabs.querySelectorAll('button')].map(b=>b.dataset.family);
+      const click=id=>providerTabs.querySelector('[data-family="'+id+'"]').click();
+      const search=value=>{spawnModelSearch.value=value;spawnModelSearch.dispatchEvent(new Event('input'));};
+      const rows=tabs.map(id=>{
+        click(id);
+        return [id,modelChoices.querySelectorAll('input').length,!spawnModelSearchField.hidden,
+          spawnModelMark.querySelector('img').getAttribute('src').split('/').pop(),
+          modelChoices.querySelectorAll('.model-choice-note').length];
+      });
+      click('opencode-go');
+      document.documentElement.dataset.colorTheme='light';
+      const light=getComputedStyle(spawnModelMark.querySelector('img')).content.includes('opencode-go-light.svg');
+      document.documentElement.dataset.colorTheme='dark';
+      click('codex');search('missing');
+      const empty=modelChoices.textContent;
+      search('test-7');
+      spawnModelSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+      const selected=spawnRemoteModel;
+      click('local');search('URL 2');
+      spawnModelSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown'}));
+      const focused=document.activeElement.value;
+      document.activeElement.click();
+      const key=remoteSpawnModel().url_key;
+      spawnTask.value='Test';await submitRemoteSpawn();
+      return {rows,empty,selected,focused,key,index:postedModels[0].model,light,fits};
+    })()''')
+    assert result == dict(rows=[
+        ['claude', 1, False, 'anthropic.svg', 0],
+        ['codex', 8, True, 'openai.svg', 0],
+        ['gemini', 1, False, 'google.svg', 0],
+        ['opencode-go', 1, False, 'opencode-go-dark.svg', 0],
+        ['deepseek', 1, False, 'deepseek.svg', 0],
+        ['local', 2, True, 'glm.svg', 2],
+    ], empty='No models found. Try another name.', selected=8, focused='13', key='key-1',
+        index=13, light=True, fits=True)
+
+
 def test_remote_form_offers_that_machines_harnesses_tools_and_names(tour_browser):
     _, evaluate = tour_browser
     result = evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
       openSpawnModal();await wait(150);
       await chooseMachine('beta');
+      if(providerTabs.hidden||providerTabs.querySelectorAll('button').length!==1||
+         !providerTabs.querySelector('[data-family=local]'))throw Error('Expected only the local family');
       const claude={harnesses:harnesses(),tools:tools(),menu:browserMenu(),nameChip:spawnNameButton.hidden,
         strip:[...agentStrip.querySelectorAll('[data-scientist]')].map(b=>b.dataset.scientist)};
       spawnHarnesses.querySelector('[data-harness="codex-cli"]').click();await wait(50);
@@ -523,3 +635,106 @@ def test_remote_choices_leave_the_local_form_unchanged(tour_browser):
     # The draft written while the other machine was selected keeps this machine's tools.
     assert result['remoteDraft'] == result['localSelection']
     assert result['localSelection']['provider'] == 'claude' and result['localSelection']['tools'] is not None
+
+
+def test_remote_picker_shares_provider_tabs_search_and_overflow_without_changing_launch_index(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate(r'''(async()=>{
+      const route=(id)=>({id,key:id,label:id,default:true,efforts:['low','high'],default_effort:'high'});
+      const item=(provider,model,extra={})=>({provider,provider_label:provider,model,
+        harnesses:[route(provider==='claude'?'claude-code':provider==='codex'?'codex':'hermes')],...extra});
+      const models=[
+        item('claude','claude-opus-5-5',{default:true}),
+        item('codex','gpt-6.3-astra'),
+        item('claude','claude-opus-5'),
+        ...Array.from({length:7},(_,i)=>item('codex','gpt-fixture-'+i)),
+        item('gemini','gemini-fixture',{harnesses:[route('antigravity')]}),
+        item('strata-a','same-local',{locality:'local',url_index:0}),
+        item('strata-b','same-local',{locality:'local',url_index:1}),
+      ];
+      const catalog={catalog:'e'.repeat(32),configurable:true,models,
+        directories:[{path:'/remote/work',label:'work'}]};
+      const localCatalog={providers:[{id:'claude',label:'Claude',models:[{id:'local-only',default:true,
+        harnesses:[{id:'claude-code',available:true,default:true}]}]}],
+        naming:{scientists:['Tesla'],adjectives:['Bold'],taken:[]},dirs:[{path:'/local/work',label:'work'}]};
+      peerLatestSnapshot={configured:true,machines:[
+        {id:'inst-a',name:'Alpha',slug:'alpha',isLocal:true,shareable:true},
+        {id:'inst-b',name:'Beta',slug:'beta',peer_label:'beta',isLocal:false,shareable:true,connection:{state:'connected'}}],
+        agents:[],messages:[]};
+      peerSnapshotConfigState='configured';
+      const posts=[],reply=data=>({ok:true,status:200,json:async()=>data});
+      window.fetch=async(url,options={})=>{
+        if(url==='/telemetry/spawn-catalog')return reply(localCatalog);
+        if(url.startsWith('/telemetry/fs/dirs'))return reply({path:'/local/work',home:'/home/u',dirs:[]});
+        if(url==='/telemetry/peer-relay/beta/view/spawn'){
+          if(options.method==='POST'){posts.push(JSON.parse(options.body));return reply({state:'ready',name:'RemoteCurie'});}
+          return reply(catalog);
+        }
+        throw Error('unexpected '+url);
+      };
+      openRemoteAgentTab=()=>{};
+      openSpawnModal();await new Promise(r=>setTimeout(r,150));
+      chooseSpawnMachine('beta');await new Promise(r=>setTimeout(r,150));
+      spawnModelButton.click();
+      const tab=id=>providerTabs.querySelector('button[data-family="'+id+'"]');
+      const names=()=>[...modelChoices.querySelectorAll('.model-choice-name')].map(el=>el.textContent);
+      const visible=()=>[...modelChoices.querySelectorAll('.model-choice-name')].filter(el=>el.getClientRects().length).map(el=>el.textContent);
+      const selected=()=>providerTabs.querySelector('[aria-pressed=true]')?.dataset.family;
+      const first={family:selected(),families:[...providerTabs.querySelectorAll('button:enabled')].map(el=>el.dataset.family),
+        fold:modelChoices.querySelector('summary')?.textContent,foldOpen:modelChoices.querySelector('details')?.open,
+        icon:!spawnModelMark.hidden};
+      tab('codex').click();
+      const codex={family:selected(),search:!spawnModelSearch.hidden,names:names()};
+      spawnModelSearch.value='fixture-6';spawnModelSearch.dispatchEvent(new Event('input'));
+      const search=names();
+      modelChoices.querySelector('input').click();
+      const codexIndex=spawnRemoteModel;
+      tab('local').click();
+      const local={family:selected(),search:!spawnModelSearch.hidden,names:names(),
+        notes:[...modelChoices.querySelectorAll('.model-choice-note')].map(el=>el.textContent)};
+      const second=[...modelChoices.querySelectorAll('input')][1];second.click();
+      const chosen=spawnRemoteModel;
+      spawnTask.value='fixture task';spawnTask.dispatchEvent(new Event('input'));
+      await submitSpawn(new Event('submit',{cancelable:true}));
+      return {first,codex,search,codexIndex,local,chosen,posted:posts[0]};
+    })()''')
+    assert result['first'] == {
+        'family': 'claude', 'families': ['claude', 'codex', 'gemini', 'local'],
+        'fold': 'More models (1)', 'foldOpen': False, 'icon': True,
+    }
+    assert result['codex']['family'] == 'codex'
+    assert result['codex']['search'] is True
+    assert len(result['codex']['names']) == 8
+    assert result['search'] == ['gpt-fixture-6']
+    assert result['codexIndex'] == 9
+    assert result['local']['family'] == 'local'
+    assert result['local']['search'] is True
+    assert result['local']['names'] == ['same-local', 'same-local']
+    assert result['local']['notes'] == ['strata-a · URL 1', 'strata-b · URL 2']
+    assert result['chosen'] == 12
+    assert result['posted']['model'] == 12
+    assert result['posted']['harness'] == 'hermes'
+
+def test_remote_tool_choices_stay_on_one_machine(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      const route=id=>({id,key:id,computer_modes:['off','view','control'],browser_modes:['off','ego']});
+      const catalog={configurable:true,launch_choices:1,browser_ego_profiles:{public:true},
+        models:['one','two'].map(model=>({model,harnesses:[route('dsh'),route('hermes')]}))};
+      loadRemoteSpawnCatalog=async()=>{};
+      const select=slug=>{
+        chooseSpawnMachine(slug);
+        spawnRemoteCatalog=catalog;renderSpawnTools();
+      };
+      select('first');
+      spawnComputerChosen=spawnBrowserChosen=true;
+      spawnComputerMode='view';spawnBrowserMode='ego';spawnBrowserAuth='public';
+      spawnRemoteModel=1;renderSpawnTools();
+      const model=remoteSpawnToolChoices();
+      spawnRemoteRoute='hermes';renderSpawnTools();
+      const harness=remoteSpawnToolChoices();
+      select('second');
+      return [model,harness,remoteSpawnToolChoices(),spawnBrowserProfile,spawnBrowserAuth];
+    })()""")
+    expected = dict(computer="view", browser_mode="ego", browser_auth="public")
+    assert result == [expected, expected, dict(computer="off", browser_mode="off"), "", ""]

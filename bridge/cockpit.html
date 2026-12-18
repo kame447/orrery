@@ -231,29 +231,32 @@
 
   /* ── body grid ─────────────────────────── */
   .grid{
-    --roster-width:272px;--mail-min-width:260px;--center-min-width:360px;
+    --roster-width:272px;--roster-min-width:220px;--roster-max-width:480px;
+    --roster-track:clamp(var(--roster-min-width),var(--roster-width),min(var(--roster-max-width),100% - var(--center-min-width) - var(--mail-min-width)));
+    --mail-min-width:260px;--center-min-width:360px;
     --mail-width:max(318px,24vw);
-    --mail-track:clamp(var(--mail-min-width),var(--mail-width),calc(100% - var(--roster-width) - var(--center-min-width)));
-    display:grid;grid-template-columns:var(--roster-width) minmax(0,1fr) var(--mail-track);
+    --mail-track:clamp(var(--mail-min-width),var(--mail-width),calc(100% - var(--roster-track) - var(--center-min-width)));
+    display:grid;grid-template-columns:var(--roster-track) minmax(0,1fr) var(--mail-track);
     height:100%;min-height:0;
   }
   .col{min-height:0;display:flex;flex-direction:column;overflow:hidden}
-  .col.roster{border-right:1px solid var(--hair)}
+  .col.roster{grid-area:1/1;border-right:1px solid var(--hair)}
   .col.mail{grid-column:3;grid-row:1;border-left:1px solid var(--hair);position:relative}
-  .mail-divider,.mail-graph-divider{position:relative;touch-action:none;outline:none}
-  .mail-divider{
+  :is(.mail-divider,.roster-divider),.mail-graph-divider{position:relative;touch-action:none;outline:none}
+  :is(.mail-divider,.roster-divider){
     z-index:4;grid-column:3;grid-row:1;justify-self:start;translate:-50% 0;width:12px;cursor:col-resize;
   }
+  .roster-divider{grid-column:1;justify-self:end;translate:50% 0}
   .mail-graph-divider{flex:0 0 12px;cursor:row-resize}
-  .mail-divider::after,.mail-graph-divider::after{
+  :is(.mail-divider,.roster-divider)::after,.mail-graph-divider::after{
     content:"";position:absolute;left:50%;top:50%;translate:-50% -50%;
     border-radius:2px;background:var(--ink-faint);
   }
-  .mail-divider::after{width:2px;height:32px}
+  :is(.mail-divider,.roster-divider)::after{width:2px;height:32px}
   .mail-graph-divider::after{width:32px;height:2px}
-  .mail-divider:is(:hover,:focus-visible,.dragging)::after,
+  :is(.mail-divider,.roster-divider):is(:hover,:focus-visible,.dragging)::after,
   .mail-graph-divider:is(:hover,:focus-visible,.dragging)::after{background:var(--amber)}
-  .mail-divider:is(:hover,:focus-visible,.dragging)::after{width:3px}
+  :is(.mail-divider,.roster-divider):is(:hover,:focus-visible,.dragging)::after{width:3px}
   .mail-graph-divider:is(:hover,:focus-visible,.dragging)::after{height:3px}
 
   .colhead{
@@ -485,6 +488,10 @@
      button must reserve its space even while transparent, so it cannot cover
      the fold toggle or steal clicks from it on a narrow rail. */
   .agent .name-copy{--oc-size:18px;flex:none;margin-inline-start:auto}
+  /* Keep fold targets stationary. Leaf rows can reclaim the idle copy space. */
+  .agent:not(:hover):not(:focus-within) .crow1:not(:has(.roster-fold:not([hidden]))) .name-copy{
+    width:0;min-width:0;overflow:hidden;
+  }
   .agent.unobserved .agent-status{border-style:dashed;background:transparent}
   .roster-observation{font-size:10px;color:var(--ink-dim);white-space:nowrap}
   .roster-fold{
@@ -549,13 +556,13 @@
   .name-copy{align-self:center;width:18px;height:18px;display:grid;place-items:center;padding:0;border:0;border-radius:4px;
     background:transparent;color:var(--ink-faint);opacity:0;cursor:copy;transition:opacity .16s,background .16s,color .16s}
   .name-copy svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
-  .agent:hover .name-copy,.name-copy:focus-visible{opacity:1}
+  .agent:hover .name-copy,.agent:focus-within .name-copy{opacity:1}
   .name-copy:hover,.name-copy:focus-visible{background:rgb(var(--theme-ink-rgb) / .06);color:var(--ink);outline:none}
   .roster.select-mode .name-copy{display:none}
   .roster-edit-toggle{align-self:center;flex:none;width:18px;height:18px;display:grid;place-items:center;padding:0;
     border:0;border-radius:4px;background:transparent;color:var(--ink-dim);opacity:0;cursor:pointer}
   .roster-edit-toggle svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
-  .agent:hover .roster-edit-toggle,.roster-edit-toggle:focus-visible{opacity:1}
+  .agent:hover .roster-edit-toggle,.agent:focus-within .roster-edit-toggle{opacity:1}
   .roster-edit-toggle:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
   .roster.select-mode .roster-edit-toggle{display:none}
   .roster-edit{flex:none;min-width:0;margin-top:-5px;padding:10px;border:1px solid var(--hair);border-radius:7px;
@@ -611,6 +618,11 @@
   .bulk-exit:disabled{cursor:wait;animation:none}
   .bulk-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 
+  /* Only bundled artwork uses nearest-neighbour sampling. */
+  img[src*="/telemetry/portrait?v=4&style=pixel&"],image[data-dot-art="1"]{
+    image-rendering:-webkit-optimize-contrast;
+    image-rendering:pixelated;
+  }
   /* portrait medallion */
   .medal{position:relative;width:46px;height:46px}
   .medal .ring{position:absolute;inset:-3px;border-radius:50%;border:1.5px solid var(--hair);}
@@ -664,6 +676,9 @@
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
   .up-account-label{font-size:10px;color:var(--ink-dim);max-width:64px;overflow:hidden;text-overflow:ellipsis}
+  .usage-popover .up-codex-group .up-bar-name{font-size:10px}
+  .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
+  .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -690,7 +705,7 @@
   .usage-popover .up-track{fill:none;stroke:rgb(var(--theme-ink-rgb) / .13);stroke-width:4.5}
   .usage-popover .up-arc{fill:none;stroke:var(--usage-accent);stroke-width:4.5;stroke-linecap:round;
     stroke-dasharray:var(--arc,0) 100;transition:stroke-dasharray .55s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--usage-accent);
+  .usage-popover .up-num{position:relative;font-family:var(--serif);font-size:15px;color:var(--ink);
     font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum","tnum"}
   .usage-popover .up-num i{font-style:normal;font-size:9px;color:inherit;margin-left:1px}
   .usage-popover .up-num.up-glyph{font-size:16px;color:var(--ink-dim)}
@@ -725,7 +740,7 @@
     stroke-width:1.1;stroke-linejoin:round}
   .usage-popover .up-bar-meter b{position:absolute;inset:0 auto 0 0;width:calc(var(--v,0) * 1%);
     border-radius:2px;background:var(--usage-accent);transition:width .5s cubic-bezier(.2,.9,.2,1)}
-  .usage-popover .up-bar-pct{text-align:right;color:var(--usage-accent);font-variant-numeric:tabular-nums}
+  .usage-popover .up-bar-pct{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
   .usage-popover .up-bar-when{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink-faint)}
   .usage-popover .up-bar:is(.up-previous,.up-unknown) .up-bar-when{color:var(--ink-dim)}
   .usage-popover .up-empty{font-size:10.5px;color:var(--ink-faint);line-height:1.45;padding-top:4px}
@@ -771,6 +786,13 @@
     border:1px solid rgb(var(--theme-accent-rgb) / .26);border-radius:7px;
     background:rgb(var(--theme-accent-rgb) / .06);
   }
+  .native-approval{flex:1 0 100%;min-width:0;font:12px var(--mono);color:var(--ink)}
+  #spawnApproval:not([hidden]){display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:5px 18px 14px}
+  #spawnApproval small{margin:0;flex:1 1 240px;font-size:11px}
+  .native-approval select,.native-approval button{font:inherit;padding:4px 7px;color:inherit;background:var(--rail-selection);border:1px solid var(--hair);border-radius:6px}
+  .native-approval option{color:CanvasText;background:Canvas}
+  .native-approval [data-confirm-access],.native-approval .full-access{color:var(--amber)}
+  .native-approval small{display:block;margin-top:4px;line-height:1.4}
   .agent-detail-permissions .agent-detail-item{align-items:center;min-height:24px}
   .agent-detail-permissions .agent-detail-icon{margin-top:0}
   .agent-detail-permissions .agent-detail-item+.agent-detail-item{padding-left:10px;border-left:1px solid var(--hair)}
@@ -870,6 +892,8 @@
     color:var(--ink);background:var(--panel);font:13px/1.45 var(--rail-sans);
   }
   .agent-permission-confirm::backdrop{background:rgb(0 0 0 / .42)}
+  .agent-permission-confirm .spawn-ego-auth button{width:100%;height:auto}
+  .agent-permission-confirm .spawn-ego-auth button[aria-pressed=true]{border-color:var(--amber)}
   .agent-permission-confirm p{margin:0;overflow-wrap:anywhere}
   .agent-permission-confirm [hidden]{display:none}
   .agent-permission-confirm .agent-detail-permissions{margin:12px 0}
@@ -1108,6 +1132,75 @@
   .ghostty-action:disabled{opacity:.45;cursor:wait}
   /* terminal stage: existing termhosts move between single view and split cells */
   .screen{--prompt-height:112px}
+  #voiceSetup:not([hidden]){display:flex;align-items:center;gap:var(--oc-head-gap);min-width:0}
+  #voiceSetup{flex-wrap:wrap;color:var(--ink);line-height:1.45}
+  #voiceNote{flex:1 1 275px;overflow-wrap:anywhere}
+  #voiceSetup button{width:auto;padding:0 12px;font:inherit}
+  #voiceCancel{margin-left:auto}
+  #voiceDetails{min-width:0;line-height:1.45}
+  #voiceFacts{max-height:min(32vh,260px);overflow:auto;overflow-wrap:anywhere;white-space:pre-line;
+    color:var(--ink);font:12px/1.5 var(--rail-sans);padding:6px 0}
+  #voiceFacts strong{color:var(--amber);font-weight:500}
+  #voiceFacts div+div{margin-top:7px}
+  #voiceDock:not([hidden]){display:flex;flex-direction:column;gap:var(--oc-head-gap);min-width:0;min-height:0;
+    padding:10px var(--oc-pane-pad);margin:0 0 var(--oc-head-gap);border:1px solid rgb(var(--theme-ink-rgb)/.15);
+    background:radial-gradient(ellipse 60% 150% at 43% 120%,rgb(var(--theme-accent-rgb)/.10),transparent),
+      linear-gradient(155deg,color-mix(in srgb,var(--ink) 10%,var(--panel-2)),var(--panel-2) 75%);
+    box-shadow:inset 0 1px rgb(var(--theme-ink-rgb)/.07),0 4px 16px #0002;
+    color:var(--amber);border-radius:16px;font:13px var(--rail-sans);container-type:inline-size}
+  #voiceDock[data-speaking]{cursor:pointer}
+  #voiceSession{min-width:0;min-height:0}
+  #voiceLine,#voiceState{display:flex;align-items:center;gap:var(--oc-head-gap);min-width:0}
+  #voiceState{flex-wrap:wrap;overflow-wrap:anywhere;row-gap:0;flex:1}
+  #voiceModes{display:flex;flex:none;border-radius:10px;background:var(--panel);padding:2px}
+  #voiceModes button{display:grid;place-items:center;background:none;color:var(--ink-dim);border:none;
+    width:30px;height:30px;border-radius:8px;padding:0;cursor:pointer}
+  #voiceModes svg{width:17px;height:17px;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7;fill:none}
+  #voiceModes button[aria-pressed=true]{color:var(--amber);background:rgb(var(--theme-accent-rgb)/.12)}
+  #voiceDock[data-converse]:not([hidden]){color:#8ce0cc;border-color:#8ce0cc55;background:linear-gradient(120deg,#294039,#171e23)}
+  #voiceDock[data-converse] #voiceTalk{color:inherit;background:#8ce0cc22}
+  #voiceDock[data-converse] #voiceStatus{color:inherit}
+  @media(prefers-reduced-motion:no-preference){
+    #voiceModes button[aria-pressed=true]{animation:voice-key-in 190ms ease-out}
+    @keyframes voice-key-in{from{transform:scale(.85);opacity:.6}65%{transform:scale(1.05)}to{transform:none;opacity:1}}
+  }
+  #voicePicker{position:relative;flex:none}
+  #voiceInfo,#voiceLanguage,#voiceOptions button{display:flex;align-items:center;justify-content:space-between;
+    gap:5px;min-height:32px;cursor:pointer;color:inherit;border:1px solid transparent;border-radius:8px;
+    background:transparent;font:inherit;padding:0 8px}
+  #voiceInfo{padding:0;color:var(--ink-dim);font:11px var(--mono)}
+  #voiceInfo svg,#voiceLanguage svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7}
+  #voiceInfo:is(:hover,[aria-expanded=true]){color:var(--amber)}
+  #voiceLanguage{min-width:66px;background:var(--panel);border-color:var(--hair)}
+  #voiceOptions{position:absolute;right:0;bottom:calc(100% + 6px);z-index:6;padding:5px;width:152px;
+    background:var(--elev);color:var(--ink);border:1px solid var(--hair);border-radius:12px;
+    box-shadow:0 8px 22px #0006;transform-origin:80% 100%}
+  #voiceOptions button{width:100%}
+  #voiceOptions button:hover{background:var(--hair)}
+  #voiceOptions button[aria-pressed=true]{background:rgb(var(--theme-accent-rgb)/.1);color:var(--amber)}
+  #voiceOptions button[aria-pressed=true]::after{content:'✓'}
+  @media(prefers-reduced-motion:no-preference){
+    #voiceOptions:not([hidden]){animation:voice-options-in 175ms cubic-bezier(.22,.8,.25,1)}
+    @keyframes voice-options-in{from{opacity:0;transform:translateY(5px) scale(.98)}}
+  }
+  #voiceAuto[aria-pressed="true"],#voicePlay[aria-pressed="true"]{color:var(--amber)}
+  #voiceAuto svg,#voicePlay svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7}
+  #voiceDock button[hidden]{display:none}
+  #voiceCaption{text-align:center;color:var(--ink);font:18px/1.4 var(--serif);max-height:4.2em;overflow:auto;overflow-wrap:anywhere}
+  #voiceCaption:empty{display:none}
+  #voiceWave{display:block;width:100%;height:52px}
+  @container(max-width:365px){
+    #voiceLine,#voiceState{gap:2px;font-size:11px}
+    #voiceProfile{display:none}
+    #voiceModes button{width:26px;height:28px}
+    #voiceLine #voiceLanguage{min-width:43px;gap:1px}
+    #voiceInfo{font-size:10px;gap:3px}
+    #voiceLanguage{padding:0 3px}
+    #voiceLine .oc-btn{--oc-size:28px}
+    #voiceCaption{font-size:16px}
+    #voiceWave{height:42px}
+  }
+  #voiceStart svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   .termstage{position:absolute;left:0;right:0;top:40px;bottom:var(--prompt-height);z-index:1}
   /* Keep the browser draft separate from the shared terminal input. */
   .promptbar{position:absolute;inset:auto 0 0;z-index:2;padding:0 18px 12px;
@@ -1154,6 +1247,28 @@
   .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
     .promptbar.reader-send-pending .conversation-reply-reference{visibility:hidden}
   .prompt-card:has(#promptInput:focus-visible){background:color-mix(in srgb,var(--ink) 2%,var(--prompt-fill))}
+  #voiceFold[hidden],#voiceFold[aria-expanded=true] svg:first-child,#voiceFold[aria-expanded=false] svg:last-child{display:none}
+  #voiceFold{flex:none;color:var(--ink);background:var(--panel);border-radius:9px}
+  #voiceFold svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  #voiceDock[data-converse] #voiceLine{flex:1;min-width:0}
+  #voiceDock[data-converse] #voiceWave{height:32px;width:0;flex:1;min-width:0;margin:0}
+  #voiceDock[data-converse] #voiceProfile{display:none}
+  #voiceDock[data-converse]+.prompt-card{--prompt-card-inset:var(--oc-pane-pad);padding-inline:calc(var(--prompt-card-inset) + 1px);padding-bottom:11px}
+  #voiceDock[data-converse] #voiceState{flex:0 1 auto}
+  #voiceDock[data-folded]{margin-bottom:0;border-bottom:0;border-radius:16px 16px 0 0}
+  #voiceDock[data-folded]+.prompt-card{background:linear-gradient(120deg,#294039,#171e23);border:1px solid #8ce0cc55;
+    border-radius:0 0 16px 16px;border-top-color:var(--hair);padding:var(--oc-head-gap) var(--oc-pane-pad) 10px}
+  #voiceDock[data-folded]+.prompt-card #promptInput:placeholder-shown:not(:focus){position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--oc-pane-pad));top:0}
+  #voiceDock[data-converse]+.prompt-card #voiceStart{display:none}
+  #voiceDock[data-folded]+.prompt-card .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
+  #voiceDock[data-folded]+.prompt-card #promptClip{margin-left:auto}
+  #voiceDock[data-folded]+.prompt-card .prompt-send-actions{margin-left:0}
+  #voiceDock[data-converse]+.prompt-card .prompt-meta{flex-shrink:1;min-width:0}
+  @media(prefers-reduced-motion:no-preference){
+    #voiceDock[data-folded]+.prompt-card{animation:voice-fold-in 180ms ease-out}
+    #voiceDock[data-converse]:not([data-folded])+.prompt-card #promptInput{animation:voice-fold-in 180ms ease-out}
+    @keyframes voice-fold-in{from{transform:translateY(4px);opacity:.5}}
+  }
   .prompt-send-actions{display:flex;align-items:center;gap:5px;flex:none;margin-left:auto}
   #promptSend{display:inline-grid;place-items:center;flex:none}
   #promptSendOptions[hidden],.prompt-send-menu[hidden]{display:none}
@@ -1796,7 +1911,7 @@
   /* ── pane windows: a session out of the cockpit ── */
   /* the page itself in solo mode: only the terminal and its composer */
   html.pane-window .app{grid-template-rows:1fr}
-  html.pane-window header,html.pane-window .col.roster,html.pane-window .col.mail,html.pane-window .mail-divider,
+  html.pane-window header,html.pane-window .col.roster,html.pane-window .col.mail,html.pane-window :is(.mail-divider,.roster-divider),
   html.pane-window .tabstrip{display:none}
   html.pane-window .grid{grid-template-columns:1fr}
   html.pane-window .screen{margin:0;border-radius:0;border:0}
@@ -1839,7 +1954,7 @@
   .pane-out-chip .back{font-family:var(--mono);font-size:11px;color:var(--ink-faint);padding:0 2px}
   .pane-out-chip .back:hover{color:var(--amber)}
   @media(max-width:1000px){
-    .grid{grid-template-columns:250px 1fr}.col.mail,.mail-divider{display:none}
+    .grid{grid-template-columns:var(--roster-track) minmax(0,1fr);--mail-min-width:0px}.col.mail,.mail-divider{display:none}
     header{gap:8px;padding:0 14px}
   }
   @media(max-width:1100px){
@@ -1869,7 +1984,7 @@
     .settings-popover,.usage-popover{inset-block-start:84px;max-height:calc(100vh - 102px)}
   }
   @media(max-width:680px){
-    .grid{grid-template-columns:1fr}.col.roster,.col.mail{display:none}
+    .grid{grid-template-columns:1fr}.col.roster,.col.mail,.roster-divider{display:none}
   }
   @media(max-width:480px){
     .cockpit-header .header-actions{grid-column:1/-1;grid-row:3;justify-self:end}
@@ -2142,7 +2257,7 @@
 
   <div class="grid">
     <!-- ─── ROSTER (telemetry — demo data this slice) ─── -->
-    <div class="col roster">
+    <div class="col roster" id="rosterRail">
       <div class="colhead roster-head" id="rosterHead" aria-label="Agents">
         <div class="roster-bar">
           <span class="actions">
@@ -2190,6 +2305,9 @@
     </div>
 
     <!-- ─── TERMINAL (live tmux via control-mode bridge) ─── -->
+    <div class="roster-divider" id="rosterDivider" role="separator" tabindex="0" aria-orientation="vertical"
+         aria-controls="rosterRail" aria-label="Resize agent roster"
+         title="Resize agent roster with arrow keys or drag. Enter or double-click to reset."></div>
     <div class="col term">
       <div class="tabstrip" id="tabstrip">
         <div class="tabs" id="tabs">
@@ -2222,6 +2340,55 @@
           <div class="stage-empty" id="stageEmpty">waiting for ORRERY backend…<br>start <b>orrery_backend.py</b> on :8791</div>
         </div>
         <div class="promptbar">
+          <div id="voiceDock" hidden>
+            <div id="voiceSetup" hidden role="group" aria-labelledby="voiceNote">
+              <span id="voiceNote"></span>
+              <button id="voiceCancel" type="button" class="oc-btn oc-btn--quiet oc-btn--l">Cancel</button>
+              <button id="voiceProceed" type="button" class="oc-btn oc-btn--primary oc-btn--l">Install &amp; Start</button>
+            </div>
+            <div id="voiceSession">
+            <div id="voiceLine">
+              <div id="voiceModes" role="group" aria-label="Voice mode">
+                <button id="voiceDict" type="button" title="Dictation" aria-label="Dictation" aria-pressed="true">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h13M3 10h9M3 15h5M11 20l1-4 8-8 3 3-8 8z"/></svg>
+                </button>
+                <button id="voiceTalk" type="button" title="Converse · Send and speak replies" aria-label="Converse · Send and speak replies" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h15v9H8l-5 4zM11 17h5l5 4V9"/></svg>
+                </button>
+              </div>
+              <div id="voiceState">
+                <span id="voiceStatus" role="status"></span>
+                <button id="voiceInfo" type="button" title="Model and package details" aria-label="Model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
+                  <span id="voiceProfile"></span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 10v7M12 6v2"/></svg>
+                </button>
+              </div>
+              <div id="voicePicker">
+                <button id="voiceLanguage" type="button" aria-controls="voiceOptions" aria-expanded="false">
+                  <span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+                </button>
+                <div id="voiceOptions" hidden role="group" aria-label="Transcription language">
+                  <button type="button" data-language="ja" title="Japanese" aria-label="Japanese">JA · Japanese</button>
+                  <button type="button" data-language="en" title="English" aria-label="English">EN · English</button>
+                  <button type="button" data-language="auto" title="Detect language" aria-label="Automatic detection">Auto</button>
+                </div>
+              </div>
+            <button id="voiceAuto" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Auto-send" aria-label="Auto-send" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 9-18 9 3-9zM6 12h15"/></svg>
+            </button>
+            <button id="voicePlay" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Read original replies aloud, including in Demo" aria-label="Read original replies aloud, including in Demo" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM15 8q4 4 0 8M18 5q7 7 0 14"/></svg>
+            </button>
+            <button id="voiceStop" type="button" class="oc-btn oc-btn--primary oc-btn--l" title="Interrupt reply" aria-label="Interrupt reply" hidden>■</button>
+            <button id="voiceClose" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Close voice" aria-label="Close voice">×</button>
+            </div>
+            <canvas id="voiceWave" width="1120" height="104" aria-hidden="true"></canvas>
+            <div id="voiceCaption" aria-live="polite"></div>
+            </div>
+            <div id="voiceDetails" hidden>
+              <div id="voiceFacts"></div>
+            </div>
+          </div>
           <div class="prompt-card">
             <div class="prompt-resize-handle" id="promptResizeHandle" role="separator" tabindex="0"
                  aria-label="Resize message input" aria-orientation="horizontal" aria-controls="promptInput"
@@ -2237,6 +2404,9 @@
               </span>
               <input id="promptFilePicker" type="file" multiple hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s prompt-clip" id="promptClip" type="button" title="Attach files" aria-label="Attach files" data-icon="paperclip"></button>
+              <button id="voiceStart" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Start voice" aria-label="Start voice" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3"/></svg>
+              </button>
               <div class="prompt-send-actions">
                 <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptExpand" type="button"
                         title="Expand message input" aria-label="Expand message input" aria-expanded="false" aria-controls="promptInput">
@@ -2252,6 +2422,10 @@
                   <span class="prompt-square" aria-hidden="true"></span>
                 </button>
               </div>
+              <button id="voiceFold" type="button" class="oc-btn oc-btn--quiet oc-btn--l" aria-controls="promptInput" aria-expanded="true" aria-label="Type a message" title="Type a message" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2zM6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
             </div>
             <div class="prompt-send-menu" id="promptSendMenu" role="group" aria-label="Send options" hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendQueue" type="button" title="Queue" aria-label="Queue"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
@@ -2421,6 +2595,15 @@
           </select>
         </label>
         <div class="settings-help">Light uses the warm-paper palette. System follows the OS appearance without changing the dark default.</div>
+      </div>
+      <div class="settings-row">
+        <label class="settings-toggle-row" for="portraitStyle">
+          <span class="settings-row-name">Agent faces</span>
+          <select class="settings-select" id="portraitStyle">
+            <option value="pixel">Pixel art</option>
+            <option value="photo">Photo</option>
+          </select>
+        </label>
       </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="pauseTypingMotionToggle">
@@ -2755,6 +2938,15 @@
         </div>
         <button class="oc-btn oc-btn--primary oc-btn--l oc-btn--auto oc-btn--text spawn-submit" id="spawnSubmit" type="submit" title="Launch (⌘↵)" disabled>Launch<span id="spawnLaunchFill" aria-hidden="true"></span></button>
       </div>
+      <div id="spawnApproval" class="native-approval" hidden>
+        <label>Approval <select id="spawnApprovalMode">
+          <option value="workspace-write" title="workspace-write">Workspace</option>
+          <option value="auto-review" title="auto-review">Auto review</option>
+          <option value="danger-full-access" title="danger-full-access">Full access</option>
+        </select></label>
+        <small id="spawnApprovalHint"></small>
+      </div>
+      <div class="spawn-status" id="remoteApprovalHint" hidden></div>
       <div class="spawn-status" id="spawnStatus" role="alert" hidden></div>
       <button type="button" class="spawn-browser-settings" id="spawnBrowserSettings" hidden>Browser Settings ↗</button>
       <div class="spawn-status spawn-ego-notice" id="spawnEgoNotice" role="status" hidden></div>
@@ -2827,6 +3019,7 @@
 <script src="prompt_spring.js"></script>
 <script src="exit_dust.js"></script>
 <script src="prompt_composer.js"></script>
+<script defer src="voice_ui.js"></script>
 <script src="prompt_recipients.js"></script>
 <script src="prompt_attachments.js"></script>
 <script>
@@ -2889,15 +3082,16 @@ function resolveJump(agentName,sessionNames,readyNames,requestingNames,sessionPa
 function normalizeSearchText(value){
   return String(value==null?'':value).trim().toLocaleLowerCase();
 }
-function rosterNameMatches(name,query,agents){
+function rosterNameMatches(name,query,a){
   const needle=normalizeSearchText(query);
   if(!needle)return true;
-  const a=(agents||[]).find(x=>x&&x.name===name);
   // Search and paint consume the same descriptor. Latest inbox subjects stay
   // out: assignments, completion reports, and reservation mail are mixed.
   const descriptor=a&&a.descriptor;
   const hay=descriptor&&Array.isArray(descriptor.tokens)?descriptor.tokens.join(' '):name;
-  return normalizeSearchText(hay).includes(needle);
+  if(normalizeSearchText(hay).includes(needle))return true;
+  return Boolean(a&&[a.model,a.model_id,a.model_raw,a.provider,a.program]
+    .some(value=>normalizeSearchText(value).includes(needle)));
 }
 // A validated unended native launch is presence, not OS liveness.
 function isUnobservedNativeAgent(agent){
@@ -2967,6 +3161,7 @@ function buildSpawnPayload(values){
     ...(source.helper_model&&source.helper_model!=='same'?{helper_model:String(source.helper_model)}:{}),
     ...(source.base?{base:source.base}:{}),
     ...(source.tools?{tools:source.tools}:{}),
+    ...(source.dsh_approval_mode?{dsh_approval_mode:source.dsh_approval_mode}:{}),
     ...(Number.isInteger(source.url_index)?{url_index:source.url_index}:{}),
     ...(typeof source.url_key==='string'?{url_key:source.url_key}:{}),
     model:String(source.model||'').trim(),
@@ -3510,11 +3705,9 @@ const tabstripEl=document.getElementById('tabstrip');
 const stageEl=document.getElementById('termstage');
 const mailDivider=document.getElementById('mailDivider'),mailRail=document.getElementById('mailRail');
 const cockpitGrid=mailRail.parentElement,MAIL_WIDTH_KEY='oc-mail-pane-ratio';
-let mailDividerDrag=null,mailPaneRatio=null;
-try{
-  const stored=Number(localStorage.getItem(MAIL_WIDTH_KEY));
-  if(stored>0&&stored<1)mailPaneRatio=stored;
-}catch(_){/* preference unavailable */}
+const rosterDivider=document.getElementById('rosterDivider'),rosterRail=document.getElementById('rosterRail');
+const ROSTER_WIDTH_KEY='oc-roster-pane-width';
+let railDrag=null;
 const stageEmpty=document.getElementById('stageEmpty');
 /* Set while a terminal-less agent is selected.  The stage must stay empty in
    that state even though panes are still open, otherwise the previous agent's
@@ -4338,7 +4531,13 @@ if(demoMaskWords){
 const demoModeToggle=document.getElementById('demoModeToggle');
 if(demoModeToggle){
   demoModeToggle.checked=OrreryDemo.on;
-  demoModeToggle.addEventListener('change',()=>OrreryDemo.reloadFor(demoModeToggle.checked));
+  demoModeToggle.addEventListener('change',async ()=>{
+    const on=demoModeToggle.checked;
+    const invoke=typeof appInvoke==='function'?appInvoke():null;
+    if(on&&invoke)try{await invoke('sticker_demo',{demo:stickerMaskBlocked()});}catch{}
+    const ok=await OrreryDemo.reloadFor(on);
+    if(ok===false)await syncStickerDemo(invoke);
+  });
 }
 terminalAutoShrinkToggle.addEventListener('change',()=>{
   terminalAutoShrink=terminalAutoShrinkToggle.checked;
@@ -4815,7 +5014,7 @@ function clearSplitDividers(){
   splitDividers.splice(0,splitDividers.length).forEach(divider=>divider.remove());
 }
 function dividerDragActive(){
-  return Boolean(mailDividerDrag)||splitDividers.some(divider=>Boolean(divider._drag));
+  return Boolean(railDrag)||splitDividers.some(divider=>Boolean(divider._drag));
 }
 function cancelStageFit(){
   if(stageFitFrame){cancelAnimationFrame(stageFitFrame);stageFitFrame=null;}
@@ -4898,97 +5097,113 @@ function visiblePaneIds(){
   if(!splitVisible||!splitSessions.length)return activeId&&panes.has(activeId)?[activeId]:[];
   return splitSessions.map(paneIdForSession).filter(Boolean);
 }
-function mailPaneBounds(){
+function railBounds(roster){
   const style=getComputedStyle(cockpitGrid);
-  const available=cockpitGrid.clientWidth-parseFloat(style.getPropertyValue('--roster-width'));
-  const min=parseFloat(style.getPropertyValue('--mail-min-width'));
-  const max=available-parseFloat(style.getPropertyValue('--center-min-width'));
-  return {available,min,max};
+  const px=name=>parseFloat(style.getPropertyValue(name));
+  const available=cockpitGrid.clientWidth-(roster?0:rosterRail.getBoundingClientRect().width);
+  const min=px(roster?'--roster-min-width':'--mail-min-width');
+  const space=available-px('--center-min-width');
+  const max=roster?Math.min(px('--roster-max-width'),space-px('--mail-min-width')):space;
+  return {available,min,max:Math.max(min,max)};
 }
-function syncMailDivider(bounds=mailPaneBounds(),width=mailRail.getBoundingClientRect().width){
-  if(!width)return;
-  const percent=value=>Math.round(100*value/bounds.available);
-  setAttr(mailDivider,'aria-valuemin',percent(bounds.min));
-  setAttr(mailDivider,'aria-valuemax',percent(bounds.max));
-  setAttr(mailDivider,'aria-valuenow',percent(width));
-  setAttr(mailDivider,'aria-valuetext',`${Math.round(width)} pixels`);
+function mailPaneBounds(){return railBounds(false);}
+function syncMailDivider(){
+  for(const [divider,rail] of [[rosterDivider,rosterRail],[mailDivider,mailRail]]){
+    const width=rail.getBoundingClientRect().width;
+    if(!width)continue;
+    const bounds=rail===rosterRail?railBounds(true):mailPaneBounds();
+    const percent=value=>Math.round(100*value/bounds.available);
+    setAttr(divider,'aria-valuemin',percent(bounds.min));
+    setAttr(divider,'aria-valuemax',percent(bounds.max));
+    setAttr(divider,'aria-valuenow',percent(width));
+    setAttr(divider,'aria-valuetext',`${Math.round(width)} pixels`);
+  }
 }
-function applyMailPaneRatio(){
-  if(mailPaneRatio===null)cockpitGrid.style.removeProperty('--mail-width');
-  else setBox(cockpitGrid,'--mail-width',`calc((100% - var(--roster-width)) * ${mailPaneRatio})`);
-}
-function setMailPaneWidth(width,bounds){
-  const clamped=Math.max(bounds.min,Math.min(bounds.max,width));
-  mailPaneRatio=clamped/bounds.available;
-  applyMailPaneRatio();
-  syncMailDivider(bounds,clamped);
-}
-function persistMailPaneRatio(){
+function bindRailDivider(divider,rail,key,roster){
+  const direction=roster?1:-1,property=roster?'--roster-width':'--mail-width';
+  let preference=null;
+  function apply(value){
+    preference=value;
+    if(value===null)cockpitGrid.style.removeProperty(property);
+    else setBox(cockpitGrid,property,roster?`${value}px`:`calc((100% - var(--roster-track)) * ${value})`);
+  }
   try{
-    if(mailPaneRatio===null)localStorage.removeItem(MAIL_WIDTH_KEY);
-    else localStorage.setItem(MAIL_WIDTH_KEY,String(mailPaneRatio));
-  }catch(_){/* keep the live ratio */}
-}
-function resetMailPaneWidth(){
-  mailPaneRatio=null;
-  applyMailPaneRatio();syncMailDivider();persistMailPaneRatio();scheduleFit();
-}
-mailDivider.addEventListener('pointerdown',event=>{
-  if(event.button!==0||dividerDragActive())return;
-  event.preventDefault();
-  cancelStageFit();
-  mailDividerDrag={id:event.pointerId,x:event.clientX,width:mailRail.getBoundingClientRect().width,
-    ratio:mailPaneRatio,bounds:mailPaneBounds()};
-  mailDivider.focus({preventScroll:true});
-  mailDivider.classList.add('dragging');
-  mailDivider.setPointerCapture(event.pointerId);
-});
-function moveMailDivider(event){
-  const drag=mailDividerDrag;
-  if(!drag||event.pointerId!==drag.id)return;
-  if(event.clientX!==drag.x)setMailPaneWidth(drag.width+drag.x-event.clientX,drag.bounds);
-  else{
-    mailPaneRatio=drag.ratio;
-    applyMailPaneRatio();syncMailDivider(drag.bounds,drag.width);
+    const stored=Number(localStorage.getItem(key));
+    if(roster){
+      const style=getComputedStyle(cockpitGrid);
+      const min=parseFloat(style.getPropertyValue('--roster-min-width'));
+      const max=parseFloat(style.getPropertyValue('--roster-max-width'));
+      if(stored>=min&&stored<=max)apply(stored);
+    }else if(stored>0&&stored<1)apply(stored);
+  }catch(_){/* preference unavailable */}
+  function resize(width,bounds){
+    const clamped=Math.max(bounds.min,Math.min(bounds.max,width));
+    apply(roster?clamped:clamped/bounds.available);
   }
-}
-mailDivider.addEventListener('pointermove',moveMailDivider);
-function finishMailDivider(event){
-  const drag=mailDividerDrag;
-  if(!drag||event.pointerId!==drag.id)return;
-  if(event.type==='pointerup'){
-    moveMailDivider(event);persistMailPaneRatio();
-  }else{
-    mailPaneRatio=drag.ratio;
-    applyMailPaneRatio();syncMailDivider();
+  function settle(save){
+    if(save)try{
+      if(preference===null)localStorage.removeItem(key);
+      else localStorage.setItem(key,String(preference));
+    }catch(_){if(roster)apply(null);}
+    syncMailDivider();
+    if(detailAnchor)positionAgentDetail(detailAnchor);
+    scheduleFit();
   }
-  mailDividerDrag=null;
-  mailDivider.classList.remove('dragging');
-  scheduleFit();
-}
-mailDivider.addEventListener('pointerup',finishMailDivider);
-mailDivider.addEventListener('pointercancel',finishMailDivider);
-mailDivider.addEventListener('lostpointercapture',finishMailDivider);
-mailDivider.addEventListener('dblclick',resetMailPaneWidth);
-mailDivider.addEventListener('keydown',event=>{
-  if(mailDividerDrag)return;
-  const bounds=mailPaneBounds(),width=mailRail.getBoundingClientRect().width;
-  const step=event.shiftKey?64:24;
-  let target;
-  switch(event.key){
-    case 'ArrowLeft':target=width+step;break;
-    case 'ArrowRight':target=width-step;break;
-    case 'Home':target=bounds.min;break;
-    case 'End':target=bounds.max;break;
-    case 'Enter':event.preventDefault();resetMailPaneWidth();return;
-    default:return;
+  divider.addEventListener('pointerdown',event=>{
+    if(event.button!==0||dividerDragActive())return;
+    event.preventDefault();
+    cancelStageFit();
+    railDrag={divider,id:event.pointerId,x:event.clientX,width:rail.getBoundingClientRect().width,
+      preference,bounds:railBounds(roster)};
+    divider.focus({preventScroll:true});
+    divider.classList.add('dragging');
+    divider.setPointerCapture(event.pointerId);
+  });
+  function move(event){
+    const drag=railDrag;
+    if(drag?.divider!==divider||drag.id!==event.pointerId)return;
+    if(event.clientX===drag.x)apply(drag.preference);
+    else resize(drag.width+direction*(event.clientX-drag.x),drag.bounds);
+    if(event.type==='pointermove')syncMailDivider();
   }
-  event.preventDefault();
-  setMailPaneWidth(target,bounds);persistMailPaneRatio();scheduleFit();
-});
-applyMailPaneRatio();
+  function finish(event){
+    if(railDrag?.divider!==divider||railDrag.id!==event.pointerId)return;
+    const save=event.type==='pointerup';
+    if(save)move(event);
+    else apply(railDrag.preference);
+    railDrag=null;
+    divider.classList.remove('dragging');
+    settle(save);
+  }
+  divider.addEventListener('pointermove',move);
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])divider.addEventListener(type,finish);
+  divider.addEventListener('dblclick',()=>{
+    if(!dividerDragActive()){apply(null);settle(true);}
+  });
+  divider.addEventListener('keydown',event=>{
+    if(dividerDragActive())return;
+    const bounds=railBounds(roster),width=rail.getBoundingClientRect().width;
+    const step=direction*(event.shiftKey?64:24);
+    switch(event.key){
+      case 'ArrowLeft':resize(width-step,bounds);break;
+      case 'ArrowRight':resize(width+step,bounds);break;
+      case 'Home':resize(bounds.min,bounds);break;
+      case 'End':resize(bounds.max,bounds);break;
+      case 'Enter':apply(null);break;
+      default:return;
+    }
+    event.preventDefault();
+    settle(true);
+  });
+  return (width,bounds)=>{
+    resize(width,bounds);
+    syncMailDivider();
+  };
+}
+bindRailDivider(rosterDivider,rosterRail,ROSTER_WIDTH_KEY,true);
+const setMailPaneWidth=bindRailDivider(mailDivider,mailRail,MAIL_WIDTH_KEY,false);
 syncMailDivider();
-window.addEventListener('resize',()=>syncMailDivider());
+window.addEventListener('resize',syncMailDivider);
 function queueStageFit(focusPaneId=null){
   if(dividerDragActive())return;
   if(stageFitFrame)cancelAnimationFrame(stageFitFrame);
@@ -6193,7 +6408,7 @@ function setActive(paneId,mode='auto',{forceFocus=false}={}){
   focusTerminalPreservingScroll(p,scrollState,{forceFocus});
   promptTarget.textContent=p.session;
   hideRefusalNotice();
-  setPromptAvatar('/telemetry/portrait?v=3&name='+encodeURIComponent(p.session),p.session);
+  setPromptAvatar(localPortraitUrl(p.session,{v:3}),p.session);
   refreshComposerVocabulary();
   document.dispatchEvent(new CustomEvent('oc:focus-agent',{detail:{name:p.session}}));
   return true;
@@ -6256,6 +6471,19 @@ function closeDesktopPane(){
     closePane(activeId);
   }
   return true;
+}
+function closeAllDesktopPanes(){
+  if(!sessionGroups.size&&!paneWindows.size&&!remoteTabs.size&&!splitSessions.length&&!pendingJump)return;
+  // Clear split and pending focus first so removing a tab cannot attach the next one.
+  replaceSplitSessions([]);splitVisible=false;focusedSplitSession=null;
+  pendingJump=null;pendingJumpReader=false;
+  activeId=null;activeRemoteSession=null;paneWindowSelection=null;terminalLessAgent=null;
+  resetHead();
+  for(const session of paneWindows.keys())returnPaneSession(session,{redock:false});
+  for(const key of remoteTabs.keys())closeRemoteTab(key);
+  // Remote tabs shared the group map. Only local sessions remain, one per tab.
+  for(const session of sessionGroups.keys())detachSession(session,true);
+  renderStage();
 }
 function closeSessionPanes(session,deferFocus=false,{render=true}={}){
   const ids=[...panes.entries()].filter(([,p])=>p.session===session).map(([id])=>id);
@@ -6420,8 +6648,13 @@ function resetSession(msg){
   if(background)renderStage();
   else if(pendingJump===session){
     const reader=pendingJumpReader;
-    pendingJump=null;pendingJumpReader=false;focusSession(session);
-    if(reader)conversationView.open(session);
+    pendingJump=null;pendingJumpReader=false;
+    if(reader?.session===session&&(!conversationView.enabled()||!stickerDestinationAvailable(session))){
+      renderStage();
+    }else{
+      focusSession(session);
+      if(reader)conversationView.open(session,reader);
+    }
   }
   else if(restart?.attached)renderStage();
   else if(wasSplitFocus)focusSplitSession(session);
@@ -6532,6 +6765,112 @@ function agentHasNoTerminal(name){
   if(!rec)return false;
   return /^codex-app/.test(String(rec.cmd||''));
 }
+function stickerDestinationAvailable(name){
+  return typeof name==='string'&&/^[A-Za-z0-9_-]{1,32}$/.test(name)&&!remoteTabs.has(name)&&
+    currentAgents.some(agent=>agent.name===name)&&!agentHasNoTerminal(name)&&
+    (paneWindows.has(name)||availableSessions.has(name));
+}
+async function showPeerReaderWindow(){
+  const win=window.__TAURI__?.window?.getCurrentWindow?.();
+  if(win)try{await win.unminimize();await win.show();await win.setFocus();}catch(_){}
+}
+function peerStickerTarget(target){
+  const fail=error=>({error});
+  const match=typeof target.peerSender==='string'&&/^([A-Za-z0-9_-]{1,32})@([A-Za-z0-9_.:-]{1,80})$/.exec(target.peerSender);
+  if(!match||['.','..'].includes(match[2])||Object.keys(target).length!==1)return fail('Invalid peer sender.');
+  const [,name,label]=match;
+  return verifiedPeerRoster(name,label);
+}
+function peerAgentId(value){
+  if(typeof value==='string'&&/^[1-9][0-9]*$/.test(value))value=Number(value);
+  return Number.isSafeInteger(value)&&value>0?value:null;
+}
+function verifiedPeerRoster(name,label){
+  const fail=error=>({error});
+  if(typeof name!=='string'||!/^[A-Za-z0-9_-]{1,32}$/.test(name)||typeof label!=='string'||
+     !/^[A-Za-z0-9_.:-]{1,80}$/.test(label)||label==='.'||label==='..')return fail('Invalid peer sender.');
+  const snap=peerLatestSnapshot;
+  if(peerSnapshotPending)return fail('Peer roster is updating. Try again.');
+  if(!peerSnapshotCurrent||!snap?.configured||snap.synthetic||!window.OrreryPeerFixture?.isEnabled()||
+     !Array.isArray(snap.machines)||!Array.isArray(snap.agents))return fail('Peer roster unavailable.');
+  // Relay routing ignores case, but the verified sender must match the configured ID exactly.
+  const slug=label.toLowerCase();
+  const machines=snap.machines.filter(m=>typeof m?.peer_id==='string'&&m.peer_id.toLowerCase()===slug);
+  const [machine]=machines;
+  if(machines.length!==1||machine.peer_id!==label||machine.slug!==slug||
+     machine.isLocal!==false||machine.synthetic||machine.shareable===false)
+    return fail('Peer missing or ambiguous.');
+  const id=machine.mail_instance_id||machine.id;
+  if(!id||snap.machines.some(m=>m&&m!==machine&&(m.mail_instance_id||m.id)===id))
+    return fail('Peer identity missing or ambiguous.');
+  const matches=snap.agents.filter(a=>a?.isLocal===false&&a.peer_id===label&&a.name===name);
+  const [agent]=matches;
+  if(matches.length!==1||agent.synthetic||agent.shareable===false||
+     (agent.mail_instance_id||agent.machine_id)!==id||(agent.machine_id&&agent.machine_id!==(machine.id||id)))
+    return fail('Peer agent missing or ambiguous.');
+  if(machine.connection?.directory_stale!==false)return fail('Peer roster is stale. Try again.');
+  if(agent.running!==true||machine.connection.state!=='connected'||remoteMachineRecordFor(agent,machine).offline)
+    return fail('Peer or agent offline.');
+  const key=remoteTabKeyOf(agent,machine),tab=remoteTabs.get(key);
+  if(key!==name+'@'+slug||(tab&&(tab.machine!==slug||tab.name!==name||tab.agent?.isLocal!==false||
+     (tab.agent?.mail_instance_id||tab.agent?.machine_id)!==id)))return fail('Peer tab changed. Reopen it.');
+  const agentId=peerAgentId(agent.agent_id);
+  if(agent.agent_id!=null&&(!agentId||(tab&&peerAgentId(tab.agent.agent_id)!==agentId)))
+    return fail('Peer agent changed. Reopen it.');
+  return {snap,agent,agentId,machine,key,tab,id};
+}
+function voicePeerIdentity(tab){
+  if(!tab||tab.machineOffline||tab.agent?.running!==true||tab.agent.isLocal!==false||
+     tab.agent.name!==tab.name)return null;
+  const resolved=verifiedPeerRoster(tab.name,tab.agent.peer_id);
+  if(resolved.error)return null;
+  const {agent,agentId:id,machine,key}=resolved;
+  const instance=agent.mail_instance_id;
+  if(machine.slug!==tab.machine||key!==tab.key||!validMailInstanceId(instance)||
+     !id||tab.agent.mail_instance_id!==instance||
+     peerAgentId(tab.agent.agent_id)!==id||machine.mail_instance_id!==instance)return null;
+  return {mail_instance_id:instance,mail_agent_id:id};
+}
+
+function matchesPeerTarget(tab,session,target){
+  const {identity,signedAgentId,instance}=session;
+  if(signedAgentId!=null&&(target?.name!==tab.name||target.mail_instance_id!==instance||
+     target.mail_agent_id!==signedAgentId))return false;
+  if(!identity)return signedAgentId!=null;
+  const current=voicePeerIdentity(tab);
+  return !!current&&current.mail_instance_id===identity.mail_instance_id&&
+    current.mail_agent_id===identity.mail_agent_id&&target?.name===tab.name&&
+    target.mail_instance_id===current.mail_instance_id&&target.mail_agent_id===current.mail_agent_id;
+}
+
+async function openPeerStickerReader(target){
+  const fail=async reason=>{await showPeerReaderWindow();showToast(reason,true);};
+  const {error,snap,key,tab,agent,machine}=peerStickerTarget(target);
+  if(error)return fail(error);
+  if(!conversationView.enabled()||!await conversationView.ready()||!conversationView.enabled())
+    return fail('Reader is unavailable or disabled.');
+  if(peerSnapshotPending||!peerSnapshotCurrent||!window.OrreryPeerFixture?.isEnabled()||
+     snap!==peerLatestSnapshot||tab!==remoteTabs.get(key))
+    return fail('Peer roster changed. Try again.');
+  if(!openRemoteAgentTab(agent,machine,null,false)||activeRemoteSession!==key)return fail('Peer tab unavailable.');
+  await conversationView.open(key);
+  await showPeerReaderWindow();
+}
+async function openStickerReader(target){
+  if(target&&Object.hasOwn(target,'peerSender'))return openPeerStickerReader(target);
+  const name=target?.session;
+  if(!stickerDestinationAvailable(name)){
+    showToast('The local agent is no longer available.',true);
+    return;
+  }
+  const view=await conversationView.ready();
+  if(!view||!conversationView.enabled()){
+    showToast('Reader is unavailable or disabled.',true);
+    return;
+  }
+  // Loading Reader may have taken long enough for the roster to change.
+  if(stickerDestinationAvailable(name))jumpToSessionTarget(name,{reader:target});
+}
 function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
   if(isUnobservedNativeAgent(currentAgentNamed(name))){
     showToast('Agent status unobserved · retry when live',true);return;
@@ -6548,7 +6887,11 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
     promptTarget.textContent='—';setPromptAvatar(null);
     refreshComposerVocabulary();refreshHeaderStats();
     focusPaneWindow(name);
-    if(reader)postPaneMessage({type:'open-reader',session:name});
+    if(reader){
+      const message={type:'open-reader',session:name};
+      if(reader.session===name)message.reader=reader;
+      postPaneMessage(message);
+    }
     return;
   }
   pendingJumpReader=reader;
@@ -6600,7 +6943,7 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
     pendingJump=null;
     if(decision.paneId)setActive(decision.paneId,'auto',{forceFocus});
     else focusSession(name,{forceFocus});
-    if(reader)conversationView.open(name);
+    if(reader)conversationView.open(name,reader);
   }
   else if(decision.kind==='attach')requestAttach(name,true,{}, {retrySnapshot:true});
 }
@@ -7075,7 +7418,7 @@ function paintPaneWindowActions(available){
   panePopoutBtn.hidden=Boolean(soloSession)||!available;
   paneReturnBtn.hidden=!soloSession||paneEmbedded;
 }
-function panePortraitUrl(session){return '/telemetry/portrait?v=3&name='+encodeURIComponent(session);}
+function panePortraitUrl(session){return localPortraitUrl(session,{v:3});}
 function paneAvatar(session,className=''){
   const img=document.createElement('img');img.alt='';if(className)img.className=className;
   img.onerror=()=>{img.style.visibility='hidden';img.removeAttribute('src');};
@@ -7115,7 +7458,7 @@ function renderPaneOutChip(session){
     ?`${session} is floating over the cockpit — click to bring it forward`
     :`${session} is in its own window — click to bring it forward`;
 }
-function returnPaneSession(session,{close=true}={}){
+function returnPaneSession(session,{close=true,redock=true}={}){
   const entry=paneWindows.get(session);if(!entry)return;
   discardPanePrompt(session);
   paneWindows.delete(session);
@@ -7132,8 +7475,9 @@ function returnPaneSession(session,{close=true}={}){
     else if(invoke)invoke('close_pane_window',{session}).catch(()=>postPaneMessage({type:'close',session}));
     else postPaneMessage({type:'close',session});
   }
-  manualDetached.delete(session);
   refreshHeaderStats();
+  if(!redock)return; // takeSessionOut already marked it manually detached.
+  manualDetached.delete(session);
   takeBackPaneDraft(session);
   if(availableSessions.has(session))jumpToSessionTarget(session);
 }
@@ -7391,7 +7735,11 @@ if(paneChannel)paneChannel.addEventListener('message',event=>{
   if(!paneMessageInScope(msg,paneScope))return; /* another backend's window */
   if(soloSession){
     if(msg.type==='hello'){postPaneMessage({type:'open',session:soloSession,embedded:paneEmbedded});return;}
-    if(msg.type==='open-reader'&&msg.session===soloSession){jumpToSessionTarget(soloSession,{reader:true});return;}
+    if(msg.type==='open-reader'&&msg.session===soloSession){
+      if(msg.reader?.session===soloSession)openStickerReader(msg.reader);
+      else jumpToSessionTarget(soloSession,{reader:true});
+      return;
+    }
     if(msg.session!==soloSession||paneEmbedded)return;
     if(msg.type==='close')closeThisPaneWindow();
     else if(msg.type==='focus'){try{window.focus();postPaneMessage({type:'focused',session:soloSession,request:msg.request});}catch(_){/* no success acknowledgement */}}
@@ -7421,9 +7769,28 @@ if(soloSession){
   }
 }else{
   postPaneMessage({type:'hello'});
-  if(appInvoke())window.orreryCloseActivePane=closeDesktopPane;
+  if(appInvoke()){
+    window.orreryCloseActivePane=closeDesktopPane;
+    window.orreryCloseAllPanes=closeAllDesktopPanes;
+  }
   const tauriEvents=window.__TAURI__&&window.__TAURI__.event;
   if(tauriEvents&&typeof tauriEvents.listen==='function'){
+    // Only the native editor bridge calls this. A navigation event cannot send.
+    window.orreryStickerRequest=async (request,ack)=>{
+      if(!/^sticker-ack-[a-f0-9]{32}$/i.test(ack))return;
+      let result={status:'unknown'};
+      try{
+        if(Object.hasOwn(request,'sync'))result={status:await stickerSync(request.action,request.sync,request.operation_id)};
+        else result=Object.hasOwn(request,'peerSender')?await macPeerStickerReply(request):await sendStickerReply(request);
+      }catch{}
+      await tauriEvents.emit(ack,result);
+    };
+    tauriEvents.listen('orrery://sticker-reader',event=>openStickerReader(event.payload))
+      .catch(()=>{/* The desktop app may not support sticker navigation. */});
+    tauriEvents.listen('orrery://sticker-reply',event=>receiveStickerReply(event.payload))
+      .catch(()=>{/* The desktop app may not support sticker replies. */});
+    tauriEvents.listen('orrery://sticker-closed',event=>receiveStickerClosed(event.payload))
+      .catch(()=>{/* The desktop app may not support sticker windows. */});
     tauriEvents.listen('orrery://pane-window-closed',event=>{
       const payload=event&&event.payload||{};
       const session=payload.session;
@@ -7457,11 +7824,21 @@ const hostPlatformReady=loadHostPlatform();
 
 function handle(msg){
   if(!msg||typeof msg.type!=='string')return;
-  /* A resync queued before detach may arrive after a tab was closed or moved
-     into its own window. Keep late frames from reopening a manually closed tab. */
-  if((manualDetached.has(msg.session)||paneWindows.has(msg.session))&&
-     (msg.type==='reset'||msg.type==='add'||msg.type==='update'))return;
+  if(msg.type==='reset'||msg.type==='add'||msg.type==='update'){
+    if(manualDetached.has(msg.session)||paneWindows.has(msg.session))return;
+    // An initial reset can precede local bookkeeping. Only suppress late
+    // frames from a temporary attachment we released on this connection.
+    if(!attachedSessions.has(msg.session)&&socket?.releasedComposerTargets?.has(msg.session)){
+      if(!requestedSessions.has(msg.session))return;
+      socket.releasedComposerTargets.delete(msg.session);
+    }
+  }
   switch(msg.type){
+    case 'sticker-probe':receiveStickerProbe(msg);break;
+    case 'sticker-display':receiveStickerDisplay(msg);break;
+    case 'sticker-registered':reconcileStickers(socket);break;
+    case 'sticker-sync-result':stickerChecks.get(msg.ticket)?.(msg.status);break;
+    case 'sticker-sync-close':closeSyncedSticker(msg.key);break;
     case 'input-ack':receiveComposerAck(msg);break;
     case 'approval':readerApproval?.receive(msg);promptCard.refresh();break;
     case 'session-action-restart':{
@@ -7563,6 +7940,7 @@ function connect(){
   const nextSocket=new WebSocket(wsUrl);socket=nextSocket;
   nextSocket.addEventListener('open',()=>{if(socket===nextSocket){
     setLink('open','live');noteStartupSocketState(true);scheduleFit();document.dispatchEvent(new Event('oc:reader-connection'));
+    if(typeof registerStickerMain==='function')registerStickerMain(nextSocket);
   }});
   nextSocket.addEventListener('message',event=>{
     if(socket!==nextSocket)return;
@@ -7585,7 +7963,7 @@ function connect(){
 let reconnectTimer=null;
 function scheduleReconnect(){clearTimeout(reconnectTimer);reconnectTimer=setTimeout(connect,1500);}
 
-window.addEventListener('resize',scheduleFit);
+window.addEventListener('resize',()=>{scheduleFit();promptCard.requestMeasure();});
 window.addEventListener('resize',queueTabOverflow);
 window.addEventListener('resize',positionLayoutPicker);
 tabsEl.addEventListener('scroll',updateTabOverflow,{passive:true});
@@ -7779,18 +8157,60 @@ function usageHeaderSlot(provider){
   }
   return slot;
 }
+function usageCodexAccounts(){
+  return (usageData?.providers||[]).filter(p=>(p.provider==='codex'||usageNamedCodex(p.provider))&&usageShown(p))
+    .sort((a,b)=>a.provider.localeCompare(b.provider));
+}
+function usageCodexAccountLabel(provider){return provider==='codex'?'Default':provider.slice(6);}
+function usageCodexReading(prov){
+  const bind=usageBinding(prov),stale=prov.status==='stale';
+  return {bind,stale,previous:!!bind&&usagePrevious(bind,stale),
+    value:bind?Math.round(bind.remaining_percent)+'%':'—',
+    detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
+}
+// Estimated relative included Codex capacity (Plus = 1). Keep this table
+// independent from login identity. Pro 100 allowance doubled on 2026-10-29.
+// Researcher Plus is a provisional Plus-equivalent estimate, not a published cap.
+const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,sci_plus:1});
+const CODEX_PLAN_LABELS=Object.freeze({plus:'Plus',prolite:'Pro 100',pro:'Pro 200',promax:'Pro 500',sci_plus:'Researchers Plus'});
+function usageCodexPlan(prov){
+  const plan=prov.plan_type;
+  const known=Object.hasOwn(CODEX_PLAN_WEIGHTS,plan);
+  const label=Object.hasOwn(CODEX_PLAN_LABELS,plan)?CODEX_PLAN_LABELS[plan]:plan||'Plan unknown';
+  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'};
+}
+// Do not shrink the denominator if a quota is missing; never fabricate an
+// absent 5h window or sum different time windows as independent capacity.
+function usageCodexTotal(accounts){
+  const readings=accounts.map(usageCodexReading),plans=accounts.map(usageCodexPlan);
+  const complete=readings.length>0&&readings.every(r=>r.bind);
+  const percent=complete?readings.reduce((sum,r,i)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const previous=complete&&readings.some(r=>r.previous);
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '+readings[i].detail);
+  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
+    +' · estimated plan-weighted average of account limiting windows (Plus = 1)\n'+details.join('\n');
+  return {percent,previous,title};
+}
+function usageCodexHeader(accounts){
+  const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
+  slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
+  paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
+  if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
+  slot.title=total.title;return slot;
+}
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
   pill.classList.toggle('stale',!!usageData&&usageData.providers.filter(usageShown).some(p=>p.status==='stale'));
-  const named=(usageData?.providers||[]).map(p=>p.provider).filter(usageNamedCodex).sort();
-  const orderedProviders=[...Object.keys(USAGE_LOGO),...new Set(named)];
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const orderedProviders=Object.keys(USAGE_LOGO);
   for(const slot of pill.querySelectorAll('.up-p[data-provider]')){
-    if(usageNamedCodex(slot.dataset.provider)&&!named.includes(slot.dataset.provider))slot.remove();
+    if(usageNamedCodex(slot.dataset.provider)||slot.classList.contains('up-codex-group'))slot.remove();
   }
   for(const [index,provider] of orderedProviders.entries()){
     const shownByDefault=provider==='claude'||provider==='codex';
     const reported=shownByDefault||usageData?.providers.some(p=>p.provider===provider&&(provider!=='dsh'||p.measurement_kind==='balance'));
-    const slot=pill.querySelector(`[data-provider="${provider}"]`);
+    let slot=pill.querySelector(`[data-provider="${provider}"]`);
+    if(provider==='codex'&&grouped){if(slot)slot.replaceWith(usageCodexHeader(accounts));else pill.insertBefore(usageCodexHeader(accounts),pill.querySelector('[data-provider="antigravity"],[data-provider="opencode-go"],[data-provider="dsh"]'));continue;}
     if(reported&&!slot){
       const following=orderedProviders.slice(index+1).map(key=>`[data-provider="${key}"]`).join(',');
       pill.insertBefore(usageHeaderSlot(provider),following?pill.querySelector(following):null);
@@ -7799,6 +8219,7 @@ function renderUsagePill(){
   }
   const values=[];
   for(const slot of pill.querySelectorAll('.up-p')){
+    if(slot.classList.contains('up-codex-group')){values.push(slot.title.replace(/\n/g,', '));continue;}
     const prov=usageData&&usageData.providers.find(p=>p.provider===slot.dataset.provider);
     slot.hidden=usageHidden.has(slot.dataset.provider);
     const b=slot.querySelector('b');
@@ -7832,11 +8253,13 @@ function renderUsagePill(){
       +(countdown?`, resets in ${countdown}`:'')
       +(prov.status==='stale'&&bind.value_status!=='previous'?`, stale${prov.observed_at?', last read '+usageClock(prov.observed_at):''}`:'')
       :(unknown?'current value unknown':prov?usageProviderReason(prov,'unavailable'):'waiting for update');
+    const paceNote=paintUsagePaceTail(slot,bind,stale);
+    slot.title+=paceNote;
     for(const w of windows){
       if(w!==bind&&(usagePrevious(w,stale)||!usageHasValue(w)))slot.title+='\n'+usageWindowTitle(w,stale);
     }
     if(!slot.hidden)values.push(name+' '+(unknown&&!bind?'current value unknown':b.textContent)
-      +(previous?', previous value':''));
+      +(previous?', previous value':'')+paceNote);
   }
   setAttr(pill,'aria-label',values.length?'Usage left. '+values.join(', '):'Usage left');
 }
@@ -7915,6 +8338,19 @@ function usageWindowPace(w,stale){
 function usagePaceSummary(pace){
   const d=Math.round(pace.delta)||0;
   return `${d>=0?'+':''}${d}% vs pace`;
+}
+function paintUsagePaceTail(slot,w,stale){
+  slot.querySelector('.up-pace-tail')?.remove();
+  const pace=w&&usageWindowPace(w,stale);
+  if(!pace||pace.delta>-3)return '';
+  // The meter starts at noon and runs clockwise. Draw only the shortfall.
+  const start=(pace.pacePct+pace.delta)*3.6-90;
+  slot.querySelector('.up-meter').insertAdjacentHTML('beforeend',
+    `<g class="up-pace-tail"><circle cx="14" cy="14" r="11.5" transform="rotate(${start} 14 14)" `
+    +`pathLength="100" stroke-dasharray="${-pace.delta} 100" stroke="var(--ink)" stroke-opacity=".55" stroke-width="1"/>`
+    +`<circle transform="rotate(${pace.pacePct*3.6} 14 14)" cx="14" cy="2.5" r="2.05" `
+    +`fill="var(--ink)" stroke="var(--panel)" stroke-width=".8"/></g>`);
+  return ', '+usagePaceSummary(pace);
 }
 function usageDialCaretMarkup(pacePct){
   const r=22,ro=r+6.2,a=pacePct/100*2*Math.PI;
@@ -8093,6 +8529,48 @@ function usageProviderRow(prov){
     for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w,stale);
   sec.append(dial,body);
   return sec;}
+function usageCodexGroupRow(accounts){
+  const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
+  const total=usageCodexTotal(accounts);
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  if(total.percent!==null){
+    sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
+    dial.classList.toggle('up-previous',total.previous);
+    const key='codex-total:'+accounts.map(p=>p.provider).join(',');
+    usageSweep(arc,usageFrom('arc:'+key,total.percent),total.percent);
+    usageCount(num,usageFrom('num:'+key,total.percent),total.percent);
+  }else sec.classList.add('up-missing');
+  const body=document.createElement('div');body.className='up-body-of';
+  const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
+  name.prepend(usageLogoImage(USAGE_LOGO.codex,'Codex',true,USAGE_LOGO_LOCAL.codex));
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=total.title;head.append(name,legend);body.appendChild(head);
+  const bars=document.createElement('div');bars.className='up-bars';
+  const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
+  for(const [label,seconds] of periods){
+    let first=true;
+    for(const prov of accounts){
+      const reading=usageCodexReading(prov),found=usageMainWindows(prov).find(w=>w.window_seconds===seconds||w.label===label);
+      // A successful Pro reading without a 5h limit does not need a placeholder.
+      // Preserve any reported window, and never hide a failed account read.
+      if(label==='5h'&&!found&&prov.status==='ok'&&reading.bind&&!reading.previous
+        &&['prolite','pro','promax'].includes(prov.plan_type))continue;
+      if(found)used.get(prov.provider).add(found);
+      const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
+      const accountLabel=usageCodexAccountLabel(prov.provider);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
+      if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
+      if(first){row.classList.add('up-bar-period-start');first=false;}bars.appendChild(row);
+    }
+  }
+  for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
+    if(used.get(prov.provider).has(w))continue;
+    const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+  }
+  body.appendChild(bars);sec.append(dial,body);
+  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
+}
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
   const body=document.getElementById('usageDials'),kicker=document.getElementById('usageKicker');
@@ -8106,7 +8584,12 @@ function renderUsagePopover(opening=false){
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
     +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
-  const rows=providers.map(prov=>usageProviderRow(prov));
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const rows=[];let codexDrawn=false;
+  for(const prov of providers){
+    if(grouped&&(prov.provider==='codex'||usageNamedCodex(prov.provider))){if(!codexDrawn){rows.push(usageCodexGroupRow(accounts));codexDrawn=true;}continue;}
+    rows.push(usageProviderRow(prov));
+  }
   body.replaceChildren(...rows);}
 
 async function pollUsage(force){
@@ -8248,7 +8731,8 @@ function rosterProviderKey(agent){
   // Backend identity or explicit locality selects the local presentation.
   // Use the resolved model ID, never the adapter/program or profile nickname.
   if(rosterIsLocal(agent)){
-    return window.orreryLocalModelMaker(String(agent.model_raw||agent.model||''));
+    const maker=window.orreryLocalModelMaker(String(agent.model_raw||agent.model||''));
+    return maker==='deepseek'&&window.AGENTSTACK_DSH_ENABLED!==true?'':maker;
   }
   if(Object.hasOwn(alias,provider))return alias[provider];
   const model=String(agent.model||'').toLowerCase();
@@ -8296,12 +8780,12 @@ function paintProviderLogo(logo,agent){
   }
   return {provider,local};
 }
-function paintAgentPortrait(face,name,rosterOverride=null){
+function paintAgentPortrait(face,name,rosterOverride=null,src=null){
   const remote=remoteTabs.get(name);
   const portraitName=remote?remote.name:stripPeerSuffix(name);
   setText(face.querySelector('.ini'),portraitName[0]||'?');
   const img=face.querySelector('img');
-  const src=remote
+  src??=remote
     ?remotePortraitUrl(remote.machine,remote.name)
     :portraitUrlForParty(rosterOverride||name,null,{v:4,hi:true});
   const fallback=remote
@@ -8331,7 +8815,7 @@ function conversationAvatar(name,model,existing=null,rosterOverride=null){
     const logo=document.createElement('img');logo.className='provider-logo';logo.alt='';badge.appendChild(logo);
     const pill=document.createElement('span');pill.className='pill eng';pill.hidden=true;avatar.append(face,badge,pill);
   }
-  paintAgentPortrait(avatar.querySelector('.face'),name,rosterOverride);
+  paintAgentPortrait(avatar.querySelector('.face'),name,rosterOverride,portraitSrc);
   paintRosterProvider(avatar,identity);avatar.querySelector('.pill.eng').hidden=true;
   avatar.dataset.readerIdentity=signature;
   return avatar;
@@ -8952,9 +9436,9 @@ function reconcileBulkSelection(agents){
   }
   refreshBulkTileStates();updateRosterBulkUI();
 }
-async function postBulkAgentAction(action,body){
+async function postBulkAgentAction(action,body,headers={}){
   const response=await fetch(action==='session-action'?'/telemetry/session-action':`/api/${action}`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+    method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),
   });
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result?.ok){
@@ -8974,8 +9458,7 @@ function sessionExitBody(name,agent){
   }
   return body;
 }
-function beginAgentExit(name){
-  const agent=currentAgentNamed(name);
+function beginAgentExit(name,agent=currentAgentNamed(name)){
   if(!agent||pendingAgentAction(name))return null;
   const action={original:agent};
   action.settled=new Promise(resolve=>{action.settle=resolve;});
@@ -9047,7 +9530,7 @@ function observeNetworkExits(view,fetchInFrame){
     if(!action)return fetchInFrame(input,options);
     unresolved.set(action,name);
     const body=JSON.parse(options.body);
-    options={...options,body:JSON.stringify({...sessionExitBody(name,action.original),...body})};
+    options={...options,headers:{...options.headers,Prefer:'respond-async'},body:JSON.stringify({...sessionExitBody(name,action.original),...body})};
     try{
       const release=await beginBackendOperation('exit');
       void action.settled.finally(release);
@@ -9130,19 +9613,23 @@ async function runBulkExit(){
     bulkActionBusy=null;updateRosterBulkUI();showToast(error.message,true);return;
   }
   const exits=names.map(name=>[name,beginAgentExit(name)]);
-  void Promise.all(exits.map(([,action])=>action?.settled)).finally(release);
   let accepted=0,failed=0;
   const failures=[];
-  for(const [name,action] of exits){
-    try{
-      await postBulkAgentAction('exit',sessionExitBody(name,action?.original));
-      waitForAgentToLeaveRoster(name,action);
-      accepted+=1;
-    }catch(error){
-      clearAgentExit(name,action);
-      failed+=1;failures.push(`${name}: ${String(error&&error.message||error)}`);
+  const pending=exits.values();
+  async function worker(){
+    for(const [name,action] of pending){
+      try{
+        if(!action)throw new Error('The agent is unavailable or already changing');
+        await postBulkAgentAction('exit',sessionExitBody(name,action.original),{Prefer:'respond-async'});
+        waitForAgentToLeaveRoster(name,action);
+        accepted+=1;
+      }catch(error){
+        if(action)clearAgentExit(name,action);
+        failed+=1;failures.push(`${name}: ${String(error&&error.message||error)}`);
+      }
     }
   }
+  await Promise.all(Array.from({length:Math.min(3,exits.length)},worker)).finally(release);
   for(const peer of peers){
     const label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
     try{
@@ -9329,8 +9816,9 @@ function applyRosterFilter(animate=false,positions=null){
   let shown=0;
   const byName=new Map((currentAgents||[]).map(a=>[a.name,a]));
   tiles.forEach((el,name)=>{
-    const visible=rosterNameMatches(name,query,currentAgents)
-      &&(!needOnly||agentNeedsYou(byName.get(name)));
+    const agent=byName.get(name);
+    const visible=rosterNameMatches(name,query,agent)
+      &&(!needOnly||agentNeedsYou(agent));
     el.classList.toggle('filtered-out',!visible);
     if(visible)shown+=1;
   });
@@ -9415,6 +9903,31 @@ rosterBulkMessage.addEventListener('click',()=>{
 rosterBulkReboot.addEventListener('click',runBulkReboot);
 
 const AGENT_DETAIL_HARNESSES=new Map([['claude','Claude Code'],['codex','Codex CLI'],['dsh','dsh'],['hermes','Hermes'],['antigravity','Antigravity']]);
+const APPROVAL_NAMES=new Map([['workspace-write','Workspace'],['auto-review','Auto review'],
+  ['danger-full-access','Full access'],['inherit','Follows profile'],['local','Local terminal']]);
+let approvalReview=null;
+function approvalIdentity(a){
+  return JSON.stringify([a.name,a.history_session_id,a.session_action_revision,a.approval_mode]);
+}
+function nativeApprovalHTML(detail){
+  const info=detail.approval;
+  if(!info)return '';
+  const {value,options,identity}=info;
+  const editable=!detail.peerModel&&options.length>0;
+  const review=editable&&approvalReview?.identity===identity;
+  const current=APPROVAL_NAMES.get(value);
+  const selected=review?approvalReview.mode:value;
+  const select=editable?'<select data-native-approval aria-label="Approval" title="'+selected+'">'+
+    [...new Set([value,...options])].map(mode=>'<option value="'+mode+'" title="'+mode+'"'+
+      (mode===selected?' selected':'')+'>'+APPROVAL_NAMES.get(mode)+'</option>').join('')+'</select>':'';
+  const hint=info.profile?'Workspace limits are not verified.':detail.peerModel?'Change on the host computer':info.reason;
+  return '<div class="native-approval" aria-label="Session controls">Approval '+select+
+    '<small title="'+value+'">Current '+current+(hint?' · '+esc(hint):'')+'</small>'+
+    (review?'<small class="full-access">'+(selected==='auto-review'
+      ?'Reviewed tools may run outside the workspace. Run /permission auto in dsh to enable review.'
+      :'Tools can run outside the workspace.')+' Confirm to restart the same conversation.</small>'+
+      '<button type="button" data-cancel-access>Cancel</button> <button type="button" data-confirm-access>Confirm</button>':'')+'</div>';
+}
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
 const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Browser'],['ego','ego lite']]);
 const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
@@ -9455,6 +9968,9 @@ const AGENT_DETAIL_ICONS={
 };
 const CONTEXT_HOT_PERCENT=65;
 function agentContextUsed(a){
+  // dsh reports projected context pressure, not a cumulative token count.
+  if((a.harness_kind||a.program)==='dsh'&&typeof a.ctx_window==='string'&&
+     /^[1-9]\d*(?:\.\d+)?[KM]$/i.test(a.ctx_window)&&Number.isInteger(a.ctx_used)&&a.ctx_used>100&&a.ctx_used<=999)return a.ctx_used;
   return Number.isFinite(a.ctx_used)&&a.ctx_used>=0&&a.ctx_used<=100?a.ctx_used:null;
 }
 function permissionConversationOnly(a){
@@ -9529,6 +10045,14 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     desktopNotify:a.running===true&&a.retired!==true&&a.category!=='retired',
     parent:a.parent_state==='child'?text(a.parent_agent):null,
     computer:setting('computer_use'),browser:setting('browser_use'),
+    approval:['dsh','hermes'].includes(a.harness_kind)&&APPROVAL_NAMES.has(a.approval_mode)?(()=>{
+      const control=a.permission_controls?.approval_mode;
+      const editable=a.harness_kind==='dsh'&&api>=83&&!busy&&!pendingAction&&a.running===true&&a.history_binding==='bound'&&
+        a.session_action_revision&&control?.can_change===true&&control.action==='restart'&&control.value===a.approval_mode;
+      return {value:a.approval_mode,identity:approvalIdentity(a),profile:a.harness_kind==='hermes',reason:control?.change_reason,
+        options:editable?['workspace-write','auto-review','danger-full-access'].filter(mode=>
+          control.options?.includes(mode)):[]};
+    })():null,
     permissions:Boolean(a.harness_kind||a.lifecycle==='persistent'||a.surface==='codex-app'||permissionConversationOnly(a)||
       a.computer_use||a.browser_mode||typeof a.browser_use==='boolean'||a.permission_controls),
     model:text(a.model_id),harness:AGENT_DETAIL_HARNESSES.get(a.harness_kind)??null,effort:text(a.effort),
@@ -9600,6 +10124,7 @@ function agentDetailPermissions(detail,mini=false){
         <span class="agent-detail-switch${switchState}" aria-hidden="true"></span></button></div>`):
       mark('browser','Browser use',browserValue,browser)}
     ${(()=>{const entries=Object.entries(computer.unavailable||{}).filter(([,detail])=>detail?.reason||typeof detail==='string');if(!entries.length)return'';const reasons=[...new Set(entries.map(([,detail])=>detail?.reason||detail))];if(reasons.length===1)return `<small class="agent-detail-observed-reason">${entries.map(([mode])=>AGENT_DETAIL_COMPUTER.get(mode)||mode).join(' / ')}: ${esc(reasons[0])}</small>`;return entries.map(([mode,detail])=>`<small class="agent-detail-observed-reason">${esc(AGENT_DETAIL_COMPUTER.get(mode)||mode)}: ${esc(detail?.reason||detail)}</small>`).join('')})()}
+    ${nativeApprovalHTML(detail)}
     ${shared.map(value=>`<small class="agent-detail-observed-reason">${esc(value)}</small>`).join('')}
     ${refusal?`<small class="agent-detail-refusal">${esc(refusal)}</small>`:''}
     ${temporary?.reason?`<small class="agent-detail-observed-reason">${esc(temporary.reason)}
@@ -9830,7 +10355,7 @@ function agentDetailHTML(detail,mini=false){
   const contextRow=context.length?agentDetailItem('context','Context window: '+context.join(', '),
     `<span class="agent-detail-context">
       ${detail.tokens===null?'':`<span>${AGENT_DETAIL_TOKENS.format(detail.tokens)}</span>`}
-      ${detail.used===null?'':`<span class="agent-detail-meter${detail.used>CONTEXT_HOT_PERCENT?' hot':''}" aria-hidden="true"><i style="width:${detail.used}%"></i></span><strong>${detail.used}%</strong>`}
+      ${detail.used===null?'':`<span class="agent-detail-meter${detail.used>CONTEXT_HOT_PERCENT?' hot':''}" aria-hidden="true"><i style="width:${Math.min(100,detail.used)}%"></i></span><strong>${detail.used}%</strong>`}
     </span>`):'';
   const effortSource=detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:'';
   const effortRow=detail.efforts?`<div class="agent-detail-item agent-detail-effort" role="group"
@@ -9935,6 +10460,7 @@ function showAgentDetail(el){
   if((!peerDetail||!mini)&&(rosterEditor.isEditing(peerDetail?el.dataset.peerPartyKey:a.name)||
       el.matches('.filtered-out,.folded-out'))){hideAgentDetail(el);return;}
   if(detailAnchor!==el)clearTimeout(detailHideTimer);
+  if(detailAnchor!==el)approvalReview=null;
   detailAnchor=el;
   const row=peerDetail?null:rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
@@ -10079,7 +10605,7 @@ function hideAgentDetail(el,force=false){
   }
   clearTimeout(detailHideTimer);
   if(agentDetail.contains(document.activeElement))document.activeElement.blur();
-  detailAnchor=null;agentDetail.hidden=true;
+  approvalReview=null;detailAnchor=null;agentDetail.hidden=true;
 }
 function agentDetailHasFocus(el){
   const focused=document.activeElement;
@@ -10208,7 +10734,42 @@ document.body.appendChild(permissionConfirm);
 const permissionComputer=permissionConfirm.querySelector('[name="computer"]');
 const permissionBrowser=permissionConfirm.querySelector('[name="browser"]');
 const permissionApply=permissionConfirm.querySelector('[value="apply"]');
+const permissionEgo=document.getElementById('spawnEgoAuth').cloneNode(true);
+permissionEgo.removeAttribute('id');
+permissionEgo.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));
+const permissionNotice=document.createElement('p');
+permissionNotice.setAttribute('role','status');
+permissionEgo.append(permissionNotice);
+permissionApply.parentElement.before(permissionEgo);
 let pendingPermissionChange=null;
+permissionEgo.addEventListener('click',event=>{
+  const button=event.target.closest('[data-ego-auth]');
+  if(!button||!pendingPermissionChange)return;
+  pendingPermissionChange.auth=button.dataset.egoAuth;
+  pendingPermissionChange.profile='';
+  syncPermissionSubmit();
+});
+permissionEgo.querySelector('select').addEventListener('change',event=>{
+  if(pendingPermissionChange)pendingPermissionChange.profile=event.target.value;
+});
+function permissionEgoNotice(change){
+  permissionEgo.hidden=!change||permissionBrowser.disabled||permissionBrowser.value!=='ego'||change.currentBrowser==='ego';
+  if(permissionEgo.hidden)return '';
+  const blocked=change.peer?'Choose ego lite on the remote machine.':
+    permissionApi<84?'Update Telemetry to API 84 or later to switch to ego lite.':'';
+  if(!blocked&&!change.loading&&!change.catalog&&!change.error){
+    change.loading=fetchBrowserSettings('/telemetry/browser-prefs')
+      .then(prefs=>{change.catalog=prefs||{};})
+      .catch(()=>{change.error='Could not load ego lite profiles. Check Browser Settings.';})
+      .finally(()=>{
+        change.loading=null;
+        if(pendingPermissionChange===change)syncPermissionSubmit();
+      });
+  }
+  const catalog=change.catalog||{};
+  change.profile=paintEgoChoice(permissionEgo,catalog,change.auth,change.profile);
+  return blocked||change.error||(change.loading?'Loading ego lite profiles…':egoChoiceNotice(catalog,change.auth,change.profile));
+}
 function selectedPermissionChanges(change){
   const changes={};
   if(permissionComputer.value&&permissionComputer.value!==change.currentComputer)changes.computer_use=permissionComputer.value;
@@ -10218,9 +10779,37 @@ function selectedPermissionChanges(change){
 function syncPermissionSubmit(){
   const change=pendingPermissionChange;
   const restart=change?.agent?.running===true;
-  permissionApply.disabled=Boolean(change?.combined&&!Object.keys(selectedPermissionChanges(change)).length&&!restart);
+  const notice=permissionEgoNotice(change);
+  permissionNotice.textContent=notice;
+  permissionApply.disabled=Boolean(notice||change?.combined&&!Object.keys(selectedPermissionChanges(change)).length&&!restart);
 }
 permissionConfirm.addEventListener('change',syncPermissionSubmit);
+function approvalTarget(){
+  if(!detailAnchor||detailAnchor.__ocPeerModel||detailAnchor.__ocPeerDetail||bulkActionBusy||permissionChangeBusy)return null;
+  const a=currentAgentNamed(detailAnchor.dataset.agent);
+  if(!a||a.harness_kind!=='dsh'||!a.running||a.permission_controls?.approval_mode?.can_change!==true)return null;
+  return a;
+}
+agentDetail.addEventListener('change',event=>{
+  if(!event.target.matches('[data-native-approval]'))return;
+  const a=approvalTarget(),mode=event.target.value;
+  approvalReview=null;
+  if(!a)return;
+  event.target.value=a.approval_mode;
+  const widening=mode==='danger-full-access'||mode==='auto-review'&&a.approval_mode==='workspace-write';
+  if(widening&&mode!==a.approval_mode)approvalReview={identity:approvalIdentity(a),mode};
+  showAgentDetail(detailAnchor);
+  if(!widening&&mode!==a.approval_mode)void changeAgentPermission(a,'approval_mode',mode);
+});
+agentDetail.addEventListener('click',event=>{
+  const button=event.target.closest('[data-confirm-access],[data-cancel-access]');
+  if(!button)return;
+  const a=approvalTarget(),review=approvalReview;
+  const accepted=a&&button.hasAttribute('data-confirm-access')&&review?.identity===approvalIdentity(a);
+  approvalReview=null;
+  if(detailAnchor)showAgentDetail(detailAnchor);
+  if(accepted)void changeAgentPermission(a,'approval_mode',review.mode,false,true);
+});
 permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
 agentDetail.addEventListener('click',event=>{
   const notify=event.target.closest('[data-desktop-notify]');
@@ -10293,9 +10882,10 @@ permissionConfirm.addEventListener('submit',event=>{
   permissionConfirm.close();
   if(change&&event.submitter===permissionApply){
     const {agent:raw,peer,key,modes,combined,currentComputer,currentBrowser}=change;
+    const ego=permissionEgo.hidden?{}:{browser_auth:change.auth,browser_profile:change.profile};
     const apply=(agent,key,value,same)=>peer
       ?changePeerPermission(peer,key,value,same)
-      :changeAgentPermission(agent,key,value,same);
+      :changeAgentPermission(agent,key,value,same,false,ego);
     if(combined){
       const changes=selectedPermissionChanges(change);
       const entries=Object.entries(changes);
@@ -10424,11 +11014,11 @@ function permissionRefusalReason(reason){
     ?'The agent is working. Try again when it is waiting for input.'
     :reason;
 }
-async function changeAgentPermission(original,key,value,sameValue=false){
+async function changeAgentPermission(original,key,value,sameValue=false,confirmed=false,ego={}){
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(name))return;
-  if(key!=='permissions'&&!sameValue){
+  if(key!=='permissions'&&key!=='approval_mode'&&!sameValue){
     const setting=agentPermissionSetting(original,key,permissionApi);
     if(value===(browserMode?setting.mode:setting.value))return;
   }
@@ -10451,7 +11041,7 @@ async function changeAgentPermission(original,key,value,sameValue=false){
       throw new Error('The agent changed. Choose permissions again');
     }
     const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
-      'created','running','category','program','session_action_revision','computer_use','browser_use','browser_mode','permission_batch'];
+      'created','running','category','program','session_action_revision','computer_use','browser_use','browser_mode','permission_batch','approval_mode'];
     const expected=Object.fromEntries(fields.filter(field=>original[field]!==undefined).map(field=>[field,original[field]]));
     const newPersonal=!sameValue&&(browserMode&&value==='personal'||key==='permissions'&&value?.browser_mode==='personal');
     let personal_browser;
@@ -10463,7 +11053,8 @@ async function changeAgentPermission(original,key,value,sameValue=false){
       }
     }
     const result=await postBulkAgentAction('session-action',{
-      session:name,action:browserMode?'browser_mode':key,value,api,expected,
+      session:name,action:browserMode?'browser_mode':key,value,api,expected,...ego,
+      ...(confirmed?{confirmed:true}:{}),
       ...(personal_browser?{personal_browser}:{}),
     });
     if(tab){tab.accepted=true;reconnectPermissionRestartTab(name,tab);}
@@ -10765,16 +11356,20 @@ function paintRosterRuntime(el,agent,starting){
   const used=agentContextUsed(agent);
   setHidden(runtime,!name&&used===null);
   setHidden(model,!name);
-  setText(model,name);
-  setTitle(model,starting||heading.title||name);
+  const approval=agent.approval_mode;
+  const approvalLabel=APPROVAL_NAMES.get(approval);
+  setText(model,approvalLabel&&name?name+' · '+approvalLabel:name);
+  setTitle(model,(starting||heading.title||name)+(approval?' · Approval: '+approval:''));
   setHidden(context,used===null);
   if(used===null)return;
-  setAttr(context,'aria-valuenow',used);
+  setAttr(context,'aria-valuenow',Math.min(100,used));
+  if(used>100)setAttr(context,'aria-valuetext',used+'% used');
+  else context.removeAttribute('aria-valuetext');
   setTitle(context,`Context window: ${used}% used`);
   setText(context.lastElementChild,used+'%');
   const meter=context.firstElementChild;
   meter.classList.toggle('hot',used>CONTEXT_HOT_PERCENT);
-  setBox(meter.firstElementChild,'width',used+'%');
+  setBox(meter.firstElementChild,'width',Math.min(100,used)+'%');
 }
 
 function persistPinnedAgents(){
@@ -11524,7 +12119,7 @@ function finishSharedPermissionRestart(name,operation,result){
     reconnectPermissionRestartTab(name,restart);
   }else finishPermissionRestart(name,{failed:true});
 }
-function observeSharedSessionActions(progress){
+function observeSharedSessionActions(progress,liveByName){
   const active=progress?.active||{},outcomes=progress?.outcomes||{};
   for(const [name,phase] of Object.entries(active)){
     if(phase==='restarting'){beginSharedPermissionRestart(name);continue;}
@@ -11555,10 +12150,22 @@ function observeSharedSessionActions(progress){
       },Math.ceil(remaining)+1);
     }
   }
+  // A fast POST can finish between roster updates in another window.
+  for(const [name,outcome] of Object.entries(outcomes)){
+    if(outcome.result!=='sent'||active[name]||pendingAgentAction(name))continue;
+    const agent=liveByName.get(name);
+    if(!agent||(outcome.session_action_revision&&outcome.session_action_revision!==agent.session_action_revision))continue;
+    const exit=beginAgentExit(name,agent);
+    if(exit)exit.shared=true;
+  }
   for(const [name,action] of pendingAgentExits){
-    if(!action.shared||action.accepted||active[name]==='exiting')continue;
-    if(outcomes[name]?.result==='exited')waitForAgentToLeaveRoster(name,action);
-    else clearAgentExit(name,action,{repaint:false});
+    if(!action.shared||active[name]==='exiting')continue;
+    // Use the server's 30s outcome lifetime for shared sends. The current
+    // roster pass already checks departure, so no extra poll or timer.
+    if(outcomes[name]?.result==='sent')action.accepted=true;
+    else if(outcomes[name]?.result==='exited'){
+      if(!action.accepted)waitForAgentToLeaveRoster(name,action);
+    }else clearAgentExit(name,action,{repaint:false});
   }
 }
 function rosterAnswerIncomplete(answer){
@@ -11606,6 +12213,7 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
 }
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
 let lastAgentsETag='';
+let rosterMailScope=null;
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
   // A poll already in flight when Resume returned can still describe the old launch.
@@ -11672,6 +12280,8 @@ async function pollAgents(){
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
     observeMailNodeScope(d,{roster:true});
+    // Older dashboards predate scope_mode and always use project scope.
+    rosterMailScope=d.scope_mode??'project';
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
     lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
@@ -11686,8 +12296,8 @@ async function pollAgents(){
       pendingLaunch:spawnLaunching&&!(spawnLaunchName&&
         d.agents.some(agent=>agent&&agent.name===spawnLaunchName))});
     liveRosterAgents=rosterRows.filter(isVisibleRosterAgent).map(prepareRosterRow);
-    observeSharedSessionActions(d.session_actions);
     const liveByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
+    observeSharedSessionActions(d.session_actions,liveByName);
     const finishedNames=new Set(finishedExits.size
       ?d.agents.filter(agent=>agent.category==='finished').map(agent=>agent.name):[]);
     const completed=[];
@@ -12298,7 +12908,7 @@ if(typeof document!=='undefined')document.getElementById?.('settingsPopover')?.a
     window.OrreryRail?.ensureTelemetryCore?.();
   }
 });
-let lastPeerSnapshotRaw='';
+let lastPeerSnapshotRaw='',peerSnapshotPending=0,peerSnapshotCurrent=false;
 async function pollPeerSnapshot({force=false}={}){
   const fixture=window.OrreryPeerFixture;
   if(!fixture)return;
@@ -12313,6 +12923,8 @@ async function pollPeerSnapshot({force=false}={}){
     renderCrewCounts();
     return;
   }
+  peerSnapshotPending++;
+  peerSnapshotCurrent=false;
   try{
     const roleEpoch=peerRoleEpoch;
     const response=await fetch('/telemetry/peer-snapshot',{cache:'no-store'});
@@ -12344,6 +12956,7 @@ async function pollPeerSnapshot({force=false}={}){
       if(roleEpoch!==peerRoleEpoch)return false;
       if(!force&&rawText&&rawText===lastPeerSnapshotRaw&&peerSnapshotConfigState==='configured'&&
          fixture.isEnabled()&&fixture.isLiveOnly?.()&&peerStyleLoaded){
+        peerSnapshotCurrent=true;
         return;
       }
       data=JSON.parse(rawText);
@@ -12374,6 +12987,7 @@ async function pollPeerSnapshot({force=false}={}){
       fixture.setLiveOnly?.(true);
       if(Array.isArray(data.machines)&&data.machines.length>0){
         if(fixture.setLiveSnapshot?.(data))peerSnapshotRev++;
+        peerSnapshotCurrent=true;
       }
       lastPeerSnapshotRaw=rawText;
       if(!peerStyleLoaded)void loadPeerStyle();
@@ -12408,6 +13022,7 @@ async function pollPeerSnapshot({force=false}={}){
       renderCrewCounts();
     }
   }catch(_){return false;/* keep last peer snapshot */}
+  finally{peerSnapshotPending--;}
 }
 function peerHasLiveLocalAgents(){
   if(Array.isArray(peerObservedAgents)&&peerObservedAgents.some(agent=>agent&&agent.name))return true;
@@ -12472,6 +13087,14 @@ function localTabKeyOf(agent){
   if(base&&slug&&slug!=='this-machine')return `${base}@${slug}`;
   return base||qualified;
 }
+function referenceSourceName(name){
+  if(remoteTabs.has(name))return name;
+  const agent=currentAgentNamed(name);
+  const local=currentCrewPeerSnapshot()?.machines?.find(machine=>machine.isLocal);
+  const slug=local?.slug||agent?.machine_slug;
+  if(slug&&slug!=='this-machine'&&PEER_SLUG_RE.test(slug))return name+'@'+slug;
+  return agent||local?localTabKeyOf(agent||{name}):name;
+}
 const PEER_SLUG_RE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function stripPeerSuffix(name){
   return String(name||'').replace(/@[^@\s]+$/,'').trim();
@@ -12485,9 +13108,18 @@ function bundledPortraitName(name){
   const lowered=stripPeerSuffix(name).toLowerCase();
   return Boolean(lowered)&&BUNDLED_PORTRAIT_ENDINGS.some(ending=>lowered.endsWith(ending));
 }
+let portraitStyle='pixel';
+// One cache key per bundled face across tabs, rows, Reader, picker and graphs.
+function bundledPortraitUrl(name){
+  const encoded=encodeURIComponent(name);
+  return portraitStyle==='photo'
+    ?'/telemetry/portrait?v=4&name='+encoded+'&hi=1'
+    :'/telemetry/portrait?v=4&style=pixel&name='+encoded;
+}
 function localPortraitUrl(name,options={}){
   const baseName=stripPeerSuffix(name);
   if(!baseName)return '';
+  if(bundledPortraitName(baseName))return bundledPortraitUrl(baseName);
   const v=options?.v!=null?options.v:4;
   const params=['v='+encodeURIComponent(String(v))];
   if(options?.style)params.push('style='+encodeURIComponent(String(options.style)));
@@ -12495,15 +13127,14 @@ function localPortraitUrl(name,options={}){
   if(options?.hi)params.push('hi=1');
   return '/telemetry/portrait?'+params.join('&');
 }
-// `options` sizes a bundled face (the roster's 256px one by default); the
-// relay takes only the name.
-function remotePortraitUrl(peerSlugOrTab,agentName='',options={v:4,hi:true}){
+// Bundled faces are local on every machine. The relay takes only the name.
+function remotePortraitUrl(peerSlugOrTab,agentName=''){
   const isObj=peerSlugOrTab&&typeof peerSlugOrTab==='object';
   const rawPeer=isObj?(peerSlugOrTab.machine||peerSlugOrTab.machineSlug||peerSlugOrTab.peerLabel||peerSlugOrTab.peer_label||peerSlugOrTab.slug||peerSlugOrTab.machine_slug||''):peerSlugOrTab;
   const rawName=isObj?(peerSlugOrTab.name||agentName||''):agentName;
   const peerSlug=String(rawPeer||'').trim();
   const baseName=stripPeerSuffix(rawName);
-  if(bundledPortraitName(baseName))return localPortraitUrl(baseName,options);
+  if(bundledPortraitName(baseName))return bundledPortraitUrl(baseName);
   if(!baseName||!PEER_SLUG_RE.test(peerSlug))return '';
   return '/telemetry/peer-relay/'+encodeURIComponent(peerSlug)+'/view/portrait?name='+encodeURIComponent(baseName);
 }
@@ -12547,7 +13178,7 @@ function resolvePortraitParty(partyOrName,machineOrOptions=null,maybeOptions=nul
   if(!resolvedMachine&&machineSuffix){
     const tab=remoteTabs.get(rawName);
     if(tab){
-      const relay=remotePortraitUrl(tab.machine,tab.name||baseName,opts);
+      const relay=remotePortraitUrl(tab.machine,tab.name||baseName);
       if(relay)tabRelay=relay;
     }
     resolvedMachine=findMachineInSnapshot(snap,machineSuffix);
@@ -12578,7 +13209,7 @@ function portraitUrlForParty(partyOrName,machineOrOptions=null,maybeOptions=null
   if(!baseName)return '';
   if(tabRelay)return tabRelay;
   if(!isRemote)return localPortraitUrl(baseName,opts);
-  return remotePortraitUrl(rawPeer,baseName,opts);
+  return remotePortraitUrl(rawPeer,baseName);
 }
 function portraitFallbackUrlForParty(partyOrName,machineOrOptions=null,maybeOptions=null){
   const {baseName,isRemote,opts}=resolvePortraitParty(partyOrName,machineOrOptions,maybeOptions);
@@ -12711,9 +13342,17 @@ function handlePortraitError(el,{svg=false,onHide=null}={}){
   if(typeof onHide==='function')onHide(el);
   return false;
 }
-function applyPortraitSource(el,primaryUrl,fallbackUrl='',{svg=false,onHide=null}={}){
+// Graph renderers can supply their own URL. Leave peer relays and custom
+// images untouched even when their URL requests a pixel fallback.
+function bundledNameFromUrl(url){
+  if(!url?.startsWith('/telemetry/portrait?'))return '';
+  const name=new URLSearchParams(url.split('?')[1]).get('name');
+  return bundledPortraitName(name)?name:'';
+}
+function applyPortraitSource(el,primaryUrl,fallbackUrl='',{svg=false,onHide=null,artName=''}={}){
   if(!el)return;
-  const primary=String(primaryUrl||'');
+  if(svg&&!artName)artName=bundledNameFromUrl(primaryUrl);
+  const primary=artName?bundledPortraitUrl(artName):String(primaryUrl||'');
   const rawFallback=String(fallbackUrl||'');
   const effectivePrimary=primary||rawFallback;
   const effectiveFallback=(primary&&rawFallback&&primary!==rawFallback)?rawFallback:'';
@@ -12747,6 +13386,7 @@ function applyPortraitSource(el,primaryUrl,fallbackUrl='',{svg=false,onHide=null
       el.classList?.remove?.('failed');
       if(el.style)el.style.display='';
       el.removeAttribute?.('display');
+      setPortraitData(el,'data-dot-art',artName&&portraitStyle==='pixel'?'1':'');
       el.setAttribute?.('href',shownUrl);
       el.removeAttribute?.('xlink:href');
     }else{
@@ -13318,7 +13958,7 @@ function closeRemoteTab(key){
   }
   return true;
 }
-function openRemoteAgentTab(agent,machine=null,event=null){
+function openRemoteAgentTab(agent,machine=null,event=null,openReader=true){
   const key=remoteTabKeyOf(agent,machine);
   if(!key)return false;
   const raw=agent?.raw||agent||{};
@@ -13357,7 +13997,7 @@ function openRemoteAgentTab(agent,machine=null,event=null){
     if(event&&typeof event.preventDefault==='function')event.preventDefault();
     return toggleSplitSession(key,{forceFocus:true});
   }
-  return focusRemoteTab(key,{openReader:true});
+  return focusRemoteTab(key,{openReader});
 }
 function refreshOpenRemoteTabsFromSnapshot(){
   if(!remoteTabs.size)return;
@@ -13610,6 +14250,44 @@ window.addEventListener('storage',event=>{
     syncTelemetryPhysicsPanel({forceValues:true});
   }
 });
+(function mountPortraitStyle(){
+  const key='oc-settings-portrait-style';
+  const select=document.getElementById('portraitStyle');
+  function apply(value){
+    const next=value==='photo'?'photo':'pixel';
+    select.value=next;
+    if(next===portraitStyle)return;
+    portraitStyle=next;
+    // Refresh mounted faces once per change, including cached Reader nodes.
+    for(const el of document.querySelectorAll('img[src^="/telemetry/portrait?"],image[href^="/telemetry/portrait?"]')){
+      const svg=el.localName==='image';
+      const url=el.getAttribute(svg?'href':'src');
+      const artName=bundledNameFromUrl(url);
+      if(!artName)continue;
+      if(svg||el.hasAttribute('data-portrait-primary'))applyPortraitSource(el,url,'',{svg,artName});
+      else el.src=bundledPortraitUrl(artName);
+    }
+    document.dispatchEvent(new CustomEvent('oc:portrait-style-changed'));
+  }
+  function sync(){
+    let value;
+    try{value=localStorage.getItem(key);}catch(_){return;}
+    apply(value);
+  }
+  select.addEventListener('change',()=>{
+    apply(select.value);
+    try{localStorage.setItem(key,portraitStyle);}catch(_){return;}
+    // The native sticker helper reads the shared file on its next launch.
+    void window.OrreryPrefs?.flush();
+  });
+  document.addEventListener('oc:prefs-changed',event=>{
+    if(!event.detail?.keys||event.detail.keys.includes(key))sync();
+  });
+  window.addEventListener('storage',event=>{
+    if(event.key===key||event.key===null)sync();
+  });
+  sync();
+})();
 window.OC=Object.freeze({
   esc,relTime,jumpToAgent,rootOf,providerPresentation,providerLogoSrc,
   openExternalMailNode,observeMailNodeScope,observeMailNodeFailure,mailNodeHistoryEnabled:()=>mailNodeHistoryEnabled,
@@ -14039,7 +14717,7 @@ function spawnRemoteNaming(){
 function spawnLocalToolState(){
   return {computerMode:spawnComputerMode,computerChosen:spawnComputerChosen,browserMode:spawnBrowserMode,
     browserChosen:spawnBrowserChosen,browserAuth:spawnBrowserAuth,browserProfile:spawnBrowserProfile,
-    route:spawnToolsRoute,selection:spawnDraftSelection()};
+    route:spawnToolsRoute,selection:spawnDraftSelection(),modelSearch:spawnModelSearch.value};
 }
 function spawnMachineEntry(slug=spawnMachineSlug){
   return spawnMachines.find(item=>item.slug===slug)||null;
@@ -14107,10 +14785,19 @@ function chooseSpawnMachine(slug){
   if(spawnMachineMenu.matches(':popover-open'))spawnMachineMenu.hidePopover();
   for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
   dismissSpawnSheet();
+  // A new machine must never inherit another machine's grants or profile.
+  spawnComputerChosen=spawnBrowserChosen=false;
+  spawnBrowserAuth=spawnBrowserProfile='';
+  spawnToolsRoute=null;
   spawnMachineSlug=slug;
   spawnRemoteCatalog=null;spawnRemoteModel=0;spawnRemoteRoute=null;spawnRemoteEffort=null;spawnRemoteDir=0;
+  spawnModelSearch.value='';
+  if(!slug&&selFamily==='local')restoreSpawnModelSearch();
+  spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
   spawnRemoteBusyText='';spawnProblem='';
   spawnNameButton.hidden=Boolean(slug);
+  if(slug)spawnApproval.hidden=true;
+  document.getElementById('remoteApprovalHint').hidden=true;
   spawnTools.hidden=Boolean(slug);
   paintSpawnMachines();
   if(!slug){
@@ -14120,6 +14807,7 @@ function chooseSpawnMachine(slug){
       spawnComputerMode=saved.computerMode;spawnComputerChosen=saved.computerChosen;
       spawnBrowserMode=saved.browserMode;spawnBrowserChosen=saved.browserChosen;
       spawnBrowserAuth=saved.browserAuth;spawnBrowserProfile=saved.browserProfile;spawnToolsRoute=saved.route;
+      spawnModelSearch.value=saved.modelSearch;
     }
     spawnHarnesses.replaceChildren(spawnHarnessMarker);
     for(const [,button] of spawnBrowserChoices)paintSpawnModeReason(button,'');
@@ -14130,9 +14818,11 @@ function chooseSpawnMachine(slug){
     loadSpawnCatalog().then(()=>{renderSpawnModelChip();updateSpawnAvailability();});
   }else{
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
-    providerTabs.hidden=true;spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
+    providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
+    spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
     document.getElementById('spawnHelperField').hidden=true;
     modelChoices.replaceChildren();effortRow.hidden=true;
+    renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
   }
@@ -14147,7 +14837,8 @@ function pickRemoteSpawnRoute(){
   const route=remoteSpawnRoute();
   spawnRemoteRoute=route?.id||null;
   const efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  spawnRemoteEffort=efforts.includes(route?.default_effort)?route.default_effort:(efforts[0]??null);
+  spawnRemoteEffort=Number.isInteger(remoteSpawnModel()?.url_index)&&!route?.effort_required
+    ?null:efforts.includes(route?.default_effort)?route.default_effort:(efforts[0]??null);
 }
 function remoteSpawnDirectory(){return spawnRemoteCatalog?.directories?.[spawnRemoteDir]||null;}
 function renderRemoteSpawnHarnesses(){
@@ -14170,47 +14861,66 @@ function renderRemoteSpawnHarnesses(){
     button.addEventListener('click',()=>{
       if(spawnFormIsBusy()||remoteSpawnRoute()?.id===route.id)return;
       spawnRemoteRoute=route.id;pickRemoteSpawnRoute();spawnProblem='';
-      renderRemoteSpawnForm();updateSpawnAvailability();saveSpawnDraft();
+      renderRemoteSpawnForm(false);updateSpawnAvailability();saveSpawnDraft();
       spawnHarnesses.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
     });
     spawnHarnesses.append(button);
   }
   moveSpawnMarker(spawnHarnesses,spawnHarnessMarker);
 }
-function renderRemoteSpawnForm(){
-  spawnNameButton.hidden=!spawnRemoteChoices();
-  providerTabs.hidden=true;
-  spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
-  renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=true;
-  const models=spawnRemoteCatalog?.models||[];
-  modelChoices.replaceChildren(...models.map((model,index)=>{
-    const label=document.createElement('label');label.className='model-choice';
-    const input=document.createElement('input');input.type='radio';input.name='spawnModel';
-    input.value=String(index);input.checked=index===spawnRemoteModel;
-    input.addEventListener('change',()=>{
-      spawnRemoteModel=index;spawnProblem='';pickRemoteSpawnRoute();renderRemoteSpawnForm();updateSpawnAvailability();saveSpawnDraft();
+function remoteModelFamily(model){
+  return SpawnPicker.family({id:model.provider||'other'},model);
+}
+function selectRemoteModel(index,changeFamily=false){
+  spawnRemoteModel=index;spawnProblem='';pickRemoteSpawnRoute();
+  renderRemoteSpawnForm(changeFamily);updateSpawnAvailability();saveSpawnDraft();
+}
+function renderRemoteModels(searchOnly=false){
+  const models=spawnRemoteCatalog?.models||[],current=remoteSpawnModel();
+  const grouped=spawnRemoteChoices()&&Boolean(current);
+  providerTabs.hidden=!grouped;
+  const family=grouped?remoteModelFamily(current):null;
+  const groups=grouped&&!searchOnly?new Map():null,rows=[];
+  // Keep the peer's original catalog index even for identical IDs on different URLs.
+  models.forEach((model,index)=>{
+    const id=remoteModelFamily(model);
+    if(groups&&(!groups.has(id)||(model.default&&!groups.get(id).default))){
+      groups.set(id,{id,label:model.provider_label||model.provider||'Other',index,default:model.default});
+    }
+    if(grouped&&id!==family)return;
+    const note=!grouped||id==='local'?[model.provider_label,Number.isInteger(model.url_index)?'URL '+(model.url_index+1):'',
+      model.model!==model.label&&model.label?model.model:''].filter(Boolean).join(' · '):'';
+    rows.push({...model,id:model.model||model.label||'Model',index,note,pickerLabel:model.label||model.model||'Model'});
+  });
+  if(groups){
+    const families=spawnFamilies.filter(f=>groups.has(f.id));
+    for(const group of groups.values())if(!spawnFamilies.some(f=>f.id===group.id))families.push(group);
+    drawProviderTabs(localFamilyLast(families),family,id=>{
+      spawnModelSearch.value='';
+      selectRemoteModel(groups.get(id).index,true);
     });
-    const name=document.createElement('span');name.className='model-choice-name';
-    name.textContent=model.label||model.model||'Model';
-    const note=document.createElement('span');note.className='model-choice-note';
-    note.textContent=[model.provider_label,model.model&&model.model!==name.textContent?model.model:''].filter(Boolean).join(' · ');
-    label.append(input,name,note);modelChoices.append(label);
-    return label;
-  }));
+  }
+  setSpawnSearchVisible(family,grouped?rows.length:0);
+  renderModelRows({id:family},rows,spawnRemoteModel,model=>selectRemoteModel(model.index),true);
   if(!models.length){
     const empty=document.createElement('p');empty.className='spawn-empty';
     empty.textContent=spawnRemoteBusyText||'No models on this machine.';
     modelChoices.append(empty);
   }
+}
+function renderRemoteSpawnForm(refreshModels=true){
+  spawnNameButton.hidden=!spawnRemoteChoices();
+  renderRemoteSpawnHarnesses();
+  document.getElementById('spawnHelperField').hidden=true;
+  if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
   effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
-    if(!efforts.includes(spawnRemoteEffort))spawnRemoteEffort=efforts[0];
+    if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
     EffortSlider.mount(effortChoices,{levels:efforts,value:spawnRemoteEffort,
       fallback:efforts.includes(route.default_effort)?route.default_effort:null,
-      onChange:value=>{spawnRemoteEffort=value;updateSpawnAvailability();saveSpawnDraft();}});
+      onChange:value=>{spawnRemoteEffort=value;renderSpawnModelChip();updateSpawnAvailability();saveSpawnDraft();}});
   }
   const dir=remoteSpawnDirectory();
   if(dir){spawnDirPath=dir.path;renderSpawnDirPath();}
@@ -14218,8 +14928,32 @@ function renderRemoteSpawnForm(){
   renderSpawnModelChip();
   if(spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnModelButton);
 }
+function applySpawnToolRoute(computerModes,modes,computerOn,relayed,browserDefault='off'){
+  const remote=spawnToolsRemote();
+  // A relayed provider needs a new opt-in. Legacy switches only support two states.
+  const allowed=!relayed&&!spawnTools.hidden;
+  if(!spawnComputerChosen||!allowed||spawnComputerReason()||
+      !(computerModes??(remote?[]:['off','control'])).includes(spawnComputerMode)){
+    spawnComputerMode=computerOn&&!spawnComputerChosen?'control':'off';
+    spawnComputerChosen=false;
+  }
+  if(!spawnBrowserChosen||!allowed||!(modes??(remote?[]:['off','personal'])).includes(spawnBrowserMode)||
+      (spawnBrowserMode==='personal'&&spawnPersonalBrowserStatus()?.unavailable)){
+    spawnBrowserChosen=false;
+    spawnBrowserAuth='';spawnBrowserProfile='';
+    spawnBrowserMode=browserDefault;
+  }
+}
 function renderRemoteSpawnTools(){
   const model=remoteSpawnModel(),route=spawnChoiceRoute();
+  const remote=remoteSpawnRoute(),hint=document.getElementById('remoteApprovalHint');
+  hint.hidden=(remote?.key||remote?.id)!=='dsh';
+  if(!hint.hidden){
+    const mode=remote.dsh_approval_default??spawnRemoteCatalog?.dsh_approval_default;
+    hint.textContent=(['workspace-write','auto-review','danger-full-access'].includes(mode)
+      ?'Remote default: '+APPROVAL_NAMES.get(mode)+'. ':'Remote launch may use Full access. ')+
+      'For Workspace, launch on the target computer.';
+  }
   const modes=spawnBrowserModes(),computerModes=spawnComputerModes(),computerReason=spawnComputerReason();
   const antigravity=route?.key==='antigravity';
   spawnComputerUse.hidden=!route||(!computerModes&&!computerReason);
@@ -14231,9 +14965,7 @@ function renderRemoteSpawnTools(){
     for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
     // The same first choice as this machine's form for that harness.
     const computerOn=Boolean(route)&&route.key!=='dsh'&&!antigravity&&route.computer_use_transport!=='orrery-screen'&&model?.relayed!==true;
-    spawnComputerMode=computerOn?'control':'off';
-    spawnComputerChosen=false;spawnBrowserChosen=false;
-    spawnBrowserMode='off';spawnBrowserAuth='';spawnBrowserProfile='';
+    applySpawnToolRoute(computerModes,modes,computerOn,model?.relayed===true);
   }
   spawnToolsRoute=key;
   if(!spawnComputerUse.hidden)paintSpawnComputer(computerModes);
@@ -14272,18 +15004,37 @@ function renderRemoteSpawnDirs(){
   spawnDirResults.hidden=false;
   spawnDirSearchStatus.textContent=dirs.length?'':'No folders on this machine.';
 }
+function remoteSpawnCatalogProblem(response,data){
+  if(!response.ok){
+    switch(data?.error){
+      case 'mobile_relay_unavailable':return 'Remote launch relay is not configured or running. Check Phone access on that machine.';
+      case 'launch_disabled':return 'Send from phone is disabled or that machine is running an outdated version of Telemetry.';
+      case 'peer_relay_unavailable':return 'Cannot reach the peer relay. Check the machine connection and retry.';
+      case 'peer_relay_timeout':return 'The peer relay timed out. Please retry.';
+      case 'dashboard_unavailable':return 'The remote dashboard is unavailable. Check Telemetry on that machine.';
+      case 'launch_unavailable':return 'Remote launch service is unavailable. Check the Cockpit backend on that machine.';
+      case 'request_denied':return 'Remote launch was denied by the target machine. Check its access settings.';
+      default:return 'Launch options unavailable on that machine (HTTP '+response.status+').';
+    }
+  }
+  if(!Array.isArray(data?.models)||!Array.isArray(data?.directories))return 'Invalid remote launch catalog. Check that both machines use compatible versions.';
+  if(!data.models.length)return 'No launchable models on this machine. Install or repair a harness and configure its model.';
+  if(!data.directories.length)return 'No launch folders on this machine. Configure a workspace on the target.';
+  return '';
+}
+let remoteCatalogRequest=0;
 async function loadRemoteSpawnCatalog(){
   const slug=spawnMachineSlug;if(!slug)return;
+  const request=++remoteCatalogRequest,revision=spawnFormRevision;
+  const stale=()=>request!==remoteCatalogRequest||slug!==spawnMachineSlug||revision!==spawnFormRevision;
   spawnRemoteCatalog=null;spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
   updateSpawnAvailability();
   try{
     const response=await fetch('/telemetry/peer-relay/'+encodeURIComponent(slug)+'/view/spawn',{cache:'no-store'});
     const data=await response.json().catch(()=>null);
-    if(!response.ok)throw new Error(data?.error==='launch_disabled'?'Launch is unavailable on that machine.':'Launch options unavailable on that machine.');
-    if(!Array.isArray(data?.models)||!data.models.length||!Array.isArray(data.directories)||!data.directories.length){
-      throw new Error('No models or launch folders on that machine.');
-    }
-    if(slug!==spawnMachineSlug)return;
+    const problem=remoteSpawnCatalogProblem(response,data);
+    if(problem)throw new Error(problem);
+    if(stale())return;
     spawnRemoteCatalog=data;
     spawnRemoteModel=Math.max(0,data.models.findIndex(model=>model.default));
     spawnRemoteRoute=null;pickRemoteSpawnRoute();
@@ -14295,7 +15046,7 @@ async function loadRemoteSpawnCatalog(){
       if(selScientist)refreshSpawnAdjectives();else updateNameCard();
     }
   }catch(error){
-    if(slug!==spawnMachineSlug)return;
+    if(stale())return;
     spawnRemoteBusyText='';spawnProblem=String(error?.message||'Launch options unavailable.');
     renderRemoteSpawnForm();
   }
@@ -14418,7 +15169,6 @@ const spawnBrowserChoices=Object.entries(spawnBrowserLabels).map(([mode,label])=
 });
 const spawnEgoAuth=document.getElementById('spawnEgoAuth');
 spawnBrowserMenu.append(spawnEgoAuth);
-const spawnEgoProfileRow=document.getElementById('spawnEgoProfileRow');
 const spawnEgoProfile=document.getElementById('spawnEgoProfile');
 for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
   button.addEventListener('click',()=>{
@@ -14782,6 +15532,34 @@ function moveSpawnMarker(group,marker){
   marker.style.width=selected.offsetWidth+'px';
   marker.style.transform=`translateX(${selected.offsetLeft}px)`;
 }
+function setSpawnSearchVisible(family,count){
+  spawnModelSearch.hidden=spawnModelSearchField.hidden=family!=='local'&&count<spawnSearchThreshold;
+}
+function localFamilyLast(families){
+  const localIndex=families.findIndex(f=>f.id==='local');
+  if(localIndex>=0)families.push(...families.splice(localIndex,1));
+  return families;
+}
+function drawProviderTabs(families,active,select,hasFamily=()=>true){
+  providerTabs.replaceChildren(spawnProviderMarker);
+  families.forEach(f=>{
+    const b=document.createElement('button');b.type='button';b.dataset.family=f.id;
+    b.setAttribute('aria-pressed',String(f.id===active));
+    b.disabled=!hasFamily(f.id);b.title=f.label;b.setAttribute('aria-label',f.label);
+    if(f.asset)b.append(spawnBrand(f.asset));
+    else if(f.id==='local')b.append(spawnIcon('local'));
+    else{
+      const name=document.createElement('span');name.textContent=f.label;b.append(name);
+    }
+    b.addEventListener('click',()=>{
+      if(active===f.id)return;
+      select(f.id);
+      providerTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    });
+    providerTabs.append(b);
+  });
+  moveSpawnMarker(providerTabs,spawnProviderMarker);
+}
 function renderProviderTabs(keepChoice=false){
   const entries=SpawnPicker.entries(spawnCatalog);
   const providers=spawnCatalog.providers||[];
@@ -14796,35 +15574,20 @@ function renderProviderTabs(keepChoice=false){
   for(const entry of entries)if(!families.some(f=>f.id===entry.family)){
     families.push({id:entry.family,label:entry.provider.label||entry.family});
   }
-  const localIndex=families.findIndex(f=>f.id==='local');
-  families.push(...families.splice(localIndex,1));
+  localFamilyLast(families);
   if(!selFamily||!hasFamily(selFamily))selFamily=(families.find(f=>hasFamily(f.id))||families[0]).id;
-  providerTabs.replaceChildren(spawnProviderMarker);
-  families.forEach(f=>{
-    const b=document.createElement('button');b.type='button';b.dataset.family=f.id;
-    b.setAttribute('aria-pressed',String(f.id===selFamily));
-    b.disabled=!hasFamily(f.id);b.title=f.label;b.setAttribute('aria-label',f.label);
-    if(f.asset)b.append(spawnBrand(f.asset));
-    else if(f.id==='local')b.append(spawnIcon('local'));
-    else{
-      const name=document.createElement('span');name.textContent=f.label;b.append(name);
-    }
-    b.addEventListener('click',()=>{
-      if(selFamily===f.id)return;
-      selFamily=f.id;selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
-      selEffort=null;selHarness=null;spawnToolsRoute=null;spawnProblem='';spawnChooseAgain=false;
-      if(f.id!=='local')spawnModelSearch.value='';
-      else restoreSpawnModelSearch();
-      renderProviderTabs();
-      saveSpawnDraft();
-      providerTabs.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-    });
-    providerTabs.append(b);
-  });
+  drawProviderTabs(families,selFamily,id=>{
+    selFamily=id;selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
+    selEffort=null;selHarness=null;spawnToolsRoute=null;spawnProblem='';spawnChooseAgain=false;
+    if(id!=='local')spawnModelSearch.value='';
+    else restoreSpawnModelSearch();
+    renderProviderTabs();
+    saveSpawnDraft();
+  },hasFamily);
   const local=selFamily==='local',choices=entries.filter(e=>e.family===selFamily);
   const rowCount=selFamily==='gemini'?[...new Set(choices.map(e=>e.provider))].reduce((count,provider)=>count+
     SpawnPicker.displayModels(provider,choices.filter(e=>e.provider===provider).map(e=>e.model),selModel).length,0):choices.length;
-  spawnModelSearch.hidden=spawnModelSearchField.hidden=!local&&rowCount<spawnSearchThreshold;
+  setSpawnSearchVisible(selFamily,rowCount);
   const hadDynamicSelection=Number.isInteger(selUrlIndex);
   let selected=choices.find(e=>e.provider.id===selProvider&&e.model.id===selModel&&
     (!Number.isInteger(e.model.url_index)||e.model.url_index===selUrlIndex)&&(!e.model.url_key||e.model.url_key===selUrlKey));
@@ -14841,7 +15604,6 @@ function renderProviderTabs(keepChoice=false){
   selUrlKey=selected?selected.model.url_key??null:hadDynamicSelection?selUrlKey:null;
   if(local)renderLocalModels();else renderModels();
   renderHarnesses();
-  moveSpawnMarker(providerTabs,spawnProviderMarker);
 }
 function restoreSpawnModelSearch(){
   try{spawnModelSearch.value=spawnViewerStorage?.getItem(SPAWN_SEARCH_STORAGE_KEY)||'';}
@@ -14871,7 +15633,7 @@ function renderLocalModels(){
     });
     const name=document.createElement('span');name.className='model-choice-name';name.textContent=entry.model.display_name||entry.model.id;
     const note=document.createElement('span');note.className='model-choice-note';note.textContent=SpawnPicker.metadata(entry.provider,entry.model);
-    label.title=[entry.model.id,note.textContent,input.disabled?'Unavailable':entry.model.model_state==='unloaded'?'Not loaded':'',
+    label.title=[entry.model.id,note.textContent,input.disabled?'Unavailable':entry.model.model_state==='unloaded'?'Loads on first request':'',
       SpawnPicker.value(entry.provider,entry.model,'vision')===true?'Vision':''].filter(Boolean).join(' · ');
     label.append(input,name,note);modelChoices.append(label);
   };
@@ -15039,30 +15801,43 @@ function spawnEgoCatalog(){
   return {...(browser.ego||{}),public_profile:browser.public_profile||null,
     login_profiles:Array.isArray(browser.login_profiles)?browser.login_profiles:[]};
 }
-function spawnLoginProfiles(){
-  const list=spawnEgoCatalog().login_profiles;
+function spawnLoginProfiles(catalog=spawnEgoCatalog()){
+  const list=catalog.login_profiles;
   return Array.isArray(list)?list.filter(entry=>entry&&entry.id):[];
 }
+function egoChoiceNotice(catalog,auth,profile){
+  if(!auth)return 'Choose No sign-in or Sign in for ego lite.';
+  if(auth==='login'&&!spawnLoginProfiles(catalog).length)return 'Set a login profile in Settings.';
+  if(auth==='public'&&!catalog.public_profile?.id)return 'Set the public profile in Settings, or choose Sign in.';
+  const valid=auth==='public'?catalog.public_profile.id===profile:
+    spawnLoginProfiles(catalog).some(entry=>entry.id===profile);
+  return valid?'':'The ego lite profile changed. Choose your sign-in setting again.';
+}
+function paintEgoChoice(box,catalog,auth,profile){
+  for(const button of box.querySelectorAll('[data-ego-auth]')){
+    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===auth));
+  }
+  const profiles=spawnLoginProfiles(catalog);
+  const show=auth==='login'&&profiles.length>=2;
+  box.querySelector('label').hidden=!show;
+  // Keep the confirmed ID even when Settings changes. A missing ID blocks
+  // submission until the user chooses again, including single-profile cases.
+  if(!auth)return '';
+  const selected=profile||(auth==='public'?catalog.public_profile?.id:profiles[0]?.id)||'';
+  if(!show)return selected;
+  const select=box.querySelector('select');
+  const ids=JSON.stringify([globalThis.OrreryDemo?.on,profiles.map(entry=>entry.id)]);
+  if(select.dataset.ids!==ids){
+    select.replaceChildren(...profiles.map((entry,index)=>
+      new Option(globalThis.OrreryDemo?.on?'[profile '+(index+1)+']':entry.name||entry.id,entry.id)));
+    select.dataset.ids=ids;
+  }
+  select.value=selected;
+  return selected;
+}
 function paintSpawnEgoAuth(){
-  const ego=spawnBrowserMode==='ego';
-  spawnEgoAuth.hidden=!ego;
-  for(const button of spawnEgoAuth.querySelectorAll('[data-ego-auth]')){
-    button.setAttribute('aria-pressed',String(button.dataset.egoAuth===spawnBrowserAuth));
-  }
-  const profiles=spawnLoginProfiles();
-  const show=ego&&spawnBrowserAuth==='login'&&profiles.length>=2;
-  spawnEgoProfileRow.hidden=!show;
-  if(!show)return;
-  const ids=profiles.map(entry=>entry.id).join('\u0000');
-  if(spawnEgoProfile.dataset.ids!==ids){
-    spawnEgoProfile.replaceChildren(...profiles.map((entry,index)=>{
-      const option=document.createElement('option');option.value=entry.id;
-      option.textContent=globalThis.OrreryDemo?.on?'[profile '+(index+1)+']':entry.name||entry.id;return option;
-    }));
-    spawnEgoProfile.dataset.ids=ids;
-  }
-  if(!profiles.some(entry=>entry.id===spawnBrowserProfile))spawnBrowserProfile=profiles[0].id;
-  spawnEgoProfile.value=spawnBrowserProfile;
+  spawnEgoAuth.hidden=spawnBrowserMode!=='ego';
+  if(!spawnEgoAuth.hidden)spawnBrowserProfile=paintEgoChoice(spawnEgoAuth,spawnEgoCatalog(),spawnBrowserAuth,spawnBrowserProfile);
 }
 function placeSpawnBrowserMenu(){
   if(!spawnBrowserMenu.matches(':popover-open'))return;
@@ -15089,7 +15864,22 @@ spawnBrowserMenu.addEventListener('toggle',()=>{
   if(spawnBrowserMenu.matches(':popover-open'))requestAnimationFrame(placeSpawnBrowserMenu);
 });
 window.addEventListener('resize',()=>{if(spawnBrowserMenu.matches(':popover-open'))placeSpawnBrowserMenu();});
+const spawnApproval=document.getElementById('spawnApproval');
+const spawnApprovalMode=document.getElementById('spawnApprovalMode');
+function paintSpawnApproval(){
+  const mode=spawnApprovalMode.value,defaultMode=spawnCatalog?.dsh_approval_default;
+  spawnApprovalMode.title=mode;
+  const hint=document.getElementById('spawnApprovalHint');
+  hint.classList.toggle('full-access',mode==='danger-full-access');
+  hint.textContent='Default: '+APPROVAL_NAMES.get(defaultMode)+'. '+(mode==='danger-full-access'
+    ?'No dsh sandbox or approval prompts. Choose Workspace to restrict writes.'
+    :mode==='auto-review'?'Starts in Workspace. Run /permission auto to enable model review.'
+    :'Ask before granting access outside the workspace.');
+}
+spawnApprovalMode.addEventListener('change',paintSpawnApproval);
 function renderSpawnTools(){
+  spawnApproval.hidden=true;
+  document.getElementById('remoteApprovalHint').hidden=true;
   if(spawnToolsRemote()){renderRemoteSpawnTools();return;}
   const harness=SpawnPicker.harnessKey(selHarness);
   const modes=spawnBrowserModes(),computerModes=spawnComputerModes();
@@ -15103,15 +15893,20 @@ function renderSpawnTools(){
   spawnBrowserUse.hidden=!standard&&!modes;
   const route=selProvider&&harness?JSON.stringify([selProvider,harness,managedScreen,relayed]):null;
   const changed=route!==spawnToolsRoute;
+  if(harness==='dsh'&&['workspace-write','auto-review','danger-full-access'].includes(spawnCatalog?.dsh_approval_default)){
+    spawnApproval.hidden=false;
+    if(changed||spawnApprovalMode.dataset.default!==spawnCatalog.dsh_approval_default){
+      spawnApprovalMode.value=spawnCatalog.dsh_approval_default;
+      spawnApprovalMode.dataset.default=spawnCatalog.dsh_approval_default;
+    }
+    paintSpawnApproval();
+  }
   if(changed){
     if(spawnComputerMenu.matches(':popover-open'))spawnComputerMenu.hidePopover();
     if(spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
     const computerOn=Boolean(route)&&harness!=='dsh'&&!antigravity&&!managedScreen&&!relayed;
-    spawnComputerMode=computerOn?'control':'off';
-    spawnComputerChosen=false;
-    spawnBrowserChosen=false;
-    spawnBrowserAuth='';spawnBrowserProfile='';
-    spawnBrowserMode=route&&!modes&&standard&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
+    const browserDefault=route&&!modes&&standard&&harness!=='dsh'&&harness!=='codex'&&!relayed?'personal':'off';
+    applySpawnToolRoute(computerModes,modes,computerOn,relayed,browserDefault);
   }
   spawnToolsRoute=route;
   paintSpawnComputer(spawnTools.hidden?null:computerModes);
@@ -15150,7 +15945,7 @@ function spawnToolOptions(){
     ...(spawnBrowserMode==='personal'&&modes?.includes('personal')&&spawnManagedBrowser()
       ?{personal_browser:spawnManagedBrowser().id}:{}),
     ...(spawnBrowserMode==='ego'&&spawnBrowserAuth?{browser_auth:spawnBrowserAuth}:{}),
-    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth==='login'&&spawnLoginProfiles().length>=2&&spawnBrowserProfile
+    ...(spawnBrowserMode==='ego'&&spawnBrowserAuth&&spawnBrowserProfile
       ?{browser_profile:spawnBrowserProfile}:{})}};
   const browser=!spawnBrowserUse.hidden&&spawnBrowserUse.getAttribute('aria-checked')==='true';
   const supportsBrowserOff=spawnCatalog?.supports_browser_off===true;
@@ -15221,43 +16016,38 @@ function compactSpawnModelLabel(name){
   const chars=Array.from(compact);
   return chars.length>16?chars.slice(0,12).join('')+'…'+chars.slice(-3).join(''):compact;
 }
+function paintSpawnModelMark(family,model,local){
+  const mark=family?.asset?spawnBrand(family.asset):spawnIcon('local');
+  const maker=local&&model?ROSTER_PROVIDER[rosterProviderKey({provider:'local',model})]:null;
+  spawnModelMark.hidden=false;spawnModelMark.replaceChildren(mark);
+  if(maker)spawnModelMark.append(spawnBrand(maker.asset+'.svg'));
+  spawnModelMark.classList.toggle('spawn-local-maker',Boolean(maker));
+  spawnModelMark.title=maker?maker.label+' · Local':'';
+}
 function renderSpawnModelChip(){
-  if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
-    const model=remoteSpawnModel(),route=remoteSpawnRoute();
-    const name=model?.label||model?.model||'Model';
-    spawnModelMark.hidden=true;spawnModelMark.replaceChildren();
-    spawnModelMark.classList.remove('spawn-local-maker');spawnModelMark.title='';
-    spawnModelLabel.textContent=compactSpawnModelLabel(name);
-    const efforts=Array.isArray(route?.efforts)?route.efforts:[];
-    const description=[name,model?.model&&model.model!==name?model.model:'',model?.provider_label,route?.label,spawnRemoteEffort].filter(Boolean).join(' · ');
-    spawnModelButton.title=description;spawnModelButton.setAttribute('aria-label','Model and effort: '+description);
-    spawnPips.hidden=!efforts.length;
-    const index=efforts.indexOf(spawnRemoteEffort);
-    const lit=index<0?0:efforts.length===1?5:1+Math.round(index*4/(efforts.length-1));
-    [...spawnPips.children].forEach((pip,i)=>pip.classList.toggle('on',i<lit));
-    return;
-  }
-  spawnModelMark.hidden=false;
-  const provider=providerById(selProvider),model=selectedSpawnModel();
-  const family=spawnFamilies.find(f=>f.id===selFamily);
-  const local=Boolean(provider&&model&&SpawnPicker.locality(provider,model)==='local');
-  const maker=local?ROSTER_PROVIDER[rosterProviderKey({provider:'local',model:model.id})]:null;
+  const remote=typeof spawnRemoteMode==='function'&&spawnRemoteMode();
+  const provider=remote?null:providerById(selProvider),model=remote?remoteSpawnModel():selectedSpawnModel();
+  const familyId=remote?(model?remoteModelFamily(model):null):selFamily;
+  const family=spawnFamilies.find(f=>f.id===familyId);
+  const id=remote?model?.model:model?.id;
+  const maker=familyId==='local'&&id?ROSTER_PROVIDER[rosterProviderKey({provider:'local',model:id})]:null;
+  spawnModelMark.hidden=remote&&!family;
   const mark=family?.asset?spawnBrand(family.asset):spawnIcon('local');
   spawnModelMark.replaceChildren(mark);
   if(maker)spawnModelMark.append(spawnBrand(maker.asset+'.svg'));
   spawnModelMark.classList.toggle('spawn-local-maker',Boolean(maker));
   spawnModelMark.title=maker?maker.label+' · Local':'';
-  const geminiFamily=SpawnPicker.geminiFamily(provider,model?.id);
-  const name=geminiFamily||model?.display_name||model?.id||'Model';
+  const geminiFamily=SpawnPicker.geminiFamily(provider,id);
+  const name=geminiFamily||(remote?model?.label:model?.display_name)||id||'Model';
   spawnModelLabel.textContent=compactSpawnModelLabel(name);
-  const info=effortsForModel(provider,selModel);
-  const effort=effectiveSpawnEffort(provider,selModel);
-  const harness=provider&&model&&SpawnPicker.harnesses(provider,model).find(h=>h.id===selHarness);
-  const description=[name,!geminiFamily&&model?.id!==name?model?.id:'',spawnModelMark.title,harness?.label,effort].filter(Boolean).join(' · ');
+  const harness=remote?remoteSpawnRoute():provider&&model&&SpawnPicker.harnesses(provider,model).find(h=>h.id===selHarness);
+  const efforts=(remote?harness:effortsForModel(provider,selModel))?.efforts||[];
+  const effort=remote?spawnRemoteEffort:effectiveSpawnEffort(provider,selModel);
+  const description=[name,!geminiFamily&&id!==name?id:'',spawnModelMark.title,remote&&model?.provider_label,harness?.label,effort].filter(Boolean).join(' · ');
   spawnModelButton.title=description;spawnModelButton.setAttribute('aria-label','Model and effort: '+description);
-  spawnPips.hidden=!info.efforts?.length;
-  const index=info.efforts?.indexOf(effort)??-1;
-  const lit=index<0?0:info.efforts.length===1?5:1+Math.round(index*4/(info.efforts.length-1));
+  spawnPips.hidden=!efforts.length;
+  const index=efforts.indexOf(effort);
+  const lit=index<0?0:efforts.length===1?5:1+Math.round(index*4/(efforts.length-1));
   [...spawnPips.children].forEach((pip,i)=>pip.classList.toggle('on',i<lit));
 }
 let spawnWorkspaceCheck;
@@ -15349,11 +16139,8 @@ function updateSpawnAvailability(){
   const computerNotice=computerReason?'Computer use: '+computerReason:'';
   const egoCatalog=spawnEgoCatalog();
   const ego=!spawnTools.hidden&&spawnBrowserMode==='ego';
-  const egoMissing=ego&&(!spawnBrowserAuth
-    ||(spawnBrowserAuth==='public'&&!egoCatalog.public_profile)
-    ||(spawnBrowserAuth==='login'&&!(egoCatalog.login_profiles||[]).length));
-  const egoNotice=egoMissing?(spawnBrowserAuth==='login'
-    ?'Set a login profile in Settings.':'Set the public profile in Settings, or choose Sign in.'):'';
+  const egoNotice=ego?egoChoiceNotice(egoCatalog,spawnBrowserAuth,spawnBrowserProfile):'';
+  const egoMissing=Boolean(egoNotice);
   const workspaceDenied=spawnWorkspaceDenied(provider);
   const workspaceNotice=workspaceDenied?'This connection cannot launch in that folder. Choose an allowed workspace.':'';
   const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
@@ -15374,7 +16161,8 @@ function updateSpawnAvailability(){
   spawnBrowserSettings.disabled=busy;
 }
 spawnModelSearch.addEventListener('input',()=>{
-  if(selFamily==='local'){
+  if(spawnRemoteMode())renderRemoteModels(true);
+  else if(selFamily==='local'){
     try{spawnViewerStorage?.setItem(SPAWN_SEARCH_STORAGE_KEY,spawnModelSearch.value);}catch(_){}
     renderLocalModels();
   }else renderModels();
@@ -15389,8 +16177,10 @@ function sizeSpawnTask(){
   if(spawnOpenSheet)positionSpawnSheet(spawnOpenSheet,spawnOpenChip);
 }
 spawnModelButton.addEventListener('click',()=>{
-  toggleSpawnSheet(spawnModelSheet,spawnModelButton,spawnModelSearchField.hidden?
-    providerTabs.querySelector('[aria-pressed="true"]:enabled')||modelChoices.querySelector('button'):spawnModelSearch);
+  const focus=providerTabs.hidden?
+    modelChoices.querySelector('input[type=radio]:checked:enabled')||modelChoices.querySelector('input[type=radio]:enabled'):
+    !spawnModelSearchField.hidden?spawnModelSearch:providerTabs.querySelector('[aria-pressed="true"]:enabled');
+  toggleSpawnSheet(spawnModelSheet,spawnModelButton,focus||modelChoices.querySelector('button'));
   moveSpawnMarker(providerTabs,spawnProviderMarker);
   moveSpawnMarker(spawnHarnesses,spawnHarnessMarker);
 });
@@ -15438,55 +16228,39 @@ function splitOverflowModels(provider){
   };
   return {current:models.filter(m=>!older(m)),older:models.filter(older)};
 }
-function renderModels(){
-  const provider=providerById(selProvider)||{models:[]};
-  const models=(provider.models||[]).filter(model=>(model.locality||provider.locality||'cloud')!=='local');
-  if(!spawnChooseAgain&&(!selModel||!models.some(model=>model.id===selModel))){
-    selModel=(models.find(model=>model.default)||models[0])?.id||null;
-  }
+function renderSpawnModelRows(current,older,query,{selected,addModel,matches}){
   modelChoices.replaceChildren();
-  const query=spawnModelSearch.hidden?'':spawnModelSearch.value.trim().toLowerCase();
-  const go=provider.id==='opencode-go';
-  const rows=SpawnPicker.displayModels(provider,models,selModel);
-  const {current,older}=go?{current:rows,older:[]}:splitOverflowModels({...provider,models:rows});
-  const addModel=(parent,model)=>{
-    const label=document.createElement('label');label.className='model-choice';
-    const input=document.createElement('input');
-    input.type='radio';input.name='spawnModel';input.value=model.id;input.checked=model.id===selModel;
-    input.addEventListener('change',()=>{
-      selModel=model.id;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
-      saveSpawnDraft();
-    });
-    const name=document.createElement('span');name.className='model-choice-name';name.textContent=model.pickerLabel||(go&&model.display_name)||model.id;
-    label.append(input,name);
-    const harnesses=go?SpawnPicker.harnesses(provider,model):[];
-    input.disabled=go&&!harnesses.some(h=>h.available);
-    if(input.disabled){
-      label.classList.add('unavailable');
-      const reason=document.createElement('span');reason.className='model-choice-note';
-      reason.textContent=SpawnPicker.unavailableReason(harnesses[0]);label.append(reason);
-    }
-    label.title=[name.textContent,go&&model.id!==name.textContent?model.id:'',model.badge].filter(Boolean).join(' · ');
-    parent.appendChild(label);
-  };
   if(query){
-    const matches=[...current,...older].filter(model=>(model.variantIds||[model.id,...(go&&model.display_name?[model.display_name]:[])]).some(id=>id.toLowerCase().includes(query)));
-    matches.forEach(model=>addModel(modelChoices,model));
-    if(!matches.length){
-      const empty=document.createElement('p');empty.className='spawn-empty';empty.textContent='No models found. Try another name.';
+    const found=[...current,...older].filter(matches);
+    found.forEach(model=>addModel(modelChoices,model));
+    if(!found.length){
+      const empty=document.createElement('p');empty.className='spawn-empty';
+      empty.textContent='No models found. Try another name.';
       modelChoices.append(empty);
     }
   }else{
     current.forEach(model=>addModel(modelChoices,model));
     if(older.length){
       const fold=document.createElement('details');fold.className='model-overflow';
-      fold.open=older.some(model=>model.id===selModel);
-      const summary=document.createElement('summary');summary.textContent=`More models (${older.length})`;
+      fold.open=older.some(selected);
+      const summary=document.createElement('summary');summary.textContent='More models ('+older.length+')';
       const list=document.createElement('div');list.className='model-choices';
       fold.append(summary,list);modelChoices.appendChild(fold);
       older.forEach(model=>addModel(list,model));
     }
   }
+}
+function renderModels(){
+  const provider=providerById(selProvider)||{models:[]};
+  const models=(provider.models||[]).filter(model=>(model.locality||provider.locality||'cloud')!=='local');
+  if(!spawnChooseAgain&&(!selModel||!models.some(model=>model.id===selModel))){
+    selModel=(models.find(model=>model.default)||models[0])?.id||null;
+  }
+  renderModelRows(provider,SpawnPicker.displayModels(provider,models,selModel),selModel,model=>{
+    selModel=model.id;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
+    saveSpawnDraft();
+  });
+  const go=provider.id==='opencode-go';
   if(go&&!models.length&&provider.model_error&&provider.model_error!=='discovery_required'){
     const status=document.createElement('p');status.className='spawn-empty';
     status.textContent='OpenCode Go models are unavailable.';
@@ -15498,6 +16272,54 @@ function renderModels(){
     modelChoices.append(retry);
   }
 }
+function renderModelRows(provider,rows,selected,select,remote=false){
+  const key=model=>remote?model.index:model.id;
+  modelChoices.replaceChildren();
+  const query=spawnModelSearch.hidden?'':spawnModelSearch.value.trim().toLowerCase();
+  const go=!remote&&provider.id==='opencode-go';
+  const {current,older}=['local','opencode-go',null].includes(provider.id)?{current:rows,older:[]}:splitOverflowModels({...provider,models:rows});
+  const addModel=(parent,model)=>{
+    const label=document.createElement('label');label.className='model-choice';
+    const input=document.createElement('input');
+    input.type='radio';input.name='spawnModel';input.value=String(key(model));input.checked=key(model)===selected;
+    input.addEventListener('change',()=>select(model));
+    const name=document.createElement('span');name.className='model-choice-name';name.textContent=model.pickerLabel||(go&&model.display_name)||model.id;
+    label.append(input,name);
+    if(remote&&model.note){
+      const note=document.createElement('span');note.className='model-choice-note';note.textContent=model.note;label.append(note);
+    }
+    const harnesses=go?SpawnPicker.harnesses(provider,model):[];
+    input.disabled=go&&!harnesses.some(h=>h.available);
+    if(input.disabled){
+      label.classList.add('unavailable');
+      const reason=document.createElement('span');reason.className='model-choice-note';
+      reason.textContent=SpawnPicker.unavailableReason(harnesses[0]);label.append(reason);
+    }
+    label.title=[name.textContent,(remote||go)&&model.id!==name.textContent?model.id:'',model.badge].filter(Boolean).join(' · ');
+    parent.appendChild(label);
+  };
+  if(query){
+    const matches=[...current,...older].filter(model=>{
+      const terms=remote?[model.id,model.pickerLabel,model.note]:model.variantIds||[model.id,go&&model.display_name];
+      return terms.some(term=>term&&term.toLowerCase().includes(query));
+    });
+    matches.forEach(model=>addModel(modelChoices,model));
+    if(!matches.length){
+      const empty=document.createElement('p');empty.className='spawn-empty';empty.textContent='No models found. Try another name.';
+      modelChoices.append(empty);
+    }
+  }else{
+    current.forEach(model=>addModel(modelChoices,model));
+    if(older.length){
+      const fold=document.createElement('details');fold.className='model-overflow';
+      fold.open=older.some(model=>key(model)===selected);
+      const summary=document.createElement('summary');summary.textContent=`More models (${older.length})`;
+      const list=document.createElement('div');list.className='model-choices';
+      fold.append(summary,list);modelChoices.appendChild(fold);
+      older.forEach(model=>addModel(list,model));
+    }
+  }
+}
 /* The telemetry's per-model effort list wins over the provider's; an empty
    per-model list means "send no effort, let the CLI decide". */
 function effortsForModel(provider,model){
@@ -15506,7 +16328,9 @@ function effortsForModel(provider,model){
   if(harness&&Object.hasOwn(harness,'efforts')){
     if(harness.efforts!==null)return {
       efforts:Array.isArray(harness.efforts)&&harness.efforts.length?harness.efforts:null,
-      fallback:harness.default_effort||null,source:harness.effort_source||'unknown'};
+      // Dynamic Local inherits the runtime setting until a level is selected.
+      fallback:Number.isInteger(selected.url_index)?null:harness.default_effort||null,
+      source:harness.effort_source||'unknown'};
     // An unreported harness falls to the model's declared list only; a model
     // with no list must not inherit the provider-level guess.
     if(!Object.hasOwn(selected,'efforts'))return {efforts:null,fallback:null,source:'unknown'};
@@ -15684,7 +16508,7 @@ function renderAgentStrip(){
       if(selScientist)spawnAdjective.focus({preventScroll:true});
     });
     const img=document.createElement('img');
-    img.src=`/telemetry/portrait?v=3&name=${encodeURIComponent(scientist)}&hi=1`;
+    img.src=localPortraitUrl(scientist,{v:3,hi:true});
     img.alt='';img.loading='lazy';
     img.onerror=()=>{
       const initial=document.createElement('span');initial.className='cp-fallback';initial.textContent=scientist[0];
@@ -15749,7 +16573,7 @@ function updateNameCard(){
     spawnFreeAdjectives.forEach(adjective=>{
       const option=document.createElement('option');option.value=adjective;adjOptions.appendChild(option);
     });
-    ncPortrait.src=`/telemetry/portrait?v=3&name=${encodeURIComponent(selScientist)}&hi=1`;
+    ncPortrait.src=localPortraitUrl(selScientist,{v:3,hi:true});
     const name=composedName(),collide=!spawnToolsRemote()&&spawnTaken.has(name.toLowerCase());
     ncName.textContent=name;ncName.classList.toggle('collide',collide);
   }
@@ -15825,7 +16649,7 @@ function spawnDraftSelection(){
     helper:spawnHelper.disabled?null:spawnHelper.value,
     tools:spawnTools.hidden?null:spawnToolSwitches.map(control=>control.getAttribute('aria-checked')==='true'),
     computerMode:spawnTools.hidden?null:spawnComputerMode,
-    ...(providerById(selProvider)?.relayed&&spawnComputerChosen?{computerChosen:true}:{}),
+    ...(spawnComputerChosen?{computerChosen:true}:{}),
     browserMode:spawnTools.hidden?null:spawnBrowserMode,
     browserChosen:!spawnTools.hidden&&spawnBrowserChosen,
     browserAuth:spawnTools.hidden?null:spawnBrowserAuth,
@@ -15931,7 +16755,9 @@ function openSpawnModal({from=document.getElementById('newAgentBtn').getBounding
   sizeSpawnTask();
   // A fresh form needs its catalog rendered even if the same tab already has it.
   spawnCatalogSignature=null;
+  const revision=spawnFormRevision;
   loadSpawnCatalog().then(()=>{
+    if(spawnRemoteMode()||!spawnOverlay.classList.contains('on')||revision!==spawnFormRevision)return;
     if(selFamily==='local'){restoreSpawnModelSearch();renderLocalModels();}
     updateNameCard();
   });
@@ -15969,6 +16795,8 @@ function spawnPayloadFromForm(){
     harness:selHarness&&SpawnPicker.harnessKey(selHarness)!==legacyHarness?selHarness:null,
     helper_model:!spawnHelper.disabled?spawnHelper.value:null,
     ...spawnToolOptions(),
+    ...(!spawnApproval.hidden&&SpawnPicker.harnessKey(selHarness)==='dsh'&&!spawnToolsRemote()
+      ?{dsh_approval_mode:spawnApprovalMode.value}:{}),
     model:selModel,
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
@@ -16044,7 +16872,7 @@ function flySpawnPortrait(name,origin){
     const bendX=dx/2+(dy>0?120:-120),bendY=Math.min(0,dy)-140;
     const flyer=document.createElement('img');
     flyer.className='spawn-flyer';flyer.alt='';flyer.setAttribute('aria-hidden','true');
-    flyer.src='/telemetry/portrait?v=3&hi=1&name='+encodeURIComponent(name);
+    flyer.src=localPortraitUrl(name,{v:3,hi:true});
     flyer.style.left=origin.x+'px';flyer.style.top=origin.y+'px';
     document.body.append(flyer);
     const frames=Array.from({length:25},(_,index)=>{
@@ -16112,6 +16940,9 @@ async function submitSpawn(event){
   if(spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||syncSpawnCodexAccount()||(selScientist&&!spawnAdjective.value.trim()))return;
   const p=providerById(selProvider),model=selectedSpawnModel();
   if(!p||!model||!SpawnPicker.harnesses(p,model).some(h=>h.id===selHarness&&h.available)||spawnExplicitEffortMissing(p,selModel))return;
+  if(!spawnTools.hidden&&spawnBrowserMode==='ego'&&egoChoiceNotice(spawnEgoCatalog(),spawnBrowserAuth,spawnBrowserProfile)){
+    updateSpawnAvailability();return;
+  }
   const payload=spawnPayloadFromForm();
   const validationError=validateSpawnPayload(payload,spawnTaken);
   if(validationError){
@@ -16786,7 +17617,7 @@ function refusalLabel(code){
 const STEER_DETAIL_WORDING={
   'pane-missing':'the pane is gone',
   'editor-missing':'the editor process is not visible',
-  'turn-ended':'the turn already finished',
+  'turn-ended':'the terminal does not confirm an active turn that can accept this message',
   'screen-busy':'the message box is showing a menu or a partial draft',
   'editor-hidden':'a dialog or prompt is covering the message box',
   'shell-mode':'Claude is in shell mode',
@@ -17089,6 +17920,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           continue;
         }
         if(readerApproval?.question(target)){
+          if(options.voice||options.sticker){problem='Use Reader for approvals';continue;}
           if(options.pendingPrompt){problem='Terminal changed';continue;}
           if(documentQuote){problem='Remove the document quote before answering this question';continue;}
           if(records.length===1&&!entries.length)status=await readerApproval.answerDraft(target,record.draft);
@@ -17102,7 +17934,12 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(entries.length){
           try{
             const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
-            paths=await OrreryPromptAttachments.upload(selection,entries);
+            if(options.sticker){
+              for(const entry of entries){
+                if(!valid())throw new Error('Terminal or recipient changed');
+                paths.push(...await OrreryPromptAttachments.upload({...selection,sourceVersion:entry.sourceVersion},[entry]));
+              }
+            }else paths=await OrreryPromptAttachments.upload(selection,entries);
           }catch(error){
             logUnroutedPrompt(record.name,'attachment-failed');
             problem=error.message||'Attachment unavailable';
@@ -17128,6 +17965,10 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(formatted&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
         receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries,records.length===1&&!options.pendingPrompt);
         const onLate=late=>{
+          if(options.sticker){
+            if(late.status==='accepted'||late.status==='sent')options.onStickerAccepted?.();
+            return;
+          }
           if(options.pendingPrompt){options.pendingPrompt(late);return;}
           if(!manageDraft)return;
           if(records.length!==1||(late.status!=='accepted'&&late.status!=='sent'))return;
@@ -17142,7 +17983,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(!steerTarget&&records.length===1&&NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program)
           &&currentAgentNamed(target.session)?.act_state==='work'&&nativeQueueText(text))message.mode='queue';
         let reply=await requestComposerInput(target,message,onLate);
-        if(!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
+        if(!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
           const recovered=await recoverComposerTarget(record,target,connection,stillValid);
           if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
             target=recovered;
@@ -17174,7 +18015,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       }finally{
         if(status!=='accepted')receipt?.cancel();
         results.push({...record,status,reason,detail,steer:Boolean(steerTarget),receipt,problem,originalPath,queueAction});
-        releaseComposerTarget(record.name);
+        releaseComposerTarget(record.name,connection);
       }
     }
     const sent=results.filter(result=>result.status==='accepted');
@@ -17224,10 +18065,520 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   }
   return manageDraft?undefined:results;
 }
-function releaseComposerTarget(name){
+function releaseComposerTarget(name,connection){
   const wasDetached=composerAttaching.get(name);
-  if(composerAttaching.delete(name)&&activeSession()!==name&&
-     !splitSessions.includes(name)&&pendingJump!==name)detachSession(name,wasDetached);
+  if(composerAttaching.delete(name)&&connection===socket&&activeSession()!==name&&
+     !splitSessions.includes(name)&&pendingJump!==name){
+    if(!wasDetached)(connection.releasedComposerTargets??=new Set()).add(name);
+    detachSession(name,wasDetached);
+  }
+}
+// Bundled faces use the same preference in each sticker renderer. Only a
+// custom portrait needs a thumbnail, once when the stack is presented.
+async function stickerPortrait(name){
+  if(bundledPortraitName(name))return {};
+  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),2000);
+  try{
+    const res=await fetch(localPortraitUrl(name,{v:4,hi:true}),{signal:abort.signal});
+    if(!res.ok||res.headers.get('content-type')?.split(';')[0]!=='image/png')return {};
+    const bitmap=await createImageBitmap(await res.blob());
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=64;
+    try{canvas.getContext('2d').drawImage(bitmap,0,0,64,64);}finally{bitmap.close();}
+    return {face:canvas.toDataURL('image/png').split(',')[1]};
+  }catch{return {};}finally{clearTimeout(timer);}
+}
+async function sendStickerReply({session:name,pin,text,question,files,onStickerAccepted}){
+  const agent=currentAgentNamed(name);
+  // A local sticker identifies its author by name. Only instance scope
+  // guarantees that the name cannot also refer to a different project.
+  if(rosterMailScope==='project')return {status:'cutover',
+    ...(pin===undefined&&agent?.name===name?await stickerPortrait(name):{})};
+  if(rosterMailScope!=='instance'||soloSession||!agent||agent.name!==name||remoteTabs.has(name))
+    return {status:'unavailable'};
+  const {mail_instance_id,mail_agent_id,created}=agent;
+  const allowed=stickerDestinationAvailable(name)&&!recipientRefusal(agent)&&
+    (created||(mail_instance_id&&Number.isSafeInteger(mail_agent_id)));
+  const vocabulary=composerVocabulary(name);
+  // The existing roster identifies a single pane even with no tab open.
+  // Fresh wire IDs already include the host's target revision. A legacy
+  // pane can move, so its session ID and creation time must match too.
+  const connection=socket&&(socket.stickerEpoch??=crypto.randomUUID());
+  const route=(paneId,sessionId,start)=>{
+    if(!connection||!paneId)return null;
+    const fresh=paneId.startsWith('fresh-');
+    if(!fresh&&(!sessionId||!start||start!==created))return null;
+    return JSON.stringify([name,mail_instance_id,mail_agent_id,created,vocabulary.program,
+      paneId,fresh?null:sessionId,fresh?null:start]);
+  };
+  const catalog=()=>{
+    const row=availableSessions.get(name);
+    if(!row||row.windows!==1)return null;
+    if(row.mail_instance_id!=null&&
+       (row.mail_instance_id!==mail_instance_id||row.mail_agent_id!==mail_agent_id))return null;
+    return route(row.paneId,row.sessionId,row.created);
+  };
+  const unique=panes=>panes.length===1?namedComposerTarget(name):null;
+  const endpoint=t=>t?.incarnation&&t.session===name?route(t.paneId,t.tmuxSessionId,t.tmuxSessionCreated):null;
+  const signature=(t,epoch=connection,bridge=t?.incarnation)=>{
+    const id=endpoint(t);
+    return id&&id+':'+JSON.stringify([epoch,bridge,t.tmuxSessionId,t.tmuxSessionCreated]);
+  };
+  const waiting=t=>currentAgentNamed(name)?.act_state==='ask'||readerApproval?.waiting?.().has(name)||
+    Boolean(t&&readerApproval?.question(t));
+  const shown=panesInSession(name),target=unique(shown);
+  const key=shown.length?signature(target):catalog();
+  // The native editor probes a replacement cockpit before sharing a draft.
+  // Give it the stable route separately. Only matches() validates the original pin.
+  if(pin===undefined)return {...(allowed&&key&&!waiting(target)?{status:'ready',pin:key,route:target?endpoint(target):key}:{status:'unavailable'}),...await stickerPortrait(name)};
+  if(!allowed)return {status:'unavailable'};
+  if(!key||typeof pin!=='string')return {status:'changed'};
+  // Only a reconnect can replace the bridge generation. Rebuild the old
+  // signature with today's agent, pane and tmux identity before accepting it.
+  const matches=t=>{
+    const id=endpoint(t);
+    if(!id)return false;
+    if(id===pin)return catalog()===pin;
+    if(signature(t)===pin)return true;
+    if(!pin.startsWith(id+':'))return false;
+    try{
+      const [epoch,bridge]=JSON.parse(pin.slice(id.length+1));
+      return Boolean(epoch&&bridge&&epoch!==connection&&signature(t,epoch,bridge)===pin);
+    }catch{return false;}
+  };
+  if(target ? !matches(target) : pin!==key&&!pin.startsWith(key+':'))return {status:'changed'};
+  if(waiting(target))return {status:'approval'};
+  if(promptBusy||promptFiles.pending||heldPrompt)return {status:'busy'};
+  if(typeof text!=='string'||typeof question!=='string'||!question.trim()||/[\r\n]/u.test(question)||
+     !Array.isArray(files)||files.length>5||(!text.trim()&&!files.length)||new Set(files.map(f=>f?.path)).size!==files.length||
+     files.some(f=>typeof f?.path!=='string'||!/^\/[^/\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*$/u.test(f.path)||
+       typeof f.sourceVersion!=='string'||!/^-?[0-9]{1,20}(?::[0-9]{1,20}){4}$/.test(f.sourceVersion))||
+     /[\x00-\x08\x0b-\x1f\x7f]/u.test(text)||inspectPrompt(text,vocabulary))return {status:'invalid'};
+  const entries=files.map(({path,sourceVersion})=>({path,sourceVersion,name:path.split('/').pop(),kind:'file'}));
+  const record={name,mail_instance_id,mail_agent_id,created,vocabulary,draft:text,target};
+  let approval=false;
+  const valid=current=>{
+    approval=waiting(current);
+    return rosterMailScope==='instance'&&!approval&&matches(current)&&
+      signature(unique(panesInSession(name)))===signature(current)&&sameRecipient(record,current);
+  };
+  const compose=body=>'[Sticker] '+question+'\n\n'+body;
+  const [result]=await sendPreparedPrompt([record],text,compose,valid,entries,true,null,null,
+    {manageDraft:false,quiet:true,sticker:true,onStickerAccepted});
+  // A guarded key was withheld after paste. Keep the same duplicate-send lock as unknown.
+  if(result?.status==='unknown'&&result.reason==='screen-changed-before-key')
+    return {status:'screen-changed-before-key'};
+  if(approval)return {status:'approval'};
+  return {status:result?.status||'unknown'};
+}
+// Resolve only from the authenticated display. Never substitute a selected tab,
+// a locally forwarded note, or a name-only terminal commit.
+function peerStickerRoute(sender,senderId){
+  if(!Number.isSafeInteger(senderId)||senderId<=0)return null;
+  const {error,key,agent,machine,id}=peerStickerTarget({peerSender:sender});
+  if(error||soloSession||!agent)return null;
+  const aid=agent.agent_id??agent.mail_agent_id;
+  const matches=value=>value===senderId||value===String(senderId);
+  // The roster machine key joins rows. Only the Mail instance identifies the relay target.
+  if(!matches(aid)||!machine.id||agent.machine_id!==machine.id||machine.mail_instance_id!==id||
+     agent.mail_instance_id!==id||!validMailInstanceId(id)||
+     (agent.mail_agent_id!=null&&!matches(agent.mail_agent_id)))return null;
+  return {tab:{key,name:agent.name,machine:machine.slug,machineName:machine.slug,agent},
+    identity:JSON.stringify([sender,id,senderId,programForRecord(agent)])};
+}
+function validMailInstanceId(value){
+  return typeof value==='string'&&/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(value);
+}
+async function peerStickerPin(sender,senderId,origin){
+  const route=peerStickerRoute(sender,senderId);
+  if(!route||(origin!==undefined&&route.tab.agent.mail_instance_id!==origin))return null;
+  const session=await acquireRemoteTerminalSession(route.tab,false,undefined,{signedAgentId:senderId});
+  if(session.mode!=='mobile_input'||typeof session.epoch!=='string'||!session.epoch||
+     typeof session.revision!=='string'||!session.revision||
+     peerStickerRoute(sender,senderId)?.identity!==route.identity)return null;
+  return {...route,session,pin:JSON.stringify([route.identity,session.epoch,session.revision])};
+}
+async function sendPeerSticker(record,text,files){
+  if(files.length||!text.trim()||remoteTextRefusal(text))return 'invalid';
+  if(record.sending)return 'busy';
+  if(record.finished)return 'changed';
+  record.sending=true;
+  try{
+    const original=await record.peerPin;
+    if(!original)return 'unavailable';
+    let current;
+    try{current=await peerStickerPin(record.peerSender,record.senderId,record.syncOrigin);}catch{return 'unavailable';}
+    if(!current)return 'unavailable';
+    if(current.pin!==original.pin)return 'changed';
+    const valid=()=>stickerRecords.get(record.requestId)===record&&
+      peerStickerRoute(record.peerSender,record.senderId)?.identity===original.identity;
+    if(!valid())return 'changed';
+    if(current.tab.agent.act_state==='ask')return 'approval';
+    const result=await relayRemotePrompt(current.tab,{draft:text,session:current.session,
+      referencePrefix:'[Sticker] '+record.question+'\n\n',stickerGuard:valid});
+    if(result.ok){
+      record.finished=true;
+      try{result.receipt.publish(1);}catch{}
+      return 'accepted';
+    }
+    if(result.lost||result.drafted){record.finished=true;return 'unknown';}
+    return 'refused';
+  }finally{record.sending=false;}
+}
+async function macPeerStickerReply(p){
+  const record=stickerRecords.get(p.requestId);
+  if(!record?.verifiedPeer||!record.peerSender||record.peerSender!==p.peerSender||
+     (record.displayQuestion??record.question)!==p.question)return {status:'unavailable'};
+  const original=await record.peerPin;
+  if(!original)return {status:'unavailable'};
+  if(p.pin===undefined)return {status:'ready',pin:original.pin,route:original.pin};
+  if(p.pin!==original.pin)return {status:'changed'};
+  const status=await sendPeerSticker(record,p.text,p.files);
+  if(record.finished)forgetSticker(record.requestId);
+  return {status};
+}
+const stickerRecords=new Map();
+// Native windows survive reconnects and reloads. Keep the original pin
+// for this WebView session only. Never probe a new pin on reply.
+const stickerStorageKey=id=>'orrery.sticker.v1.'+id;
+function forgetSticker(id){
+  stickerRecords.delete(id);
+  try{sessionStorage.removeItem(stickerStorageKey(id));}catch{}
+}
+const stickerMaskOff=()=>({active:false,blocked:false,users:[],hosts:[],words:[],hideLocations:false});
+async function syncStickerDemo(invoke=appInvoke()){
+  if(!invoke)return;
+  if(!OrreryDemo?.on){
+    try{await invoke('sticker_demo',{demo:stickerMaskOff()});}catch{}
+    return;
+  }
+  let config=null;
+  try{config=await stickerDemoMask();}catch{}
+  try{await invoke('sticker_demo',{demo:config||stickerMaskBlocked()});}catch{}
+}
+async function receiveStickerProbe({nonce}){
+  const target=socket;
+  if(!target||typeof nonce!=='string'||!/^[a-f0-9]{64}$/.test(nonce))return;
+  let result=null;
+  try{result=await appInvoke()('sticker_probe');}catch{} // Older native app.
+  if(target!==socket||target.readyState!==WebSocket.OPEN)return;
+  const idle=result?.idle_seconds;
+  const state=result?.status==='app_offline'?{status:'app_offline'}:
+    {idle_seconds:Number.isFinite(idle)&&idle>=0?idle:null};
+  target.send(JSON.stringify({type:'sticker-probe-result',nonce,...state}));
+}
+// Keep Int64 values as JSON text across the webview boundary.
+const stickerChecks=new Map(),closedStickerKeys=new Set();
+function stickerSync(action,sync,operation_id){
+  const target=socket;
+  if(!target||target.readyState!==WebSocket.OPEN)return Promise.resolve('unknown');
+  return new Promise(resolve=>{
+    const ticket=crypto.randomUUID();
+    const done=status=>{
+      clearTimeout(timer);
+      stickerChecks.delete(ticket);
+      resolve(target===socket?status:'unknown');
+    };
+    const timer=setTimeout(()=>done('unknown'),9500);
+    stickerChecks.set(ticket,done);
+    try{target.send(JSON.stringify({type:'sticker-sync',ticket,action,sync,operation_id}));}
+    catch{done('unknown');}
+  });
+}
+async function closeSyncedSticker(key){
+  closedStickerKeys.add(key);
+  for(const record of stickerRecords.values()){
+    if(record.syncKey===key)forgetSticker(record.requestId);
+  }
+  if(closedStickerKeys.size>256)closedStickerKeys.delete(closedStickerKeys.values().next().value);
+  try{await appInvoke()('sticker_sync',{action:'close',key});}catch{}
+}
+async function reconcileStickers(target){
+  const invoke=appInvoke();
+  if(!invoke)return;
+  attemptedStickerReceipts.set(target,new Set());
+  try{
+    const stored=await invoke('sticker_sync',{action:'scan',key:null});
+    if(Array.isArray(stored))await flushStickerReceipts();
+    for(const {key,sync} of stored||[]){
+      if(target!==socket)return;
+      const status=await stickerSync('check',sync);
+      if(target!==socket)return;
+      if(status==='closed')await closeSyncedSticker(key);
+      else if(status==='pending'&&!closedStickerKeys.has(key))await invoke('sticker_sync',{action:'restore',key});
+    }
+  }catch{} // Older native shells have no synchronized pending cards.
+}
+async function registerStickerMain(target){
+  const invoke=appInvoke();
+  if(!invoke||target!==socket)return;
+  await syncStickerDemo(invoke);
+  if(target!==socket)return;
+  for(let attempt=0;attempt<2;attempt++){
+    let registration=null;
+    try{registration=await invoke('sticker_registration_token');}catch{return;}
+    if(target!==socket||target.readyState!==WebSocket.OPEN)return;
+    if(registration&&typeof registration.boot==='string'&&typeof registration.token==='string'&&
+       registration.boot&&registration.token){
+      target.send(JSON.stringify({type:'sticker-register',probe:true,boot:registration.boot,token:registration.token}));
+      return;
+    }
+  }
+}
+const stickerMaskBlocked=()=>({active:true,blocked:true,users:[],hosts:[],words:[],hideLocations:false});
+async function stickerDemoMask(){
+  if(!OrreryDemo?.on)return null;
+  try{
+    const response=await fetch('/telemetry/identity',{cache:'no-store'});
+    if(!response.ok)return stickerMaskBlocked();
+    const identity=await response.json();
+    if(!identity||!Array.isArray(identity.users)||!Array.isArray(identity.hosts))
+      return stickerMaskBlocked();
+    const extra=OrreryDemo.parseWords?OrreryDemo.parseWords(new URLSearchParams(location.search).get('mask')||''):[];
+    const words=[...new Set([...(OrreryDemo.storedWords?.()||[]),...extra])];
+    return {active:true,blocked:false,users:identity.users,hosts:identity.hosts,words,
+      hideLocations:Boolean(OrreryDemo.storedLocations?.())};
+  }catch{return stickerMaskBlocked();}
+}
+function stickerLocalInstances(agent){
+  const ids=new Set();
+  if(typeof agent?.mail_instance_id==='string'&&agent.mail_instance_id)ids.add(agent.mail_instance_id);
+  try{
+    const snap=peekPeerSnapshot();
+    const localMachine=Array.isArray(snap?.machines)?snap.machines.find(m=>m&&m.isLocal):null;
+    if(typeof localMachine?.mail_instance_id==='string'&&localMachine.mail_instance_id)
+      ids.add(localMachine.mail_instance_id);
+  }catch{}
+  return ids;
+}
+function stickerSenderIsLocal(agent,sender){
+  const instance=typeof sender?.instance==='string'?sender.instance:'';
+  return Boolean(instance&&stickerLocalInstances(agent).has(instance));
+}
+function stickerForwardedFrom(sender){
+  const agentPart=(String(sender?.name||'Peer').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,32)||'Peer');
+  const machinePart=(String(sender?.instance||'peer').replace(/[^A-Za-z0-9_.:-]/g,'-').slice(0,64)||'peer');
+  return `${agentPart}@${machinePart}`;
+}
+async function stickerDisplayRequest(record,agent,sender){
+  const demo=Boolean(OrreryDemo?.on);
+  const maskText=value=>typeof value==='string'&&demo&&OrreryDemo?.mask?OrreryDemo.mask(value):value;
+  const mask=await stickerDemoMask();
+  const canMask=mask&&!mask.blocked;
+  if(record.local===false){
+    const forwardedFrom=record.verifiedPeer?sender.name+'@'+sender.peer_label:
+      record.neutral?'Sticker@local':stickerForwardedFrom(sender);
+    const item={id:record.requestId,
+      text:demo&&!canMask?maskText(record.question):record.question,
+      forwardedFrom};
+    if(record.detail)item.detail=demo&&!canMask?maskText(record.detail):record.detail;
+    const request={
+      requestId:record.requestId,
+      agent:null,
+      verifiedPeer:record.verifiedPeer,
+      title:demo?maskText(forwardedFrom):forwardedFrom,
+      items:[item],
+      replyReady:false,
+      attachmentsEnabled:false,
+    };
+    if(demo&&mask)request.mask=mask;
+    return request;
+  }
+  const {provider}=providerPresentation(agent||{});
+  const item={id:record.requestId,eventID:'sticker:moment:v1',eventTime:record.receivedAt,
+    text:demo&&!canMask?maskText(record.question):record.question};
+  if(record.detail)item.detail=demo&&!canMask?maskText(record.detail):record.detail;
+  const displayName=maskText(agent?.name||record.agent);
+  const request={
+    requestId:record.requestId,
+    agent:agent?.name||record.agent,
+    provider:provider&&provider.asset?provider.asset:undefined,
+    title:displayName,
+    items:[item],
+    replyReady:true,
+    replyRoute:record.route,
+    attachmentsEnabled:false,
+  };
+  if(demo){
+    request.displayAgent=displayName;
+    if(mask)request.mask=mask;
+  }
+  if(record.portrait)request.face=record.portrait;
+  return request;
+}
+async function receiveStickerDisplay(msg){
+  const target=socket;
+  const requestId=msg&&typeof msg.request==='string'?msg.request:'';
+  const nonce=msg&&typeof msg.nonce==='string'?msg.nonce:'';
+  const internalId='s'+String(nonce||'').toLowerCase().slice(0,32);
+  const fail=error=>{
+    forgetSticker(internalId);
+    if(target&&target===socket&&target.readyState===WebSocket.OPEN)
+      target.send(JSON.stringify({type:'sticker-show-failed',request:requestId,nonce,error:String(error||'display_failed')}));
+  };
+  if(!requestId||!/^[0-9a-f]{64}$/i.test(nonce)||!msg.sender||typeof msg.sender.name!=='string'||
+     typeof msg.question!=='string'||!msg.question.trim()||(msg.detail!=null&&typeof msg.detail!=='string')){
+    fail('invalid');return;
+  }
+  const verifiedPeer=Object.hasOwn(msg.sender,'peer_label');
+  const wideId=(Number.isInteger(msg.sender.id)&&!Number.isSafeInteger(msg.sender.id))||
+    (msg.sync&&typeof msg.sender.id==='string'&&/^[1-9][0-9]{15,18}$/.test(msg.sender.id));
+  if(verifiedPeer&&((!wideId&&!Number.isSafeInteger(msg.sender.id))||msg.sender.id<0||msg.sender.instance!==''||
+     !/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(msg.sender.name)||
+     typeof msg.sender.peer_label!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(msg.sender.peer_label))){
+    fail('invalid');return;
+  }
+  const agent=verifiedPeer?null:currentAgentNamed(msg.sender.name);
+  if(!verifiedPeer&&(!agent||(Number.isInteger(msg.sender.id)&&agent.mail_agent_id!==msg.sender.id&&agent.agent_id!==msg.sender.id))){
+    fail('unknown_sender');return;
+  }
+  const local=!verifiedPeer&&!wideId&&stickerSenderIsLocal(agent,msg.sender);
+  // Rust, windows, replies and close use this display-scoped id. The Mail
+  // request id is used only in the shown/show-failed acknowledgement, so a
+  // stale native window from before a backend restart cannot capture a new
+  // sender's sticker when both happen to use the same request id.
+  const record={id:internalId,requestId:internalId,mailRequest:requestId,nonce,
+    neutral:!verifiedPeer&&Boolean(wideId||msg.sync)&&!local,
+    verifiedPeer,agent:msg.sender.name,question:msg.question,detail:msg.detail||'',pin:null,portrait:'',local,
+    receivedAt:new Date().toISOString()};
+  if(verifiedPeer){
+    record.senderId=msg.sender.id;
+    record.syncOrigin=msg.syncOrigin;
+    record.peerSender=msg.sender.name+'@'+msg.sender.peer_label;
+    // Pin in parallel with display so relay latency cannot delay the shown ACK.
+    record.peerPin=peerStickerPin(record.peerSender,record.senderId,record.syncOrigin)
+      .then(route=>route&&({identity:route.identity,pin:route.pin})).catch(()=>null);
+  }
+  if(local){
+    try{
+      const state=await sendStickerReply({session:agent.name});
+      if(state&&typeof state.pin==='string')record.pin=state.pin;
+      if(typeof state?.route==='string')record.route=state.route;
+      if(state&&typeof state.face==='string')record.portrait=state.face;
+    }catch{}
+  }
+  if(target!==socket)return;
+  const invoke=appInvoke();
+  let shown=null;
+  if(invoke){
+    // Mac dismissal is local to the helper. Bound retained peer proofs to
+    // the bridge's receipt limit without a cleanup timer or a new listener.
+    if(verifiedPeer){
+      const peers=Array.from(stickerRecords.values()).filter(r=>r.verifiedPeer);
+      if(peers.length>=256)forgetSticker(peers[0].requestId);
+    }
+    stickerRecords.set(internalId,record);
+    if(local&&record.pin){
+      try{
+        sessionStorage.setItem(stickerStorageKey(internalId),JSON.stringify({
+          requestId:internalId,agent:record.agent,question:record.question,pin:record.pin,
+          mailRequest:requestId,nonce}));
+      }catch{} // In-memory replies still work when storage is unavailable.
+    }
+    try{
+      const request=await stickerDisplayRequest(record,agent,msg.sender);
+      if(msg.sync){
+        if(closedStickerKeys.has(msg.syncKey)){fail('closed');return;}
+        request.sync=msg.sync;
+        record.syncKey=msg.syncKey;
+      }
+      if(verifiedPeer)record.displayQuestion=request.items[0].text;
+      // A blocked Demo display may contain placeholders. Only the native
+      // pending store needs the original question for a later restart.
+      const original=request.mask?.blocked?{text:record.question,detail:record.detail||null}:null;
+      shown=await invoke('sticker_show',{request,original});
+      if(msg.sync&&closedStickerKeys.has(msg.syncKey))await closeSyncedSticker(msg.syncKey);
+    }
+    catch(error){shown={status:'display_failed',error:String(error||'')};}
+  }else shown={status:'display_failed',error:'unavailable'};
+  if(target!==socket)return;
+  if(shown&&shown.status==='shown'){
+    if(target.readyState===WebSocket.OPEN)
+      target.send(JSON.stringify({type:'sticker-shown',request:requestId,nonce}));
+    // Windows starts Reader-only. Mac probes the same proof over its editor
+    // socket. Neither display acknowledgment waits for the peer.
+    if(verifiedPeer&&shown.windowLabel){
+      void record.peerPin.then(proof=>{
+        if(proof&&target===socket&&stickerRecords.get(internalId)===record&&
+           peerStickerRoute(record.peerSender,record.senderId)?.identity===proof.identity)
+          return invoke('sticker_peer_ready',{requestId:internalId});
+      }).catch(()=>{}); // A closed card must never be recreated.
+    }
+  }else{
+    fail(shown?.status==='unconfirmed'?'unconfirmed':shown?.error||'display_failed');
+  }
+}
+function stickerReplyRecord(payload){
+  if(!payload)return null;
+  const id=payload.requestId||String(payload.id);
+  if(stickerRecords.has(id))return stickerRecords.get(id);
+  if(typeof id!=='string'||!/^s[0-9a-f]{32}$/.test(id))return null;
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(stickerStorageKey(id)));
+    if(saved?.requestId===id&&typeof saved.agent==='string'&&typeof saved.question==='string'&&
+       typeof saved.pin==='string')return saved;
+  }catch{}
+  return null;
+}
+async function receiveStickerReply(payload){
+  const p=payload||{};
+  // The desktop retains only the original stable route across restarts.
+  // Never probe by name to replace a missing or obsolete destination.
+  const record=stickerReplyRecord(p)??(typeof p.route==='string'&&p.route?
+    {requestId:p.requestId,agent:p.agent,question:p.question,pin:p.route}:null);
+  const text=typeof p.text==='string'?p.text:'';
+  const files=Array.isArray(p.files)?p.files:[];
+  const report=async status=>{
+    const invoke=appInvoke();
+    if(invoke)try{await invoke('sticker_reply_result',{
+      requestId:record?record.requestId:(typeof p.requestId==='string'?p.requestId:''),
+      id:p.id,status});}catch{}
+  };
+  let status=record?'invalid':'unavailable';
+  if(record&&files.length===0){
+    if(record.verifiedPeer){
+      if(stickerRecords.get(p.requestId)===record&&p.id===p.requestId)
+        status=await sendPeerSticker(record,text,files);
+    }else if(typeof record.pin!=='string')status='unavailable';
+    else{
+      try{
+        const result=await sendStickerReply({session:record.agent,pin:record.pin,text,
+          question:record.question,files:[],onStickerAccepted:()=>report('accepted')});
+        status=result&&typeof result.status==='string'?result.status:'unknown';
+      }catch{status='unknown';}
+    }
+  }
+  await report(status);
+  return status;
+}
+const attemptedStickerReceipts=new WeakMap();
+async function flushStickerReceipts(){
+  const target=socket;
+  if(!target||target.readyState!==WebSocket.OPEN)return;
+  if(!attemptedStickerReceipts.has(target))attemptedStickerReceipts.set(target,new Set());
+  const attempted=attemptedStickerReceipts.get(target);
+  try{
+    const invoke=appInvoke();
+    const receipts=await invoke('sticker_sync',{action:'receipts',key:null});
+    for(const {action,sync,operation_id} of receipts){
+      if(target!==socket||target.readyState!==WebSocket.OPEN)return;
+      if(!operation_id||attempted.has(operation_id)||!['reply','dismiss'].includes(action))continue;
+      attempted.add(operation_id);
+      if(await stickerSync(action,sync,operation_id)==='closed'){
+        await invoke('sticker_sync',{action:'ack',key:operation_id});
+        attempted.delete(operation_id);
+      }
+    }
+  }catch{}
+}
+function receiveStickerClosed(payload){
+  const p=payload||{};
+  if(p.reason==='sync')return flushStickerReceipts();
+  const record=stickerReplyRecord(p);
+  if(!record)return;
+  forgetSticker(record.requestId);
+  if(socket&&socket.readyState===WebSocket.OPEN)
+    socket.send(JSON.stringify({type:'sticker-closed',request:record.mailRequest,nonce:record.nonce}));
 }
 function readRemoteEntryBase64(file){
   return new Promise((resolve,reject)=>{
@@ -17237,12 +18588,17 @@ function readRemoteEntryBase64(file){
     reader.readAsDataURL(file);
   });
 }
-async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null,size=null}={}){
+async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null,size=null,identity=null,signedAgentId=null}={}){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
+  const strict=identity!==null||signedAgentId!==null;
   let capability=cap;
   if(!capability||wantsSteer){
+    const capHeaders={
+      ...(wantsSteer?{'X-Orrery-Steer':'1','X-ORRERY-Mobile-Steer':'1'}:{}),
+      ...(strict?{'X-ORRERY-Mobile-Instance-Identity':'1'}:{}),
+    };
     const getRes=await fetch(base+'/view/terminal',{
-      headers:wantsSteer?{'X-Orrery-Steer':'1','X-ORRERY-Mobile-Steer':'1'}:{},
+      headers:capHeaders,
       cache:'no-store',signal,
     });
     const payload=await getRes.json().catch(()=>null);
@@ -17253,14 +18609,27 @@ async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefine
     if(getRes.ok&&(typeof payload?.epoch==='string'||payload?.enabled===false))capability=payload;
   }
   if(capability?.enabled===false)throw Object.assign(new Error(`Remote terminal input is disabled on ${tab.machineName}.`),{code:'input_disabled',status:403});
+  const supportsInstanceIdentity=capability?.supported==='fresh-managed-pane'||
+    (capability?.supported==='legacy-managed-pane'&&capability.instance_identity===true);
+  if(strict&&(!supportsInstanceIdentity||capability.enabled!==true||
+     typeof capability.epoch!=='string'||!capability.epoch||capability.ok===false))throw Error('Fresh terminal required');
   if(typeof capability?.epoch!=='string')return {mode:'direct'};
   const targetsBody={epoch:capability.epoch,name:tab.name};
   const inst=tab.agent?.mail_instance_id,aid=tab.agent?.agent_id??tab.agent?.mail_agent_id;
-  if(capability.supported==='fresh-managed-pane'&&typeof inst==='string'&&/^[a-f0-9]{32}$/.test(inst)&&Number.isInteger(Number(aid))){
+  if(identity){
+    const current=voicePeerIdentity(tab);
+    if(!current||current.mail_instance_id!==identity.mail_instance_id||current.mail_agent_id!==identity.mail_agent_id)
+      throw Error('Peer changed');
+    Object.assign(targetsBody,identity);
+  }else if((capability.supported==='fresh-managed-pane'||(strict&&supportsInstanceIdentity))&&
+           validMailInstanceId(inst)&&Number.isInteger(Number(aid))){
     targetsBody.mail_instance_id=inst;targetsBody.mail_agent_id=Number(aid);
   }
+  if(signedAgentId!==null&&(peerAgentId(aid)!==signedAgentId||!targetsBody.mail_instance_id||
+     targetsBody.mail_agent_id!==signedAgentId))throw new Error('Peer identity unavailable.');
+  const targetHeaders={'Content-Type':'application/json',...(strict?{'X-ORRERY-Mobile-Instance-Identity':'1'}:{})};
   const tRes=await fetch(base+'/view/terminal/targets',{
-    method:'POST',headers:{'Content-Type':'application/json'},
+    method:'POST',headers:targetHeaders,
     body:JSON.stringify(targetsBody),cache:'no-store',signal,
   });
   const tPayload=await tRes.json().catch(()=>null);
@@ -17268,8 +18637,13 @@ async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefine
     const code=tPayload?.error||(tRes.status===503?'mobile_relay_unavailable':'input_target_unavailable');
     throw Object.assign(new Error(remoteRelayErrorMessage(code,tRes.status,tab,tPayload)),{code,status:tRes.status});
   }
-  const choice=tPayload.targets[0].choice;
-  return previewRemoteTerminalSession(tab,{mode:'mobile_input',epoch:capability.epoch,choice,cap:capability},signal,{size});
+  const choice=tPayload.targets[0]?.choice;
+  const session={mode:'mobile_input',epoch:capability.epoch,choice,cap:capability,identity,
+    signedAgentId,instance:inst};
+  if(strict&&(tPayload.ok===false||tPayload.epoch!==capability.epoch||tPayload.targets.length!==1||tPayload.truncated!==false||
+     typeof choice!=='string'||!choice||!matchesPeerTarget(tab,session,tPayload.targets[0])))
+    throw Error('Ambiguous peer target');
+  return previewRemoteTerminalSession(tab,session,signal,{size});
 }
 async function previewRemoteTerminalSession(tab,session,signal,{size=null,page=null}={}){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
@@ -17286,6 +18660,9 @@ async function previewRemoteTerminalSession(tab,session,signal,{size=null,page=n
     const code=pPayload?.error||(pRes.status===503?'mobile_relay_unavailable':'preview_unavailable');
     throw Object.assign(new Error(remoteRelayErrorMessage(code,pRes.status,tab,pPayload)),{code,status:pRes.status});
   }
+  if((session.identity||session.signedAgentId!=null)&&(pPayload.ok===false||pPayload.epoch!==epoch||pPayload.target.choice!==choice||
+     typeof pPayload.target.revision!=='string'||!matchesPeerTarget(tab,session,pPayload.target)))
+    throw Error('Peer preview changed');
   return {...session,revision:pPayload.target.revision,previewText:pPayload.text,expiresAt:requestedAt+28000,
     alternate:size&&!page?pPayload.alternate===true:session.alternate,
     page:page&&pPayload.snapshot?pPayload:null};
@@ -17327,24 +18704,29 @@ function remoteQueueRequest(base,session,action,text){
   return fetch(base+'/view/terminal/queue',{method:'POST',headers:{'Content-Type':'application/json'},
     cache:'no-store',body:JSON.stringify(body)});
 }
-async function relayRemotePrompt(tab,{draft,entries=[],wantsSteer=false,documentQuote=null,session=null,vocabulary=null,validateLines=true,allowQueue=false}={}){
+async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],wantsSteer=false,documentQuote=null,session=null,vocabulary=null,validateLines=true,allowQueue=false,stillValid=null,identity=null,stickerGuard=null}={}){
   const vocab=vocabulary||{program:programForRecord(tab.agent),key:'program='+programForRecord(tab.agent)};
   let receipt=null,committed=false,response=null,payload=null,responseReceived=false,queueAction=null;
   try{
     const active=session||await acquireRemoteTerminalSession(tab,wantsSteer);
+    if(identity&&(active.mode!=='mobile_input'||active.identity!==identity||!active.epoch||!active.revision||
+       !stillValid||allowQueue||wantsSteer))throw Error('Fresh terminal required');
+    if(stickerGuard&&(active.mode!=='mobile_input'||active.signedAgentId==null||entries.length||!stickerGuard()))
+      throw new Error('Peer target changed.');
     const paths=entries.length?await uploadRemoteAttachments(tab,entries,active):[];
     const claude=vocab.program==='claude';
-    const references=paths.map(path=>(claude?'@':'')+path).join('\n')+(claude&&paths.at(-1)?.startsWith('./')?' ':'');
-    const plain=readerReply?.compose('')||'';
+    // Close Claude's @file picker before Enter, including absolute mobile paths.
+    const references=paths.map(path=>(claude?'@':'')+path).join('\n')+(claude&&paths.length?' ':'');
     const rawBody=[wantsSteer?draft.trim():draft,references].filter(Boolean).join('\n\n');
     const formatted=documentQuote?OrreryConversationDocument.formatQuote(documentQuote,rawBody):null;
     if(documentQuote&&!formatted)throw new Error('The quote and input do not fit');
-    const bodyText=formatted?formatted.prefix+rawBody:(plain+rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
-    const displayText=formatted?formatted.prefix+draft:plain+draft;
+    const bodyText=formatted?formatted.prefix+rawBody:(referencePrefix+rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
+    const displayText=formatted?formatted.prefix+draft:referencePrefix+draft;
     if(validateLines){
       const refusal=remoteTextRefusal(bodyText);
       if(refusal)throw Object.assign(new Error(refusal),{code:'input_text_invalid'});
     }
+    if(stillValid&&!stillValid())throw Error('Recipient changed');
     receipt=trackPrompt({session:tab.key},bodyText,displayText,entries,true);
     const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
     const steerHeaders=wantsSteer?{'X-Orrery-Steer':'1','X-ORRERY-Mobile-Steer':'1'}:{};
@@ -17372,6 +18754,12 @@ async function relayRemotePrompt(tab,{draft,entries=[],wantsSteer=false,document
         body:JSON.stringify({epoch:active.epoch,choice:active.choice,revision:active.revision,text:bodyText,...(wantsSteer?{mode:'steer'}:{})}),
       });
       const prepPayload=await prepRes.json().catch(()=>null);
+      if(stillValid&&!stillValid())throw Error('Recipient changed');
+      if(stickerGuard&&!stickerGuard())throw Error('Peer target changed.');
+      if((identity||stickerGuard)&&(!prepRes.ok||prepPayload?.ok===false||prepPayload?.state!=='prepared'||prepPayload.epoch!==active.epoch||
+         !prepPayload.intent||!prepPayload.confirmation||prepPayload.text!==bodyText||
+         prepPayload.target?.choice!==active.choice||prepPayload.target.revision!==active.revision||
+         !matchesPeerTarget(tab,active,prepPayload.target)))throw Error('Peer preparation refused');
       if(prepRes.status===404){
         const op=wantsSteer?'steer':'commit';
         committed=true;
@@ -17448,7 +18836,8 @@ async function sendRemoteTabPrompt(tab,{draft,entries,wantsSteer,documentQuote,b
   promptBusy=true;promptSteerPending=Boolean(wantsSteer);promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();
   promptRecipients.close();closeSlashMenu();hideRefusalNotice();
   try{
-    const result=await relayRemotePrompt(tab,{draft,entries,wantsSteer,documentQuote,vocabulary:vocab,validateLines:false,allowQueue:true});
+    const result=await relayRemotePrompt(tab,{draft,entries,wantsSteer,documentQuote,vocabulary:vocab,
+      referencePrefix:readerReply?.compose('')||'',validateLines:false,allowQueue:true});
     if(!result.ok)throw Object.assign(result.error instanceof Error?result.error:new Error(result.message),result);
     setRemoteTabStatus(tab,'remote','');
     hideUnconfirmedSend();hideRefusalNotice();
@@ -17524,7 +18913,7 @@ async function relayRemoteBatch(tabs,payload){
     return pending;
   }));
 }
-function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synthetic=false){
+function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synthetic=false,ownsDraft=true){
   const byName=new Map((Array.isArray(localResults)?localResults:[])
     .filter(result=>result&&result.name).map(result=>[result.name,result]));
   const expected=Array.isArray(localNames)?localNames:[...byName.keys()];
@@ -17557,7 +18946,7 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
     keepAddressees(entries);
     saveDraft();
   }else{
-    clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
+    if(ownsDraft)clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
     promptRecipients.set([]);
   }
   remoteResults.filter(result=>result.ok).forEach(result=>result.receipt?.publish(1,result.queueAction));
@@ -17593,10 +18982,11 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
   promptBusy=true;promptSteerPending=false;promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();
   promptRecipients.close();closeSlashMenu();hideRefusalNotice();
   try{
+    const referencePrefix=readerReply?.compose('')||'',referenceVersion=readerReply?.version??0;
     const references=entries.map(()=>'./.orrery-input-files/0.txt').join('\n');
     const plannedFor=tab=>{
       const raw=[draftForTab(tab),references].filter(Boolean).join('\n\n');
-      if(!documentQuote)return (readerReply?.compose('')||'')+raw;
+      if(!documentQuote)return referencePrefix+raw;
       const formatted=OrreryConversationDocument.formatQuote(documentQuote,raw);
       return formatted?formatted.prefix+raw:null;
     };
@@ -17615,11 +19005,12 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
         else sendable.push(tab);
       }
       const drafts=new Map(sendable.map(tab=>[tab.key,draftForTab(tab)]));
-      return relayRemoteBatch(sendable,{draft:remoteDraft,drafts,entries,documentQuote,allowQueue:tabs.length===1&&!records.length})
+      return relayRemoteBatch(sendable,{draft:remoteDraft,drafts,referencePrefix,entries,documentQuote,allowQueue:tabs.length===1&&!records.length})
         .then(results=>[...refused,...results]);
     })();
     const [localResults,remoteResults]=await Promise.all([localSend,remoteSend]);
-    finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic));
+    finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic),
+      (readerReply?.version??0)===referenceVersion);
   }finally{
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }
@@ -17868,6 +19259,7 @@ nativePromptWebview?.onDragDropEvent(({payload})=>{
   host.toggleAttribute('data-dragging',Boolean(over&&!promptBusy&&(payload.type==='enter'||payload.type==='over')));
   if(over&&payload.type==='drop')promptFiles.addPaths(payload.paths);
 }).catch(()=>{/* Browser drag events remain available. */});
+let refreshVoiceFold;
 const promptCard=OrreryPromptComposer.mount({
   input:promptInput,button:promptSendBtn,
   expandButton:document.getElementById('promptExpand'),resizeHandle:document.getElementById('promptResizeHandle'),
@@ -17878,6 +19270,7 @@ const promptCard=OrreryPromptComposer.mount({
     const names=promptRecipients.names;
     const changing=names.length?names.every(name=>pendingAgentAction(name)):Boolean(!remote&&pendingAgentAction(pane?.session||pendingStageSession));
     const pending=promptBusy||promptFiles.pending||changing;
+    refreshVoiceFold?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,sendTitle,
@@ -18180,8 +19573,8 @@ promptInput.addEventListener('blur',closeSlashMenu);
 // e.isComposing alone lets 確定 Enter leak into a send. Track composition
 // ourselves and swallow Enter for a short window after it ends.
 let promptComposing=false,promptComposedAt=0;
-promptInput.addEventListener('compositionstart',()=>{promptComposing=true;});
-promptInput.addEventListener('compositionend',()=>{promptComposing=false;promptComposedAt=Date.now();});
+promptInput.addEventListener('compositionstart',()=>{promptComposing=true;refreshVoiceFold?.();});
+promptInput.addEventListener('compositionend',()=>{promptComposing=false;promptComposedAt=Date.now();refreshVoiceFold?.();});
 promptInput.addEventListener('keydown',e=>{
   const imeActive=e.isComposing||e.keyCode===229||promptComposing||Date.now()-promptComposedAt<75;
   const sendKey=e.key==='Enter'&&!e.shiftKey;
@@ -18193,6 +19586,12 @@ promptInput.addEventListener('keydown',e=>{
     e.preventDefault();
     if(!promptSendMenu.hidden){closePromptSendMenu();return;}
     if(menuOpen){closeSlashMenu();return;}
+    if(refreshVoiceFold){
+      refreshVoiceFold();
+      const fold=document.getElementById('voiceFold');
+      (fold.hidden?document.getElementById('voiceTalk'):fold).focus({preventScroll:true});
+      return;
+    }
     if(promptRecipients&&typeof promptRecipients.hasRemote==='function'&&promptRecipients.hasRemote())return;
     sendInterrupt();return;
   }
@@ -18488,6 +19887,17 @@ const openMailFilePreview=(()=>{
 <script src="machine_resources.js"></script>
 <script src="local_inference.js"></script>
 <script>
+window.AGENTSTACK_DSH_ENABLED=false;
+async function loadLocalDeepSeekLogo(){
+  let response;
+  try{
+    response=await fetch('/telemetry/assets/deepseek.svg',{cache:'no-store',redirect:'error'});
+  }catch{return;}
+  if(response.status!==200||!/^image\/svg\+xml(?:;|$)/i.test(response.headers.get('Content-Type')))return;
+  window.AGENTSTACK_DSH_ENABLED=true;
+  renderRoster();
+}
+void loadLocalDeepSeekLogo();
 /* The Reader loads its view and starts history reads only when enabled. */
 const conversationView=(()=>{
   const key='oc-term-conversation-enabled',setting=document.getElementById('conversationEnabled');
@@ -18732,7 +20142,7 @@ const conversationView=(()=>{
         frame?.addEventListener('load',wrapFrame);wrapFrame();
       }
       instance=OrreryConversation.mountWorkspace({
-        source:remoteSource,
+        source:remoteSource,referenceSourceName,
         defaultView,
         initialOpen:name=>{
           const group=sessionGroups.get(name);
@@ -18788,12 +20198,29 @@ const conversationView=(()=>{
     if(event.key===key&&enabled())ensure();
   });
   if(enabled())ensure();
-  return Object.freeze({ready:ensure,open:async(name=null)=>{
+  return Object.freeze({ready:ensure,open:async(name=null,reader=true)=>{
     const view=await ensure();
-    if(view&&enabled()&&(!name||activeSession()===name))view.open();
+    if(name&&activeSession()!==name)return;
+    if(!view||!enabled()){
+      if(reader?.session===name)showToast('Reader is unavailable or disabled.',true);
+      return;
+    }
+    view.open();
+    if(reader?.session!==name||!view.openState(name))return;
+    if(!soloSession){
+      const win=window.__TAURI__?.window?.getCurrentWindow?.();
+      if(win){
+        try{await win.unminimize();await win.show();await win.setFocus();}catch(_){}
+      }
+    }
+    if(activeSession()===name&&view.openState(name)){
+      const found=await view.revealSticker(reader);
+      if(found===false&&activeSession()===name&&view.openState(name))
+        showToast('The original message is not available in this Reader.',true);
+    }
   },
     close:()=>instance&&instance.close(),refresh:()=>instance&&instance.refresh(),
-    openState:name=>instance?.openState(name)});
+    enabled,openState:name=>instance?.openState(name)});
 })();
 </script>
 </body>

@@ -323,7 +323,7 @@ def test_legacy_my_browser_notice_follows_the_selected_browser_mode():
     functions = '\n'.join(
         re.search(rf'^function {name}\([^\n]*\)\{{.*?^\}}', source, re.M | re.S).group()
         for name in ('defaultSpawnBrowserMode', 'spawnBrowserBlocked', 'personalBrowserReason',
-                     'updateSpawnAvailability')
+                     'egoChoiceNotice', 'updateSpawnAvailability')
     )
     result = node(functions + '''
       const selProvider='claude',selModel='fixture',selHarness='claude-code';
@@ -340,7 +340,7 @@ def test_legacy_my_browser_notice_follows_the_selected_browser_mode():
       const spawnTask={value:'Test task'},spawnStatus={},spawnSubmit={},spawnDiscardDraft={},spawnEgoNotice={};
       const spawnCatalog={},spawnChooseAgain=false,spawnProblem='',spawnFormIsBusy=()=>false;
       const syncSpawnCodexAccount=()=>false;
-      const spawnBrowserAuth='public',spawnAttempt=null,spawnShownDraft=null,selScientist='';
+      const spawnBrowserAuth='public',spawnBrowserProfile='fixture',spawnAttempt=null,spawnShownDraft=null,selScientist='';
       const defaultMode=defaultSpawnBrowserMode(modes,personal);
       let spawnBrowserMode;
       const selections=Object.fromEntries(modes.map(mode=>{

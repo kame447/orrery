@@ -166,9 +166,11 @@ pin は左 roster だけの機能です。右の mail rail や mini-orrery に�
 
 header の Settings の左にある `LEFT  CLAUDE 41%  CODEX 47%` の pill は、**アカウント単位の利用枠があとどれだけ残っているか**です。各 agent の `CTX`（その session の context の使用率）とは別物です。pill には provider ごとに、通常の枠のうち **残りが最も少ない window の %**（次の仕事を実際に縛る枠）を出します。
 
+残量が、リセットまで均等に使った場合の目安を3ポイント以上下回ると、残量の弧から目安の位置まで細い線が伸び、先端に点が付きます。古い値や目安を計算できない枠には表示しません。
+
 pill をクリックすると `Usage left` が開き、provider が返した window を円弧の dial で、reset までの時間つきで並べます。
 
-Settings の `Usage` で、Claude・Codex・OpenCode Go・DeepSeekなどのproviderごとに表示を切り替えられます。`LEFT` pillと`Usage left`の両方に反映され、非表示の選択はこのbrowserに保存されます。後から追加されたproviderは既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。$5以上や残高不明時の色は変えません。
+Settings の `Usage` で、Claude・Codex・OpenCode Go・DeepSeekなどのproviderごとに表示を切り替えられます。`LEFT` pillと`Usage left`の両方に反映され、非表示の選択はこのbrowserに保存されます。後から追加されたproviderは既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。残高が不明または取得できない場合はグレー、アカウントが利用できない場合はアンバーで表示します。
 
 - **Claude**: `5h`（5 時間の枠）、`7d`（週の枠）、モデル別の週の枠（`FABLE` など。サーバーが返したときだけ）
 - **Codex**: `5h`、`7d`。Spark などの名前付きの追加枠は `ADDITIONAL LIMIT` の下に分けて出し、pill の値には使いません。追加枠を全く使っていないときは `untouched · 5h / 7d at 100% left` の 1 行にまとめます
@@ -255,7 +257,7 @@ Reader アイコンをもう一度押すと閉じます。**Settings → Appeara
 
 全幅でも入力欄から送信できます。履歴を読むキーは端末に送られず、Enter または **SEND** で明示的に送ります。送信すると対象 pane の preview を閉じ、履歴は最新を追います。送信中に対象の端末や接続が変わった場合は中止して知らせます。送信後は、対象の履歴の末尾に「Sent → agent 名 · Awaiting record」の仮の行が現れ、対応する発言が記録されると置き換わります。これは agent が処理を確認したことを示すものではありません。照合できない場合は「Record not matched」と表示し、**Dismiss** で仮の行を閉じられます。`! cmd` の送信は、記録されたシェルのコマンドとも照合します。Claude Code が作業の途中で受け取って自分の queue に入れた prompt は、仮の行が「Queued」になります。Claude が turn の途中で読み込むと、会話の中のその位置に記録された発言として現れます。端末で編集するために queue から戻したときなどは「Removed from queue」と出て、**Dismiss** で閉じられます。
 
-発言の本文を選択すると **Reply with reference** が現れます。押すと、選んだ文章が元の入力欄の上に引用として付きます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。引用の **×（Remove reference）** は、入力した返信を残して引用だけを外します。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。別の agent や別セッションに切り替わった場合は、元の会話に戻るか参照を外すまで引用付きの送信を止めます。
+発言の本文を選択すると **Reply with reference** が現れます。押すと、選んだ文章が元の入力欄の上に引用として付きます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。引用の **×（Remove reference）** は、入力した返信を残して引用だけを外します。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。発言の引用は、別の agent のペインに切り替えたり、入力欄で `@` を使って宛先を選んだりしても残ります。手元と別の機械のどちらにも送れます。機械名が分かるときは、引用元を `agent@machine` と記します。ファイルや文書の引用は元の会話で送ってください。
 
 Codex の現在の端末表示から compact 中と確認できる間は、Reader 上部に **Compacting context…** と端末が報告した経過時間を表示します。過去の発言を読んでいても見え、完了・接続切断時に消えます。現在は Codex の既知の端末ステータスに対応しています。Claude Code が compact などで会話を新しい記録に移したときは、同じ会話と確かめて続きを表示します（移った先をたどる Telemetry の更新も要ります）。同じ内容と順序の snapshot を繰り返し受け取った場合は、メッセージのDOMを付け直さず、選択中の文章と開いた表示を保ちます。
 
@@ -560,6 +562,8 @@ mini-orrery（Mini graph）は、右の pane の上に、稼働中の agent と�
 | **Lineage** | 親を上、子を下に置いた系図。兄弟を詰めて、木を大きく描きます（親と子の間隔は全画面と同じ）。別のコンピューターで起動した子も同じ木に入ります |
 | **Focus** | 開いている agent と、親子と Mail の線で **Network depth**（1〜3 hop）以内につながる agent |
 | **Planetarium**（既定） | ORRERY Telemetry の network 図と同じ描き方で、Focus と同じ範囲の agent |
+
+**Planetarium** で agent をドラッグすると、その agent につながる線が強調され、直接つながっていない agent は薄くなります。離すと元に戻ります。全画面でも同じです。
 
 最初は **Planetarium** で表示します。**...** の **Mini graph view** で選んだ View はこの browser に保存され、次に開いたときも同じ View で表示します。
 
