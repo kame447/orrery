@@ -52,6 +52,7 @@ TEST_IDS = (
     "tests/test_mail_delivery_path_browser.py::test_mail_without_a_drawn_path_still_shows_the_arrival[True]",
     "tests/test_mail_delivery_path_browser.py::test_network_comet_tracks_a_clipped_and_offset_path_after_zoom",
     "tests/test_roster_bulk_reboot.py::test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure",
+    "tests/test_reader_text_size.py::test_narrow_viewport_reduces_the_whole_reader_scale",
 )
 
 
