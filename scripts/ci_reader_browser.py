@@ -53,6 +53,8 @@ TEST_IDS = (
     "tests/test_mail_delivery_path_browser.py::test_network_comet_tracks_a_clipped_and_offset_path_after_zoom",
     "tests/test_roster_bulk_reboot.py::test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure",
     "tests/test_reader_text_size.py::test_narrow_viewport_reduces_the_whole_reader_scale",
+    "tests/test_cockpit_idle_dom.py::test_reenabling_peer_preview_restores_unchanged_machines",
+    "tests/test_cockpit_idle_dom.py::test_search_poll_keeps_past_in_place_and_resume_focused",
 )
 
 
