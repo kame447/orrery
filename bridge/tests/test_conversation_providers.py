@@ -310,6 +310,7 @@ def test_claude_receipt_binding_frontend_matches_backend(tmp_path):
     for change in [
         {'history_receipt_ts': None}, {'history_receipt_ts': ''},
         {'history_receipt_ts': ' \t\r\n'}, {'history_receipt_ts': '\u3000\x1f'},
+        {'history_receipt_ts': '   '}, {'history_receipt_ts': '\u3000'},
         {'history_session_id': 'other'}, {'native_session_id': 'other'},
         {'transcript_path': '/fixture/other.jsonl'}, {'created': 200},
         {'history_binding': 'stale'}, {'name': 'OtherFixture'},
