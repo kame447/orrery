@@ -11233,22 +11233,23 @@ async function effortChangeAvailable(){
 }
 function effortInfoOf(agent){
   const levels=Array.isArray(agent?.efforts)&&agent.efforts.length?agent.efforts:null;
-  return {levels,value:typeof agent?.effort==='string'?agent.effort:null,
-    fallback:typeof agent?.effort_default==='string'?agent.effort_default:null,
-    live:agent?.effort_live===true,source:typeof agent?.effort_source==='string'?agent.effort_source:'unknown'};
+  const value=typeof agent?.effort==='string'?agent.effort:null;
+  const source=typeof agent?.effort_source==='string'?agent.effort_source:'unknown';
+  return {levels,value,source,unobserved:value===null&&!['default','pending','applied'].includes(source),
+    fallback:typeof agent?.effort_default==='string'?agent.effort_default:null,live:agent?.effort_live===true};
 }
 function effortController(agent){
   const info=effortInfoOf(agent);
   let state=effortControllers.get(agent.name);
   if(!state){state={name:agent.name,views:new Set(),saved:info.value,
-    requested:info.value};effortControllers.set(agent.name,state);}
+    requested:info.value,requestedUnobserved:info.unobserved,savedUnobserved:info.unobserved,unobserved:info.unobserved};effortControllers.set(agent.name,state);}
   state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
   if(!effortBusy.has(agent.name)&&performance.now()>(state.editingUntil||0)){
-    state.value=info.value;
+    state.value=info.value;state.unobserved=info.unobserved;
     // Both a pending request and a confirmed external change become the new
     // baseline for the dedupe, so a later revert to the old detent is sent.
-    state.requested=info.value;
-    if(info.source!=='pending')state.saved=info.value;
+    state.requested=info.value;state.requestedUnobserved=info.unobserved;
+    if(info.source!=='pending'){state.saved=info.value;state.savedUnobserved=info.unobserved;}
   }
   return state;
 }
@@ -11260,7 +11261,7 @@ function syncEffortViews(name){
   const state=effortControllers.get(name);if(!state)return;
   for(const view of state.views){
     if(!view.host.isConnected){state.views.delete(view);continue;}
-    view.setValue(state.value);
+    view.setValue(state.value,state.unobserved);
     view.setDisabled(!state.live,effortReason(state));
   }
 }
@@ -11268,8 +11269,8 @@ function mountEffort(host,agent,compact){
   const state=effortController(agent);
   state.peer=agent.peerModel||null;
   const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
-    compact,disabled:!state.live,reason:effortReason(state),
-    onChange:value=>{state.value=value;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
+    compact,disabled:!state.live,reason:effortReason(state),unobserved:state.unobserved,
+    onChange:value=>{state.value=value;state.unobserved=false;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
     onCommit:value=>commitEffort(state.name,value)});
   if(!view)return null;
   view.host=host;state.views.add(view);
@@ -11288,7 +11289,7 @@ async function commitEffort(name,value){
   // The slider preview (state.value) has already changed in onChange. Send
   // only when the release value differs from the last requested value, so a
   // drag sends once and a pending value can be reverted.
-  if(value===state.requested)return;
+  if(value===state.requested&&!state.requestedUnobserved)return;
   const previous=state.saved;
   effortBusy.add(name);
   try{
@@ -11303,13 +11304,13 @@ async function commitEffort(name,value){
       result=await postBulkAgentAction('session-action',{
         session:name,action:'effort',value,api,expected:effortExpected(agent)});
     }
-    state.value=result.value??value;
-    state.requested=state.value;
+    state.value=result.value??value;state.unobserved=false;
+    state.requested=state.value;state.requestedUnobserved=false;
     if(result.pending===true){
       // Keep the chosen value on the slider until the plugin acknowledges it.
       state.source='pending';
     }else{
-      state.saved=state.value;
+      state.saved=state.value;state.savedUnobserved=false;
     }
     syncEffortViews(name);
     const label=OrreryDemo.mask(name);
@@ -11318,7 +11319,7 @@ async function commitEffort(name,value){
     showToast(effective!==null?`${label} will use ${effective} from the next request.${pending}`
       :`${label} will use the adapter default from the next request.${pending}`,false);
   }catch(error){
-    state.value=previous;
+    state.value=previous;state.unobserved=state.savedUnobserved;
     syncEffortViews(name);
     showToast(OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim()),true);
   }finally{effortBusy.delete(name);}
