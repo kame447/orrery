@@ -131,6 +131,20 @@ def test_verified_unobserved_launch_is_visible_but_not_actionable():
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_unobserved_launch_requires_unknown_category_in_roster_and_graph():
+    html = COCKPIT.read_text(encoding="utf-8")
+    graph = (ROOT / "orrery_view.js").read_text(encoding="utf-8")
+    script = "\n".join([
+        re.search(r"function isUnobservedNativeAgent\(agent\)\{.*?\n\}", html, re.DOTALL).group(0),
+        re.search(r"function stateOf\(agent\)\{.*?\n\}", graph, re.DOTALL).group(0),
+        "const rows=['unknown','agent'].map(category=>({category,running:null,native_launch_unended:true}));",
+        "console.log(JSON.stringify(rows.map(a=>[isUnobservedNativeAgent(a),stateOf(a)==='status unobserved'])));",
+    ])
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert json.loads(done.stdout) == [[True, True], [False, False]]
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_a_new_unobserved_launch_is_kept_but_an_old_row_is_not_replaced_by_it():
     html = COCKPIT.read_text(encoding="utf-8")
     functions = [re.search(r"function " + name + r"\([^\n]*\)\{.*?\n\}", html, re.DOTALL).group(0)
