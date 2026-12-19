@@ -179,7 +179,7 @@ def test_initial_mail_history_status_only_shows_explicit_instance_refusal():
         calls=calls,
     )
     assert result["unavailable"] == dict(
-        tag=[False, "Mail history unavailable: instance could not be verified", ""],
+        tag=[False, "Mail history was unavailable at startup (unverified instance)", ""],
         mail=unchanged["mail"], calls=calls,
     )
 

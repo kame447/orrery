@@ -14437,7 +14437,7 @@ async function showMailConfigurationState(){
     if(!noProject&&!unknownInstance)return;
     const tag=document.getElementById('mailTag');
     if(tag){
-      tag.textContent=unknownInstance?'Mail history unavailable: instance could not be verified':'Mail project is not configured';
+      tag.textContent=unknownInstance?'Mail history was unavailable at startup (unverified instance)':'Mail project is not configured';
       if(!unknownInstance)tag.title=tag.textContent;
       tag.hidden=false;
     }
