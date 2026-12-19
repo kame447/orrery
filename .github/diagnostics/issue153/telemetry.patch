@@ -1,0 +1,15 @@
+diff --git a/tests/test_dashboard_exit_wrapper.py b/tests/test_dashboard_exit_wrapper.py
+index f64fb00c707cd1f8b30cba1fda1eb0cc62985e51..fd4d0de825c75815b49d1415f9a184416c45e191 100644
+--- a/tests/test_dashboard_exit_wrapper.py
++++ b/tests/test_dashboard_exit_wrapper.py
+@@ -236,6 +236,10 @@
+     runtime = server._MODE_API["runtime_tmux_api"]()
+     assert not result["ok"] and sent == []
+     assert result["error"] == runtime[expected], result
++    if os.environ.get("ORRERY_TEST_EXPORT_EXIT_REFUSAL") == "1":
++        case = {"EXIT_DRAFT_PRESENT": "draft", "EXIT_VIEW_OPEN": "view"}.get(expected)
++        if case is not None:
++            print("exit-contract:" + json.dumps({"case": case, "result": result}))
+ 
+ 
+ def test_exit_model_picker_diagnostic_requires_current_complete_menu():

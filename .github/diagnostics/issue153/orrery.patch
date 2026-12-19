@@ -1,0 +1,95 @@
+diff --git a/bridge/tests/test_roster_bulk_reboot.py b/bridge/tests/test_roster_bulk_reboot.py
+index d02c8bd6b214a8940bbf44620444fe252b7bae3f..18b4c61b5cd87e3d0a79871a86d960ea87d94f1f 100644
+--- a/bridge/tests/test_roster_bulk_reboot.py
++++ b/bridge/tests/test_roster_bulk_reboot.py
+@@ -131,6 +131,11 @@
+ 
+         def do_POST(self):
+             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
++            if self.path == '/api/exit' and body['session'] in state.get('exit_contract', {}):
++                reply = asyncio.run(_bridge_exit_refusal(
++                    body, self.headers, state['exit_contract'][body['session']]))
++                self.answer(json.loads(reply.body), reply.status)
++                return
+             if self.path != '/telemetry/session-action':
+                 answer = self.dashboard_write(self.path, body)
+                 if self.path == '/api/exit' and state.get('bulk_confirmed'):
+@@ -784,10 +789,66 @@
+     assert js("graphAction().textContent==='Fixture reviewer'")
+ 
+ 
++async def _bridge_exit_refusal(body, headers, result):
++    from contextlib import asynccontextmanager
++    from types import SimpleNamespace
++
++    from session_actions import ACTIONS_KEY, dashboard_request, desktop_exit
++
++    sends = []
++
++    @asynccontextmanager
++    async def fake_request(method, url, **options):
++        if method == 'GET':
++            assert url == 'http://telemetry.fixture/api/agents?scope=live'
++            payload = {'agents': [TOP | {'session_action_revision': 'b' * 64}]}
++            status = 200
++        else:
++            assert (method, url) == ('POST', 'http://telemetry.fixture/api/exit')
++            sends.append(options['json'])
++            payload, status = result, 400
++
++        async def read_json():
++            return payload
++
++        yield SimpleNamespace(status=status, ok=status < 400, json=read_json)
++
++    async def dashboard(path, payload=None, *, timeout):
++        return await dashboard_request(SimpleNamespace(request=fake_request),
++                                       'http://telemetry.fixture', lambda *_: None,
++                                       path, payload, timeout=timeout)
++
++    async def read_body():
++        return body
++
++    reply = await desktop_exit(SimpleNamespace(
++        headers=headers, content_length=len(json.dumps(body)), json=read_body,
++        app={ACTIONS_KEY: SessionActions(dashboard)},
++    ))
++    assert sends == [{'session': TOP['name'], 'expected_start': 'b' * 64}]
++    assert reply.status == 409
++    data = json.loads(reply.body)
++    assert data == {'ok': False, 'error': result['error'], 'stage': 'exit', 'stopped': False,
++                    'resume_confirmation_pending': False, 'session': TOP['name']}
++    return reply
++
++
+ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(roster):
+     js, wait, state = roster
+-    reason = 'An unsent input is still present. Save or clear it manually, then try Exit again.'
+-    state['failures'][('/api/exit', 'IndigoFixture')] = reason
++    contract_json = os.environ.get('ORRERY_TEST_EXIT_REFUSAL_JSON')
++    if contract_json:
++        contract = json.loads(contract_json)
++        refusal = contract['result']
++        prefixes = {'draft': 'An unsent input is still present.',
++                    'view': 'A status or selection screen is open.'}
++        assert set(refusal) == {'ok', 'error'} and refusal['ok'] is False
++        reason = refusal['error']
++        assert reason.startswith(prefixes[contract['case']])
++        state['exit_contract'] = {TOP['name']: refusal}
++        js("currentAgentNamed('IndigoFixture').session_action_revision='b'.repeat(64)")
++    else:
++        reason = 'An unsent input is still present. Save or clear it manually, then try Exit again.'
++        state['failures'][('/api/exit', 'IndigoFixture')] = reason
+     js("""
+       socket=null;clearTimeout(reconnectTimer);
+       send=()=>true;
+@@ -819,7 +880,8 @@
+     assert js("exitRequests") == [
+         {'body': {'session': 'CopperFixture', 'expected_start': 'a' * 64,
+                   'mail_instance_id': MAIL_INSTANCE, 'mail_agent_id': 17}, 'prefer': 'respond-async'},
+-        {'body': {'session': 'IndigoFixture'}, 'prefer': 'respond-async'},
++        {'body': {'session': 'IndigoFixture',
++                  **({'expected_start': 'b' * 64} if contract_json else {})}, 'prefer': 'respond-async'},
+     ]
+     js("exitGates.get('IndigoFixture')()")
+     wait("!pendingAgentExits.has('IndigoFixture')")

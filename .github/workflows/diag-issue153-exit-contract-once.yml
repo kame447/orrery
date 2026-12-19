@@ -1,0 +1,132 @@
+name: issue 153 exit contract (one shot)
+on:
+  push:
+    branches: [diag/issue153-exit-contract-once]
+permissions:
+  contents: read
+jobs:
+  contract:
+    if: github.repository == 'kame447/orrery' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.sha }}', path: payload, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: kame447/orrery, ref: 32f0e7ba45a88ee061897350606609263efb3952, path: orrery, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: kame447/orrery-telemetry, ref: e144feecdcac0baef130941f6e0b753607f6a869, path: telemetry, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12.16'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22.23.5'}
+      - name: Verify exact inputs and prepare temporary dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/issue153"
+          mkdir -m 700 "$D"
+          test "$(git -C payload rev-parse HEAD)" = "$GITHUB_SHA"
+          mv orrery telemetry "$D/"
+          check() {
+            local dir="$1" ref="$2" tree="$3" parents="$4" patch="$5" file="$6" candidate="$7"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$ref"
+            test "$(git -C "$dir" rev-parse 'HEAD^{tree}')" = "$tree"
+            test "$(git -C "$dir" cat-file -p HEAD | sed -n '1,/^$/s/^parent //p' | paste -sd' ' -)" = "$parents"
+            git -C "$dir" apply --check --index "$patch"
+            git -C "$dir" apply --index "$patch"
+            test "$(git -C "$dir" diff --cached --name-only)" = "$file"
+            test "$(git -C "$dir" write-tree)" = "$candidate"
+            printf '%s %s %s %s -> %s\n' "$file" "$ref" "$tree" "$parents" "$candidate" >> "$D/revisions.txt"
+          }
+          P="$GITHUB_WORKSPACE/payload/.github/diagnostics/issue153"
+          check "$D/orrery" 32f0e7ba45a88ee061897350606609263efb3952 \
+            910cb6edc1aa76fea73f27efe3160d5211335659 \
+            'e390ab905cf7d7444d1c5664eb58725467bbb07c 42f20e546907cc8c4e4a448335acc23b710ed919' \
+            "$P/orrery.patch" bridge/tests/test_roster_bulk_reboot.py ebc66b76cd2d9324df97682f7a3f8f64895676e1
+          check "$D/telemetry" e144feecdcac0baef130941f6e0b753607f6a869 \
+            002c5af7bc82493e009d19a9046aa28c04a29b47 \
+            'a77e304b7b04109d703b60e4070d2e77380328da d3131268c471a25fbda533436231a3f0ea4ec80c' \
+            "$P/telemetry.patch" tests/test_dashboard_exit_wrapper.py 6232c3d3e5c9231989c3074e14f248d7c018d60a
+          python3 -m venv "$D/op"
+          python3 -m venv "$D/tp"
+          "$D/op/bin/python" -m pip install -r "$D/orrery/bridge/requirements.txt" 'pytest==9.2.0'
+          "$D/tp/bin/python" -m pip install 'pytest==9.2.0' pytest-timeout -e "$D/telemetry/packages/agentstack_mail"
+      - name: Prove 2 producer results and exactly 5 browser cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          D="$RUNNER_TEMP/issue153"
+          O="$D/orrery"
+          T="$D/telemetry"
+          OP="$D/op/bin/python"
+          TP="$D/tp/bin/python"
+          mkdir -m 700 "$D/home" "$D/tmp" "$D/agentstack"
+          export HOME="$D/home" TMPDIR="$D/tmp" AGENTSTACK_HOME="$D/agentstack"
+          unset ORRERY_TEST_EXIT_REFUSAL_JSON ORRERY_TEST_EXPORT_EXIT_REFUSAL ORRERY_CDP_URL ORRERY_TEST_CDP_URL TMUX TMUX_PANE
+          gate() {
+            "$OP" - "$O/scripts/ci_reader_browser.py" "$@" <<'PY'
+          from pathlib import Path
+          import runpy, sys
+          verify = runpy.run_path(sys.argv[1])["verify_report"]
+          verify.__globals__["TEST_IDS"] = tuple(sys.argv[3:])
+          verify(Path(sys.argv[2]))
+          PY
+          }
+          p=tests/test_dashboard_exit_wrapper.py::test_exit_explains_captured_refusal_without_sending_keys
+          pd="$p[screen0-EXIT_DRAFT_PRESENT]"
+          pv="$p[screen1-EXIT_VIEW_OPEN]"
+          (cd "$T"; ORRERY_TEST_EXPORT_EXIT_REFUSAL=1 PYTHONPATH=.:packages/agentstack_mail/src \
+            "$TP" -m pytest -q -s --color=no -o junit_logging=no --junitxml="$D/producer.xml" \
+            "$pd" "$pv" > "$D/producer.stdout")
+          gate "$D/producer.xml" "$pd" "$pv"
+          "$OP" - "$D" <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          expected = {"draft": "An unsent input is still present.",
+                      "view": "A status or selection screen is open."}
+          matches = re.findall(r"^\.*exit-contract:(\{[^\n]+\})$",
+                               (root / "producer.stdout").read_text(), re.M)
+          assert len(matches) == 2
+          seen = {}
+          for text in matches:
+              item = json.loads(text)
+              assert set(item) == {"case", "result"} and item["case"] in expected
+              case, result = item["case"], item["result"]
+              assert case not in seen and set(result) == {"ok", "error"} and result["ok"] is False
+              assert isinstance(result["error"], str) and result["error"].startswith(expected[case])
+              seen[case] = item
+          assert set(seen) == set(expected)
+          for case, item in seen.items():
+              (root / f"{case}.json").write_text(json.dumps(item))
+          PY
+          export ORRERY_TEST_BROWSER_BIN="$(command -v google-chrome)" ORRERY_TEST_CDP_TIMEOUT=60
+          "$ORRERY_TEST_BROWSER_BIN" --version >> "$D/revisions.txt"
+          trap '"$O/scripts/test-browser.sh" stop' EXIT
+          cdp=$("$O/scripts/test-browser.sh" start)
+          [[ "$cdp" =~ ^ORRERY_TEST_CDP_URL=http://127[.]0[.]0[.]1:[0-9]+$ ]]
+          export ORRERY_TEST_CDP_URL="${cdp#ORRERY_TEST_CDP_URL=}" ORRERY_CDP_URL="${cdp#ORRERY_TEST_CDP_URL=}"
+          cd "$O/bridge"
+          f=tests/test_roster_bulk_reboot.py::
+          s="${f}test_bulk_exit_does_not_request_a_replacement_session_during_backend_wait"
+          q="${f}test_bulk_exit_results_do_not_confirm_timeout_or_same_name_replacement"
+          b="${f}test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure"
+          "$OP" -m pytest -q -rs -o junit_logging=no --junitxml="$D/safety.xml" "$s" "$q[timeout]" "$q[replacement]"
+          gate "$D/safety.xml" "$s" "$q[timeout]" "$q[replacement]"
+          for case in draft view; do
+            ORRERY_TEST_EXIT_REFUSAL_JSON="$(<"$D/$case.json")" \
+              "$OP" -m pytest -q -rs -o junit_logging=no --junitxml="$D/$case.xml" "$b"
+            gate "$D/$case.xml" "$b"
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: issue153-exact-junit
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/issue153/revisions.txt
+            ${{ runner.temp }}/issue153/producer.xml
+            ${{ runner.temp }}/issue153/safety.xml
+            ${{ runner.temp }}/issue153/draft.xml
+            ${{ runner.temp }}/issue153/view.xml
