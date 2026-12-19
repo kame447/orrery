@@ -102,6 +102,61 @@ def test_tabs_asking_at_the_same_time_share_one_dashboard_request():
     assert dash.asked == ["/api/graph?all=1&spawn_only=1"]
 
 
+def test_matching_inflight_peer_snapshots_share_only_the_pending_read():
+    route = "/telemetry/peer-snapshot"
+    upstream_route = "/api/peer-snapshot"
+    snapshot = {"version": 1, "configured": True, "machines": [{"id": "peer-fixture"}]}
+    started, release, both_at_bridge = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    arrivals = []
+
+    class PeerDashboard(FakeDashboard):
+        async def handle(self, request):
+            assert request.path_qs == upstream_route
+            self.asked.append(request.path_qs)
+            revision = len(self.asked)
+            if revision == 2:
+                started.set()
+                await release.wait()
+            return web.json_response(dict(snapshot, ts=revision))
+
+    dash = PeerDashboard()
+
+    def configure(backend):
+        @web.middleware
+        async def observe(request, handler):
+            arrivals.append((request.method, request.path_qs))
+            if len(arrivals) == 3:
+                both_at_bridge.set()
+            return await handler(request)
+
+        # Observe only after the existing own-page check; do not replace the handler.
+        backend.middlewares.append(observe)
+
+    async def scenario(get, *_):
+        assert await get(route) == (200, dict(snapshot, ts=1))
+        assert dash.asked == [upstream_route]
+
+        tasks = [asyncio.create_task(get(route))]
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            tasks.append(asyncio.create_task(get(route)))
+            await asyncio.wait_for(both_at_bridge.wait(), 2)
+            assert arrivals == [("GET", route)] * 3
+            assert dash.asked == [upstream_route] * 2
+            assert all(not task.done() for task in tasks)
+        finally:
+            release.set()
+            answers = await asyncio.gather(*tasks, return_exceptions=True)
+        assert answers == [(200, dict(snapshot, ts=2))] * 2
+        assert dash.asked == [upstream_route] * 2
+
+        assert await get(route) == (200, dict(snapshot, ts=3))
+        assert arrivals == [("GET", route)] * 4
+        assert dash.asked == [upstream_route] * 3
+
+    run(scenario, dash, configure=configure)
+
+
 def test_a_tab_that_asks_while_the_answer_is_on_its_way_gets_it_too():
     dash = FakeDashboard(delay=0.4)
 
