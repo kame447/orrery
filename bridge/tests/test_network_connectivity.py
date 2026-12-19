@@ -244,6 +244,48 @@ class NetworkConnectivityTests(unittest.TestCase):
         self.assertEqual(result["recent"], 0)
         self.assertEqual(result["lines"], [{"a": "A", "b": "B", "opacity": 0.2, "life": 0}])
 
+    def test_verified_mcp_mail_edges_keep_distinct_identities(self):
+        view = (BRIDGE / "orrery_view.js").read_text()
+        sync = section(view, "function syncMailHistory(){",
+                       "document.addEventListener('oc:mail-node-capability'")
+        result = run_js(sync + r"""
+          const miniViewport={clientWidth:320,clientHeight:260};
+          let historyRequest=null,historyTimer=null,externalMailGraphNodes=[],historyPairs=new Map();
+          const id='00000000-0000-4000-8000-000000000001';
+          const external=key=>({name:'FixtureMCP',node_kind:'external_mcp',mail_instance_id:id,mail_agent_id:key});
+          const terminal={name:'FixtureMCP',category:'agent',running:true};
+          const observer={name:'FixtureObserver',category:'agent',running:true};
+          const edge={source:'FixtureMCP',target:'FixtureObserver',count:1};
+          async function inspect(nodes, agents){
+            liveAgents=agents;
+            historyTimer=null;reply={nodes,edges:[edge]};
+            syncMailHistory();
+            for(let i=0;i<25&&historyRequest;i++)await Promise.resolve();
+            if(historyRequest)throw Error('fixture did not settle');
+            const seen=externalMailGraphNodes.map(row=>({key:row.name,id:row.mailNodeTarget.mail_agent_id}));
+            miniPositions=new Map([...agents.map(row=>row.name),...seen.map(row=>row.key)]
+              .map((name,i)=>[name,{x:12+25*i,y:40}]));
+            communicationEdges=[edge];
+            renderCommLayer(miniSvg,miniPositions,MINI);
+            return {seen,links:lines().map(({a,b})=>[a,b])};
+          }
+          return {unique:await inspect([external(7)],[observer]),
+                  terminalCollision:await inspect([external(7),terminal],[observer,terminal]),
+                  externalCollision:await inspect([external(7),external(8)],[observer]),
+                  recovered:await inspect([external(7)],[observer]),
+                  requestCount:requests.length,
+                  allFakeSource:requests.every(u=>u==='/telemetry/graph?days=1')};
+        """)
+        key = 'External MCP ["00000000-0000-4000-8000-000000000001",7]'
+        self.assertEqual(result["unique"], {"seen": [{"key": key, "id": 7}],
+                                            "links": [[key, "FixtureObserver"]]})
+        self.assertEqual(result["terminalCollision"], {"seen": [{"key": key, "id": 7}], "links": []})
+        self.assertEqual(result["externalCollision"]["links"], [])
+        self.assertEqual([row["id"] for row in result["externalCollision"]["seen"]], [7, 8])
+        self.assertEqual(result["recovered"], result["unique"])
+        self.assertEqual(result["requestCount"], 4)
+        self.assertTrue(result["allFakeSource"])
+
     def test_communication_only_chain_respects_hops_and_keeps_an_isolate_separate(self):
         result = run_js("""
           communicationEdges=[{source:'A',target:'B'},{source:'B',target:'C'},{source:'C',target:'D'}];
