@@ -33,6 +33,41 @@ def test_backend_and_view_wiring():
     assert "const isLiveRemote=isRemote&&agent.synthetic===false;" in view and "filterPeerGraphByDepth(snapshot,focusKey,miniNetworkDepth,fixture)" in view
 
 
+def test_reenabling_peer_preview_restores_an_unchanged_snapshot():
+    html = COCKPIT.read_text(encoding="utf-8")
+    poll = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
+    start = html.index("document.addEventListener('oc:peer-preview-changed'")
+    listener = html[start:html.index("document.addEventListener('oc:prefs-changed'", start)]
+    result = run_node("""
+        globalThis.window = {OrreryPeerFixture: F};
+        globalThis.document = new EventTarget();
+        const store = new Map([[F.STORAGE_KEYS.enabled, '1']]);
+        globalThis.localStorage = {getItem: k => store.get(k), setItem: (k,v) => store.set(k,v)};
+        let peerSnapshotRev = 0;
+        function syncPeerAgentsRoster() {}
+        function renderCrewCounts() {}
+        const requests = [];
+        const raw = JSON.stringify({configured:true, machines:[{id:'a', isLocal:true}], agents:[]});
+        const fetch = async url => {
+          requests.push(url);
+          return new Response(url === '/telemetry/peer-style' ? '{}' : raw);
+        };
+    """ + poll + listener + """
+        (async () => {
+          await pollPeerSnapshot();
+          await new Promise(setImmediate);
+          const before = F.isLiveMode();
+          F.setEnabled(false);
+          const off = F.isLiveMode();
+          F.setEnabled(true);
+          await new Promise(setImmediate);
+          console.log(JSON.stringify({before, off, restored:F.isLiveMode(), requests}));
+        })();
+    """)
+    assert result == {"before": True, "off": False, "restored": True,
+                      "requests": ["/telemetry/peer-snapshot", "/telemetry/peer-style", "/telemetry/peer-snapshot"]}
+
+
 def test_fixture_live_snapshot_swap_dedup_and_clear_fallback():
     data = run_node(
         """
