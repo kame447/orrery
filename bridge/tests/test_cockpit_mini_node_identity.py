@@ -41,7 +41,8 @@ TELEMETRY_STUB = r"""
         displayName: agent.name,
         running: agent.running !== false,
         actState: agent.act_state || 'wait',
-        ctxUsed: Number.isFinite(Number(agent.ctx_used)) ? Number(agent.ctx_used) : undefined,
+        // Remote nodes get their context from the snapshot after the merge.
+        ...(agent.isLocal ? {ctxUsed: Number(agent.ctx_used)} : {}),
         machineId: agent.machine_id,
         isRemote: agent.isLocal === false,
         party_key: agent.party_key,
@@ -163,7 +164,8 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
                  "isLocal": True, "shareable": True, "running": True,
                  "act_state": "work", "ctx_used": 40, "ctx_window": "200000"},
                 {"mail_instance_id": "inst-b", "agent_id": "3", "name": "RemoteWorker",
-                 "isLocal": False, "shareable": True, "running": True, "act_state": "wait"},
+                 "isLocal": False, "shareable": True, "running": True, "act_state": "wait",
+                 "ctx_used": 84, "ctx_window": 200000},
             ],
             "messages": [],
         }
@@ -254,6 +256,7 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
               lead().ctx_used = 84;
               await setAgents();
               const ctxSame = same();
+              const remote = node('RemoteWorker').querySelector('.ctx-arc')?.dataset.remaining;
               const ctxPainted = node('LocalLead').querySelector('.ctx-arc')?.getAttribute('data-remaining');
               lead().ctx_used = null;
               await setAgents();
@@ -291,7 +294,7 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
               const removed = !node('WorkerB') && same();
 
               return {
-                initial, stateSame, statePainted, ctxSame, ctxPainted,
+                initial, stateSame, statePainted, ctxSame, ctxPainted, remote,
                 unknownSame, unknownGaugeAbsent, zeroSame, zeroGauge,
                 edgeSame, edgePainted, syncedSame, added, removed,
                 remaining: [...svg.querySelectorAll('.node[data-agent]')].map(n => n.dataset.agent).sort(),
@@ -304,6 +307,7 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
         assert result["statePainted"] is True, result
         assert result["ctxSame"] is True, result
         assert result["ctxPainted"] == "16", result
+        assert result["remote"] == "16", result
         assert result["unknownSame"] is True and result["unknownGaugeAbsent"] is True, result
         assert result["zeroSame"] is True and result["zeroGauge"] == "100", result
         assert result["edgeSame"] is True, result

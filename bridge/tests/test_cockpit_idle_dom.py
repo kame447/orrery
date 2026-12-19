@@ -612,6 +612,8 @@ def test_search_poll_keeps_past_in_place_and_resume_focused(cockpit):
     state['past_agents'] = [{
         'name': 'ArchivedRun', 'category': 'finished', 'running': False,
         'program': 'claude-code', 'model': 'fixture-model',
+        'history_binding': 'bound', 'history_session_id': 'archived-run',
+        'session_action_revision': 'a' * 64,
         'resume_capability': 'ready', 'observed_active': 1765000000,
     }]
     state['peer_snapshot'] = peer_search_snapshot(
