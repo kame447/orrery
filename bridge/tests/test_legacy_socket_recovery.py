@@ -23,6 +23,27 @@ from control_server import HISTORY_SCHEMA, history_file_path
 import orrery_backend as ob
 
 
+def _same_retired_socket(path, stamp_matches, last_ps, result):
+    """Only the private fixture's unchanged, refused socket allows another start."""
+    if (last_ps is None or last_ps.stderr or
+            not ((last_ps.returncode == 1 and not last_ps.stdout.strip()) or
+                 (last_ps.returncode == 0 and last_ps.stdout.strip().startswith("Z")))):
+        return False
+    if result.returncode != 1 or result.stderr.strip() != "server exited unexpectedly":
+        return False
+    if not stamp_matches():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.2)
+            probe.connect(str(path))
+    except ConnectionRefusedError:
+        return stamp_matches()
+    except OSError:
+        pass
+    return False
+
+
 @pytest.fixture
 def default_server(monkeypatch):
     tmux = shutil.which("tmux")
@@ -119,13 +140,28 @@ def default_server(monkeypatch):
                 last_ps = None
                 old_socket = observe_socket() if check else ("unknown", None, None)
             before_successor = observe_socket() if starting_successor else None
-            try:
-                result = subprocess.run([*command, *args], env=env, capture_output=True,
-                                        text=True, check=False, timeout=8)
-            except subprocess.TimeoutExpired as exc:
-                if starting_successor:
-                    exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr, before_successor))
-                raise
+
+            def same_socket():
+                return (socket_identity(before_successor) == "same_stamp"
+                        and old_socket[1].st_uid == os.getuid()
+                        and socket_identity(observe_socket()) == "same_stamp")
+
+            def invoke():
+                try:
+                    return subprocess.run([*command, *args], env=env, capture_output=True,
+                                          text=True, check=False, timeout=8)
+                except subprocess.TimeoutExpired as exc:
+                    if starting_successor:
+                        exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr, before_successor))
+                    raise
+
+            result = invoke()
+            # A retired fixture listener may outlive its server briefly. Do not
+            # retry any admission, initial start, or command on a new socket.
+            if (check and starting_successor
+                    and _same_retired_socket(socket_path, same_socket, last_ps, result)):
+                print("tmux fixture: retrying successor once after refused retired socket", file=sys.stderr)
+                result = invoke()
             if check and result.returncode:
                 error = RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
                 if starting_successor:
@@ -149,6 +185,32 @@ def default_server(monkeypatch):
             yield tmux, home, env, socket_path, run
         finally:
             run("kill-server", check=False)
+
+
+def test_successor_retry_requires_unchanged_refused_fixture_socket():
+    stopped = subprocess.CompletedProcess([], 1, "", "")
+    failed = subprocess.CompletedProcess([], 1, "", "server exited unexpectedly\n")
+    base = "/private/tmp" if Path("/private/tmp").is_dir() else "/tmp"
+    with tempfile.TemporaryDirectory(prefix="orrc-", dir=base) as temp:
+        path = Path(temp) / "test.sock"
+
+        def allowed(ps=stopped, result=failed, same=lambda: True):
+            return _same_retired_socket(path, same, ps, result)
+
+        assert not allowed()  # missing
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            listener.listen(1)
+            assert not allowed()
+        assert allowed()
+        assert not allowed(same=lambda: False)
+        checks = iter((True, False))
+        assert not allowed(same=lambda: next(checks))
+        assert not allowed(ps=None)
+        assert not allowed(ps=subprocess.CompletedProcess([], 0, "S", ""))
+        assert not allowed(ps=subprocess.CompletedProcess([], 1, "", "ps failed"))
+        assert not allowed(result=subprocess.CompletedProcess([], 1, "", "other failure"))
+        assert not allowed(result=subprocess.CompletedProcess([], 0, "", ""))
 
 
 @pytest.mark.parametrize("reuse_inode", [False, True])
