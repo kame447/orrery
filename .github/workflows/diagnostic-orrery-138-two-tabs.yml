@@ -1,0 +1,60 @@
+name: Orrery #138 isolated two-tab regression
+on:
+  push:
+    branches: ["diagnostic/orrery-138-two-tabs-20261220"]
+permissions:
+  contents: read
+jobs:
+  two-tab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 588040426d52ad6759cedb06b5d5aecc7e5ceb69
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact candidate and install test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '588040426d52ad6759cedb06b5d5aecc7e5ceb69'
+          test "$(git rev-parse HEAD^{tree})" = 'df5bf8579b89a377ea300dc8948052bfc9b4903a'
+          python -m pip install -r bridge/requirements.txt pytest
+      - name: Run single browser regression against synthetic localhost services
+        working-directory: bridge
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
+          export ORRERY_TEST_BROWSER_BIN
+          "$ORRERY_TEST_BROWSER_BIN" --version
+          trap '../scripts/test-browser.sh stop' EXIT
+          browser=$(../scripts/test-browser.sh start)
+          export "$browser"
+          export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
+          case "$ORRERY_CDP_URL" in http://127.0.0.1:*) ;; *) exit 1;; esac
+          python -m pytest -q -rs --junitxml="$RUNNER_TEMP/orrery-138-two-tab.xml" 'tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab'
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+          report = Path(os.environ["RUNNER_TEMP"], "orrery-138-two-tab.xml")
+          tests = list(ElementTree.parse(report).iter("testcase"))
+          assert len(tests) == 1 and tests[0].get("name") == "test_live_annotation_save_reaches_the_other_cockpit_tab"
+          assert not any(tests[0].find(tag) is not None for tag in ("failure", "error", "skipped")), "the named case must pass"
+          print("PASS_ORRERY_138_TWO_TAB_EXACT")
+          PY
+      - name: Upload isolated JUnit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: orrery-138-two-tab-junit
+          path: ${{ runner.temp }}/orrery-138-two-tab.xml
+          if-no-files-found: warn
+          retention-days: 7
