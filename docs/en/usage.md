@@ -291,6 +291,8 @@ Support by harness:
 
 Incomplete or other menus offer `Open terminal to review` for the same pane. If the screen changes before sending, no keys are sent and the band asks you to review again.
 
+Reader shows buttons for a framed question in Claude Code’s format only if it can confirm that the question came from Claude Code. To avoid sending a choice to the wrong prompt, Reader does not treat an unconfirmed frame in that format as a plain numbered menu.
+
 `Response sent` means the keys were delivered, not that the requested operation succeeded. The response cannot be repeated while the prompt remains. An `Outcome unknown` is never retried automatically; check Terminal.
 
 ## Change reasoning effort while running
