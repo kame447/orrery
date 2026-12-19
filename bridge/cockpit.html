@@ -9459,6 +9459,13 @@ async function postBulkAgentAction(action,body,headers={}){
   const result=await response.json().catch(()=>null);
   if(!response.ok||!result?.ok){
     const error=new Error(result?.error||`HTTP ${response.status}`);
+    if(body?.action==='effort'&&response.status===429){
+      const raw=response.headers.get('Retry-After')?.trim();
+      const ms=raw&&/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();
+      error.retryMs=Number.isFinite(ms)?Math.max(0,ms):0;
+      error.message='Effort change rate limited (HTTP 429). '+(error.retryMs
+        ?'Try again in '+Math.ceil(error.retryMs/1000)+'s.':'Try again later.');
+    }
     error.resumeConfirmationPending=result?.resume_confirmation_pending===true;
     error.stage=result?.stage;
     throw error;
@@ -11323,7 +11330,17 @@ function effortController(agent){
   if(!state){state={name:agent.name,views:new Set(),saved:info.value,
     requested:info.value};effortControllers.set(agent.name,state);}
   state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
-  if(!effortBusy.has(agent.name)&&performance.now()>(state.editingUntil||0)){
+  const now=performance.now();
+  // An older roster snapshot can arrive after a successful command. Only
+  // ignore the previous value, for this launch, until confirmation or expiry.
+  if(state.awaiting && state.awaiting.revision===agent.session_action_revision
+      &&now<state.awaiting.until&&info.value===state.awaiting.before
+      &&info.value!==state.requested){
+    state.source='pending';
+    return state;
+  }
+  if(!effortBusy.has(agent.name)&&(state.awaiting||now>(state.editingUntil||0))){
+    state.awaiting=null;
     state.value=info.value;
     // Both a pending request and a confirmed external change become the new
     // baseline for the dedupe, so a later revert to the old detent is sent.
@@ -11369,7 +11386,14 @@ async function commitEffort(name,value){
   // only when the release value differs from the last requested value, so a
   // drag sends once and a pending value can be reverted.
   if(value===state.requested)return;
-  const previous=state.saved;
+  const previous=state.requested;
+  const remaining=(state.retryAt||0)-performance.now();
+  if(remaining>0){
+    state.value=previous;
+    syncEffortViews(name);
+    showToast('Effort change rate limited (HTTP 429). Try again in '+Math.ceil(remaining/1000)+'s.',true);
+    return;
+  }
   effortBusy.add(name);
   try{
     let result;
@@ -11385,6 +11409,8 @@ async function commitEffort(name,value){
     }
     state.value=result.value??value;
     state.requested=state.value;
+    state.awaiting=result.pending===true&&!peer
+      ?{before:previous,revision:agent.session_action_revision,until:performance.now()+20000}:null;
     if(result.pending===true){
       // Keep the chosen value on the slider until the plugin acknowledges it.
       state.source='pending';
@@ -11398,6 +11424,7 @@ async function commitEffort(name,value){
     showToast(effective!==null?`${label} will use ${effective} from the next request.${pending}`
       :`${label} will use the adapter default from the next request.${pending}`,false);
   }catch(error){
+    if(error?.retryMs>0)state.retryAt=performance.now()+error.retryMs;
     state.value=previous;
     syncEffortViews(name);
     showToast(OrreryDemo.mask(String(error?.message||error).replace(/\s+/g,' ').trim()),true);

@@ -639,3 +639,58 @@ def test_native_approval_uses_launch_labels_and_requires_verified_live_controls(
         for mode, label in [("local", "Local terminal"), ("inherit", "Follows profile")]:
             card = render(dict(agent, harness_kind="hermes", approval_mode=mode), api=83, mini=mini)
             assert label in card and "limits are not verified" in card and "data-native-approval" not in card
+
+
+def test_effort_stale_refresh_and_rate_limit():
+    script = COMMIT_HELPER.split("async function postBulkAgentAction")[0] + """
+const OrreryDemo={mask:x=>x};
+const messages=[];
+function showToast(msg){messages.push(msg);}
+function syncEffortViews(){}
+let now=10000;
+const performance={now:()=>now};
+let limited=false;
+async function fetch(url,options){
+  const value=JSON.parse(options.body).value;
+  calls.push(value);
+  return {ok:!limited,status:limited?429:200,headers:{get:()=> '5'},
+    json:async()=>limited?{error:'Too Many Requests'}:{ok:true,pending:true,value}};
+}
+"""
+    for name in ("postBulkAgentAction","effortInfoOf","effortController","effortExpected","commitEffort"):
+        start = SOURCE.index("function "+name+"(")
+        script += SOURCE[SOURCE.rfind("\n",0,start):SOURCE.index("\n}",start)+2]+"\n"
+    script += """
+(async()=>{
+  const row=currentAgentNamed();
+  const state=effortController(row);
+  await commitEffort('A','high');
+  now+=17000;
+  effortController(row);
+  await commitEffort('A','high');
+  const afterRefresh=calls.length;
+  limited=true;
+  await commitEffort('A','low');
+  const rollback=state.value;
+  await commitEffort('A','low');
+  const afterRetry=calls.length;
+  now+=5100;
+  limited=false;
+  await commitEffort('A','low');
+  effortController({...row,effort:'low'});
+  await commitEffort('A','medium');
+  now+=21000;
+  const expired=effortController({...row,effort:'low'}).requested;
+  await commitEffort('A','high');
+  const relaunched=effortController({...row,effort:'low',session_action_revision:'next'}).requested;
+  console.log(JSON.stringify({afterRefresh,rollback,afterRetry,calls,messages,expired,relaunched}));
+})();
+"""
+    result = json.loads(subprocess.run(["node","-e",script],check=True,capture_output=True,
+                                       text=True,timeout=10).stdout)
+    assert result["afterRefresh"] == 1, result
+    assert result["rollback"] == "high"
+    assert result["afterRetry"] == 2
+    assert result["calls"] == ["high","low","low","medium","high"]
+    assert result["expired"] == result["relaunched"] == "low"
+    assert any("429" in msg and "5s" in msg for msg in result["messages"])
