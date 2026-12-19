@@ -20,6 +20,9 @@ fn main() {
         "open_tour_window",
         "close_tour_window",
         "tour_window_exists",
+        "sticker_registration_token",
+        "sticker_sync",
+        "sticker_show",
     ];
     const WINDOWS_COMMANDS: &[&str] = &[
         "retry_backend",
@@ -37,6 +40,9 @@ fn main() {
         "open_tour_window",
         "close_tour_window",
         "tour_window_exists",
+        "sticker_probe",
+        "sticker_sync",
+        "sticker_peer_ready",
         "sticker_show",
         "sticker_reply_result",
         "sticker_registration_token",

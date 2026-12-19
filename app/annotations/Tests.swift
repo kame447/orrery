@@ -17,6 +17,7 @@ struct Tests {
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             try validate()
+            try syncIdentity()
             try restartReply()
             try persistence()
             // Simulate a list owner exiting after shown, before our closed.
@@ -50,6 +51,37 @@ struct Tests {
             "words":["Line","Agent","Tests","質問"],"hideLocations":true])
         let fields: [String:Any] = ["orrery.demo.shared.v1":String(decoding:value,as:UTF8.self),"other":42]
         return try JSONSerialization.data(withJSONObject:["prefs":fields])
+    }
+
+    static func syncIdentity() throws {
+        let raw = #"{"display":0,"items":[{"id":"a","forwardedFrom":"Agent@lab","text":"Review?","sync":{"key":{"origin_instance":"sample","sender_id":9223372036854775807,"request_id":"original"},"revision":9223372036854775807}}]}"#
+        let note = try Request.parse(Data(raw.utf8),stickers:true).items[0]
+        let copy = try JSONDecoder().decode(Note.self,from:JSONEncoder().encode(note))
+        try check(copy.sync?.revision == Int64.max && copy.sync?.key.sender_id == Int64.max,"lost sync precision")
+        try check(copy.sync?.key.request_id == "original","replaced origin request with display ID")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let operation = UUID().uuidString.lowercased()
+        do {
+            let store = try PendingStickers(display:7,root:root)
+            store.receipts = [.init(action:"reply",sync:copy.sync!,operation:operation)]
+            try store.save([])
+        }
+        let restored = try PendingStickers(display:7,root:root)
+        let cards = try restored.load()
+        try check(cards.isEmpty && restored.receipts.count == 1,"receipt restored a card")
+        let receipt = restored.receipts[0]
+        try check(receipt.action == "reply" && receipt.operation == operation && receipt.sync == copy.sync,
+                  "lost receipt identity after restart")
+        restored.receipts.removeAll()
+        try restored.save([])
+        try check(!FileManager.default.fileExists(atPath:root.appendingPathComponent("7.pending").path),
+                  "confirmed receipt survived")
+        for bad in ["0","-1","true","9223372036854775808"] {
+            try reject("invalid sync integer") {
+                try Request.parse(Data(raw.replacingOccurrences(of:"9223372036854775807",with:bad).utf8),stickers:true)
+            }
+        }
     }
 
     static func persistence() throws {
@@ -232,11 +264,18 @@ struct Tests {
                                   channel:replies, question:"Question")
         editor.input.string = "Draft"
         editor.refresh()
-        editor.submit()
+        func enter(repeatKey:Bool = false) {
+            editor.input.keyDown(with:NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+                timestamp:0,windowNumber:0,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",
+                isARepeat:repeatKey,keyCode:36)!)
+        }
+        enter(repeatKey:true)
+        try check(probes == 0, "held Return must not submit")
+        enter()
         try check(probes == 1 && submissions.isEmpty && !editor.locked && editor.send.isEnabled &&
                   editor.input.string == "Draft", "failed probe must allow retry with draft")
-        editor.submit()
-        editor.submit()
+        enter()
+        enter()
         try check(probes == 2 && submissions == ["Draft"] && editor.locked,
                   "unconfirmed submission must prevent duplicate delivery")
     }
@@ -466,6 +505,23 @@ struct Tests {
         remoteAction.invoke?()
         try check(peerSender == "ExampleNewton@lab" && remoteAction.isEnabled &&
                   remoteAction.title == "Reader  ↗" && remote.card!.reply == nil, "peer Reader only")
+        var verified = items[1]
+        verified.id = "s" + String(repeating:"a",count:32)
+        try peerStack.prepend([verified],agent:nil)
+        let verifiedView = peerStack.cards[verified.id]!.contentView as! StickerView
+        drag(verifiedView, 0, 0)
+        try check(verifiedView.card!.reply == nil,"pending peer acquired an editor")
+        let editor = peerStack.channels[verified.id]!
+        editor.exchange = { _,fields,done in
+            precondition(fields["requestId"] as? String == verified.id)
+            done(["status":"ready","pin":"proof","route":"proof"])
+        }
+        editor.bind("/fixture/1.sock")
+        try check(verifiedView.card!.reply?.attach.isHidden == true,"peer attachments exposed")
+        try check(editor.peerRequest == verified.id && editor.peerQuestion == verified.text,"missing peer probe")
+        editor.send("?",text:"Yes",files:[["path":"sample"]]) { status in
+            precondition(status == "invalid")
+        }
         peerStack.finish("test")
         let timed = try StickerStack(items:[items[2]],agent:"Agent",screen:screen)
         var moments = [String](), readers = [String]()

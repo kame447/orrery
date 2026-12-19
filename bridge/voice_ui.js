@@ -1,0 +1,1060 @@
+// The composer owns delivery. Audio and Reader requests live only inside a voice session.
+(()=>{
+  'use strict';
+  const speakers=[
+    ['Edwin','Archimedes Darwin Edison Einstein Fabre Galileo Gauss Mendeleev'],
+    ['Preston','Arrhenius Bell Boltzmann Euler Fermi Feynman Guericke Kepler Koch Linnaeus Maxwell Ostwald Pasteur Pauling Planck Watt Yukawa'],
+    ['Easton','Bohr Bose Copernicus Dirac Faraday Hooke Hubble Langmuir Lavoisier Leeuwenhoek Mendel Newton Pascal Ramanujan Tesla Turing Vesalius'],
+    ['Hadley','Curie Goodall Hopper'],
+    ['Harper','Franklin Lamarr Lovelace Noether Somerville']
+  ].flatMap(([key,names])=>names.split(' ').map(name=>[name,key]))
+    .sort(([a],[b])=>b.length-a.length);
+
+  function speakerFor(session){
+    if(OrreryDemo.on)return 'Preston';
+    const name=session.split('@',1)[0];
+    return speakers.find(([suffix])=>name.endsWith(suffix))?.[1]??'Preston';
+  }
+
+  const el=id=>document.getElementById('voice'+id);
+  const start=el('Start'),dock=el('Dock'),play=el('Play'),stop=el('Stop'),wave=el('Wave');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const setup=el('Setup');
+  let live=null;
+  const auto=el('Auto');
+
+  const picker=el('Picker'),languageButton=el('Language'),options=el('Options'),infoButton=el('Info');
+  const languageKey='oc-voice-language';
+  let language='auto';
+  try{
+    const saved=localStorage.getItem(languageKey);
+    if(saved==='ja'||saved==='en')language=saved;
+  }catch{}
+
+  function setMenu(visible,focus=false){
+    options.hidden=!visible;
+    languageButton.setAttribute('aria-expanded',String(visible));
+    if(visible)options.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    else if(focus)languageButton.focus({preventScroll:true});
+  }
+
+  function selectLanguage(value){
+    language=value;
+    const code=value==='auto'?'Auto':value.toUpperCase();
+    el('Code').textContent=code;
+    languageButton.title='Transcription language: '+code;
+    languageButton.setAttribute('aria-label',languageButton.title);
+    for(const button of options.children)button.setAttribute('aria-pressed',String(button.dataset.language===value));
+    if(live?.ws?.readyState===WebSocket.OPEN)live.ws.send('language:'+value);
+  }
+  selectLanguage(language);
+  languageButton.onclick=()=>setMenu(options.hidden);
+  options.onclick=event=>{
+    const button=event.target?.closest?.('#voiceOptions button[data-language]');
+    if(button){
+      selectLanguage(button.dataset.language);
+      try{localStorage.setItem(languageKey,language);}catch{}
+      setMenu(false,true);
+    }
+  };
+  window.addEventListener('pointerdown',event=>{
+    if(!options.hidden&&!picker.contains(event.target))setMenu(false);
+  },true);
+  picker.onfocusout=event=>{if(event.relatedTarget&&!picker.contains(event.relatedTarget))setMenu(false);};
+  infoButton.onclick=()=>{
+    const details=el('Details');
+    details.hidden=!details.hidden;
+    infoButton.setAttribute('aria-expanded',String(!details.hidden));
+  };
+
+  function showDetails(info){
+    const facts=el('Facts');
+    facts.replaceChildren();
+    const size=(info.size/1e9).toFixed(3);
+    const sections=[
+      ['JA / EN transcription · '+info.profile,info.repo+' · '+size+' GB · '+info.license],
+      ['Hugging Face revision',info.revision],
+      ...(info.speech||[]).map(m=>[m.name+' · '+m.purpose,
+        (m.size/1e6).toFixed(2)+' MB · '+m.license+'\n'+m.repo+'\n'+m.revision+'\n'+m.path]),
+      ...(info.english?[['English speech · '+info.english.join(' · '),info.english_env]]:[]),
+      ...(info.runtime?[['Japanese speech · irodori-cpu 0.2.0',info.runtime]]:[]),
+      ['Python packages',info.packages.join(' · ')],
+      ['Model cache',info.model],
+      ['Private environment',info.venv],
+      ['Data','Audio and transcription stay on this device. Text stays in the draft until sent. Auto-send and Converse send text to the selected provider. Playback speaks original replies even in Demo.'],
+      ['Remove','Close voice, then delete the model, speech and environment folders shown above.']
+    ];
+    for(const [label,value] of sections){
+      const row=document.createElement('div'),title=document.createElement('strong');
+      title.textContent=label;
+      row.append(title,document.createTextNode('\n'+OrreryDemo.mask(value)));
+      facts.append(row);
+    }
+    infoButton.hidden=false;
+  }
+
+  function showSetup(note){
+    setMenu(false);
+    if(live)el('Note').after(infoButton);
+    el('Proceed').textContent=live?'Install & Start':'Restart on CPU';
+    el('Note').textContent=note;
+    el('Session').hidden=true;
+    dock.hidden=setup.hidden=false;
+    el('Cancel').focus();
+  }
+
+  function dismiss(){
+    if(setup.hidden)return;
+    el('State').append(infoButton);
+    setup.hidden=true;
+    el('Session').hidden=false;
+    dock.hidden=!live;
+  }
+
+  el('Cancel').onclick=()=>{if(live?.talk)mode(live);else if(live?.playback)setPlayback(live,false);else close();start.focus();};
+  el('Proceed').onclick=()=>{
+    if(setup.hidden)return;
+    dismiss();
+    start.focus();
+    if(!live)return begin(true);
+    display('Preparing voice setup');
+    live.ws.send(live.preparing?'tts:install':'install');
+  };
+
+  function selected(converse=false){
+    const names=promptRecipients.names;
+    if(converse&&names.length<=1){
+      const parties=promptRecipients.selectedParties?.()||[];
+      const tab=promptRecipients.hasRemote()
+        ?parties.length===1&&parties[0].isLocal===false&&remoteTabForParty(parties[0])
+        :!names.length&&activeRemoteTab();
+      if(tab&&tab.machine&&tab.name&&tab.key&&!tab.machineOffline&&tab.agent?.running===true){
+        return {remote:tab,session:tab.key,incarnation:peerAgentId(tab.agent.agent_id)};
+      }
+    }
+    if(names.length>1||promptRecipients.hasRemote()||activeRemoteTab())return null;
+    const target=captureComposerTarget();
+    if(!target?.incarnation||names.length&&names[0]!==target.session)return null;
+    const agent=currentAgentNamed(target.session);
+    if(!agent?.running||!(agent.harness||agent.program||agent.cmd))return null;
+    return target;
+  }
+
+  function recipient(target){
+    if(target.remote){
+      const tab=target.remote;
+      return JSON.stringify([tab.key,tab.machine,tab.agent.peer_id,tab.name,tab.agent.mail_instance_id,target.incarnation,tab.agent?.provider,tab.agent?.program]);
+    }
+    const agent=currentAgentNamed(target.session);
+    const provider=agent?.provider;
+    return typeof provider==='string'&&provider.trim()
+      ?JSON.stringify([target.session,target.incarnation,agent.harness||agent.program,provider]):null;
+  }
+
+  function display(state,text=''){
+    el('Status').textContent=state;
+    el('Caption').textContent=OrreryDemo.mask(text);
+    stop.hidden=state!=='Speaking';
+    play.hidden=!!live?.talk||!stop.hidden||!live?.ready;
+    dock.toggleAttribute('data-speaking',!stop.hidden);
+  }
+
+  let curves;
+  function meter(session,level){
+    if(document.hidden)return;
+    const quiet=reduced.matches||level<0.018;
+    if(quiet&&session.quiet)return;
+    session.quiet=quiet;
+    const levels=session.levels,ctx=wave.getContext('2d'),mid=wave.height/2;
+    ctx.clearRect(0,0,wave.width,wave.height);
+    ctx.strokeStyle=session.color;
+    ctx.lineWidth=2.6;
+    if(quiet){
+      levels.fill(0);
+      ctx.globalAlpha=0.38;
+      ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(wave.width,mid);ctx.stroke();
+      return;
+    }
+    const db=20*Math.log10(level);
+    const x=Math.max(0,Math.min(1,(db+54)/48));
+    levels.copyWithin(0,1);
+    levels[levels.length-1]=x*x*(3-2*x);
+    curves??=Array.from({length:3},(_,j)=>Float32Array.from(levels,
+      (_,i)=>Math.sin(i*(.36+j*.09))*(.82-j*.1)));
+    for(let j=0;j<3;j++){
+      ctx.globalAlpha=[1,.54,.28][j];
+      ctx.beginPath();
+      for(let i=0;i<levels.length;i++){
+        const offset=levels[i]*curves[j][i]*mid;
+        ctx.lineTo(i*wave.width/(levels.length-1),mid+offset);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function boundary(session,event,captured=false){
+    const generation=++session.generation;
+    session.confirming=captured;
+    const rawLatency=captured?session.context?.outputLatency:undefined;
+    const outputLatency=Number.isFinite(rawLatency)&&rawLatency>=0?rawLatency:0;
+    session.node.port.postMessage({generation,
+      stoppedAt:captured?session.context.currentTime+outputLatency:undefined,
+      mode:captured?'confirm':event==='playback'?'pause':'listen'});
+    if(session.ws.readyState===WebSocket.OPEN)session.ws.send(event);
+  }
+
+  function cancelFollowUp(session){
+    const followUp=session.followUp;
+    session.followUp=null;
+    session.followUpState=null;
+    followUp?.abort();
+  }
+
+  function stopSpeech(session,{captured=false,markInterrupted=false}={}){
+    cancelFollowUp(session);
+    if(!session.speech){
+      if(session.confirming)boundary(session,'barge_in');
+      return false;
+    }
+    if(markInterrupted&&session.talk)session.interrupted=true;
+    const speech=session.speech;
+    session.speech=null;
+    speech.queue.length=0;
+    speech.source?.stop();
+    boundary(session,'barge_in',captured);
+    display('Listening');
+    return true;
+  }
+
+  function interrupt(session,captured=false){
+    stopSpeech(session,{captured,markInterrupted:true});
+  }
+
+  function close(reason){
+    dismiss();
+    const session=live;
+    if(!session)return;
+    live=null;
+    setMenu(false);
+    infoButton.hidden=true;
+    infoButton.setAttribute('aria-expanded','false');
+    el('Details').hidden=true;
+    clearTimeout(session.deadline);
+    paintMode(null);
+    interrupt(session);
+    cancelDelivery(session);
+    session.abort.abort();
+    session.node?.disconnect();
+    session.stream?.getTracks().forEach(track=>track.stop());
+    session.context?.close().catch(()=>{});
+    session.ws?.close();
+    dock.hidden=true;
+    display('');
+    start.setAttribute('aria-pressed','false');
+    start.title='Start voice';
+    start.setAttribute('aria-label',start.title);
+    if(reason)showToast(reason,true);
+  }
+
+  function valid(session){
+    if(live!==session)return false;
+    if(!session.target)return true;
+    const current=selected(session.talk);
+    if(!current||(!session.target.remote&&!sameSteerTarget(session.target,current))||
+       session.recipient!==recipient(current)||session.revision!==promptRecipientRevision){
+      if(session.talk){fallback(session,'Recipient changed · Dictation');return false;}
+      close('Voice closed · Recipient changed');
+      return false;
+    }
+    return true;
+  }
+
+  const fold=el('Fold'),bar=dock.closest?.('.promptbar');
+  let watchReference;
+  function syncFold(){
+    const empty=!promptInput.value&&!promptFiles.entries.length&&!promptFiles.pending&&
+      !readerReply?.hasReference&&!bar.classList.contains('has-conversation-reference')&&!promptComposing;
+    const folded=empty&&document.activeElement!==promptInput;
+    if(fold.hidden===empty)fold.hidden=!empty;
+    if(dock.hasAttribute('data-folded')===folded&&fold.getAttribute('aria-expanded')===String(!folded))return;
+    dock.toggleAttribute('data-folded',folded);
+    fold.setAttribute('aria-expanded',String(!folded));
+    fold.title=folded?'Type a message':'Collapse editor';
+    fold.setAttribute('aria-label',fold.title);
+  }
+  function setFoldMode(talk){
+    if(!bar||talk===!!refreshVoiceFold)return;
+    if(talk){
+      el('Picker').before(wave);
+      refreshVoiceFold=syncFold;
+      for(const type of ['input','focus','blur'])promptInput.addEventListener(type,syncFold);
+      watchReference=new MutationObserver(syncFold);
+      watchReference.observe(bar,{attributes:true,attributeFilter:['class']});
+      syncFold();
+    }else{
+      el('Line').after(wave);
+      watchReference.disconnect();
+      for(const type of ['input','focus','blur'])promptInput.removeEventListener(type,syncFold);
+      refreshVoiceFold=null;
+      dock.removeAttribute('data-folded');
+      fold.hidden=true;
+    }
+  }
+  // Save intent before pointer focus moves away from the editor.
+  let collapseOnClick=false;
+  fold.onpointerdown=()=>{collapseOnClick=document.activeElement===promptInput;};
+  fold.onpointercancel=()=>{collapseOnClick=false;};
+  fold.onclick=event=>{
+    if(event.detail&&collapseOnClick)fold.focus({preventScroll:true});
+    else promptInput.focus({preventScroll:true});
+    collapseOnClick=false;
+    window.OrreryTooltip?.hide();
+    syncFold();
+  };
+
+  function paintMode(session){
+    const talk=!!(session?.talk||session?.startupTarget);
+    dock.toggleAttribute('data-converse',talk);
+    setFoldMode(talk);
+    el('Dict').setAttribute('aria-pressed',String(!talk));
+    el('Talk').setAttribute('aria-pressed',String(talk));
+    auto.hidden=talk;
+    auto.setAttribute('aria-pressed','false');
+    play.setAttribute('aria-pressed','false');
+    if(session)session.color=getComputedStyle(dock).color;
+  }
+
+  function mode(session,target=null){
+    if(!session.ready){
+      session.startupTarget=target&&{target,recipient:recipient(target),revision:promptRecipientRevision};
+      paintMode(session);
+      return;
+    }
+    dismiss();
+    cancelDelivery(session);
+    if(session.speech)interrupt(session);else boundary(session,'barge_in');
+    if(session.playback)session.ws.send('tts:off');
+    Object.assign(session,{target,talk:!!target,epoch:session.generation,preparing:!!target,playback:!!target,
+      guided:false,interrupted:false,recipient:target&&recipient(target),revision:promptRecipientRevision});
+    paintMode(session);
+    display(target?'Idle':'Listening');
+    if(target)session.ws.send('tts:on');
+  }
+
+  function fallback(session,note='Check Reader · Dictation'){
+    mode(session);
+    display('Listening',note);
+  }
+
+  el('Dict').onclick=event=>{
+    event.stopPropagation();
+    if(live?.talk||live?.startupTarget)mode(live);
+  };
+  el('Talk').onclick=event=>{
+    event.stopPropagation();
+    if(!live||live.talk||live.startupTarget)return;
+    const target=selected(true);
+    if(!target){mode(live);showToast('Select one active agent',true);return;}
+    if(target.remote){
+      target.identity=voicePeerIdentity(target.remote);
+      if(!target.identity){mode(live);showToast('Peer unavailable · Dictation',true);return;}
+    }
+    mode(live,target);
+  };
+
+  function speechEvent(session,event){
+    if(!session.playback||event.epoch!==undefined&&event.epoch!==session.epoch)return;
+    switch(event.tts){
+      case 'install':showSetup('Install JA / EN voices · ~1.75 GB');break;
+      case 'ready':session.preparing=false;display('Listening');break;
+      case 'failed':fallback(session,'Local speech unavailable · Dictation');break;
+      case 'end':
+        if(event.generation!==session.generation||!session.speech)return;
+        if(session.speech.queue?.length){
+          const next=session.speech.queue.shift();
+          if(!valid(session))return;
+          readAloud(session,next);
+          return;
+        }
+        session.speech=null;
+        boundary(session,'playback_end');
+        display('Listening');
+        if(session.followUp&&!keepFollowing(session,session.followUpState))cancelFollowUp(session);
+    }
+  }
+
+  async function playSentence(session,data){
+    const speech=session.speech;
+    if(!speech||data.byteLength<5||new DataView(data).getUint32(0)!==session.generation)return;
+    try{
+      const buffer=await session.context.decodeAudioData(data.slice(4));
+      if(session.speech!==speech||!valid(session))return;
+      const source=speech.source=session.context.createBufferSource();
+      source.buffer=buffer;
+      source.connect(session.context.destination);
+      source.onended=()=>{
+        if(session.speech!==speech||!valid(session))return;
+        speech.source=null;
+        session.node.port.postMessage({generation:session.generation,mode:'pause'});
+        session.ws.send('tts:next');
+      };
+      display('Speaking');
+      source.start();
+      session.node.port.postMessage({generation:session.generation,mode:session.aec?'monitor':'peak',clip:++speech.clip});
+    }catch{
+      if(session.speech===speech&&live===session)fallback(session,'Playback unavailable · Dictation');
+    }
+  }
+
+  const speechExcerpt=text=>text.slice(0,1800).replace(/[\uD800-\uDBFF]$/u,'');
+
+  function readAloud(session,text){
+    if(!valid(session))return;
+    session.ws.send('reply');
+    if(!session.playback||session.preparing){display('Listening');return;}
+    const queue=session.speech?.queue;
+    session.speech={clip:0,queue:Array.isArray(queue)?queue:[]};
+    boundary(session,'playback');
+    session.ws.send('tts:say:'+speakerFor(session.target.remote?.name??session.target.session)+':'+speechExcerpt(text));
+  }
+
+  const MAX_SPEECH_QUEUE_ITEMS=8;
+  const MAX_SPEECH_QUEUE_CHARS=7200;
+
+  function enqueueSpeech(session,texts){
+    const queue=session.speech?.queue;
+    if(!queue)return;
+    let chars=queue.reduce((sum,item)=>sum+item.length,0);
+    for(const raw of texts){
+      if(queue.length>=MAX_SPEECH_QUEUE_ITEMS)break;
+      const item=speechExcerpt(raw);
+      if(!item||chars+item.length>MAX_SPEECH_QUEUE_CHARS)break;
+      queue.push(item);
+      chars+=item.length;
+    }
+  }
+
+  function readQueue(session,texts){
+    if(!texts.length||!valid(session))return;
+    if(session.speech){
+      enqueueSpeech(session,texts);
+      return;
+    }
+    const [first,...rest]=texts;
+    readAloud(session,first);
+    if(rest.length&&session.speech)enqueueSpeech(session,rest);
+  }
+
+  function cancelDelivery(session){
+    const delivery=session.pending;
+    session.pending=null;
+    delivery?.abort();
+    cancelFollowUp(session);
+  }
+
+  async function historyPage(session,signal,after){
+    const tab=session.target.remote;
+    if(tab){
+      // Peer Reader returns a tail, not an incremental cursor. Require overlap.
+      const url='/telemetry/peer-relay/'+encodeURIComponent(tab.machine)+
+        '/view/conversation?'+new URLSearchParams({name:tab.name});
+      const response=await fetch(url,{cache:'no-store',signal});
+      const page=await response.json();
+      const events=page.events;
+      if(!response.ok||!page.ok||page.reset||!Array.isArray(events)||
+         page.agent!==tab.name||page.omitted||events.some(e=>!e||e.omitted||e.kind==='omitted'))throw Error('Peer Reader unavailable');
+      const ids=events.map(event=>event.id);
+      if(ids.some(id=>typeof id!=='string'||!id)||new Set(ids).size!==ids.length)
+        throw Error('Ambiguous history');
+      const cursor=after?ids.indexOf(after):-1;
+      if(after&&cursor<0)throw Error('Lost history');
+      return {after:ids.at(-1)||null,events:events.slice(cursor+1)};
+    }
+    const page=await session.reader.read(session.target.session,{after,wait:12,signal});
+    if(!page.after||page.reset||page.omitted||page.events?.some(e=>e.omitted||e.kind==='omitted'))
+      throw Error('Reader unavailable');
+    return page;
+  }
+
+  const temporaryReasons=new Set([
+    'screen-changed-before-key','editor-not-empty','editor-not-ready','editor-changed',
+    'input_busy','busy','terminal-timed-out','terminal-unavailable','pane-not-attached',
+    'paste-unconfirmed','draft-unconfirmed','enter-unconfirmed'
+  ]);
+
+  function deliveryFailed(session,status,reason){
+    // Unknown delivery without a receipt can be a lost connection. Explicit
+    // reasons must pass the same allowlist on local and peer terminals.
+    const missingReceipt=status==='unknown'&&(!reason||reason==='unknown'||reason==='remote_send_failed');
+    const draft=status==='drafted'&&(!reason||reason==='drafted');
+    if(!session.talk||!['unknown','refused','drafted'].includes(status)||
+       !(missingReceipt||draft||temporaryReasons.has(reason))){
+      throw Error('Delivery failed');
+    }
+    let notice='Not sent · Check terminal';
+    if(reason==='editor-not-empty'||status==='drafted')notice='Check terminal draft';
+    else if(status==='unknown'||reason==='screen-changed-before-key')notice='Check terminal · Not confirmed';
+    display('Listening',notice);
+  }
+
+  const VOICE_BASE='Reply briefly in spoken language.';
+  const VOICE_GUIDANCE='Converse mode: reply in 1-3 spoken sentences of plain text with no markdown, lists, symbols, or code, using natural spoken phrasing such as katakana for English terms in Japanese. Before searching or running tools, say a short phrase like "Let me check." in the user\'s language first so the user does not wait in silence.';
+  const VOICE_INTERRUPTED='Previous spoken reply was interrupted; treat any unplayed part as unheard.';
+  const FOLLOW_UP_TIMEOUT_MS=90000;
+  const POST_MATCH_TIMEOUT_MS=180000;
+  const MAX_HISTORY_RESYNCS=3;
+  const MAX_TURN_LOG=200;
+  const validBindingId=value=>typeof value==='string'&&/^[a-f0-9]{24}$/.test(value);
+
+  function voiceTagSuffix(session,marker){
+    const parts=[VOICE_BASE];
+    if(!session.guided)parts.push(VOICE_GUIDANCE);
+    if(session.interrupted)parts.push(VOICE_INTERRUPTED);
+    return ' '+marker+' · '+parts.join(' ')+']';
+  }
+
+  function agentWorking(session){
+    const target=session.target;
+    if(!target)return false;
+    if(target.remote){
+      const id=target.identity;
+      if(!id)return false;
+      const name=target.remote.name;
+      const liveTab=typeof activeRemoteTab==='function'?activeRemoteTab():null;
+      const match=a=>a&&a.name===name&&a.mail_instance_id===id.mail_instance_id&&
+        typeof peerAgentId==='function'&&peerAgentId(a.agent_id)===id.mail_agent_id;
+      const agent=(liveTab?.key===target.remote.key&&match(liveTab.agent)?liveTab.agent:null)||
+        (typeof peerLatestSnapshot!=='undefined'&&Array.isArray(peerLatestSnapshot?.agents)
+          ?peerLatestSnapshot.agents.find(match):null)||
+        (match(target.remote.agent)?target.remote.agent:null);
+      return agent?.running===true&&agent?.act_state==='work';
+    }
+    const agent=typeof currentAgentNamed==='function'?currentAgentNamed(target.session):null;
+    return agent?.running===true&&agent?.act_state==='work';
+  }
+
+  function keepFollowing(session,state){
+    return !!(state&&(state.sawTool||state.stepTurnOpen||agentWorking(session)||session.speech));
+  }
+
+  function abortableDelay(ms,signal){
+    if(signal?.aborted)return Promise.resolve();
+    return new Promise(resolve=>{
+      const onAbort=()=>{clearTimeout(timer);resolve();};
+      const timer=setTimeout(()=>{signal?.removeEventListener('abort',onAbort);resolve();},ms);
+      signal?.addEventListener('abort',onAbort,{once:true});
+    });
+  }
+
+  function turnEventKey(event){
+    const block=typeof event?.id==='string'?event.id.split(':')[2]||'':'';
+    return JSON.stringify([event?.kind||'',event?.role||'',event?.ts||'',event?.variant||'',
+      event?.step?.id||'',event?.queue_delivery||'',Boolean(event?.queued_notice),block,event?.text||'']);
+  }
+
+  async function pollHistoryPage(session,signal,after,state){
+    try{
+      return await historyPage(session,signal,after);
+    }catch(error){
+      if(!session.talk||session.target?.remote||!after||error?.code!=='history_changed'||
+         !state?.marker||state.provider!=='claude'||!validBindingId(state.bindingId)||
+         !state.turnLog||state.turnLogOverflow||state.resyncs>=MAX_HISTORY_RESYNCS){
+        throw error;
+      }
+      state.resyncs++;
+      const latest=await historyPage(session,signal);
+      if(latest.provider!=='claude'||!validBindingId(latest.binding_id)||latest.binding_id!==state.bindingId){
+        throw error;
+      }
+      const events=Array.isArray(latest.events)?latest.events:[];
+      const matches=[];
+      for(let i=0;i<events.length;i++){
+        const event=events[i];
+        if(event?.kind==='text'&&!event.queued_notice&&event.role==='user'&&event.text===state.text){
+          matches.push(i);
+        }
+      }
+      if(matches.length>1)throw Error('Ambiguous history');
+      // Never carry old-inode byte offsets across an atomic rewrite.
+      state.seenIds.clear();
+      if(matches.length===0){
+        if(state.matched)throw Error('Lost history');
+        return {...latest,events:[]};
+      }
+      const markerIndex=matches[0];
+      if(!state.matched){
+        return {...latest,events:events.slice(markerIndex)};
+      }
+      const turnEvents=events.slice(markerIndex+1);
+      if(turnEvents.length<state.turnLog.length)throw Error('Lost history');
+      for(let i=0;i<state.turnLog.length;i++){
+        if(turnEventKey(turnEvents[i])!==state.turnLog[i])throw Error('Lost history');
+      }
+      for(const seen of [events[markerIndex],...turnEvents.slice(0,state.turnLog.length)]){
+        if(typeof seen?.id==='string'&&seen.id&&state.seenIds.size<2048){
+          state.seenIds.add(seen.id);
+        }
+      }
+      return {...latest,events:turnEvents.slice(state.turnLog.length)};
+    }
+  }
+
+  function consumeTurnEvents(events,state){
+    const answers=[];
+    let newHuman=false,progress=false;
+    for(const event of events){
+      if(state.marker&&typeof event.id==='string'&&event.id){
+        if(state.seenIds.has(event.id))continue;
+        if(state.seenIds.size<2048)state.seenIds.add(event.id);
+      }
+      const wasMatched=state.matched;
+      if(wasMatched&&state.turnLog&&!state.turnLogOverflow&&
+         !(event.kind==='text'&&!event.queued_notice&&event.role==='user')){
+        if(state.turnLog.length<MAX_TURN_LOG)state.turnLog.push(turnEventKey(event));
+        else state.turnLogOverflow=true;
+      }
+      if(event.kind==='mail'){
+        if(!state.marker)throw Error('Turn changed');
+        continue;
+      }
+      if(state.turnEnded){
+        // After a turn ends on the same page, scan only for an intervening human prompt.
+        if(event.kind==='text'&&!event.queued_notice&&event.role==='user'){
+          newHuman=true;break;
+        }
+        continue;
+      }
+      if(event.step_turn){
+        const phase=event.step_turn.phase,turnId=event.step_turn.id??true;
+        if(!state.matched){
+          if(phase==='start')state.activeTurnId=turnId;
+          else if((phase==='end'||phase==='complete')&&(turnId===true||state.activeTurnId===true||turnId===state.activeTurnId)){
+            state.activeTurnId=null;
+          }
+          continue;
+        }
+        if(phase==='start'){
+          if(state.turnId===null&&!state.hasResponded&&!state.sawTool&&!answers.length){
+            state.turnId=turnId;state.stepTurnOpen=true;progress=true;continue;
+          }
+          if(turnId===true||state.turnId===true||turnId!==state.turnId){
+            state.stepTurnOpen=false;state.sawTool=false;state.turnEnded=true;continue;
+          }
+          state.stepTurnOpen=true;progress=true;continue;
+        }
+        if(phase==='end'||phase==='complete'){
+          if(state.turnId===null||turnId===true||state.turnId===true||turnId===state.turnId){
+            state.stepTurnOpen=false;state.sawTool=false;state.turnEnded=true;continue;
+          }
+          continue;
+        }
+      }
+      if(state.matched&&(event.kind==='tool'||event.kind==='tool_result')){
+        state.sawTool=true;progress=true;continue;
+      }
+      if(event.kind!=='text'||event.queued_notice)continue;
+      if(event.role==='user'){
+        if(state.marker){
+          if(state.matched){newHuman=true;break;}
+          if(!event.text.includes(state.marker))continue;
+          if(event.text!==state.text){state.mismatch=true;return {answers,newHuman,progress};}
+        }else if(state.matched||event.text.trim()!==state.text)throw Error('Turn changed');
+        state.matched=true;
+        state.turnId=state.activeTurnId;
+        state.stepTurnOpen=state.activeTurnId!==null;
+        progress=true;
+      }else if(state.matched&&event.role==='assistant'&&event.variant!=='update'&&event.text.trim()){
+        if(state.marker){
+          answers.push(event.text.trim());
+          state.sawTool=false;
+          state.hasResponded=true;
+        }else{
+          answers[0]=event.text.trim();
+        }
+        progress=true;
+      }
+    }
+    return {answers,newHuman,progress};
+  }
+
+  async function followTurn(session,after,state){
+    cancelFollowUp(session);
+    const controller=new AbortController();
+    session.followUp=controller;
+    session.followUpState=state;
+    const active=()=>session.followUp===controller&&!session.pending&&valid(session)&&session.talk;
+    const deadline=performance.now()+FOLLOW_UP_TIMEOUT_MS;
+    const timeout=setTimeout(()=>controller.abort(),FOLLOW_UP_TIMEOUT_MS);
+    let delay=300;
+    try{
+      while(active()){
+        if(performance.now()>=deadline)return;
+        const page=await pollHistoryPage(session,controller.signal,after,state);
+        if(!active()||performance.now()>=deadline)return;
+        after=page.after;
+        const {answers,newHuman}=consumeTurnEvents(page.events,state);
+        if(!active())return;
+        if(newHuman){
+          if(!stopSpeech(session))display('Listening');
+          return;
+        }
+        if(answers.length)readQueue(session,answers);
+        if(!active()||state.turnEnded)return;
+        if(!page.has_newer){
+          if(!keepFollowing(session,state))return;
+          if(page.events.length)delay=300;
+          await abortableDelay(delay,controller.signal);
+          if(session.target?.remote)delay=Math.min(2400,delay*2);
+        }
+      }
+    }catch(error){
+      if(active()&&!controller.signal.aborted&&error?.name!=='AbortError')fallback(session);
+    }finally{
+      clearTimeout(timeout);
+      if(session.followUp===controller){
+        session.followUp=null;
+        session.followUpState=null;
+      }
+    }
+  }
+
+  async function deliver(session,text){
+    if(!valid(session))return;
+    if(!session.target){
+      const draft=promptInput.value;
+      const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
+      promptInput.value=draft+(space?' ':'')+text;
+      promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+      display('Listening');
+      return;
+    }
+    if(session.pending){
+      if(session.talk)display('Thinking','Still waiting · Repeat after reply');
+      else display('Still waiting · Repeat after reply');
+      return;
+    }
+    const target=session.target,name=target.session;
+    const vocabulary=target.remote?remoteVocabulary(target.remote):composerVocabulary(name);
+    if(session.talk&&promptBusy){display('Listening','Busy · Not sent');return;}
+    if(promptBusy||pendingAgentAction(name)||readerApproval?.question(target)||
+       !vocabulary.program||/^[!/$>]|[\x00-\x1f]/u.test(text)||inspectPrompt(text,vocabulary)){
+      if(session.talk)fallback(session,'Use text for this turn');
+      else display('Use text for this turn');
+      return;
+    }
+    cancelFollowUp(session);
+    const delivery=session.pending=new AbortController();
+    const active=()=>session.pending===delivery&&valid(session);
+    display('Sending',text);
+    try{
+      if(!target.remote&&!session.reader){
+        await loadCockpitAsset('script','src','conversation_source.js');
+        if(!active())return;
+        session.reader=new OrreryConversationSource.Source();
+      }
+      // Take a cursor before submission. Never read an old or intervening turn aloud.
+      const initialPage=await historyPage(session,delivery.signal);
+      let {after}=initialPage;
+      if(!active())return;
+      if(promptBusy){
+        if(session.talk){display('Listening','Busy · Not sent');return;}
+        throw Error('Busy');
+      }
+      const marker=session.talk?'[Voice '+crypto.randomUUID().slice(0,8):'';
+      if(marker)text+=voiceTagSuffix(session,marker);
+      if(target.remote){
+        const tab=target.remote;
+        const guard=readerReply?.guard([tab.key]);
+        if(guard&&!guard(tab.replyTarget))throw Error('Reference changed');
+        const identity=target.identity;
+        if(!identity)throw Error('Peer changed');
+        const relay=await acquireRemoteTerminalSession(tab,false,delivery.signal,{identity});
+        if(!active())return;
+        const result=await relayRemotePrompt(tab,{draft:text,vocabulary,session:relay,stillValid:active,identity});
+        if(!result.ok){
+          if(!active())return;
+          if(result.committed&&(result.lost||result.drafted||result.refused)){
+            const status=result.drafted?'drafted':result.lost?'unknown':'refused';
+            return deliveryFailed(session,status,result.code);
+          }
+          throw Error('Relay refused');
+        }
+        result.receipt?.publish(1,result.queueAction);
+      }else{
+        const record={name,target,vocabulary,draft:text,singlePane:true};
+        let result;
+        try{
+          [result]=await sendPreparedPrompt([record],text,value=>value,
+            current=>active()&&sameSteerTarget(current,target),[],false,null,null,
+            {voice:true,manageDraft:false,quiet:true});
+        }catch(error){
+          if(!session.talk||!(error instanceof TypeError||['NetworkError','TimeoutError'].includes(error.name)))throw error;
+          result={status:'unknown'};
+        }
+        if(!active())return;
+        if(result?.status!=='accepted'){
+          return deliveryFailed(session,result?.status,result?.reason);
+        }
+      }
+      if(!active())return;
+      if(session.talk){
+        session.guided=true;
+        session.interrupted=false;
+      }
+      display(session.talk?'Thinking':'Waiting');
+      const claudeConverse=session.talk&&!target.remote&&
+        initialPage.provider==='claude'&&validBindingId(initialPage.binding_id);
+      const state={marker,text,matched:false,activeTurnId:null,turnId:null,seenIds:new Set(),
+        sawTool:false,stepTurnOpen:false,turnEnded:false,hasResponded:false,mismatch:false,
+        bindingId:claudeConverse?initialPage.binding_id:null,provider:initialPage.provider??null,
+        resyncs:0,turnLog:claudeConverse?[]:null,turnLogOverflow:false};
+      const matchDeadline=marker?performance.now()+30000:Infinity;
+      let postMatchDeadline=Infinity,delay=300;
+      const checkDeadline=()=>{
+        const now=performance.now();
+        if(!state.matched&&marker&&now>=matchDeadline)throw Error('Voice turn missing');
+        return state.matched&&marker&&now>=postMatchDeadline;
+      };
+      while(active()){
+        if(checkDeadline()){display('Listening');return;}
+        const page=await pollHistoryPage(session,delivery.signal,after,state);
+        if(!active())return;
+        if(checkDeadline()){display('Listening');return;}
+        after=page.after;
+        const wasMatched=state.matched;
+        const {answers,newHuman,progress}=consumeTurnEvents(page.events,state);
+        if(state.mismatch||newHuman){display('Listening');return;}
+        if(state.matched&&(!wasMatched||progress))postMatchDeadline=performance.now()+POST_MATCH_TIMEOUT_MS;
+        if(answers.length){
+          if(session.pending===delivery)session.pending=null;
+          readQueue(session,answers);
+          if(session.talk&&!state.turnEnded)void followTurn(session,after,state);
+          return;
+        }
+        if(state.turnEnded){display('Listening');return;}
+        if(!page.has_newer){
+          if(page.events.length)delay=300;
+          await abortableDelay(delay,delivery.signal);
+          if(target.remote)delay=Math.min(2400,delay*2);
+        }
+      }
+    }catch{
+      if(active()){
+        if(session.talk)fallback(session);
+        else display('Check Reader · Use text');
+      }
+    }finally{
+      if(session.pending===delivery)session.pending=null;
+    }
+  }
+
+  async function begin(cpu=false){
+    const session=live={target:null,abort:new AbortController(),generation:0,levels:new Float32Array(113)};
+    start.setAttribute('aria-pressed','true');
+    start.title='Close voice';
+    start.setAttribute('aria-label',start.title);
+    wave.getContext('2d').clearRect(0,0,wave.width,wave.height);
+    dock.hidden=false;
+    el('Profile').textContent='';
+    display('Starting');
+    let stage='startup';
+    try{
+      const context=session.context=new (window.AudioContext||window.webkitAudioContext)();
+      await context.resume();
+      await OrreryDemo.ready;
+      if(!valid(session))return;
+      session.color=getComputedStyle(dock).color;
+      stage='worklet';
+      await context.audioWorklet.addModule('/voice_worklet.js');
+      if(!valid(session))return;
+      stage='microphone';
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{
+        echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+      if(!valid(session)){stream.getTracks().forEach(t=>t.stop());return;}
+      session.stream=stream;
+      const timeout=()=>{if(live===session)close('Voice startup timed out · Retry or install models first');};
+      session.deadline=setTimeout(timeout,15000);
+      const track=stream.getAudioTracks()[0];
+      try{session.aec=track.getSettings?.()?.echoCancellation===true;}
+      catch{session.aec=false;}
+      track.onended=()=>{if(live===session)close('Microphone disconnected');};
+      stage='session';
+      const response=await fetch('/voice/session',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:'{}',signal:session.abort.signal});
+      if(!response.ok)throw Error();
+      const {ticket}=await response.json();
+      if(typeof ticket!=='string'||!ticket)throw Error();
+      if(!valid(session))return;
+      stage='worklet';
+      const node=session.node=new AudioWorkletNode(context,'voice-capture');
+      stage='connection';
+      const ws=session.ws=new WebSocket('ws://'+location.host+'/voice/ws'+(cpu?'?profile=CPU-Light':''));
+      ws.binaryType='arraybuffer';
+      ws.onopen=()=>{
+        if(live!==session)return;
+        ws.send(ticket);
+        ws.send('language:'+language);
+      };
+      ws.onerror=()=>{if(live===session)close('Voice connection failed · Use text');};
+      ws.onclose=()=>{if(live===session)close('Voice unavailable · Use text');};
+      ws.onmessage=({data})=>{
+        if(!valid(session))return;
+        if(data instanceof ArrayBuffer){void playSentence(session,data);return;}
+        const event=JSON.parse(data);
+        if(event.tts){speechEvent(session,event);return;}
+        if(event.error){close(event.error);return;}
+        if(event.details){
+          showDetails(event.details);
+          el('Profile').textContent=event.details.profile;
+        }
+        if(event.progress||event.install){
+          clearTimeout(session.deadline);
+          session.deadline=setTimeout(timeout,event.install?300000:1800000);
+          if(event.install)showSetup('Install '+el('Profile').textContent+' voice · ~'+event.install);
+          else display(event.progress);
+        }
+        if(event.restart_cpu){
+          close();
+          showSetup('Accelerator failed. Restart on CPU and repeat your last turn.');
+          return;
+        }
+        if(event.loading){
+          clearTimeout(session.deadline);
+          session.deadline=setTimeout(timeout,300000);
+          el('Profile').textContent=event.loading;display('Loading models');}
+        if(event.ready){
+          try{
+            if(!session.source){
+              session.source=context.createMediaStreamSource(stream);
+              session.source.connect(node);
+              node.connect(context.destination);
+            }
+          }catch{
+            close('Microphone connection failed · Use text');
+            return;
+          }
+          clearTimeout(session.deadline);
+          session.ready=true;
+          const pending=session.startupTarget;
+          session.startupTarget=null;
+          if(pending){
+            const current=selected(true);
+            if(current?.remote)current.identity=voicePeerIdentity(current.remote);
+            const expected=pending.target.identity;
+            if(current&&pending.revision===promptRecipientRevision&&pending.recipient===recipient(current)&&
+               (current.remote?expected&&current.identity?.mail_instance_id===expected.mail_instance_id&&
+                 current.identity.mail_agent_id===expected.mail_agent_id:
+                 !pending.target.remote&&sameSteerTarget(pending.target,current))){
+              mode(session,current);
+            }else fallback(session,'Recipient changed · Dictation');
+          }else display('Listening');
+        }
+        if(session.ready&&!session.preparing&&event.generation===session.generation){
+          if(event.too_long)display('Listening','Too long. Please repeat in shorter phrases.');
+          else if(event.text)void deliver(session,event.text);
+        }
+      };
+      node.port.onmessage=({data})=>{
+        if(!session.ready||ws.readyState!==WebSocket.OPEN||!valid(session))return;
+        // A final summary may arrive after the playback generation has ended.
+        if(data.peak!==undefined){
+          ws.send('metrics:'+JSON.stringify({
+            event:data.latency===undefined?'playback_end':'barge_in_stop',
+            aec:session.aec,peak_rms:data.peak,latency_ms:data.latency
+          }));
+          return;
+        }
+        if(session.preparing||data.generation!==session.generation)return;
+        if(data.detected){
+          if(session.aec&&session.speech?.source&&session.speech.clip===data.clip)interrupt(session,true);
+          return;
+        }
+        if(session.speech)return;
+        if(ws.bufferedAmount>64000){close('Audio connection stalled');return;}
+        if(data.preRoll){
+          if(!session.confirming)return;
+          session.confirming=false;
+          for(const frame of data.preRoll)ws.send(frame);
+          return;
+        }
+        if(session.confirming)return;
+        ws.send(data.pcm);
+        meter(session,data.level);
+      };
+    }catch(error){
+      if(live!==session)return;
+      if(stage==='microphone'){
+        if(error?.name==='NotAllowedError')return close('Microphone access denied');
+        if(error?.name==='NotFoundError')return close('No microphone found');
+        return close('Microphone unavailable');
+      }
+      if(stage==='worklet')return close('AudioWorklet failed to start');
+      if(stage==='session')return close('Voice session request failed');
+      if(stage==='connection')return close('Voice connection failed · Use text');
+      close('Voice startup failed · Use text');
+    }
+  }
+
+  function setPlayback(session,on){
+    dismiss();
+    if(session.speech)interrupt(session);
+    else boundary(session,'barge_in');
+    session.playback=session.preparing=on;
+    session.epoch=session.generation;
+    play.setAttribute('aria-pressed',String(on));
+    session.ws.send(on?'tts:on':'tts:off');
+    display(on?'Idle':'Listening');
+  }
+
+  play.onclick=event=>{
+    event.stopPropagation();
+    if(live?.ready&&!live.talk)setPlayback(live,!live.playback);
+  };
+  start.onclick=()=>{
+    if(live||!setup.hidden){close();return;}
+    return begin();
+  };
+  auto.onclick=event=>{
+    event.stopPropagation();
+    const session=live;
+    if(!session?.ready)return;
+    if(session.target){
+      cancelDelivery(session);
+      session.target=null;
+      auto.setAttribute('aria-pressed','false');
+      if(session.speech)interrupt(session);
+      else{
+        boundary(session,'barge_in');
+        display('Listening');
+      }
+      return;
+    }
+    const target=selected();
+    if(!target){showToast('Select one active local agent',true);return;}
+    // Keep draft audio and late transcripts out of Auto-send.
+    boundary(session,'barge_in');
+    Object.assign(session,{target,recipient:recipient(target),revision:promptRecipientRevision});
+    auto.setAttribute('aria-pressed','true');
+  };
+  el('Close').onclick=event=>{event.stopPropagation();close();};
+  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))interrupt(live);};
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true]'))return;
+    if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||
+       (event.target&&event.target===promptInput&&promptComposing)))return;
+    if(bar&&refreshVoiceFold&&setup.hidden&&options.hidden){
+      if(event.target===promptInput||event.target?.closest?.('.conversation-reply-edit'))return;
+      if(dock.hasAttribute('data-folded')&&!event.defaultPrevented&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+         (event.target===document.body||event.target===fold||event.target===el('Talk'))&&
+         (event.key.length===1||event.key==='Process')&&(event.key!==' '||event.target===document.body)){
+        promptInput.focus({preventScroll:true});
+        return;
+      }
+    }
+    if((live||!setup.hidden)&&event.key==='Escape'){
+      event.preventDefault();event.stopImmediatePropagation();
+      if(!options.hidden)setMenu(false,true);else if(!setup.hidden)el('Cancel').click();else if(live?.speech||live?.confirming)interrupt(live);else close();
+    }
+  },true);
+  window.addEventListener('pagehide',()=>close());
+})();
