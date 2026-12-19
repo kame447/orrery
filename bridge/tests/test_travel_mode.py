@@ -2,12 +2,13 @@
 
 import asyncio
 import base64
+import json
 import os
 from pathlib import Path
 
 from aiohttp import ClientSession, web
 
-from test_cockpit_tour import tour_browser  # noqa: F401
+from test_cockpit_tour import node, tour_browser  # noqa: F401
 from test_static_assets import private_app
 
 
@@ -316,3 +317,60 @@ def test_simulated_closed_controls_hide_after_telemetry_disconnects(tour_browser
     wait(js, 'closedReads === 3')
     assert js('travelModeClosed.hidden && !travelModeStop.disabled')
     assert js('travelModeClosedInfo.textContent').startswith('Unavailable.')
+
+
+def test_power_clock_sleeps_when_settings_close_or_the_page_is_hidden():
+    # Exercise the script itself without CDP or wall-clock sleeps. Simulate
+    # 60 seconds closed, a layout-only change, and a coalesced close/reopen.
+    source = Path(__file__).resolve().parents[1] / 'travel_mode.js'
+    got = node("""
+      const settings = new EventTarget(), panel = new EventTarget();
+      const doc = new EventTarget(), controls = {};
+      let open = false, power = false, reads = 0, checks = 0, nextId = 0, observe;
+      const timers = new Map();
+      global.window = global;
+      global.document = doc;
+      doc.getElementById = id => id === 'settingsPopover' ? settings :
+        (controls[id] ??= new EventTarget());
+      doc.querySelector = () => panel;
+      settings.matches = () => { checks++; return open; };
+      panel.getClientRects = () => power ? [{}] : [];
+      global.MutationObserver = class { constructor(fn) { observe = fn; } observe() {} };
+      global.setInterval = (fn, delay) => {
+        if (delay !== 500) throw Error('unexpected timer cadence');
+        timers.set(++nextId, fn); return nextId;
+      };
+      global.clearInterval = id => timers.delete(id);
+      global.fetch = (url, init) => {
+        if (url !== '/telemetry/travel-mode' || init.method) throw Error('unexpected request');
+        reads++; return new Promise(() => {});
+      };
+      const tick = () => [...timers.values()].forEach(fn => fn());
+      const toggle = () => settings.dispatchEvent(new Event('toggle'));
+      const close = () => {
+        settings.dispatchEvent(Object.assign(new Event('beforetoggle'), {newState:'closed'}));
+        open = false;
+      };
+      const snapshot = () => [timers.size, reads];
+      require(""" + json.dumps(str(source)) + """);
+      const before = checks;
+      for (let i = 0; i < 120; i++) tick();
+      const idle = [checks - before, ...snapshot()];
+      open = true; toggle(); observe(); toggle();
+      const other = snapshot();
+      power = true; tick(); observe(); toggle();
+      const shown = snapshot();
+      close(); const closing = snapshot();
+      open = true; toggle(); const reopened = snapshot();
+      doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange')); observe();
+      const hidden = snapshot();
+      doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange')); observe();
+      const restored = snapshot();
+      close(); toggle(); observe();
+      const final = snapshot();
+      console.log(JSON.stringify({idle, other, shown, closing, reopened, hidden, restored, final}));
+    """)
+    assert got == {
+        'idle': [0, 0, 0], 'other': [1, 0], 'shown': [1, 1], 'closing': [0, 1],
+        'reopened': [1, 2], 'hidden': [0, 2], 'restored': [1, 3], 'final': [0, 3],
+    }
