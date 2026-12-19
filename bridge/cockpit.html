@@ -9465,7 +9465,7 @@ async function postBulkAgentAction(action,body,headers={}){
       const raw=response.headers.get('Retry-After')?.trim();
       const ms=raw&&/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();
       error.retryMs=Number.isFinite(ms)?Math.max(0,ms):0;
-      error.message='Effort change rate limited (HTTP 429). '+(error.retryMs
+      error.message='Effort change rate limited (HTTP 429 Too Many Requests). '+(error.retryMs
         ?'Try again in '+Math.ceil(error.retryMs/1000)+'s.':'Try again later.');
     }
     error.resumeConfirmationPending=result?.resume_confirmation_pending===true;
@@ -10147,7 +10147,7 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     model:text(a.model_id),harness:AGENT_DETAIL_HARNESSES.get(a.harness_kind)??null,effort:text(a.effort),
     efforts:Array.isArray(a.efforts)&&a.efforts.length?a.efforts:null,
     effort_default:text(a.effort_default),effort_live:a.effort_live===true,
-    effort_source:text(a.effort_source),
+    effort_source:text(a.effort_source),session_action_revision:a.session_action_revision,
     decode_tps:Number.isFinite(a.decode_tps)&&a.decode_tps>0?a.decode_tps:null,
     decode_avg_tps:Number.isFinite(a.decode_avg_tps)?a.decode_avg_tps:null,
     decode_source:text(a.decode_source),decode_at:Number.isFinite(a.decode_at)?a.decode_at:null,
@@ -10571,7 +10571,11 @@ function showAgentDetail(el){
   // Move the anchor/card above, but keep the live range node when a pointer
   // drag is in progress. Replacing it would emit a premature change.
   const dragging=Boolean(agentDetail.querySelector('.effort-control[data-effort-dragging]'));
-  if(detailRendered!==html&&!dragging){
+  // A restart or an expired pending selection can leave the card HTML unchanged.
+  const effort=detailModel.efforts&&effortControllers.get(detailModel.name);
+  const refreshEffort=effort&&(effort.revision!==detailModel.session_action_revision||
+    effort.awaiting&&performance.now()>=effort.awaiting.until);
+  if((detailRendered!==html||refreshEffort)&&!dragging){
     agentDetail.innerHTML=html;detailRendered=html;
     const effortHost=agentDetail.querySelector('.effort-detail-host');
     if(effortHost)mountEffort(effortHost,detailModel,true);
@@ -11331,14 +11335,14 @@ function effortInfoOf(agent){
 }
 function effortController(agent){
   const info=effortInfoOf(agent);
+  const revision=agent.session_action_revision,now=performance.now();
   let state=effortControllers.get(agent.name);
-  if(!state){
-    state={name:agent.name,views:new Set(),value:info.value,unobserved:info.unobserved,
+  if(!state||state.revision!==revision){
+    state={name:agent.name,revision,views:new Set(),value:info.value,unobserved:info.unobserved,
       requested:info.value,requestedUnobserved:info.unobserved};
     effortControllers.set(agent.name,state);
   }
   state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
-  const now=performance.now();
   // An older roster snapshot can arrive after a successful command. Only
   // ignore the previous value, for this launch, until confirmation or expiry.
   if(state.awaiting && state.awaiting.revision===agent.session_action_revision
@@ -11420,6 +11424,7 @@ async function commitEffort(name,value){
     state.awaiting=result.pending===true&&!peer
       ?{before:previous,beforeUnobserved:previousUnobserved,
         revision:agent.session_action_revision,until:performance.now()+20000}:null;
+    if(state.awaiting)state.editingUntil=0;
     if(result.pending===true){
       // Keep the chosen value on the slider until the plugin acknowledges it.
       state.source='pending';
