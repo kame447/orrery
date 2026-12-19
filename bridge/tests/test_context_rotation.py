@@ -242,7 +242,7 @@ async def test_bridge_reads_evidence_only_when_enabled_and_projects_the_preview(
             else {"ts": now[0], "agents": [agent(now[0]) | {"context_rotation_evidence": None}]},
         )
 
-    async def annotations(_):
+    async def annotations(_, *, inflight):
         return {}
 
     prefs = tmp_path / "prefs.json"
@@ -419,7 +419,7 @@ async def test_history_resume_fences_candidates_and_live_polls(monkeypatch, tmp_
     upstream_app.router.add_get("/api/agents", upstream_roster)
     upstream_app.router.add_post("/api/jump", upstream_jump)
 
-    async def annotations(_):
+    async def annotations(_, *, inflight):
         return {}
 
     monkeypatch.setattr(backend, "ContextRotation", lambda: state)
