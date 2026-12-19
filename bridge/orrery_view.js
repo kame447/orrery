@@ -2665,17 +2665,16 @@ function applyLocalMultiMachineAttrs(group,machine=null){
   return true;
 }
 function graphContextPercent(agent){
-  // The live API already reports ctx_used as a percentage. Reuse the peer
-  // roster's normalization, including its legacy token-count compatibility.
-  // The graph script can initialize before peer_agents.js has loaded.
+  // The roster also handles legacy token counts and dsh pressure above 100%.
   const normalize=window.OrreryPeerAgents?.contextPercentFor;
-  if(normalize)return normalize(agent);
+  if(normalize)return normalize(agent)??undefined;
+  // The graph can render before peer_agents.js loads.
   const used=agent?.ctx_used;
-  return Number.isFinite(used)&&used>=0&&used<=100?Math.round(used):null;
+  return Number.isFinite(used)&&used>=0&&used<=100?Math.round(used):undefined;
 }
 function peerContextLabel(agent){
   const used=graphContextPercent(agent);
-  return used===null?'':`ctx ${used}%`;
+  return used===undefined?'':`ctx ${used}%`;
 }
 function drawPeerMiniAgent(target,defs,node,dimensions,prefs,allAgents,collidingNames,large=false,index=0,idPrefix=large?'peer-planet':'peer-mini'){
   const {agent,machine,x,y}=node;
@@ -3708,7 +3707,6 @@ function ensureTelemetryPortrait(grp,g,name){
   }
 }
 function toTelemetryNodeRecord(agent,extra={}){
-  const ctxUsed=graphContextPercent(agent)??undefined;
   const running=agent.running!==false;
   const role=roleOf(agent);
   const baseName=telemetryBaseName(extra,agent.name);
@@ -3729,7 +3727,7 @@ function toTelemetryNodeRecord(agent,extra={}){
     locality:agent.locality||'',
     model:agent.model||'',
     model_raw:agent.model_raw||'',
-    ctxUsed,
+    ctxUsed:graphContextPercent(agent),
     avatar:extra.avatar||agent.avatar||defaultAvatar||telemetryPortraitUrl(baseName),
     annot:agent.annot||(role?{role}:null),
     mail_status:agent.mail_status||null,
@@ -3842,12 +3840,12 @@ function buildTelemetrySubgraph(core){
           :(shouldRewriteTelemetryPortraitHref(node.avatar,baseName)
             ?(agent?.avatar||telemetryPortraitUrl(baseName))
             :node.avatar);
+        const record=agent?toTelemetryNodeRecord(agent):null;
         return {
-          ...(agent?toTelemetryNodeRecord(agent):{}),
+          ...record,
           ...node,
-          // The resolved agent is the roster's current observation. Do not
-          // let a merged network record override it with a stale gauge.
-          ctxUsed:agent?(graphContextPercent(agent)??undefined):node.ctxUsed,
+          // Keep the roster observation even when the core supplied a stale gauge.
+          ctxUsed:record?record.ctxUsed:node.ctxUsed,
           avatar,
           machineId:node.machineId||agent?.machine_id||'',
           machineName:node.machineName||meta?.machine?.name||agent?.machine_name||'',
