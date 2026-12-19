@@ -1,0 +1,48 @@
+name: Orrery issue 123 isolated peer in-flight
+on:
+  push:
+    branches: [diag/issue123-peer-inflight-once]
+permissions:
+  contents: read
+jobs:
+  peer-fixture:
+    if: github.repository == 'kame447/orrery' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 513acc0dad82f0fe5b4eed2b149a11a93e1fe77f
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - name: Verify candidate and run one loopback fixture
+        shell: bash
+        working-directory: bridge
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '513acc0dad82f0fe5b4eed2b149a11a93e1fe77f'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'd6fc85ad27fb7d8271cce742c9ae483e0e6584fd'
+          python -m pip install --no-input -r requirements.txt 'pytest==9.2.0'
+          D="$RUNNER_TEMP/issue123-peer"
+          mkdir -m 700 "$D" "$D/home" "$D/agentstack" "$D/tmp"
+          PYTEST="$(command -v python)"
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$D/home" AGENTSTACK_HOME="$D/agentstack" \
+            TMPDIR="$D/tmp" PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+            "$PYTEST" -B -m pytest -q -rs -p no:cacheprovider -o junit_logging=no \
+            --junitxml="$D/peer-inflight.xml" 'tests/test_proxy_coalesce.py::test_matching_inflight_peer_snapshots_share_only_the_pending_read'
+          "$PYTEST" - "$D/peer-inflight.xml" <<'PY'
+          import sys
+          from decimal import Decimal
+          from xml.etree import ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          assert len(cases) == 1
+          case = cases[0]
+          assert case.get("classname") == "tests.test_proxy_coalesce"
+          assert case.get("name") == "test_matching_inflight_peer_snapshots_share_only_the_pending_read"
+          assert not any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))
+          duration = Decimal(case.attrib["time"])
+          assert duration.is_finite() and duration >= 0
+          print(f"PASS peer-inflight {duration}s tree=d6fc85ad27fb7d8271cce742c9ae483e0e6584fd")
+          PY
