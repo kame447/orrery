@@ -55,6 +55,7 @@ def default_server(monkeypatch):
         command = [tmux, "-S", str(socket_path)]
         old_pid = None
         last_ps = None
+        old_socket = ("unknown", None, None)
 
         def old_server_status():
             status = f"old_pid={old_pid!r}"
@@ -65,15 +66,31 @@ def default_server(monkeypatch):
                 f"stat={last_ps.stdout.strip()!r}, stderr={last_ps.stderr.strip()!r}"
             )
 
-        def socket_status():
+        def observe_socket():
             try:
                 info = socket_path.lstat()
             except FileNotFoundError:
-                return "socket exists=False, owner_uid=unavailable, connectable=False"
+                return "missing", None, None
             except OSError as exc:
+                return "unknown", None, exc
+            return ("socket" if stat.S_ISSOCK(info.st_mode) else "other"), info, None
+
+        def socket_identity(observation):
+            kind, info, _ = observation
+            if kind != "socket" or old_socket[0] != "socket":
+                return kind
+            def stamp(entry):
+                return entry.st_dev, entry.st_ino, entry.st_ctime_ns
+            return "same_stamp" if stamp(info) == stamp(old_socket[1]) else "different_stamp"
+
+        def socket_status(observation):
+            kind, info, exc = observation
+            if kind == "missing":
+                return "socket exists=False, owner_uid=unavailable, connectable=False"
+            if kind == "unknown":
                 return f"socket exists=unknown, owner_uid=unknown, connectable=unknown, lstat={exc!r}"
             status = f"socket exists=True, owner_uid={info.st_uid}"
-            if not stat.S_ISSOCK(info.st_mode):
+            if kind == "other":
                 return f"{status}, is_socket=False, connectable=False"
             # Probe only this fixture's socket, without sending a tmux command.
             try:
@@ -84,30 +101,35 @@ def default_server(monkeypatch):
                 return f"{status}, connectable=False, connect_error={exc!r}"
             return f"{status}, connectable=True"
 
-        def startup_diagnostics(exit_code, stderr):
+        def startup_diagnostics(exit_code, stderr, before_successor):
+            after_failure = observe_socket()
             return (
                 f"{old_server_status()}; successor exit_code={exit_code}, stderr={stderr!r}; "
-                f"{socket_status()}"
+                f"{socket_status(after_failure)}; socket_identity old={old_socket[0]} "
+                f"before_successor={socket_identity(before_successor)} "
+                f"after_failure={socket_identity(after_failure)}"
             )
 
         def run(*args, check=True):
-            nonlocal old_pid, last_ps
+            nonlocal old_pid, last_ps, old_socket
             stopping = args == ("kill-server",)
             starting_successor = args[:1] == ("new-session",) and old_pid is not None
             if stopping:
                 old_pid = run("display-message", "-p", "#{pid}", check=False).stdout.strip()
                 last_ps = None
+                old_socket = observe_socket() if check else ("unknown", None, None)
+            before_successor = observe_socket() if starting_successor else None
             try:
                 result = subprocess.run([*command, *args], env=env, capture_output=True,
                                         text=True, check=False, timeout=8)
             except subprocess.TimeoutExpired as exc:
                 if starting_successor:
-                    exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr))
+                    exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr, before_successor))
                 raise
             if check and result.returncode:
                 error = RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
                 if starting_successor:
-                    error.add_note(startup_diagnostics(result.returncode, result.stderr))
+                    error.add_note(startup_diagnostics(result.returncode, result.stderr, before_successor))
                 raise error
             if stopping and old_pid and old_pid.isdecimal() and not result.returncode:
                 # The client can stop taking commands before the server exits.
