@@ -23,6 +23,27 @@ from control_server import HISTORY_SCHEMA, history_file_path
 import orrery_backend as ob
 
 
+def _same_retired_socket(path, stamp_matches, last_ps, result):
+    """Only the private fixture's unchanged, refused socket allows another start."""
+    if (last_ps is None or last_ps.stderr or
+            not ((last_ps.returncode == 1 and not last_ps.stdout.strip()) or
+                 (last_ps.returncode == 0 and last_ps.stdout.strip().startswith("Z")))):
+        return False
+    if result.returncode != 1 or result.stderr.strip() != "server exited unexpectedly":
+        return False
+    if not stamp_matches():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.2)
+            probe.connect(str(path))
+    except ConnectionRefusedError:
+        return stamp_matches()
+    except OSError:
+        pass
+    return False
+
+
 @pytest.fixture
 def default_server(monkeypatch):
     tmux = shutil.which("tmux")
@@ -55,6 +76,7 @@ def default_server(monkeypatch):
         command = [tmux, "-S", str(socket_path)]
         old_pid = None
         last_ps = None
+        old_socket = ("unknown", None, None)
 
         def old_server_status():
             status = f"old_pid={old_pid!r}"
@@ -65,15 +87,31 @@ def default_server(monkeypatch):
                 f"stat={last_ps.stdout.strip()!r}, stderr={last_ps.stderr.strip()!r}"
             )
 
-        def socket_status():
+        def observe_socket():
             try:
                 info = socket_path.lstat()
             except FileNotFoundError:
-                return "socket exists=False, owner_uid=unavailable, connectable=False"
+                return "missing", None, None
             except OSError as exc:
+                return "unknown", None, exc
+            return ("socket" if stat.S_ISSOCK(info.st_mode) else "other"), info, None
+
+        def socket_identity(observation):
+            kind, info, _ = observation
+            if kind != "socket" or old_socket[0] != "socket":
+                return kind
+            def stamp(entry):
+                return entry.st_dev, entry.st_ino, entry.st_ctime_ns
+            return "same_stamp" if stamp(info) == stamp(old_socket[1]) else "different_stamp"
+
+        def socket_status(observation):
+            kind, info, exc = observation
+            if kind == "missing":
+                return "socket exists=False, owner_uid=unavailable, connectable=False"
+            if kind == "unknown":
                 return f"socket exists=unknown, owner_uid=unknown, connectable=unknown, lstat={exc!r}"
             status = f"socket exists=True, owner_uid={info.st_uid}"
-            if not stat.S_ISSOCK(info.st_mode):
+            if kind == "other":
                 return f"{status}, is_socket=False, connectable=False"
             # Probe only this fixture's socket, without sending a tmux command.
             try:
@@ -84,30 +122,50 @@ def default_server(monkeypatch):
                 return f"{status}, connectable=False, connect_error={exc!r}"
             return f"{status}, connectable=True"
 
-        def startup_diagnostics(exit_code, stderr):
+        def startup_diagnostics(exit_code, stderr, before_successor):
+            after_failure = observe_socket()
             return (
                 f"{old_server_status()}; successor exit_code={exit_code}, stderr={stderr!r}; "
-                f"{socket_status()}"
+                f"{socket_status(after_failure)}; socket_identity old={old_socket[0]} "
+                f"before_successor={socket_identity(before_successor)} "
+                f"after_failure={socket_identity(after_failure)}"
             )
 
         def run(*args, check=True):
-            nonlocal old_pid, last_ps
+            nonlocal old_pid, last_ps, old_socket
             stopping = args == ("kill-server",)
             starting_successor = args[:1] == ("new-session",) and old_pid is not None
             if stopping:
                 old_pid = run("display-message", "-p", "#{pid}", check=False).stdout.strip()
                 last_ps = None
-            try:
-                result = subprocess.run([*command, *args], env=env, capture_output=True,
-                                        text=True, check=False, timeout=8)
-            except subprocess.TimeoutExpired as exc:
-                if starting_successor:
-                    exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr))
-                raise
+                old_socket = observe_socket() if check else ("unknown", None, None)
+            before_successor = observe_socket() if starting_successor else None
+
+            def same_socket():
+                return (socket_identity(before_successor) == "same_stamp"
+                        and old_socket[1].st_uid == os.getuid()
+                        and socket_identity(observe_socket()) == "same_stamp")
+
+            def invoke():
+                try:
+                    return subprocess.run([*command, *args], env=env, capture_output=True,
+                                          text=True, check=False, timeout=8)
+                except subprocess.TimeoutExpired as exc:
+                    if starting_successor:
+                        exc.add_note(startup_diagnostics("unavailable (timed out)", exc.stderr, before_successor))
+                    raise
+
+            result = invoke()
+            # A retired fixture listener may outlive its server briefly. Do not
+            # retry any admission, initial start, or command on a new socket.
+            if (check and starting_successor
+                    and _same_retired_socket(socket_path, same_socket, last_ps, result)):
+                print("tmux fixture: retrying successor once after refused retired socket", file=sys.stderr)
+                result = invoke()
             if check and result.returncode:
                 error = RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
                 if starting_successor:
-                    error.add_note(startup_diagnostics(result.returncode, result.stderr))
+                    error.add_note(startup_diagnostics(result.returncode, result.stderr, before_successor))
                 raise error
             if stopping and old_pid and old_pid.isdecimal() and not result.returncode:
                 # The client can stop taking commands before the server exits.
@@ -127,6 +185,32 @@ def default_server(monkeypatch):
             yield tmux, home, env, socket_path, run
         finally:
             run("kill-server", check=False)
+
+
+def test_successor_retry_requires_unchanged_refused_fixture_socket():
+    stopped = subprocess.CompletedProcess([], 1, "", "")
+    failed = subprocess.CompletedProcess([], 1, "", "server exited unexpectedly\n")
+    base = "/private/tmp" if Path("/private/tmp").is_dir() else "/tmp"
+    with tempfile.TemporaryDirectory(prefix="orrc-", dir=base) as temp:
+        path = Path(temp) / "test.sock"
+
+        def allowed(ps=stopped, result=failed, same=lambda: True):
+            return _same_retired_socket(path, same, ps, result)
+
+        assert not allowed()  # missing
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            listener.listen(1)
+            assert not allowed()
+        assert allowed()
+        assert not allowed(same=lambda: False)
+        checks = iter((True, False))
+        assert not allowed(same=lambda: next(checks))
+        assert not allowed(ps=None)
+        assert not allowed(ps=subprocess.CompletedProcess([], 0, "S", ""))
+        assert not allowed(ps=subprocess.CompletedProcess([], 1, "", "ps failed"))
+        assert not allowed(result=subprocess.CompletedProcess([], 1, "", "other failure"))
+        assert not allowed(result=subprocess.CompletedProcess([], 0, "", ""))
 
 
 @pytest.mark.parametrize("reuse_inode", [False, True])

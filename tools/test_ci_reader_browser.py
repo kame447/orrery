@@ -21,8 +21,8 @@ def write_report(path, cases=CASES, *, outcome=None):
     ElementTree.ElementTree(suite).write(path)
 
 
-def test_reader_report_accepts_all_forty_two_cases_in_any_order(tmp_path):
-    assert len(set(CASES)) == len(CASES) == 42
+def test_reader_report_accepts_all_forty_four_cases_in_any_order(tmp_path):
+    assert len(set(CASES)) == len(CASES) == 44
     assert len({classname for classname, _ in CASES}) == 20
     report = tmp_path / "reader-browser.xml"
     write_report(report, reversed(CASES))
@@ -32,6 +32,7 @@ def test_reader_report_accepts_all_forty_two_cases_in_any_order(tmp_path):
 @pytest.mark.parametrize("cases", [
     (),
     CASES[:-1],
+    tuple(case for case in CASES if case[1] != "test_old_wheel_does_not_suppress_a_later_reading_restore"),
     (*CASES[:-1], CASES[0]),
     (*CASES[:-1], (CASES[-1][0], "unrelated_case")),
     (*CASES[:-1], ("tests.unrelated_file", CASES[-1][1])),

@@ -191,3 +191,133 @@ def test_effort_is_one_live_write_without_stopping_or_resuming():
         assert refused["ok"] is False and "launch" in refused["error"]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", ["workspace-write", "danger-full-access"])
+def test_approval_review_precedes_exit_and_resumes_exact_history(mode):
+    async def run():
+        previous = "workspace-write" if mode == "danger-full-access" else "danger-full-access"
+        writes = []
+        async def dashboard(path, payload=None, *, timeout):
+            if path == "/api/agents":
+                live = "/api/exit" not in writes
+                row = roster_row("dsh", running=live)
+                row["approval_mode"] = previous
+                row["permission_controls"]["approval_mode"] = dict(
+                    value=previous, options=[previous, mode], can_change=True, action="restart" if live else "resume")
+                return {"agents": [row]}
+            writes.append(path)
+            if path == "/api/exit":
+                return {"ok": True}
+            assert payload["permission"]["previous_approval"] == previous
+            assert payload["permission"].get("confirmed") is (True if mode == "danger-full-access" else None)
+            assert payload["permission"]["history_session_id"] == "fixture-history"
+            if payload.get("check_only"):
+                assert payload["expected_start"] == LAUNCH
+                return {"ok": True, "action": "validated", "review": "a" * 64}
+            assert payload["permission"]["review"] == "a" * 64
+            assert payload["expected_start"] == "stopped"
+            return {"ok": True, "action": "resumed", "tools_changed": True}
+
+        service = SessionActions(dashboard)
+        expected = dict(approval_mode=previous, session_action_revision=LAUNCH, history_session_id="fixture-history")
+        result = await service.run(NAME, "approval_mode", mode, desktop_expected=expected, api=83,
+                                   confirmed=mode == "danger-full-access")
+        assert result["ok"], result
+        assert writes == ["/api/jump", "/api/exit", "/api/jump"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("auth,profile,api,accepted", [
+    ("public", None, 84, True), ("login", None, 84, True), ("login", "Profile 1", 84, True),
+    ("login", "Profile 1", 83, False), ("public", "Profile 1", 84, True),
+    (None, "x", 84, True), (None, "x" * 64, 84, True), (None, "x" * 65, 84, False),
+    (None, "a/b:c", 84, True), (None, "a,b", 84, False), (None, "a'b", 84, False),
+    (None, 'a"b', 84, False), (None, "a\\b", 84, False), (None, "a\x1fb", 84, False),
+    ("login", "", 84, False), ("unknown", None, 84, False),
+])
+@pytest.mark.parametrize("mobile", [False, True])
+@pytest.mark.parametrize("batch", [False, True])
+def test_ego_restart(auth, profile, api, accepted, mobile, batch):
+    from mobile_session import valid
+    from session_actions import ACTIONS_KEY, desktop_action
+
+    async def run():
+        writes = []
+        ego = {"browser_auth": auth} if auth else {}
+        if profile is not None:
+            ego["browser_profile"] = profile
+        changes = {"browser_mode": "ego", "computer_use": "control"} if batch else {"browser_mode": "ego"}
+
+        async def dashboard(path, payload=None, *, timeout):
+            if path == "/api/version":
+                return {"api": api}
+            if path == "/api/agents":
+                row = roster_row(running=len(writes) < 2, options=("off", "ego"))
+                return {"agents": [{**row, "permission_batch": True}]}
+            writes.append((path, payload))
+            return {"ok": True, "action": "validated" if payload.get("check_only") else "resumed",
+                    "tools_changed": True}
+
+        class Request:
+            app = {ACTIONS_KEY: SessionActions(dashboard)}
+            content_length = 200
+
+            async def json(self):
+                return dict(session=NAME, api=84, expected={"session_action_revision": LAUNCH},
+                            action="permissions" if batch else "browser_mode",
+                            value=changes if batch else "ego", **ego)
+
+        if mobile:
+            sessions = MobileSessions(Request.app[ACTIONS_KEY], lambda: True)
+            view = await sessions.request(dict(action="view", name=NAME), SCOPE, permission_batch=True)
+            if batch:
+                payload = dict(ticket=view["ticket"], action="permissions", value={**changes, **ego})
+                assert not valid(dict(payload, value=changes, **ego))
+            else:
+                payload = dict(ticket=view["ticket"], action="browser_mode", value="ego", **ego)
+            assert valid(payload) == (accepted or api < 84)
+            outcome = await sessions.request(payload, SCOPE)
+            assert outcome["ok"] == accepted, outcome
+            message = outcome.get("error", "")
+        else:
+            response = await desktop_action(Request())
+            assert response.status == (200 if accepted else 409), response.text
+            message = response.text
+        if accepted:
+            assert [path for path, _ in writes] == ["/api/jump", "/api/exit", "/api/jump"]
+            assert writes[0][1]["check_only"] is True
+            assert writes[0][1]["permission"] == writes[2][1]["permission"] == {
+                "history_session_id": "fixture-history", **changes, **ego}
+        else:
+            assert not writes
+            if api < 84:
+                assert "API 84" in message
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("raw,expected", [("5", "5"), (None, None), ("invalid", None)])
+def test_effort_preserves_retry_after(raw, expected):
+    from unittest.mock import AsyncMock, MagicMock
+    from session_actions import dashboard_request, _http_result
+
+    async def run():
+        row = dict(roster_row(running=True), effort_live=True)
+        session = MagicMock()
+        response = session.request.return_value.__aenter__.return_value
+        response.status = 429
+        response.ok = False
+        response.headers = {"Retry-After": raw}
+        response.json = AsyncMock(return_value={"ok": False, "error": "Too Many Requests"})
+
+        async def dashboard(path, payload=None, *, timeout):
+            if path.startswith("/api/agents"):
+                return {"agents": [row]}
+            return await dashboard_request(session, "http://localhost", None, path, payload, timeout=timeout)
+
+        result = await SessionActions(dashboard).run(NAME, "effort", "high", api=67)
+        reply = _http_result(result)
+        assert session.request.call_count == 1
+        assert (reply.status, reply.headers.get("Retry-After")) == (429, expected), result
+    asyncio.run(run())

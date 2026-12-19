@@ -354,6 +354,133 @@ def test_stop_uses_the_same_launch_generation_across_time_zones(tool, supervisor
                 (state / name).write_bytes(content)
 
 
+@pytest.mark.parametrize("command", ["stop", "url", "start"])
+@pytest.mark.parametrize("record_timezone", ["UTC0", "Asia/Tokyo"])
+def test_update_recovers_live_legacy_records(tool, command, record_timezone):
+    _url(_run(tool, "start"))
+    state = _state_dir(tool)
+    profile = Path((state / "profile").read_text().strip())
+    old_pids = [int((state / name).read_text()) for name in ("pid", "supervisor-pid")]
+    # These are the exact local-time records written before the UTC0 format.
+    # The live supervisor already understands launch-group.stop.
+    for pid, name in zip(old_pids, ("started", "supervisor-started")):
+        started = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "lstart="], check=True,
+            capture_output=True, text=True,
+            env={**os.environ, "TZ": record_timezone, "LC_ALL": "C"}).stdout.strip()
+        (state / name).write_text(started + "\n")
+    tool["env"].update(TZ="UTC0", LC_ALL="C")
+
+    updated = _run(tool, command)
+    assert updated.returncode == 0, updated.stderr
+    assert not profile.exists()
+    for pid in old_pids:
+        status = subprocess.run(["ps", "-p", str(pid), "-o", "stat="],
+                                capture_output=True, text=True).stdout.strip()
+        assert not status or status.startswith("Z")
+    if command == "stop":
+        assert not state.exists()
+    else:
+        _url(updated)
+        assert (state / "started").read_text().startswith("UTC0 ")
+        assert (state / "supervisor-started").read_text().startswith("UTC0 ")
+
+
+@pytest.mark.parametrize("command", ["stop", "start"])
+def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path, command):
+    tool = _build_tool(tmp_path)
+    profile = _state_dir(tool).parent / "profile.LEGACY"
+    profile.mkdir(parents=True)
+    state = _record_state(tool, 78002, profile, started="legacy-browser-start")
+    (state / "supervisor-pid").write_text("78001\n")
+    (state / "supervisor-started").write_text("legacy-supervisor-start\n")
+    (state / "launch-group").write_text("78002\n")
+    records = {file.name: file.read_bytes() for file in state.iterdir()}
+    signals = tmp_path / "signals"
+    unexpected_launch = tmp_path / "unexpected-launch"
+    script = """
+ps() { printf '%s\\n' S; }
+sleep() { :; }
+kill() { printf '%s\\n' "$*" >> "$TB_SIGNALS"; return 1; }
+python3() {
+    if [ "${2:-}" = timeout ]; then
+        printf '%s\\n' 1
+    else
+        printf '%s\\n' "${2:-python3}" >> "$TB_UNEXPECTED_LAUNCH"
+        return 98
+    fi
+}
+nohup() { printf '%s\\n' nohup >> "$TB_UNEXPECTED_LAUNCH"; return 98; }
+script=$1
+shift
+. "$script"
+"""
+    result = subprocess.run(
+        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), command],
+        env=dict(tool["env"], TB_SIGNALS=str(signals), TB_UNEXPECTED_LAUNCH=str(unexpected_launch)),
+        text=True,
+        capture_output=True, timeout=5)
+    assert result.returncode == 1
+    assert "legacy local-time" in result.stderr and "with ps" not in result.stderr
+    assert not signals.exists()
+    assert not unexpected_launch.exists()
+    assert result.stdout == ""
+    assert (state / "launch-group.stop").is_file()
+    assert all((state / name).read_bytes() == value for name, value in records.items())
+    assert profile.is_dir()
+
+
+@pytest.mark.parametrize("owner_record", ["not-adopted", "missing-pid"])
+@pytest.mark.parametrize("lock_state", ["running", "ps-unavailable", "invalid-pid", "gone", "cleanup-unverified"])
+def test_stop_preserves_unadopted_lock_owner_after_supervisor_exit(tmp_path, owner_record, lock_state):
+    tool = _build_tool(tmp_path)
+    profile = _state_dir(tool).parent / "profile.NOT-ADOPTED"
+    profile.mkdir(parents=True)
+    state = _record_state(tool, 78001, profile)
+    if owner_record == "missing-pid":
+        (state / "pid").unlink()
+    (state / "supervisor-pid").write_text("78001\n")
+    (state / "supervisor-started").write_text("UTC0 supervisor-start\n")
+    (state / "launch-group").write_text("78002\n")
+    if lock_state == "cleanup-unverified":
+        (state / "launch-group.cleanup-failed").touch()
+    lock_pid = "invalid" if lock_state == "invalid-pid" else "78002"
+    (profile / "SingletonLock").symlink_to(f"fixture-{lock_pid}")
+    records = {file.name: file.read_bytes() for file in state.iterdir()}
+    signals = tmp_path / "signals"
+    script = """
+ps() {
+    if [ "$*:$TB_LOCK_STATE" = "-p 78002 -o stat=:running" ]; then
+        printf '%s\\n' S; return 0
+    fi
+    return 1
+}
+kill() {
+    if [ "$1" != "-0" ]; then printf '%s\\n' "$*" >> "$TB_SIGNALS"; fi
+    [ "$*:$TB_LOCK_STATE" = "-0 78002:ps-unavailable" ]
+}
+script=$1
+shift
+. "$script"
+"""
+    result = subprocess.run(
+        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), "stop"],
+        env=dict(tool["env"], TB_LOCK_STATE=lock_state, TB_SIGNALS=str(signals)),
+        text=True, capture_output=True, timeout=5)
+    assert not signals.exists()
+    if lock_state == "gone":
+        assert result.returncode == 0, result.stderr
+        assert not state.exists() and not profile.exists()
+    else:
+        assert result.returncode == 1
+        if lock_state == "cleanup-unverified":
+            assert "could not verify browser session cleanup" in result.stderr
+        else:
+            assert "cannot verify the profile lock owner's launch generation" in result.stderr
+        assert {file.name: file.read_bytes() for file in state.iterdir()} == records
+        assert (profile / "SingletonLock").is_symlink()
+
+
 def test_stop_without_a_browser_is_success(tool):
     stopped = _run(tool, "stop")
     assert stopped.returncode == 0, stopped.stderr
@@ -1042,3 +1169,41 @@ os._exit(17)
                     os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_start_preserves_live_unadopted_lock_after_abrupt_supervisor_exit(tool):
+    # A disposable process stands in for a browser whose supervisor died
+    # before the owner was adopted. The real wait/stop script runs unchanged.
+    owner = subprocess.Popen(["sleep", "60"])
+    helper = tool["repo"] / "tools/browser_startup.py"
+    original = helper.read_text()
+    stub = '''
+def _fixture_launch():
+    import os
+    from pathlib import Path
+    import sys
+    session_file, _, profile = sys.argv[2:5]
+    pid = os.environ["TB_ABRUPT_OWNER"]
+    Path(session_file).write_text(pid + "\\n")
+    (Path(profile) / "SingletonLock").symlink_to("fixture-" + pid)
+    return 137
+
+'''
+    marker = 'if __name__ == "__main__":\n'
+    assert marker in original
+    helper.write_text(original.replace(marker,
+        stub + marker + '    if sys.argv[1] == "launch":\n        raise SystemExit(_fixture_launch())\n'))
+    try:
+        tool["env"].update(TB_ABRUPT_OWNER=str(owner.pid), ORRERY_TEST_CDP_TIMEOUT="2")
+        failed = _run(tool, "start", timeout=10)
+        assert failed.returncode == 1
+        assert "browser launcher exit code: 137" in failed.stderr
+        state = _state_dir(tool)
+        assert state.exists()
+        profile = Path((state / "profile").read_text().strip())
+        assert (profile / "SingletonLock").is_symlink()
+        assert "Browser state was preserved" in failed.stderr
+        assert owner.poll() is None
+    finally:
+        owner.terminate()
+        owner.wait(timeout=5)

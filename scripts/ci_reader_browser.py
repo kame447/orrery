@@ -11,6 +11,7 @@ TEST_IDS = (
     "tests/test_reader_restore_bottom.py::test_bottom_wins_over_a_restore_scheduled_just_before_it",
     "tests/test_reader_restore_bottom.py::test_partial_move_during_the_same_window_is_reported",
     "tests/test_reader_restore_bottom.py::test_partial_move_after_old_wheel_survives_rescheduled_restore",
+    "tests/test_reader_restore_bottom.py::test_old_wheel_does_not_suppress_a_later_reading_restore",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-new-outer-scroll-after-close]",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-new-snapshot-after-close]",
     "tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-snapshot-pending-at-close]",
@@ -50,6 +51,7 @@ TEST_IDS = (
     "tests/test_mail_delivery_path_browser.py::test_mail_without_a_drawn_path_still_shows_the_arrival[False]",
     "tests/test_mail_delivery_path_browser.py::test_mail_without_a_drawn_path_still_shows_the_arrival[True]",
     "tests/test_mail_delivery_path_browser.py::test_network_comet_tracks_a_clipped_and_offset_path_after_zoom",
+    "tests/test_roster_bulk_reboot.py::test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure",
 )
 
 

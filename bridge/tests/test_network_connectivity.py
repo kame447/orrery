@@ -62,7 +62,8 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
-function observeMailNodeScope(){}
+let scopeUpdates=0;
+function observeMailNodeScope(){scopeUpdates++;}
 async function observeMailNodeFailure(){}
 function rememberEdgeSubjects(){}
 function focusedEdgeKey(){return null;}
@@ -244,6 +245,48 @@ class NetworkConnectivityTests(unittest.TestCase):
         self.assertEqual(result["recent"], 0)
         self.assertEqual(result["lines"], [{"a": "A", "b": "B", "opacity": 0.2, "life": 0}])
 
+    def test_verified_mcp_mail_edges_keep_distinct_identities(self):
+        view = (BRIDGE / "orrery_view.js").read_text()
+        sync = section(view, "function syncMailHistory(){",
+                       "document.addEventListener('oc:mail-node-capability'")
+        result = run_js(sync + r"""
+          const miniViewport={clientWidth:320,clientHeight:260};
+          let historyRequest=null,historyTimer=null,externalMailGraphNodes=[],historyPairs=new Map();
+          const id='00000000-0000-4000-8000-000000000001';
+          const external=key=>({name:'FixtureMCP',node_kind:'external_mcp',mail_instance_id:id,mail_agent_id:key});
+          const terminal={name:'FixtureMCP',category:'agent',running:true};
+          const observer={name:'FixtureObserver',category:'agent',running:true};
+          const edge={source:'FixtureMCP',target:'FixtureObserver',count:1};
+          async function inspect(nodes, agents){
+            liveAgents=agents;
+            historyTimer=null;reply={nodes,edges:[edge]};
+            syncMailHistory();
+            for(let i=0;i<25&&historyRequest;i++)await Promise.resolve();
+            if(historyRequest)throw Error('fixture did not settle');
+            const seen=externalMailGraphNodes.map(row=>({key:row.name,id:row.mailNodeTarget.mail_agent_id}));
+            miniPositions=new Map([...agents.map(row=>row.name),...seen.map(row=>row.key)]
+              .map((name,i)=>[name,{x:12+25*i,y:40}]));
+            communicationEdges=[edge];
+            renderCommLayer(miniSvg,miniPositions,MINI);
+            return {seen,links:lines().map(({a,b})=>[a,b])};
+          }
+          return {unique:await inspect([external(7)],[observer]),
+                  terminalCollision:await inspect([external(7),terminal],[observer,terminal]),
+                  externalCollision:await inspect([external(7),external(8)],[observer]),
+                  recovered:await inspect([external(7)],[observer]),
+                  requestCount:requests.length,
+                  allFakeSource:requests.every(u=>u==='/telemetry/graph?days=1')};
+        """)
+        key = 'External MCP ["00000000-0000-4000-8000-000000000001",7]'
+        self.assertEqual(result["unique"], {"seen": [{"key": key, "id": 7}],
+                                            "links": [[key, "FixtureObserver"]]})
+        self.assertEqual(result["terminalCollision"], {"seen": [{"key": key, "id": 7}], "links": []})
+        self.assertEqual(result["externalCollision"]["links"], [])
+        self.assertEqual([row["id"] for row in result["externalCollision"]["seen"]], [7, 8])
+        self.assertEqual(result["recovered"], result["unique"])
+        self.assertEqual(result["requestCount"], 4)
+        self.assertTrue(result["allFakeSource"])
+
     def test_communication_only_chain_respects_hops_and_keeps_an_isolate_separate(self):
         result = run_js("""
           communicationEdges=[{source:'A',target:'B'},{source:'B',target:'C'},{source:'C',target:'D'}];
@@ -368,6 +411,50 @@ class NetworkConnectivityTests(unittest.TestCase):
           return {before,after};
         """)
         self.assertEqual(result["after"], [result["before"]] * 7)
+
+    def test_graph_time_notice_tracks_accepted_data_even_if_links_are_unchanged(self):
+        self.assertTrue('id="graphTimeNotice" role="status" hidden' in (BRIDGE / "cockpit.html").read_text())
+        result = run_js("""
+          const writes=[],notice={get hidden(){return writes.at(-1)??true;},set hidden(v){writes.push(v);}};
+          document.getElementById=id=>id==='graphTimeNotice'?notice:null;
+          const clean={spawn:[],edges:[{source:'A',target:'B'}]};
+          const partial={...clean,topology_only:true,degraded:true,
+            timestamp_diagnostics:{invalid_count:1,fields:{'messages.created_ts':1}}};
+          const visibility=[];
+          for(reply of [clean,{...partial,edges:[]},partial,partial,{...partial,error:'offline'},clean]){
+            await pollGraph();visibility.push(!notice.hidden);
+          }
+          return {writes,visibility,graph:topology(),scopeUpdates};
+        """)
+        self.assertEqual(result["visibility"], [False, False, True, True, True, False])
+        self.assertEqual(result["writes"], [False, True])
+        self.assertEqual(result["graph"], {"parentOf": [], "edges": [{"source": "A", "target": "B"}], "events": 1})
+        self.assertEqual(result["scopeUpdates"], 2)
+
+    def test_graph_accepts_only_usable_topology_with_bad_message_timestamps(self):
+        result = run_js("""
+          roster(['A','B','C']);reply={spawn:[{source:'A',target:'B'}],edges:[]};
+          await pollGraph();
+          const partial={degraded:true,topology_only:true,spawn:[{source:'B',target:'C'}],
+            edges:[{source:'A',target:'C'}],
+            timestamp_diagnostics:{invalid_count:1,fields:{'messages.created_ts':1}}};
+          reply=partial;await pollGraph();const updated=topology(),after=[];
+          await pollGraph();after.push(topology());
+          for(const change of [{error:'unavailable'},{degraded:'true'},{topology_only:false},
+            {timestamp_diagnostics:{invalid_count:0,fields:{}}},
+            {timestamp_diagnostics:{invalid_count:2,fields:{'messages.created_ts':1,'agents.inception_ts':1}}},
+            {timestamp_diagnostics:{invalid_count:2,fields:{'messages.created_ts':1}}},
+            {spawn:[],edges:[]},{spawn:[],edges:[{source:'A',target:'A'}]},
+            {spawn:[null]}]){
+            reply={...partial,spawn:[{source:'C',target:'B'}],...change};
+            await pollGraph();after.push(topology());
+          }
+          return {updated,after,scopeUpdates};
+        """)
+        self.assertEqual(result["updated"], {"parentOf": [["C", "B"]],
+                         "edges": [{"source": "A", "target": "C"}], "events": 2})
+        self.assertEqual(result["after"], [result["updated"]] * 10)
+        self.assertEqual(result["scopeUpdates"], 1)
 
     def test_malformed_edge_rows_cannot_replace_good_topology_with_an_empty_graph(self):
         result = run_js("""

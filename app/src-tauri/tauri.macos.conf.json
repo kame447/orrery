@@ -1,0 +1,20 @@
+{
+  "build": {
+    "beforeBuildCommand": "bash annotations/build.sh"
+  },
+  "bundle": {
+    "resources": {
+      "../../assets/portraits_64/": "stickers/photos/",
+      "../../CREDITS.md": "stickers/CREDITS.md",
+      "../../assets/portraits_px/": "stickers/portraits/",
+      "../../bridge/assets/": "stickers/providers/"
+    },
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Helpers/Annotations.app": "../annotations/target/bundle/Annotations.app",
+        "MacOS/orrery-annotate": "../annotations/target/bundle/orrery-annotate"
+      }
+    }
+  }
+}

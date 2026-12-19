@@ -103,7 +103,10 @@ def test_every_local_style_sheet_a_page_links_exists():
             ):
                 assert href.rsplit("/", 1)[-1] in orrery_backend.TELEMETRY_STATIC_FILES
                 continue
-            target = (page.parent / href).resolve()
+            # A root-absolute href is served by the backend from bridge/ (the
+            # sticker window's page lives under app/ but loads from the backend).
+            target = ((BRIDGE / href.lstrip("/")) if href.startswith("/") and page != BRIDGE / "cockpit.html"
+                      else (page.parent / href)).resolve()
             assert target.is_file(), (page.relative_to(REPO), href)
 
 

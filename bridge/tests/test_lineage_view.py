@@ -366,12 +366,12 @@ def test_browser_lineage_keeps_focus_during_activity_and_mail_updates(lineage_sc
           const node = () => document.querySelector('#planetariumOverlay [data-agent="Check"]');
           // The context tooltip still rounds to the same percentage on the next poll.
           document.dispatchEvent(new CustomEvent('oc:agents', { detail: { agents: live.map(a => ({
-            ...a, last_activity: Date.now(), ctx_used: 30, ctx_window: 1000,
+            ...a, last_activity: Date.now(), ctx_used: 3.0, ctx_window: 1000,
           })) } }));
           const focused = node();
           focused.focus();
           document.dispatchEvent(new CustomEvent('oc:agents', { detail: { agents: live.map(a => ({
-            ...a, last_activity: Date.now() + 1, ctx_used: 31, ctx_window: 1000,
+            ...a, last_activity: Date.now() + 1, ctx_used: 3.1, ctx_window: 1000,
           })) } }));
           const activity = node() === focused && document.activeElement === focused;
           document.dispatchEvent(new CustomEvent('oc:mail', { detail: { messages: [
@@ -389,6 +389,27 @@ def test_browser_lineage_keeps_focus_during_activity_and_mail_updates(lineage_sc
     )
     assert result["activity"] and result["localMail"] and result["peerMail"]
     assert "ctx 3%" in result["tooltip"]
+
+
+def test_browser_lineage_updates_context_percent_and_restores_focus(lineage_screen):
+    result = lineage_screen.eval(
+        """(() => {
+          const { live } = window.lineageTest;
+          const node = () => document.querySelector('#planetariumOverlay [data-agent="Check"]');
+          const update = used => document.dispatchEvent(new CustomEvent('oc:agents', {
+            detail: { agents: live.map(a => ({ ...a, ctx_used: used, ctx_window: 1000 })) },
+          }));
+          update(30);
+          const before = node().querySelector('title').textContent;
+          node().focus();
+          update(31);
+          return { before, after: node().querySelector('title').textContent,
+            focused: document.activeElement === node() };
+        })()"""
+    )
+    assert "ctx 30%" in result["before"]
+    assert "ctx 31%" in result["after"]
+    assert result["focused"]
 
 
 def test_browser_lineage_close_button_supports_keyboard_and_click(lineage_screen):
