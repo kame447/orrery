@@ -386,7 +386,8 @@ def test_update_recovers_live_legacy_records(tool, command, record_timezone):
         assert (state / "supervisor-started").read_text().startswith("UTC0 ")
 
 
-def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path):
+@pytest.mark.parametrize("command", ["stop", "start"])
+def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path, command):
     tool = _build_tool(tmp_path)
     profile = _state_dir(tool).parent / "profile.LEGACY"
     profile.mkdir(parents=True)
@@ -396,21 +397,34 @@ def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path):
     (state / "launch-group").write_text("78002\n")
     records = {file.name: file.read_bytes() for file in state.iterdir()}
     signals = tmp_path / "signals"
+    unexpected_launch = tmp_path / "unexpected-launch"
     script = """
 ps() { printf '%s\\n' S; }
 sleep() { :; }
 kill() { printf '%s\\n' "$*" >> "$TB_SIGNALS"; return 1; }
+python3() {
+    if [ "${2:-}" = timeout ]; then
+        printf '%s\\n' 1
+    else
+        printf '%s\\n' "${2:-python3}" >> "$TB_UNEXPECTED_LAUNCH"
+        return 98
+    fi
+}
+nohup() { printf '%s\\n' nohup >> "$TB_UNEXPECTED_LAUNCH"; return 98; }
 script=$1
 shift
 . "$script"
 """
     result = subprocess.run(
-        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), "stop"],
-        env=dict(tool["env"], TB_SIGNALS=str(signals)), text=True,
+        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), command],
+        env=dict(tool["env"], TB_SIGNALS=str(signals), TB_UNEXPECTED_LAUNCH=str(unexpected_launch)),
+        text=True,
         capture_output=True, timeout=5)
     assert result.returncode == 1
     assert "legacy local-time" in result.stderr and "with ps" not in result.stderr
     assert not signals.exists()
+    assert not unexpected_launch.exists()
+    assert result.stdout == ""
     assert (state / "launch-group.stop").is_file()
     assert all((state / name).read_bytes() == value for name, value in records.items())
     assert profile.is_dir()
