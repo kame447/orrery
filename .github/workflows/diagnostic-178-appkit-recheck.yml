@@ -1,0 +1,69 @@
+name: Diagnostic 178 AppKit recheck
+on:
+  push:
+    branches: [diagnostic/orrery-178-appkit-recheck-20261219]
+    paths: ['.github/workflows/diagnostic-178-appkit-recheck.yml']
+permissions: {}
+jobs:
+  recheck:
+    if: >-
+      github.repository == 'kame447/orrery' &&
+      github.ref == 'refs/heads/diagnostic/orrery-178-appkit-recheck-20261219' &&
+      github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Run isolated synthetic AppKit case
+        shell: bash
+        run: |
+          fail() { printf '%s\n' "$1"; exit 1; }
+          umask 077
+          pin=d30865824b486cff72264f2cf5277564bddfb560
+          scratch="$(/usr/bin/mktemp -d "$RUNNER_TEMP/orrery-recheck.XXXXXXXX" 2>/dev/null)" || fail FAIL_ISOLATION
+          /bin/mkdir "$scratch/home" "$scratch/tmp" 2>/dev/null || fail FAIL_ISOLATION
+          src="$scratch/source"
+          clean=(/usr/bin/env -i "HOME=$scratch/home" "TMPDIR=$scratch/tmp/"
+                 PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+                 "ORRERY_PREFS_PATH=$scratch/home/prefs.json")
+          git_read() {
+            "${clean[@]}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+              GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+              /usr/bin/git -c credential.helper= -c core.hooksPath=/dev/null \
+              -c http.followRedirects=false "$@"
+          }
+          if ! {
+            git_read init --quiet --template= "$src" &&
+            git_read -C "$src" fetch --quiet --depth=1 --no-tags \
+              https://github.com/kame447/orrery.git "$pin" &&
+            git_read -C "$src" checkout --quiet --detach "$pin" &&
+            [[ "$(git_read -C "$src" rev-parse HEAD)" == "$pin" ]]
+          } >"$scratch/source.log" 2>&1; then
+            fail FAIL_EXACT_SOURCE
+          fi
+          if ! {
+            (cd "$src/app/annotations" &&
+              "${clean[@]}" /usr/bin/xcrun swiftc -warnings-as-errors \
+                -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __sticker_mask \
+                -Xlinker ../../bridge/demo_mask.js \
+                Annotation.swift Overlay.swift StickerMask.swift StickerCard.swift \
+                StickerReply.swift StickerInbox.swift Stickers.swift Tests.swift \
+                -o "$scratch/tests")
+          } >"$scratch/build.log" 2>&1; then
+            fail FAIL_COMPILE
+          fi
+          [[ -x /usr/bin/sandbox-exec ]] || fail FAIL_ISOLATION
+          if /usr/bin/pgrep -ix orrery >/dev/null 2>&1; then
+            fail FAIL_ISOLATION
+          else
+            [[ $? -eq 1 ]] || fail FAIL_ISOLATION
+          fi
+          if ! {
+            (cd "$src/app/annotations" &&
+              "${clean[@]}" /usr/bin/sandbox-exec \
+                -p '(version 1) (allow default) (deny network*)' \
+                "$scratch/tests" --recheck)
+          } >"$scratch/test.log" 2>&1; then
+            fail FAIL_RECHECK_OR_DISPLAY
+          fi
+          grep -Fxq 'PASS a lost close notice is recovered' "$scratch/test.log" || fail FAIL_MISSING_PASS
+          printf '%s\n' PASS_APPKIT_RECHECK
