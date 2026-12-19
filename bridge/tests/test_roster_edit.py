@@ -252,3 +252,208 @@ def test_editor_fits_roster_and_capture_states(editor, width, theme):
     js("document.querySelector('.roster-edit-save').click()")
     wait("!document.querySelector('.roster-edit')")
     capture('saved')
+
+
+def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatch):
+    """Keep both tabs on the real Bridge; only the Dashboard is a stand-in."""
+    if not CDP:
+        pytest.skip('requires an isolated Chromium with ORRERY_CDP_URL')
+    endpoint = urlsplit(CDP)
+    assert endpoint.scheme == 'http' and endpoint.hostname == '127.0.0.1' and endpoint.port
+    assert endpoint.netloc == f'127.0.0.1:{endpoint.port}'
+
+    import asyncio
+    from aiohttp import web
+    from test_cockpit_portrait_fallback_and_crew_counts import _start_cockpit_servers, _stop_cockpit_servers
+    from test_demo_mode_browser import browser_client, wait as wait_in_browser
+
+    agents = copy.deepcopy(AGENTS[:1])
+    hold_next, held = threading.Event(), threading.Event()
+    release = asyncio.Event()
+    writes = []
+
+    def configure_dashboard(app):
+        @web.middleware
+        async def hold_old_roster(request, handler):
+            if request.path == '/api/agents' and request.query.get('scope') == 'live':
+                # Serialize before waiting, so the held response really is the old one.
+                response = web.json_response({'agents': agents, 'ts': time.time()})
+                if hold_next.is_set():
+                    hold_next.clear()
+                    held.set()
+                    await release.wait()
+                return response
+            return await handler(request)
+
+        async def save(request):
+            payload = await request.json()
+            assert payload == {'name': 'BuilderFixture', 'role': 'reviewer', 'task': ''}
+            writes.append(payload)
+            annot = agents[0]['annot']
+            annot['role'] = payload['role']
+            return web.json_response({'ok': True, 'annot': annot})
+
+        app.middlewares.append(hold_old_roster)
+        app.router.add_post('/api/annotate', save)
+
+    thread, holder = _start_cockpit_servers(
+        tmp_path, monkeypatch, local_agents_fn=lambda: agents,
+        peer_snapshot_fn=lambda: (200, {'configured': False}), network_core_js='',
+        dashboard_version_fn=lambda: {'ok': True, 'api': 38},
+        configure_dashboard=configure_dashboard,
+    )
+    origin = f"http://127.0.0.1:{holder['backend_port']}"
+    roster_url = origin + '/telemetry/agents?scope=live'
+
+    def tab(page):
+        observed = {}
+        receive = page._message
+
+        def observe(deadline):
+            message = receive(deadline)
+            method, event = message.get('method'), message.get('params', {})
+            request_id = event.get('requestId')
+            if method == 'Network.requestWillBeSent' and event['request']['url'] == roster_url:
+                observed.setdefault(request_id, {})['sent'] = event['wallTime']
+            elif method == 'Network.requestWillBeSentExtraInfo':
+                tag = header(event['headers'], 'if-none-match')
+                if tag:
+                    observed.setdefault(request_id, {})['sent_tag'] = tag
+            elif method == 'Network.responseReceivedExtraInfo':
+                reply = (event['statusCode'], header(event['headers'], 'etag'))
+                observed.setdefault(request_id, {}).update(reply=reply, finished=True)
+            elif method in ('Network.responseReceived', 'Network.loadingFailed'):
+                observed.setdefault(request_id, {})['finished'] = True
+            return message
+
+        def js(expression):
+            value = page.call('Runtime.evaluate', expression=expression, returnByValue=True)
+            assert 'exceptionDetails' not in value, value.get('exceptionDetails')
+            return value.get('result', {}).get('value')
+
+        def wait(expression):
+            assert wait_in_browser(js, expression, seconds=5), expression
+
+        page._message = observe
+        page.call('Network.enable')
+        page.call('Page.addScriptToEvaluateOnNewDocument', source=(
+            "localStorage.setItem('oc-term-conversation-enabled','0');"
+            "localStorage.setItem('oc-first-flight-v1','{\"seen\":true,\"open\":false}');"
+        ))
+        page.call('Page.navigate', url=origin + '/cockpit.html')
+        return js, wait, observed
+
+    def header(headers, name):
+        return next((value for key, value in headers.items() if key.lower() == name), None)
+
+    def wait_for(js, condition, seconds=2):
+        # A CDP extra-info event can arrive before or after the ordinary event.
+        return wait_in_browser(lambda _: js('true') and condition(), 'true', seconds=seconds)
+
+    role = "tiles.get('BuilderFixture')?.querySelector('.roster-role')?.textContent"
+    try:
+        with browser_client() as a, browser_client() as b:
+            a_js, a_wait, a_observed = tab(a)
+            b_js, b_wait, b_observed = tab(b)
+            try:
+                b.call('Page.bringToFront')
+                b_wait(f"{role}==='builder' && !!lastAgentsETag")
+                old_tag = b_js('lastAgentsETag')
+                a.call('Page.bringToFront')
+                b_wait('document.hidden')
+                b.call('Page.setWebLifecycleState', state='frozen')
+                a_wait(f"{role}==='builder' && !!lastAgentsETag")
+                assert a_js('lastAgentsETag') == old_tag
+                open_editor(a_js, a_wait)
+
+                armed = time.time()
+                hold_next.set()
+                assert held.wait(5), 'pre-save roster did not reach the fake Dashboard'
+
+                def pending_old():
+                    return [event for event in a_observed.values()
+                            if event.get('sent', 0) >= armed and event.get('sent_tag') == old_tag
+                            and not event.get('finished')]
+
+                assert wait_for(a_js, pending_old), 'no held conditional poll from tab A'
+                old_requests = pending_old()
+                assert len(old_requests) == 1, 'ambiguous held conditional poll in tab A'
+                old_request = old_requests[0]
+
+                a_js("document.querySelector('.roster-edit-role').value='reviewer';"
+                     "document.querySelector('.roster-edit-save').click()")
+                a_wait(f"{role}==='reviewer' && !document.querySelector('.roster-edit')")
+                assert len(writes) == 1
+                saved = time.time()
+
+                b.call('Page.setWebLifecycleState', state='active')
+                b.call('Page.bringToFront')  # the ordinary visibility event kicks the live poll
+                b_wait(f"{role}==='reviewer' && !!lastAgentsETag")
+                new_tag = b_js('lastAgentsETag')
+                assert new_tag != old_tag
+                assert wait_for(b_js, lambda: any(
+                    event.get('sent', 0) >= saved and event.get('sent_tag') == old_tag
+                    and event.get('reply') == (200, new_tag)
+                    for event in b_observed.values()
+                )), 'B did not receive a new wire response to its old validator'
+                assert b_js("""(() => {
+                    const label = tiles.get('BuilderFixture')?.querySelector('.roster-role');
+                    const expected = 'reviewer';
+                    if (!label?.isConnected || label.hidden || label.textContent !== expected) return false;
+                    let stable = true;
+                    const inspect = records => {
+                        stable &&= label.isConnected && !label.hidden && label.textContent === expected &&
+                            records.every(record => {
+                                if (record.type === 'characterData')
+                                    return record.oldValue === expected && record.target.data === expected;
+                                if (record.type === 'attributes') return record.oldValue === null;
+                                if (record.target !== label) return !Array.from(record.removedNodes).includes(label);
+                                return record.addedNodes.length > 0 &&
+                                    [...record.addedNodes, ...record.removedNodes].every(
+                                        node => node.textContent === expected);
+                            });
+                    };
+                    const observer = new MutationObserver(inspect);
+                    observer.observe(label, {subtree: true, childList: true, characterData: true,
+                        characterDataOldValue: true, attributes: true, attributeFilter: ['hidden'],
+                        attributeOldValue: true});
+                    observer.observe(label.parentNode, {childList: true});
+
+                    const fetch = window.fetch, validator = lastAgentsETag;
+                    const watch = window.fixtureRoleWatch = {settled: 0, end() {
+                        inspect(observer.takeRecords());
+                        observer.disconnect();
+                        window.fetch = fetch;
+                        return stable;
+                    }};
+                    window.fetch = function (...args) {
+                        const sent = Date.now() / 1000;
+                        const reply = fetch.apply(this, args);
+                        if (args[0] === '/telemetry/agents?scope=live' &&
+                            args[1]?.headers?.['If-None-Match'] === validator) reply.then(response => {
+                            // The original unchanged poll handles this 304 synchronously after await.
+                            if (response.status === 304 && response.headers.get('ETag') === validator)
+                                queueMicrotask(() => {watch.settled = sent;});
+                        }, () => {});
+                        return reply;
+                    };
+                    return true;
+                })()"""), 'could not start watching the saved role on B'
+                a_js('true')
+                assert not old_request.get('finished'), 'old request finished before B rendered'
+            finally:
+                holder['loop'].call_soon_threadsafe(release.set)
+
+            assert wait_for(a_js, lambda: 'reply' in old_request), 'old request did not finish after release'
+            assert old_request['reply'][0] in (200, 304)
+            released = time.time()
+            assert wait_for(b_js, lambda: any(
+                event.get('sent', 0) >= released and event.get('sent_tag') == new_tag
+                and event.get('reply') == (304, new_tag)
+                for event in b_observed.values()
+            ), seconds=5), 'the next ordinary live poll did not retain the new ETag'
+            b_wait(f"window.fixtureRoleWatch.settled >= {released!r}")
+            assert b_js('window.fixtureRoleWatch.end()'), 'the saved role regressed after resolving the old poll'
+            assert b_js(role) == 'reviewer'
+    finally:
+        _stop_cockpit_servers(thread, holder)
