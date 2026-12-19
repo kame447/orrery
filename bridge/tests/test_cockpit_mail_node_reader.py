@@ -93,16 +93,20 @@ def cockpit_mail(tmp_path, monkeypatch, request):
         return web.json_response({**payload, **scope()})
 
     def graph(request):
+        if "graph" in state and not request.query.get("topology_only"):
+            return observation("graph", state["graph"])
         rows = [] if request.query.get("topology_only") else [EXTERNAL, {**EXTERNAL, "mail_agent_id": 8}]
         return observation("graph", {"nodes": rows, "edges": [], "spawn": []})
 
     def agents(_request):
+        if "live" in state:
+            return observation("agents", {"agents": state["live"]})
         external = {**EXTERNAL, "category": "unknown", "running": None} if state["mode"] == "fresh" else EXTERNAL
         return observation("agents", {"agents": [TERMINAL, external, {**external, "mail_agent_id": 8}]})
 
     thread, holder = _start_cockpit_servers(
         tmp_path, monkeypatch,
-        local_agents_fn=lambda: [TERMINAL, EXTERNAL, {**EXTERNAL, "mail_agent_id": 8}],
+        local_agents_fn=lambda: state.get("live", [TERMINAL, EXTERNAL, {**EXTERNAL, "mail_agent_id": 8}]),
         peer_snapshot_fn=lambda: (200, {"configured": False}), network_core_js="",
         dashboard_agents_fn=agents,
         dashboard_graph_fn=graph,
@@ -229,6 +233,49 @@ def test_reader_keeps_cached_mail_on_return_to_the_same_offline_tab(cockpit_mail
             assert len(hits) == previous_hits
         finally:
             page.call("Target.closeTarget", targetId=other)
+
+
+@CHROME_READER
+def test_cockpit_verified_mcp_joins_named_mail_edges_without_merging_identities(cockpit_mail, tmp_path):
+    port, hits, state = cockpit_mail
+    peer = {**TERMINAL, "name": "Pilot"}
+    state["live"] = [peer]
+    state["graph"] = {
+        "nodes": [peer, EXTERNAL,
+                  {**EXTERNAL, "name": "Ambiguous", "mail_agent_id": 8},
+                  {**EXTERNAL, "name": "Ambiguous", "mail_agent_id": 9},
+                  {"name": "Unbound", "program": "orrery-daemon"}],
+        "spawn": [],
+        "edges": [
+            {"source": "FixtureMCP", "target": "Pilot", "count": 3, "kind": "to"},
+            {"source": "Pilot", "target": "FixtureMCP", "count": 1, "kind": "to"},
+            {"source": "Ambiguous", "target": "Pilot", "count": 4},
+            {"source": "Unbound", "target": "Pilot", "count": 2},
+            {"source": "FixtureMCP", "target": "Offline", "count": 8},
+        ],
+    }
+    with _launch_chromium(str(tmp_path)) as page:
+        page.call("Page.navigate", url=f"http://127.0.0.1:{port}/cockpit.html")
+        wait(page, "!!window.OC && !!window.OrreryRail")
+        page.eval("OC.setMiniView('network');true")
+        wait(page, "!!document.querySelector('#orrery [data-agent=Pilot]')")
+        wait(page, "document.querySelectorAll('#orrery [data-external-mcp]').length===3")
+        assert page.eval("document.querySelectorAll('#orrery .orrery-history-edge').length") == 1
+        assert page.eval("""(()=>{
+          const edge=document.querySelector('#orrery .orrery-mail-edge');
+          document.addEventListener('oc:filter-mail-pair',e=>window.edgeFilter=e.detail,{once:true});
+          edge.dispatchEvent(new MouseEvent('click',{bubbles:true}));
+          return [edgeFilter.a,edgeFilter.b].sort();
+        })()""") == ["FixtureMCP", "Pilot"]
+        assert not hits
+        page.eval("OC.setMiniView('orrery');document.querySelector('.mini-lineage-mail').click();true")
+        wait(page, "!!document.querySelector('#orrery .lineage-mail-layer .orrery-mail-edge')")
+        assert page.eval("""[...document.querySelectorAll(
+          '#orrery .lineage-mail-layer .orrery-mail-edge')].map(e=>e.dataset.edgeCount)""") == ["4"]
+        page.eval("""document.querySelector('#orrery [data-external-mcp][aria-label*=FixtureMCP]')
+          .dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));true""")
+        wait(page, "!!document.querySelector('#mail-node-reader[open] .mail-node-body')")
+        assert hits[-1][1] == {"mail_agent_id": "7", "mail_instance_id": INSTANCE}
 
 
 @CHROME_READER
