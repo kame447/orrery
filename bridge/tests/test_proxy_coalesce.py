@@ -335,3 +335,49 @@ def test_an_error_status_is_passed_on_to_every_waiting_tab():
         return await asyncio.gather(get("/telemetry/graph?all=1"), get("/telemetry/graph?all=1"))
     assert run(scenario, dash) == [(503, {"error": "busy"})] * 2
     assert dash.asked_for("/api/graph") == 1
+
+
+def test_completed_mail_poll_cannot_supply_the_next_poll_before_cleanup(monkeypatch):
+    """A new message can arrive before the prior task's done callback runs."""
+    async def scenario():
+        ready = asyncio.Event()
+        inflight = {}
+        replies = iter((b"first", b"second"))
+
+        async def fetch(*args, **kwargs):
+            ready.set()
+            return next(replies), 200, "application/json"
+
+        monkeypatch.setattr(ob, "fetch_proxied", fetch)
+
+        def poll():
+            return ob.shared_fetch(inflight, None, "/telemetry/messages",
+                                   "http://localhost/api/messages-since?since=10&limit=40")
+
+        first = poll()
+        await ready.wait()
+        assert first.done()
+        second = poll()
+        assert second is not first
+        assert poll() is second
+        assert (await first)[0] == b"first"
+        assert (await second)[0] == b"second"
+
+    asyncio.run(scenario())
+
+
+def test_mail_burst_shares_only_the_same_cursor_and_limit():
+    dash = FakeDashboard()
+
+    async def scenario(get, *_):
+        path = "/telemetry/messages?since=10&limit=40"
+        burst = await asyncio.gather(get(path), get("/telemetry/messages?limit=40&since=10"),
+                                     get("/telemetry/messages?since=10&limit=80"))
+        assert burst[0] == burst[1]
+        assert burst[2][1]["asked"] == "/api/messages-since?since=10&limit=80"
+        assert dash.asked.count("/api/messages-since?since=10&limit=40") == 1
+        assert await get(path) == burst[0]
+
+    run(scenario, dash)
+    assert dash.asked.count("/api/messages-since?since=10&limit=40") == 2
+    assert dash.asked_for("/api/messages-since") == 3
