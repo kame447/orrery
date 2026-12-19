@@ -275,7 +275,7 @@ function connectedComponents(forest){
     adjacent.get(a).add(b);adjacent.get(b).add(a);
   };
   forest.parentOf.forEach((parent,child)=>connect(parent,child));
-  communicationPairs().forEach(pair=>connect(pair.a,pair.b));
+  forEachGraphMailPair(communicationPairs(),pair=>connect(pair.a,pair.b));
   const visited=new Set(),components=[];
   [...adjacent.keys()].sort((a,b)=>a.localeCompare(b)).forEach(start=>{
     if(visited.has(start))return;
@@ -444,8 +444,8 @@ function telemetryNetworkSubset(live,focus,depth,now=Date.now()){
     if(!adjacent.has(pair.a)||!adjacent.has(pair.b))return;
     adjacent.get(pair.a).add(pair.b);adjacent.get(pair.b).add(pair.a);
   };
-  if(keepMailLinks){historyPairs.forEach(connect);communicationPairs().forEach(connect);}
-  commPairs.forEach(pair=>{
+  if(keepMailLinks){forEachGraphMailPair(historyPairs,connect);forEachGraphMailPair(communicationPairs(),connect);}
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts<MAIL_EDGE_LIFETIME)connect(pair);
   });
   const distances=new Map([[focus,0]]);
@@ -513,7 +513,7 @@ function ringNetworkOffsets(names,focus,dimensions){
 function telemetryMiniLayout(subset,focus,dimensions){
   const names=[...subset.distances.keys()].filter(name=>name!==focus);
   const {width,height}=dimensions;
-  const mailCount=name=>historyPairs.get(pairKey(focus,name))?.count||0;
+  const mailCount=name=>historyPairs.get(pairKey(graphMailName(focus),graphMailName(name)))?.count||0;
   names.sort((a,b)=>mailCount(b)-mailCount(a)||
     subset.distances.get(a)-subset.distances.get(b)||a.localeCompare(b));
   const offsets=ringNetworkOffsets(names,focus,dimensions);
@@ -872,7 +872,8 @@ function setMiniEdgeVolume(group,count){
 }
 function appendMailEdge(layer,edge,a,b,mini,count=0){
   if(!mini){layer.appendChild(edge);return;}
-  const label=`Show mail between ${a} and ${b}`;
+  const from=graphMailName(a),to=graphMailName(b);
+  const label=`Show mail between ${from} and ${to}`;
   const group=svgEl('g',{class:'orrery-mail-edge',role:'button',tabindex:'0',
     'aria-label':label,'aria-controls':'mail','data-edge-from':a,'data-edge-to':b,
     'data-edge-key':`${edge.getAttribute('class')}:${pairKey(a,b)}`});
@@ -883,7 +884,7 @@ function appendMailEdge(layer,edge,a,b,mini,count=0){
   const halo=svgEl('path',{class:'orrery-mail-edge-halo',d,'aria-hidden':'true'});
   const hit=svgEl('path',{class:'orrery-mail-edge-hit',d});
   group.append(halo,edge,hit);
-  const activate=()=>document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{detail:{a,b}}));
+  const activate=()=>document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{detail:{a:from,b:to}}));
   group.addEventListener('click',activate);
   group.addEventListener('keydown',event=>{
     if(event.key!=='Enter'&&event.key!==' ')return;
@@ -2062,10 +2063,10 @@ function collectPeerLocalContext({useNetworkSubset=false,includeLinks=true}={}){
   const now=Date.now();
   const mailByPair=new Map();
   if(keepMailLinks){
-    historyPairs.forEach(({a,b,count})=>{
+    forEachGraphMailPair(historyPairs,({a,b,count})=>{
       if(!visibleByName.has(a)||!visibleByName.has(b)||a===b)return;
       const pk=pairKey(a,b);
-      const subjectInfo=latestEdgeSubjects.get(pk);
+      const subjectInfo=latestEdgeSubjects.get(pairKey(graphMailName(a),graphMailName(b)));
       mailByPair.set(pk,{
         a,b,count:count||1,
         latestTs:subjectInfo?.ts||0,
@@ -2074,11 +2075,11 @@ function collectPeerLocalContext({useNetworkSubset=false,includeLinks=true}={}){
       });
     });
   }
-  commPairs.forEach(pair=>{
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts>=MAIL_EDGE_LIFETIME)return;
     if(!visibleByName.has(pair.a)||!visibleByName.has(pair.b)||pair.a===pair.b)return;
     const pk=pairKey(pair.a,pair.b);
-    const subjectInfo=latestEdgeSubjects.get(pk);
+    const subjectInfo=latestEdgeSubjects.get(pairKey(graphMailName(pair.a),graphMailName(pair.b)));
     const existing=mailByPair.get(pk);
     if(existing){
       existing.live=true;
@@ -2448,6 +2449,7 @@ function drawPeerCloudLabel(layer,cloud){
 }
 function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,peerLayout=null){
   const agentA=fromNode.agent,agentB=toNode.agent;
+  const nameA=agentA.mailNodeTarget?.name||agentA.name,nameB=agentB.mailNodeTarget?.name||agentB.name;
   const radius=large?30:miniEdgeRadius(dimensions);
   const d=clipMiniSegment(fromNode,toNode,positions,radius);
   const isSpawn=Boolean(edge.isSpawn);
@@ -2472,7 +2474,7 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
       ?`Spawn link between ${agentA.name} and ${agentB.name}. Show mail between ${agentA.name} and ${agentB.name}`
       :`Spawn link between ${agentA.name} and ${agentB.name} (${agentA.machine_name})`)
     :(isLocalOnly
-      ?`Show mail between ${agentA.name} and ${agentB.name}`
+      ?`Show mail between ${nameA} and ${nameB}`
       :`Show ${edge.count===1?'1 delivered Mail message':`${edge.count} delivered Mail messages`} between ${agentA.name} (${agentA.machine_name}) and ${agentB.name} (${agentB.machine_name})`);
   const edgeKind=isSpawn?'spawn':(isLocalOnly?'local-mail':'peer-mail');
   const group=svgEl('g',{
@@ -2483,8 +2485,8 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
     role:'button',tabindex:'0',
     'aria-label':label,
     'aria-controls':'mail',
-    'data-edge-from':agentA.name,
-    'data-edge-to':agentB.name,
+    'data-edge-from':nameA,
+    'data-edge-to':nameB,
     'data-edge-from-key':edge.a,
     'data-edge-to-key':edge.b,
     'data-edge-count':String(edge.count||0),
@@ -2502,7 +2504,7 @@ function drawPeerMailEdge(layer,edge,fromNode,toNode,positions,dimensions,large,
   const activate=()=>{
     if(isLocalOnly){
       document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{
-        detail:{a:agentA.name,b:agentB.name},
+        detail:{a:nameA,b:nameB},
       }));
       return;
     }
@@ -3116,6 +3118,7 @@ const telemetrySim={
   view:{k:1,vx:0,vy:0},
   fitK:1,
   userAdjusted:false,
+  sizeFrame:null,
   simDims:{w:480,h:340},
   nsize:13,
   lwMul:1,
@@ -3202,6 +3205,43 @@ function telemetryWidthMultiplier(params,core=window.OrreryNetworkCore){
   const raw=Number(params?.LWMUL);
   return Number.isFinite(raw)&&raw>0?raw:baseMul;
 }
+// Reserve a slot for the ring and its caption. Preserve the pre-slider camera
+// so reducing the size again restores the user's zoom.
+function resizePlanetariumFrame(previousSize,resolveContacts=false){
+  const sim=telemetrySim;
+  // The rail and the full view share this simulation and the same size slider.
+  if(!sim.gmap.size||!miniWidth||!miniHeight)return;
+  sim.sizeFrame??={...sim.view,baseSize:previousSize};
+  const frame=sim.sizeFrame;
+  const scale=sim.nsize/(window.OrreryNetworkCore?.defaults?.NSIZE||13);
+  // paint updates _labelWidth after the slider event, so scale the old width.
+  const nodes=[...sim.gmap.entries()];
+  // 14 units above the center and 34 below it, plus a gutter.
+  const height=48*scale+8;
+  let width=28*scale+8;
+  for(const [,g] of nodes)width=Math.max(width,(g._labelWidth||0)*sim.nsize/previousSize+8);
+  let capacity=0,rows=1;
+  for(let r=1;r<=nodes.length;r++){
+    const fit=Math.min(miniWidth/(Math.ceil(nodes.length/r)*width),miniHeight/(r*height));
+    if(fit>capacity){capacity=fit;rows=r;}
+  }
+  const k=Math.min(frame.k,capacity);
+  const offset=(1/frame.k-1/k)/2;
+  sim.view={k,vx:frame.vx+miniWidth*offset,vy:frame.vy+miniHeight*offset};
+  frame.slots=null;
+  if(k===frame.k&&!resolveContacts)return;
+  // Keep neighbouring clusters together. Assign once, in current screen order.
+  frame.slots=new Map();
+  nodes.sort((a,b)=>a[1].x-b[1].x);
+  const cols=Math.ceil(nodes.length/rows);
+  for(let col=0;col<cols;col++){
+    const column=nodes.slice(col*rows,(col+1)*rows).sort((a,b)=>a[1].y-b[1].y);
+    column.forEach(([name],row)=>frame.slots.set(name,{
+      x:sim.view.vx+(col+0.5)*miniWidth/(k*cols),
+      y:sim.view.vy+(row+0.5)*miniHeight/(k*column.length)-10*scale,
+    }));
+  }
+}
 function syncTelemetryParams({wake=false,params=null}={}){
   const core=window.OrreryNetworkCore;
   const prevNsize=telemetrySim.nsize;
@@ -3210,6 +3250,11 @@ function syncTelemetryParams({wake=false,params=null}={}){
   telemetrySim.nsize=telemetryNodeSize(telemetrySim.params,core);
   telemetrySim.lwMul=telemetryWidthMultiplier(telemetrySim.params,core);
   if(!wake||!telemetrySim.mounted||miniMode!=='telemetry')return;
+  if(telemetrySim.nsize!==prevNsize){
+    const oldK=telemetrySim.view.k;
+    resizePlanetariumFrame(prevNsize);
+    if(oldK!==telemetrySim.view.k)applyTelemetryViewBox(false,!motionIsReduced(),oldK);
+  }
   if(telemetrySim.lwMul!==prevLwMul){
     renderTelemetryMini({recenter:false});
     return;
@@ -3695,6 +3740,7 @@ function telemetryMachineTone(machine,remoteIndex){
   if(machine?.isLocal)return 'local';
   return ['peer-a','peer-b','peer-c','peer-d'][remoteIndex%4]||'peer-a';
 }
+let replay=null,replayGeneration=0;
 function buildTelemetrySubgraph(core){
   const fixture=peerPreviewEnabled()?peerFixture():null;
   const rawSnapshot=fixture?(typeof fixture.peekSnapshot==='function'?fixture.peekSnapshot():fixture.visibleSnapshot()):null;
@@ -3702,7 +3748,7 @@ function buildTelemetrySubgraph(core){
     const localContext=collectPeerLocalContext({useNetworkSubset:false});
     const composed=mailEffects.peerGraph.composePeerGraphSnapshot(rawSnapshot,localContext,fixture);
     const peerMessages=rawSnapshot.synthetic===false?composed.messages:null;
-    const focus=peerGraphFocus(composed.agents||[]);
+    const focus=replay?.wide()?null:peerGraphFocus(composed.agents||[]);
     const focusKey=focus?.party_key;
     const filtered=(focusKey&&typeof mailEffects.peerGraph.filterPeerGraphByDepth==='function')
       ?mailEffects.peerGraph.filterPeerGraphByDepth(composed,focusKey,miniNetworkDepth,fixture)
@@ -3860,7 +3906,7 @@ function buildTelemetrySubgraph(core){
     if(miniMotion.nodes.has(agent.name)||telemetrySim.gmap.has(agent.name))visibleActions.push(agent.name);
   }
   const all=[...agents.values()];
-  const subset=telemetryNetworkSubset(all,miniFocusName,miniNetworkDepth);
+  const subset=replay?.wide()?null:telemetryNetworkSubset(all,miniFocusName,miniNetworkDepth);
   if(subset){
     for(const name of visibleActions){
       if(!subset.distances.has(name)&&subset.byName.has(name))subset.distances.set(name,miniNetworkDepth+1);
@@ -3886,13 +3932,13 @@ function buildTelemetrySubgraph(core){
   const now=Date.now();
   const edgeMap=new Map();
   if(keepMailLinks){
-    historyPairs.forEach(({a,b,count})=>{
+    forEachGraphMailPair(historyPairs,({a,b,count})=>{
       if(!filteredByName.has(a)||!filteredByName.has(b)||a===b)return;
       const pk=pairKey(a,b);
       edgeMap.set(pk,{source:a,target:b,count:Math.max(1,Number(count)||1)});
     });
   }
-  commPairs.forEach(pair=>{
+  forEachGraphMailPair(commPairs,pair=>{
     if(now-pair.ts>=MAIL_EDGE_LIFETIME)return;
     if(!filteredByName.has(pair.a)||!filteredByName.has(pair.b)||pair.a===pair.b)return;
     const pk=pairKey(pair.a,pair.b);
@@ -4081,7 +4127,7 @@ function syncWorkingRingLayer(surface=miniMotion){
 
 function applyTelemetryViewBox(refit=false,moving=telemetrySim.rafId!==null,previousK=telemetrySim.view.k){
   const core=window.OrreryNetworkCore;
-  if(refit&&core&&typeof core.fit==='function'&&telemetrySim.gmap.size){
+  if(refit&&!telemetrySim.sizeFrame&&core&&typeof core.fit==='function'&&telemetrySim.gmap.size){
     const full=miniViewport.parentElement===planetSvg?.parentElement;
     const fitted=core.fit(telemetrySim.gmap,{w:miniWidth,h:miniHeight},{
       // The rail caps medallion size for small rosters. The wider panel can
@@ -4094,7 +4140,7 @@ function applyTelemetryViewBox(refit=false,moving=telemetrySim.rafId!==null,prev
     }
   }
   const {k,vx,vy}=telemetrySim.view;
-  const safeK=Math.max(0.18,Math.min(4,Number(k)||1));
+  const safeK=Math.max(telemetrySim.sizeFrame?0:0.18,Math.min(4,Number(k)||1));
   telemetrySim.view.k=safeK;
   miniSvg.setAttribute('viewBox',
     `${vx.toFixed(2)} ${vy.toFixed(2)} ${(miniWidth/safeK).toFixed(2)} ${(miniHeight/safeK).toFixed(2)}`);
@@ -4128,6 +4174,7 @@ function zoomTelemetryView(factor,clientX,clientY){
   telemetrySim.view.k=nextK;
   telemetrySim.view.vx=wx-px/nextK;
   telemetrySim.view.vy=wy-py/nextK;
+  telemetrySim.sizeFrame=null;
   telemetrySim.userAdjusted=true;
   applyTelemetryViewBox(false,undefined,oldK);
   document.dispatchEvent(new CustomEvent('oc:mini-zoom',{detail:{zoom:miniZoom}}));
@@ -4143,6 +4190,7 @@ function clientToTelemetryWorld(clientX,clientY){
 function activateTelemetryNode(name,trigger){
   const g=telemetrySim.gmap.get(name);
   if(!g)return;
+  if(replay?.active())return replay.select(g);
   const agent=g._agent||{name:g.displayName||name,isLocal:!g.isRemote};
   if(g.isRemote||agent.isLocal===false){
     activatePeerAgent(agent,g._machine||null,trigger);
@@ -4237,6 +4285,7 @@ function bindTelemetryInteractions(){
       if(!p.moved&&dx*dx+dy*dy<9)return;
       if(!p.moved){
         p.moved=true;
+        telemetrySim.sizeFrame=null;
         telemetrySim.userAdjusted=true;
         miniSvg.classList.add('is-panning');
         try{miniSvg.setPointerCapture?.(event.pointerId);}catch(_){}
@@ -4274,9 +4323,51 @@ function bindTelemetryInteractions(){
   miniSvg.addEventListener('dblclick',event=>{
     if(miniMode!=='telemetry'||!telemetrySim.mounted)return;
     if(event.target.closest?.('.node,.edge-hit'))return;
+    telemetrySim.sizeFrame=null;
     telemetrySim.userAdjusted=false;
     applyTelemetryViewBox(true);
   });
+}
+// The shared solver already separates labels. Give it the scaled caption
+// height, then contain the result in the camera instead of fitting the camera.
+function containPlanetariumNodes(sim,scale){
+  const {vx,vy,k}=sim.view;
+  const w=miniWidth/k,h=miniHeight/k;
+  const top=Math.min(h/2,14*scale+4);
+  const bottom=Math.max(top,h-34*scale-4);
+  const slots=sim.sizeFrame.slots;
+  const weight=Math.min(1,(1-sim.simCool)/0.7);
+  for(const [name,g] of sim.gmap){
+    if(g.fixed)continue;
+    const side=Math.min(w/2,Math.max(14*scale,(g._labelWidth||0)/2)+4);
+    const x=Math.max(vx+side,Math.min(vx+w-side,g.x));
+    const y=Math.max(vy+top,Math.min(vy+bottom,g.y));
+    g.vx+=0.38*(x-g.x);
+    g.vy+=0.38*(y-g.y);
+    const slot=slots?.get(name);
+    g.x=slot?x+(slot.x-x)*weight:x;
+    g.y=slot?y+(slot.y-y)*weight:y;
+  }
+}
+// Check only the last step. A tight cluster can still touch even when the
+// viewport has enough room. Use the spare space at the same zoom in that case.
+function finishPlanetariumResize(sim,scale){
+  if(!sim.sizeFrame.slots){
+    const nodes=[...sim.gmap.values()].sort((a,b)=>a.x-b.x);
+    const diameter=28*scale+1;
+    const touching=nodes.some((a,i)=>{
+      for(let j=i+1;j<nodes.length&&nodes[j].x-a.x<=diameter;j++){
+        if(Math.hypot(nodes[j].x-a.x,nodes[j].y-a.y)<=diameter)return true;
+      }
+      return false;
+    });
+    if(!touching)return;
+    resizePlanetariumFrame(sim.nsize,true);
+  }
+  for(const [name,g] of sim.gmap){
+    const slot=sim.sizeFrame.slots.get(name);
+    if(slot&&!g.fixed)Object.assign(g,slot,{vx:0,vy:0});
+  }
 }
 function runTelemetryPhysicsStep(){
   const core=window.OrreryNetworkCore;
@@ -4295,19 +4386,33 @@ function runTelemetryPhysicsStep(){
       spacing=Math.max(spacing,(node.miniRoleBottom+16)*nodeScale);
     }
   }
+  const frame=telemetrySim.sizeFrame;
+  let params=telemetrySim.params;
+  if(frame){
+    spacing=Math.max(spacing,50*nodeScale);
+    params={...params,KR:params.KR*Math.max(1,(telemetrySim.nsize/frame.baseSize)**2)};
+  }
   const move=core.step(
     telemetrySim.gmap,telemetrySim.gedges,telemetrySim.gspawn,
-    telemetrySim.simDims,telemetrySim.params,telemetrySim.simCool,
+    telemetrySim.simDims,params,telemetrySim.simCool,
   );
   const sep=typeof core.separateNodes==='function'
     ?core.separateNodes(telemetrySim.gmap,spacing):0;
+  if(frame)containPlanetariumNodes(telemetrySim,nodeScale);
   if(hovered){
     hovered.x=hx;hovered.y=hy;hovered.vx=0;hovered.vy=0;
   }
+  const delta=Math.max(Number(move)||0,Number(sep)||0);
   if(!telemetrySim.drag){
-    telemetrySim.simCool=Math.max(0.12,telemetrySim.simCool*0.975);
+    // A bounded resize needs about half as many painted frames as a fresh layout.
+    telemetrySim.simCool=Math.max(0.12,telemetrySim.simCool*(frame?0.95:0.975));
+    if(frame?.slots&&telemetrySim.simCool<=0.3)telemetrySim.simCool=0.12;
+    if(frame&&(delta<0.28||telemetrySim.simCool<=0.13)&&
+       (telemetrySim.settledFrames>=3||motionIsReduced())){
+      finishPlanetariumResize(telemetrySim,nodeScale);
+    }
   }
-  return Math.max(Number(move)||0,Number(sep)||0);
+  return delta;
 }
 function resizeTelemetryRolePills(){
   const scale=miniAppearance.roleSize/100;
@@ -4423,9 +4528,13 @@ function renderTelemetryMini({recenter=false}={}){
   const width=miniViewport.clientWidth||miniWidth,height=miniViewport.clientHeight||miniHeight;
   const resized=width!==miniWidth||height!==miniHeight;
   miniWidth=width;miniHeight=height;
-  if(recenter||resized||!telemetrySim.mounted)telemetrySim.userAdjusted=false;
+  if(recenter||resized||!telemetrySim.mounted){
+    telemetrySim.userAdjusted=false;
+    telemetrySim.sizeFrame=null;
+  }
 
-  const subgraph=buildTelemetrySubgraph(core);
+  const subgraph=replay?.graph()||buildTelemetrySubgraph(core);
+  if(!replay?.active())replay?.project(subgraph);
   const base=core.defaults||{NSIZE:13,L:110,LWMUL:1,KR:2600,GR:.012,KS:.012};
   telemetrySim.params=resolveTelemetryNetParams(core);
   telemetrySim.nsize=telemetryNodeSize(telemetrySim.params,core);
@@ -4440,7 +4549,7 @@ function renderTelemetryMini({recenter=false}={}){
   }
   const cx=telemetrySim.simDims.w/2,cy=telemetrySim.simDims.h/2;
   subgraph.nodes.forEach((node,idx)=>{
-    const prev=prevMap.get(node.name);
+    const prev=replay?.seed(node,nextMap,prevMap,cx,cy)??prevMap.get(node.name);
     let x,y,vx=0,vy=0,fixed=false,hoverPrevFixed;
     if(prev&&Number.isFinite(prev.x)&&Number.isFinite(prev.y)){
       x=prev.x;y=prev.y;vx=prev.vx||0;vy=prev.vy||0;fixed=Boolean(prev.fixed);
@@ -4490,6 +4599,7 @@ function renderTelemetryMini({recenter=false}={}){
   const layoutUnchanged=!topologyChanged&&layoutKey===telemetrySim.layoutKey&&Boolean(telemetrySim.gEls?.node);
   telemetrySim.layoutKey=layoutKey;
   telemetrySim.gmap=nextMap;
+  if(topologyChanged&&telemetrySim.sizeFrame)resizePlanetariumFrame(telemetrySim.nsize);
   telemetrySim.gedges=nextEdges;
   telemetrySim.gspawn=nextSpawn;
   telemetrySim.structureKey=structureKey;
@@ -4578,8 +4688,8 @@ function renderTelemetryMini({recenter=false}={}){
       grp.setAttribute('tabindex','0');
       const external=g._agent?.node_kind==='external_mcp';
       grp.toggleAttribute('data-external-mcp',external);
-      grp.setAttribute('aria-label',external?`Open Mail history for ${graphAgentName(g._agent)}`:
-        `Jump to ${g.displayName||name}${g.machineName?` on ${g.machineName}`:''}`);
+      grp.setAttribute('aria-label',external&&!replay?.active()?`Open Mail history for ${graphAgentName(g._agent)}`:
+        `${replay?.active()?'Select':'Jump to'} ${g.displayName||name}${g.machineName?` on ${g.machineName}`:''}`);
       if(!external)bindTelemetryHoverCard(grp,g,name,isRemote);
       if(g.displayName&&g.displayName!==name){
         const mainText=[...grp.children].find(el=>el.tagName&&el.tagName.toLowerCase()==='text'&&!el.getAttribute('class'));
@@ -4667,7 +4777,8 @@ function renderTelemetryMini({recenter=false}={}){
       if(!s||!t)return;
       const fromG=telemetrySim.gmap.get(s),toG=telemetrySim.gmap.get(t);
       document.dispatchEvent(new CustomEvent('oc:filter-mail-pair',{
-        detail:{a:fromG?.displayName||s,b:toG?.displayName||t},
+        detail:{a:fromG?._agent?.mailNodeTarget?.name||fromG?.displayName||s,
+          b:toG?._agent?.mailNodeTarget?.name||toG?.displayName||t},
       }));
     },
   });
@@ -4775,6 +4886,7 @@ function renderTelemetryMini({recenter=false}={}){
   }else if(topologyChanged||telemetrySim.simCool>0.13){
     scheduleTelemetryTick();
   }
+  replay?.paint();
   playTelemetryPeerDeliveries(subgraph);
 }
 function retimeMiniWorkingRings(){
@@ -5117,6 +5229,7 @@ function renderLineage(surface,roster,includeMail=false){
   // Poll payloads carry timestamps, raw context counts and Mail metadata that
   // can change without changing anything drawn in the dialog.
   const signature=JSON.stringify([
+    window.AGENTSTACK_DSH_ENABLED,
     includeMail,lineageBackground,lineageAppearance.shape,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
     roster.machines.map(m=>[m.id,m.name,m.slug,m.isLocal,m.peer_label,m.tone_token,m.connection?.state,colors.get(m.id)]),
     ordered.map(key=>[key,parents.get(key),lineageAgentDisplay(byKey.get(key).source,roster.multi)]),
@@ -5387,9 +5500,37 @@ function openGraphDialog(title,useMini=false){
   if(useMini)renderMini({recenter:true});
   else renderPlanetarium();
   close.focus();
+  if(useMini&&miniMode==='telemetry'){
+    const generation=++replayGeneration;
+    import('./planetarium_replay.js').then(({mount})=>{
+      if(generation!==replayGeneration)return;
+      replay=mount({panel:planetarium.querySelector('.planetarium-panel'),svg:miniSvg,
+        sim:telemetrySim,local:()=>liveAgents,record:toTelemetryNodeRecord,
+        reduced:motionIsReduced,
+        ask:grp=>{
+          drawStateGlyph(grp,{glyph:'?',glyphStartedAt:performance.now(),x:0,y:0},false);
+          return grp.lastElementChild;
+        },
+        deliver:(e,hold)=>showMailDelivery(miniMotion,e.from,e.to,e,hold),
+        clearMail:()=>{
+          miniMotion.arrivals.clear();
+          miniMotion.ripples.clear();
+          miniSvg.querySelectorAll('.orrery-comet-flight,.orrery-comet-ripple').forEach(el=>el.remove());
+        },
+        dust:name=>{
+          const group=telemetrySim.gEls?.node?.get(name)?.grp;
+          if(group)window.OrreryExitDust?.play(group,miniSvg.closest('.mini-graph-scroll')||miniSvg);
+        },
+        refresh:(recenter=false)=>renderMini({recenter})});
+      renderMini({recenter:true});
+    }).catch(err=>console.warn('Planetarium replay unavailable',err));
+  }
 }
 function closePlanetarium(){
   if(!planetarium||!planetarium.classList.contains('on'))return;
+  ++replayGeneration;
+  replay?.dispose();
+  replay=null;
   if(planetarium.contains(telemetrySim.remoteDockAnchor))hideRemoteTelemetryDock(true);
   planetarium.classList.remove('on');
   planetarium.setAttribute('aria-hidden','true');
@@ -5447,6 +5588,28 @@ function observedMailTime(message,serverNowMs){
 function pairKey(a,b){
   return a.localeCompare(b)<=0?`${a}\u001f${b}`:`${b}\u001f${a}`;
 }
+// Telemetry aggregates Mail by display name, but the graph deliberately keys
+// verified readers by (instance, id). Only translate *edges* into those keys,
+// never identities or reader targets. A name collision is not an identity.
+const graphKeyByMailName=new Map(),mailNameByGraphKey=new Map();
+function graphMailKey(name){
+  if(!graphKeyByMailName.has(name))return mailNameByGraphKey.has(name)?null:name;
+  const key=graphKeyByMailName.get(name);
+  if(!key||liveAgents.some(agent=>agent.name===name)||
+     OC.graphPendingAgents?.().some(agent=>agent?.name===name))return null;
+  return key;
+}
+function graphMailName(key){
+  return mailNameByGraphKey.get(key)||key;
+}
+function forEachGraphMailPair(pairs,visit){
+  pairs.forEach((pair,key)=>{
+    const a=graphMailKey(pair.a),b=graphMailKey(pair.b);
+    if(!a||!b||a===b)return;
+    if(a===pair.a&&b===pair.b)visit(pair,key,key);
+    else visit({...pair,a,b},pairKey(a,b),key);
+  });
+}
 function rememberEdgeSubjects(messages){
   for(const message of messages||[]){
     const sender=senderName(message);
@@ -5487,7 +5650,7 @@ function syncMiniEdgeSubject(){
   const isPeerEdge=Boolean(edge&&edge.dataset.edgeFromKey&&edge.dataset.edgeToKey);
   const key=edge?(isPeerEdge
     ?pairKey(edge.dataset.edgeFromKey,edge.dataset.edgeToKey)
-    :pairKey(edge.dataset.edgeFrom,edge.dataset.edgeTo)):'';
+    :pairKey(graphMailName(edge.dataset.edgeFrom),graphMailName(edge.dataset.edgeTo))):'';
   const subject=isPeerEdge?peerEdgeSubjects.get(key):latestEdgeSubjects.get(key)?.subject;
   if(key!==miniEdgeSubjectKey){
     miniEdgeSubjectKey=key;
@@ -5495,8 +5658,8 @@ function syncMiniEdgeSubject(){
     if(edge&&!subject&&!isPeerEdge&&!peerPreviewEnabled()){
       const {edgeFrom,edgeTo}=edge.dataset;
       miniEdgeSubjectTimer=setTimeout(()=>{
-        loadEdgeSubjects(edgeFrom);
-        loadEdgeSubjects(edgeTo);
+        loadEdgeSubjects(graphMailName(edgeFrom));
+        loadEdgeSubjects(graphMailName(edgeTo));
       },140);
     }
   }
@@ -5574,7 +5737,7 @@ function renderMailHistory(){
   const spawn=new Map(miniMotion.spawnEdges.map(edge=>[pairKey(edge.dataset.parent,edge.dataset.child),edge]));
   spawn.forEach(edge=>edge.parentElement.style.removeProperty('--mini-edge-volume-width'));
   if(!keepMailLinks)return;
-  historyPairs.forEach(({a,b,count})=>{
+  forEachGraphMailPair(historyPairs,({a,b,count})=>{
     if(!miniPositions.has(a)||!miniPositions.has(b))return;
     const existing=spawn.get(pairKey(a,b));
     if(existing){
@@ -5607,19 +5770,30 @@ function syncMailHistory(){
     .then(data=>{
       if(historyRequest!==request||data?.error||data?.degraded||!Array.isArray(data?.edges))return;
       OC.observeMailNodeScope?.(data,{roster:true});
-      const mailNodes=new Map();
-      for(const row of Array.isArray(data.nodes)?data.nodes:[]){
+      const rows=Array.isArray(data.nodes)?data.nodes:[];
+      const mailNodes=new Map(),nameCounts=new Map();
+      for(const row of rows)if(row?.name)nameCounts.set(row.name,(nameCounts.get(row.name)||0)+1);
+      for(const row of rows){
         if(row?.node_kind!=='external_mcp'||typeof row.name!=='string'||!row.name||
            typeof row.mail_instance_id!=='string'||!row.mail_instance_id||
            !Number.isSafeInteger(row.mail_agent_id)||row.mail_agent_id<1)continue;
         const name='External MCP '+JSON.stringify([row.mail_instance_id,row.mail_agent_id]);
         const mailNodeTarget={name:row.name,node_kind:row.node_kind,
           mail_instance_id:row.mail_instance_id,mail_agent_id:row.mail_agent_id};
-        mailNodes.set(name,{name,mailNodeTarget,node_kind:row.node_kind,running:false,parent_state:'top'});
+        mailNodes.set(name,{name,mailNodeTarget,node_kind:row.node_kind,running:false,parent_state:'top',
+          ambiguousMailName:nameCounts.get(row.name)!==1});
       }
       const nodes=[...mailNodes.values()];
       const nodesChanged=JSON.stringify(nodes)!==JSON.stringify(externalMailGraphNodes);
-      if(nodesChanged)externalMailGraphNodes=nodes;
+      if(nodesChanged){
+        externalMailGraphNodes=nodes;
+        graphKeyByMailName.clear();mailNameByGraphKey.clear();
+        for(const node of nodes){
+          const label=node.mailNodeTarget.name;
+          graphKeyByMailName.set(label,node.ambiguousMailName?null:node.name);
+          mailNameByGraphKey.set(node.name,label);
+        }
+      }
       const pairs=new Map();
       for(const {source,target,count} of data.edges){
         if(typeof source!=='string'||typeof target!=='string'||!source||!target||source===target||
@@ -5647,6 +5821,7 @@ document.addEventListener('oc:mail-node-capability',syncMailHistory);
 document.addEventListener('oc:mail-node-scope',()=>{
   if(!externalMailGraphNodes.length)return;
   externalMailGraphNodes=[];
+  graphKeyByMailName.clear();mailNameByGraphKey.clear();
   renderMini();
   renderPlanetarium();
 });
@@ -5796,6 +5971,7 @@ function resolveSurfaceNode(surface,name,partyObj){
   const fixture=peerFixture();
   const key=partyObj&&fixture?fixture.partyKey(partyObj):'';
   if(key&&surface.states.has(key))return surface.states.get(key);
+  if(partyObj?.isLocal!==false)name=graphMailKey(name);
   if(name&&surface.states.has(name))return surface.states.get(name);
   const localKey=name&&mailEffects&&mailEffects.peerGraph?mailEffects.peerGraph.localPartyKey(name):'';
   if(localKey&&surface.states.has(localKey))return surface.states.get(localKey);
@@ -5875,10 +6051,10 @@ function renderCommLayer(target,positions,dimensions){
   const lineage=new Set(miniMotion.spawnEdges.map(edge=>pairKey(edge.dataset.parent,edge.dataset.child)));
   const activeHistory=new Set();
   const visiblePairs=keepMailLinks?communicationPairs():commPairs;
-  visiblePairs.forEach((pair,key)=>{
+  forEachGraphMailPair(visiblePairs,(pair,key,rawKey)=>{
     const from=positions.get(pair.a),to=positions.get(pair.b);
     if(!from||!to||from.removing||to.removing)return;
-    const recent=commPairs.get(key);
+    const recent=commPairs.get(rawKey);
     const life=recent?Math.max(0,Math.min(1,1-(now-recent.ts)/MAIL_EDGE_LIFETIME)):0;
     if(!keepMailLinks&&life<=0)return;
     if(lineage.has(key)){
@@ -6023,11 +6199,12 @@ function telemetryNodeSignature(name,g,activeName){
     g.mail_status||'',g.mail_message||'',g.mail_reason||'',
     g.provider_stall?JSON.stringify(g.provider_stall):'',
     g.provider||'',g.model||'',g.model_raw||'',g.requested_name||'',g.deg??'',
+    window.AGENTSTACK_DSH_ENABLED,
     g.avatar||'',telemetryNodePortraitUrl(g,name)||'',
     Number.isFinite(Number(g.ctxUsed))?Math.round(Number(g.ctxUsed)):'',
     partyKey,g.machineId||'',g.machineName||'',g.machineGlyph||'',
     g.machineTone||'',g._machine?.color||'',g._machine?.tone_token||'',isRemote,selected,
-    miniAppearance.showRoles,miniAppearance.roleSize,telemetrySim.nsize,
+    miniAppearance.showRoles,miniAppearance.roleSize,telemetrySim.nsize,!!replay?.active(),
     g.actState==='work'?OC.decodeRingValues(agent.decode_tps):null,
   ]);
 }
@@ -6122,6 +6299,7 @@ function updateArrivalCaption(surface,name,arrival){
   scheduleArrivalPositions(surface);
 }
 function playTelemetryPeerDeliveries({peerMessages,nodes}){
+  if(replay?.active())return;
   if(!peerMessages){
     peerSeenDeliveredIds=null;
     return;
@@ -6163,17 +6341,18 @@ function drawnMailDeliveryPath(surface,fromName,toName){
     +`[data-parent="${to}"][data-child="${from}"])`);
   return path&&{path,reverse:(path.dataset.a??path.dataset.parent)!==fromName};
 }
-function showMailDelivery(surface,fromName,toName,message){
+function showMailDelivery(surface,fromName,toName,message,replayHold){
+  if(!replayHold&&replay?.active())return;
   const {target,positions,ripples,arrivals}=surface;
   const large=surface!==miniMotion;
   const telemetry=()=>surface===miniMotion&&telemetrySim.mounted;
   const node=name=>telemetry()
     ?telemetrySim.gmap.get(name):positions.get(name);
-  const visible=()=>!target.hasAttribute('hidden')&&!document.hidden&&
+  const visible=()=>Boolean(replayHold)===Boolean(replay?.active())&&!target.hasAttribute('hidden')&&!document.hidden&&
     (!large||planetarium.classList.contains('on'));
   if(fromName===toName||!node(fromName)||!node(toName)||!visible())return;
   if(motionIsReduced()){
-    arrivals.show(toName,message.subject);
+    arrivals.show(toName,message.subject,1,replayHold);
     return;
   }
   let route;
@@ -6205,7 +6384,7 @@ function showMailDelivery(surface,fromName,toName,message){
         },
       });
       ripples.set(toName,ring);
-      arrivals.show(toName,message.subject);
+      arrivals.show(toName,message.subject,1,replayHold);
     },
   });
 }
@@ -6214,6 +6393,7 @@ function resolvePositionKey(positions,name,partyObj=null){
   const fixture=peerFixture();
   const partyKey=partyObj&&fixture&&typeof fixture.partyKey==='function'?fixture.partyKey(partyObj):'';
   if(partyKey&&positions.has(partyKey))return partyKey;
+  if(partyObj?.isLocal!==false)name=graphMailKey(name);
   if(name&&positions.has(name))return name;
   const localKey=name&&mailEffects&&mailEffects.peerGraph?mailEffects.peerGraph.localPartyKey(name):'';
   if(localKey&&positions.has(localKey))return localKey;
@@ -6389,7 +6569,7 @@ window.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&planetarium&&planetarium.classList.contains('on')){
     event.preventDefault();
     event.stopImmediatePropagation();
-    closePlanetarium();
+    if(!replay?.dismiss())closePlanetarium();
   }
 },true);
 

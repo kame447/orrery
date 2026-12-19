@@ -43,7 +43,7 @@ window.EffortSlider={
       track.style.setProperty('--effort-pos',(index<0?50:position(index))+'%');
       track.style.setProperty('--effort-fill',(index<0?0:position(index))+'%');
       ticks.forEach((tick,i)=>tick.classList.toggle('on',i<=index));
-      reset.disabled=selected===null||disabled;
+      reset.disabled=disabled||(selected===null&&!unobserved);
     }
     function choose(){
       const next=choices[Number(input.value)];
@@ -96,7 +96,7 @@ window.EffortSlider={
     function setDisabled(next,why){
       disabled=next===true;reason=typeof why==='string'?why:'';
       input.disabled=disabled;control.classList.toggle('is-disabled',disabled);
-      control.title=reason;reset.disabled=disabled||selected===null;paint();
+      control.title=reason;paint();
     }
     if(disabled)setDisabled(true,reason);
     paint();

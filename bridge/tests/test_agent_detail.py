@@ -624,6 +624,23 @@ def test_dsh_pressure_overflow_keeps_label_but_bounds_meter():
                    dict(ctx_window="not a size"), dict(ctx_used=44000)):
         assert "% used" not in render({**row, **change})
 
+
+def test_native_approval_uses_launch_labels_and_requires_verified_live_controls():
+    agent = dict(name="Fixture", harness_kind="dsh", running=True, history_binding="bound",
+                 history_session_id="fixture", session_action_revision="a"*64, approval_mode="workspace-write",
+                 permission_controls={"approval_mode":dict(value="workspace-write", can_change=True,
+                     action="restart", options=["workspace-write", "danger-full-access"])})
+    for mini in (False, True):
+        card = render(agent, api=83, mini=mini)
+        assert "Current Workspace" in card and "Full access" in card
+        assert 'title="danger-full-access"' in card
+        assert "data-native-approval" not in render(agent, api=82, mini=mini)
+        assert "data-native-approval" not in render(dict(agent, running=False), api=83, mini=mini)
+        for mode, label in [("local", "Local terminal"), ("inherit", "Follows profile")]:
+            card = render(dict(agent, harness_kind="hermes", approval_mode=mode), api=83, mini=mini)
+            assert label in card and "limits are not verified" in card and "data-native-approval" not in card
+
+
 def test_effort_card_distinguishes_unobserved_from_an_explicit_default():
     slider = Path(__file__).resolve().parents[1] / "effort_slider.js"
     info = "function effortInfoOf(" + SOURCE.split("function effortInfoOf(", 1)[1].split(
@@ -631,36 +648,45 @@ def test_effort_card_distinguishes_unobserved_from_an_explicit_default():
     mock_dom = r"""
 globalThis.window = globalThis;
 function node(tag) {
-  return {tag, children:[], attributes:{}, style:{setProperty(){}},
+  return {tag, children:[], attributes:{}, handlers:{}, style:{setProperty(){}},
     classList:{toggle(){}}, setAttribute(k,v){this.attributes[k]=v},getAttribute(k){return this.attributes[k]??null},
     append(...items){this.children.push(...items)}, replaceChildren(){this.children=[]},
-    addEventListener(){}};
+    hasAttribute(k){return Object.hasOwn(this.attributes,k)},focus(){},
+    addEventListener(type,fn){this.handlers[type]=fn},click(){if(!this.disabled)this.handlers.click?.()}};
 }
 globalThis.document = {createElement:node};
 function descendants(parent){return [parent,...parent.children.flatMap(descendants)];}
 """
     probe = r"""
-function label(source, effort, useCard = true) {
+function label(source, effort, useCard = true, live = true) {
   const host = node('div');
-  const data = {efforts:['low','high'], effort, effort_source:source, effort_default:'low'};
+  const data = {efforts:['low','high'], effort, effort_source:source, effort_default:'low', effort_live:live};
   const options = useCard ? effortInfoOf(data) : {levels:data.efforts, value:effort, fallback:'low'};
-  EffortSlider.mount(host, {...options, compact:true, onChange(){}});
+  const events=[];
+  EffortSlider.mount(host, {...options, compact:true, disabled:!live,
+    onChange:value=>events.push(['change',value]),onCommit:value=>events.push(['commit',value])});
   const control = descendants(host).find(x=>x.tag==='input');
   const word = descendants(host).find(x=>x.className==='effort-compact-word');
-  return [word.textContent,control.attributes['aria-valuetext']];
+  const reset=descendants(host).find(x=>x.className==='effort-reset');
+  const rendered=[word.textContent,control.attributes['aria-valuetext'],reset.disabled];
+  if(effort===null)reset.click();
+  return [...rendered,events];
 }
 process.stdout.write(JSON.stringify([
   label(undefined,null), label('config',null), label('default',null),
-  label('pending',null),label('observed','high'),label(undefined,null,false),
+  label('pending',null), label('applied',null), label('observed','high'),
+  label(undefined,null,false),label(undefined,null,true,false),
 ]));
 """
     script = mock_dom + slider.read_text(encoding="utf-8") + "\n" + info + "\n" + probe
     output = subprocess.run(["node", "-e", script], check=True, capture_output=True,
                             text=True, timeout=10).stdout
     assert json.loads(output) == [
-        ["unknown", "Not observed"], ["unknown", "Not observed"],
-        ["default", "Default (low)"], ["default", "Default (low)"],
-        ["high", "high"], ["default", "Default (low)"],
+        ["unknown", "Not observed", False, [["change", None], ["commit", None]]],
+        ["unknown", "Not observed", False, [["change", None], ["commit", None]]],
+        ["default", "Default (low)", True, []], ["default", "Default (low)", True, []],
+        ["default", "Default (low)", True, []], ["high", "high", False, []],
+        ["default", "Default (low)", True, []], ["unknown", "Not observed", True, []],
     ]
 
 def test_effort_unknown_reset_requires_confirmation_but_dedupes_known_or_queued_default():
