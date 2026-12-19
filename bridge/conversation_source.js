@@ -53,7 +53,8 @@
     const nativeClaude=['claude','claude-code'].includes(current.program)&&current.history_binding==='bound'&&
       current.history_session_id&&current.transcript_path&&
       Number.isFinite(current.created)&&current.created>0&&current.created<2**53&&
-      typeof current.history_receipt_ts==='string'&&current.history_receipt_ts.length>0;
+      // Match Python str.strip(): Unicode White_Space plus four ASCII separators.
+      typeof current.history_receipt_ts==='string'&&/[^\p{White_Space}\x1c-\x1f]/u.test(current.history_receipt_ts);
     return JSON.stringify(['name','program','history_binding','transcript_path','native_session_id',
       'history_session_id','created','mail_instance_id','mail_agent_id','terminalPaneId']
       .map(key=>current[key]??null).concat([nativeClaude?['verified-launch']:['receipt',current.history_receipt_ts??null]]));
