@@ -347,16 +347,17 @@ def test_proportional_two_machine_placement_full_local_and_empty_remote():
     assert abs(pt["wslCenter"]["y"] - pt["proCenter"]["y"]) > abs(pt["wslCenter"]["x"] - pt["proCenter"]["x"])
 
 
-def _run_cockpit_peer_poll_with_demo(responses):
+def _run_cockpit_peer_poll_with_demo(responses, *, enabled=True):
     html = COCKPIT.read_text(encoding="utf-8")
     poll_block = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
-    listener_block = html[html.index("function syncPeerPreviewAttr(){"):html.index("document.addEventListener('oc:prefs-changed'")]
+    start = html.index("document.addEventListener('oc:peer-preview-changed'")
+    listener_block = html[start:html.index("document.addEventListener('oc:prefs-changed'", start)]
     return run_node(
         f"""
         const vm = require('vm');
         const listeners = new Map();
         const attrs = new Map();
-        const storage = new Map([[F.STORAGE_KEYS.enabled, '1']]);
+        const storage = new Map({json.dumps(enabled)} ? [[F.STORAGE_KEYS.enabled, '1']] : []);
         globalThis.localStorage = {{
           getItem: k => storage.get(k) ?? null,
           setItem: (k, v) => storage.set(k, String(v)),
@@ -366,6 +367,7 @@ def _run_cockpit_peer_poll_with_demo(responses):
         globalThis.document = {{
           getElementById: () => null,
           documentElement: {{
+            style: {{ setProperty() {{}}, removeProperty() {{}} }},
             setAttribute: (k, v) => attrs.set(k, String(v)),
             removeAttribute: k => attrs.delete(k),
           }},
@@ -378,19 +380,26 @@ def _run_cockpit_peer_poll_with_demo(responses):
           }},
         }};
         const responses = {json.dumps(responses)};
-        let fetchCount = 0;
+        let fetchCount = 0, styleCount = 0;
         const sandbox = {{
           window: {{
             OrreryPeerFixture: F,
             OrreryDemo: {{ on: true }},
           }},
-          document: globalThis.document,
+          document: globalThis.document, localStorage: globalThis.localStorage,
           CustomEvent: globalThis.CustomEvent,
+          peerSnapshotRev: 0,
+          peekPeerSnapshot: () => F.visibleSnapshot(),
+          syncPeerAgentsRoster() {{}}, renderCrewCounts() {{}},
           currentAgents: [],
           rosterEl: null,
           rosterPast: null,
           promptRecipients: null,
-          fetch: async () => {{
+          fetch: async url => {{
+            if (url === '/telemetry/peer-style') {{
+              styleCount++;
+              return {{ ok: true, json: async () => ({{configured:true}}) }};
+            }}
             const spec = responses[Math.min(fetchCount++, responses.length - 1)];
             return {{
               status: spec.status,
@@ -404,18 +413,23 @@ def _run_cockpit_peer_poll_with_demo(responses):
         vm.createContext(sandbox);
         vm.runInContext({json.dumps(poll_block + "\n" + listener_block)}, sandbox);
         (async () => {{
-          await sandbox.pollPeerSnapshot();
+          const ok = await sandbox.pollPeerSnapshot();
+          if (ok === false && responses[0].status === 200) throw Error('peer poll failed');
+          await new Promise(r => setTimeout(r, 0));
+          const first = [fetchCount, styleCount];
           const initial = F.visibleSnapshot();
-          for (const fn of (listeners.get('oc:peer-preview-changed') || [])) fn();
+          F.setEnabled(false);
+          F.setEnabled(true);
           await new Promise(r => setTimeout(r, 0));
           const afterEvent = F.visibleSnapshot();
-          console.log(JSON.stringify({{ initial, afterEvent, fetchCount }}));
+          console.log(JSON.stringify({{ initial, afterEvent, fetchCount, first }}));
         }})();
         """
     )
 
 
-def test_demo_mode_keeps_live_peer_snapshot_when_configured():
+@pytest.mark.parametrize("enabled", [True, False], ids=["saved-on", "no-preference"])
+def test_demo_mode_keeps_live_peer_snapshot_when_configured(enabled):
     live_payload = {
         "configured": True,
         "synthetic": False,
@@ -434,8 +448,9 @@ def test_demo_mode_keeps_live_peer_snapshot_when_configured():
              "shareable": True, "running": True, "act_state": "work"},
         ],
     }
-    data = _run_cockpit_peer_poll_with_demo([{"status": 200, "body": live_payload}])
-    assert data["fetchCount"] >= 1
+    data = _run_cockpit_peer_poll_with_demo([{"status": 200, "body": live_payload}], enabled=enabled)
+    assert data["first"] == [1, 1]
+    assert data["fetchCount"] == 2  # Explicit preference changes still refresh.
     for snap in (data["initial"], data["afterEvent"]):
         assert snap["synthetic"] is False
         machines = [m["name"] for m in snap["machines"]]
