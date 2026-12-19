@@ -78,7 +78,8 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
         if request.path == '/api/agents':
             row = {'name': 'BuilderFixture', 'category': 'agent'}
             if inline:
-                row['annot'] = {'role': state['role']} if state['role'] else None
+                annot = {key: state[key] for key in ('role', 'task') if state.get(key)}
+                row['annot'] = annot or None
                 if state.pop('hold_next_roster', False):
                     started.set()
                     await release.wait()
@@ -95,7 +96,8 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
         if request.path == '/api/annotate':
             if status >= 400:
                 return web.json_response({'ok': False}, status=status)
-            state['role'] = (await request.json())['role']
+            state['saved_annotation'] = await request.json()
+            state['role'] = state['saved_annotation']['role']
             if status == 204:
                 return web.Response(status=status)
             return web.json_response({'ok': True}, status=status)
@@ -139,9 +141,12 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
                         return response.status, response.headers.get('ETag'), await response.read()
                     assert response.status == 200
                     return (await response.json())['agents'][0]
-            async def save():
+            async def save(*, clear_role=False):
+                fields = {'role': ''} if clear_role else {
+                    'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures',
+                }
                 async with client.post(base + '/api/annotate', json={
-                    'name': 'BuilderFixture', 'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures',
+                    'name': 'BuilderFixture', **fields,
                 }) as response:
                     await response.read()
                     return response.status
@@ -207,4 +212,39 @@ def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, 
                 await old
             headers['If-None-Match'] = new_tag
             assert await roster(headers) == (304, new_tag, b'')
+    asyncio.run(scenario())
+
+
+def test_live_poll_after_clearing_role_keeps_other_inline_annotations(monkeypatch, tmp_path):
+    monkeypatch.setenv('AGENTSTACK_HOME', str(tmp_path))
+    monkeypatch.delenv('TMUX', raising=False)
+    monkeypatch.setattr(ob, 'ANNOTATIONS_PATHS', ())
+
+    async def scenario():
+        async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+            state['task'] = 'fixture task'
+            headers = {'X-Orrery-Live-ETag': '1'}
+            status, old_tag, body = await roster(headers)
+            assert status == 200 and old_tag
+            assert json.loads(body)['agents'][0]['annot'] == {'role': 'builder', 'task': 'fixture task'}
+            headers['If-None-Match'] = old_tag
+            state['hold_next_roster'] = True
+            old = asyncio.create_task(roster(headers))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                assert await save(clear_role=True) == 200
+                assert state['saved_annotation'] == {'name': 'BuilderFixture', 'role': ''}
+                status, new_tag, body = await asyncio.wait_for(roster(headers), 2)
+                assert not old.done()
+                assert status == 200 and new_tag and new_tag != old_tag
+                row = json.loads(body)['agents'][0]
+                assert row['name'] == 'BuilderFixture'
+                annot = row['annot']
+                assert isinstance(annot, dict)
+                assert annot.get('role', '') == ''
+                assert annot.get('task') == 'fixture task'
+            finally:
+                release.set()
+                await asyncio.gather(old, return_exceptions=True)
+            old.result()
     asyncio.run(scenario())
