@@ -136,9 +136,9 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
 
     local_agents = [
         {"name": "LocalLead", "running": True, "act_state": "work", "ctx_used": 20,
-         "ctx_window": 100, "program": "codex-cli", "provider": "openai"},
+         "ctx_window": "200000", "program": "codex-cli", "provider": "openai"},
         {"name": "WorkerA", "running": True, "act_state": "work", "ctx_used": 40,
-         "ctx_window": 100, "program": "codex-cli", "provider": "openai"},
+         "ctx_window": "200000", "program": "codex-cli", "provider": "openai"},
     ]
 
     def snapshot():
@@ -158,10 +158,10 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
             "agents": [
                 {"mail_instance_id": "inst-a", "agent_id": "1", "name": "LocalLead",
                  "isLocal": True, "shareable": True, "running": True,
-                 "act_state": "work", "ctx_used": 20, "ctx_window": 100},
+                 "act_state": "work", "ctx_used": 20, "ctx_window": "200000"},
                 {"mail_instance_id": "inst-a", "agent_id": "2", "name": "WorkerA",
                  "isLocal": True, "shareable": True, "running": True,
-                 "act_state": "work", "ctx_used": 40, "ctx_window": 100},
+                 "act_state": "work", "ctx_used": 40, "ctx_window": "200000"},
                 {"mail_instance_id": "inst-b", "agent_id": "3", "name": "RemoteWorker",
                  "isLocal": False, "shareable": True, "running": True, "act_state": "wait"},
             ],
@@ -251,10 +251,18 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
               const statePainted = node('LocalLead').classList.contains('act-wait');
 
               lead().act_state = 'work';
-              lead().ctx_used = 70;
+              lead().ctx_used = 84;
               await setAgents();
               const ctxSame = same();
               const ctxPainted = node('LocalLead').querySelector('.ctx-arc')?.getAttribute('data-remaining');
+              lead().ctx_used = null;
+              await setAgents();
+              const unknownSame = same();
+              const unknownGaugeAbsent = !node('LocalLead').querySelector('.ctx-arc');
+              lead().ctx_used = 0;
+              await setAgents();
+              const zeroSame = same();
+              const zeroGauge = node('LocalLead').querySelector('.ctx-arc')?.getAttribute('data-remaining');
 
               window.__edgeCount = 2;
               window.OC.setMiniView('telemetry');
@@ -284,6 +292,7 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
 
               return {
                 initial, stateSame, statePainted, ctxSame, ctxPainted,
+                unknownSame, unknownGaugeAbsent, zeroSame, zeroGauge,
                 edgeSame, edgePainted, syncedSame, added, removed,
                 remaining: [...svg.querySelectorAll('.node[data-agent]')].map(n => n.dataset.agent).sort(),
               };
@@ -294,7 +303,9 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
         assert result["stateSame"] is True, result
         assert result["statePainted"] is True, result
         assert result["ctxSame"] is True, result
-        assert result["ctxPainted"] == "30", result
+        assert result["ctxPainted"] == "16", result
+        assert result["unknownSame"] is True and result["unknownGaugeAbsent"] is True, result
+        assert result["zeroSame"] is True and result["zeroGauge"] == "100", result
         assert result["edgeSame"] is True, result
         assert result["edgePainted"] == "2", result
         assert result["syncedSame"] is True, result

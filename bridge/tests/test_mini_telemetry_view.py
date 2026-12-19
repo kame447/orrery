@@ -485,7 +485,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
         const lineageHue = new Map();
         let activeAgentName = 'LocalCoord';
         let currentAgents = [
-          {{ name: 'LocalCoord', running: true, act_state: 'work', program: 'claude-code', provider: 'anthropic' }},
+          {{ name: 'LocalCoord', running: true, act_state: 'work', program: 'claude-code', provider: 'anthropic', ctx_used: 84, ctx_window: '200000' }},
         ];
         const OC = {{
           agents: () => currentAgents,
@@ -556,6 +556,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
                 displayName: a.name,
                 running: a.running !== false,
                 actState: a.act_state || 'wait',
+                ctxUsed: 0, // stale value must not replace the current observation
                 machineId: m.id || a.machine_id || '',
                 machineName: m.name || '',
                 machineGlyph: m.glyph || '',
@@ -578,6 +579,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
             coreLog.build.push([...gmap.keys()].sort());
             coreLog.buildMeta = [...gmap.values()].map(g => ({{
               name: g.name,
+              ctxUsed: g.ctxUsed ?? null,
               machineId: g.machineId || null,
               machineName: g.machineName || null,
               isRemote: Boolean(g.isRemote),
@@ -647,6 +649,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
 
         // 1) Multi-machine peer graph: 1-hop vs 2-hop filtering BEFORE OrreryNetworkCore.
         const F = sandbox.window.OrreryPeerFixture;
+        sandbox.window.OrreryPeerAgents = require({json.dumps(str(BRIDGE / 'peer_agents.js'))});
         F.setEnabled(true);
         F.setLiveSnapshot({{
           configured: true,
@@ -658,7 +661,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
           ],
           agents: [
             {{ mail_instance_id: 'inst-a', agent_id: '1', name: 'LocalCoord', isLocal: true, shareable: true, running: true, act_state: 'work' }},
-            {{ mail_instance_id: 'inst-b', agent_id: '2', name: 'RemoteHop1', isLocal: false, shareable: true, running: true, act_state: 'work' }},
+            {{ mail_instance_id: 'inst-b', agent_id: '2', name: 'RemoteHop1', isLocal: false, shareable: true, running: true, act_state: 'work', ctx_used: 42, ctx_window: 200000 }},
             {{ mail_instance_id: 'inst-b', agent_id: '3', name: 'RemoteHop2', parent_agent: 'RemoteHop1', isLocal: false, shareable: true, running: true, act_state: 'wait' }},
             {{ mail_instance_id: 'inst-b', agent_id: '4', name: 'RemoteHop3', parent_agent: 'RemoteHop2', isLocal: false, shareable: true, running: true, act_state: 'wait' }},
             {{ mail_instance_id: 'inst-c', agent_id: '5', name: 'IsolatedRemote', isLocal: false, shareable: true, running: true, act_state: 'idle' }},
@@ -681,6 +684,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
         const hop1Aria = miniSvg.getAttribute('aria-label');
         const hop1LastMerge = coreLog.merge[coreLog.merge.length - 1];
         const hop1LastBuild = coreLog.build[coreLog.build.length - 1];
+        const hop1Context = Object.fromEntries(coreLog.buildMeta.map(g => [g.name, g.ctxUsed]));
         const hop1LastStep = coreLog.step[coreLog.step.length - 1];
 
         // Drain rAF ticks and verify simulation cools down and stops automatically.
@@ -710,8 +714,8 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
 
         // 1b) Local-only filtered Telemetry graph (depth=1 excludes RemoteHop2): skips mergePeerSnapshot & keeps only this machine's metadata (its cloud).
         currentAgents = [
-          {{ name: 'LocalCoord', running: true, act_state: 'work', program: 'claude-code', provider: 'anthropic' }},
-          {{ name: 'LocalChild', parent_agent: 'LocalCoord', running: true, act_state: 'wait', program: 'codex-cli', provider: 'openai' }},
+          {{ name: 'LocalCoord', running: true, act_state: 'work', program: 'claude-code', provider: 'anthropic', ctx_used: 84, ctx_window: '200k' }},
+          {{ name: 'LocalChild', parent_agent: 'LocalCoord', running: true, act_state: 'wait', program: 'codex-cli', provider: 'openai', ctx_used: null, ctx_window: '200000' }},
         ];
         lineageParent.set('LocalChild', 'LocalCoord');
         document.dispatchEvent(new sandbox.CustomEvent('oc:agents', {{ detail: {{ agents: currentAgents }} }}));
@@ -726,7 +730,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
           agents: [
             {{ mail_instance_id: 'inst-a', agent_id: '1', name: 'LocalCoord', isLocal: true, shareable: true, running: true, act_state: 'work' }},
             {{ mail_instance_id: 'inst-a', agent_id: '2', name: 'LocalChild', parent_agent: 'LocalCoord', isLocal: true, shareable: true, running: true, act_state: 'wait' }},
-            {{ mail_instance_id: 'inst-b', agent_id: '3', name: 'RemoteHop2', isLocal: false, shareable: true, running: true, act_state: 'work' }},
+            {{ mail_instance_id: 'inst-b', agent_id: '3', name: 'RemoteHop2', isLocal: false, shareable: true, running: true, act_state: 'work', ctx_used: 42000, ctx_window: 200000 }},
             {{ mail_instance_id: 'inst-c', agent_id: '4', name: 'IsolatedRemote', isLocal: false, shareable: true, running: false, act_state: 'idle' }},
           ],
           messages: [
@@ -753,6 +757,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
           mergeCountDelta: coreLog.merge.length - mergesBeforeLocalTelemetry,
           lastMerge: coreLog.merge[coreLog.merge.length - 1],
           nodeNames: sandbox.window.OrreryRail.telemetryState().nodeNames.slice().sort(),
+          buildMeta: coreLog.buildMeta.slice(),
         }};
         activeAgentName = 'RemoteHop2@node-b';
         document.dispatchEvent(new sandbox.CustomEvent('oc:stage-agent', {{ detail: {{ name: activeAgentName }} }}));
@@ -762,8 +767,8 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
         F.clearLiveSnapshot();
         F.setEnabled(false);
         currentAgents = [
-          {{ name: 'AgentA', running: true, act_state: 'work' }},
-          {{ name: 'AgentB', running: true, act_state: 'work', parent_agent: 'AgentA' }},
+          {{ name: 'AgentA', running: true, act_state: 'work', ctx_used: 84, ctx_window: '200000' }},
+          {{ name: 'AgentB', running: true, act_state: 'work', parent_agent: 'AgentA', ctx_used: 0 }},
           {{ name: 'AgentC', running: true, act_state: 'wait', parent_agent: 'AgentB' }},
           {{ name: 'AgentD', running: true, act_state: 'idle', parent_agent: 'AgentC' }},
         ];
@@ -773,6 +778,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
         document.dispatchEvent(new sandbox.CustomEvent('oc:mini-view', {{ detail: {{ mode: 'telemetry', depth: 1, mailLinks: 'keep' }} }}));
         const singleHop1 = sandbox.window.OrreryRail.telemetryState().nodeNames.slice().sort();
         const singleHop1Built = coreLog.build[coreLog.build.length - 1];
+        const singleContext = Object.fromEntries(coreLog.buildMeta.map(g => [g.name, g.ctxUsed]));
         const selected = () => miniSvg.querySelector('.mini-selection-ring')?.parentElement.dataset.agent;
         const selectedBefore = selected();
         activeAgentName = 'AgentB';
@@ -796,6 +802,8 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
           hop1Aria,
           hop1LastMerge,
           hop1LastBuild,
+          hop1Context,
+          singleContext,
           hop1LastStepNodes: hop1LastStep.nodes,
           ticks,
           settledRunning,
@@ -827,6 +835,9 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
     assert data["hop1LastMerge"]["snapAgents"] == ["LocalCoord", "RemoteHop1"]
     assert data["hop1LastMerge"]["snapMachines"] == ["node-a", "node-b"]
     assert data["hop1LastBuild"] == ["LocalCoord", "RemoteHop1@node-b"]
+    assert data["hop1Context"] == {"LocalCoord": 84, "RemoteHop1@node-b": 42}
+    assert data["singleContext"] == {"AgentA": 84, "AgentB": 0}
+    assert {m["name"]: m["ctxUsed"] for m in data["localFilteredTelemetry"]["buildMeta"]} == {"LocalCoord": 84, "LocalChild": None}
     assert data["hop1LastStepNodes"] == ["LocalCoord", "RemoteHop1@node-b"]
     assert 0 < data["ticks"] < 200
     assert data["settledRunning"] is False
@@ -846,6 +857,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
     assert data["remoteRestoredTelemetry"]["mergeCountDelta"] == 1
     assert data["remoteRestoredTelemetry"]["lastMerge"]["snapMachines"] == ["node-a", "node-b"]
     assert data["remoteRestoredTelemetry"]["nodeNames"] == ["LocalChild", "LocalCoord", "RemoteHop2@node-b"]
+    assert {m["name"]: m["ctxUsed"] for m in data["remoteRestoredTelemetry"]["buildMeta"]} == {"LocalCoord": 84, "LocalChild": None, "RemoteHop2@node-b": 21}
     assert data["remoteSelected"] == "RemoteHop2"
 
     assert data["singleHop1"] == ["AgentA", "AgentB"]
