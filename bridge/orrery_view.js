@@ -75,6 +75,24 @@ const PLANET={
 };
 const MAIL_EDGE_LIFETIME=90000;
 const MAIL_HISTORY_REFRESH=30000;
+const PLANETARIUM_SERVICES_KEY='oc-mini-planetarium-services';
+function readPlanetariumServices(){
+  try{return localStorage.getItem(PLANETARIUM_SERVICES_KEY)!=='0';}catch(_){return true;}
+}
+let planetariumServices=readPlanetariumServices();
+let planetariumServiceProof=null,planetariumServiceScopeEpoch=0;
+let planetariumServiceVisibilityDirty=false;
+function setPlanetariumServices(enabled,{persist=true}={}){
+  const next=Boolean(enabled);
+  if(persist){
+    try{localStorage.setItem(PLANETARIUM_SERVICES_KEY,next?'1':'0');}catch(_){}
+  }
+  if(planetariumServices===next)return;
+  planetariumServices=next;
+  if(document.hidden&&miniMode==='telemetry')planetariumServiceVisibilityDirty=true;
+  syncMiniAppearancePanel();
+  redrawPlanetariumServices();
+}
 const COMM_PROMOTION_HYSTERESIS=4000;
 const MAX_QUEUED_COMETS=40;
 const MOTION_STIFFNESS=150;
@@ -1602,6 +1620,8 @@ function syncMiniAppearancePanel(){
   if(depthSelect)depthSelect.value=String(miniNetworkDepth);
   const mailSelect=miniAppearancePanel.querySelector('#miniMailLinks');
   if(mailSelect)mailSelect.value=keepMailLinks?'keep':'recent';
+  const planetServiceToggle=miniAppearancePanel.querySelector('#miniPlanetariumServices');
+  if(planetServiceToggle)planetServiceToggle.checked=planetariumServices;
   const lineageMailToggle=miniAppearancePanel.querySelector('#miniLineageMailLines');
   if(lineageMailToggle)lineageMailToggle.checked=lineageMailLines;
   const backgroundToggle=miniAppearancePanel.querySelector('#miniLineageBackground');
@@ -1710,6 +1730,8 @@ function installMiniAppearance(){
           <option value="3">3 hops</option>
         </select>
       </label>
+      <label class="settings-toggle-row" data-mini-modes="telemetry" hidden><span>Always show MCP, Dots, and Muse</span><span class="settings-switch">
+        <input id="miniPlanetariumServices" type="checkbox" checked></span></label>
       <label class="settings-toggle-row" data-mini-modes="orrery"><span>Show Mail lines</span><span class="settings-switch">
         <input id="miniLineageMailLines" type="checkbox" aria-label="Show Mail lines"></span></label>
       <label class="mini-appearance-select-row" for="miniMailLinks" data-mini-modes="network,telemetry,hierarchy">
@@ -1798,6 +1820,9 @@ function installMiniAppearance(){
   });
   miniAppearancePanel.querySelector('#miniNetworkDepth')?.addEventListener('change',event=>{
     setPanelMiniDepth(event.target.value);
+  });
+  miniAppearancePanel.querySelector('#miniPlanetariumServices')?.addEventListener('change',event=>{
+    setPlanetariumServices(event.target.checked);
   });
   miniAppearancePanel.querySelector('#miniLineageMailLines')?.addEventListener('change',event=>{
     setLineageMailLines(event.target.checked);
@@ -4523,6 +4548,72 @@ function mergeTelemetryNodeGroup(target,fresh){
   }
   return target;
 }
+function planetariumServiceKey(row){
+  if(!row)return '';
+  if(row.node_kind==='external_mcp'){
+    const target=row.mailNodeTarget||row;
+    return typeof target.mail_instance_id==='string'&&target.mail_instance_id&&
+      Number.isSafeInteger(target.mail_agent_id)&&target.mail_agent_id>0
+      ?JSON.stringify(['mcp',target.mail_instance_id,target.mail_agent_id]):'';
+  }
+  return typeof row.name==='string'&&row.name&&
+    ((row.provider==='dot'&&row.program==='orrery-dot')||(row.provider==='muse'&&row.program==='orrery-muse'))
+    ?JSON.stringify([row.program,row.name]):'';
+}
+function redrawPlanetariumServices(){
+  if(miniMode==='telemetry'&&!replay?.active()&&!replay?.wide()&&!document.hidden)renderMini();
+}
+function updatePlanetariumServiceProof(rows,nameCounts){
+  const before=planetariumServiceProof;
+  const now=performance.now();
+  const keys=new Set();
+  for(const row of rows||[]){
+    if(!row||row.isLocal===false||row.synthetic===true||row.shareable===false||
+       row.retired===true||row.state==='retired'||row.category==='retired'||
+       row.state==='unknown'||row.category==='unknown'||row.directory_stale===true||
+       row.presence_observed===false||row.rosterUnobserved===true)continue;
+    const external=row.node_kind==='external_mcp';
+    if(external?row.retired!==false:row.terminal!==false||row.running!==true||nameCounts.get(row.name)!==1)continue;
+    const key=planetariumServiceKey(row);
+    if(key)keys.add(key);
+  }
+  planetariumServiceProof=keys.size?{keys,expires:now+2*MAIL_HISTORY_REFRESH}:null;
+  const previous=before?.keys||new Set();
+  return Boolean(before&&before.expires<=now)||previous.size!==keys.size||[...previous].some(key=>!keys.has(key));
+}
+function invalidatePlanetariumServiceProof(){
+  const hadProof=planetariumServiceProof!==null;
+  planetariumServiceProof=null;
+  if(hadProof&&planetariumServices)redrawPlanetariumServices();
+}
+function addLivePlanetariumServices(graph){
+  const proof=planetariumServiceProof;
+  if(!planetariumServices||!proof||performance.now()>=proof.expires||
+     miniMode!=='telemetry'||replay?.active()||replay?.wide())return graph;
+  const seen=new Set(graph.nodes.map(node=>node.name));
+  const localNodes=graph.nodes.filter(node=>!node.isRemote&&node._agent?.isLocal!==false);
+  const localNames=new Set(localNodes.map(node=>node._agent?.name||node.name));
+  const localMachine=localNodes.find(node=>node.machineId);
+  const extra=[];
+  for(const agent of graphAgents(liveAgents)){
+    if(agent.isLocal===false||agent.shareable===false||agent.retired===true||
+       agent.state==='retired'||agent.category==='retired'||agent.state==='unknown'||
+       agent.category==='unknown'||agent.directory_stale===true||agent.presence_observed===false||
+       agent.rosterUnobserved===true||!proof.keys.has(planetariumServiceKey(agent))||
+       seen.has(agent.name)||localNames.has(agent.name)||
+       !window.OrreryLineage?.serviceRootKind?.(agent))continue;
+    if(agent.node_kind!=='external_mcp'&&(agent.running!==true||agent.terminal!==false))continue;
+    seen.add(agent.name);
+    extra.push(toTelemetryNodeRecord(agent,{
+      displayName:graphAgentName(agent),
+      ...(localMachine?{
+        isRemote:false,machineId:localMachine.machineId,machineName:localMachine.machineName,
+        machineGlyph:localMachine.machineGlyph,machineTone:localMachine.machineTone,_machine:localMachine._machine,
+      }:{}),
+    }));
+  }
+  return extra.length?{...graph,nodes:[...graph.nodes,...extra]}:graph;
+}
 function renderTelemetryMini({recenter=false}={}){
   const core=window.OrreryNetworkCore;
   const nodeLib=window.OrreryNetworkNode;
@@ -4541,8 +4632,9 @@ function renderTelemetryMini({recenter=false}={}){
     telemetrySim.sizeFrame=null;
   }
 
-  const subgraph=replay?.graph()||buildTelemetrySubgraph(core);
+  let subgraph=replay?.graph()||buildTelemetrySubgraph(core);
   if(!replay?.active())replay?.project(subgraph);
+  subgraph=addLivePlanetariumServices(subgraph);
   const base=core.defaults||{NSIZE:13,L:110,LWMUL:1,KR:2600,GR:.012,KS:.012};
   telemetrySim.params=resolveTelemetryNetParams(core);
   telemetrySim.nsize=telemetryNodeSize(telemetrySim.params,core);
@@ -5763,10 +5855,12 @@ function syncMailHistory(){
   if(!(keepMailLinks||OC.mailNodeHistoryEnabled?.())||document.hidden||!miniViewport.clientWidth||!miniViewport.clientHeight){
     clearTimeout(historyTimer);historyTimer=null;
     historyRequest?.abort();historyRequest=null;
+    invalidatePlanetariumServiceProof();
     return;
   }
   if(historyRequest||historyTimer!==null)return;
   const request=new AbortController();
+  const proofScopeEpoch=planetariumServiceScopeEpoch;
   historyRequest=request;
   // Match NETWORK's default node window. Its counts include all deliveries
   // between the returned agents, with no cutoff based on an edge's age.
@@ -5777,7 +5871,11 @@ function syncMailHistory(){
       return null;
     })
     .then(data=>{
-      if(historyRequest!==request||data?.error||data?.degraded||!Array.isArray(data?.edges))return;
+      if(historyRequest!==request)return;
+      if(data?.error||data?.degraded||!Array.isArray(data?.edges)){
+        invalidatePlanetariumServiceProof();
+        return;
+      }
       OC.observeMailNodeScope?.(data,{roster:true});
       const rows=Array.isArray(data.nodes)?data.nodes:[];
       const mailNodes=new Map(),nameCounts=new Map();
@@ -5815,11 +5913,19 @@ function syncMailHistory(){
           pairs.set(key,{a,b,count});
         }
       }
-      if(!nodesChanged&&pairs.size===historyPairs.size&&[...pairs].every(([key,pair])=>historyPairs.get(key)?.count===pair.count))return;
+      const proofChanged=proofScopeEpoch===planetariumServiceScopeEpoch&&
+        updatePlanetariumServiceProof(data.scope_mode==='global'?[]:rows,nameCounts);
+      if(!nodesChanged&&pairs.size===historyPairs.size&&[...pairs].every(([key,pair])=>historyPairs.get(key)?.count===pair.count)){
+        if(proofChanged&&planetariumServices)redrawPlanetariumServices();
+        return;
+      }
       historyPairs=pairs;
       if(nodesChanged||miniMode!=='orrery'||lineageMailLines)renderMini();
       renderPlanetarium();
-    }).catch(()=>{/* keep the last available history and the live Mail highlights */})
+    }).catch(()=>{
+      // Keep ordinary history and highlights. A failed read cannot pin extra nodes.
+      if(historyRequest===request)invalidatePlanetariumServiceProof();
+    })
     .finally(()=>{
       if(historyRequest!==request)return;
       historyRequest=null;
@@ -5828,7 +5934,9 @@ function syncMailHistory(){
 }
 document.addEventListener('oc:mail-node-capability',syncMailHistory);
 document.addEventListener('oc:mail-node-scope',()=>{
-  if(!externalMailGraphNodes.length)return;
+  planetariumServiceScopeEpoch++;
+  if(!externalMailGraphNodes.length){invalidatePlanetariumServiceProof();return;}
+  planetariumServiceProof=null;
   externalMailGraphNodes=[];
   graphKeyByMailName.clear();mailNameByGraphKey.clear();
   renderMini();
@@ -6528,6 +6636,7 @@ document.addEventListener('oc:mail-phone-sheet',event=>{
 });
 document.addEventListener('oc:prefs-changed',event=>{
   const keys=event.detail&&event.detail.keys;
+  if(keys?.includes(PLANETARIUM_SERVICES_KEY))setPlanetariumServices(readPlanetariumServices(),{persist:false});
   if(keys?.includes(LINEAGE_MAIL_LINES_KEY))setLineageMailLines(readLineageMailLines(),{persist:false});
   if(keys?.includes(LINEAGE_BACKGROUND_KEY))setLineageBackground(readLineageBackground(),{persist:false});
   if(keys&&keys.some(k=>String(k).startsWith('oc-settings-peer-'))){
@@ -6544,6 +6653,8 @@ document.addEventListener('oc:telemetry-core-ready',()=>{
   syncTelemetryPhysicsPanel();
 });
 window.addEventListener('storage',event=>{
+  if(event&&(event.key===PLANETARIUM_SERVICES_KEY||event.key===null))
+    setPlanetariumServices(readPlanetariumServices(),{persist:false});
   if(event&&(event.key===LINEAGE_MAIL_LINES_KEY||event.key===null))
     setLineageMailLines(readLineageMailLines(),{persist:false});
   if(event&&(event.key===LINEAGE_BACKGROUND_KEY||event.key===null))
@@ -6681,8 +6792,12 @@ if(paneWindow)document.addEventListener('oc:mail-phone-sheet',()=>{
 },{once:true});
 else watchMiniViewport();
 document.addEventListener('visibilitychange',()=>{
+  const pendingServiceRedraw=planetariumServiceVisibilityDirty;
+  if(!document.hidden)planetariumServiceVisibilityDirty=false;
   if(document.hidden)stopTelemetrySim();
   else if(miniMode==='telemetry'&&telemetrySim.mounted){
+    if(pendingServiceRedraw||(planetariumServices&&(!planetariumServiceProof||performance.now()>=planetariumServiceProof.expires)))
+      redrawPlanetariumServices();
     const core=window.OrreryNetworkCore;
     if(telemetrySim.simCool>0.13&&!motionIsReduced())scheduleTelemetryTick();
     else if(core?.carryCloudRasters)core.rasterizeClouds(telemetrySim.gEls,telemetrySim.view.k);
