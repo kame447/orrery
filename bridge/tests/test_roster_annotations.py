@@ -190,6 +190,55 @@ def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_completed_annotation_lookup_is_cached_before_waiters_resume(monkeypatch):
+    async def scenario():
+        async with annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, _):
+            monkeypatch.setattr(ob, 'ANNOTATIONS_PATHS', ())
+            drained, resume = asyncio.Event(), asyncio.Event()
+            shared_fetch = ob.shared_fetch
+            parked = current = None
+
+            async def pause_waiter(inflight, task):
+                settled = asyncio.Event()
+                task.add_done_callback(lambda _: settled.set())
+                await settled.wait()
+                assert all(value is not task for value in inflight.values())
+                drained.set()
+                await resume.wait()
+                return task.result()
+
+            def observe(inflight, session, path, *args, **kwargs):
+                nonlocal parked
+                task = shared_fetch(inflight, session, path, *args, **kwargs)
+                if path == '/api/annotations' and ob._annotations_generation == 1 and parked is None:
+                    parked = asyncio.create_task(pause_waiter(inflight, task))
+                    return parked
+                return task
+
+            monkeypatch.setattr(ob, 'shared_fetch', observe)
+            old = asyncio.create_task(roster())
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                assert await save() == 200
+                current = asyncio.create_task(roster())
+                await asyncio.wait_for(drained.wait(), 2)
+                assert state['annotation_reads'] == 2
+                assert not current.done()
+                release.set()
+                assert (await asyncio.wait_for(old, 2))['annot']['role'] == 'reviewer'
+                reads_before_next_poll = state['annotation_reads']
+                resume.set()
+                assert (await asyncio.wait_for(current, 2))['annot']['role'] == 'reviewer'
+                assert (await roster())['annot']['role'] == 'reviewer'
+                assert (reads_before_next_poll, state['annotation_reads']) == (2, 2)
+            finally:
+                release.set()
+                resume.set()
+                await asyncio.gather(*(task for task in (old, current, parked) if task is not None),
+                                     return_exceptions=True)
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('old_role', ['builder', None])
 def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, old_role):
     async def scenario():
