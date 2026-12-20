@@ -17639,7 +17639,7 @@ function refreshPromptSendOptions(pending){
   for(const [button,selected] of [[promptSendQueue,!selectedSteerTarget],[promptSendCurrent,Boolean(selectedSteerTarget)]]){
     if(toggle||selectedSteerTarget||!promptInput.value.trim())button.setAttribute('aria-pressed',String(selected));else button.removeAttribute('aria-pressed');
   }
-  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length);
+  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length||documentNotesReady(readerReply?.document));
   const sendTitle=promptSteerPending?'Sending to current turn':steerBlocked?reason:selectedSteerTarget?'Send to current turn':null;
   return {sendTitle,steerBlocked};
 }
@@ -17716,10 +17716,11 @@ function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null){
 }
 function clearDeliveredDraft(name,text,ownsDraft){
   const held=promptInput.value.trim();
-  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length)return false;
+  const notesOnly=!held&&documentNotesReady(readerReply?.document);
+  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly)return false;
   reportPromptOutcome(name,'delivered-not-cleared');
   hideUnconfirmedSend();
-  pushPromptHistory(promptInput.value);
+  if(!notesOnly)pushPromptHistory(promptInput.value);
   promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();
   return true;
 }
@@ -18028,6 +18029,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   const clip=document.getElementById('promptClip');
   const connection=socket;
   const manageDraft=options.manageDraft!==false;
+  const documentNotes=Array.isArray(documentQuote?.quotes);
   const draftRevision=promptDraftRevision,referenceVersion=readerReply?.version??0;
   const recipientRevision=promptRecipientRevision;
   const recipientsUnchanged=()=>promptRecipientRevision===recipientRevision;
@@ -18048,6 +18050,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       try{
         let target=await resolveComposerTarget(record,connection);
         const valid=()=>socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target)&&
+          (!documentNotes||ownsDraft()&&!activeRemoteTab())&&
           (!steerTarget||sameSteerTarget(steerTarget,target)&&sameSteerTarget(steerTarget,availableSteerTarget()));
         if(!target){
           const changed=socket!==connection||!sameRecipient(record);
@@ -18124,7 +18127,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(!steerTarget&&records.length===1&&NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program)
           &&currentAgentNamed(target.session)?.act_state==='work'&&nativeQueueText(text))message.mode='queue';
         let reply=await requestComposerInput(target,message,onLate);
-        if(!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
+        if(!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
           const recovered=await recoverComposerTarget(record,target,connection,stillValid);
           if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
             target=recovered;
@@ -18189,7 +18192,9 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
     }else if(manageDraft){
       hideUnconfirmedSend();hideRefusalNotice();
-      if(manageDraft&&ownsDraft()){promptRecipients.set([]);clearSentDraft(draft);}
+      if(manageDraft&&ownsDraft()){
+        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim())});
+      }
     }
     sent.forEach(({receipt,queueAction})=>receipt?.publish(sent.length,queueAction));
     // The tour's multi-send step waits for every intended recipient to accept.
@@ -19215,18 +19220,41 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }
 }
+function documentNotesReady(documentQuote){
+  return Array.isArray(documentQuote?.quotes)&&documentQuote.quotes.length>0&&
+    documentQuote.quotes.every(note=>typeof note?.comment==='string'&&note.comment.trim());
+}
+function localDocumentNotesOrigin(){
+  return paneScope===`${wsScheme}://${location.host}/ws`;
+}
+function canAddDocumentNotes(selected){
+  const name=selected||activeSession();
+  return localDocumentNotesOrigin()&&!activeRemoteTab()&&Boolean(name&&!remoteTabs.has(name)&&namedComposerTarget(name));
+}
 function sendPrompt(opts={}){
   if(promptBusy||promptFiles.pending)return;
   const draft=promptInput.value;
   const entries=promptFiles.entries;
+  const documentQuote=readerReply?.document,documentNotes=Array.isArray(documentQuote?.quotes);
   const instant=opts.fromEnter&&!heldPrompt&&!OrreryDemo.on&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
-  if(!draft.trim()&&!entries.length)return;
+  if(!draft.trim()&&!entries.length){
+    if(!documentNotes)return;
+    if(!opts.fromSendButton||!documentNotesReady(documentQuote)){
+      showToast('Add an instruction to every note and choose Send, or type a message.',true);return;
+    }
+  }
   const parties=promptRecipients&&typeof promptRecipients.selectedParties==='function'
     ?promptRecipients.selectedParties():[];
   const remoteParties=parties.filter(party=>party&&party.isLocal===false);
   const localParties=parties.filter(party=>!party||party.isLocal!==false);
+  if(documentNotes){
+    if(!localDocumentNotesOrigin()||activeRemoteTab()||remoteParties.length||parties.length>1||promptRecipients.names.length>1){
+      showToast('Document notes can only be sent to their original local Cockpit terminal. Draft kept.',true);return;
+    }
+    if(entries.length){showToast('Send document notes without attachments. Draft kept.',true);return;}
+  }
   const fixture=globalThis.OrreryPeerFixture;
   const synthetic=remoteParties.length>0&&!fixture?.isLiveMode?.();
   const mixed=remoteParties.length>0&&localParties.length>0;
@@ -19297,7 +19325,6 @@ function sendPrompt(opts={}){
   const action=!names.length&&pendingAgentAction(target?.session);
   if(action){showToast(`${action} ${OrreryDemo.mask(target.session)}…`);return;}
   if(!target&&!names.length){showToast('Select an agent first.',true);return;}
-  const documentQuote=readerReply?.document;
   const referenceRecipients=mixed&&documentQuote?[...names,...remoteParties.map(party=>remoteTabKeyOf(party))]:names;
   const referenceGuard=readerReply?.guard(referenceRecipients);
   const referenceTarget=names.length===1?namedComposerTarget(names[0]):target;
@@ -19422,10 +19449,11 @@ const promptRecipients=OrreryPromptRecipients.mount({
     }));
     saveDraft();refreshComposerVocabulary();
   },
-  getDraftState:()=>({
-    attachments:typeof promptFiles!=='undefined'&&promptFiles?promptFiles.entries:[],
-    documentQuote:readerReply?.document||null,
-  }),
+  getDraftState:()=>{
+    const documentQuote=readerReply?.document;
+    return {attachments:typeof promptFiles!=='undefined'&&promptFiles?promptFiles.entries:[],
+      documentQuote:Array.isArray(documentQuote?.quotes)?{kind:'document'}:documentQuote||null};
+  },
   onRemoteRefused:message=>showToast(message,true),
   onConfirmRemoteSend:()=>sendPrompt({confirmedSynthetic:true}),
   onRemoteCleared:()=>{
@@ -19469,15 +19497,19 @@ const promptCard=OrreryPromptComposer.mount({
     const agent=(pane&&currentAgentNamed(pane.session))||(remote&&remote.agent)||null;
     const names=promptRecipients.names;
     const changing=names.length?names.every(name=>pendingAgentAction(name)):Boolean(!remote&&pendingAgentAction(pane?.session||pendingStageSession));
-    const pending=promptBusy||promptFiles.pending||changing;
+    const quote=readerReply?.document;
+    const notesOnly=Array.isArray(quote?.quotes)&&!promptInput.value.trim()&&!promptFiles.entries.length;
+    const hasDocumentNotes=notesOnly&&documentNotesReady(quote);
+    const pending=promptBusy||promptFiles.pending||changing||notesOnly&&!hasDocumentNotes;
     refreshVoiceFold?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
-      count:names.length,explicit:names.length>0,pending:pending||steerBlocked,sendTitle,
-      hasFiles:promptFiles.entries.length>0,
+      count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
+      sendTitle:notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':sendTitle,
+      hasFiles:promptFiles.entries.length>0,hasDocumentNotes,
       working:agent?.running===true&&agent.act_state==='work'};
   },
-  submit:()=>sendPrompt(),interrupt:sendInterrupt,onHeightSettled:scheduleFit,
+  submit:()=>sendPrompt({fromSendButton:true}),interrupt:sendInterrupt,onHeightSettled:scheduleFit,
 });
 function applyComposerSendBehavior(value){
   const mode=value==='mode-toggle'?'mode-toggle':'one-shot';
@@ -19589,7 +19621,7 @@ promptUnconfirmedAgain.addEventListener('click',()=>{
   hideUnconfirmedSend();
   if(text&&!promptInput.value.trim())promptInput.value=text;
   saveDraft();
-  sendPrompt({delivery:expectedSteerTarget?'steer':'queue',expectedSteerTarget});
+  sendPrompt({delivery:expectedSteerTarget?'steer':'queue',expectedSteerTarget,fromSendButton:true});
 });
 promptUnconfirmedDismiss.addEventListener('click',()=>{
   if(unconfirmedSend?.held)clearHeldPrompt(unconfirmedSend.held);
@@ -20305,7 +20337,8 @@ const conversationView=(()=>{
         },
       };
       readerReply=OrreryConversationReply.mount({host:promptInput.closest('.promptbar'),input:promptInput,
-        getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onError:text=>showToast(text,true)});
+        getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onChange:()=>promptCard.refresh(),
+        onError:text=>showToast(text,true)});
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,
         getBinding:pane=>OrreryConversationSource.bindingIdentity(
@@ -20342,7 +20375,7 @@ const conversationView=(()=>{
         frame?.addEventListener('load',wrapFrame);wrapFrame();
       }
       instance=OrreryConversation.mountWorkspace({
-        source:remoteSource,referenceSourceName,
+        source:remoteSource,referenceSourceName,canAddDocumentNotes,
         defaultView,
         initialOpen:name=>{
           const group=sessionGroups.get(name);
@@ -20371,7 +20404,10 @@ const conversationView=(()=>{
         renderPeerAvatar:conversationPeerAvatar,
         renderAvatar:conversationAvatar,
         configureAgentButton:configureReaderAgentButton,
-        onReference:(value,beforeFocus)=>{promptRecipients?.clearPendingConfirm?.();return readerReply.add(value,beforeFocus);},
+        onReference:(value,beforeFocus,options)=>{
+          if(options?.append&&!canAddDocumentNotes(value.agent))return false;
+          promptRecipients?.clearPendingConfirm?.();return readerReply.add(value,beforeFocus,options);
+        },
       });
       const screenEl=document.querySelector('.screen');
       if(screenEl&&typeof MutationObserver==='function'){

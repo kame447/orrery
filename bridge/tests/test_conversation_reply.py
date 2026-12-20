@@ -35,6 +35,7 @@ def select_document(js,wait):
 
 
 @pytest.mark.parametrize('program',['claude','codex','dsh','hermes','antigravity'])
+@pytest.mark.parametrize('cockpit',['disabled'],indirect=True)
 def test_document_selection_uses_the_existing_composer_and_target(cockpit,program):
     path=DOCUMENT_PATH
     js,wait,client=ready_document(cockpit,program)
@@ -81,6 +82,51 @@ def test_document_selection_uses_the_existing_composer_and_target(cockpit,progra
         wait("packets.filter(p=>p.type==='submit-prompt').length===2")
         packet=js("packets.filter(p=>p.type==='submit-prompt').at(-1)")
         assert packet['paneId']=='%902' and packet['data']==DOCUMENT_REPLY
+
+
+# Install the synthetic path routes before the Reader captures its fetch function.
+@pytest.mark.parametrize('cockpit',['disabled'],indirect=True)
+def test_multiple_document_notes_send_one_guarded_reply(cockpit):
+    js,wait,_=ready_document(cockpit)
+    select_document(js,wait)
+    js("document.querySelector('.document-note-button').click()")
+    assert js("!document.querySelector('[aria-label=\"Selected file preview\"]').hidden")
+    assert js("promptSendBtn.disabled && !packets.some(p=>p.type==='submit-prompt')")
+    js("""const comment=document.querySelector('.conversation-reply-note textarea');
+      comment.value='Check the figure';comment.dispatchEvent(new Event('input',{bubbles:true}));""")
+    js("""(()=>{const range=document.createRange(),line=document.querySelector('.conversation-preview-markdown p').firstChild;
+      range.setStart(line,9);range.setEnd(line,17);getSelection().removeAllRanges();getSelection().addRange(range);})()""")
+    wait("Boolean(document.querySelector('.document-note-button:not([hidden])'))")
+    js("document.querySelector('.document-note-button').click()")
+    assert js("document.querySelectorAll('.conversation-reply-note').length===2 && promptSendBtn.disabled")
+    js("document.querySelector('[aria-label=\"Remove document note 1\"]').click()")
+    assert js("document.querySelector('.conversation-reply-note blockquote').textContent")=='original'
+    assert not js("packets.some(p=>p.type==='submit-prompt')")
+    js("""(()=>{const range=document.createRange(),line=document.querySelector('.conversation-preview-markdown p').firstChild;
+      range.selectNodeContents(line);getSelection().removeAllRanges();getSelection().addRange(range);})()""")
+    wait("Boolean(document.querySelector('.document-note-button:not([hidden])'))")
+    js("""document.querySelector('.document-note-button').click();
+      document.querySelectorAll('.conversation-reply-note textarea').forEach((input,i)=>{
+        input.value=['Explain the wording','👋'.repeat(1100)][i];input.dispatchEvent(new Event('input',{bubbles:true}));
+      });""")
+    if js("promptSendBtn.disabled"):
+        assert not js("packets.some(p=>p.type==='submit-prompt')")
+        js("sendPrompt({fromSendButton:true})")
+    else:
+        js("promptSendBtn.click()")
+    assert 'do not fit' in js('toastEl.textContent')
+    assert js("document.querySelectorAll('.conversation-reply-note').length===2 && !packets.some(p=>p.type==='submit-prompt')")
+    js("""const last=document.querySelectorAll('.conversation-reply-note textarea')[1];
+      last.value='Check the full sentence';last.dispatchEvent(new Event('input',{bubbles:true}));promptSendBtn.click()""")
+    wait("!promptBusy && packets.filter(p=>p.type==='submit-prompt').length===1")
+    packet=js("packets.find(p=>p.type==='submit-prompt')")
+    assert packet['paneId']=='%901'
+    assert packet['data']==(
+        f'Document notes: "ReviewFixture" | File: "{DOCUMENT_PATH}"'
+        ' | Note 1: Heading: "Before switching" | Quote: "original" | Instruction: "Explain the wording"'
+        f' | Note 2: Heading: "Before switching" | Quote: "{PASSAGE}" | Instruction: "Check the full sentence"'
+    )
+    assert js("document.querySelector('.conversation-reply-reference').hidden")
 
 
 def test_document_reply_uses_one_send_and_checks_commands_after_formatting(cockpit):
