@@ -284,6 +284,7 @@
     }
     function cancel(){
       generation++;closePdfFullscreen();request?.abort();request=null;
+      host.classList.remove('conversation-preview-pdf');
       linkRequest?.abort();linkRequest=null;
       quoteRequest?.abort();quoteRequest=null;
       if(nativePreview){
@@ -462,6 +463,9 @@
       host.classList.remove('conversation-preview-document');
       host.parentElement.classList.remove('conversation-has-preview');onClose();
     }
+    function closeAfterReply(){
+      if(!host.classList.contains('conversation-preview-pdf'))close();
+    }
     function dismiss(){
       close();(returnFocus?.()||scroll)?.focus({preventScroll:true});
     }
@@ -474,7 +478,9 @@
       if((ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path))&&await source.openHtml?.(ref))return;
       if(!follow&&!saved)noteHistory.length=0;
       onBeforeOpen();cancel();current=null;selected=ref;markSelected();const token=generation;
-      let isMarkdown=Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label));
+      const openingPdf=/\.pdf$/i.test(ref.note?.target||ref.label);
+      let isMarkdown=!openingPdf&&(Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label)));
+      host.classList.toggle('conversation-preview-pdf',openingPdf);
       host.classList.toggle('conversation-preview-document',isMarkdown);
       host.hidden=false;host.parentElement.classList.add('conversation-has-preview');onActivate(ref);
       const head=create('div','conversation-preview-head'),title=fileLabel('h3','conversation-preview-title',ref.label);
@@ -515,8 +521,9 @@
         if(ref.note){
           if(data.label)title.textContent=data.label;
           isMarkdown=data.kind==='text'&&Boolean(data.document);
-          host.classList.toggle('conversation-preview-document',isMarkdown||data.kind==='pdf');
+          host.classList.toggle('conversation-preview-document',isMarkdown);
         }
+        host.classList.toggle('conversation-preview-pdf',data.kind==='pdf');
         body.toggleAttribute('data-scoped-document',isMarkdown);
         body.replaceChildren();
         if(data.kind==='text'&&typeof data.text==='string'&&data.text.length<=MAX_TEXT*2&&
@@ -599,6 +606,7 @@
         if(ref.id&&!ref.input_image&&!ref.target)addReveal();
       }catch(error){
         if(token!==generation||error.name==='AbortError')return;
+        host.classList.remove('conversation-preview-pdf');
         if(ref.path){
           notice.textContent=error.message;
           body.replaceChildren(fileLabel('div','conversation-preview-text',ref.path));
@@ -638,7 +646,7 @@
       }
       return article;
     }
-    return Object.freeze({render,open,close,dismiss,syncInline,setVisible,resetInline,
+    return Object.freeze({render,open,close,closeAfterReply,dismiss,syncInline,setVisible,resetInline,
       dispose(){markdownObserver.disconnect();resetInline();scroll.removeEventListener('scroll',schedule);close();},get selected(){return selected;}});
   }
   root.OrreryConversationPreview=Object.freeze({mount});
