@@ -5231,6 +5231,7 @@ function renderLineage(surface,roster,includeMail=false){
   const ordered=[...roster.agents].sort((a,b)=>
     Number(Boolean(machines.get(b.machine)?.isLocal))-Number(Boolean(machines.get(a.machine)?.isLocal))
     ||a.name.localeCompare(b.name)).map(item=>item.key);
+  const topShelfKeys=ordered.filter(key=>OrreryLineage.serviceRootKind?.(byKey.get(key).source));
   const prefs=roster.multi?peerFixture().getPreferences():null;
   // Include parent/child deliveries; their Mail overlay follows the existing tree path.
   const mail=roster.mail;
@@ -5240,7 +5241,7 @@ function renderLineage(surface,roster,includeMail=false){
     window.AGENTSTACK_DSH_ENABLED,
     includeMail,lineageBackground,lineageAppearance.shape,miniAppearance.showRoles,roleScale,document.documentElement.dataset.colorTheme,prefs?.localBadge,
     roster.machines.map(m=>[m.id,m.name,m.slug,m.isLocal,m.peer_label,m.tone_token,m.connection?.state,colors.get(m.id)]),
-    ordered.map(key=>[key,parents.get(key),lineageAgentDisplay(byKey.get(key).source,roster.multi)]),
+    ordered.map(key=>[key,parents.get(key),lineageAgentDisplay(byKey.get(key).source,roster.multi)]),topShelfKeys,
     mail.map(edge=>[edge.key,edge.count,edge.live,edge.crossMachine,edge.isLocalOnly,edge.remapped,
       edge.origPairs?.map(pair=>pair.key)]),
   ]);
@@ -5270,7 +5271,7 @@ function renderLineage(surface,roster,includeMail=false){
       if(child!==nebula.element)child.remove();
     }
   }else target.replaceChildren();
-  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot,mailEdges:includeMail?roster.mail:[]});
+  const plan=OrreryLineage.layout(ordered,parents,{compact:mini,slot,mailEdges:includeMail?roster.mail:[],topShelfKeys});
   const positions=new Map();
   plan.positions.forEach((spot,key)=>{
     const agent=byKey.get(key).source;

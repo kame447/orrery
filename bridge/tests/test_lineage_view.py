@@ -89,6 +89,49 @@ def test_mini_mail_selection_uses_party_keys_and_clears_without_a_pane():
     """) == [[False, True, False], [False, False, True], [False, False, False]]
 
 
+def test_service_shelf_matches_standalone_size_without_moving_family():
+    data = run_node("""
+    const records={
+      dot:{provider:'dot',program:'orrery-dot',terminal:false},
+      mcp:{node_kind:'external_mcp',provider:'openai',mail_instance_id:'a'.repeat(32),mail_agent_id:7},
+      muse:{provider:'muse',program:'orrery-muse',terminal:false},
+      family:{program:'codex',provider:'openai',terminal:true},
+      child:{program:'codex',provider:'openai',terminal:true},
+      solo:{program:'codex',provider:'openai',terminal:true}
+    };
+    const keys=Object.keys(records);
+    const shelf=keys.filter(key=>L.serviceRootKind(records[key]));
+    const parents=new Map([['family','dot'],['child','family'],['dot','mcp']]);
+    const layouts=[false,true].map(compact=>{
+      const plan=L.layout(keys,parents,{compact,slot:114,topShelfKeys:shelf});
+      const spot=key=>plan.positions.get(key);
+      return {spots:Object.fromEntries(plan.positions),loners:plan.loners,
+        links:[...parents].map(([child,parent])=>L.linkPath(spot(parent),spot(child)))};
+    });
+    console.log(JSON.stringify({shelf,layouts}));
+    """)
+    assert data["shelf"] == ["dot", "mcp", "muse"]
+    for index, layout in enumerate(data["layouts"]):
+        spots = layout["spots"]
+        assert layout["loners"] == ["solo"]
+        assert spots["family"]["scale"] == spots["child"]["scale"] == 1
+        assert spots["family"]["y"] - spots["dot"]["y"] == 186
+        assert spots["child"]["y"] - spots["family"]["y"] == 186
+        y = 48 if index else 64
+        assert [(spots[name]["x"], spots[name]["y"]) for name in data["shelf"]] == [
+            (97, y), (211, y), (325, y),
+        ]
+        assert layout["links"] == [
+            f"M97,{y + 80} C97,{y + 115} 211,{y + 115} 211,{y + 150}",
+            f"M211,{y + 266} C211,{y + 301} 211,{y + 301} 211,{y + 336}",
+            f"M175,{y} L133,{y}",
+        ]
+        for name in data["shelf"]:
+            spot = spots[name]
+            assert spot["topShelf"] and spot["independent"] and not spot["loner"]
+            assert spot["scale"] == spots["solo"]["scale"] == .82, f"service shelf scale: {spot['scale']}"
+
+
 def test_family_across_machines_is_one_tree_with_children_below():
     data = run_node(CROSS_FAMILY + """
     const parents=L.resolveParents(agents,machines,{addressOf:a=>a.address,partyOf:a=>a.party});
