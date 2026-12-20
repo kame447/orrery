@@ -1,0 +1,145 @@
+"""The PDF form stages existing document notes and never treats pasted offsets as coordinates."""
+from pathlib import Path
+import subprocess
+
+
+def test_pdf_links_stage_only_into_the_visible_pdf_and_existing_composer():
+    bridge = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        ["node", "-e", HARNESS, str(bridge)], capture_output=True, text=True, timeout=20
+    )
+    assert result.returncode == 0, result.stderr
+
+
+HARNESS = r"""const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const names=['conversation_document_quote.js','conversation_document.js','conversation_preview.js',
+  'conversation_reply.js','conversation_view.js'];
+const sources=process.argv[1]?Object.fromEntries(names.map(name=>
+  [name,fs.readFileSync(path.join(process.argv[1],name),'utf8')])):JSON.parse(fs.readFileSync(0,'utf8'));
+
+class Element {
+  constructor(tag){
+    this.tagName=tag.toUpperCase();this.className='';this.dataset={};this.parentElement=null;
+    this.children=[];this.attributes={};this.hidden=false;this.value='';this.handlers={};
+    this.style={setProperty(){}};
+    this.classList={contains:name=>this.className.split(/\s+/).includes(name),
+      add:name=>{if(!this.classList.contains(name))this.className=(this.className+' '+name).trim();},
+      remove:name=>{this.className=this.className.split(/\s+/).filter(value=>value!==name).join(' ');},
+      toggle:(name,on)=>{this.classList[on?'add':'remove'](name);}};
+  }
+  get isConnected(){return this.tagName==='BODY'||Boolean(this.parentElement?.isConnected);}
+  get src(){return this.attributes.src;}
+  set src(value){this.setAttribute('src',value);}
+  setAttribute(name,value){this.attributes[name]=String(value);}
+  getAttribute(name){return this.attributes[name];}
+  hasAttribute(name){return Object.hasOwn(this.attributes,name);}
+  removeAttribute(name){delete this.attributes[name];}
+  toggleAttribute(name,on){if(on)this.setAttribute(name,'');else this.removeAttribute(name);}
+  append(...nodes){for(const node of nodes){node.parentElement=this;this.children.push(node);}}
+  appendChild(node){this.append(node);return node;}
+  prepend(node){node.parentElement=this;this.children.unshift(node);}
+  replaceChildren(...nodes){this.children.forEach(node=>node.parentElement=null);this.children=[];this.append(...nodes);}
+  insertBefore(node,before){const index=this.children.indexOf(before);assert(index>=0);node.parentElement=this;this.children.splice(index,0,node);}
+  cloneNode(){return new Element(this.tagName);}
+  matches(selector){return selector[0]==='.'?this.classList.contains(selector.slice(1)):this.tagName===selector.toUpperCase();}
+  closest(selector){return this.matches(selector)?this:this.parentElement?.closest(selector);}
+  querySelectorAll(selector){return this.children.flatMap(node=>[
+    ...(node.matches(selector)?[node]:[]),...node.querySelectorAll(selector)]);}
+  querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
+  addEventListener(type,fn){this.handlers[type]=fn;}
+  click(){this.handlers.click();}
+  focus(){}
+  getBoundingClientRect(){return {height:40};}
+}
+class Observer{observe(){} disconnect(){}}
+function make(tag,cls=''){const node=new Element(tag);node.className=cls;return node;}
+(async()=>{
+  const doc=make('body'),screen=make('div','screen'),panel=make('div','conversation-panel'),
+    thread=make('div','conversation-scroll'),host=make('aside'),composer=make('div'),input=make('textarea');
+  doc.append(screen);screen.append(panel,composer);panel.append(thread,host);
+  const target='Notes/fixture.pdf',other='Other/fixture.pdf',reads=[];
+  const mediaUrl='http://127.0.0.1/telemetry/conversation/markdown-media?media=synthetic-fixture';
+  const db={documentNote:async ref=>({kind:'pdf',mime:'application/pdf',label:'fixture.pdf'}),
+    documentMedia:async(ref,opts)=>{
+      assert.equal(opts.metadata,true);reads.push(ref.target);
+      return {url:mediaUrl,mime:'application/pdf'};
+    }};
+  const pane={pane:{meta:{mail_instance_id:'fixture',mail_agent_id:3}},paneId:'%1',session:'Fixture',
+    tmuxSessionId:'$1',tmuxSessionCreated:1,socket:'fixture'};
+  const ctx=vm.createContext({AbortController,TextEncoder,URL,setTimeout:()=>1,clearTimeout(){},
+    ResizeObserver:Observer,MutationObserver:Observer,IntersectionObserver:Observer,
+    document:{createElement:make,createElementNS:(_,tag)=>make(tag),body:doc},host,composer,input,db,pane,
+    binding:'fixture',local:true});
+  ctx.window=ctx;
+  for(const name of names.slice(0,-1))vm.runInContext(sources[name],ctx);
+  const start=sources[names[4]].indexOf('    const preview=root.OrreryConversationPreview?.mount');
+  const end=sources[names[4]].indexOf('    const stopPathLinks=',start);
+  assert(start>=0&&end>start);
+  const {preview,reply}=vm.runInContext('(()=>{'+
+    'const root=window,agent="Fixture",contextKey=binding,source=db,el=()=>host;'+
+    'const layoutChanged=()=>{},expand=()=>{},onActivate=()=>{},changeTail=fn=>fn();'+
+    'const getContext=()=>binding,fingerprint=value=>value,canAddDocumentNotes=()=>local;'+
+    'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane});'+
+    'const onReference=(value,focus,options)=>reply.add(value,focus,options);'+
+    sources[names[4]].slice(start,end)+'return {preview,reply};})()',ctx);
+  const {parsePdfNoteAnchor:parse,formatQuote}=ctx.OrreryDocumentQuote;
+  const parseCases=[
+    ['3',target,3], ['[[Notes/fixture.pdf#page=3|Alias]]',target,3],
+    ['[[Notes/fixture.pdf#page=3&selection=1%2C0%2C2%2C4]]',target,3],
+    ['[[Notes/cafe\u0301.pdf#page=3]]','Notes/caf\u00e9.pdf',null],
+    ['[[Other/fixture.pdf#page=3]]',target,null], ['[[../Notes/fixture.pdf#page=3]]',target,null],
+    ['[[https://fixture.test/Notes/fixture.pdf#page=3]]',target,null],
+    ['[[Notes/fixture.pdf#page=3&page=3]]',target,null],
+    ['[[Notes/fixture.pdf#page=3&selection=1%252C0%2C2%2C4]]',target,null],
+    ['[[Notes/fixture.pdf#page=3&selection=2,0,1,0]]',target,null],
+    ['[[Notes/fixture.pdf#page=3&rect=0,0,0,0]]',target,null],
+    ['[[Notes/fixture.pdf#selection=1,0,2,4]]',target,null],
+    ['[[Notes/fixture.pdf#page=0]]',target,null]
+  ];
+  for(const [raw,current,page] of parseCases){
+    const actual=parse(raw,current);
+    assert.equal(actual?.page??null,page,raw);
+    if(actual)assert.equal(actual.selection,null);
+  }
+  preview.setVisible(true);
+  const open=(target)=>preview.open({label:'fixture.pdf',note:{document:'existing-note-grant',target}},{heading:'page=3'});
+  await open(target);
+  const frame=host.querySelector('iframe'),control=host.querySelector('.conversation-preview-add-pdf-note');
+  assert.equal(frame.src,mediaUrl+'#page=3');control.click();
+  const [link,text,,add,status]=host.querySelector('.conversation-preview-content').children[0].children;
+  link.value='[[Other/fixture.pdf#page=3]]';text.value='Rejected';add.click();
+  assert.equal(reply.document,null);
+  link.value='[[Notes/fixture.pdf#page=3&selection=1,0,2,4]]';text.value='First quotation';add.click();
+  assert.match(status.textContent,/not saved/);
+  link.value='4';text.value='Second quotation';add.click();
+  const comment=composer.children[0].children[0].children[2];
+  comment.value='Revise this';comment.oninput();
+  assert.equal(reply.document.quotes.length,2);
+  assert(reply.document.quotes.every(note=>!Object.hasOwn(note,'documentToken')));
+  assert(reply.guard(['Fixture'])(pane));
+  assert.equal(reply.guard(['Other'])(pane),false);
+  const wire=formatQuote(reply.document,'').prefix;
+  assert.match(wire,/PDF page hint 3/);assert.match(wire,/PDF page hint 4/);
+  assert.match(wire,/TeX location unverified/);assert.match(wire,/Instruction: "Revise this"/);
+  assert(!wire.includes('1,0,2,4')&&!wire.includes('existing-note-grant'));
+  assert.deepEqual(reads,[target]);assert.equal(host.querySelector('iframe'),frame);
+  frame.src=mediaUrl+'#page=4&zoom=125';assert(reply.guard(['Fixture'])(pane));
+  frame.src=mediaUrl.replace('synthetic-fixture','other-grant')+'#page=4';
+  assert.equal(reply.guard(['Fixture'])(pane),false,'same iframe with changed grant query');
+  frame.src='blob:separate-pdf#page=3';
+  assert.equal(reply.guard(['Fixture'])(pane),false,'same iframe with changed URL');
+  frame.src=mediaUrl+'#page=3';assert(reply.guard(['Fixture'])(pane));
+  assert.deepEqual(reads,[target]);assert.equal(host.querySelector('iframe'),frame);
+  preview.setVisible(false);assert.equal(reply.guard(['Fixture'])(pane),false);
+  preview.setVisible(true);assert(reply.guard(['Fixture'])(pane));
+  await open(other);assert.equal(reply.guard(['Fixture'])(pane),false);
+  const nextControl=host.querySelector('.conversation-preview-add-pdf-note');nextControl.click();
+  const [otherLink,otherQuote,,otherAdd]=host.querySelector('.conversation-preview-content').children[0].children;
+  otherLink.value='3';otherQuote.value='Same display name, different viewer';otherAdd.click();
+  assert.equal(reply.document.quotes.length,2);
+  reply.clear();ctx.local=false;await open(target);
+  assert.equal(host.querySelector('.conversation-preview-add-pdf-note'),null);
+  process.stdout.write('PDF notes contract: 13 links + existing composer and viewer guards passed\n');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+"""

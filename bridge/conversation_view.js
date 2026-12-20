@@ -1000,8 +1000,10 @@
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:layoutChanged,onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),
       onDocumentReference:onReference?(value,clearSelection,options)=>{
-        const owner=agent,key=contextKey;
-        return onReference({...value,agent:owner,kind:'document',isCurrent:()=>fingerprint(getContext()||{})===key},()=>{
+        const owner=agent,key=contextKey,pdfViewIsCurrent=options?.pdfViewIsCurrent;
+        const isCurrent=()=>fingerprint(getContext()||{})===key&&
+          (pdfViewIsCurrent===undefined||typeof pdfViewIsCurrent==='function'&&pdfViewIsCurrent());
+        return onReference({...value,agent:owner,kind:'document',isCurrent},()=>{
           clearSelection();
           if(!options?.append){onActivate();preview.close();}
         },options);

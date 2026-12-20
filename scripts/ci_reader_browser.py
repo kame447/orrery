@@ -58,6 +58,7 @@ TEST_IDS = (
     "tests/test_conversation_reply.py::test_multiple_document_notes_send_one_guarded_reply[disabled]",
     "tests/test_prompt_composer.py::test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_late_ack",
     "tests/test_conversation_pdf_layout.py::test_pdf_and_conversation_stay_side_by_side_after_send",
+    "tests/test_conversation_pdf_layout.py::test_pdf_note_uses_the_existing_local_composer_and_rejects_a_replaced_resource",
 )
 
 
