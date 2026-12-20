@@ -4,7 +4,7 @@
   'use strict';
   const MAX_TEXT=131072,INLINE_MARGIN=200;
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
-    onDocumentReference=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn()}){
+    onDocumentReference=null,canAddDocumentNotes=()=>false,returnFocus=null,openExternalUrl=null,mutate=fn=>fn()}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
     let linkRequest=null,nativePreview=null,quoteRequest=null;
@@ -562,7 +562,8 @@
                 if(onDocumentReference&&typeof data.document_path==='string'){
                   quoteRequest=new AbortController();
                   documentView.quoteSelection({doc,view:body,host,path:data.document_path,signal:quoteRequest.signal,
-                    canReply:()=>token===generation,reply:onDocumentReference});
+                    canReply:()=>token===generation,canNote:canAddDocumentNotes,reply:(value,clear,options)=>
+                      onDocumentReference({...value,documentToken:data.document},clear,options)});
                 }
               }
               if(toggle.disabled)return;

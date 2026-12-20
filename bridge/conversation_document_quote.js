@@ -6,9 +6,11 @@
   const quoteField=text=>JSON.stringify(text).replace(/[|\p{Cc}\p{Cs}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
     character=>'\\u'+character.charCodeAt(0).toString(16).padStart(4,'0'));
 
-  function formatQuote({agent,path,heading,text,shortened=false},reply){
+  const encoder=new TextEncoder(),size=value=>encoder.encode(value).length;
+  function formatQuote(value,reply){
+    if(Array.isArray(value.quotes))return formatNotes(value,reply);
+    const {agent,path,heading,text,shortened=false}=value;
     if(!text.trim())return null;
-    const encoder=new TextEncoder(),size=value=>encoder.encode(value).length;
     const title='Reference: '+agent+' · document | File: '+quoteField(path)+
       (heading?' | Heading: '+quoteField(heading):'')+' | Quote: ';
     const limit=4096-size(reply);
@@ -24,6 +26,21 @@
       else{result={prefix:candidate,text:clipped,shortened:true};left=length+1;}
     }
     return result;
+  }
+
+  function formatNotes({agent,quotes},reply){
+    const first=quotes[0];
+    if(!first||quotes.length>4||typeof agent!=='string'||typeof first.path!=='string'||quotes.some(note=>
+      note?.agent!==agent||note.path!==first.path||typeof note.text!=='string'||!note.text.trim()))return null;
+    if(quotes.length===1&&!first.comment?.trim())return formatQuote(first,reply);
+    let prefix='Document notes: '+quoteField(agent)+' | File: '+quoteField(first.path);
+    for(const [index,note] of quotes.entries()){
+      prefix+=' | Note '+(index+1)+': '+(note.heading?'Heading: '+quoteField(note.heading)+' | ':'')+
+        'Quote: '+quoteField(note.text)+(note.shortened?' (shortened)':'')+
+        (note.comment?.trim()?' | Instruction: '+quoteField(note.comment.trim()):'');
+    }
+    if(reply.length)prefix+=replyMarker;
+    return size(prefix)+size(reply)<=4096?{prefix,text:first.text,shortened:false}:null;
   }
 
   root.OrreryDocumentQuote=Object.freeze({formatQuote});

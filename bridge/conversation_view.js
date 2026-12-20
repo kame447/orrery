@@ -116,7 +116,7 @@
   const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
-  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null}){
+  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -998,11 +998,13 @@
       paintActivity();
     }
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:layoutChanged,onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
-      onDocumentReference:onReference?(value,clearSelection)=>{
+      canAddDocumentNotes:()=>canAddDocumentNotes(agent),
+      onDocumentReference:onReference?(value,clearSelection,options)=>{
         const owner=agent,key=contextKey;
         return onReference({...value,agent:owner,kind:'document',isCurrent:()=>fingerprint(getContext()||{})===key},()=>{
-          clearSelection();onActivate();preview.close();
-        });
+          clearSelection();
+          if(!options?.append){onActivate();preview.close();}
+        },options);
       }:null,
       onReference:onReference?ref=>{
         const event=ref.path?ref.origin:[...events.values()].find(event=>
