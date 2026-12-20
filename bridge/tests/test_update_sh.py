@@ -156,12 +156,13 @@ def dashboard():
 # ---------------------------------------------------------------- positive
 
 @pytest.mark.parametrize("case", [
-    "first", "managed", "local", "running", "pgrep-error", "bad-sum", "rollback", "restore-failed", "dry-run",
+    "first", "numbered", "managed", "local", "running", "pgrep-error", "bad-sum", "rollback", "restore-failed", "dry-run",
     "no-tag", "no-assets", "no-zip", "wrong-release", "wrong-mark",
 ])
 def test_mac_release(stack, dashboard, case):
     # Run the real update branch, with all destinations and commands confined to the fixture.
     helper = UPDATE_SH.with_name("update-mac-app.py")
+    release_tag = "2099.01.02.10" if case == "numbered" else "2099.01.02"
     (stack.cockpit / "scripts" / helper.name).write_text(f"""
 import runpy
 import subprocess
@@ -202,8 +203,8 @@ for child in children:
 """)
     curl = """while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
 echo "$3" >> "$HOME/urls"
-case "$3" in */releases/download/2099.01.02/*) ;; *) exit 1 ;; esac
-if [ -f "$HOME/${3##*/}" ]; then cp "$HOME/${3##*/}" "$2" && printf 200; else printf 404; fi"""
+case "$3" in */releases/download/@release-tag@/*) ;; *) exit 1 ;; esac
+if [ -f "$HOME/${3##*/}" ]; then cp "$HOME/${3##*/}" "$2" && printf 200; else printf 404; fi""".replace("@release-tag@", release_tag)
     commands = {"uname": "echo Darwin", "pgrep": "exit 2" if case == "pgrep-error" else "exit 1",
                 "open": 'echo "$1" >> "$HOME/opened"',
                 "curl": curl}
@@ -225,7 +226,7 @@ if [ -f "$HOME/${3##*/}" ]; then cp "$HOME/${3##*/}" "$2" && printf 200; else pr
     if case == "managed":
         saved["orrery_root"] = "custom"
     config.write_text(json.dumps(saved))
-    if case not in ("first", "dry-run"):
+    if case not in ("first", "numbered", "dry-run"):
         (app / mark).parent.mkdir(parents=True)
         (app / "original").touch()
         if case != "local":
@@ -233,10 +234,13 @@ if [ -f "$HOME/${3##*/}" ]; then cp "$HOME/${3##*/}" "$2" && printf 200; else pr
     commit = stack.head("cockpit")
     if case != "no-tag":
         git(stack.cockpit, "tag", "-a", "2099.01.02", "-m", "release")
-    if case in ("first", "no-tag"):
+    if case == "numbered":
+        for tag in ("2099.01.02.9", release_tag, "2099.02.30.1", "2099.03.01.1-extra"):
+            git(stack.cockpit, "tag", tag)
+    if case in ("first", "numbered", "no-tag"):
         # A later tag off this branch and an invalid calendar date cannot select an app.
         other = git(stack.cockpit, "commit-tree", "HEAD^{tree}", "-m", "unrelated")
-        git(stack.cockpit, "tag", "2099.01.03", other)
+        git(stack.cockpit, "tag", "2099.01.03.1" if case == "numbered" else "2099.01.03", other)
         git(stack.cockpit, "tag", "2099.02.30")
         stack.publish("cockpit")
     if case == "wrong-release":
@@ -264,8 +268,13 @@ if [ -f "$HOME/${3##*/}" ]; then cp "$HOME/${3##*/}" "$2" && printf 200; else pr
         assert json.loads(config.read_text()) == saved
         return
     assert not leftovers
-    if case in ("first", "managed", "running"):
+    if case in ("first", "numbered", "managed", "running"):
         assert (app / mark).read_text() == commit
+        if case == "numbered":
+            url = f"https://github.com/gyroid-eth/orrery/releases/download/{release_tag}"
+            assert (stack.home / "urls").read_text().splitlines() == [
+                f"{url}/SHA256SUMS", f"{url}/{archive.name}",
+            ]
         if case == "running":
             assert "will retry" in result.stdout and (stack.home / "closed-again").exists()
         else:
