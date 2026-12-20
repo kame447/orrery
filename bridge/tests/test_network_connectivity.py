@@ -249,7 +249,8 @@ class NetworkConnectivityTests(unittest.TestCase):
         view = (BRIDGE / "orrery_view.js").read_text()
         sync = section(view, "function syncMailHistory(){",
                        "document.addEventListener('oc:mail-node-capability'")
-        result = run_js(sync + r"""
+        proof = section(view, "function planetariumServiceKey(", "function addLivePlanetariumServices(")
+        result = run_js(proof + sync + r"""
           const miniViewport={clientWidth:320,clientHeight:260};
           let historyRequest=null,historyTimer=null,externalMailGraphNodes=[],historyPairs=new Map();
           const id='00000000-0000-4000-8000-000000000001';

@@ -1730,7 +1730,7 @@ function installMiniAppearance(){
           <option value="3">3 hops</option>
         </select>
       </label>
-      <label class="settings-toggle-row" data-mini-modes="telemetry" hidden><span>MCP・Dots・Museを常に表示</span><span class="settings-switch">
+      <label class="settings-toggle-row" data-mini-modes="telemetry" hidden><span>Always show MCP, Dots, and Muse</span><span class="settings-switch">
         <input id="miniPlanetariumServices" type="checkbox" checked></span></label>
       <label class="settings-toggle-row" data-mini-modes="orrery"><span>Show Mail lines</span><span class="settings-switch">
         <input id="miniLineageMailLines" type="checkbox" aria-label="Show Mail lines"></span></label>
