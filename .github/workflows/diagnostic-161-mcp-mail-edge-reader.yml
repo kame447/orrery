@@ -1,0 +1,74 @@
+name: "Orrery #161 isolated MCP communication edge"
+on:
+  push:
+    branches: ["diagnostic/161-mcp-mail-edge-reader"]
+    paths: [".github/workflows/diagnostic-161-mcp-mail-edge-reader.yml"]
+permissions:
+  contents: read
+jobs:
+  one-case:
+    if: github.repository == 'kame447/orrery' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: kame447/orrery
+          ref: b5774f7e52d75591c1436704273855a2f620cb01
+          path: orrery
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: kame447/orrery-telemetry
+          ref: 4cfcecfdf938f2713c03bf90a00428a9d7318f4f
+          path: telemetry
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Verify pinned checkouts and Reader assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C orrery rev-parse HEAD)" = b5774f7e52d75591c1436704273855a2f620cb01
+          test "$(git -C orrery rev-parse 'HEAD^{tree}')" = bb72bf834c0ecdeb70bc9728f3778bf91dd525aa
+          test "$(git -C telemetry rev-parse HEAD)" = 4cfcecfdf938f2713c03bf90a00428a9d7318f4f
+          test "$(git -C telemetry rev-parse 'HEAD^{tree}')" = ff34eac5f24915d6b2848d5b81fb336e205b54b1
+          test "$(git -C telemetry hash-object dashboard/mail_node_reader.js)" = 3ff69b3a29f803b9b858a1b5c8f5c124d05efa88
+          test "$(git -C telemetry hash-object dashboard/mail_node_reader.css)" = c4f0157a51b16ec384a8d40ad0ed75596d9a9088
+          test "$(git -C orrery hash-object bridge/tests/test_cockpit_mail_node_reader.py)" = d28cff3af44e03b9bca946c43d4a0e8c4732536e
+          python -m pip install -r orrery/bridge/requirements.txt pytest
+      - name: Run the existing MCP communication-edge regression
+        working-directory: orrery/bridge
+        shell: bash
+        env:
+          ORRERY_TEST_MAIL_NODE_ASSETS: ${{ github.workspace }}/telemetry/dashboard
+          ORRERY_TEST_CDP_TIMEOUT: "60"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          unset ORRERY_TEST_CDP_URL ORRERY_CDP_URL PYTEST_ADDOPTS
+          ORRERY_CHROME="$(command -v google-chrome)"
+          export ORRERY_CHROME
+          "$ORRERY_CHROME" --version
+          scratch="$(mktemp -d "$RUNNER_TEMP/orrery161.XXXXXXXX")"
+          report="$RUNNER_TEMP/orrery-161-mcp-mail-edge-reader.xml"
+          python -m pytest -q -rs -p no:cacheprovider --basetemp "$scratch/pytest" --junitxml "$report" \
+            tests/test_cockpit_mail_node_reader.py::test_cockpit_verified_mcp_joins_named_mail_edges_without_merging_identities
+          python - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          rows = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
+          assert len(rows) == 1, "expected exactly one test"
+          (row,) = rows
+          assert row.get("classname") == "tests.test_cockpit_mail_node_reader"
+          assert row.get("name") == "test_cockpit_verified_mcp_joins_named_mail_edges_without_merging_identities"
+          assert not any(row.find(tag) is not None for tag in ("skipped", "failure", "error"))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: orrery-161-mcp-mail-edge-reader
+          path: ${{ runner.temp }}/orrery-161-mcp-mail-edge-reader.xml
+          retention-days: 7
+          if-no-files-found: ignore
