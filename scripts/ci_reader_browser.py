@@ -55,6 +55,8 @@ TEST_IDS = (
     "tests/test_reader_text_size.py::test_narrow_viewport_reduces_the_whole_reader_scale",
     "tests/test_cockpit_idle_dom.py::test_reenabling_peer_preview_restores_unchanged_machines",
     "tests/test_cockpit_idle_dom.py::test_search_poll_keeps_past_in_place_and_resume_focused",
+    "tests/test_conversation_reply.py::test_multiple_document_notes_send_one_guarded_reply[disabled]",
+    "tests/test_prompt_composer.py::test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_late_ack",
 )
 
 

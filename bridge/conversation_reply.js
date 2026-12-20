@@ -34,7 +34,7 @@
     if(normalize(sent.quote)!==normalize(record.quote))return false;
     return normalize(sent.reply)===normalize(record.reply);
   }
-  function mount({host,input,getTarget,onError=()=>{}}){
+  function mount({host,input,getTarget,onError=()=>{},onChange=()=>{}}){
     let reference=null,target=null,version=0;
     const screen=host.closest('.screen');
     const card=document.createElement('section');card.className='conversation-reply-reference';card.hidden=true;
@@ -52,17 +52,70 @@
       screen.style.setProperty('--conversation-reply-space',space+'px');
     }
     const observer=new ResizeObserver(size);observer.observe(card);
+    function repaint(){
+      const notes=reference?.quotes;
+      if(!notes){
+        card.classList.remove('has-document-notes');card.replaceChildren(label,quote,edit,remove);
+        return;
+      }
+      card.classList.add('has-document-notes');
+      card.replaceChildren(...notes.map((note,index)=>{
+        const row=document.createElement('div');row.className='conversation-reply-note';
+        const title=label.cloneNode(false);title.textContent=[index+1,note.path,note.heading].filter(Boolean).join(' · ');
+        const excerpt=quote.cloneNode(false);excerpt.hidden=false;excerpt.textContent=excerpt.title=note.text;
+        const comment=edit.cloneNode(false);comment.hidden=false;comment.rows=1;
+        comment.setAttribute('aria-label','Instruction for document note '+(index+1));
+        comment.placeholder='Add an instruction';comment.value=note.comment||'';
+        comment.oninput=()=>{
+          if(!row.isConnected||!reference?.quotes)return;
+          reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?{...value,comment:comment.value}:value)};
+          version++;onChange();
+        };
+        const close=remove.cloneNode(true);close.setAttribute('aria-label','Remove document note '+(index+1));
+        close.onclick=()=>{
+          if(!row.isConnected||!reference?.quotes)return;
+          const remaining=reference.quotes.filter((_,i)=>i!==index);
+          if(!remaining.length)clear();
+          else{reference={...reference,quotes:remaining};version++;repaint();size();onChange();}
+          input.focus({preventScroll:true});
+        };
+        row.append(title,excerpt,comment,close);return row;
+      }));
+    }
     function clear(){
+      const hadNotes=Boolean(reference?.quotes);
       if(reference)version++;
       reference=target=null;card.hidden=true;label.textContent=quote.textContent='';
-      edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');size();
+      edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');
+      if(hadNotes)repaint();
+      size();
+      if(hadNotes)onChange();
     }
     const documents=()=>root.OrreryConversationDocument;
     remove.onclick=()=>{clear();input.focus({preventScroll:true});};
     edit.oninput=()=>{
       if(reference?.kind==='document'){reference={...reference,text:edit.value};version++;}
     };
-    function add(value,beforeFocus){
+    function appendNote(value,selected,beforeFocus){
+      const previous=reference?.quotes||(reference?.kind==='document'?[reference]:[]);
+      if(value.kind!=='document'||!value.documentToken||(reference&&!previous.length)||previous.some(note=>
+        note.agent!==value.agent||note.path!==value.path||note.documentToken!==value.documentToken)){
+        onError('Document notes must use the same open document. Remove the previous reference first.');return false;
+      }
+      if(previous.some(note=>!check(note,target,selected)))return false;
+      if(previous.length>=4){onError('Select up to four document notes.');return false;}
+      const quotes=[...previous,value];
+      const next={kind:'document',agent:value.agent,quotes};
+      const formatted=documents().formatQuote(next,input.value);
+      if(!formatted||(!previous.length&&formatted.shortened)){
+        onError('The notes and input do not fit. Shorten your selection or remove a note.');return false;
+      }
+      beforeFocus?.();
+      reference=next;target=selected;version++;card.hidden=false;
+      host.classList.add('has-conversation-reference');repaint();size();onChange();
+      return true;
+    }
+    function add(value,beforeFocus,{append=false}={}){
       const selected=getTarget(value.agent);
       if(!selected||selected.session!==value.agent||!value.isCurrent()){
         onError('Reference unavailable — select its agent and try again.');return false;
@@ -70,6 +123,8 @@
       if(typeof value.text!=='string'||!value.text.trim()||value.kind!=='document'&&value.text.length>8192){
         onError('Select up to 8,192 characters to reference.');return false;
       }
+      if(append)return appendNote(value,selected,beforeFocus);
+      if(reference?.quotes){onError('Remove the document notes before using a single reference.');return false;}
       const quoted=value.kind==='document'?documents().formatQuote(value,input.value):null;
       if(value.kind==='document'&&!quoted){onError('The file path, heading or reply leaves no room for a quote.');return false;}
       beforeFocus?.();
@@ -110,7 +165,7 @@
         if(value?.kind==='document'&&recipients.length&&(recipients.length!==1||recipients[0]!==value.agent)){
           onError('Send the document quote to '+value.agent+' or remove the reference.');return false;
         }
-        return check(value,pinned,selected);
+        return value?.quotes?value.quotes.every(note=>check(note,pinned,selected)):check(value,pinned,selected);
       };
     }
     function compose(text){
@@ -120,8 +175,12 @@
       const quoted=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
       return title+'\n'+provenance+'\n'+quoted+'\n\n'+text;
     }
+    const publicNote=({documentToken,...value})=>value;
     return Object.freeze({add,guard,compose,clear,get version(){return version;},
-      get document(){return reference?.kind==='document'?reference:null;},
+      get document(){
+        if(reference?.kind!=='document')return null;
+        return reference.quotes?{...reference,quotes:reference.quotes.map(publicNote)}:publicNote(reference);
+      },
       get hasReference(){return Boolean(reference);},dispose(){observer.disconnect();clear();card.remove();}});
   }
   root.OrreryConversationReply=Object.freeze({mount,parse,matches});

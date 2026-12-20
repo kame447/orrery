@@ -128,8 +128,8 @@
       animate();
     }
     function refresh(){
-      const {label,working,sendTitle,hasFiles=false,explicit=false,pending=false,count=0}=getDestination();
-      const drafted=Boolean(input.value.trim())||hasFiles;
+      const {label,working,sendTitle,hasFiles=false,hasDocumentNotes=false,explicit=false,pending=false,count=0}=getDestination();
+      const drafted=Boolean(input.value.trim())||hasFiles||hasDocumentNotes;
       stopping=Boolean(working&&!drafted&&!explicit&&!pending);
       const placeholder=label?`Message ${label}`:'Write a message';
       if(input.placeholder!==placeholder)input.placeholder=placeholder;
