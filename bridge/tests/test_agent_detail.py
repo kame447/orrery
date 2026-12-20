@@ -412,11 +412,12 @@ def test_pending_effort_survives_stale_roster_for_same_launch():
   const snapshot=[state.requested,state.value,state.source];
   await choose('high');
   now+=3000;
-  console.log(JSON.stringify({calls,snapshot,expired:roster().requested}));
+  console.log(JSON.stringify({calls,snapshot,expired:roster().requested,toast:toasts[0]}));
 """)
     assert result["calls"] == ["high"]
     assert result["snapshot"] == ["high", "high", "pending"]
     assert result["expired"] == "medium"
+    assert result["toast"] == "A: effort change requested (high). Not yet confirmed."
 
 
 def test_pending_effort_accepts_confirmation_other_changes_and_new_launch():
