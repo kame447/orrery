@@ -1,0 +1,83 @@
+name: "Orrery #104 isolated Reader scrollback"
+on:
+  push:
+    branches: ["diagnostic/104-reader-scrollback"]
+    paths: [".github/workflows/diagnostic-104-reader-scrollback.yml"]
+permissions:
+  contents: read
+jobs:
+  two-cases:
+    if: github.repository == 'kame447/orrery' && github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      ORRERY_TEST_CDP_TIMEOUT: "60"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b5774f7e52d75591c1436704273855a2f620cb01
+          path: orrery
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Verify the fixed fork revision and existing fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C orrery rev-parse HEAD)" = b5774f7e52d75591c1436704273855a2f620cb01
+          test "$(git -C orrery rev-parse 'HEAD^{tree}')" = bb72bf834c0ecdeb70bc9728f3778bf91dd525aa
+          test "$(git -C orrery hash-object bridge/tests/test_reader_terminal_fit.py)" = e00845073123771b68bf70a766efc5236529ada3
+          test "$(git -C orrery hash-object bridge/tests/test_conversation_review_regressions.py)" = 419d50efc6914d7070085f366d91665962c999f2
+          test "$(git -C orrery hash-object scripts/test-browser.sh)" = 76733f9ee558e2d7476eee0ebbbb5bad6a9f10bf
+          mkdir -m 700 "$RUNNER_TEMP/orrery-104-scrollback"
+          python -m pip install -r orrery/bridge/requirements.txt pytest
+      - name: Run only the existing FOLLOW and CLAIM scrollback scenarios
+        working-directory: orrery/bridge
+        env:
+          TMPDIR: ${{ runner.temp }}/orrery-104-scrollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset ORRERY_TEST_CDP_URL ORRERY_CDP_URL PYTEST_ADDOPTS
+          ORRERY_TEST_BROWSER_BIN="$(command -v google-chrome)"
+          export ORRERY_TEST_BROWSER_BIN
+          "$ORRERY_TEST_BROWSER_BIN" --version
+          browser="$(../scripts/test-browser.sh start)"
+          [[ "$browser" =~ ^ORRERY_TEST_CDP_URL=http://127\.0\.0\.1:[0-9]{1,5}$ ]]
+          export ORRERY_CDP_URL="${browser#ORRERY_TEST_CDP_URL=}"
+          report="$RUNNER_TEMP/orrery-104-reader-scrollback.xml"
+          python -m pytest -q -rs -p no:cacheprovider --basetemp "$TMPDIR/pytest" --junitxml "$report" \
+            'tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-scrollback]' \
+            'tests/test_reader_terminal_fit.py::test_close_full_reader_preserves_terminal_scroll_after_live_output[claimed-scrollback]'
+          python - "$report" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          rows = list(ElementTree.parse(sys.argv[1]).iter("testcase"))
+          expected = {
+              "test_close_full_reader_preserves_terminal_scroll_after_live_output[follow-scrollback]",
+              "test_close_full_reader_preserves_terminal_scroll_after_live_output[claimed-scrollback]",
+          }
+          assert len(rows) == len(expected) and {row.get("name") for row in rows} == expected
+          for row in rows:
+              assert row.get("classname") == "tests.test_reader_terminal_fit"
+              assert not any(row.find(tag) is not None for tag in ("skipped", "failure", "error"))
+          PY
+      - name: Stop the isolated Chrome
+        if: ${{ always() }}
+        env:
+          TMPDIR: ${{ runner.temp }}/orrery-104-scrollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d "$TMPDIR" && -x orrery/scripts/test-browser.sh ]]; then
+            orrery/scripts/test-browser.sh stop
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: orrery-104-reader-scrollback
+          path: ${{ runner.temp }}/orrery-104-reader-scrollback.xml
+          retention-days: 7
+          if-no-files-found: ignore
