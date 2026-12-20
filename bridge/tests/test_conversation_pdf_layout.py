@@ -69,11 +69,22 @@ def test_pdf_and_conversation_stay_side_by_side_after_send(cockpit):
         for i in range(1, 3):
             js(f"promptInput.value='Review PDF fixture {i}';sendPrompt()")
             wait(f"!promptBusy&&pdfFixture.sends==={i}")
-            assert js("""(() => {
+            state = js("""(() => {
+              const preview=document.querySelector('.conversation-preview');
               const frame=document.querySelector('.conversation-preview iframe');
-              return frame===pdfFixture.frame&&frame.contentWindow===pdfFixture.window&&
-                frame.getAttribute('src')===pdfFixture.src&&pdfFixture.reads===1;
+              return {
+                sameFrame:frame===pdfFixture.frame,
+                sameWindow:Boolean(frame&&frame.contentWindow===pdfFixture.window),
+                sameSrc:Boolean(frame&&frame.getAttribute('src')===pdfFixture.src),
+                metadataReads:pdfFixture.reads,
+                originalAttached:pdfFixture.frame.isConnected,
+                previewHidden:preview?.hidden??null,
+                pdfMode:preview?.classList.contains('conversation-preview-pdf')??null,
+                mediaError:preview?.querySelector('.conversation-preview-content')?.textContent.includes('Media playback unavailable.')??false,
+              };
             })()""")
+            expected = {'sameFrame': True, 'sameWindow': True, 'sameSrc': True, 'metadataReads': 1}
+            assert {key: state[key] for key in expected} == expected, f"PDF state after send {i}: {state}"
         assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [
             ['%901', 'Review PDF fixture 1'], ['%901', 'Review PDF fixture 2']]
         js("document.querySelector('.conversation-preview-close').click()")
