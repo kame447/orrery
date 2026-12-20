@@ -131,6 +131,8 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-body:has(>.conversation-preview-document){position:relative}
 .conversation-body:has(>.conversation-preview-document)>.conversation-thread{display:flex;visibility:hidden}
 .conversation-preview.conversation-preview-document{position:absolute;inset:0;width:auto;border:0}
+.conversation-preview-pdf .conversation-preview-content{display:flex;flex-direction:column}
+.conversation-preview-pdf .conversation-markdown-pdf{flex:1;min-height:0;height:auto}
 .conversation-preview-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:12px var(--oc-pane-pad);border-bottom:1px solid var(--hair)}
 .conversation-preview-title{font:calc(var(--conversation-text-size) * 12 / 13)/1.5 var(--mono);margin:0;padding:6px 0;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 /* Heading buttons: icon only, one tray, always one row (the name wraps). */
@@ -167,6 +169,9 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
   .screen:has(.split-cell.conversation-open) .promptbar{position:absolute;left:0;right:0;top:auto;bottom:0;width:auto;z-index:6}
   .conversation-has-preview .conversation-thread{display:none}
   .conversation-preview{width:100%;border:0}
+  .conversation-body:has(>.conversation-preview-pdf){flex-direction:column}
+  .conversation-body:has(>.conversation-preview-pdf)>.conversation-thread{display:flex}
+  .conversation-preview-pdf{flex:0 0 48%;border-top:1px solid var(--hair)}
   :is(.conversation-panel,.conversation-notices,.reader-approval){--conversation-text-size:calc(var(--reader-text-size,12px) - .5px)}
   .conversation-scroll{padding-left:14px;padding-right:12px}
   .conversation-status-label,.conversation-retry span{display:none}
@@ -192,6 +197,9 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 @container conversation-reader (max-width:600px){
   .conversation-has-preview .conversation-thread{display:none}
   .conversation-preview{width:100%;border:0}
+  .conversation-body:has(>.conversation-preview-pdf){flex-direction:column}
+  .conversation-body:has(>.conversation-preview-pdf)>.conversation-thread{display:flex}
+  .conversation-preview-pdf{flex:0 0 48%;border-top:1px solid var(--hair)}
   .conversation-scroll{padding-left:12px;padding-right:10px}
 }
 @container split-pane (max-width:600px){
