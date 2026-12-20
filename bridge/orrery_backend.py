@@ -459,6 +459,24 @@ def annotations_from_file() -> dict[str, dict[str, str]]:
     return {}
 
 
+async def _fetch_annotation_labels(
+    http_session: ClientSession, url: str, generation: int,
+) -> dict[str, dict[str, str]]:
+    global _annotations_cache
+    try:
+        body, status, _ = await fetch_proxied(http_session, "/api/annotations", url)
+        try:
+            labels = normalize_annotations(json.loads(body)) if status == 200 else {}
+        except (TypeError, json.JSONDecodeError, UnicodeDecodeError):
+            labels = {}
+    except (ClientError, asyncio.TimeoutError):
+        labels = annotations_from_file()
+    # Publish before the shared Task completes, but never revive an old generation.
+    if generation == _annotations_generation:
+        _annotations_cache = (time.monotonic(), labels)
+    return labels
+
+
 async def annotations_by_agent(
     http_session: ClientSession, *, inflight=None,
 ) -> dict[str, dict[str, str]]:
@@ -468,28 +486,16 @@ async def annotations_by_agent(
     Keep the environment-configurable local file as a compatibility fallback,
     but only use it when the dashboard cannot be reached.
     """
-    global _annotations_cache
     while True:
         now = time.monotonic()
         if now - _annotations_cache[0] < _ANNOTATIONS_CACHE_SECONDS:
             return _annotations_cache[1]
         generation = _annotations_generation
-        try:
-            # A retry from the previous generation and a new roster may overlap.
-            task = shared_fetch(inflight if inflight is not None else {}, http_session,
-                                "/api/annotations", DASHBOARD_URL + "/api/annotations")
-            body, status, _ = await asyncio.shield(task)
-            try:
-                labels = normalize_annotations(json.loads(body)) if status == 200 else {}
-            except (TypeError, json.JSONDecodeError, UnicodeDecodeError):
-                labels = {}
-        except (ClientError, asyncio.TimeoutError):
-            labels = annotations_from_file()
-        if generation != _annotations_generation:
-            # Do not let a pre-save read repopulate the current cache.
-            continue
-        _annotations_cache = (time.monotonic(), labels)
-        return labels
+        task = shared_fetch(inflight if inflight is not None else {}, http_session,
+                            "/api/annotations", DASHBOARD_URL + "/api/annotations")
+        labels = await asyncio.shield(task)
+        if generation == _annotations_generation:
+            return labels
 
 
 def _pending_question_in(text: str) -> bool:
@@ -3016,7 +3022,7 @@ SPAWN_CATALOG_KEY = web.AppKey("spawn_catalog", SpawnCatalogCache)
 
 
 def shared_fetch(
-    inflight: dict[tuple[str, float | None, tuple[int, int] | None, int | None], "asyncio.Task[tuple[bytes, int, str]]"],
+    inflight: dict[tuple[str, float | None, tuple[int, int] | None, int | None], asyncio.Task],
     http_session: ClientSession,
     path: str,
     url: str,
@@ -3024,7 +3030,7 @@ def shared_fetch(
     *,
     timeout=None,
     poll_generation=None,
-) -> "asyncio.Task[tuple[bytes, int, str]]":
+) -> asyncio.Task:
     """The fetch for `url` already on its way, or a new one. The task is not
     tied to the request that started it, so a tab that closes mid-request
     does not cancel the answer the others wait for."""
@@ -3034,9 +3040,13 @@ def shared_fetch(
     task = inflight.get(key)
     # A completed task may still be waiting for its cleanup callback.
     if task is None or task.done():
-        task = asyncio.create_task(fetch_proxied(http_session, path, url, tmux_bin,
-                                                timeout=timeout, rotation_evidence=poll_generation is not None,
-                                                inflight=inflight))
+        if path == "/api/annotations":
+            work = _fetch_annotation_labels(http_session, url, annotations_generation)
+        else:
+            work = fetch_proxied(http_session, path, url, tmux_bin,
+                                 timeout=timeout, rotation_evidence=poll_generation is not None,
+                                 inflight=inflight)
+        task = asyncio.create_task(work)
         inflight[key] = task
 
         def done(finished: asyncio.Task) -> None:
