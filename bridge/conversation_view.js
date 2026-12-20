@@ -1009,7 +1009,7 @@
       onReference:onReference?ref=>{
         const event=ref.path?ref.origin:[...events.values()].find(event=>
           event.step?.image?.id===ref.id||event.references?.some(value=>value.id===ref.id));
-        if(event)reference(event,ref.path||ref.label,'file',()=>preview.close());
+        if(event)reference(event,ref.path||ref.label,'file',()=>preview.closeAfterReply());
       }:null});
     const stopPathLinks=root.OrreryConversationMarkdown?.observePaths?.(panel,source);
     let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false,invalidCursor=null;
@@ -2345,7 +2345,7 @@
         flashTimer=setTimeout(()=>{flashTimer=0;screen.classList.remove('conversation-just-submitted');},1800);
       }
       if(!presented){followPending=true;return;}
-      preview?.close();
+      preview?.closeAfterReply();
       // Finish the in-flight page first; an older page may trim the newest
       // events and pause polling. Its finally must still honour this request.
       // A held poll began before this send: end it, so the record of the send
