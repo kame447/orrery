@@ -143,13 +143,15 @@
     return root.OrreryDocumentQuote.formatQuote(quote,reply);
   }
 
-  function quoteSelection({doc,view,host,path,canReply,reply,signal}){
+  function quoteSelection({doc,view,host,path,canReply,canNote=()=>false,reply,signal}){
     const button=create('button','oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text document-quote-button');
     button.type='button';button.title='Reply with quote';button.setAttribute('aria-label',button.title);
     button.innerHTML=(root.OrreryIcons?.markup('reply')||'')+'<span>Quote</span>';
-    host.append(button);button.hidden=true;
+    const note=button.cloneNode(true);note.classList.replace('document-quote-button','document-note-button');
+    note.title='Add document note';note.setAttribute('aria-label',note.title);note.textContent='Add note';
+    host.append(button,note);button.hidden=note.hidden=true;
     let selected=null,frame=0;
-    function hide(){selected=null;button.hidden=true;view.classList.remove('has-document-quote');}
+    function hide(){selected=null;button.hidden=note.hidden=true;view.classList.remove('has-document-quote');}
     function inspect(){
       frame=0;
       const selection=root.getSelection();
@@ -163,15 +165,16 @@
         if(!item.contains(range.startContainer)&&!(item.compareDocumentPosition(range.startContainer)&Node.DOCUMENT_POSITION_FOLLOWING))break;
         heading=item.textContent.trim();
       }
-      selected={path,heading,text};button.hidden=false;view.classList.add('has-document-quote');
+      selected={path,heading,text};button.hidden=false;note.hidden=!canNote();view.classList.add('has-document-quote');
       const line=[...range.getClientRects()].find(rect=>rect.height&&rect.bottom>area.top)||bounds;
-      const top=Math.max(area.top,Math.min(line.top-4,area.bottom-button.offsetHeight));
-      const gutter=area.right-button.offsetWidth-5;
+      const controlHeight=button.offsetHeight+(note.hidden?0:4+note.offsetHeight);
+      const top=Math.max(area.top,Math.min(line.top-4,area.bottom-controlHeight));
+      const gutter=area.right-Math.max(button.offsetWidth,note.offsetWidth)-5;
       const start=range.startContainer,element=start.nodeType===1?start:start.parentElement;
       const block=element?.closest('p,li,td,th,pre,.markdown-heading');
       let nextTo=line.right+8;
       if(block&&doc.contains(block)){
-        const occupied=root.document.createRange(),bottom=top+button.offsetHeight;
+        const occupied=root.document.createRange(),bottom=top+controlHeight;
         for(const neighbor of [block.previousElementSibling,block,block.nextElementSibling]){
           if(!neighbor)continue;
           occupied.selectNodeContents(neighbor);
@@ -182,20 +185,24 @@
       }else nextTo=gutter;
       // Keep the control alongside the selected line. The reserved gutter
       // keeps it clear when the line has no room after the text.
-      button.style.left=Math.round(Math.min(gutter,nextTo))+'px';button.style.top=Math.round(top)+'px';
+      button.style.left=note.style.left=Math.round(Math.min(gutter,nextTo))+'px';button.style.top=Math.round(top)+'px';
+      note.style.top=Math.round(top+button.offsetHeight+4)+'px';
     }
     const plan=()=>{if(!frame)frame=root.requestAnimationFrame(inspect);};
-    for(const type of ['pointerdown','mousedown'])button.addEventListener(type,event=>event.preventDefault(),{signal});
-    button.addEventListener('click',event=>{
-      event.stopPropagation();
-      if(selected&&canReply())reply(selected,()=>{root.getSelection()?.removeAllRanges();hide();});
-    },{signal});
+    for(const control of [button,note]){
+      for(const type of ['pointerdown','mousedown'])control.addEventListener(type,event=>event.preventDefault(),{signal});
+      control.addEventListener('click',event=>{
+        event.stopPropagation();
+        if(selected&&canReply()&&(control===button||canNote()))
+          reply(selected,()=>{root.getSelection()?.removeAllRanges();hide();},{append:control===note});
+      },{signal});
+    }
     root.document.addEventListener('selectionchange',plan,{signal});
     view.addEventListener('scroll',plan,{signal,passive:true});
     root.addEventListener('resize',plan,{signal});
     root.visualViewport?.addEventListener('resize',plan,{signal});
     signal.addEventListener('abort',()=>{
-      root.cancelAnimationFrame(frame);button.remove();view.classList.remove('has-document-quote');
+      root.cancelAnimationFrame(frame);button.remove();note.remove();view.classList.remove('has-document-quote');
     },{once:true});
   }
 
