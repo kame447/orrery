@@ -469,6 +469,48 @@
     function dismiss(){
       close();(returnFocus?.()||scroll)?.focus({preventScroll:true});
     }
+    function attachPdfNote(ref,token,viewer,body,actions,closeButton){
+      const target=ref.note?.target,parse=root.OrreryDocumentQuote?.parsePdfNoteAnchor;
+      if(!onDocumentReference||!canAddDocumentNotes()||!ref.note?.document||
+        ref.note.wiki===false||!parse?.('1',target))return;
+      const documentToken=Symbol('pdf-note-view'),resource=viewer.src.split('#',1)[0];
+      const viewerCurrent=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
+        viewer.hasAttribute('src')&&viewer.src.split('#',1)[0]===resource&&
+        !host.hidden&&visible&&canAddDocumentNotes();
+      const form=create('section','conversation-preview-notice');
+      form.setAttribute('aria-label','Add a note to this PDF');form.hidden=true;
+      const link=create('textarea','conversation-reply-edit');
+      link.setAttribute('aria-label','PDF page number or Obsidian link');link.rows=1;link.maxLength=2048;
+      link.placeholder='Page number or Obsidian link';
+      const quote=create('textarea','conversation-reply-edit');
+      quote.setAttribute('aria-label','PDF quote');quote.rows=2;quote.maxLength=4096;
+      quote.placeholder='Paste the text to revise';
+      const hint=create('p','', 'Only the page and your pasted quote are added. The TeX location is not verified.');
+      const status=create('p','');status.setAttribute('role','status');
+      const show=iconButton('conversation-preview-add-pdf-note','reply','Add PDF note',()=>{
+        if(!viewerCurrent())return;
+        form.hidden=!form.hidden;show.setAttribute('aria-expanded',String(!form.hidden));
+        if(!form.hidden)link.focus({preventScroll:true});
+      });
+      show.setAttribute('aria-expanded','false');
+      for(const type of ['pointerdown','mousedown','keydown','keyup'])
+        form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
+      const add=button('conversation-preview-add-pdf-note-button','Add to this PDF',()=>{
+        if(!viewerCurrent()){status.textContent='The PDF or conversation changed. Reopen the PDF and try again.';return;}
+        const anchor=parse(link.value,target);
+        const text=quote.value.trim();
+        if(!anchor||!text){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
+        const heading='PDF page hint '+anchor.page+' · TeX location unverified';
+        if(onDocumentReference({path:target,heading,text,documentToken},()=>{},
+          {append:true,pdfViewIsCurrent:viewerCurrent})!==true)return;
+        link.value=quote.value='';
+        status.textContent=(anchor.selectionOmitted?'Selection offsets were not saved. ':'Added. ')+
+          'Write the instruction in the document note next to the send box.';
+      });
+      form.append(link,quote,hint,add,status);
+      body.insertBefore(form,viewer);actions.insertBefore(show,closeButton);
+    }
+
     async function open(ref,{follow=false,saved=null,heading='',wiki=true}={}){
       // Reader path clicks must use a recorded grant for video playback.
       if(ref.path&&/\.(mp4|mov|webm)$/i.test(ref.path)){
@@ -602,6 +644,7 @@
           nativePreview=viewer;viewer.src=media.url+page;body.appendChild(viewer);
           if(pdf)actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen PDF',
             ()=>openPdfFullscreen(viewer,name)),closeButton);
+          if(pdf&&media.mime==='application/pdf')attachPdfNote(ref,token,viewer,body,actions,closeButton);
         }else throw new Error('Unsupported preview response.');
         if(ref.id&&!ref.input_image&&!ref.target)addReveal();
       }catch(error){
