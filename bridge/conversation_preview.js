@@ -522,7 +522,7 @@
         if(!anchor||!text){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
         const heading='PDF page hint '+anchor.page+' · TeX location unverified';
         if(onDocumentReference({path:target,heading,text,documentToken},()=>{},
-          {append:true,pdfViewIsCurrent:viewerCurrent})!==true)return;
+          {append:true,pdfViewIsCurrent:viewerCurrent})!==true){status.textContent='';return;}
         link.value=quote.value='';
         status.textContent=(anchor.selectionOmitted?'Selection offsets were not saved. ':'Added. ')+
           'Write the instruction in the document note next to the send box.';

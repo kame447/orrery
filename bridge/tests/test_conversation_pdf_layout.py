@@ -234,6 +234,8 @@ def test_pdf_native_quote_paste_four_notes_and_refusal(pdf_cockpit):
     js("document.querySelector('.conversation-preview-add-pdf-note-button').click()")
     assert js("document.querySelectorAll('.conversation-reply-note').length")==4
     assert js(f"{form}.querySelector('[aria-label=\"PDF quote\"]').value==='Fifth synthetic quote'")
+    assert js("toastEl.textContent")== 'Select up to four document notes.'
+    assert js(f"{form}.querySelector('[role=status]').textContent") == ''
     assert js("pdfFixture.sends===0")
     js("promptSendBtn.click()")
     wait("!promptBusy && pdfFixture.sends===1")
