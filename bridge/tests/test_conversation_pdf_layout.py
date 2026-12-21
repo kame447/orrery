@@ -149,11 +149,13 @@ def test_pdf_note_uses_the_existing_local_composer_and_rejects_a_replaced_resour
         ' | Quote: "A synthetic PDF quotation." | Instruction: "Clarify the synthetic sentence."',
     ]]
     assert js("document.querySelector('.conversation-reply-reference').hidden")
-    assert js("""(() => {
+    after_note = js("""(() => {
       const frame=document.querySelector('.conversation-preview iframe');
-      return frame===pdfFixture.frame&&frame.contentWindow===pdfFixture.frameWindow&&
-        frame.getAttribute('src')===pdfFixture.src&&pdfFixture.reads===1;
+      return {frame:frame===pdfFixture.frame,window:!!frame&&frame.contentWindow===pdfFixture.frameWindow,
+        src:!!frame&&frame.getAttribute('src')===pdfFixture.src, reads:pdfFixture.reads,
+        attached:pdfFixture.frame.isConnected};
     })()""")
+    assert after_note == {'frame':True,'window':True,'src':True,'reads':1,'attached':True}, after_note
 
     assert js(f"!{form}.hidden")
     js(f"""{form}.querySelector('[aria-label="PDF page number or Obsidian link"]').value='2';
@@ -186,3 +188,61 @@ def test_pdf_note_uses_the_existing_local_composer_and_rejects_a_replaced_resour
         assert js(f"{note}.querySelector('textarea').value") == 'Keep this instruction in the draft.'
     finally:
         js("URL.revokeObjectURL(pdfFixture.otherUrl)")
+
+# Local synthetic regression only, no actual clipboard use.
+def test_pdf_native_quote_paste_four_notes_and_refusal(pdf_cockpit):
+    js, wait = pdf_cockpit
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    form="document.querySelector('[aria-label=\\\"Add a note to this PDF\\\"]')"
+    # Use document selector quoting via JS string.
+    form="document.querySelector('[aria-label=\"Add a note to this PDF\"]')"
+    assert js(f"document.activeElement === {form}.querySelector('[aria-label=\"PDF page number or Obsidian link\"]')")
+    js("""(() => {
+      const frame=document.querySelector('.conversation-preview iframe');
+      pdfFixture.pasteOriginal={frame,view:frame.contentWindow,source:frame.src};
+      window.syntheticQuotePaste=(value,which='PDF quote')=>{
+        const input=document.querySelector('[aria-label="Add a note to this PDF"]').querySelector('[aria-label="'+which+'"]');
+        const data=new DataTransfer();data.setData('text/plain',value);
+        const evt=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true});
+        input.dispatchEvent(evt);return evt.defaultPrevented;
+      };
+    })()""")
+    import json
+    wrong='> Wrong page\n\n[[other.pdf#page=3&selection=1,0,2,4]]'
+    assert js(f"!syntheticQuotePaste({json.dumps(wrong)})")
+    assert js(f"{form}.querySelector('[aria-label=\"PDF quote\"]').value === ''")
+    expected=[]
+    for i in range(1,5):
+        line=f'Synthetic quote {i}'
+        sep='\r\n\r\n' if i%2==0 else '\n\n'
+        val=f'> {line}{sep}[[report.pdf#page=3&selection=1,0,2,4|Page 3]]'
+        target='PDF page number or Obsidian link' if i%2==0 else 'PDF quote'
+        assert js(f"syntheticQuotePaste({json.dumps(val)}, {json.dumps(target)})")
+        assert js(f"{form}.querySelector('[aria-label=\"PDF page number or Obsidian link\"]').value==='3'")
+        assert js(f"{form}.querySelector('[aria-label=\"PDF quote\"]').value==={json.dumps(line)}")
+        assert js("pdfFixture.sends===0")
+        assert js("document.querySelectorAll('.conversation-reply-note').length")==i-1
+        js("document.querySelector('.conversation-preview-add-pdf-note-button').click()")
+        assert js("document.querySelectorAll('.conversation-reply-note').length")==i
+        js(f"""(() => {{
+          const input=document.querySelector('[aria-label="Instruction for document note {i}"]');
+          input.value='Revise synthetic section {i}.';input.dispatchEvent(new Event('input',{{bubbles:true}}));
+        }})()""")
+        expected.append(line)
+    fifth='> Fifth synthetic quote\n\n[[report.pdf#page=2&selection=1,0,2,4]]'
+    assert js(f"syntheticQuotePaste({json.dumps(fifth)})")
+    js("document.querySelector('.conversation-preview-add-pdf-note-button').click()")
+    assert js("document.querySelectorAll('.conversation-reply-note').length")==4
+    assert js(f"{form}.querySelector('[aria-label=\"PDF quote\"]').value==='Fifth synthetic quote'")
+    assert js("pdfFixture.sends===0")
+    js("promptSendBtn.click()")
+    wait("!promptBusy && pdfFixture.sends===1")
+    payload=js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])")
+    assert len(payload)==1 and payload[0][0]=='%901'
+    assert all(line in payload[0][1] for line in expected)
+    assert 'selection=' not in payload[0][1] and 'Fifth synthetic quote' not in payload[0][1]
+    assert js("""(() => {
+      const frame=document.querySelector('.conversation-preview iframe');
+      return frame===pdfFixture.pasteOriginal.frame&&frame.contentWindow===pdfFixture.pasteOriginal.view&&
+             frame.src===pdfFixture.pasteOriginal.source&&pdfFixture.reads===1;
+    })()""")
