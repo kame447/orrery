@@ -962,7 +962,13 @@
           // Keep the receipt without claiming that no record has arrived.
           eligible[0].unmatched=true;
           // A later attachment or text block can carry the matching text.
-          if(!event.queue_delivery)matchedSubmissions.add(key);
+          // Keep a full, first-seen cursor record available when its exact
+          // Antigravity send is still waiting for its submission acknowledgement.
+          const pendingExact=appendOnly&&direction==='newer'&&providerLabel==='Antigravity'&&
+            Boolean(body)&&Number.isFinite(ts)&&[...sending.values()].filter(item=>
+              item.matchable&&item.raw&&!item.attachments?.length&&!item.withdrawn&&!item.known.has(key)&&sequence>=item.nextRead&&
+              (ts>=item.at||coarseSameSecond(item))&&normalizePrompt(item.raw)===text).length===1;
+          if(!event.queue_delivery&&!pendingExact)matchedSubmissions.add(key);
         }
       }
       if(repairedRows)updateReferenceCards();

@@ -133,6 +133,8 @@ function section(start, end) {
   assert(from >= 0 && to > from);
   return source.slice(from, to);
 }
+context.raceListenerSource=section('    function referenceContent(', '    function paintQueueAction(')+
+  section('    function followSubmitted(', '    function userScroll(');
 vm.runInContext(
   'let submissions = [], submissionTimer = 0, coalescingRecord = null, retainedBytes = 0;\n' +
   'let generation = 1, before = null, after = null, invalidCursor = null, readSequence = 0;\n' +
@@ -216,6 +218,82 @@ record('old', 'repeat', {skew});
 assert.equal(pendingEl.children.length, 1);
 record('new', 'repeat', 150 + {skew});
 assert.equal(pendingEl.children.length, 0);
+""")
+
+
+@pytest.mark.parametrize("scenario", [
+    "exact", "old-record", "ambiguous", "cancelled", "other-provider",
+    "pre-read", "mail", "queue", "mixed-mail", "truncated",
+])
+def test_antigravity_cursor_record_before_ack_matches_only_the_pending_send(scenario):
+    run_reader("const scenario = " + json.dumps(scenario) + ";\n" + r"""
+(async()=>{
+  const listeners=new Map(),screen=document.createElement('div');
+  let flashTimer=0;
+  const listen=(_,name,handler)=>listeners.set(name,handler);
+  eventsEl.querySelectorAll=()=>[];
+  eval(raceListenerSource);
+  const exact='A synthetic follow-up about the figure and the table.';
+  const cursor=offset=>'a'.repeat(24)+':'+offset+':0:0';
+  const id='170:0:0';
+  const native=(extra={})=>({...userEvent(id,exact,150),step_index:7,cursor_before:cursor(170),...extra});
+  const provider=scenario==='other-provider'?'codex':'antigravity';
+  const page=(events,offset)=>({mode:'cursor',provider,events,before:events[0]?.cursor_before,after:cursor(offset),has_older:false});
+  const isOld=scenario==='old-record';
+  source.read=async()=>page(isOld?[native()]:[],isOld?200:0);
+  await loadPage('initial');
+  advance(120);
+  send('older','A separately acknowledged prompt without its record yet.',20);
+  const begin=attemptId=>listeners.get('oc:prompt-sending')({detail:{name:'Fixture',attemptId,text:exact,startedAt:start+100}});
+  let beforeSend=null,resolvePoll;
+  if(scenario==='pre-read'){
+    let started;
+    const polling=new Promise(resolve=>{started=resolve;});
+    const batch=new Promise(resolve=>{resolvePoll=resolve;});
+    source.read=async()=>{started();return batch;};
+    beforeSend=loadPage('newer');await polling;
+  }
+  begin('followup');
+  if(scenario==='ambiguous')begin('another');
+  const meta=scenario==='mail'?{kind:'mail'}:scenario==='queue'?{kind:'queue_enqueue'}:
+    scenario==='mixed-mail'?{mail:[{coverage:'complete',body:'Synthetic notice'}]}:
+    scenario==='truncated'?{truncated:true}:{};
+  const actual=native(meta);
+  advance(55);
+  if(beforeSend){resolvePoll(page([actual],250));await beforeSend;}
+  else{
+    source.read=async()=>page([actual],250);
+    await loadPage('newer');
+  }
+
+  const pending=id=>pendingEl.children.find(row=>row.dataset.submissionId===id);
+  const ack=(attempt,stamp=start+100)=>{
+    // Use the real ACK callback without starting an additional follow poll.
+    presented=false;
+    listeners.get('oc:prompt-submitted')({detail:{name:'Fixture',attemptId:attempt,text:exact,id:attempt+'-accepted',submittedAt:stamp}});
+  };
+  assert(pending('followup'));
+  if(scenario==='cancelled'){
+    listeners.get('oc:prompt-send-cancelled')({detail:{attemptId:'followup'}});
+    assert(!pending('followup'));
+    begin('later');ack('later',start+175);
+    assert(pending('later-accepted'),'a cancelled send may not release its already seen record to a new send');
+    assert(pending('older'));
+    return;
+  }
+  if(scenario==='queue')assert.equal(pending('followup').dataset.state,'sending');
+  ack('followup');
+  if(scenario==='exact'){
+    assert.equal(timeline.children.length,1);
+    assert.equal(pendingEl.children.length,1,'the exact follow-up must replace only its own receipt');
+    assert.equal(pendingEl.firstElementChild.dataset.submissionId,'older');
+  }else{
+    assert(pending('followup-accepted'),'unproven or non-target record must leave the receipt pending');
+    if(scenario==='queue')assert.equal(pending('followup-accepted').dataset.state,'queued');
+    if(scenario==='ambiguous')assert(pending('another'));
+    assert(pending('older'));
+  }
+})();
 """)
 
 
