@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image
-from conversation_artifacts import SHOW_FILES, extract_artifacts
+from conversation_artifacts import SHOW_FILES, completed_show_files, extract_artifacts
 from conversation_document_media import (
     MARKDOWN_EXT, MEDIA_EXT, MEDIA_MIME, VaultFileIndex, attachment_directory, document_scope, media_header_matches, open_directory, target_path, wiki_candidates,
 )
@@ -385,6 +385,21 @@ class PhoneDocumentOrigin:
             raise PreviewUnavailable('reference_expired') from None
 
 
+def recorded_show_files_pdf_call(stream, item):
+    """A verified completion or a direct, recorded AGY request. Neither grants a new root."""
+    if completed_show_files(item) is not None:
+        return True
+    if getattr(stream,'provider',None)!='antigravity' or item.get('type')!='response_item':
+        return False
+    payload=item.get('payload')
+    return (isinstance(payload,dict) and payload.get('type')=='function_call'
+            and payload.get('name') in ('mcp__orrery_mail__show_files','mcp__agentstack__show_files'))
+
+
+class RecordedDesktopPdfOrigin(PhoneDocumentOrigin):
+    """A local show_files PDF, bound to its original transcript."""
+
+
 @dataclass(frozen=True)
 class OpenDocument:
     path: Path
@@ -529,7 +544,8 @@ class ReferenceStore:
 
     def open_phone_media(self,token,row):
         grant=self.media_context(token)
-        if grant.origin is None:raise PreviewUnavailable('reference_expired')
+        if grant.origin is None or isinstance(grant.origin, RecordedDesktopPdfOrigin):
+            raise PreviewUnavailable('reference_expired')
         grant.origin.verify(row)
         return grant
 
@@ -668,7 +684,7 @@ class ReferenceStore:
             return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],label=path.name[:160])
         return self.document_preview(path,self.read_file(path,mobile=mobile),parent=context)
 
-    def decorate_all(self,row,stream,events):
+    def decorate_all(self,row,stream,events,*,local_recorded_pdf=False):
         """decorate() for one page: the workspace roots are resolved once."""
         missing=object();cwd=missing;attachment_cwd=missing;records={};images={}
         provider=getattr(stream,'provider',None)
@@ -701,7 +717,7 @@ class ReferenceStore:
                     try:attachment_cwd=workspace(stream,allow_home=True)
                     except (PreviewUnavailable,ValueError):attachment_cwd=None
             self.decorate(row,stream,event,cwd=cwd,attachment_cwd=attachment_cwd,
-                          records=records,images=images,failed=failed)
+                          records=records,images=images,failed=failed,local_recorded_pdf=local_recorded_pdf)
         self.decorate_step_details(row,stream,events,records)
 
     def decorate_step_details(self,row,stream,events,records):
@@ -757,7 +773,8 @@ class ReferenceStore:
                 event['step']=dict(event['step'],**fields)
             self.prune()
 
-    def decorate(self,row,stream,event,*,cwd=False,attachment_cwd=False,records=None,images=None,failed=None):
+    def decorate(self,row,stream,event,*,cwd=False,attachment_cwd=False,records=None,images=None,failed=None,
+                 local_recorded_pdf=False):
         """Only called on selected events from an already pinned bound transcript."""
         try:
             offset=event['id'] if hasattr(stream,'provider') and stream.provider!='codex' else int(event['id'])
@@ -785,6 +802,7 @@ class ReferenceStore:
         show_image=not failed_show_files and step.get('phase') in {'call','complete'} and step.get('status')!='failed'
         image=step_image_path(item) if show_image else None
         image_requested=show_image and (image is not None or step.get('tool') in IMAGE_ACTIONS)
+        completed_pdf=local_recorded_pdf and not failed_show_files and recorded_show_files_pdf_call(stream,item)
         paths=[] if failed_show_files else [(value,False) for value in projection['paths']]
         if image is not None:paths.append((image,True))
         refs=[]
@@ -792,9 +810,11 @@ class ReferenceStore:
             self.prune()
             for index,(value,step_image) in enumerate(paths):
                 try:
+                    shown=value in projection.get('show_files_paths',())
+                    pdf=completed_pdf and not step_image and shown and Path(value).suffix.lower()=='.pdf'
                     path=(self.available_step_image(value,cwd) if step_image else
                           self.policy(value,cwd,shown=value in projection['shown_paths'],
-                                      show_files=value in projection.get('show_files_paths',())))
+                                      show_files=shown and not pdf,document_media=pdf))
                     if path is None:continue
                 except (OSError,ValueError):continue
                 key=(binding(row),identity(stream),event['id'],digest,index,step_image,str(path))
@@ -963,7 +983,8 @@ class ReferenceStore:
         if result['kind']!='image' or saved_path(image['path'])!=path:raise PreviewUnavailable('reference_expired')
         return result
 
-    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False):
+    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,local_recorded_pdf=False):
+        recorded_pdf=False
         with self.lock:
             self.prune();entry=self.refs.get(ref)
             if not entry or 'step' in entry or binding(row)!=entry['row']:raise PreviewUnavailable('reference_expired')
@@ -1010,11 +1031,22 @@ class ReferenceStore:
                         value=paths[entry['index']]
                         options=dict(shown=value in projection['shown_paths'],
                                      show_files=value in projection.get('show_files_paths',()))
+                    recorded_pdf=(not entry.get('step_image') and options['show_files']
+                                  and Path(value).suffix.lower()=='.pdf'
+                                  and recorded_show_files_pdf_call(stream,item))
+                    if recorded_pdf:
+                        if not local_recorded_pdf or thumbnail or mobile or html:
+                            raise PreviewUnavailable('preview_type_denied')
+                        # Unlike image delivery, PDF review must stay within the existing document roots.
+                        options=dict(document_media=True)
                     document_cwd=workspace(stream)
                     path=self.policy(value,document_cwd,**options)
                     if str(path)!=entry['key'][-1]:raise PreviewUnavailable('reference_expired')
                     if html and path.suffix.lower()!='.html':raise PreviewUnavailable('preview_type_denied')
-                    if path.suffix.lower() in VIDEO_EXT:
+                    if recorded_pdf:
+                        if reveal:
+                            with open_file(path):pass
+                    elif path.suffix.lower() in VIDEO_EXT:
                         result=self.read_video(path,entry,mobile,thumbnail)
                     elif html and reveal:
                         with open_file(path):pass
@@ -1029,6 +1061,9 @@ class ReferenceStore:
                 elif not entry.get('input_image') and self.policy(value,workspace(stream),**options)!=path:raise PreviewUnavailable('reference_expired')
                 stream.assert_identity()
             if reveal:return path
+            if recorded_pdf:
+                origin=RecordedDesktopPdfOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])
+                return self.grant_media(path,origin=origin)
             if html:return result
             if not thumbnail and not entry.get('input_image'):
                 origin=(PhoneDocumentOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])

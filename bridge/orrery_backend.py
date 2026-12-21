@@ -74,7 +74,8 @@ from usage_probe import (
 )
 from conversation_history import (HistoryUnavailable, UnchangedPolls, bound_agent, bound_signature, conversation_binding, open_reader)
 from conversation_mail import received as recorded_mail
-from conversation_preview import ReferenceStore, PreviewUnavailable, clicked_path, media_signature, open_file
+from conversation_preview import (RecordedDesktopPdfOrigin, ReferenceStore, PreviewUnavailable,
+                                  clicked_path, media_signature, open_file)
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
@@ -3838,7 +3839,8 @@ async def conversation_full_read(request, name, query, cursor, limit, polls, sta
             candidates=[event for event in result['events'] if event['kind'] in {'tool','tool_result','mail'} or
                         event['kind']=='text' and (event['role']=='user' or may_have_image_targets(event['text']))]
             if candidates:
-                await asyncio.to_thread(store.decorate_all,row,reader,candidates)
+                await asyncio.to_thread(store.decorate_all,row,reader,candidates,
+                                        local_recorded_pdf=local_recorded_pdf_request(request))
         checked=polls.clock() if polls is not None else 0.0
         try:
             current=await bound_row(asyncio.get_running_loop().time())
@@ -3963,6 +3965,14 @@ async def serve_conversation(request: web.Request) -> web.Response:
                                  headers={"Cache-Control": "no-store"})
 
 
+def local_recorded_pdf_request(request: web.Request) -> bool:
+    port=_local_port(request)
+    return (isinstance(request.app.get(TMUX_BIN_KEY),LegacyTargetBoundary)
+            and port is not None and _sticker_loopback_peer(request)
+            and request.headers.getall('Host',[])==[f'127.0.0.1:{port}']
+            and request_from_own_page(request,allow_navigation=False,strict_same_origin=True))
+
+
 async def conversation_reference(request: web.Request, *, reveal: bool = False) -> web.Response:
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
              'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
@@ -3993,6 +4003,7 @@ async def conversation_reference(request: web.Request, *, reveal: bool = False) 
         name=store.owner(ref)
         row=await conversation_bound_row(request,name)
         result=await asyncio.to_thread(store.read,ref,row,reveal=reveal,thumbnail=thumbnail,mobile=mobile,
+                                       local_recorded_pdf=local_recorded_pdf_request(request),
                                        **({'html':True} if html else {}))
         current=await conversation_bound_row(request,name)
         if conversation_binding(row)!=conversation_binding(current):raise PreviewUnavailable('reference_expired')
@@ -4160,7 +4171,12 @@ async def preview_markdown_media(request: web.Request) -> web.StreamResponse:
                 and re.fullmatch(r'[A-Za-z0-9_-]{32}',query['media'])):
             token=query['media']
             grant=store.media_context(token)
-            if grant.origin is not None:
+            if isinstance(grant.origin,RecordedDesktopPdfOrigin):
+                if not local_recorded_pdf_request(request):raise PreviewUnavailable('reference_expired')
+                row=await conversation_bound_row(request,grant.origin.owner[0])
+                await asyncio.to_thread(grant.origin.verify,row)
+                if store.media_context(token) is not grant:raise PreviewUnavailable('reference_expired')
+            elif grant.origin is not None:
                 row=await phone_document_row(request,grant.origin.owner[0])
                 grant=await asyncio.to_thread(store.open_phone_media,token,row)
             return await stream_markdown_media(request,grant.path,headers,signature=grant.signature)
