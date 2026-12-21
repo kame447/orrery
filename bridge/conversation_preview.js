@@ -518,8 +518,8 @@
       const add=button('conversation-preview-add-pdf-note-button','Add to this PDF',()=>{
         if(!viewerCurrent()){status.textContent='The PDF or conversation changed. Reopen the PDF and try again.';return;}
         const anchor=parse(link.value,target);
-        const text=quote.value.trim();
-        if(!anchor||!text){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
+        const text=quote.value;
+        if(!anchor||!text.trim()){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
         const heading='PDF page hint '+anchor.page+' · TeX location unverified';
         if(onDocumentReference({path:target,heading,text,documentToken},()=>{},
           {append:true,pdfViewIsCurrent:viewerCurrent})!==true){status.textContent='';return;}
