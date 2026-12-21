@@ -17,11 +17,88 @@
   }
 
   const el=id=>document.getElementById('voice'+id);
-  const start=el('Start'),dock=el('Dock'),play=el('Play'),stop=el('Stop'),wave=el('Wave');
+  const start=el('Start'),dock=el('Dock'),play=el('Play'),stop=el('Close'),wave=el('Wave');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const setup=el('Setup');
   let live=null;
   const auto=el('Auto');
+  const machineKey='oc-voice-machine',machine=el('Machine'),availability=el('Availability');
+  let destination='';
+  try{destination=localStorage.getItem(machineKey)||'';}catch{}
+
+  function voiceURL(name,action){
+    return 'ws://'+location.host+'/telemetry/peer-relay/'+encodeURIComponent(name)+'/voice/'+action;
+  }
+
+  function peerStatus(name){
+    return new Promise((resolve,reject)=>{
+      const ws=new WebSocket(voiceURL(name,'status'));
+      const timer=setTimeout(()=>ws.close(),15000);
+      ws.onmessage=({data})=>{
+        try{resolve(JSON.parse(data));}catch(error){reject(error);}
+        ws.close();
+      };
+      ws.onclose=()=>{clearTimeout(timer);reject(Error('Voice status unavailable'));};
+    });
+  }
+
+  async function refreshMachines(){
+    const name=destination;
+    if(machine.value!==name){
+      machine.replaceChildren(new Option('This machine',''));
+      if(name)machine.add(new Option(name,name,true,true));
+    }
+    availability.textContent=name?'Checking voice models…':'';
+    try{
+      let snapshot=peerLatestSnapshot;
+      if(!snapshot){
+        const response=await fetch('/telemetry/peer-snapshot',{cache:'no-store'});
+        if(!response.ok)throw Error();
+        snapshot=await response.json();
+      }
+      const peers=snapshot.configured&&!snapshot.synthetic?snapshot.machines
+        .filter(m=>m.isLocal===false&&m.peer_id):[];
+      if(name!==destination)return;
+      machine.replaceChildren(new Option('This machine',''),...peers.map(m=>{
+        const suffix=m.connection?.state==='offline'?' · offline':'';
+        return new Option(m.peer_id+suffix,m.peer_id);
+      }));
+      const paired=peers.some(m=>m.peer_id===name);
+      if(name&&!paired){
+        const missing=new Option(name,name);
+        missing.disabled=true;
+        machine.add(missing);
+        availability.textContent='Machine not paired';
+      }
+      machine.value=name;
+      if(!paired)return;
+      const data=await peerStatus(name);
+      if(name!==destination)return;
+      const label=ok=>ok?'installed':'not installed';
+      availability.textContent=data.error||data.profile+' '+label(data.recognition)+' · Speech '+label(data.speech);
+    }catch{
+      if(name===destination)availability.textContent='Voice machines unavailable';
+    }
+  }
+  document.getElementById('settingsPopover')?.addEventListener?.('toggle',event=>{
+    if(event.newState==='open')void refreshMachines();
+  });
+  function switchMachine(value){
+    if(value===destination)return;
+    if(live||!setup.hidden)close();
+    destination=value;
+  }
+  machine.onchange=()=>{
+    switchMachine(machine.value);
+    try{localStorage.setItem(machineKey,destination);}catch{}
+    void refreshMachines();
+  };
+  window.addEventListener('storage',event=>{
+    if(event.key===machineKey||event.key===null){
+      switchMachine(event.newValue||'');
+      if(document.getElementById('settingsPopover')?.matches?.(':popover-open'))void refreshMachines();
+    }
+  });
 
   const picker=el('Picker'),languageButton=el('Language'),options=el('Options'),infoButton=el('Info');
   const languageKey='oc-voice-language';
@@ -77,7 +154,9 @@
       ...(info.speech||[]).map(m=>[m.name+' · '+m.purpose,
         (m.size/1e6).toFixed(2)+' MB · '+m.license+'\n'+m.repo+'\n'+m.revision+'\n'+m.path]),
       ...(info.english?[['English speech · '+info.english.join(' · '),info.english_env]]:[]),
-      ...(info.runtime?[['Japanese speech · irodori-cpu 0.2.0',info.runtime]]:[]),
+      ...(info.runtime?[['Japanese speech · chibi-runtime 0.2.0 · Apache-2.0',info.runtime]]:[]),
+      ...(info.node?[['Node.js 22.23.4 · MIT and bundled licenses',info.node]]:[]),
+      ...(info.legacy?.length?[['Installed · irodori-cpu (unused, safe to remove)',info.legacy.join('\n')]]:[]),
       ['Python packages',info.packages.join(' · ')],
       ['Model cache',info.model],
       ['Private environment',info.venv],
@@ -95,6 +174,7 @@
 
   function showSetup(note){
     setMenu(false);
+    el('Proceed').hidden=false;
     if(live)el('Note').after(infoButton);
     el('Proceed').textContent=live?'Install & Start':'Restart on CPU';
     el('Note').textContent=note;
@@ -111,11 +191,11 @@
     dock.hidden=!live;
   }
 
-  el('Cancel').onclick=()=>{if(live?.talk)mode(live);else if(live?.playback)setPlayback(live,false);else close();start.focus();};
+  el('Cancel').onclick=()=>{if(live?.talk)mode(live);else if(live?.playback)setPlayback(live,false);else close();(live?stop:start).focus();};
   el('Proceed').onclick=()=>{
-    if(setup.hidden)return;
+    if(setup.hidden||el('Proceed').hidden)return;
     dismiss();
-    start.focus();
+    (live?stop:start).focus();
     if(!live)return begin(true);
     display('Preparing voice setup');
     live.ws.send(live.preparing?'tts:install':'install');
@@ -151,15 +231,21 @@
       ?JSON.stringify([target.session,target.incarnation,agent.harness||agent.program,provider]):null;
   }
 
+  let speaking=false;
   function display(state,text=''){
     el('Status').textContent=state;
+    el('Status').toggleAttribute('data-long',state.length>9);
     el('Caption').textContent=OrreryDemo.mask(text);
-    stop.hidden=state!=='Speaking';
-    play.hidden=!!live?.talk||!stop.hidden||!live?.ready;
-    dock.toggleAttribute('data-speaking',!stop.hidden);
+    speaking=state==='Speaking';
+    play.hidden=!!live?.talk||speaking||!live?.ready;
+    dock.toggleAttribute('data-speaking',speaking);
+    const label=speaking?'Interrupt reply':state==='Listening'?'Stop listening':'Stop voice';
+    stop.title=label;
+    stop.setAttribute('aria-label',label);
+    stop.setAttribute('data-tip',label);
+    if(stop.hasAttribute?.('aria-describedby'))window.OrreryTooltip?.show(stop);
   }
 
-  let curves;
   function meter(session,level){
     if(document.hidden)return;
     const quiet=reduced.matches||level<0.018;
@@ -168,8 +254,8 @@
     const levels=session.levels,ctx=wave.getContext('2d'),mid=wave.height/2;
     ctx.clearRect(0,0,wave.width,wave.height);
     ctx.strokeStyle=session.color;
-    ctx.lineWidth=2.6;
     if(quiet){
+      ctx.lineWidth=2.6;
       levels.fill(0);
       ctx.globalAlpha=0.38;
       ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(wave.width,mid);ctx.stroke();
@@ -177,19 +263,22 @@
     }
     const db=20*Math.log10(level);
     const x=Math.max(0,Math.min(1,(db+54)/48));
-    levels.copyWithin(0,1);
-    levels[levels.length-1]=x*x*(3-2*x);
-    curves??=Array.from({length:3},(_,j)=>Float32Array.from(levels,
-      (_,i)=>Math.sin(i*(.36+j*.09))*(.82-j*.1)));
-    for(let j=0;j<3;j++){
-      ctx.globalAlpha=[1,.54,.28][j];
-      ctx.beginPath();
-      for(let i=0;i<levels.length;i++){
-        const offset=levels[i]*curves[j][i]*mid;
-        ctx.lineTo(i*wave.width/(levels.length-1),mid+offset);
-      }
-      ctx.stroke();
+    const strength=x*x*(3-2*x);
+    // Start each utterance across the whole meter, even for a short syllable.
+    if(!levels[levels.length-1])levels.fill(strength);
+    else levels.copyWithin(0,1);
+    levels[levels.length-1]=strength;
+    const step=wave.width/levels.length;
+    ctx.lineWidth=step*.58;
+    ctx.lineCap='round';
+    ctx.globalAlpha=1;
+    ctx.beginPath();
+    for(let i=0;i<levels.length;i++){
+      const center=(i+.5)*step,offset=levels[i]*(mid-ctx.lineWidth/2);
+      ctx.moveTo(center,mid-offset);
+      ctx.lineTo(center,mid+offset);
     }
+    ctx.stroke();
   }
 
   function boundary(session,event,captured=false){
@@ -221,6 +310,7 @@
     session.speech=null;
     speech.queue.length=0;
     speech.source?.stop();
+    if(session.levels.at(-1))meter(session,0);
     boundary(session,'barge_in',captured);
     display('Listening');
     return true;
@@ -285,14 +375,12 @@
   function setFoldMode(talk){
     if(!bar||talk===!!refreshVoiceFold)return;
     if(talk){
-      el('Picker').before(wave);
       refreshVoiceFold=syncFold;
       for(const type of ['input','focus','blur'])promptInput.addEventListener(type,syncFold);
       watchReference=new MutationObserver(syncFold);
       watchReference.observe(bar,{attributes:true,attributeFilter:['class']});
       syncFold();
     }else{
-      el('Line').after(wave);
       watchReference.disconnect();
       for(const type of ['input','focus','blur'])promptInput.removeEventListener(type,syncFold);
       refreshVoiceFold=null;
@@ -321,7 +409,10 @@
     auto.hidden=talk;
     auto.setAttribute('aria-pressed','false');
     play.setAttribute('aria-pressed','false');
-    if(session)session.color=getComputedStyle(dock).color;
+    if(session){
+      session.color=getComputedStyle(dock).color;
+      if(session.levels.at(-1))meter(session,0);
+    }
   }
 
   function mode(session,target=null){
@@ -365,9 +456,9 @@
   function speechEvent(session,event){
     if(!session.playback||event.epoch!==undefined&&event.epoch!==session.epoch)return;
     switch(event.tts){
-      case 'install':showSetup('Install JA / EN voices · ~1.75 GB');break;
+      case 'install':showSetup('Install JA / EN voices · ~300–400 MB · includes Node.js');break;
       case 'ready':session.preparing=false;display('Listening');break;
-      case 'failed':fallback(session,'Local speech unavailable · Dictation');break;
+      case 'failed':fallback(session,session.machine?'Peer speech unavailable · Dictation':'Local speech unavailable · Dictation');break;
       case 'end':
         if(event.generation!==session.generation||!session.speech)return;
         if(session.speech.queue?.length){
@@ -383,6 +474,27 @@
     }
   }
 
+  // Capture pauses while a reply plays. Read the same 20 ms RMS from the decoded clip.
+  function playbackMeter(session,source){
+    const buffer=source.buffer;
+    if(!buffer.length||reduced.matches)return;
+    const samples=buffer.getChannelData(0),rate=buffer.sampleRate,start=session.context.currentTime;
+    let next=0;
+    function draw(){
+      if(live!==session||session.speech?.source!==source)return;
+      const index=Math.floor((session.context.currentTime-start)*rate);
+      if(index>=next){
+        const end=Math.min(samples.length,index+Math.round(rate*.02));
+        let sum=0;
+        for(let i=index;i<end;i++)sum+=samples[i]*samples[i];
+        meter(session,end>index?Math.sqrt(sum/(end-index)):0);
+        next=end;
+      }
+      if(!reduced.matches&&next<samples.length)requestAnimationFrame(draw);
+    }
+    draw();
+  }
+
   async function playSentence(session,data){
     const speech=session.speech;
     if(!speech||data.byteLength<5||new DataView(data).getUint32(0)!==session.generation)return;
@@ -395,11 +507,13 @@
       source.onended=()=>{
         if(session.speech!==speech||!valid(session))return;
         speech.source=null;
+        if(session.levels.at(-1))meter(session,0);
         session.node.port.postMessage({generation:session.generation,mode:'pause'});
         session.ws.send('tts:next');
       };
       display('Speaking');
       source.start();
+      playbackMeter(session,source);
       session.node.port.postMessage({generation:session.generation,mode:session.aec?'monitor':'peak',clip:++speech.clip});
     }catch{
       if(session.speech===speech&&live===session)fallback(session,'Playback unavailable · Dictation');
@@ -849,7 +963,7 @@
   }
 
   async function begin(cpu=false){
-    const session=live={target:null,abort:new AbortController(),generation:0,levels:new Float32Array(113)};
+    const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,levels:new Float32Array(22)};
     start.setAttribute('aria-pressed','true');
     start.title='Close voice';
     start.setAttribute('aria-label',start.title);
@@ -872,7 +986,7 @@
         echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
       if(!valid(session)){stream.getTracks().forEach(t=>t.stop());return;}
       session.stream=stream;
-      const timeout=()=>{if(live===session)close('Voice startup timed out · Retry or install models first');};
+      const timeout=()=>unavailable('Voice startup timed out · Retry or install models first');
       session.deadline=setTimeout(timeout,15000);
       const track=stream.getAudioTracks()[0];
       try{session.aec=track.getSettings?.()?.echoCancellation===true;}
@@ -888,22 +1002,33 @@
       stage='worklet';
       const node=session.node=new AudioWorkletNode(context,'voice-capture');
       stage='connection';
-      const ws=session.ws=new WebSocket('ws://'+location.host+'/voice/ws'+(cpu?'?profile=CPU-Light':''));
+      const ws=session.ws=new WebSocket(session.machine?voiceURL(session.machine,'ws'):
+        'ws://'+location.host+'/voice/ws'+(cpu?'?profile=CPU-Light':''));
+      function unavailable(reason){
+        if(live!==session)return;
+        if(!session.machine)return close(reason);
+        close();
+        showSetup(reason);
+        el('Proceed').hidden=true;
+      }
       ws.binaryType='arraybuffer';
       ws.onopen=()=>{
         if(live!==session)return;
         ws.send(ticket);
         ws.send('language:'+language);
       };
-      ws.onerror=()=>{if(live===session)close('Voice connection failed · Use text');};
-      ws.onclose=()=>{if(live===session)close('Voice unavailable · Use text');};
+      ws.onerror=()=>unavailable('Voice connection failed · Use text');
+      ws.onclose=()=>unavailable('Voice unavailable · Use text');
       ws.onmessage=({data})=>{
         if(!valid(session))return;
         if(data instanceof ArrayBuffer){void playSentence(session,data);return;}
         const event=JSON.parse(data);
+        if(session.machine&&(event.install||event.tts==='install'||event.restart_cpu)){
+          unavailable('Voice unavailable · Check models on peer');return;
+        }
         if(event.tts){speechEvent(session,event);return;}
-        if(event.error){close(event.error);return;}
-        if(event.details){
+        if(event.error){unavailable(event.error);return;}
+        if(!session.machine&&event.details){
           showDetails(event.details);
           el('Profile').textContent=event.details.profile;
         }
@@ -970,7 +1095,7 @@
           return;
         }
         if(session.speech)return;
-        if(ws.bufferedAmount>64000){close('Audio connection stalled');return;}
+        if(ws.bufferedAmount>64000){unavailable('Audio connection stalled');return;}
         if(data.preRoll){
           if(!session.confirming)return;
           session.confirming=false;
@@ -1036,7 +1161,11 @@
     Object.assign(session,{target,recipient:recipient(target),revision:promptRecipientRevision});
     auto.setAttribute('aria-pressed','true');
   };
-  el('Close').onclick=event=>{event.stopPropagation();close();};
+  stop.onclick=event=>{
+    event.stopPropagation();
+    if(speaking&&live)interrupt(live);
+    else close();
+  };
   dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))interrupt(live);};
   window.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true]'))return;

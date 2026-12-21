@@ -979,6 +979,9 @@ def _record_when_listening(app):
 
     def announce(message: str) -> None:
         _announce_listener(message)
+        bridge = app.get(STICKER_BRIDGE_KEY)
+        if bridge is not None:
+            bridge.remove_stale_descriptor()
         cockpit_service.write_service_record()
 
     return announce
@@ -4737,6 +4740,8 @@ def _validate_peer_relay_target(request: web.Request) -> tuple[str, str] | None:
 
 async def proxy_peer_relay(request: web.Request) -> web.Response:
     """Strictly allowlisted proxy from cockpit to dashboard /api/peer-relay."""
+    if request.headers.get("Upgrade"):
+        raise web.HTTPNotFound()
     target = _validate_peer_relay_target(request)
     if target is None:
         return web.json_response({"ok": False, "error": "not_found"}, status=404)
@@ -7542,8 +7547,11 @@ STICKER_NONCE_LIMIT = 512
 # "accepted": the app took the request; the Mac removes the card afterwards.
 STICKER_TRACE_RESULTS = {
     "hint-received": (), "close-enter": (), "recheck-closed": (),
-    "close-invoke": ("accepted", "error"), "scan-invoke": ("accepted",),
+    "close-invoke": ("accepted", "error", "unmatched", "deferred", "removed", "retry"),
+    "scan-invoke": ("accepted",),
     "reconcile-error": ("error",),
+    "emit-begin": (),
+    "emit-done": ("ok", "error"),
 }
 STICKER_WS_TYPES = frozenset({
     "sticker-sync", "sticker-trace",
@@ -7726,20 +7734,27 @@ class StickerBridge:
         self._sync_tasks = set()
         self._sync_enabled = False
         self._closed = False
-        self._remove_stale_descriptor()
 
-    def _remove_stale_descriptor(self) -> None:
+    def remove_stale_descriptor(self) -> None:
+        """Only a listener that bound this port can retire its previous descriptor."""
+        if self._mains:
+            return
         runtime = _sticker_private_dir(create=False)
         if runtime is None:
             return
         path = runtime / STICKER_BRIDGE_DESCRIPTOR
         try:
             info = os.lstat(path)
-        except OSError:
-            return
-        if stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode) and info.st_uid == os.getuid():
-            with contextlib.suppress(OSError):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                return
+            current = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(current, dict) and current.get("url") == self._descriptor_url():
                 path.unlink()
+        except (OSError, ValueError, RecursionError):
+            return
+
+    def _descriptor_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}{STICKER_BRIDGE_ROUTE}"
 
     @property
     def main_count(self) -> int:
@@ -7800,7 +7815,7 @@ class StickerBridge:
             "version": 1,
             "generation": self.generation,
             "secret": self.secret,
-            "url": f"http://127.0.0.1:{self.port}{STICKER_BRIDGE_ROUTE}",
+            "url": self._descriptor_url(),
         }
         if self._sync_enabled:
             payload["sync"] = 1
@@ -7860,7 +7875,9 @@ class StickerBridge:
         if len(self._mains) == 1:
             self.generation = secrets.token_hex(16)
             self.secret = secrets.token_hex(32)
-            if not self._write_descriptor():
+            published = self._write_descriptor()
+            _sticker_trace("descriptor", published=published, sync=self._sync_enabled)
+            if not published:
                 self.generation = None
                 self.secret = None
 
@@ -7936,6 +7953,9 @@ class StickerBridge:
         fields = dict(peer=_peer_tag(peer))
         if isinstance(result, str) and result in STICKER_TRACE_RESULTS[stage]:
             fields["result"] = result
+        ms = payload.get("ms")
+        if type(ms) is int and 0 <= ms <= 600000:
+            fields["ms"] = ms
         _sticker_trace("cockpit-" + stage, key, **fields)
 
     def mark_closed(self, key):
@@ -7978,17 +7998,21 @@ class StickerBridge:
         return "unknown"
 
     async def sync_request(self, peer, payload):
+        started = time.monotonic()
         try:
             raw = payload.get("sync")
             action = payload.get("action")
             operation_id = payload.get("operation_id")
             if action != "check" and (not isinstance(operation_id, str) or not re.fullmatch(
                     r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", operation_id)):
+                _sticker_trace("sync-dropped", None, peer=_peer_tag(peer), reason="invalid-operation-id")
                 return
             if not isinstance(raw, str) or len(raw) > 512 or action not in ("check", "reply", "dismiss"):
+                _sticker_trace("sync-dropped", None, peer=_peer_tag(peer), reason="invalid-shape")
                 return
             metadata = json.loads(raw, object_pairs_hook=_unique_fields)
             if not _sync_metadata(metadata):
+                _sticker_trace("sync-dropped", None, peer=_peer_tag(peer), reason="invalid-metadata")
                 return
             if self._mains != {peer}:
                 _sticker_trace("sync-refused", metadata["key"], peer=_peer_tag(peer), mains=len(self._mains))
@@ -7996,17 +8020,27 @@ class StickerBridge:
             # The Mac helper confirms a bridge delivery through its native
             # socket. Reuse only the still-active, already checked display.
             active = self._active
-            if (action == "check" and active and active.peer is peer and active.sync == metadata
-                    and _canonical(metadata["key"]) not in self._resolved):
+            fast = bool(action == "check" and active and active.peer is peer and active.sync == metadata
+                        and _canonical(metadata["key"]) not in self._resolved)
+            if fast:
                 status = "pending"
             else:
                 status = await self.sync(action, metadata, operation_id)
-            if status != "pending":  # Periodic rechecks of open cards stay quiet.
+            elapsed_ms = round((time.monotonic() - started) * 1000)
+            if fast:
                 _sticker_trace("sync-request", metadata["key"], peer=_peer_tag(peer),
-                               action=action, status=status)
+                               action=action, status=status, result="fast", ms=elapsed_ms)
+            elif status != "pending":  # Periodic rechecks of open cards stay quiet.
+                _sticker_trace("sync-request", metadata["key"], peer=_peer_tag(peer),
+                               action=action, status=status, ms=elapsed_ms)
             if peer in self._mains:
                 await peer.send_json(dict(type="sticker-sync-result", ticket=payload.get("ticket"), status=status))
-        except (ValueError, RecursionError, ConnectionError):
+            else:
+                _sticker_trace("sync-dropped", metadata["key"], peer=_peer_tag(peer),
+                               reason="main-gone", ms=elapsed_ms)
+        except (ValueError, RecursionError, ConnectionError) as error:
+            _sticker_trace("sync-dropped", None, peer=_peer_tag(peer),
+                           reason=type(error).__name__, ms=round((time.monotonic() - started) * 1000))
             return
 
     async def handle_ws(self, peer: WebSocketPeer, payload: dict) -> None:
@@ -8025,6 +8059,9 @@ class StickerBridge:
                 task = asyncio.create_task(self.sync_request(peer, payload))
                 self._sync_tasks.add(task)
                 task.add_done_callback(self._sync_tasks.discard)
+            else:
+                _sticker_trace("sync-dropped", None, peer=_peer_tag(peer),
+                               reason="task-limit", tasks=len(self._sync_tasks))
             return
         if kind == "sticker-probe-result":
             if not self._probe or payload.get("nonce") != self._probe[0]:
@@ -8121,6 +8158,8 @@ class StickerBridge:
             "question": body["question"],
             "detail": body["detail"],
         }
+        if "created" in body:
+            event["created"] = body["created"]
         if metadata:
             # Keep both Int64 fields out of JavaScript's floating-point JSON decoder.
             event["sync"] = _canonical(metadata)
@@ -8206,6 +8245,10 @@ async def sticker_display(request: web.Request) -> web.Response:
         fields.add("kind")
     else:
         fields.update({"sender", "request", "question", "detail"})
+        if "created" in body:
+            if type(body["created"]) is not int or not 0 < body["created"] <= 253402300799:
+                return web.json_response({"status": "invalid"})
+            fields.add("created")
         if "sync" in body:
             if not _sync_metadata(body["sync"]):
                 return web.json_response({"status": "invalid"})
@@ -8818,6 +8861,20 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/peer-snapshot", proxy_dashboard)
     app.router.add_get("/telemetry/peer-style", proxy_peer_style)
     app.router.add_post("/telemetry/peer-style", proxy_peer_style)
+    from voice_gateway import Gateway
+    voice = Gateway(request_from_own_page, app[BACKEND_ACTIVITY_KEY].prepare_websocket)
+    app.router.add_get("/voice/status", voice.connect, allow_head=False)
+
+    async def peer_voice(request):
+        machine = request.match_info["machine"]
+        tail = request.match_info["action"]
+        path = f"{machine}/voice/{tail}"
+        if (".." in machine or not PEER_RELAY_MACHINE_RE.fullmatch(machine)
+                or request.raw_path != PEER_RELAY_PREFIX + path or not request.headers.get("Upgrade")):
+            raise web.HTTPNotFound()
+        return await voice.connect(request, relay_url=f"{DASHBOARD_URL}/api/peer-relay/{path}")
+
+    app.router.add_get("/telemetry/peer-relay/{machine}/voice/{action:ws|status}", peer_voice, allow_head=False)
     app.router.add_get("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay, allow_head=True)
     app.router.add_post("/telemetry/peer-relay/{machine}/{tail:.+}", proxy_peer_relay)
     app.router.add_get("/telemetry/static/{name}", proxy_telemetry_static)
@@ -8835,8 +8892,6 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_route("*", "/api/{tail:.*}", proxy_dashboard_passthrough)
     app.router.add_route("*", "/assets/{tail:.*}", proxy_dashboard_passthrough)
     app.router.add_get("/portrait", proxy_dashboard_passthrough)
-    from voice_gateway import Gateway
-    voice = Gateway(request_from_own_page, app[BACKEND_ACTIVITY_KEY].prepare_websocket)
     app.router.add_post("/voice/session", voice.issue)
     app.router.add_get("/voice/ws", voice.connect)
     app.router.add_get("/ws", websocket_handler)

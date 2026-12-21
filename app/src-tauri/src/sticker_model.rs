@@ -191,6 +191,7 @@ pub struct StickerItem {
     pub color: Option<String>,
     pub event_id: Option<String>,
     pub event_time: Option<String>,
+    pub created: Option<i64>,
 }
 
 impl StickerItem {
@@ -209,6 +210,7 @@ impl StickerItem {
             "color": self.color,
             "eventID": self.event_id,
             "eventTime": self.event_time,
+            "created": self.created,
         })
     }
 }
@@ -250,7 +252,7 @@ fn validate_item(value: &Value) -> Result<StickerItem, String> {
     let object = value.as_object().ok_or("sticker item must be an object")?;
     let allowed = [
         "id", "text", "detail", "file", "forwardedFrom", "forwardedProvider",
-        "color", "eventID", "eventTime",
+        "color", "eventID", "eventTime", "created",
     ];
     if object.keys().any(|key| !allowed.contains(&key.as_str())) {
         return Err("unknown sticker item field".to_owned());
@@ -303,7 +305,13 @@ fn validate_item(value: &Value) -> Result<StickerItem, String> {
     if forwarded_from.is_some() && (file.is_some() || event_id.is_some() || event_time.is_some()) {
         return Err("forwarded stickers cannot have a file or Reader destination".to_owned());
     }
+    let created = match object.get("created") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_i64().filter(|n| (1..=253_402_300_799).contains(n))
+            .ok_or("invalid sticker creation time")?),
+    };
     Ok(StickerItem {
+        created,
         id: id.to_owned(),
         text: text.to_owned(),
         detail: detail.map(str::to_owned),
@@ -1209,6 +1217,20 @@ impl StickerStore {
         self.sessions.values()
     }
 
+    // Snapshot local IDs, not the sender's request IDs, before releasing the
+    // store lock to contact the webview. Legacy cards have no trusted key.
+    pub fn synced_cards(&self) -> Vec<(String, String, Value)> {
+        let mut cards = Vec::new();
+        for session in self.sessions() {
+            for item in &session.items {
+                if let Some(sync) = session.sync_for(&item.id) {
+                    cards.push((session.label.clone(), item.id.clone(), sync.clone()));
+                }
+            }
+        }
+        cards
+    }
+
     pub fn begin_show(
         &mut self,
         request: ShowRequest,
@@ -1826,6 +1848,18 @@ mod tests {
     }
 
     #[test]
+    fn creation_time_survives_pending_json_without_changing_reader_time() {
+        let mut item = request("q1", "Proceed?")["items"][0].clone();
+        assert_eq!(validate_item(&item).unwrap().created, None);
+        item["created"] = json!(1797809100);
+        let card = validate_item(&item).unwrap();
+        assert_eq!(card.created, Some(1797809100));
+        assert_eq!(validate_item(&card.to_json()).unwrap(), card);
+        item["created"] = json!(true);
+        assert!(validate_item(&item).is_err());
+    }
+
+    #[test]
     fn sync_requires_the_complete_key_and_int64_revision() {
         let sync = json!({"key":{"origin_instance":"example","request_id":"one","sender_id":i64::MAX},
                           "revision":i64::MAX});
@@ -1970,6 +2004,27 @@ mod tests {
         assert!(store.label_for_request("req-a").is_none());
         assert_eq!(store.finish_reply(&label, &key, "refused").unwrap().request_id, "req-b");
         assert!(store.begin_reply(&label, &key, "Retry").is_ok());
+    }
+
+    #[test]
+    fn synced_close_targets_only_the_remapped_card_in_a_mixed_stack() {
+        let mut store = StickerStore::new();
+        let legacy = validate_request(&request("legacy", "Same question")).unwrap();
+        let BeginShow::Created { label, .. } = store.begin_show(legacy, "fixture".into(), &monitors()).unwrap()
+            else { panic!("expected a new stack") };
+        let key = json!({"origin_instance":"desk","sender_id":i64::MAX,"request_id":"remote"});
+        let mut card = request("q1", "Same question");
+        card["sync"] = json!(json!({"key":key,"revision":1}).to_string());
+        store.begin_show(validate_request(&card).unwrap(), "fixture".into(), &monitors()).unwrap();
+        let cards = store.synced_cards();
+        assert_eq!(cards.len(), 1);
+        let (window, id, sync) = &cards[0];
+        assert_eq!(window, &label);
+        assert_eq!(id, "r2:0");
+        assert_eq!(sync["key"], key);
+        assert_eq!(store.close(window, Some(id)), CloseOutcome::RequestClosed { request_id:"q1".into() });
+        assert!(store.synced_cards().is_empty());
+        assert_eq!(store.session(window).unwrap().items[0].id, "q1");
     }
 
     #[test]

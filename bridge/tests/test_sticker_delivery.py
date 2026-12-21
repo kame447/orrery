@@ -118,6 +118,8 @@ def test_registration_descriptor_and_http_auth(monkeypatch, tmp_path, peer_id):
 
             # Browser-origin and wrong-key requests never reach the display path.
             body = signed_body(descriptor)
+            del body["mac"]
+            body = sign(descriptor, dict(body, created=1797809100))
             async with client.post("/telemetry/sticker/display", json=body,
                                    headers={"Origin": "http://127.0.0.1:8791"}) as resp:
                 assert resp.status == 403
@@ -137,6 +139,7 @@ def test_registration_descriptor_and_http_auth(monkeypatch, tmp_path, peer_id):
                     if event:
                         break
                 assert event["request"] == "req-1"
+                assert event["created"] == 1797809100
                 assert event["sender"] == {"name": "Example", "id": 12, "instance": "instance-1"}
                 assert not {"seconds", "expiresAt"} & set(event)
                 await app[ob.STICKER_BRIDGE_KEY].handle_ws(peer, {
@@ -263,7 +266,33 @@ def test_timeout_failure_and_two_mains(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_stale_descriptor_is_removed_at_startup(tmp_path, monkeypatch):
+def test_unbound_backend_preserves_registered_main(tmp_path, monkeypatch):
+    import orrery_backend as ob
+
+    monkeypatch.setenv("AGENTSTACK_HOME", str(tmp_path))
+    path = tmp_path / "runtime" / "sticker-bridge.json"
+
+    async def scenario():
+        owner = ob.StickerBridge(12345)
+        try:
+            await owner.register(FakePeer(), owner.mint_token())
+            published = read_descriptor(path)
+            assert published["sync"] == 1
+            # create_app also runs in tests and before a duplicate launch
+            # discovers the port is already in use.
+            other = ob.create_app("tmux", port=owner.port)
+            other[ob.STICKER_BRIDGE_KEY].close()
+            assert owner.main_count == 1 and path.exists()
+            assert read_descriptor(path) == published
+        finally:
+            owner.close()
+        assert not path.exists()
+
+    asyncio.run(scenario())
+
+
+def test_stale_descriptor_is_removed_only_after_binding_its_port(tmp_path, monkeypatch):
+    from aiohttp import web
     import orrery_backend as ob
 
     home = tmp_path / "home"
@@ -276,17 +305,25 @@ def test_stale_descriptor_is_removed_at_startup(tmp_path, monkeypatch):
                      encoding="utf-8")
     stale.chmod(0o600)
     monkeypatch.setenv("AGENTSTACK_HOME", str(home))
-    bridge = ob.StickerBridge(8791)
-    try:
-        assert not stale.exists()
-        # A symlink at the descriptor path is never followed or removed.
-        target = runtime / "target.json"
-        target.write_text("keep", encoding="utf-8")
-        stale.symlink_to(target)
-        ob.StickerBridge(8791)
-        assert stale.is_symlink() and target.exists()
-    finally:
-        bridge.close()
+    monkeypatch.setattr(ob.cockpit_service, "write_service_record", lambda: None)
+
+    def announce(port):
+        app = web.Application()
+        app[ob.STICKER_BRIDGE_KEY] = ob.StickerBridge(port)
+        return ob._record_when_listening(app)
+
+    listen = announce(8791)
+    assert stale.exists()
+    announce(12345)("listening")
+    assert stale.exists()
+    listen("listening")
+    assert not stale.exists()
+    # A symlink at the descriptor path is never followed or removed.
+    target = runtime / "target.json"
+    target.write_text("keep", encoding="utf-8")
+    stale.symlink_to(target)
+    announce(8791)("listening")
+    assert stale.is_symlink() and target.exists()
 
 
 def test_sticker_win_static_delivery(tmp_path, monkeypatch):
@@ -325,6 +362,23 @@ def test_sticker_win_static_delivery(tmp_path, monkeypatch):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
+
+
+def test_windows_sticker_creation_label():
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    source = (Path(__file__).parents[2] / "app/sticker-win/stickers.js").read_text()
+    start = source.index("function stickerCreatedLabel(")
+    subprocess.run(["node", "-e", source[start:source.index("function updateCardHeading(", start)] + """
+        const assert = require('node:assert/strict');
+        assert.equal(stickerCreatedLabel(1797809100), '12/21 08:25');
+        assert.equal(stickerCreatedLabel(0), '');
+        assert.equal(stickerCreatedLabel(undefined), '');
+        assert.equal(stickerCreatedLabel(null), '');
+    """], check=True)
 
 
 def test_cockpit_sticker_delivery_and_reply(monkeypatch):
@@ -398,7 +452,7 @@ const lastShow=()=>invokes.filter(([name])=>name==='sticker_show').at(-1)[1].req
   assert.equal(sent.at(-1).type,'sticker-show-failed');
   // Normal display captures the pin at presentation and acks with the Mail id.
   await receiveStickerDisplay({request:'r1',nonce:nonce('b'),
-    sender:{name:'Example',id:12,instance:'instance-a'},question:'Question?',detail:'Detail',seconds:600});
+    sender:{name:'Example',id:12,instance:'instance-a'},question:'Question?',detail:'Detail',created:1797809100,seconds:600});
   assert.equal(replyCalls[0].session,'Example');
   assert.equal(replyCalls[0].pin,undefined);
   const show=lastShow();
@@ -410,7 +464,7 @@ const lastShow=()=>invokes.filter(([name])=>name==='sticker_show').at(-1)[1].req
   assert.equal(show.face,'face-Example');
   const eventTime=show.items[0].eventTime;
   assert.equal(new Date(eventTime).toISOString(),eventTime);
-  assert.deepEqual(show.items,[{id:iid('b'),text:'Question?',detail:'Detail',eventID:'sticker:moment:v1',eventTime}]);
+  assert.deepEqual(show.items,[{id:iid('b'),text:'Question?',detail:'Detail',created:1797809100,eventID:'sticker:moment:v1',eventTime}]);
   assert.deepEqual(sent.at(-1),{type:'sticker-shown',request:'r1',nonce:nonce('b')});
   // Reply uses the display-scoped id and the pinned destination; attachments
   // are refused and keep the draft.
