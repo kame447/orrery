@@ -1,4 +1,6 @@
 """The approved PDF preview keeps its browsing context when the original Composer sends."""
+import json
+
 import pytest
 
 from test_conversation_review_regressions import cockpit, stable_roster
@@ -74,6 +76,54 @@ def test_pdf_and_conversation_stay_side_by_side_after_send(pdf_cockpit):
           const left=thread.getBoundingClientRect(),right=preview.getBoundingClientRect();
           const frame=preview.querySelector('iframe');
           Object.assign(pdfFixture,{frame,window:frame.contentWindow,src:frame.getAttribute('src')});
+          // Observe only the original synthetic iframe ancestry; distinguish moves
+          // from a still-disconnected panel without changing the send or wait.
+          const started=performance.now(),recent=[],originals=new Map();
+          const fixtureName='ReviewFixture',fixturePane='%901';
+          const owner=panes.get(fixturePane)?.readerOwner;
+          let firstRemoval=null,firstDetach=null;
+          function mark(checkpoint,records){
+            const ms=Math.round(performance.now()-started);
+            if(!firstRemoval)for(const {removedNodes} of records){
+              const removed=[...removedNodes].find(node=>originals.has(node));
+              if(removed){firstRemoval={checkpoint,part:originals.get(removed),ms};break;}
+            }
+            const row={checkpoint,ms,panelConnected:panel.isConnected,
+              previewConnected:preview.isConnected,frameConnected:frame.isConnected,
+              previewHidden:preview.hidden,pdfMode:preview.classList.contains('conversation-preview-pdf'),
+              activeFixture:activeSession()===fixtureName,
+              selectedFixturePane:selectedPaneBySession.get(fixtureName)===fixturePane,
+              sameFixtureOwner:owner!==undefined&&panes.get(fixturePane)?.readerOwner===owner,
+              readerEnabled:localStorage.getItem('oc-term-conversation-enabled')==='1',
+              split:splitVisible};
+            if(!firstDetach&&!row.frameConnected)firstDetach=row;
+            recent.push(row);
+            if(recent.length>12)recent.shift();
+          }
+          const observer=new MutationObserver(records=>mark('mutation',records));
+          for(let node=frame;node.parentNode;node=node.parentNode){
+            originals.set(node,node===frame?'iframe':node===preview?'preview':node===panel?'panel':'ancestor');
+            observer.observe(node.parentNode,{childList:true});
+          }
+          const before=event=>mark('before:'+event.type,observer.takeRecords());
+          const after=event=>mark('after:'+event.type,observer.takeRecords());
+          const events=['oc:stage-agent','oc:focus-agent','oc:agents','oc:prefs-changed',
+            'oc:reader-connection','oc:prompt-submitted','visibilitychange'];
+          const signals=[...events.map(name=>[document,name]),[window,'resize']];
+          for(const [target,name] of signals){
+            target.addEventListener(name,before,true);target.addEventListener(name,after);
+          }
+          mark('armed',[]);
+          pdfFixture.diagnostic=stop=>{
+            mark('ack',observer.takeRecords());
+            if(stop){
+              observer.disconnect();
+              for(const [target,name] of signals){
+                target.removeEventListener(name,before,true);target.removeEventListener(name,after);
+              }
+            }
+            return {firstRemoval,firstDetach,events:recent.slice()};
+          };
           return getComputedStyle(thread).visibility==='visible'&&left.width>280&&right.width>280&&
             left.right<=right.left+1&&Math.abs(left.top-right.top)<=1;
         })()""")
@@ -84,6 +134,7 @@ def test_pdf_and_conversation_stay_side_by_side_after_send(pdf_cockpit):
               const preview=document.querySelector('.conversation-preview');
               const frame=document.querySelector('.conversation-preview iframe');
               return {
+                diagnostic:pdfFixture.diagnostic(pdfFixture.sends===2),
                 sameFrame:frame===pdfFixture.frame,
                 sameWindow:Boolean(frame&&frame.contentWindow===pdfFixture.window),
                 sameSrc:Boolean(frame&&frame.getAttribute('src')===pdfFixture.src),
@@ -94,6 +145,8 @@ def test_pdf_and_conversation_stay_side_by_side_after_send(pdf_cockpit):
                 mediaError:preview?.querySelector('.conversation-preview-content')?.textContent.includes('Media playback unavailable.')??false,
               };
             })()""")
+        diagnostic = {'send': i, 'diagnostic': state.pop('diagnostic')}
+        print('pdf-detach-diagnostic ' + json.dumps(diagnostic, separators=(',', ':')))
         expected = {'sameFrame': True, 'sameWindow': True, 'sameSrc': True, 'metadataReads': 1}
         assert {key: state[key] for key in expected} == expected, f"PDF state after send {i}: {state}"
     assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [

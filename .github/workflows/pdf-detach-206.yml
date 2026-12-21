@@ -1,0 +1,200 @@
+name: PDF Reader detach diagnostic (#206)
+'on':
+  push:
+    branches: [diag/206-pdf-detach-7acf57c4]
+
+permissions:
+  contents: read
+
+jobs:
+  pdf-detach:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      BASE: 7acf57c40f311e4358539b13caf35732ea8a7bff
+      BASE_TREE: e16ba6a7166d6dd3b4ff4ae8a616c16284db6ec6
+      # Exact logging-only fixture vetted for this diagnostic.
+      FIXTURE_BLOB: 0e89c0802ad20e0b955eb66b92155cb2fef067da
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Assert the exact preview and reviewed fixture-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=bridge/tests/test_conversation_pdf_layout.py
+          [[ "$FIXTURE_BLOB" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-list --parents -n 1 HEAD)" == "$(git rev-parse HEAD) $BASE" ]]
+          [[ "$(git rev-parse "$BASE^{tree}")" == "$BASE_TREE" ]]
+          [[ "$(git rev-parse "$BASE:$fixture")" == a5047229701b7c5d4a5cbce8e593d2432b9135fb ]]
+          [[ "$(git rev-parse "HEAD:$fixture")" == "$FIXTURE_BLOB" ]]
+          [[ "$(git hash-object --no-filters "$fixture")" == "$FIXTURE_BLOB" ]]
+          diff -u <(printf '%s\n' .github/workflows/pdf-detach-206.yml "$fixture") \
+            <(git diff --name-only "$BASE" HEAD | LC_ALL=C sort)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare existing Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/pdf-detach-206"
+          mkdir -- "$work"
+          mkdir -- "$work"/{home,state,tmp,tmux,config,cache,data,runtime}
+          python -m venv "$work/venv"
+          env -i PATH=/usr/bin:/bin HOME="$work/home" \
+            "$work/venv/bin/python" -m pip --isolated --disable-pip-version-check \
+            install -r bridge/requirements.txt pytest
+      - name: One existing Chromium test in a loopback-only namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/pdf-detach-206"
+          [[ "$(id -u)" -ne 0 ]]
+          [[ -x /usr/bin/google-chrome && -x /usr/sbin/ip && ! -e "$RUNNER_TEMP/pdf-detach.xml" ]]
+          host_net=$(readlink /proc/self/ns/net); host_pid=$(readlink /proc/self/ns/pid)
+          sudo -n /usr/bin/unshare --net --pid --fork --mount-proc --kill-child=SIGKILL -- /bin/bash -c '
+            set -euo pipefail
+            /usr/sbin/ip link set dev lo up
+            net_ns=$(readlink /proc/self/ns/net); pid_ns=$(readlink /proc/self/ns/pid)
+            [[ "$net_ns" != "$1" && "$pid_ns" != "$2" && "$$" -eq 1 ]]
+            [[ "$pid_ns" == "$(readlink /proc/1/ns/pid)" ]]
+            [[ "$(/usr/sbin/ip -o link show | cut -d: -f2 | tr -d " ")" == lo ]]
+            [[ -z "$(/usr/sbin/ip -4 route show default)" && -z "$(/usr/sbin/ip -6 route show default)" ]]
+            shift 2
+            exec /usr/bin/setpriv --reuid "$1" --regid "$2" --clear-groups \
+              --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
+              /usr/bin/env -i PATH="$3/venv/bin:/usr/bin:/bin" LANG=C.UTF-8 \
+              HOME="$3/home" AGENTSTACK_HOME="$3/state" TMPDIR="$3/tmp" TMUX_TMPDIR="$3/tmux" \
+              XDG_CONFIG_HOME="$3/config" XDG_CACHE_HOME="$3/cache" XDG_DATA_HOME="$3/data" \
+              XDG_RUNTIME_DIR="$3/runtime" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+              ORRERY_TEST_BROWSER_BIN=/usr/bin/google-chrome ORRERY_TEST_CDP_TIMEOUT=60 \
+              /usr/bin/timeout --signal=TERM --kill-after=15s 135s /bin/bash -s -- "$4" "$5"
+          ' -- "$host_net" "$host_pid" "$(id -u)" "$(id -g)" "$work" \
+            "$GITHUB_WORKSPACE" "$RUNNER_TEMP/pdf-detach.xml" <<'ISOLATED'
+          set -euo pipefail
+          umask 077
+          O="$1"; report="$2"; raw="$TMPDIR/pdf-detach.raw.xml"
+          [[ "$(id -u)" -ne 0 ]]
+          "$ORRERY_TEST_BROWSER_BIN" --version
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if ! "$O/scripts/test-browser.sh" stop >"$TMPDIR/browser-stop.log" 2>&1; then
+              echo "Private browser cleanup unconfirmed." >&2
+              [[ "$rc" -ne 0 ]] || rc=1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 124' TERM
+          if ! cdp=$("$O/scripts/test-browser.sh" start 2>"$TMPDIR/browser-start.log"); then
+            echo "Private Chrome did not start under the required isolation." >&2; exit 1
+          fi
+          [[ "$cdp" =~ ^ORRERY_TEST_CDP_URL=http://127[.]0[.]0[.]1:[0-9]+$ ]]
+          ORRERY_TEST_CDP_URL="${cdp#*=}"
+          export ORRERY_TEST_CDP_URL ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
+          cd "$O/bridge"
+          node=tests/test_conversation_pdf_layout.py::test_pdf_and_conversation_stay_side_by_side_after_send
+          rc=0
+          python -m pytest -q -rs --tb=short -o junit_logging=system-out --junitxml="$raw" "$node" \
+            >"$TMPDIR/pytest.log" 2>&1 || rc=$?
+          projected=0
+          python - "$O/scripts/ci_reader_browser.py" "$raw" "$report" "$node" "$rc" <<'CHECK' || projected=$?
+          import json
+          from pathlib import Path
+          from runpy import run_path
+          from sys import argv
+          from xml.etree import ElementTree as ET
+
+          prefix = "pdf-detach-diagnostic "
+          events = ("oc:stage-agent", "oc:focus-agent", "oc:agents", "oc:prefs-changed",
+                    "oc:reader-connection", "oc:prompt-submitted", "visibilitychange", "resize")
+          checkpoints = {"armed", "ack", "mutation"} | {p + e for p in ("before:", "after:") for e in events}
+          parts = {"iframe", "preview", "panel", "ancestor"}
+          bits = {"panelConnected", "previewConnected", "frameConnected", "previewHidden", "pdfMode",
+                  "activeFixture", "selectedFixturePane", "sameFixtureOwner", "readerEnabled", "split"}
+
+          def require(ok):
+              if not ok:
+                  raise ValueError
+
+          def keys(value, expected):
+              require(type(value) is dict and value.keys() == expected)
+
+          def timing(row):
+              require(row["checkpoint"] in checkpoints and type(row["ms"]) is int and 0 <= row["ms"] <= 180000)
+
+          def state(row):
+              keys(row, {"checkpoint", "ms"} | bits)
+              timing(row)
+              require(all(type(row[key]) is bool for key in bits))
+
+          try:
+              with Path(argv[2]).open("rb") as stream:
+                  data = stream.read(65537)
+              require(len(data) <= 65536)
+              cases = list(ET.fromstring(data).iter("testcase"))
+              require(len(cases) == 1)
+              case = cases[0]
+              filename, name = argv[4].split("::")
+              classname = filename.removesuffix(".py").replace("/", ".")
+              require((case.get("classname"), case.get("name")) == (classname, name))
+              elapsed = float(case.get("time", ""))
+              require(0 <= elapsed <= 180)
+              outcomes = [item.tag for item in case if item.tag in {"failure", "error", "skipped"}]
+              require(len(outcomes) <= 1)
+              rows = []
+              for out in case.findall("system-out"):
+                  for line in (out.text or "").splitlines():
+                      if not line.startswith(prefix):
+                          continue
+                      entry = json.loads(line.removeprefix(prefix))
+                      keys(entry, {"send", "diagnostic"})
+                      require(type(entry["send"]) is int and entry["send"] == len(rows) + 1 <= 2)
+                      diag = entry["diagnostic"]
+                      keys(diag, {"firstRemoval", "firstDetach", "events"})
+                      removal = diag["firstRemoval"]
+                      if removal is not None:
+                          keys(removal, {"checkpoint", "part", "ms"})
+                          timing(removal)
+                          require(removal["part"] in parts)
+                      if diag["firstDetach"] is not None:
+                          state(diag["firstDetach"])
+                      require(type(diag["events"]) is list and len(diag["events"]) <= 12)
+                      for row in diag["events"]:
+                          state(row)
+                      rows.append(prefix + json.dumps(entry, sort_keys=True, separators=(",", ":")))
+              require(outcomes or len(rows) == 2)
+              outcome = outcomes[0] if outcomes else None
+              attrs = {key: str(int(outcome == tag)) for key, tag in
+                       {"failures": "failure", "errors": "error", "skipped": "skipped"}.items()}
+              suite = ET.Element("testsuite", name="pdf-detach-206", tests="1", time=f"{elapsed:.3f}", **attrs)
+              item = ET.SubElement(suite, "testcase", classname=classname, name=name, time=f"{elapsed:.3f}")
+              if outcome:
+                  ET.SubElement(item, outcome, message="PDF diagnostic " + outcome)
+              if rows:
+                  ET.SubElement(item, "system-out").text = "\n".join(rows) + "\n"
+              ET.ElementTree(suite).write(argv[3], encoding="utf-8", xml_declaration=True)
+              if argv[5] == "0":
+                  verify = run_path(argv[1])["verify_report"]
+                  verify.__globals__["TEST_IDS"] = (argv[4],)
+                  verify(Path(argv[3]))
+          except (OSError, ValueError, TypeError, KeyError, ET.ParseError):
+              raise SystemExit("PDF diagnostic report unavailable or not a named pass.") from None
+          CHECK
+          [[ "$rc" -eq 0 ]] || exit "$rc"
+          exit "$projected"
+          ISOLATED
+      - name: Upload only the projected JUnit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf-detach-206
+          path: ${{ runner.temp }}/pdf-detach.xml
+          if-no-files-found: error
+          retention-days: 7
