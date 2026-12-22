@@ -68,7 +68,7 @@ def test_reenabling_peer_preview_restores_an_unchanged_snapshot():
                       "requests": ["/telemetry/peer-snapshot", "/telemetry/peer-style", "/telemetry/peer-snapshot"]}
 
 
-def test_timer_waits_a_minute_only_while_the_dashboard_says_unconfigured():
+def test_timer_slows_only_while_the_dashboard_says_unconfigured():
     html = COCKPIT.read_text(encoding="utf-8")
     poll = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
     result = run_node("""
@@ -104,12 +104,17 @@ def test_timer_waits_a_minute_only_while_the_dashboard_says_unconfigured():
           await run(hinted, 220000, 225000);
           // Configuration added: seen at the 60 s read, then every 5 s.
           out.added = await run({configured:true, synthetic:false, machines:[]}, 225000, 295000);
+          // Returning to the tab at 1.8 s restarts the 5 s timer off its first phase.
+          peerPollUntil = 0; reply = hinted; requests.length = 0;
+          now = 400000; await pollPeerSnapshotOnTimer();
+          for (now = 406800; now <= 470000 && requests.length < 2; now += 5000) await pollPeerSnapshotOnTimer();
+          out.restarted = requests[1] - requests[0];
           console.log(JSON.stringify(out));
         })();
     """)
-    assert result == {"hinted": [0, 60000], "direct": [120000, 121000],
+    assert result == {"hinted": [0, 50000, 100000], "direct": [120000, 121000],
                       "older": [180000, 185000, 190000], "failed": [200000, 205000, 210000],
-                      "added": [280000, 285000, 290000]}
+                      "added": [270000, 275000, 280000, 285000, 290000], "restarted": 51800}
 
 
 def test_fixture_live_snapshot_swap_dedup_and_clear_fallback():

@@ -13105,9 +13105,9 @@ async function pollPeerSnapshot({force=false}={}){
       data=await response.json();
     }
     if(roleEpoch!==peerRoleEpoch)return false;
-    // Half a 5 s cycle early, so timer jitter cannot push the read past 60 s.
+    // Two 5 s cycles early: a tab return restarts the timer at another phase.
     if(seq===peerPollSeq&&data?.configured===false&&data.synthetic===false&&data.poll_after_ms===60000){
-      peerPollUntil=asked+57500;
+      peerPollUntil=asked+50000;
     }
     if(data&&data.configured===true){
       peerSnapshotConfigState='configured';
