@@ -163,15 +163,22 @@
     };
     const LOADS=['load','error','loadedmetadata'];
     LOADS.forEach(type=>list.addEventListener(type,loaded,true));
-    let shape='';
-    const reshaped=new ResizeObserver(()=>{
-      const next=scroll.clientWidth+' '+getComputedStyle(list).getPropertyValue('--conversation-text-size');
-      if(!scroll.clientWidth||next===shape)return;
-      shape=next;for(const row of list.children)remeasure(row);
+    // A remembered height holds for one width and text size only. When either changes, every row
+    // is drawn at once, before the reading position is restored, and rows are skipped again only
+    // after the shape has stayed the same for a while.
+    let shape='',settled=0;
+    const reshaped=new ResizeObserver(([{contentRect:{width}}])=>{
+      const next=width+' '+getComputedStyle(list).getPropertyValue('--conversation-text-size');
+      if(!width||next===shape)return;
+      const first=!shape;shape=next;
+      if(first)return;
+      for(const row of list.children){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
+      clearTimeout(settled);
+      settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
     });
     reshaped.observe(list);
     for(const row of list.children)near.observe(row);
-    return ()=>{near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
+    return ()=>{clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
       LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
   }
   function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
