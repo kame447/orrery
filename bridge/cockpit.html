@@ -11404,7 +11404,7 @@ function mountEffort(host,agent,compact){
   const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
     compact,disabled:!state.live,reason:effortReason(state),unobserved:state.unobserved,
     onChange:value=>{state.value=value;state.unobserved=false;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
-    onCommit:value=>commitEffort(state.name,value)});
+    onCommit:(value,repeat)=>commitEffort(state.name,value,repeat)});
   if(!view)return null;
   view.host=host;state.views.add(view);
   return view;
@@ -11414,7 +11414,7 @@ function effortExpected(agent){
     'created','running','category','program','session_action_revision'];
   return Object.fromEntries(fields.filter(field=>agent[field]!==undefined).map(field=>[field,agent[field]]));
 }
-async function commitEffort(name,value){
+async function commitEffort(name,value,repeat=false){
   const state=effortControllers.get(name);
   const peer=state?.peer||null;
   const agent=peer?null:currentAgentNamed(name);
@@ -11423,6 +11423,8 @@ async function commitEffort(name,value){
   // only when the release value differs from the last requested value, so a
   // drag sends once and a pending value can be reverted.
   // While a change is reserved, choosing the current value withdraws it.
+  // Without one, confirming the shown value again (repeat) sends nothing.
+  if(repeat&&!state.reserved)return;
   if(value===state.requested&&!state.requestedUnobserved&&!state.reserved)return;
   const previous=state.requested,previousUnobserved=state.requestedUnobserved;
   const remaining=(state.retryAt||0)-performance.now();
