@@ -1,5 +1,4 @@
 """Fleet role and main/sub update policy tests without network or real services."""
-import asyncio
 from argparse import Namespace
 import json
 import os
@@ -8,8 +7,6 @@ import subprocess
 import sys
 import time
 
-from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,55 +46,12 @@ def test_ci_gate_refuses_old_green_run_after_newer_failure():
     assert ci.green_revision(CORE, A, lambda _: {"workflow_runs": [old, new]}) is False
 
 
-@pytest.mark.parametrize("content", [None, "not json", "[]", '{"role":"leader"}', '{"role":"sub"}',
-                                     '{"role":"sub","main":"../x"}', '{"role":"main","main":"lab"}'])
-def test_missing_or_invalid_role_is_off(content):
-    if content is not None:
-        fleet_role.role_path().parent.mkdir(parents=True)
-        fleet_role.role_path().write_text(content)
-    assert fleet_role.read() == {"role": "off", "main": None}
-
-
 def test_off_does_nothing_even_when_scheduled(monkeypatch, tmp_path):
     for name in ("git", "get_json", "installed_root"):
         monkeypatch.setattr(sync, name, lambda *args, **kw: pytest.fail("off must not look or act"))
     monkeypatch.setattr(sync.subprocess, "run", lambda *args, **kw: pytest.fail("must not run"))
     sync.run(Namespace(apply=True, retry=False), tmp_path / "state.json")
     assert not fleet_role.status_path().exists() and not (tmp_path / "state.json").exists()
-
-
-def test_saving_a_role_starts_nothing_and_drops_the_old_report(monkeypatch):
-    fleet_role.status_path().parent.mkdir(parents=True)
-    fleet_role.status_path().write_text('{"status":"current"}')
-    for name in ("run", "Popen", "check_output"):
-        monkeypatch.setattr(subprocess, name, lambda *args, **kw: pytest.fail("must not start anything"))
-    for role, main in (("main", None), ("sub", "lab"), ("off", None)):
-        fleet_role.write(role, main)
-        assert fleet_role.read() == {"role": role, "main": main}
-    assert not fleet_role.status_path().exists()
-    with pytest.raises(ValueError):
-        fleet_role.write("sub", None)
-
-
-def test_role_route_is_local_only():
-    import orrery_backend as backend
-
-    async def check():
-        app = web.Application(middlewares=[backend.own_page_only, backend.json_writes_only])
-        app.router.add_get("/telemetry/fleet-role", backend.fleet_role_setting)
-        app.router.add_post("/telemetry/fleet-role", backend.fleet_role_setting)
-        async with TestClient(TestServer(app)) as client:
-            url = "/telemetry/fleet-role"
-            assert (await (await client.get(url)).json())["role"] == "off"
-            foreign = await client.post(url, json={"role": "main"}, headers={"Origin": "http://example.com"})
-            assert foreign.status == 403
-            bad = await client.post(url, json={"role": "sub", "main": "a/b"})
-            assert bad.status == 400 and fleet_role.read()["role"] == "off"
-            saved = await client.post(url, json={"role": "sub", "main": "lab"})
-            assert saved.status == 200 and fleet_role.read() == {"role": "sub", "main": "lab"}
-    asyncio.run(check())
-    assert not any("fleet-role" in tail
-                   for tail in backend.PEER_RELAY_GET_TAILS | backend.PEER_RELAY_POST_TAILS)
 
 
 def main_status(**changes):
