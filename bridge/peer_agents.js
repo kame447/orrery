@@ -2135,7 +2135,8 @@
     var pinBefore = null;
     if(unpinnedLocal && unpinnedLocal.parentNode){
       pinHost = unpinnedLocal.parentNode;
-      pinBefore = unpinnedLocal;
+      var groupHeader = unpinnedLocal.previousElementSibling;
+      pinBefore = groupHeader?.hasAttribute('data-roster-local-group-header') ? groupHeader : unpinnedLocal;
     }else{
       pinBefore = rosterEl.querySelector(':scope > [' + MACHINE_GROUP_ATTR + '="1"]') ||
         (beforeNode && beforeNode.parentNode === rosterEl ? beforeNode : null);
