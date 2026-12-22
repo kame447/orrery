@@ -100,6 +100,39 @@ jobs:
           tmux -V
       - name: Install Python dependencies
         run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+      - name: Read the same-owner Mail Node Reader fixture assets
+        uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: a22697252ba7618bac4b61cde14245c37669ce08
+          fetch-depth: 1
+          persist-credentials: false
+          path: .mail-node-reader-fixtures
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /dashboard/mail_node_reader.js
+            /dashboard/mail_node_reader.css
+      - name: Bind the verified Mail Node Reader assets to isolated browser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_root="$GITHUB_WORKSPACE/.mail-node-reader-fixtures"
+          fixture_tmp="$(realpath -e -- "$RUNNER_TEMP")"
+          cockpit_root="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          case "$fixture_tmp" in
+            "$cockpit_root"|"$cockpit_root"/*) exit 1 ;;
+          esac
+          source_root="$fixture_tmp/orrery-mail-node-fixtures"
+          asset_root="$fixture_tmp/orrery-mail-node-assets"
+          test ! -e "$source_root" && test ! -L "$source_root" || exit 1
+          mv -T -- "$checkout_root" "$source_root"
+          test "$(git -C "$source_root" rev-parse HEAD)" = a22697252ba7618bac4b61cde14245c37669ce08
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.js)" = 3ff69b3a29f803b9b858a1b5c8f5c124d05efa88
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.css)" = c4f0157a51b16ec384a8d40ad0ed75596d9a9088
+          PYTHONPATH="$GITHUB_WORKSPACE" python -c 'import shutil; from tools.browser_startup import find_chrome; chrome = find_chrome(); assert chrome and shutil.which(chrome), "isolated Chrome is unavailable"'
+          mkdir -- "$asset_root"
+          cp "$source_root/dashboard/mail_node_reader.js" "$source_root/dashboard/mail_node_reader.css" "$asset_root/"
+          printf 'ORRERY_TEST_MAIL_NODE_ASSETS=%s\n' "$asset_root" >> "$GITHUB_ENV"
       - name: Run assigned bridge files
         working-directory: bridge
         env:
