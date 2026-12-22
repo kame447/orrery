@@ -381,3 +381,144 @@ def test_mail_burst_shares_only_the_same_cursor_and_limit():
     run(scenario, dash)
     assert dash.asked.count("/api/messages-since?since=10&limit=40") == 2
     assert dash.asked_for("/api/messages-since") == 3
+
+
+def test_mail_watcher_health_shares_only_live_anonymous_reads(monkeypatch):
+    """Run the real route with stub transports; no sockets, user data or tokens."""
+    from contextlib import asynccontextmanager
+    from urllib.parse import urlsplit
+
+    from multidict import CIMultiDict
+
+    path = "/api/mail-watcher-health"
+    monkeypatch.setattr(ob, "DASHBOARD_URL", "http://127.0.0.1:8770")
+
+    async def scenario():
+        calls = []
+        responses = []
+        started, release = asyncio.Event(), asyncio.Event()
+        two_queries_started, release_queries = asyncio.Event(), asyncio.Event()
+
+        class InMemoryDashboard:
+            def __init__(self, app_id):
+                self.app_id = app_id
+
+            def get(self, url, **options):
+                return self.request("GET", url, **options)
+
+            @asynccontextmanager
+            async def request(self, method, url, **options):
+                parts = urlsplit(str(url))
+                assert (parts.scheme, parts.hostname, parts.port) == ("http", "127.0.0.1", 8770)
+                assert parts.path == path
+                owner = (options.get("headers") or {}).get("Authorization", "")
+                if owner:
+                    assert options.get("allow_redirects") is False
+                calls.append((self.app_id, method, parts.query, owner))
+                ticket = len(calls)
+                if ticket == 1:
+                    started.set()
+                    await release.wait()
+                if parts.query == "scope=fixture":
+                    if sum(query == parts.query for _, _, query, _ in calls) == 2:
+                        two_queries_started.set()
+                    await release_queries.wait()
+
+                async def read():
+                    return json.dumps({"ticket": ticket, "owner": owner, "app": self.app_id}).encode()
+
+                yield SimpleNamespace(
+                    status=403 if owner == "Bearer fixture-denied" else 200,
+                    headers={"Content-Type": "application/json", "Cache-Control": "max-age=60"},
+                    read=read,
+                )
+
+        def new_app(app_id):
+            return {
+                ob.HTTP_SESSION_KEY: InMemoryDashboard(app_id),
+                ob.PROXY_INFLIGHT_KEY: {},
+                ob.TMUX_BIN_KEY: "unused-fixture",
+            }
+
+        app, other_app = new_app("one"), new_app("two")
+
+        async def poll(app=app, *, method="GET", request_path=path, query="", headers=None, remote="127.0.0.1"):
+            host = "127.0.0.1:8791"
+            h = CIMultiDict({
+                "Host": host,
+                "Origin": "http://" + host,
+                "Sec-Fetch-Site": "same-origin",
+            })
+            h.update(headers or {})
+            req = SimpleNamespace(
+                app=app, method=method, path=request_path,
+                raw_path=request_path + ("?" + query if query else ""),
+                query_string=query, headers=h, host=host, remote=remote,
+                transport=SimpleNamespace(get_extra_info=lambda key: ("127.0.0.1", 8791) if key == "sockname" else None),
+                match_info={"tail": request_path.removeprefix("/network/")} if request_path.startswith("/network/") else {},
+            )
+            result = await ob.own_page_only(req, ob.proxy_dashboard_passthrough)
+            assert result.headers["Cache-Control"] == "no-store"
+            responses.append(result)
+            return result.status, json.loads(result.body)
+
+        pending = [asyncio.create_task(poll())]
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            pending.extend(asyncio.create_task(poll()) for _ in range(2))
+            await asyncio.sleep(0)
+            assert len(calls) == 1
+            # Same upstream path, distinct owner, scope, method, or app.
+            controls = asyncio.gather(
+                poll(headers={"Authorization": "Bearer fixture-a"}),
+                poll(headers={"Authorization": "Bearer fixture-b"}),
+                poll(headers={"Authorization": "Bearer fixture-denied"}),
+                poll(method="HEAD"),
+                poll(query="scope=fixture"),
+                poll(other_app),
+                poll(request_path="/network" + path),
+                poll(headers={"Cookie": "fixture=present"}),
+                poll(remote="192.0.2.1"),
+                poll(query="scope=fixture"),
+            )
+            try:
+                await asyncio.wait_for(two_queries_started.wait(), timeout=2)
+            finally:
+                release_queries.set()
+                isolated = await asyncio.wait_for(controls, timeout=2)
+            assert [status for status, _ in isolated] == [200, 200, 403] + [200] * 7
+            assert [body["owner"] for _, body in isolated[:3]] == [
+                "Bearer fixture-a", "Bearer fixture-b", "Bearer fixture-denied",
+            ]
+            assert isolated[5][1]["app"] == "two"
+            assert len({body["ticket"] for _, body in isolated}) == len(isolated)
+            assert all(body["ticket"] != 1 for _, body in isolated)
+            denied, _ = await poll(headers={
+                "Origin": "https://not-cockpit.invalid",
+                "Sec-Fetch-Site": "cross-site",
+            })
+            assert denied == 403 and len(calls) == 11
+
+            pending[1].cancel()
+            try:
+                await pending[1]
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise AssertionError("The cancelled waiter received a result")
+            assert not pending[0].done() and not pending[2].done()
+            release.set()
+
+            first, joined = await asyncio.wait_for(asyncio.gather(pending[0], pending[2]), timeout=2)
+            assert first == joined == (200, {"ticket": 1, "owner": "", "app": "one"})
+            shared_replies = [reply for reply in responses
+                              if reply.status == 200 and json.loads(reply.body).get("ticket") == 1]
+            assert len(shared_replies) == 2 and shared_replies[0] is not shared_replies[1]
+            assert all(reply.headers["Content-Type"] == "application/json" for reply in shared_replies)
+            assert await poll() == (200, {"ticket": 12, "owner": "", "app": "one"})
+            assert len(calls) == 12
+        finally:
+            release.set()
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(scenario())
