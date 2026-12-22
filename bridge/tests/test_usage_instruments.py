@@ -204,8 +204,14 @@ def test_mixed_freshness_prefers_current_and_marks_historical_windows(tour_brows
         fits:flags.every(flag=>flag.scrollWidth<=flag.clientWidth),
         neutral:getComputedStyle(bars[1].querySelector('b')).backgroundColor!==
           getComputedStyle(bars[0].querySelector('b')).backgroundColor};
+      const fable=usageData.providers.find(p=>p.provider==='claude').windows.find(w=>w.id==='model-fable');
+      fable.value_status='current';fable.remaining_percent=8;
+      renderUsagePill();renderUsagePopover();
+      reading.fableCurrent=[slot.querySelector('b').textContent,slot.title,pop.querySelector('.up-num').textContent];
       pop.hidePopover();return reading;
     })()""")
+    assert got['fableCurrent'][0] == '86%' and 'Fable' not in got['fableCurrent'][1]
+    assert got['fableCurrent'][2] == '8%'
     assert got['theme'] == theme and got['fits'] and got['neutral']
     assert got['pill'] == got['dial'] == '86%'
     assert got['bars'] == [['5h', '86%', '', True], ['Fable', '60%', 'Previous', True],
@@ -214,7 +220,7 @@ def test_mixed_freshness_prefers_current_and_marks_historical_windows(tour_brows
     assert 'previous value' in got['previousTitle'] and 'time-100' in got['previousTitle']
     assert 'reset' not in got['previousTitle'] and '0%' not in got['unknownTitle']
     assert 'current value unknown' in got['unknownTitle'] and 'time-80' in got['unknownTitle']
-    assert got['previousTitle'] in got['pillTitle'] and got['unknownTitle'] in got['pillTitle']
+    assert got['previousTitle'] not in got['pillTitle'] and got['unknownTitle'] in got['pillTitle']
 
 
 def test_only_previous_and_only_unknown_windows_are_distinct(tour_browser):
