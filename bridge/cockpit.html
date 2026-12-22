@@ -13041,6 +13041,12 @@ if(typeof document!=='undefined')document.getElementById?.('settingsPopover')?.a
   }
 });
 let lastPeerSnapshotRaw='',peerSnapshotPending=0,peerSnapshotCurrent=false;
+/* An unconfigured dashboard may answer poll_after_ms:60000. Only the timer
+   waits for it; every direct call still reads at once. */
+let peerPollSeq=0,peerPollUntil=0;
+function pollPeerSnapshotOnTimer(){
+  if(Date.now()>=peerPollUntil)return pollPeerSnapshot();
+}
 async function pollPeerSnapshot({force=false}={}){
   const fixture=window.OrreryPeerFixture;
   if(!fixture)return;
@@ -13057,6 +13063,8 @@ async function pollPeerSnapshot({force=false}={}){
   }
   peerSnapshotPending++;
   peerSnapshotCurrent=false;
+  const seq=++peerPollSeq,asked=Date.now();
+  peerPollUntil=0;
   try{
     const roleEpoch=peerRoleEpoch;
     const response=await fetch('/telemetry/peer-snapshot',{cache:'no-store'});
@@ -13097,6 +13105,10 @@ async function pollPeerSnapshot({force=false}={}){
       data=await response.json();
     }
     if(roleEpoch!==peerRoleEpoch)return false;
+    // Half a 5 s cycle early, so timer jitter cannot push the read past 60 s.
+    if(seq===peerPollSeq&&data?.configured===false&&data.synthetic===false&&data.poll_after_ms===60000){
+      peerPollUntil=asked+57500;
+    }
     if(data&&data.configured===true){
       peerSnapshotConfigState='configured';
       peerLatestSnapshot=data;
@@ -19983,7 +19995,7 @@ const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
 });
 const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
-const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshot,5000):null;
+const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
 const backendUpdatePoll=!soloSession&&typeof appInvoke==='function'&&appInvoke()
   ?startPoll(checkBackendUpdate,15000,{whileHidden:true,hiddenMs:60000}):null;

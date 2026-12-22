@@ -29,7 +29,7 @@ def test_backend_and_view_wiring():
     assert "/telemetry/peer-snapshot" in ob.COALESCED_ROUTES
     assert 'app.router.add_get("/telemetry/peer-snapshot", proxy_dashboard)' in BACKEND.read_text(encoding="utf-8")
     html, view = COCKPIT.read_text(encoding="utf-8"), ORRERY.read_text(encoding="utf-8")
-    assert "fetch('/telemetry/peer-snapshot'" in html and "startPoll(pollPeerSnapshot,5000)" in html
+    assert "fetch('/telemetry/peer-snapshot'" in html and "startPoll(pollPeerSnapshotOnTimer,5000)" in html
     assert "const isLiveRemote=isRemote&&agent.synthetic===false;" in view and "filterPeerGraphByDepth(snapshot,focusKey,miniNetworkDepth,fixture)" in view
 
 
@@ -66,6 +66,50 @@ def test_reenabling_peer_preview_restores_an_unchanged_snapshot():
     """)
     assert result == {"before": True, "off": False, "restored": True,
                       "requests": ["/telemetry/peer-snapshot", "/telemetry/peer-style", "/telemetry/peer-snapshot"]}
+
+
+def test_timer_waits_a_minute_only_while_the_dashboard_says_unconfigured():
+    html = COCKPIT.read_text(encoding="utf-8")
+    poll = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
+    result = run_node("""
+        globalThis.window = {OrreryPeerFixture: F};
+        globalThis.document = new EventTarget();
+        globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
+        let peerSnapshotRev = 0, now = 0, reply;
+        Date.now = () => now;
+        function syncPeerAgentsRoster() {}
+        function renderCrewCounts() {}
+        const requests = [];
+        const fetch = async () => {
+          requests.push(now);
+          return new Response(JSON.stringify(reply), {status: reply ? 200 : 503});
+        };
+    """ + poll + """
+        const empty = {configured:false, synthetic:false, machines:[]};
+        const hinted = {...empty, poll_after_ms:60000};
+        async function run(answer, from, to) {
+          reply = answer;
+          requests.length = 0;
+          for (now = from; now < to; now += 5000) await pollPeerSnapshotOnTimer();
+          return requests.slice();
+        }
+        (async () => {
+          const out = {};
+          out.hinted = await run(hinted, 0, 120000);
+          // A direct read (settings, tab toggle) does not wait for the deadline.
+          requests.length = 0; now = 120000; await pollPeerSnapshot(); now = 121000; await pollPeerSnapshot();
+          out.direct = requests.slice();
+          out.older = await run(empty, 180000, 195000);
+          out.failed = await run(null, 200000, 215000);
+          await run(hinted, 220000, 225000);
+          // Configuration added: seen at the 60 s read, then every 5 s.
+          out.added = await run({configured:true, synthetic:false, machines:[]}, 225000, 295000);
+          console.log(JSON.stringify(out));
+        })();
+    """)
+    assert result == {"hinted": [0, 60000], "direct": [120000, 121000],
+                      "older": [180000, 185000, 190000], "failed": [200000, 205000, 210000],
+                      "added": [280000, 285000, 290000]}
 
 
 def test_fixture_live_snapshot_swap_dedup_and_clear_fallback():
