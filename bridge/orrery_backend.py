@@ -42,6 +42,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 from local_model_makers import LOCAL_MAKER_ASSETS
 import cockpit_service
+import fleet_role
 
 # Manual and desktop launches can reach this entry point without the shell check.
 if __name__ == "__main__" and sys.version_info < (3, 11):
@@ -1216,6 +1217,21 @@ async def serve_prefs(request: web.Request) -> web.Response:
         if rotation is not None:
             rotation.configure(migrated)
         return _prefs_json(revision, migrated)
+
+
+async def fleet_role_setting(request: web.Request) -> web.Response:
+    """This machine's fleet sync role. Saving it starts nothing."""
+    if not request_from_own_page(request, strict_same_origin=True):
+        return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+    if request.method == "POST":
+        try:
+            body = await request.json()
+            fleet_role.write(body.get("role"), body.get("main"))
+        except (ValueError, TypeError, AttributeError):
+            return web.json_response({"ok": False, "error": "invalid_role"}, status=400)
+        except OSError:
+            return web.json_response({"ok": False, "error": "write_failed"}, status=500)
+    return web.json_response({"ok": True, **fleet_role.read()})
 
 
 async def update_prefs(request: web.Request) -> web.Response:
@@ -8832,6 +8848,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/usage", serve_usage)
     app.router.add_get("/telemetry/prefs", serve_prefs)
     app.router.add_put("/telemetry/prefs", update_prefs)
+    app.router.add_get("/telemetry/fleet-role", fleet_role_setting)
+    app.router.add_post("/telemetry/fleet-role", fleet_role_setting)
     app.router.add_get("/telemetry/browser-prefs", proxy_browser_prefs, allow_head=False)
     app.router.add_post("/telemetry/browser-prefs", proxy_browser_prefs)
     app.router.add_get("/telemetry/mail/recent", serve_mail_recent)
