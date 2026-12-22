@@ -51,6 +51,11 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True, timeout=30).strip()
 
 
+def uncommitted(path):
+    """Changed and untracked files, whatever the user's Git settings hide."""
+    return git(path, "status", "--porcelain", "--untracked-files=all")
+
+
 def repository(root, remote):
     if not REMOTE.fullmatch(remote):
         raise ValueError("invalid remote name")
@@ -289,7 +294,7 @@ def publish(args, root, telemetry, current, repositories):
     for path, remote, commit in checkouts:
         require_on_remote_master(path, remote, commit)
     # Last, so that work started during the checks above is seen.
-    if any(git(path, "status", "--porcelain") for path, _, _ in checkouts):
+    if any(uncommitted(path) for path, _, _ in checkouts):
         raise Deferred("local checkout has uncommitted changes")
     report(args, "current", current=current, target=current, repositories=repositories,
            running=args.status_running)
@@ -299,8 +304,7 @@ def publish(args, root, telemetry, current, repositories):
 def require_free(args, checkouts):
     """Asked last, right before something is installed or stopped."""
     require_idle(args.port)
-    # Porcelain status includes untracked files.
-    if any(git(path, "status", "--porcelain") for path in checkouts):
+    if any(uncommitted(path) for path in checkouts):
         raise Deferred("local checkout has uncommitted changes")
     if fleet_role.read() != args.role:
         raise RoleChanged("the fleet role changed during this run")

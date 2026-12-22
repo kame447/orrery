@@ -513,3 +513,11 @@ def test_only_the_start_is_retried_after_a_stop(tmp_path, monkeypatch, starts, f
     else:
         sync.restart_cockpit(args, tmp_path / "core", A)
     assert commands.count("stop") == 1 and commands.count("start") == len(starts)
+
+
+def test_untracked_files_count_even_when_git_is_told_to_hide_them(tmp_path):
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    subprocess.check_call(["git", "init", "-q", str(tmp_path)], env=env)
+    subprocess.check_call(["git", "-C", str(tmp_path), "config", "status.showUntrackedFiles", "no"], env=env)
+    (tmp_path / "work").write_text("unsaved")
+    assert sync.uncommitted(tmp_path)
