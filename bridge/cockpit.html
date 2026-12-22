@@ -12493,6 +12493,7 @@ async function pollMailStalls(){
    Only the parent map is built here; hues are assigned in pollAgents across the
    roots of the *visible* agents, so the small palette never collides on screen. */
 async function pollGraph(){
+  pollGraph.phaseEligible=false;
   // The topology projection skips expensive node details on the dashboard.
   if(graphTopologyKey&&
      (document.hidden||networkOverlay.classList.contains('on')))return;
@@ -12537,6 +12538,7 @@ async function pollGraph(){
     const edges=[...pairs.values()].sort((a,b)=>
       a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
     const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
+    pollGraph.phaseEligible=projection&&g.topology_only===true&&!g.degraded&&Date.now()>=graphTopologyRetryAt;
     if(key===graphTopologyKey)return;
     // A legacy roster row may get its parent from the graph even when the
     // roster body is unchanged and the number of parent links stays the same.
@@ -19943,7 +19945,7 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
       const every=document.hidden?Math.max(ms,hiddenMs):ms;
       const now=Date.now();
       let due=started+every;
-      if(!failed&&!document.hidden&&alignVisible?.()){
+      if(!failed&&!document.hidden&&alignVisible?.(due)){
         // Let independent tabs reach the bridge on the same tick and share
         // its in-flight read. A missed tick keeps the ordinary poll deadline.
         const aligned=Math.round(due/ms)*ms;
@@ -19973,7 +19975,12 @@ const agentsPoll=startPoll(pollAgents,3000,{
 });
 // a tab opened in the background still takes its first lineage, so the roster
 // it shows when brought forward has the right colours from the start
-const graphPoll=soloSession?null:startPoll(pollGraph,6000,{whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS});
+const GRAPH_POLL_MS=6000,GRAPH_MAX_EARLY_ALIGN_MS=1000;
+const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
+  whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS,
+  alignVisible:due=>pollGraph.phaseEligible&&!networkOverlay.classList.contains('on')&&
+    due%GRAPH_POLL_MS<=GRAPH_MAX_EARLY_ALIGN_MS,
+});
 const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
 const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshot,5000):null;
