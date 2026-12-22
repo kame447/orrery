@@ -2998,6 +2998,9 @@
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
         <div id="effortRow" hidden><div id="effortChoices"></div></div>
+        <div id="spawnSpeedField" hidden>
+          <select class="spawn-helper" id="spawnSpeed" aria-label="Speed" title="Speed. Faster tiers can use more of your usage limit."></select>
+        </div>
       </div>
     </section>
     <section class="spawn-sheet" id="spawnDirSheet" aria-label="Folder" hidden>
@@ -3184,6 +3187,7 @@ function buildSpawnPayload(values){
     ...(typeof source.url_key==='string'?{url_key:source.url_key}:{}),
     model:String(source.model||'').trim(),
     ...(String(source.effort||'').trim()?{effort:String(source.effort).trim()}:{}),
+    ...(source.service_tier?{service_tier:String(source.service_tier)}:{}),
     dir:String(source.dir||'').trim()||null,
     role:String(source.role||'').trim(),
     emoji:String(source.emoji||'').trim(),
@@ -14808,6 +14812,7 @@ const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
+const spawnSpeed=document.getElementById('spawnSpeed'),spawnSpeedField=document.getElementById('spawnSpeedField');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -14960,7 +14965,7 @@ function chooseSpawnMachine(slug){
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
     modelChoices.replaceChildren();effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
@@ -15051,7 +15056,7 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
   effortRow.hidden=!efforts.length;
@@ -16147,8 +16152,21 @@ function renderHarnesses(){
   const hasHelpers=helpers.some(h=>h.id!=='same'&&h.id!==model?.id);
   spawnHelper.disabled=!hasHelpers;document.getElementById('spawnHelperField').hidden=!hasHelpers;
   if([...spawnHelper.options].some(o=>o.value===previous))spawnHelper.value=previous;
-  renderSpawnTools();renderEfforts(p);renderSpawnModelChip();updateSpawnAvailability();
+  renderSpawnTools();renderEfforts(p);renderSpawnSpeed(p);renderSpawnModelChip();updateSpawnAvailability();
   if(spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnModelButton);
+}
+// Only tiers the catalog lists for this model. Another model, or a reopened
+// form, starts unspecified again: a faster tier is never carried over.
+function renderSpawnSpeed(provider){
+  const tiers=provider?.model_service_tiers?.[selModel]||[];
+  const key=JSON.stringify([selProvider,selModel]);
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.value:'';
+  spawnSpeed.dataset.model=key;
+  spawnSpeed.replaceChildren(...[{id:'',name:'default'},...tiers].map(tier=>{
+    const option=document.createElement('option');option.value=tier.id;option.textContent='Speed: '+tier.name;return option;
+  }));
+  if(tiers.some(tier=>tier.id===previous))spawnSpeed.value=previous;
+  spawnSpeedField.hidden=!tiers.length;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -16843,6 +16861,7 @@ function prepareSpawnForm(raw,task=''){
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
+  delete spawnSpeed.dataset.model;
   document.getElementById('spawnCodexAccount').value='';
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   spawnRole.value=spawnDraftText(draft?.role).slice(0,spawnRole.maxLength);
@@ -16941,6 +16960,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
+    service_tier:spawnSpeedField.hidden?null:spawnSpeed.value,
     dir,
   });
 }
