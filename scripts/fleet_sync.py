@@ -82,13 +82,21 @@ def read_state(path):
     return json.loads(path.read_text())
 
 
-def check_dashboard(port):
+def check_dashboard(port, commit=None):
     try:
         version = get_json(f"http://127.0.0.1:{port}/api/version")
     except (OSError, ValueError) as exc:
         raise Deferred("Telemetry dashboard is not answering") from exc
     if not isinstance(version, dict) or version.get("name") != "orrery-telemetry":
         raise Deferred("Telemetry dashboard identity could not be verified")
+    if commit is None:
+        return
+    # What the running process was installed from, not what its checkout holds now.
+    running = version.get("commit")
+    if not isinstance(running, str) or not COMMIT.fullmatch(running):
+        raise Deferred("running Telemetry version could not be verified")
+    if running != commit:
+        raise Deferred("running Telemetry is behind its installed revision")
 
 
 def installed_root():
@@ -100,7 +108,18 @@ def report(args, status, *, current=None, target=None, repositories=None, runnin
     """Machine-level public display data; never include local paths or raw errors."""
     if not args.apply:
         return
-    path = status_path()
+    with fleet_role.locked():
+        path = status_path()
+        role = fleet_role.read()
+        if role != getattr(args, "role", None):
+            # The role changed during this run: its result must not reappear.
+            if role["role"] == "off":
+                path.unlink(missing_ok=True)
+            return
+        write_report(path, status, current, target, repositories, running, reason)
+
+
+def write_report(path, status, current, target, repositories, running, reason):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         previous = read_state(path)
@@ -132,21 +151,25 @@ def publish(args, root, telemetry, current, repositories):
     """Main role: report what runs here, only when a sub could install it. Never updates."""
     checkouts = ((root, args.cockpit_remote, current["cockpit"]),
                  (telemetry, args.telemetry_remote, current["telemetry"]))
-    if any(git(path, "status", "--porcelain") for path, _, _ in checkouts):
-        raise Deferred("local checkout has uncommitted changes")
     args.status_running = local_health(args.port, root)["commit"]
     if args.status_running != current["cockpit"]:
         raise Deferred("existing cockpit update is not yet running")
-    check_dashboard(args.telemetry_port)
+    check_dashboard(args.telemetry_port, current["telemetry"])
     for path, remote, commit in checkouts:
         require_on_remote_master(path, remote, commit)
+    # Last, so that work started during the checks above is seen.
+    if any(git(path, "status", "--porcelain") for path, _, _ in checkouts):
+        raise Deferred("local checkout has uncommitted changes")
     report(args, "current", current=current, target=current, repositories=repositories,
            running=args.status_running)
     print("Main machine version:", json.dumps(current))
 
 
 def run(args):
-    if fleet_role.read()["role"] != "main":
+    args.role = fleet_role.read()
+    if args.role["role"] != "main":
+        if args.apply and args.role["role"] == "off":
+            status_path().unlink(missing_ok=True)
         print("This machine is not the fleet main; nothing to report.")
         return
     root = args.cockpit_root.resolve()
