@@ -55,7 +55,7 @@ def test_off_does_nothing_even_when_scheduled(monkeypatch, tmp_path):
 
 
 def main_status(**changes):
-    return {"schema": 1, "status": "current", "checked_at": int(time.time()), "running_cockpit": A,
+    return {"schema": 1, "role": "main", "status": "current", "checked_at": int(time.time()), "running_cockpit": A,
             "installed": {"cockpit": A, "telemetry": B}, "released": {"cockpit": A, "telemetry": B},
             "repositories": dict(REPOSITORIES), "reason": None, **changes}
 
@@ -132,6 +132,9 @@ def test_sub_takes_only_two_commits_from_the_main(tmp_path, monkeypatch):
     ({"checked_at": int(time.time()) + 3600}, "no fresh status"),
     ({"checked_at": "now"}, "no fresh status"),
     ({"schema": 2}, "no fresh status"),
+    ({"role": "sub"}, "does not report that it is the main"),
+    ({"role": "off"}, "does not report that it is the main"),
+    ({"role": None}, "does not report that it is the main"),
 ])
 def test_sub_ignores_a_main_that_is_stale_or_not_ready(tmp_path, monkeypatch, changes, reason):
     args, calls = machine(monkeypatch, tmp_path, status={"fleet_sync": main_status(**changes)})
@@ -396,27 +399,33 @@ def test_switching_off_during_the_checks_starts_no_update(tmp_path, monkeypatch)
         fleet_role.write("off")
         return True
     monkeypatch.setattr(sync, "green_revision", switched_off)
-    sync.run(args, tmp_path / "state.json")
-    assert calls.installs == [] and not (tmp_path / "state.json").exists()
+    refused(args, tmp_path, "role changed")
+    assert calls.installs == []
     assert not fleet_role.status_path().exists()
 
 
-@pytest.mark.parametrize("running, installs", [(B, 0), (D, 1), (None, 1)])
-def test_sub_at_the_main_commits_still_checks_the_running_dashboard(tmp_path, monkeypatch, running, installs):
+@pytest.mark.parametrize("running, installs", [(B, 0), (D, 1), (None, 0)])
+@pytest.mark.parametrize("recorded", [True, False])
+def test_sub_at_the_main_commits_still_checks_the_running_dashboard(
+        tmp_path, monkeypatch, running, installs, recorded):
     args, calls = machine(monkeypatch, tmp_path, exit_code=3)
     pair = {"cockpit": A, "telemetry": B}
     monkeypatch.setattr(sync, "git", lambda path, *a: "" if a[0] == "status"
                         else (A if path.name == "core" else B))
     monkeypatch.setattr(sync, "local_health", lambda *a: {"commit": A})
     state = tmp_path / "state.json"
-    sync.write_state(state, status="current", target=pair, previous=pair)
+    if recorded:
+        sync.write_state(state, status="current", target=pair, previous=pair)
     calls.dashboard = running
-    if installs:
+    if running is None:
+        with pytest.raises(sync.Deferred, match="update this machine manually once"):
+            sync.run(args, state)
+    elif installs or not recorded:
         with pytest.raises(sync.Deferred, match="before anything was changed"):
             sync.run(args, state)
     else:
         sync.run(args, state)
-    assert len(calls.installs) == installs
+    assert len(calls.installs) == (0 if running is None else 1 if installs or not recorded else 0)
 
 
 def test_ci_is_required_for_both_commits_even_when_one_is_unchanged(tmp_path, monkeypatch):
@@ -445,3 +454,62 @@ def test_work_that_appears_while_waiting_for_ci_stops_the_update(tmp_path, monke
     monkeypatch.setattr(sync, "green_revision", waiting)
     refused(args, tmp_path, reason)
     assert calls.installs == []
+
+
+def test_every_report_says_the_role_it_was_written_under(tmp_path, monkeypatch):
+    args, _ = machine(monkeypatch, tmp_path, role="main")
+    monkeypatch.setattr(sync, "require_on_remote_master", lambda *a: None)
+    sync.run(args, tmp_path / "state.json")
+    assert json.loads(fleet_role.status_path().read_text())["role"] == "main"
+
+
+def restarting(monkeypatch, tmp_path, *, loads=0, starts=(0,), switch_off=False):
+    """A systemd restart whose old cockpit runs until it is stopped."""
+    args, _ = machine(monkeypatch, tmp_path)
+    args.restart, args.role = "systemd", fleet_role.read()
+    commands, running, results = [], [C], list(starts)
+    monkeypatch.setattr(sync.sys, "platform", "linux")
+    monkeypatch.setattr(sync.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(sync, "local_health",
+                        lambda *a: {"commit": running[0], "boot": "1", "runtime": {}})
+
+    def run(command, **kwargs):
+        step = "load" if command[1] == "-c" else command[2]
+        commands.append(step)
+        if step == "cat" and switch_off:
+            fleet_role.write("off")
+        if step == "stop":
+            running[0] = None
+            return subprocess.CompletedProcess(command, 0, stdout='{"state":"stopped"}')
+        if step == "start":
+            if results.pop(0):
+                raise subprocess.CalledProcessError(1, command)
+            running[0] = A
+        return subprocess.CompletedProcess(command, loads if step == "load" else 0)
+    monkeypatch.setattr(sync.subprocess, "run", run)
+    return args, commands
+
+
+def test_a_cockpit_that_cannot_load_leaves_the_old_one_running(tmp_path, monkeypatch):
+    args, commands = restarting(monkeypatch, tmp_path, loads=1)
+    with pytest.raises(sync.Deferred, match="cannot start"):
+        sync.restart_cockpit(args, tmp_path / "core", A)
+    assert commands == ["cat", "load"]
+
+
+def test_switching_off_before_the_stop_keeps_the_cockpit(tmp_path, monkeypatch):
+    args, commands = restarting(monkeypatch, tmp_path, switch_off=True)
+    with pytest.raises(sync.RoleChanged):
+        sync.restart_cockpit(args, tmp_path / "core", A)
+    assert "stop" not in commands
+
+
+@pytest.mark.parametrize("starts, fails", [((1, 0), False), ((1, 1, 1), True)])
+def test_only_the_start_is_retried_after_a_stop(tmp_path, monkeypatch, starts, fails):
+    args, commands = restarting(monkeypatch, tmp_path, starts=starts)
+    if fails:
+        with pytest.raises(RuntimeError, match="did not start"):
+            sync.restart_cockpit(args, tmp_path / "core", A)
+    else:
+        sync.restart_cockpit(args, tmp_path / "core", A)
+    assert commands.count("stop") == 1 and commands.count("start") == len(starts)

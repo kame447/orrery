@@ -35,10 +35,16 @@ UPDATE_REFUSED = 3
 RESIDENT_PROGRAMS = ("orrery-muse", "orrery-dot")
 # The main reports every cycle (5 minutes); older reports are not followed.
 MAIN_STATUS_MAX_AGE = 900
+# systemctl start is tried this often before the restart counts as failed.
+START_ATTEMPTS = 3
 
 
 class Deferred(Exception):
     pass
+
+
+class RoleChanged(Deferred):
+    """The operator changed the role during this run. Never part of a report."""
 
 
 def git(root, *args):
@@ -83,6 +89,9 @@ def main_target(port, peer, repositories):
             or type(status.get("checked_at")) is not int
             or not -120 <= time.time() - status["checked_at"] <= MAIN_STATUS_MAX_AGE):
         raise Deferred("main machine has no fresh status")
+    # A sub also reports what it runs; only a machine set as main is followed.
+    if status.get("role") != "main":
+        raise Deferred("main machine does not report that it is the main")
     installed = commit_pair(status.get("installed"))
     if (status.get("status") != "current" or installed is None
             or commit_pair(status.get("released")) != installed
@@ -165,14 +174,16 @@ def check_dashboard(port, commit=None):
         raise Deferred("Telemetry dashboard is not answering") from exc
     if not isinstance(version, dict) or version.get("name") != "orrery-telemetry":
         raise Deferred("Telemetry dashboard identity could not be verified")
-    if commit is None:
-        return
     # What the running process was installed from, not what its checkout holds now.
     running = version.get("commit")
     if not isinstance(running, str) or not COMMIT.fullmatch(running):
-        raise Deferred("running Telemetry version could not be verified")
-    if running != commit:
-        raise Deferred("running Telemetry is behind its installed revision")
+        running = None
+    if commit is not None:
+        if running is None:
+            raise Deferred("running Telemetry version could not be verified")
+        if running != commit:
+            raise Deferred("running Telemetry is behind its installed revision")
+    return running
 
 
 def restart_cockpit(args, root, commit):
@@ -189,24 +200,45 @@ def restart_cockpit(args, root, commit):
     if subprocess.run(["systemctl", "--user", "cat", "orrery-cockpit.service"],
                       capture_output=True, timeout=30).returncode:
         raise Deferred("orrery-cockpit.service is not installed; restart the cockpit manually")
+    # Load the new backend without starting it: missing interpreter or
+    # packages and syntax errors show up while the old one still runs.
+    python = str(root / "bridge/.venv/bin/python")
+    try:
+        loads = subprocess.run(
+            [python, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import orrery_backend",
+             str(root / "bridge")], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        loads = False
+    if not loads:
+        raise Deferred("the new cockpit cannot start; fix it and restart manually")
+    require_free(args, (root, installed_root()))
     # Use the same guarded lifecycle operation as the desktop. Never kill an
     # agent or bypass the guard when its boot identity or operations changed.
     result = subprocess.run(
-        [str(root / "bridge/.venv/bin/python"), str(root / "bridge/backend_lifecycle.py"),
+        [python, str(root / "bridge/backend_lifecycle.py"),
          "stop", str(args.port), json.dumps(health["runtime"]), health["boot"], commit, "automatic"],
         capture_output=True, text=True, check=True, timeout=60)
     status = json.loads(result.stdout)
     if status.get("state") != "stopped":
         raise Deferred("cockpit restart guard returned " + str(status.get("state")))
-    subprocess.run(["systemctl", "--user", "start", "orrery-cockpit.service"], check=True, timeout=60)
-    for _ in range(20):
+    error = "cockpit did not report the selected revision after restart"
+    for attempt in range(START_ATTEMPTS):
+        if attempt:
+            time.sleep(10)
         try:
-            if local_health(args.port, root)["commit"] == commit:
-                return
-        except Deferred:
-            pass
-        time.sleep(1)
-    raise RuntimeError("cockpit did not report the selected revision after restart")
+            subprocess.run(["systemctl", "--user", "start", "orrery-cockpit.service"],
+                           check=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as exc:
+            error = f"cockpit did not start: {exc}"
+            continue
+        for _ in range(20):
+            try:
+                if local_health(args.port, root)["commit"] == commit:
+                    return
+            except Deferred:
+                pass
+            time.sleep(1)
+    raise RuntimeError(error)
 
 
 def installed_root():
@@ -226,10 +258,10 @@ def report(args, status, *, current=None, target=None, repositories=None, runnin
             if role["role"] == "off":
                 path.unlink(missing_ok=True)
             return
-        write_report(path, status, current, target, repositories, running, reason)
+        write_report(path, status, role["role"], current, target, repositories, running, reason)
 
 
-def write_report(path, status, current, target, repositories, running, reason):
+def write_report(path, status, role, current, target, repositories, running, reason):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         previous = read_state(path)
@@ -237,7 +269,7 @@ def write_report(path, status, current, target, repositories, running, reason):
         previous = {}
     if not isinstance(previous, dict):
         previous = {}
-    data = {"schema": 1, "status": status, "checked_at": int(time.time()),
+    data = {"schema": 1, "status": status, "role": role, "checked_at": int(time.time()),
             "installed": current if current is not None else previous.get("installed"),
             "released": target if target is not None else previous.get("released"),
             "running_cockpit": running,
@@ -264,10 +296,14 @@ def publish(args, root, telemetry, current, repositories):
     print("Main machine version:", json.dumps(current))
 
 
-def require_free(port, checkouts):
-    require_idle(port)
+def require_free(args, checkouts):
+    """Asked last, right before something is installed or stopped."""
+    require_idle(args.port)
+    # Porcelain status includes untracked files.
     if any(git(path, "status", "--porcelain") for path in checkouts):
         raise Deferred("local checkout has uncommitted changes")
+    if fleet_role.read() != args.role:
+        raise RoleChanged("the fleet role changed during this run")
 
 
 def run(args, state_path):
@@ -325,13 +361,9 @@ def run(args, state_path):
         if args.status_running != target["cockpit"]:
             write_state(state_path, status="pending_restart", target=target, previous=state.get("previous", current))
             raise Deferred("running cockpit is behind its installed revision")
-        try:
-            check_dashboard(args.telemetry_port, target["telemetry"])
-        except Deferred:
-            # The checkout is there but the running dashboard is not: install
-            # again below, under the same idle and CI conditions.
-            check_dashboard(args.telemetry_port)
-        else:
+        # A dashboard behind its checkout is installed again below, under the
+        # same idle and CI conditions as any update.
+        if check_dashboard(args.telemetry_port) == target["telemetry"]:
             report(args, "current", current=current, target=target, repositories=repositories,
                    running=args.status_running)
             return
@@ -339,14 +371,12 @@ def run(args, state_path):
     args.status_running = health["commit"]
     if health["commit"] != current["cockpit"]:
         raise Deferred("existing cockpit update is not yet running")
-    require_free(args.port, (root, telemetry))
-    check_dashboard(args.telemetry_port)
+    require_free(args, (root, telemetry))
+    if check_dashboard(args.telemetry_port) is None and current == target:
+        raise Deferred("running Telemetry version is unknown; update this machine manually once")
     require_green(repositories, target)
-    # Waiting for CI takes time: agents or work may have appeared meanwhile.
-    require_free(args.port, (root, telemetry))
-    if fleet_role.read() != role:
-        print("The fleet role changed during this run; no update started.")
-        return
+    # Waiting for CI takes time: ask again, with nothing slow before the update.
+    require_free(args, (root, telemetry))
     update = ["/bin/bash", str(ROOT / "scripts/update.sh"), "--mail", "keep",
               "--cockpit-commit", target["cockpit"], "--telemetry-commit", target["telemetry"],
               "--cockpit-remote", args.cockpit_remote, "--telemetry-remote", args.telemetry_remote]
