@@ -803,11 +803,15 @@
   .agent-detail-notify-status{color:var(--ink-dim);font:10px var(--mono)}
   .agent-detail-notify-help{display:block;margin-top:6px;color:var(--ink-dim);font:10px var(--mono)}
   .agent-detail-notify-row{margin-top:6px;color:var(--ink);font:11px var(--mono)}
-  .agent-detail-notify-row button{flex:none;min-width:40px;padding:3px 7px;border:1px solid var(--hair);
+  .agent-detail-notify-row button,.agent-detail-effort-reservation button{flex:none;min-width:40px;padding:3px 7px;border:1px solid var(--hair);
     border-radius:6px;color:var(--ink-dim);background:var(--panel);font:10px var(--mono);cursor:pointer}
   .agent-detail-notify-row button[aria-pressed="true"]{color:var(--amber);border-color:var(--amber)}
   .agent-detail-notify-row button[aria-disabled="true"]{opacity:.65;cursor:default}
-  .agent-detail-notify-row button:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
+  .agent-detail-notify-row button:focus-visible,.agent-detail-effort-reservation button:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
+  /* A held change: its own line under the effort row, text in the value column. */
+  .agent-detail-effort-reservation{flex:1 0 100%;font-family:var(--rail-sans)}
+  .agent-detail-effort-reservation button{margin-inline-start:6px}
+  .agent-detail-effort-reservation button:hover{background:var(--rail-selection);color:var(--amber)}
   .agent-detail-observed{
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
     border-color:var(--hair);background:var(--panel-2);
@@ -878,7 +882,7 @@
   .agent-detail[data-mini-dock] .agent-detail-meta + .agent-detail-permissions{border-top:1px solid var(--hair)}
   /* The effort row has only an icon in the label column; give its control
      the rest of the narrow dock so the compact slider cannot overflow. */
-  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort{
+  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > :is(.agent-detail-effort,.agent-detail-effort-reservation){
     grid-template-columns:auto minmax(0,1fr);
   }
   .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort .effort-orbit{min-width:0}
@@ -10419,7 +10423,7 @@ function agentDetailEffortReservation(detail){
     :state==='sent'?`${value} sent, not confirmed yet`
     :`${value} ${state==='cancelled'?'cancelled':state==='failed'?'not applied':'not confirmed'}${error?': '+error:''}`;
   return `<div class="agent-detail-item agent-detail-effort-reservation" role="status">
-    ${agentDetailIcon('effort')}<span class="agent-detail-value">${esc(message)}${state==='reserved'
+    <span class="agent-detail-icon" aria-hidden="true"></span><span class="agent-detail-value">${esc(message)}${state==='reserved'
       ?' <button type="button" data-effort-withdraw>Cancel</button>':''}</span></div>`;
 }
 function agentDetailHTML(detail,mini=false){
