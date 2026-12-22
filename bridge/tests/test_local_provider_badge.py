@@ -5,6 +5,10 @@ seat translation is omitted: node placement animates independently of badges.
 """
 import json
 from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
 
 from test_cockpit_tour import tour_browser
 
@@ -272,3 +276,78 @@ def test_picker_models_use_local_maker_badges(tour_browser):
         assert row['model'] == model
         assert row['title'] == maker + ' · Local'
         assert row['src'] == 'cockpit-assets/' + asset + '.svg'
+
+
+def test_only_verified_external_mcp_gets_the_chatgpt_label_without_a_browser():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node not installed')
+    bridge = Path(__file__).resolve().parents[1]
+    cockpit = (bridge / 'cockpit.html').read_text(encoding='utf-8')
+    view = (bridge / 'orrery_view.js').read_text(encoding='utf-8')
+
+    def chunk(source, start, end):
+        begin = source.index(start)
+        return source[begin:source.index(end, begin)]
+
+    # Execute the checkout's projection and badge helpers, never substitute a patch.
+    helpers = '\n'.join((
+        chunk(cockpit, 'const OPENCODE_LOGO=', 'const USAGE_LOGO='),
+        chunk(cockpit, 'const ENG={', 'function paneHeadingModel('),
+        chunk(view, 'function graphAgents(', 'function activateAgent('),
+        chunk(view, 'function drawProviderBadge(', 'function drawAgentCaption('),
+        chunk(view, 'function syncMailHistory(', "document.addEventListener('oc:mail-node-capability',"),
+    ))
+    fixture = """
+const instance='00000000-0000-4000-8000-000000000007';
+const row=(name,id,fields={})=>({name,node_kind:'external_mcp',mail_instance_id:instance,mail_agent_id:id,...fields});
+const nodes=[row('Same',7,{provider:'openai'}),row('Generic',8),row('Unknown',9,{provider:'unknown'}),
+  row('Unbound',0,{provider:'openai'})];
+const live=[{name:'Same',provider:'openai',program:'codex'},{name:'Dot',provider:'dot',program:'orrery-dot'}];
+const window={OrreryLocalModelMakers:{}},document={hidden:false},miniViewport={clientWidth:500,clientHeight:300};
+let externalMailGraphNodes=[],historyRequest=null,historyTimer=null,historyPairs=new Map(),badges=[];
+const keepMailLinks=true,miniMode='orrery',lineageMailLines=false,MAIL_HISTORY_REFRESH=30000;
+const graphKeyByMailName=new Map(),mailNameByGraphKey=new Map(),requests=[];
+const fetch=async (url,options)=>{
+  requests.push([url,options.cache]);
+  return {ok:true,json:async()=>({nodes,edges:[]})};
+};
+const setTimeout=()=>1;
+const svgEl=(tag,attrs)=>({tag,attrs,children:[],appendChild(child){this.children.push(child);},addEventListener(){}});
+const OC={providerPresentation,providerLogoSrc};
+function renderPlanetarium(){}
+function renderMini(){
+  badges=graphAgents(live).map(agent=>{
+    const root=svgEl('g',{});
+    drawProviderBadge(root,agent,0,0,10);
+    const badge=root.children[0],image=badge.children.find(({tag})=>tag==='image');
+    return [agent.name,agent.mailNodeTarget??null,badge.attrs['aria-label'],image?.attrs.href??null];
+  });
+}
+"""
+    probe = """syncMailHistory(); new Promise(done=>setImmediate(()=>done({requests,badges,
+      modelBadge:providerPresentation({node_kind:'external_mcp',model:'gpt-fixture'}).provider??null,
+      programBadge:providerPresentation({node_kind:'external_mcp',program:'codex-cli'}).provider??null
+    })));"""
+    script = (
+        "const vm=require('node:vm');\n"
+        "vm.runInNewContext(" + json.dumps(fixture + helpers + probe)
+        + ",{AbortController,setImmediate},{timeout:1000}).then(value=>console.log(JSON.stringify(value)));"
+    )
+    result = subprocess.run([node, '-'], input=script, text=True, capture_output=True, check=True, timeout=10)
+    actual = json.loads(result.stdout)
+    assert actual['modelBadge'] is None and actual['programBadge'] is None
+    assert actual['requests'] == [['/telemetry/graph?days=1', 'no-store']]
+    terminal, dot, branded, generic, unknown = actual['badges']
+    logo = 'cockpit-assets/openai.svg'
+    instance = '00000000-0000-4000-8000-000000000007'
+    assert branded == [
+        f'External MCP ["{instance}",7]',
+        dict(name='Same', node_kind='external_mcp', mail_instance_id=instance, mail_agent_id=7),
+        'ChatGPT', logo,
+    ]
+    assert terminal == ['Same', None, 'Codex (OpenAI)', logo]
+    assert dot == ['Dot', None, 'orrery-dot', None]
+    assert [(target['mail_agent_id'], label, href) for _, target, label, href in (generic, unknown)] == [
+        (8, 'agent', None), (9, 'agent', None),
+    ]
