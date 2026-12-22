@@ -323,6 +323,10 @@ jobs:
             tests/test_mail_feed_avatar.py::test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient \
             tests/test_cockpit_full_tour.py::test_dom_planetarium_and_usage_check_off_when_closed_not_when_opened \
             tests/test_topology_graph_poll_browser.py::test_visible_topology_polls_share_one_dashboard_get_without_delaying_start
+
+      - name: Verify the topology browser regression was executed
+        if: steps.mini_graph.outcome == 'success'
+        run: |
           python - "$RUNNER_TEMP/ci-test-reports/mini-graph.xml" <<'PY'
           import sys
           import xml.etree.ElementTree as ET
