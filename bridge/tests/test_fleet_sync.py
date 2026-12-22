@@ -142,3 +142,11 @@ def test_off_removes_a_report_left_behind(tmp_path, monkeypatch):
     fleet_role.status_path().write_text('{"status":"current"}')
     sync.run(args)
     assert not fleet_role.status_path().exists()
+
+
+def test_untracked_files_count_even_when_git_is_told_to_hide_them(tmp_path):
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    subprocess.check_call(["git", "init", "-q", str(tmp_path)], env=env)
+    subprocess.check_call(["git", "-C", str(tmp_path), "config", "status.showUntrackedFiles", "no"], env=env)
+    (tmp_path / "work").write_text("unsaved")
+    assert sync.uncommitted(tmp_path)
