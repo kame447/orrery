@@ -979,6 +979,9 @@ def _record_when_listening(app):
 
     def announce(message: str) -> None:
         _announce_listener(message)
+        bridge = app.get(STICKER_BRIDGE_KEY)
+        if bridge is not None:
+            bridge.remove_stale_descriptor()
         cockpit_service.write_service_record()
 
     return announce
@@ -4594,6 +4597,27 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     # the relay does not forward it to the upstream origin.
     if upstream.path in DESKTOP_NOTIFY_PATHS and not request_from_own_page(request, strict_same_origin=True):
         return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+    # Share only simultaneous reads of the exact local, anonymous poll.
+    # Authenticated Mail readers and every other passthrough stay unchanged.
+    if (request.method == "GET"
+            and request.raw_path == "/api/mail-watcher-health"
+            and not authorization
+            and request.remote in {"127.0.0.1", "::1"}
+            and not any(key in request.headers for key in
+                        ("Cookie", "Proxy-Authorization", "Content-Type"))
+            and LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL)
+            and mail_node_local_page(request)
+            and (inflight := request.app.get(PROXY_INFLIGHT_KEY)) is not None):
+        try:
+            task = shared_fetch(inflight, request.app[HTTP_SESSION_KEY], target, str(upstream))
+            payload, status, content_type = await asyncio.shield(task)
+        except (ClientError, OSError, asyncio.TimeoutError):
+            return web.json_response({"error": "dashboard offline"}, status=502)
+        # Response instances belong to their own requests, even with shared bytes.
+        return web.Response(
+            body=inject_telemetry_light(payload, content_type), status=status,
+            headers={"Content-Type": content_type, "Cache-Control": "no-store"},
+        )
     body = await request.read() if request.method == "POST" else None
     headers = {}
     content_type = request.headers.get("Content-Type")
@@ -7726,20 +7750,27 @@ class StickerBridge:
         self._sync_tasks = set()
         self._sync_enabled = False
         self._closed = False
-        self._remove_stale_descriptor()
 
-    def _remove_stale_descriptor(self) -> None:
+    def remove_stale_descriptor(self) -> None:
+        """Only a listener that bound this port can retire its previous descriptor."""
+        if self._mains:
+            return
         runtime = _sticker_private_dir(create=False)
         if runtime is None:
             return
         path = runtime / STICKER_BRIDGE_DESCRIPTOR
         try:
             info = os.lstat(path)
-        except OSError:
-            return
-        if stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode) and info.st_uid == os.getuid():
-            with contextlib.suppress(OSError):
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                return
+            current = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(current, dict) and current.get("url") == self._descriptor_url():
                 path.unlink()
+        except (OSError, ValueError, RecursionError):
+            return
+
+    def _descriptor_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}{STICKER_BRIDGE_ROUTE}"
 
     @property
     def main_count(self) -> int:
@@ -7800,7 +7831,7 @@ class StickerBridge:
             "version": 1,
             "generation": self.generation,
             "secret": self.secret,
-            "url": f"http://127.0.0.1:{self.port}{STICKER_BRIDGE_ROUTE}",
+            "url": self._descriptor_url(),
         }
         if self._sync_enabled:
             payload["sync"] = 1
@@ -7860,7 +7891,9 @@ class StickerBridge:
         if len(self._mains) == 1:
             self.generation = secrets.token_hex(16)
             self.secret = secrets.token_hex(32)
-            if not self._write_descriptor():
+            published = self._write_descriptor()
+            _sticker_trace("descriptor", published=published, sync=self._sync_enabled)
+            if not published:
                 self.generation = None
                 self.secret = None
 
