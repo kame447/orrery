@@ -5,6 +5,8 @@ route reads or writes it.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -42,15 +44,26 @@ def read():
     return {"role": "off", "main": None}
 
 
+@contextlib.contextmanager
+def locked():
+    """Keep a role change and a status written under a role apart."""
+    path = role_path().with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
 def write(role, main=None):
     """Save the choice only. Nothing is fetched, started, or updated here."""
     if not _valid(role, main):
         raise ValueError("invalid fleet role")
-    path = role_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # A report made under the previous role must not be followed or shown.
-    status_path().unlink(missing_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as stream:
-        json.dump({"role": role, "main": main}, stream)
-        temporary = Path(stream.name)
-    temporary.replace(path)
+    with locked():
+        path = role_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A report made under the previous role must not be followed or shown.
+        status_path().unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as stream:
+            json.dump({"role": role, "main": main}, stream)
+            temporary = Path(stream.name)
+        temporary.replace(path)
