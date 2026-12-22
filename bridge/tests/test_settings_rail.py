@@ -54,7 +54,7 @@ INVENTORY = {
     "usage": ["Usage providers"],
     "protected-folders": ["Protected folders", "Folder path", "Check a folder", "Add a folder"],
     "terminal": ["Selected pane actions", "Auto shrink in split", "Composer send options"],
-    "orrery": ["Context rotation dry run", "Context rotation threshold (%)"],
+    "orrery": ["Context rotation dry run", "Context rotation threshold (%)", "Fleet sync"],
     "experimental": ["Efficient file reads and edits"],
 }
 RAIL_READY = "document.querySelectorAll('.settings-rail-item').length===12"
@@ -196,7 +196,7 @@ def test_every_settings_item_is_still_here():
             source = blocks[block]
         for item in items:
             assert item in source, (block, item)
-    assert sum(len(items) for items in INVENTORY.values()) == 41
+    assert sum(len(items) for items in INVENTORY.values()) == 42
 
 
 
@@ -261,7 +261,7 @@ def test_every_row_is_still_on_the_settings_stage():
     counts = {block: len(re.findall(r'class="settings-row"', part))
               for block, part in static_blocks().items()}
     assert counts == {"text-size": 4, "appearance": 9, "browser": 2, "phone": 0, "power": 3, "usage": 0,
-                      "protected-folders": 1, "terminal": 3, "orrery": 2, "connections": 0, "experimental": 1}
+                      "protected-folders": 1, "terminal": 3, "orrery": 3, "connections": 0, "experimental": 1}
 
 
 @pytest.mark.parametrize("cockpit", [False, "reply-demo"], indirect=True)
@@ -455,7 +455,9 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
       .map(row=>row.querySelector('.settings-row-name').textContent)""") == [
         "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split",
         "Composer send options"]
-    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 8
+    assert js("[...document.querySelectorAll('.settings-rail-item.searching')].map(b=>b.dataset.block)") == [
+        "getting-started", "browser", "phone", "power", "usage", "protected-folders",
+        "connections", "orrery", "experimental"]
 
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='zzzz';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")

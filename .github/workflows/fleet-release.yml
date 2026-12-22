@@ -1,0 +1,38 @@
+name: Publish fleet release
+on:
+  workflow_run:
+    workflows: [tests]
+    branches: [master]
+    types: [completed]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: fleet-release-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      vars.ORRERY_FLEET_TELEMETRY_REPO != '' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          persist-credentials: false
+      - name: Check both revisions and publish a pinned manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEMETRY_REPO: ${{ vars.ORRERY_FLEET_TELEMETRY_REPO }}
+        run: python3 scripts/fleet_release.py --cockpit "$GITHUB_REPOSITORY" --telemetry "$TELEMETRY_REPO" --publish

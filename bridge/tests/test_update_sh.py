@@ -1068,3 +1068,64 @@ def test_dry_run_passes_the_environment_mail_database(stack):
                           SCOPE_ARGS=str(args_file))
     assert result.returncode == 0, result.stdout + result.stderr
     assert "--mail-db /tmp/other-mail.sqlite3" in args_file.read_text()
+
+
+# Fleet releases must not drift to a newer master between publication and pull.
+def pinned_args(cockpit, telemetry):
+    return ("--cockpit-commit", cockpit, "--telemetry-commit", telemetry)
+
+
+def test_pinned_pair_ignores_newer_master_and_accepts_detached_checkouts(stack, dashboard):
+    telemetry = stack.publish("telemetry")
+    cockpit = stack.publish("cockpit")
+    stack.publish("telemetry")
+    stack.publish("cockpit")
+    for root in (stack.telemetry, stack.cockpit):
+        git(root, "checkout", "--detach")
+    result = stack.update(*pinned_args(cockpit, telemetry), ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert stack.head("telemetry") == telemetry
+    assert stack.head("cockpit") == cockpit
+    assert len(stack.calls()) == 1
+
+
+@pytest.mark.parametrize("bad_target", ["unpublished", "rollback", "malformed"])
+def test_pinned_pair_rejects_before_installing_either_checkout(stack, dashboard, bad_target):
+    telemetry = stack.publish("telemetry")
+    old_cockpit = stack.head("cockpit")
+    cockpit = stack.publish("cockpit")
+    if bad_target == "unpublished":
+        cockpit = "1" * 40
+    elif bad_target == "rollback":
+        git(stack.cockpit, "pull", "--ff-only")
+        cockpit = old_cockpit
+    else:
+        cockpit = "master"
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    result = stack.update(*pinned_args(cockpit, telemetry), ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode != 0
+    assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
+
+
+def test_pinned_pair_uses_explicit_configured_remotes(stack, dashboard):
+    telemetry = stack.publish("telemetry")
+    cockpit = stack.publish("cockpit")
+    for root in (stack.telemetry, stack.cockpit):
+        git(root, "remote", "rename", "origin", "fleet")
+    result = stack.update(*pinned_args(cockpit, telemetry),
+                          "--cockpit-remote", "fleet", "--telemetry-remote", "fleet",
+                          ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert stack.head("telemetry") == telemetry
+    assert stack.head("cockpit") == cockpit
+
+
+def test_pinned_pair_dry_run_does_not_fetch(stack):
+    before = [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
+    telemetry = stack.publish("telemetry")
+    cockpit = stack.publish("cockpit")
+    result = stack.update(*pinned_args(cockpit, telemetry), "--dry-run")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert before == [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
