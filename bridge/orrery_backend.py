@@ -4597,6 +4597,27 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     # the relay does not forward it to the upstream origin.
     if upstream.path in DESKTOP_NOTIFY_PATHS and not request_from_own_page(request, strict_same_origin=True):
         return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+    # Share only simultaneous reads of the exact local, anonymous poll.
+    # Authenticated Mail readers and every other passthrough stay unchanged.
+    if (request.method == "GET"
+            and request.raw_path == "/api/mail-watcher-health"
+            and not authorization
+            and request.remote in {"127.0.0.1", "::1"}
+            and not any(key in request.headers for key in
+                        ("Cookie", "Proxy-Authorization", "Content-Type"))
+            and LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL)
+            and mail_node_local_page(request)
+            and (inflight := request.app.get(PROXY_INFLIGHT_KEY)) is not None):
+        try:
+            task = shared_fetch(inflight, request.app[HTTP_SESSION_KEY], target, str(upstream))
+            payload, status, content_type = await asyncio.shield(task)
+        except (ClientError, OSError, asyncio.TimeoutError):
+            return web.json_response({"error": "dashboard offline"}, status=502)
+        # Response instances belong to their own requests, even with shared bytes.
+        return web.Response(
+            body=inject_telemetry_light(payload, content_type), status=status,
+            headers={"Content-Type": content_type, "Cache-Control": "no-store"},
+        )
     body = await request.read() if request.method == "POST" else None
     headers = {}
     content_type = request.headers.get("Content-Type")

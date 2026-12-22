@@ -22,8 +22,10 @@ def write_report(path, cases=CASES, *, outcome=None):
 
 
 def test_reader_report_accepts_all_fifty_one_cases_in_any_order(tmp_path):
-    assert len(set(CASES)) == len(CASES) == 51
-    assert len({classname for classname, _ in CASES}) == 24
+    assert len(set(CASES)) == len(CASES) == 52
+    assert len({classname for classname, _ in CASES}) == 25
+    # The missing-ID and outcome controls below exercise the newly required last case.
+    assert CASES[-1] == ("tests.test_roster_edit", "test_live_annotation_save_reaches_the_other_cockpit_tab")
     report = tmp_path / "reader-browser.xml"
     write_report(report, reversed(CASES))
     verify_report(report)
