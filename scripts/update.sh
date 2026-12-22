@@ -25,6 +25,14 @@ codex_history=false
 # ORRERY Mail on this update; always passed to install.sh explicitly.
 mail_mode=keep
 mail_explicit=false
+cockpit_commit=""
+telemetry_commit=""
+cockpit_remote=origin
+telemetry_remote=origin
+pinned=false
+# Exit status of a refusal made before either checkout changes. A pinned update
+# uses 3, so fleet_sync.py can try again later instead of waiting for review.
+refusal=1
 
 usage() {
   cat <<'EOF'
@@ -45,6 +53,12 @@ Options:
              Passed to install.sh as --mail (older ones: --update-mail, or
              AGENTSTACK_MAIL_UPDATE for keep / auto).
   --codex-history-plugin  Consent to register the Codex CLI history plugin if absent and supported.
+  --cockpit-commit SHA --telemetry-commit SHA
+             Update to an exact pair of full commit IDs, not the branch tips.
+             Both must be reachable from their selected remote's master.
+             The current checkouts must be ancestors of both commits.
+  --cockpit-remote NAME --telemetry-remote NAME
+             Select configured remotes for a pinned update (default: origin).
   --dry-run  Show what would be done; change nothing (not even git fetch).
   -h, --help Show this help text.
 
@@ -56,6 +70,19 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=true ;;
+    --cockpit-commit|--telemetry-commit|--cockpit-remote|--telemetry-remote)
+      # Naming any of these asks for a pinned update, even with an empty value:
+      # it must never fall back to taking the branch tips.
+      pinned=true
+      refusal=3
+      [ $# -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 3; }
+      case "$1" in
+        --cockpit-commit) cockpit_commit="$2" ;;
+        --telemetry-commit) telemetry_commit="$2" ;;
+        --cockpit-remote) cockpit_remote="$2" ;;
+        --telemetry-remote) telemetry_remote="$2" ;;
+      esac
+      shift ;;
     --codex-history-plugin) codex_history=true ;;
     --mail)
       [ $# -ge 2 ] || { printf 'Missing value for --mail (auto|update|keep)\n' >&2; exit 2; }
@@ -75,6 +102,15 @@ case "$mail_mode" in
   auto | update | keep) ;;
   *) printf 'Unknown --mail value: %s (auto|update|keep)\n' "$mail_mode" >&2; exit 2 ;;
 esac
+if [ "$pinned" = true ]; then
+  for sha in "$cockpit_commit" "$telemetry_commit"; do
+    if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+      printf 'Pinned updates require two full 40-character commit IDs; nothing was updated.\n' >&2
+      exit 3
+    fi
+  done
+fi
+
 # An environment keep is a deliberate choice, not this script's default. Only
 # the dry-run preflight uses this distinction; the real run keeps its behavior.
 case "${AGENTSTACK_MAIL_UPDATE:-}" in
@@ -91,7 +127,7 @@ fail() {
   for line in "$@"; do
     printf '        %s\n' "$line"
   done
-  exit 1
+  exit "$refusal"
 }
 # Show a command, then run it unless this is a dry run.
 run() {
@@ -160,7 +196,7 @@ check_clean() { # $1 = label, $2 = checkout
   else
     printf '        Commit or discard them, then run this again.\n'
   fi
-  exit 1
+  exit "$refusal"
 }
 # Read-only recovery advice for the documented origin/master history rewrite.
 # Divergence alone is not proof: local commits can produce the same graph.
@@ -198,8 +234,18 @@ check_upstream() { # $1 = label, $2 = checkout
 }
 check_clean orrery-telemetry "$telemetry_root"
 check_clean cockpit "$COCKPIT_ROOT"
-check_upstream orrery-telemetry "$telemetry_root"
-check_upstream cockpit "$COCKPIT_ROOT"
+if [ "$pinned" = true ]; then
+  check_remote() {
+    [[ "$3" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] &&
+      git -C "$2" remote | grep -Fxq -- "$3" ||
+      fail "$1 has no configured remote named $3; nothing was updated."
+  }
+  check_remote orrery-telemetry "$telemetry_root" "$telemetry_remote"
+  check_remote cockpit "$COCKPIT_ROOT" "$cockpit_remote"
+else
+  check_upstream orrery-telemetry "$telemetry_root"
+  check_upstream cockpit "$COCKPIT_ROOT"
+fi
 
 # What the remote has, without changing anything in a dry run.
 remote_head() { # $1 = checkout; prints the remote's commit for the upstream branch
@@ -208,8 +254,16 @@ remote_head() { # $1 = checkout; prints the remote's commit for the upstream bra
   branch="${upstream#*/}"
   git -C "$1" ls-remote --exit-code "$remote" "refs/heads/${branch}" 2>/dev/null | cut -f1
 }
-fetch() { # $1 = label, $2 = checkout
+fetch() { # $1 = label, $2 = checkout, $3 = pinned target, $4 = pinned remote
+  target="@{u}"
+  if [ "$pinned" = true ]; then target="$3"; fi
   if [ "$dry_run" = true ]; then
+    if [ "$pinned" = true ]; then
+      head="$(git -C "$2" ls-remote --exit-code "$4" refs/heads/master 2>/dev/null | cut -f1)" || head=""
+      [ -n "$head" ] || fail "could not reach the selected remote of $1."
+      note "$1: requested pinned commit $target (ancestry is checked when applying)"
+      return 0
+    fi
     head="$(remote_head "$2")" || head=""
     [ -n "$head" ] || fail "could not reach the remote of $1 (${2}); nothing was updated." \
       "Check the network connection, then run this again."
@@ -221,13 +275,23 @@ fetch() { # $1 = label, $2 = checkout
     fi
     return 0
   fi
-  git -C "$2" fetch --quiet 2>/dev/null \
-    || fail "could not reach the remote of $1 (${2}); nothing was updated." \
-      "Check the network connection, then run this again."
+  if [ "$pinned" = true ]; then
+    git -C "$2" fetch --quiet "$4" refs/heads/master 2>/dev/null ||
+      fail "could not reach the selected remote of $1; nothing was updated."
+    # A tag object also names a commit, but HEAD would never equal its ID.
+    [ "$(git -C "$2" cat-file -t "$target" 2>/dev/null)" = commit ] ||
+      fail "$1 pinned ID is not a commit on $4/master; nothing was updated."
+    git -C "$2" merge-base --is-ancestor "$target" FETCH_HEAD 2>/dev/null ||
+      fail "$1 pinned commit is not reachable from $4/master; nothing was updated."
+  else
+    git -C "$2" fetch --quiet 2>/dev/null \
+      || fail "could not reach the remote of $1 (${2}); nothing was updated." \
+        "Check the network connection, then run this again."
+  fi
   ancestry=0
-  git -C "$2" merge-base --is-ancestor HEAD '@{u}' || ancestry=$?
+  git -C "$2" merge-base --is-ancestor HEAD "$target" || ancestry=$?
   if [ "$ancestry" = 1 ]; then
-    [ "$1" != cockpit ] || cockpit_non_ff_help "$2"
+    [ "$pinned" = true ] || [ "$1" != cockpit ] || cockpit_non_ff_help "$2"
     printf -v quoted_checkout '%q' "$2"
     fail "$1 (${2}) cannot be fast-forwarded; nothing was updated." \
       "Look at them with: git -C $quoted_checkout log @{u}..HEAD"
@@ -239,13 +303,13 @@ fetch() { # $1 = label, $2 = checkout
   # Paths come NUL-separated and unquoted (a name like 日本語.md is not
   # rewritten), and an untracked file in the place of an incoming file's
   # folder, or an untracked folder in the place of an incoming file, counts.
-  blocking="$("$python_bin" - "$2" <<'PY'
+  blocking="$("$python_bin" - "$2" "$target" <<'PY'
 import subprocess, sys
-repo = sys.argv[1]
+repo, target = sys.argv[1:]
 def paths(*args):
     out = subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
     return [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
-incoming = paths("diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", "HEAD", "@{u}")
+incoming = paths("diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", "HEAD", target)
 untracked = set(paths("ls-files", "--others", "--exclude-standard", "-z"))
 blocked = set()
 for path in incoming:
@@ -260,17 +324,26 @@ PY
     printf '        In %s:\n' "$2"
     printf '%s\n' "$blocking" | sed 's/^/          /'
     printf '        Move or rename them, then run this again.\n'
-    exit 1
+    exit "$refusal"
   fi
-  behind="$(git -C "$2" rev-list --count 'HEAD..@{u}')"
+  behind="$(git -C "$2" rev-list --count "HEAD..$target")"
   if [ "$behind" = 0 ]; then
     ok "$1 is up to date"
   else
     note "$1: ${behind} new commit(s)"
   fi
 }
-fetch orrery-telemetry "$telemetry_root"
-fetch cockpit "$COCKPIT_ROOT"
+fetch orrery-telemetry "$telemetry_root" "$telemetry_commit" "$telemetry_remote"
+fetch cockpit "$COCKPIT_ROOT" "$cockpit_commit" "$cockpit_remote"
+
+update_checkout() {
+  if [ "$pinned" = true ]; then
+    run git -C "$1" merge --ff-only --quiet "$2" || return 1
+    [ "$dry_run" = true ] || [ "$(git -C "$1" rev-parse HEAD)" = "$2" ]
+  else
+    run git -C "$1" pull --ff-only --quiet
+  fi
+}
 
 # >>> child-window-setting
 # get.sh can run setup.sh/update.sh outside the checkout: keep this small
@@ -333,7 +406,8 @@ fi
 # ---------------------------------------------------------------- orrery-telemetry
 say ""
 say "Updating orrery-telemetry ..."
-run git -C "$telemetry_root" pull --ff-only --quiet \
+refusal=1
+update_checkout "$telemetry_root" "$telemetry_commit" \
   || fail "git pull of orrery-telemetry failed (see above); nothing else was changed."
 history_arg=""
 if [ "$codex_history" = true ] && [ -z "$tier_arg" ]; then
@@ -444,7 +518,7 @@ fi
 # ---------------------------------------------------------------- cockpit
 say ""
 say "Updating the cockpit ..."
-if ! run git -C "$COCKPIT_ROOT" pull --ff-only --quiet; then
+if ! update_checkout "$COCKPIT_ROOT" "$cockpit_commit"; then
   cockpit_non_ff_help "$COCKPIT_ROOT"
   fail "git pull of the cockpit failed (see above); orrery-telemetry was updated." \
     "Fix what git reports, then run this again."
