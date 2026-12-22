@@ -18,12 +18,14 @@ const property=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'hidden');
 Object.defineProperty(HTMLElement.prototype,'hidden',{...property,set(value){property.set.call(this,value);sync(this);}});
 new MutationObserver(records=>{
   for(const record of records){
+    // `class` too: an element can start matching TARGETS after it was hidden.
     if(record.type==='attributes'){sync(record.target);continue;}
     for(const node of record.addedNodes){
       if(node.nodeType!==1)continue;
-      if(node.hasAttribute('hidden'))sync(node);
-      for(const element of node.querySelectorAll('[hidden]'))sync(element);
+      // `data-off` too: `hidden` may have been removed while the node was outside the document.
+      if(node.matches('[hidden],[data-off]'))sync(node);
+      for(const element of node.querySelectorAll('[hidden],[data-off]'))sync(element);
     }
   }
-}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','class']});
 })();
