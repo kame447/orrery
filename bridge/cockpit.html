@@ -11365,6 +11365,9 @@ function effortController(agent){
     effortControllers.set(agent.name,state);
   }
   state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
+  // A snapshot taken before the reservation must not clear it at once.
+  if(agent.effort_reservation?.state==='reserved')state.reserved=true;
+  else if(now>(state.reservedUntil||0))state.reserved=false;
   // An older roster snapshot can arrive after a successful command. Only
   // ignore the previous value, for this launch, until confirmation or expiry.
   if(state.awaiting && state.awaiting.revision===agent.session_action_revision
@@ -11419,7 +11422,8 @@ async function commitEffort(name,value){
   // The slider preview (state.value) has already changed in onChange. Send
   // only when the release value differs from the last requested value, so a
   // drag sends once and a pending value can be reverted.
-  if(value===state.requested&&!state.requestedUnobserved)return;
+  // While a change is reserved, choosing the current value withdraws it.
+  if(value===state.requested&&!state.requestedUnobserved&&!state.reserved)return;
   const previous=state.requested,previousUnobserved=state.requestedUnobserved;
   const remaining=(state.retryAt||0)-performance.now();
   if(remaining>0){
@@ -11443,6 +11447,8 @@ async function commitEffort(name,value){
     }
     // Telemetry tracks this request until the agent shows it: keep the observed level.
     const tracked=result.tracked===true||result.cancelled===true;
+    state.reserved=result.reserved===true;
+    state.reservedUntil=state.reserved?performance.now()+20000:0;
     state.value=tracked?previous:result.value??value;state.unobserved=tracked&&previousUnobserved;
     state.requested=state.value;state.requestedUnobserved=state.unobserved;
     state.awaiting=result.pending===true&&!peer&&!tracked

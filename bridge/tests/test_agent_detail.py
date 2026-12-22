@@ -406,6 +406,25 @@ async function choose(value){
                                      text=True, timeout=10).stdout)
 
 
+@pytest.mark.parametrize("stale", [True, False])
+def test_choosing_the_current_level_withdraws_a_reservation(stale):
+    result = run_effort_card("""
+  fetch=async(url,options)=>{
+    const {value}=JSON.parse(options.body);calls.push(value);
+    return Response.json(value==='medium'?{ok:true,cancelled:true,value:null}
+      :{ok:true,value,pending:true,tracked:true,reserved:true});
+  };
+  await choose('high');
+  now+=3000;
+  roster(""" + ("" if stale else "{effort_reservation:{state:'reserved',value:'high'}}") + """);
+  await choose('medium');
+  await choose('medium');
+  console.log(JSON.stringify({calls,toasts}));
+""")
+    assert result["calls"] == ["high", "medium"]
+    assert result["toasts"][-1] == "A: effort reservation cancelled."
+
+
 def test_pending_effort_survives_stale_roster_for_same_launch():
     result = run_effort_card("""
   await choose('high');
