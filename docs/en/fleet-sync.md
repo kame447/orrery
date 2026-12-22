@@ -41,8 +41,8 @@ CI is checked for both commits every time, also for an unchanged one. The role,
 idle agents, and changes in both checkouts (untracked files included) are checked
 again after CI, right before the update starts.
 
-A sub already at the main's version does not reinstall when its running Telemetry
-returns no commit; update it manually once.
+A sub whose running Telemetry returns no commit neither reinstalls nor updates,
+whether the main is at the same version or ahead; update it manually once.
 
 It never falls back to another source.
 

@@ -529,3 +529,11 @@ def test_the_load_check_accepts_this_backend_and_refuses_a_broken_one(tmp_path):
     (tmp_path / "bridge/orrery_backend.py").write_text("def broken(:\n")
     assert not sync.backend_loads(sys.executable, tmp_path)
     assert not sync.backend_loads(str(tmp_path / "no-python"), tmp_path)
+
+
+@pytest.mark.parametrize("running", [None, "abc"])
+def test_sub_with_an_unknown_running_telemetry_does_not_follow_a_newer_main(tmp_path, monkeypatch, running):
+    args, calls = machine(monkeypatch, tmp_path)
+    calls.dashboard = running
+    refused(args, tmp_path, "update this machine manually once")
+    assert calls.installs == []

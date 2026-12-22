@@ -383,7 +383,7 @@ def run(args, state_path):
     if health["commit"] != current["cockpit"]:
         raise Deferred("existing cockpit update is not yet running")
     require_free(args, (root, telemetry))
-    if check_dashboard(args.telemetry_port) is None and current == target:
+    if check_dashboard(args.telemetry_port) is None:
         raise Deferred("running Telemetry version is unknown; update this machine manually once")
     require_green(repositories, target)
     # Waiting for CI takes time: ask again, with nothing slow before the update.
