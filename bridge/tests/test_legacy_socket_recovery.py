@@ -45,7 +45,7 @@ def _same_retired_socket(path, stamp_matches, last_ps, result):
 
 
 @pytest.fixture
-def default_server(monkeypatch):
+def default_server(monkeypatch, request):
     tmux = shutil.which("tmux")
     if not tmux:
         pytest.skip("tmux unavailable")
@@ -161,7 +161,19 @@ def default_server(monkeypatch):
             if (check and starting_successor
                     and _same_retired_socket(socket_path, same_socket, last_ps, result)):
                 print("tmux fixture: retrying successor once after refused retired socket", file=sys.stderr)
-                result = invoke()
+                try:
+                    result = invoke()
+                finally:
+                    request.node.user_properties.append(
+                        ("orrery_tmux_successor_first_attempt", "server-exit-retried"))
+            elif check and starting_successor:
+                if not result.returncode:
+                    outcome = "ok"
+                elif result.returncode == 1 and result.stderr.strip() == "server exited unexpectedly":
+                    outcome = "server-exit-no-retry"
+                else:
+                    outcome = "other-failure"
+                request.node.user_properties.append(("orrery_tmux_successor_first_attempt", outcome))
             if check and result.returncode:
                 error = RuntimeError(f"tmux {args}: {result.stderr.strip() or result.stdout.strip()}")
                 if starting_successor:

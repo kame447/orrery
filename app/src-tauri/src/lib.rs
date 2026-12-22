@@ -30,6 +30,8 @@ mod sticker_pending;
 mod sticker_win;
 #[cfg(windows)]
 mod sticker_win32;
+#[cfg(not(windows))]
+mod backend_log;
 
 #[cfg(not(windows))]
 const BACKEND_URL: &str = "http://127.0.0.1:8791/cockpit.html";
@@ -1060,10 +1062,7 @@ fn backend_sidecar_paths() -> Result<(PathBuf, PathBuf), String> {
 #[cfg(not(windows))]
 fn backend_log_stdio() -> (std::process::Stdio, std::process::Stdio) {
     let log = home_directory().map(|home| home.join("Library/Logs/ORRERY/backend.log"));
-    let opened = log.and_then(|path| {
-        std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::OpenOptions::new().create(true).append(true).open(path).ok()
-    });
+    let opened = log.and_then(|path| backend_log::open(&path).ok());
     match opened.and_then(|file| Some((file.try_clone().ok()?, file))) {
         Some((out, err)) => (out.into(), err.into()),
         None => (std::process::Stdio::null(), std::process::Stdio::null()),
