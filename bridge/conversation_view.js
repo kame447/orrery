@@ -287,7 +287,8 @@
     const sending=new Map();
     const observedIds=new Set(),matchedSubmissions=new Set(),pendingEl=el('.conversation-pending');
     const normalizePrompt=text=>(root.OrreryConversationMarkdown?.submissionText(text)??text).replace(/\s+/gu,' ').trim();
-    const COALESCING_MS=5000;
+    const COALESCING_MS=5000,QUEUE_GROUP_MS=120000,queueHolds=new Map();
+    let queueOrdinal=0;
     function splitImageMarkers(event,text=event.text){
       let body=text;
       const prefix=[],count=event.input_image_count;
@@ -572,7 +573,7 @@
       button.innerHTML='<svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
       let inspection=null;
       button.onclick=async()=>{
-        button.disabled=true;
+        button.disabled=true;item.queueGroupEdited=true;
         await inspection;
         const status=await Promise.resolve().then(()=>item.queueAction('promote')).catch(()=>'unknown');
         item.queueAction=null;renderSubmissions();
@@ -669,7 +670,7 @@
       for(const [row,origin] of flights)motion?.flyPrompt(row,origin);
     }
     function clearSubmissions(){
-      submissions=[];coalescingRecord=null;sending.clear();observedIds.clear();matchedSubmissions.clear();broadcasted.clear();clearTimeout(submissionTimer);clearTimeout(flashTimer);
+      queueHolds.clear();submissions=[];coalescingRecord=null;sending.clear();observedIds.clear();matchedSubmissions.clear();broadcasted.clear();clearTimeout(submissionTimer);clearTimeout(flashTimer);
       flashTimer=0;screen.classList.remove('conversation-just-submitted');renderSubmissions();
     }
     function recoverQueuedPrompt(event,eligible,ts){
@@ -748,6 +749,38 @@
       }
       return match;
     }
+    function queuedScope(pane){
+      const c=getContext();
+      if(providerLabel!=='Antigravity'||!c||c.isRemote||!pane||c.terminalPaneId!==pane||
+         c.name!==agent||!(c.native_session_id||c.history_session_id||Number.isFinite(c.created)&&c.created>0))return '';
+      return fingerprint(c)===contextKey?JSON.stringify([contextKey,generation]):'';
+    }
+    // Each native queue input is one line. A group must cover the complete
+    // record, in send order, for one reader binding. Never invoke queueAction.
+    function queuedReceiptRun(body,scope,key,sequence,ts,now,secondsOnly){
+      if(!scope||!body.includes('\n')||body.length>65536||!Number.isFinite(ts)||ts>now)return null;
+      const parts=body.split('\n'),rows=[...submissions,...sending.values()].sort((a,b)=>a.at-b.at);
+      const full=normalizePrompt(body);
+      if(parts.length>rows.length||parts.some(x=>!x||x!==x.trim())||!parts.some(distinctPlain)||
+         rows.some(x=>x.raw&&normalizePrompt(x.raw)===full))return null;
+      const ok=item=>item.queueScope===scope&&item.attemptId&&Number.isSafeInteger(item.queueOrdinal)&&item.queueOrdinal>0&&
+        !item.withdrawn&&!item.queueGroupEdited&&!item.known.has(key)&&
+        !item.uncertain?.has(key)&&sequence>=item.nextRead&&Number.isFinite(item.at)&&
+        item.at<=now&&now-item.at<=QUEUE_GROUP_MS&&ts-item.at<=QUEUE_GROUP_MS&&
+        (ts>=item.at||secondsOnly&&ts===Math.floor(item.at/1000)*1000)&&
+        (item.sending===true||item.queuedSubmission===true);
+      let run=null;
+      for(let i=0;i+parts.length<=rows.length;i++){
+        if(receiptBody(rows[i])!==parts[0])continue;
+        const group=rows.slice(i,i+parts.length);
+        if(!group.every((x,n)=>ok(x)&&receiptBody(x)===parts[n]&&!x.reference&&
+              !parts[n].startsWith('Reference: ')&&(!n||group[n-1].at<x.at&&group[n-1].queueOrdinal+1===x.queueOrdinal))||
+           !group.some(x=>x.queuedSubmission===true))continue;
+        if(run||i&&rows[i-1].at===group[0].at||rows[i+parts.length]?.at===group.at(-1).at)return null;
+        run=group;
+      }
+      return run;
+    }
     function appendedText(previous,body,ts,direction){
       if(providerLabel!=='Antigravity'||direction!=='newer'||ts!==previous.ts||!body.startsWith(previous.body+'\n'))return '';
       return body.slice(previous.body.length+1);
@@ -796,6 +829,7 @@
     }
     function reconcileSubmissions(incoming,direction,sequence,replayed=null){
       const landings=[];
+      for(const [k,h] of queueHolds)if(Date.now()>h.expires)queueHolds.delete(k);
       if(coalescingRecord&&Date.now()-coalescingRecord.at>COALESCING_MS)coalescingRecord=null;
       if(!submissions.length&&!coalescingRecord&&
         !(sending.size&&incoming.some(event=>event.kind==='queue_enqueue'||event.kind==='queue_withdraw')))return landings;
@@ -865,8 +899,9 @@
             }
           }
         }
+        const held=queueHolds.get(key);
         if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice
-            ||matchedSubmissions.has(key)&&!appended.length)continue;
+            ||matchedSubmissions.has(key)&&!appended.length&&!held)continue;
         const text=normalizePrompt(event.text),imageText=imagePromptText(event);
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
         const secondsOnly=!fraction||!/[1-9]/.test(fraction[1]);
@@ -935,8 +970,39 @@
             event=repaired;candidates=[recovery.receipt];
           }
         }
+        let queueGroup=null;
+        if(!appended.length&&!candidates.length&&appendOnly&&direction==='newer'&&!remoteRead&&
+           Number.isSafeInteger(event.step_index)&&event.step_index>=0&&
+           !event.queue_delivery&&!event.queue_attachment&&!event.queue_fallback&&body.includes('\n')&&
+           (held||!replayed?.has(key))){
+          const now=Date.now(),scope=queuedScope(getContext()?.terminalPaneId);
+          queueGroup=queuedReceiptRun(body,scope,key,held?.sequence??sequence,ts,now,secondsOnly);
+          if(queueGroup){
+            const first=queueGroup[0].at,ids=queueGroup.map(x=>x.attemptId);
+            // Do not use a row that competes with a separately recorded send
+            // or a second copy of the joined record in the same time window.
+            const competes=other=>other.role==='user'&&other.kind==='text'&&recordKey(other)!==key&&
+              Date.parse(other.ts)>=Math.floor(first/1000)*1000&&
+              (Date.parse(other.ts)<=ts||lineText(other.text)===body||queueGroup.some(x=>receiptBody(x)===lineText(other.text)));
+            if(incoming.some(competes)||[...events.values()].some(competes)||
+               held&&(held.scope!==scope||held.ts!==ts||held.ids.length!==ids.length||
+                          held.ids.some((id,n)=>id!==ids[n])))queueGroup=null;
+            else if(queueGroup.some(x=>x.sending)){
+              if(!held&&queueHolds.size<16){
+                queueHolds.set(key,{scope,ts,sequence,ids,expires:first+QUEUE_GROUP_MS});
+                matchedSubmissions.add(key);
+              }
+              if(queueHolds.has(key))continue;
+              queueGroup=null;
+            }
+          }
+        }
+        if(held){
+          queueHolds.delete(key);
+          if(!queueGroup)continue; // An old held key must never fall into a new ordinary match.
+        }
         const isRecent=item=>(ts>=item.at||coarseSameSecond(item))&&ts-item.at<=COALESCING_MS;
-        const matched=appended.length?appended:candidates.length?[candidates[0]]:
+        const matched=appended.length?appended:candidates.length?[candidates[0]]:queueGroup||
           coalescedSubmissions(body,eligible,isRecent,item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
         if(matched.length){
           const receipt=matched[0];
@@ -2309,6 +2375,7 @@
       if(!opened||!enabled||detail?.name!==agent||typeof detail.attemptId!=='string'||typeof detail.text!=='string')return;
       const matchable=detail.text.length<=65536;
       sending.set(detail.attemptId,{id:detail.attemptId,attemptId:detail.attemptId,name:agent,sending:true,
+        queueOrdinal:++queueOrdinal,queueScope:queuedScope(detail.paneId),
         raw:matchable?detail.text:null,matchable,known:new Set(observedIds),nextRead:readSequence+1,
         at:Number.isFinite(detail.startedAt)?detail.startedAt:Date.now(),
         origin:detail.origin,attachments:detail.attachments,...submissionPreview(detail)});
@@ -2334,6 +2401,9 @@
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
           known:pending?pending.known:new Set(observedIds),uncertain:new Set(),
           nextRead:pending?pending.nextRead:readSequence+1,queuedAt:pending?.queuedAt,withdrawn:pending?.withdrawn,
+          queueOrdinal:pending?.queueOrdinal,
+          queueScope:pending?.queueScope===queuedScope(detail.paneId)?pending.queueScope:'',
+          queuedSubmission:Boolean(pending&&detail.broadcastCount===1&&typeof detail.queueAction==='function'),
           broadcastCount:detail.broadcastCount,queueAction:detail.queueAction});
         if(pending){
           let landings;

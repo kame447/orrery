@@ -83,11 +83,16 @@ const document = {
 };
 const root = {getSelection: () => null};
 const scroll = new Element(), pendingEl = new Element(), timeline = new Element();
+timeline.querySelectorAll = () => [];
+const promptEvents = new Map();
 const start = 1700000000000;
 let now = start, timerId = 0;
 const timers = new Map();
 const context = vm.createContext({
   assert, root, window: root, document, scroll, pendingEl, source: {}, AbortController,
+  promptEvents, screen: {classList: {add: noop, remove: noop}}, queueMicrotask: noop,
+  listen(target, type, handler) { assert.equal(target, document); promptEvents.set(type, handler); },
+  followSubmitted: noop,
   opened: true, presented: true, enabled: true, providerLabel: 'Antigravity', mode: 'cursor',
   Date: class extends Date { static now() { return now; } },
   setTimeout(callback, delay) {
@@ -128,13 +133,15 @@ const context = vm.createContext({
   },
 });
 vm.runInContext(fs.readFileSync(path.join(bridge, 'conversation_reply.js'), 'utf8'), context);
+vm.runInContext(fs.readFileSync(path.join(bridge, 'conversation_source.js'), 'utf8'), context);
 function section(start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert(from >= 0 && to > from);
   return source.slice(from, to);
 }
 vm.runInContext(
-  'let submissions = [], submissionTimer = 0, coalescingRecord = null, retainedBytes = 0;\n' +
+  'let submissions = [], submissionTimer = 0, flashTimer = 0, coalescingRecord = null, retainedBytes = 0;\n' +
+  'let contextKey = ""; const fingerprint = root.OrreryConversationSource.bindingIdentity;\n' +
   'let generation = 1, before = null, after = null, invalidCursor = null, readSequence = 0;\n' +
   'let paused = false, busy = false, controller, holding, automaticOpening, sessionReloadAttempted;\n' +
   'let lastReplyPoll = null, last = {}, hasOlder = false, readError, newCount = 0;\n' +
@@ -142,8 +149,9 @@ vm.runInContext(
   'let liveSample = null, seenLiveText = "", liveRow = null, tableMutating, followPending, pendingAction;\n' +
   'const sending = new Map(), matchedSubmissions = new Set(), observedIds = new Set(), observed = observedIds;\n' +
   section('    const normalizePrompt=', '    const activityEl=') +
-  section('    function paintQueueAction(', '    function viewport(') +
+  section('    function referenceContent(', '    function viewport(') +
   section('    async function readOlder(', '    function context(') +
+  section("    listen(document,'oc:prompt-sending'", '    function userScroll(') +
   "function message(text, label) { if (label === 'Read failed') readError = text; }\n" +
   "async function loadPage(direction) {\n" +
   "  assert.equal(await load(direction), true, readError);\n" +
@@ -334,6 +342,113 @@ send('first', 'This is the first message', 20);
 send('second', 'This is the follow-up', 100);
 record('E1', 'This is the first message\\nThis is the follow-up', 150);
 assert.equal(pendingEl.children.length, 0);
+""")
+
+
+@pytest.mark.parametrize("scenario", [
+    "both-acked", "late-b-ack", "at-boundary", "past-boundary",
+    "plain-short", "plain-late", "different-pane", "changed-scope",
+    "older", "stale-read", "ambiguous", "withdrawn", "not-exact", "cancelled-replaced",
+    "held-expired", "interposed-recorded",
+])
+def test_first_seen_antigravity_queue_group_reconciles_only_its_exact_receipts(scenario):
+    run_reader(LOAD_FIXTURE + f"const scenario = {json.dumps(scenario)};" + r"""
+(async () => {
+  const target = {name: 'Fixture', program: 'antigravity-cli', terminalPaneId: '%5',
+    native_session_id: 'fixture-history', created: 1};
+  getContext = () => target;
+  contextKey = fingerprint(target);
+  source.read = async () => page([], 0, true);
+  await loadPage('initial');
+  let queueActions = 0;
+  const queueAction = () => { queueActions++; throw new Error('receipt matching must not operate the queue'); };
+  const plain = scenario.startsWith('plain-');
+  const begin = (id, text, paneId = '%5') => {
+    const attempt = {name: target.name, attemptId: id + '-attempt', text, paneId};
+    promptEvents.get('oc:prompt-sending')({detail: {...attempt, startedAt: Date.now()}});
+    return attempt;
+  };
+  const ack = (attempt, id, sentAt) => promptEvents.get('oc:prompt-submitted')({detail: {
+    ...attempt, id, submittedAt: start + sentAt, broadcastCount: 1,
+    queueAction: plain ? null : queueAction,
+  }});
+  const ids = () => Array.from(pendingEl.children, row => row.dataset.submissionId);
+  const dt = scenario === 'plain-short' ? 100 : 10928;
+  const recordAt = {'plain-short': 150, 'at-boundary': 120000, 'past-boundary': 120001}[scenario] ?? 54680;
+  ack(begin('a', first), 'a', 0);
+  const interposed = 'Independent fixture instruction';
+  if (scenario === 'interposed-recorded') {
+    advance(1);
+    ack(begin('between', interposed), 'between', 1);
+    advance(1);
+    source.read = async () => page([{...nativeEvent(50, interposed, 2), step_index: 0}], 120);
+    await loadPage('newer');
+    assert.deepEqual(ids(), ['a']);
+  }
+  let release;
+  const staleRead = scenario === 'stale-read' ? (() => {
+    source.read = () => new Promise(resolve => { release = resolve; });
+    return loadPage('newer');
+  })() : null;
+  advance(dt - (Date.now() - start));
+  const held = begin('b', second, scenario === 'different-pane' ? '%8' : '%5');
+  const pendingB = ['late-b-ack', 'changed-scope', 'cancelled-replaced', 'held-expired'].includes(scenario);
+  if (!pendingB) ack(held, 'b', dt);
+  if (scenario === 'ambiguous') {
+    advance(1); ack(begin('a2', first), 'a2', dt + 1);
+    advance(1); ack(begin('b2', second), 'b2', dt + 2);
+  }
+  if (scenario === 'withdrawn') {
+    record('enqueue', second, dt, {kind: 'queue_enqueue'});
+    record('withdraw', second, dt + 1, {kind: 'queue_withdraw'});
+    assert.equal(pendingEl.children[1].dataset.state, 'withdrawn');
+  }
+
+  const text = scenario === 'not-exact' ? combined.replace('the follow-up', 'the  follow-up') : combined;
+  const merged = {...nativeEvent(120, text, recordAt), step_index: 1};
+  advance(recordAt - (Date.now() - start));
+  source.read = async () => page([merged], 240);
+  if (staleRead) {
+    assert.equal(typeof release, 'function');
+    release(page([merged], 240));
+    await staleRead;
+  } else {
+    await loadPage(scenario === 'older' ? 'older' : 'newer');
+  }
+  if (pendingB) {
+    assert.deepEqual(ids(), ['a', 'b-attempt']);
+    assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.state), ['awaiting', 'sending']);
+    assert(!pendingEl.querySelector('.conversation-submission-dismiss'));
+    if (scenario === 'changed-scope') {
+      // Same display name and pane number, different launch and history.
+      getContext = () => ({...target, created: 2, native_session_id: 'replacement-history'});
+    }
+    advance(scenario === 'held-expired' ? 120001 - recordAt : 1);
+    if (scenario === 'cancelled-replaced') {
+      promptEvents.get('oc:prompt-send-cancelled')({detail: held});
+      ack(begin('replacement', second), 'replacement', recordAt + 1);
+    } else {
+      ack(held, 'b', dt);
+    }
+  }
+
+  // Repeated snapshots/cursor rows are not new evidence.
+  await loadPage('newer');
+  const expected = {
+    'both-acked': [], 'late-b-ack': [], 'at-boundary': [], 'plain-short': [],
+    ambiguous: ['a', 'b', 'a2', 'b2'], 'cancelled-replaced': ['a', 'replacement'],
+  }[scenario] ?? ['a', 'b'];
+  assert.deepEqual(ids(), expected);
+  const history = scenario === 'interposed-recorded' ? [interposed, text] : [text];
+  assert.deepEqual(Array.from(timeline.children, row => row.textContent), history);
+  if (scenario === 'late-b-ack') {
+    advance(1);
+    ack(begin('new', second), 'new', Date.now() - start);
+    await loadPage('newer');
+    assert.deepEqual(ids(), ['new']);
+  }
+  assert.equal(queueActions, 0);
+})();
 """)
 
 
