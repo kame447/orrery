@@ -191,6 +191,20 @@ def check_dashboard(port, commit=None):
     return running
 
 
+def backend_loads(python, root):
+    """Load the new backend without starting it.
+
+    A missing interpreter or package and a syntax error show up here, while the
+    old cockpit still runs.
+    """
+    try:
+        return subprocess.run(
+            [python, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import orrery_backend",
+             str(root / "bridge")], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def restart_cockpit(args, root, commit):
     health = local_health(args.port, root)
     if health["commit"] == commit:
@@ -205,15 +219,8 @@ def restart_cockpit(args, root, commit):
     if subprocess.run(["systemctl", "--user", "cat", "orrery-cockpit.service"],
                       capture_output=True, timeout=30).returncode:
         raise Deferred("orrery-cockpit.service is not installed; restart the cockpit manually")
-    # Load the new backend without starting it: missing interpreter or
-    # packages and syntax errors show up while the old one still runs.
     python = str(root / "bridge/.venv/bin/python")
-    try:
-        loads = subprocess.run(
-            [python, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import orrery_backend",
-             str(root / "bridge")], capture_output=True, timeout=60).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        loads = False
+    loads = backend_loads(python, root)
     if not loads:
         raise Deferred("the new cockpit cannot start; fix it and restart manually")
     require_free(args, (root, installed_root()))

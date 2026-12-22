@@ -521,3 +521,11 @@ def test_untracked_files_count_even_when_git_is_told_to_hide_them(tmp_path):
     subprocess.check_call(["git", "-C", str(tmp_path), "config", "status.showUntrackedFiles", "no"], env=env)
     (tmp_path / "work").write_text("unsaved")
     assert sync.uncommitted(tmp_path)
+
+
+def test_the_load_check_accepts_this_backend_and_refuses_a_broken_one(tmp_path):
+    assert sync.backend_loads(sys.executable, Path(__file__).resolve().parents[2])
+    (tmp_path / "bridge").mkdir()
+    (tmp_path / "bridge/orrery_backend.py").write_text("def broken(:\n")
+    assert not sync.backend_loads(sys.executable, tmp_path)
+    assert not sync.backend_loads(str(tmp_path / "no-python"), tmp_path)
