@@ -95,10 +95,10 @@ def main_target(port, peer, repositories):
     return installed
 
 
-def require_green(repositories, current, target):
+def require_green(repositories, target):
+    # Both, also an unchanged one: it is installed again with the other.
     try:
-        green = all(green_revision(repositories[key], target[key])
-                    for key in target if target[key] != current[key])
+        green = all(green_revision(repositories[key], target[key]) for key in target)
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
         raise Deferred("CI status is unavailable") from exc
     if not green:
@@ -264,6 +264,12 @@ def publish(args, root, telemetry, current, repositories):
     print("Main machine version:", json.dumps(current))
 
 
+def require_free(port, checkouts):
+    require_idle(port)
+    if any(git(path, "status", "--porcelain") for path in checkouts):
+        raise Deferred("local checkout has uncommitted changes")
+
+
 def run(args, state_path):
     args.role = role = fleet_role.read()
     if role["role"] == "off":
@@ -333,11 +339,11 @@ def run(args, state_path):
     args.status_running = health["commit"]
     if health["commit"] != current["cockpit"]:
         raise Deferred("existing cockpit update is not yet running")
-    require_idle(args.port)
+    require_free(args.port, (root, telemetry))
     check_dashboard(args.telemetry_port)
-    if any(git(path, "status", "--porcelain") for path in (root, telemetry)):
-        raise Deferred("local checkout has uncommitted changes")
-    require_green(repositories, current, target)
+    require_green(repositories, target)
+    # Waiting for CI takes time: agents or work may have appeared meanwhile.
+    require_free(args.port, (root, telemetry))
     if fleet_role.read() != role:
         print("The fleet role changed during this run; no update started.")
         return

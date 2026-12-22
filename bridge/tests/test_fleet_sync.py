@@ -417,3 +417,31 @@ def test_sub_at_the_main_commits_still_checks_the_running_dashboard(tmp_path, mo
     else:
         sync.run(args, state)
     assert len(calls.installs) == installs
+
+
+def test_ci_is_required_for_both_commits_even_when_one_is_unchanged(tmp_path, monkeypatch):
+    args, calls = machine(monkeypatch, tmp_path, status={"fleet_sync": main_status(
+        installed={"cockpit": A, "telemetry": D}, released={"cockpit": A, "telemetry": D})})
+    asked = []
+    monkeypatch.setattr(sync, "green_revision",
+                        lambda repo, sha: asked.append((repo, sha)) or repo != TELEMETRY)
+    refused(args, tmp_path, "CI has not passed")
+    assert asked == [(CORE, A), (TELEMETRY, D)] and calls.installs == []
+
+
+@pytest.mark.parametrize("appears, reason", [("agent", "busy"), ("file", "uncommitted")])
+def test_work_that_appears_while_waiting_for_ci_stops_the_update(tmp_path, monkeypatch, appears, reason):
+    args, calls = machine(monkeypatch, tmp_path)
+    clean = sync.git
+
+    def waiting(repo, sha):
+        if appears == "agent":
+            monkeypatch.setattr(sync, "require_idle",
+                                lambda *a: (_ for _ in ()).throw(sync.Deferred("busy")))
+        else:
+            monkeypatch.setattr(sync, "git",
+                                lambda path, *a: " M x" if a[0] == "status" else clean(path, *a))
+        return True
+    monkeypatch.setattr(sync, "green_revision", waiting)
+    refused(args, tmp_path, reason)
+    assert calls.installs == []
