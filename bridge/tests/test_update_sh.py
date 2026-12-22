@@ -1103,7 +1103,41 @@ def test_pinned_pair_rejects_before_installing_either_checkout(stack, dashboard,
         cockpit = "master"
     before = [stack.head(n) for n in ("telemetry", "cockpit")]
     result = stack.update(*pinned_args(cockpit, telemetry), ORRERY_DASHBOARD_URL=dashboard)
-    assert result.returncode != 0
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
+
+
+@pytest.mark.parametrize("args", [
+    ["--cockpit-commit", "", "--telemetry-commit", ""],
+    ["--cockpit-commit", ""], ["--telemetry-commit", ""], ["--cockpit-commit"],
+    ["--cockpit-remote", "origin"], ["--telemetry-remote", "origin"],
+    ["--cockpit-remote", ""], ["TARGETS", "--cockpit-remote", ""],
+])
+def test_an_incomplete_pin_never_takes_the_branch_tips(stack, dashboard, args):
+    telemetry = stack.publish("telemetry")
+    cockpit = stack.publish("cockpit")
+    if args[0] == "TARGETS":
+        args = [*pinned_args(cockpit, telemetry), *args[1:]]
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    result = stack.update(*args, ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
+    assert stack.calls() == []
+
+
+@pytest.mark.parametrize("tagged", ["telemetry", "cockpit"])
+def test_a_tag_object_id_is_refused_before_either_checkout_moves(stack, dashboard, tagged):
+    targets = {name: stack.publish(name) for name in ("telemetry", "cockpit")}
+    root = getattr(stack, tagged)
+    git(root, "fetch", "-q")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+        "tag", "-a", "-m", "release", "annotated", targets[tagged])
+    targets[tagged] = git(root, "rev-parse", "annotated")
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    result = stack.update(*pinned_args(targets["cockpit"], targets["telemetry"]),
+                          ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 3, result.stdout + result.stderr
     assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
     assert stack.calls() == []
 

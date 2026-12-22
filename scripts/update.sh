@@ -71,7 +71,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=true ;;
     --cockpit-commit|--telemetry-commit|--cockpit-remote|--telemetry-remote)
-      [ $# -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 2; }
+      # Naming any of these asks for a pinned update, even with an empty value:
+      # it must never fall back to taking the branch tips.
+      pinned=true
+      refusal=3
+      [ $# -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 3; }
       case "$1" in
         --cockpit-commit) cockpit_commit="$2" ;;
         --telemetry-commit) telemetry_commit="$2" ;;
@@ -98,18 +102,13 @@ case "$mail_mode" in
   auto | update | keep) ;;
   *) printf 'Unknown --mail value: %s (auto|update|keep)\n' "$mail_mode" >&2; exit 2 ;;
 esac
-if [ -n "$cockpit_commit$telemetry_commit" ]; then
-  pinned=true
-  refusal=3
+if [ "$pinned" = true ]; then
   for sha in "$cockpit_commit" "$telemetry_commit"; do
     if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-      printf 'Pinned updates require two full 40-character commit IDs.\n' >&2
-      exit 2
+      printf 'Pinned updates require two full 40-character commit IDs; nothing was updated.\n' >&2
+      exit 3
     fi
   done
-elif [ "$cockpit_remote" != origin ] || [ "$telemetry_remote" != origin ]; then
-  printf 'Selecting remotes requires a pinned update.\n' >&2
-  exit 2
 fi
 
 # An environment keep is a deliberate choice, not this script's default. Only
@@ -279,6 +278,9 @@ fetch() { # $1 = label, $2 = checkout, $3 = pinned target, $4 = pinned remote
   if [ "$pinned" = true ]; then
     git -C "$2" fetch --quiet "$4" refs/heads/master 2>/dev/null ||
       fail "could not reach the selected remote of $1; nothing was updated."
+    # A tag object also names a commit, but HEAD would never equal its ID.
+    [ "$(git -C "$2" cat-file -t "$target" 2>/dev/null)" = commit ] ||
+      fail "$1 pinned ID is not a commit on $4/master; nothing was updated."
     git -C "$2" merge-base --is-ancestor "$target" FETCH_HEAD 2>/dev/null ||
       fail "$1 pinned commit is not reachable from $4/master; nothing was updated."
   else
