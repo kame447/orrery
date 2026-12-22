@@ -83,6 +83,8 @@
     // These controls own their keys and must never focus the terminal beneath.
     for(const kind of ['pointerdown','mousedown','keydown','keyup'])bar.addEventListener(kind,event=>event.stopPropagation());
     function active(){return getPane();}
+    // Requests whose choices have been shown, opened by the card or the operator.
+    const shownRequests=new Set();
     // What the operator reads before answering. Focus and clicks hold only for this.
     const contentKey=data=>JSON.stringify([data.token,data.kind,data.title,data.body,data.question,
       (data.choices||[]).map(choice=>[choice.id,choice.label,choice.description])]);
@@ -137,6 +139,9 @@
       painted=signature;
       const content=row.shown=contentKey(data);
       if(row.focus&&row.focus.content!==content)row.focus=null;
+      // Showing the choices uses up the one default focus of this request,
+      // even while a re-check keeps them disabled.
+      if(row.open&&row.state==='ready')shownRequests.add(content);
       const unchanged=()=>{
         if(contentKey(row.data)===content)return true;
         root.showToast?.('The approval changed. Review it again.',true);
@@ -208,11 +213,12 @@
     }
     toggle.onclick=()=>{
       const row=active()&&rows.get(active());if(!row)return;
+      const first=!shownRequests.has(contentKey(row.data));
       row.open=!row.open;paint();
       if(row.open&&row.state==='refused'&&row.data.retryable)transmit(row,{type:'approval-inspect'});
       // The default choice gets focus once, when the operator first opens it.
-      const once=row.open&&row.state==='ready'&&row.defaulted!==contentKey(row.data)?choices.querySelector('.is-once:not(:disabled)'):null;
-      if(once){once.focus({preventScroll:true});row.defaulted=contentKey(row.data);}
+      const once=first&&row.open&&row.state==='ready'?choices.querySelector('.is-once:not(:disabled)'):null;
+      if(once)once.focus({preventScroll:true});
       else toggle.focus({preventScroll:true});
     };
     function recoverCheck(row){
