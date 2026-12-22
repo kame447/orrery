@@ -121,17 +121,20 @@
   // at, so no position moves; a row in or near the view is drawn as usual.
   function skipFarRows(scroll,list){
     if(!root.IntersectionObserver||!root.CSS?.supports('content-visibility','auto'))return ()=>{};
-    const near=new IntersectionObserver(entries=>{
-      const far=[];
-      for(const {target,isIntersecting,boundingClientRect:{height}} of entries){
-        if(isIntersecting||!height){target.classList.remove('conversation-far');continue;}
-        if(target.classList.contains('conversation-far'))continue;
-        // The used height, not the observer's rectangle, which is snapped to device pixels.
-        const style=getComputedStyle(target),used=parseFloat(style.height);
-        far.push([target,style.boxSizing!=='border-box'?used:used-['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth']
-          .reduce((sum,side)=>sum+parseFloat(style[side]),0)]);
+    // The size comes from a ResizeObserver, which reports the laid out height exactly. A computed
+    // height or a client rectangle is rounded, and the fractions add up to a visible shift.
+    const sizes=new ResizeObserver(entries=>{
+      for(const {target,contentRect:{height}} of entries){
+        sizes.unobserve(target);
+        if(!height)continue;
+        target.style.containIntrinsicBlockSize=height+'px';target.classList.add('conversation-far');
       }
-      for(const [row,size] of far){row.style.containIntrinsicBlockSize=size+'px';row.classList.add('conversation-far');}
+    });
+    const near=new IntersectionObserver(entries=>{
+      for(const {target,isIntersecting,boundingClientRect:{height}} of entries){
+        if(isIntersecting||!height){sizes.unobserve(target);target.classList.remove('conversation-far');}
+        else if(!target.classList.contains('conversation-far'))sizes.observe(target);
+      }
     },{root:scroll,rootMargin:'200% 0px'});
     // A skipped row cannot tell that its size is now different: draw it and measure again.
     const remeasure=row=>{row.classList.remove('conversation-far');near.unobserve(row);near.observe(row);};
@@ -139,7 +142,7 @@
       const stale=new Set();
       for(const {type,target,addedNodes,removedNodes,attributeName,oldValue} of records){
         if(type==='childList'&&target===list){
-          for(const row of removedNodes)if(row.nodeType===1&&row.parentNode!==list)near.unobserve(row);
+          for(const row of removedNodes)if(row.nodeType===1&&row.parentNode!==list){near.unobserve(row);sizes.unobserve(row);}
           for(const row of addedNodes)if(row.nodeType===1&&row.parentNode===list)near.observe(row);
           continue;
         }
@@ -168,7 +171,7 @@
     });
     reshaped.observe(list);
     for(const row of list.children)near.observe(row);
-    return ()=>{near.disconnect();changes.disconnect();reshaped.disconnect();
+    return ()=>{near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
       LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
   }
   function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
@@ -270,6 +273,7 @@
       const below=bounds.bottom-box.top+6;
       replyButton.style.top=Math.max(8,Math.min(below,viewport.bottom-box.top-height-6))+'px';
     }
+    let selectionTop=0;
     function planSelection(event){
       if(!onReference||!opened||!presented)return;
       cancelAnimationFrame(selectionFrame);
@@ -279,10 +283,12 @@
         if(!replyButton.hidden)hideSelection();
         return;
       }
-      selectionFrame=requestAnimationFrame(selection);
+      selectionFrame=requestAnimationFrame(()=>{selectionTop=scroll.scrollTop;selection();});
     }
     listen(document,'selectionchange',planSelection);listen(panel,'pointerup',planSelection);listen(panel,'keyup',planSelection);
-    listen(scroll,'scroll',hideSelection,{passive:true});
+    // Restoring the reading position may move by a fraction of a pixel; that must not take the
+    // selection keys away. A scroll by the reader moves further and still does.
+    listen(scroll,'scroll',()=>{if(Math.abs(scroll.scrollTop-selectionTop)>1)hideSelection();},{passive:true});
     listen(replyButton,'pointerdown',event=>{event.preventDefault();event.stopPropagation();});
     listen(replyButton,'click',event=>{
       event.stopPropagation();clearTimeout(jumpTimer);
