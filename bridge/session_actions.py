@@ -491,7 +491,9 @@ class SessionActions:
                     {"session": name, "effort": value, "expected_start": start(row)},
                     stage="effort", timeout=20)
                 result = dict(ok=True, result="effort", value=changed.get("value"),
-                              pending=changed.get("pending") is True)
+                              pending=changed.get("pending") is True,
+                              **{flag: True for flag in ("tracked", "reserved", "cancelled")
+                                 if changed.get(flag) is True})
             elif action == "resume":
                 can_resume, reason = resume_control(row, self.fresh)
                 if not can_resume:

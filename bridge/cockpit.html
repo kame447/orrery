@@ -10148,6 +10148,9 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     efforts:Array.isArray(a.efforts)&&a.efforts.length?a.efforts:null,
     effort_default:text(a.effort_default),effort_live:a.effort_live===true,
     effort_source:text(a.effort_source),session_action_revision:a.session_action_revision,
+    effort_reservation:['reserved','sent','failed','cancelled','unconfirmed'].includes(a.effort_reservation?.state)
+      &&text(a.effort_reservation.value)?{value:a.effort_reservation.value,state:a.effort_reservation.state,
+        error:text(a.effort_reservation.error)}:null,
     decode_tps:Number.isFinite(a.decode_tps)&&a.decode_tps>0?a.decode_tps:null,
     decode_avg_tps:Number.isFinite(a.decode_avg_tps)?a.decode_avg_tps:null,
     decode_source:text(a.decode_source),decode_at:Number.isFinite(a.decode_at)?a.decode_at:null,
@@ -10407,6 +10410,18 @@ async function startDesktopNotify(){
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
 }
+/* A requested level is shown apart from the slider, which keeps the observed one. */
+function agentDetailEffortReservation(detail){
+  const reservation=detail.effort_reservation;
+  if(!reservation)return'';
+  const {value,state,error}=reservation;
+  const message=state==='reserved'?`${value} reserved for the next prompt`
+    :state==='sent'?`${value} sent, not confirmed yet`
+    :`${value} ${state==='cancelled'?'cancelled':state==='failed'?'not applied':'not confirmed'}${error?': '+error:''}`;
+  return `<div class="agent-detail-item agent-detail-effort-reservation" role="status">
+    ${agentDetailIcon('effort')}<span class="agent-detail-value">${esc(message)}${state==='reserved'
+      ?' <button type="button" data-effort-withdraw>Cancel</button>':''}</span></div>`;
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -10437,8 +10452,9 @@ function agentDetailHTML(detail,mini=false){
       title="${esc('Effort'+(detail.effort?': '+detail.effort:'')+(detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:''))}">
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
+    const reservation=agentDetailEffortReservation(detail);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+reservation+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10466,7 +10482,8 @@ function agentDetailHTML(detail,mini=false){
     decodeRow=agentDetailItem('decode',title,
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
-  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
+  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow
+    +agentDetailEffortReservation(detail)+decodeRow;
   return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
@@ -10911,6 +10928,11 @@ agentDetail.addEventListener('click',event=>{
   if(notify){
     const name=detailAnchor?.dataset.agent;
     if(name)void saveDesktopNotify(name,notify.dataset.desktopNotify);
+    return;
+  }
+  if(event.target.closest('[data-effort-withdraw]')){
+    const name=detailAnchor?.dataset.agent;
+    if(name)void commitEffort(name,null);
     return;
   }
   const button=event.target.closest('[data-computer],[data-browser]');
@@ -11419,13 +11441,15 @@ async function commitEffort(name,value){
       result=await postBulkAgentAction('session-action',{
         session:name,action:'effort',value,api,expected:effortExpected(agent)});
     }
-    state.value=result.value??value;state.unobserved=false;
-    state.requested=state.value;state.requestedUnobserved=false;
-    state.awaiting=result.pending===true&&!peer
+    // Telemetry tracks this request until the agent shows it: keep the observed level.
+    const tracked=result.tracked===true||result.cancelled===true;
+    state.value=tracked?previous:result.value??value;state.unobserved=tracked&&previousUnobserved;
+    state.requested=state.value;state.requestedUnobserved=state.unobserved;
+    state.awaiting=result.pending===true&&!peer&&!tracked
       ?{before:previous,beforeUnobserved:previousUnobserved,
         revision:agent.session_action_revision,until:performance.now()+20000}:null;
     if(state.awaiting)state.editingUntil=0;
-    if(result.pending===true){
+    if(result.pending===true&&!tracked){
       // Keep the chosen value on the slider until the plugin acknowledges it.
       state.source='pending';
     }
@@ -11433,7 +11457,9 @@ async function commitEffort(name,value){
     const label=OrreryDemo.mask(name);
     const effective=result.value??null;
     const choice=effective!==null?effective:'adapter default';
-    showToast(`${label}: effort change requested (${choice}). Not yet confirmed.`,false);
+    showToast(result.cancelled===true?`${label}: effort reservation cancelled.`
+      :result.reserved===true?`${label}: ${choice} reserved. Applied at the next prompt.`
+      :`${label}: effort change requested (${choice}). Not yet confirmed.`,false);
   }catch(error){
     if(error?.retryMs>0)state.retryAt=performance.now()+error.retryMs;
     state.value=previous;state.unobserved=previousUnobserved;

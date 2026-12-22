@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import pytest
+
 
 SOURCE = (Path(__file__).resolve().parents[1] / "cockpit.html").read_text(encoding="utf-8")
 RENDERER = SOURCE.split("const AGENT_DETAIL_HARNESSES=", 1)[1].split("function positionAgentDetail(", 1)[0]
@@ -455,6 +457,36 @@ def test_effort_retry_after_blocks_only_until_manual_retry():
     assert "Too Many Requests" in result["toasts"][0] and "5s" in result["toasts"][0]
     assert "3s" in result["toasts"][1]
     assert result["calls"] == ["high", "high"]
+
+
+def test_reserved_effort_keeps_the_observed_level_and_can_be_cancelled():
+    result = run_effort_card("""
+  fetch=async(url,options)=>{
+    const {value}=JSON.parse(options.body);
+    calls.push(value);
+    return Response.json(value===null?{ok:true,value:null,pending:false,tracked:false,cancelled:true}
+      :{ok:true,value,pending:true,tracked:true,reserved:true});
+  };
+  await choose('high');
+  const held=[state.value,state.awaiting??null];
+  await commitEffort('A',null);
+  console.log(JSON.stringify({calls,held,after:state.value,toasts}));
+""")
+    assert result == {"calls": ["high", None], "held": ["medium", None], "after": "medium", "toasts": [
+        "A: high reserved. Applied at the next prompt.", "A: effort reservation cancelled."]}
+
+
+@pytest.mark.parametrize("mini", [False, True])
+def test_effort_reservation_is_separate_from_the_observed_level(mini):
+    agent = {"name": "FixtureAgent", "model_id": "m", "harness_kind": "codex", "effort": "high",
+             "efforts": ["high", "ultra"], "effort_reservation": {"value": "ultra", "state": "reserved"}}
+    html = render(agent, mini=mini)
+    assert "ultra reserved for the next prompt" in html and "data-effort-withdraw" in html
+    assert "Effort: high" in html
+    html = render(dict(agent, effort_reservation={
+        "value": "ultra", "state": "failed", "error": "No safe input prompt appeared within an hour"}), mini=mini)
+    assert "ultra not applied: No safe input prompt" in html and "data-effort-withdraw" not in html
+    assert "agent-detail-effort-reservation" not in render(dict(agent, effort_reservation=None), mini=mini)
 
 
 def test_decode_row_shows_current_and_average_only_when_known():
