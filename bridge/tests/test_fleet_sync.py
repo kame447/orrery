@@ -63,7 +63,7 @@ def main_status(**changes):
 def machine(monkeypatch, tmp_path, *, role="sub", status=None, dirty="", exit_code=0, green=True):
     """A machine that passes every local check, following a fake main."""
     root, telemetry = tmp_path / "core", tmp_path / "telemetry"
-    calls = Namespace(installs=[], urls=[])
+    calls = Namespace(installs=[], urls=[], dashboard=D)
     fleet_role.write(role, "lab" if role == "sub" else None)
     state = {"payload": {"fleet_sync": main_status()} if status is None else status}
 
@@ -73,6 +73,8 @@ def machine(monkeypatch, tmp_path, *, role="sub", status=None, dirty="", exit_co
         return C if path == root else D
 
     def get_json(url, timeout=5):
+        if url.endswith("/api/version"):
+            return {"name": "orrery-telemetry", "commit": calls.dashboard}
         calls.urls.append(url)
         if isinstance(state["payload"], Exception):
             raise state["payload"]
@@ -90,7 +92,6 @@ def machine(monkeypatch, tmp_path, *, role="sub", status=None, dirty="", exit_co
     monkeypatch.setattr(sync, "green_revision", lambda repo, sha: green)
     monkeypatch.setattr(sync, "local_health", lambda *args: {"commit": C})
     monkeypatch.setattr(sync, "require_idle", lambda *args: None)
-    monkeypatch.setattr(sync, "check_dashboard", lambda *args: None)
     monkeypatch.setattr(sync.subprocess, "run", run)
     args = Namespace(cockpit_root=root, cockpit_remote="origin", telemetry_remote="origin",
                      apply=True, retry=False, port=8791, telemetry_port=8770)
@@ -329,7 +330,7 @@ def test_scheduler_uses_local_explicit_arguments(tmp_path, monkeypatch):
 
 
 def test_status_report_omits_paths_and_dry_run():
-    args = Namespace(apply=False)
+    args = Namespace(apply=False, role=fleet_role.read())
     sync.report(args, "deferred", current={"cockpit": A, "telemetry": B})
     assert not sync.status_path().exists()
     args.apply = True
@@ -344,3 +345,75 @@ def test_status_report_omits_paths_and_dry_run():
     sync.report(args, "current", current={"cockpit": C, "telemetry": D},
                 target={"cockpit": C, "telemetry": D}, running=C)
     assert sync.read_state(sync.status_path())["repositories"] == REPOSITORIES
+
+
+@pytest.mark.parametrize("version, reason", [
+    ({"name": "orrery-telemetry"}, "could not be verified"),
+    ({"name": "orrery-telemetry", "commit": "previous"}, "could not be verified"),
+    ({"name": "orrery-telemetry", "commit": A}, "behind its installed revision")])
+def test_main_reports_only_the_running_telemetry_version(tmp_path, monkeypatch, version, reason):
+    args, _ = machine(monkeypatch, tmp_path, role="main")
+    monkeypatch.setattr(sync, "require_on_remote_master", lambda *a: None)
+    monkeypatch.setattr(sync, "get_json", lambda url, timeout=5: version)
+    with pytest.raises(sync.Deferred, match=reason):
+        sync.run(args, tmp_path / "state.json")
+    assert not fleet_role.status_path().exists()
+
+
+def test_work_started_during_the_checks_is_seen(tmp_path, monkeypatch):
+    args, _ = machine(monkeypatch, tmp_path, role="main")
+    clean = sync.git
+
+    def work_starts(*a):
+        monkeypatch.setattr(sync, "git", lambda path, *cmd: " M x" if cmd[0] == "status" else clean(path, *cmd))
+    monkeypatch.setattr(sync, "require_on_remote_master", work_starts)
+    with pytest.raises(sync.Deferred, match="uncommitted"):
+        sync.run(args, tmp_path / "state.json")
+    assert not fleet_role.status_path().exists()
+
+
+@pytest.mark.parametrize("new_role", ["off", "sub"])
+def test_a_role_change_during_a_run_leaves_no_current_report(tmp_path, monkeypatch, new_role):
+    args, _ = machine(monkeypatch, tmp_path, role="main")
+    monkeypatch.setattr(sync, "require_on_remote_master",
+                        lambda *a: fleet_role.write(new_role, "lab" if new_role == "sub" else None))
+    sync.run(args, tmp_path / "state.json")
+    assert not fleet_role.status_path().exists()
+
+
+def test_off_removes_a_report_left_behind(tmp_path, monkeypatch):
+    args, _ = machine(monkeypatch, tmp_path, role="off")
+    fleet_role.status_path().parent.mkdir(parents=True)
+    fleet_role.status_path().write_text('{"status":"current"}')
+    sync.run(args, tmp_path / "state.json")
+    assert not fleet_role.status_path().exists()
+
+
+def test_switching_off_during_the_checks_starts_no_update(tmp_path, monkeypatch):
+    args, calls = machine(monkeypatch, tmp_path)
+
+    def switched_off(repo, sha):
+        fleet_role.write("off")
+        return True
+    monkeypatch.setattr(sync, "green_revision", switched_off)
+    sync.run(args, tmp_path / "state.json")
+    assert calls.installs == [] and not (tmp_path / "state.json").exists()
+    assert not fleet_role.status_path().exists()
+
+
+@pytest.mark.parametrize("running, installs", [(B, 0), (D, 1), (None, 1)])
+def test_sub_at_the_main_commits_still_checks_the_running_dashboard(tmp_path, monkeypatch, running, installs):
+    args, calls = machine(monkeypatch, tmp_path, exit_code=3)
+    pair = {"cockpit": A, "telemetry": B}
+    monkeypatch.setattr(sync, "git", lambda path, *a: "" if a[0] == "status"
+                        else (A if path.name == "core" else B))
+    monkeypatch.setattr(sync, "local_health", lambda *a: {"commit": A})
+    state = tmp_path / "state.json"
+    sync.write_state(state, status="current", target=pair, previous=pair)
+    calls.dashboard = running
+    if installs:
+        with pytest.raises(sync.Deferred, match="before anything was changed"):
+            sync.run(args, state)
+    else:
+        sync.run(args, state)
+    assert len(calls.installs) == installs

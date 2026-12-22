@@ -38,7 +38,9 @@ two commit IDs. It fetches from its own Git remotes and does nothing when:
 It never falls back to another source.
 
 The main reports a version only when both checkouts are unchanged, the running
-Cockpit matches its checkout, and both HEADs are on the remote's master.
+Cockpit matches its checkout, and both HEADs are on the remote's master. Telemetry is checked against the commit the
+running dashboard returns (recorded when it was installed); a version that returns
+none, or was installed from a changed checkout, is not reported.
 **While the main has commits that are not on master, subs do not follow it.**
 
 ## Scheduler
