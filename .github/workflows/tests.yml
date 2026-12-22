@@ -100,6 +100,39 @@ jobs:
           tmux -V
       - name: Install Python dependencies
         run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+      - name: Read the same-owner Mail Node Reader fixture assets
+        uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: a22697252ba7618bac4b61cde14245c37669ce08
+          fetch-depth: 1
+          persist-credentials: false
+          path: .mail-node-reader-fixtures
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /dashboard/mail_node_reader.js
+            /dashboard/mail_node_reader.css
+      - name: Bind the verified Mail Node Reader assets to isolated browser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_root="$GITHUB_WORKSPACE/.mail-node-reader-fixtures"
+          fixture_tmp="$(realpath -e -- "$RUNNER_TEMP")"
+          cockpit_root="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          case "$fixture_tmp" in
+            "$cockpit_root"|"$cockpit_root"/*) exit 1 ;;
+          esac
+          source_root="$fixture_tmp/orrery-mail-node-fixtures"
+          asset_root="$fixture_tmp/orrery-mail-node-assets"
+          test ! -e "$source_root" && test ! -L "$source_root" || exit 1
+          mv -T -- "$checkout_root" "$source_root"
+          test "$(git -C "$source_root" rev-parse HEAD)" = a22697252ba7618bac4b61cde14245c37669ce08
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.js)" = 3ff69b3a29f803b9b858a1b5c8f5c124d05efa88
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.css)" = c4f0157a51b16ec384a8d40ad0ed75596d9a9088
+          PYTHONPATH="$GITHUB_WORKSPACE" python -c 'import shutil; from tools.browser_startup import find_chrome; chrome = find_chrome(); assert chrome and shutil.which(chrome), "isolated Chrome is unavailable"'
+          mkdir -- "$asset_root"
+          cp "$source_root/dashboard/mail_node_reader.js" "$source_root/dashboard/mail_node_reader.css" "$asset_root/"
+          printf 'ORRERY_TEST_MAIL_NODE_ASSETS=%s\n' "$asset_root" >> "$GITHUB_ENV"
       - name: Run assigned bridge files
         working-directory: bridge
         env:
@@ -321,7 +354,25 @@ jobs:
             tests/test_goo_menu.py::test_expand_and_view_are_real_states_on_the_closed_origin \
             tests/test_goo_menu.py::test_planetarium_opens_from_goo_and_marks_the_tour_step \
             tests/test_mail_feed_avatar.py::test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient \
-            tests/test_cockpit_full_tour.py::test_dom_planetarium_and_usage_check_off_when_closed_not_when_opened
+            tests/test_cockpit_full_tour.py::test_dom_planetarium_and_usage_check_off_when_closed_not_when_opened \
+            tests/test_topology_graph_poll_browser.py::test_visible_topology_polls_share_one_dashboard_get_without_delaying_start
+
+      - name: Verify the topology browser regression was executed
+        if: steps.mini_graph.outcome == 'success'
+        run: |
+          python - "$RUNNER_TEMP/ci-test-reports/mini-graph.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          nodes = [
+              case for case in ET.parse(sys.argv[1]).iter("testcase")
+              if case.get("classname") == "tests.test_topology_graph_poll_browser"
+              and case.get("name") == "test_visible_topology_polls_share_one_dashboard_get_without_delaying_start"
+          ]
+          if len(nodes) != 1 or any(nodes[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
+              raise SystemExit("Topology browser regression must run exactly once and pass.")
+          print("Verified topology browser regression: 1 passed, 0 skipped.")
+          PY
 
       - name: Focused bridge regressions (shadow)
         id: focused
