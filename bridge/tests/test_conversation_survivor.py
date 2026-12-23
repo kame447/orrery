@@ -30,7 +30,7 @@ def prepare(cockpit,count,mode):
     """)
     if mode=='full':js("keptPanel.parentElement.querySelector('.conversation-expand').click()")
     if mode=='preview':
-        js("keptPanel.querySelector('.conversation-file').click()")
+        js("keptPanel.querySelector('.conversation-events .conversation-file').click()")
         wait("keptPanel.querySelector('.conversation-preview-text')!==null")
     js("keptPanel.querySelector('.conversation-scroll').scrollTop=260;window.keptTop=keptPanel.querySelector('.conversation-scroll').scrollTop")
     time.sleep(.1)
@@ -94,7 +94,7 @@ def test_pending_preview_survives_host_migration_and_finishes_in_same_reader(coc
     js,wait,client=prepare(cockpit,2,'full')
     js("""window.previewSignal=null;window.finishSurvivingPreview=null;
       OrreryConversationSource.Source.prototype.reference=(id,options)=>{previewSignal=options.signal;return new Promise(resolve=>finishSurvivingPreview=resolve)};
-      keptPanel.querySelector('.conversation-file').click();
+      keptPanel.querySelector('.conversation-events .conversation-file').click();
       document.querySelector('.split-cell[data-session='+closedName+'] .scl-close').click();""")
     assert not js('previewSignal.aborted')
     assert js('keptPanel.isConnected&&!keptPanel.hidden')

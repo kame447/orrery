@@ -1136,10 +1136,15 @@
       }:null});
     const pinRow=el('.conversation-pdf-pin'),pinOpen=pinRow.querySelector('[data-pin-open]'),
       pinStatus=pinRow.querySelector('[role=status]');
+    function demoOff(){
+      // Demo.known reports the mask identities and is never true on plain startup.
+      const state=document.documentElement.getAttribute('data-demo');
+      return Number.isFinite(root.OrreryPrefs?.rev)&&root.OrreryDemo?.on===false&&(state===null||state==='off');
+    }
     let pinScope='',pinKey='',pinned='',pinRequest=null,pinRevision=0,pinControl=null;
     function currentPinScope(){
       const context=getContext()||{};
-      return opened&&presented&&!document.hidden&&voiceExportDemoOff()&&
+      return opened&&presented&&!document.hidden&&demoOff()&&
         fingerprint(context)===contextKey?pdfPinScope(context,contextKey):'';
     }
     function paintPdfPinControl(){
@@ -1239,7 +1244,7 @@
     listen(document,'oc:prefs-changed',()=>void refreshPdfPin());
     listen(document,'visibilitychange',()=>void refreshPdfPin());
     const pinDemo=new MutationObserver(()=>{
-      if(!voiceExportDemoOff())el('.conversation-pdf-pin-action')?.remove();
+      if(!demoOff())el('.conversation-pdf-pin-action')?.remove();
       void refreshPdfPin();
     });
     pinDemo.observe(document.documentElement,{attributes:true,attributeFilter:['data-demo']});

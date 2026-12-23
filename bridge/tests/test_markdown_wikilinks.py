@@ -220,12 +220,12 @@ def test_reader_follows_a_heading_and_returns_to_the_same_scroll_position(cockpi
         const saved=body.scrollTop;link.click();return saved;
     })()""")
     assert old>0
-    wait("document.querySelector('.conversation-preview-title')?.textContent==='child.md'&&Boolean(document.querySelector('.conversation-preview-markdown h2'))")
+    wait("document.querySelector('.conversation-preview .conversation-preview-title')?.textContent==='child.md'&&Boolean(document.querySelector('.conversation-preview-markdown h2'))")
     assert js("""(()=>{
       const heading=document.querySelector('.conversation-preview-markdown h2'),body=heading.closest('.conversation-preview-content');
       return heading.textContent==="""+json.dumps(destination)+"""&&Math.abs(heading.getBoundingClientRect().top-body.getBoundingClientRect().top)<2;
     })()""")
     js("document.querySelector('.conversation-preview-back').click()")
-    wait("document.querySelector('.conversation-preview-title')?.textContent==='parent.md'&&Boolean(document.querySelector('.markdown-wikilink[href]'))")
+    wait("document.querySelector('.conversation-preview .conversation-preview-title')?.textContent==='parent.md'&&Boolean(document.querySelector('.markdown-wikilink[href]'))")
     assert abs(js("document.querySelector('.conversation-preview-content').scrollTop")-old)<2
     assert js("!document.querySelector('.conversation-preview-back')")
