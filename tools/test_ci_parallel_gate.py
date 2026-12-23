@@ -7,6 +7,7 @@ import sys
 import pytest
 import yaml
 
+from scripts.ci_reader_browser import SHARD_COUNT
 from scripts.ci_test_plan import FULL, expected_outcomes
 
 
@@ -110,19 +111,29 @@ def test_shadow_reports_are_transferred_before_comparison(jobs):
     assert gate.index(download) < next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
 
 
-def test_reader_report_is_saved_and_downloaded_before_shadow_comparison(jobs):
-    upload = next(s for s in jobs["reader-browser"]["steps"]
-                  if s.get("name") == "Upload required browser report")
-    gate = jobs["tests"]["steps"]
-    download = next(s for s in gate
-                    if s.get("name") == "Download required browser report for shadow comparison")
-    assert upload["with"]["name"] == download["with"]["name"]
-    assert upload["with"]["path"].endswith("/reader-browser.xml")
+def test_every_browser_shard_runs_and_reports(jobs):
+    job = jobs["reader-browser"]
+    assert job["strategy"]["matrix"] == {"shard": list(range(SHARD_COUNT))}
+    assert job["timeout-minutes"] == 8
+    run = next(s for s in job["steps"] if s.get("name") == "Run the required browser tests")
+    assert '--shard "${{ matrix.shard }}" "$RUNNER_TEMP/reader-browser-${{ matrix.shard }}.xml"' in run["run"]
+    upload = next(s for s in job["steps"] if s.get("name") == "Upload required browser report")
+    assert upload["with"]["name"] == "reader-browser-report-${{ matrix.shard }}"
+    assert upload["with"]["path"].endswith("/reader-browser-${{ matrix.shard }}.xml")
     assert upload["with"]["if-no-files-found"] == "error"
     assert upload["if"] == "${{ !cancelled() }}"
-    assert download["if"] == "${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}"
-    assert download["with"]["path"].endswith("/ci-test-reports")
-    assert gate.index(download) < next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
+
+
+def test_browser_reports_are_verified_as_one_set_before_shadow_comparison(jobs):
+    gate = jobs["tests"]["steps"]
+    download = next(s for s in gate if s.get("name") == "Download required browser reports")
+    merge = next(s for s in gate if s.get("name") == "Verify required browser coverage and merge reports")
+    assert download["with"]["pattern"] == "reader-browser-report-*"
+    assert download["if"] == merge["if"] == "${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}"
+    assert '--merge "$RUNNER_TEMP/reader-browser" "$RUNNER_TEMP/ci-test-reports/reader-browser.xml"' in merge["run"]
+    assert "continue-on-error" not in merge
+    comparison = next(i for i, s in enumerate(gate) if s.get("id") == "comparison")
+    assert gate.index(download) < gate.index(merge) < comparison
 
 
 def test_gate_does_not_swallow_verifier_failure(jobs, tmp_path):

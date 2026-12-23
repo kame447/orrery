@@ -158,11 +158,15 @@ jobs:
 
 
   reader-browser:
-    name: Required browser regressions
+    name: Required browser regressions (${{ matrix.shard }})
     needs: plan
     if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     permissions:
       contents: read
     steps:
@@ -198,13 +202,13 @@ jobs:
           browser=$(../scripts/test-browser.sh start)
           export "$browser"
           export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
-          python ../scripts/ci_reader_browser.py "$RUNNER_TEMP/reader-browser.xml"
+          python ../scripts/ci_reader_browser.py --shard "${{ matrix.shard }}" "$RUNNER_TEMP/reader-browser-${{ matrix.shard }}.xml"
       - name: Upload required browser report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: reader-browser-report
-          path: ${{ runner.temp }}/reader-browser.xml
+          name: reader-browser-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/reader-browser-${{ matrix.shard }}.xml
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -473,12 +477,19 @@ jobs:
           name: supplemental-test-reports
           path: ${{ runner.temp }}/ci-test-reports
 
-      - name: Download required browser report for shadow comparison
-        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
+      - name: Download required browser reports
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         uses: actions/download-artifact@v4
         with:
-          name: reader-browser-report
-          path: ${{ runner.temp }}/ci-test-reports
+          pattern: reader-browser-report-*
+          path: ${{ runner.temp }}/reader-browser
+
+      - name: Verify required browser coverage and merge reports
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci_reader_browser.py --merge "$RUNNER_TEMP/reader-browser" "$RUNNER_TEMP/ci-test-reports/reader-browser.xml"
 
       - name: Download bridge shard reports
         if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
