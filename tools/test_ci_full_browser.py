@@ -10,6 +10,14 @@ def test_only_the_listed_files_see_the_screen_telemetry_as_their_checkout():
     assert file_env("tests/test_reader_panel.py", base) == base
 
 
+def test_the_two_files_that_need_more_than_the_shard_environment_get_it():
+    base = {"TMPDIR": "/home/runner/work/_temp", "ORRERY_TEST_TELEMETRY_ROOT": "/contract"}
+    assert file_env("tests/test_runtime_target.py", base)["TMPDIR"] == "/tmp"
+    env = file_env("tests/test_mobile_input.py", base)
+    assert env["PYTHONPATH"].split(":") == ["/contract", "/contract/packages/agentstack_mail/src"]
+    assert env["TMPDIR"] == base["TMPDIR"]
+
+
 def test_shards_cover_every_file_once():
     files = all_files()
     assert files
