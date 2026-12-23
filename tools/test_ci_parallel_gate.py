@@ -22,7 +22,7 @@ def test_parallel_jobs_depend_on_plan_and_are_required_by_the_gate(jobs):
     assert jobs["bridge-shards"]["needs"] == "plan"
     assert jobs["reader-browser"]["needs"] == "plan"
     assert jobs["reader-browser"]["if"] == jobs["bridge-shards"]["if"]
-    assert set(jobs["tests"]["needs"]) == {"plan", "bridge-shards", "reader-browser", "submission-guards", "supplemental"}
+    assert set(jobs["tests"]["needs"]) == {"plan", "bridge-shards", "reader-browser", "submission-guards", "telemetry-screens", "supplemental"}
     assert jobs["tests"].get("name", "tests") == "tests"
 
 
@@ -79,6 +79,7 @@ def test_gate_rejects_incomplete_dependencies(jobs, tmp_path, mode, scope, shard
         "SHARDS_RESULT": shards,
         "READER_RESULT": reader,
         "SUBMISSION_RESULT": "skipped" if mode == "selected" else "success",
+        "SCREENS_RESULT": "skipped" if mode == "selected" else "success",
         "SUPPLEMENTAL_RESULT": supplemental,
         "MODE": mode,
         "GITHUB_OUTPUT": str(tmp_path / "output"),
@@ -197,7 +198,7 @@ def test_tmux_prerequisite_reuses_installed_binary_and_keeps_failures(jobs, tmp_
                                                                    installed, update_status, version_status):
     commands = [step["run"] for job in jobs.values() for step in job.get("steps", [])
                 if step.get("name") == "Install tmux"]
-    assert len(commands) == 3 and len(set(commands)) == 1
+    assert len(commands) == 4 and len(set(commands)) == 1
     binary = tmp_path / "bin"
     binary.mkdir()
     calls = tmp_path / "calls"
@@ -232,24 +233,28 @@ def test_tmux_prerequisite_reuses_installed_binary_and_keeps_failures(jobs, tmp_
         assert result.stdout.strip() == "tmux fixture"
 
 
-@pytest.mark.parametrize(("mode", "submission", "ok"), [
+GATED = (("submission-guards", "SUBMISSION_RESULT"), ("telemetry-screens", "SCREENS_RESULT"))
+
+
+@pytest.mark.parametrize(("mode", "result", "ok"), [
     ("full", "success", True),
     ("selected", "skipped", True),
     *(("full", result, False) for result in ("skipped", "failure", "cancelled", "")),
     *(("selected", result, False) for result in ("success", "failure", "cancelled", "")),
 ])
-def test_gate_requires_the_send_safety_job(jobs, tmp_path, mode, submission, ok):
-    job = jobs["submission-guards"]
+@pytest.mark.parametrize(("name", "variable"), GATED)
+def test_gate_requires_the_extra_jobs(jobs, tmp_path, name, variable, mode, result, ok):
+    job = jobs[name]
     assert job["needs"] == "plan" and job["if"] == jobs["bridge-shards"]["if"]
     step = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Verify test coverage and results")
-    assert step["env"]["SUBMISSION_RESULT"] == "${{ needs.submission-guards.result }}"
+    assert step["env"][variable] == "${{ needs.%s.result }}" % name
     fake = tmp_path / "python3"
     fake.write_text("#!/bin/bash\nexit 0\n")
     fake.chmod(0o700)
     other = "skipped" if mode == "selected" else "success"
-    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], env={
+    completed = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], env={
         "PATH": f"{tmp_path}:/usr/bin:/bin", "MODE": mode, "SHARDS_RESULT": other,
-        "READER_RESULT": other, "SUBMISSION_RESULT": submission, "SUPPLEMENTAL_RESULT": "success",
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "READER_RESULT": other, **{key: other for _, key in GATED}, variable: result,
+        "SUPPLEMENTAL_RESULT": "success", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
     }, capture_output=True, text=True)
-    assert (result.returncode == 0) is ok, result.stderr
+    assert (completed.returncode == 0) is ok, completed.stderr

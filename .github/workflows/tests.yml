@@ -267,6 +267,57 @@ jobs:
           test "$(tmux -V)" = "tmux $TMUX_VERSION"
           python ../scripts/ci_submission_guards.py "$RUNNER_TEMP/submission-guards.xml"
 
+  # Screen tests that need assets and commands the contract pin does not have.
+  # The contract jobs keep their own checkout; this ref is .github/telemetry-screen-ref.
+  telemetry-screens:
+    name: Telemetry screen regressions
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the Telemetry ref
+        id: ref
+        run: echo "ref=$(cat .github/telemetry-screen-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+          path: .telemetry-screens
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tmux
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+          tmux -V
+      - name: Place the Telemetry checkout outside the cockpit checkout
+        run: mv .telemetry-screens "$RUNNER_TEMP/telemetry-screens"
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$RUNNER_TEMP/telemetry-screens/packages/agentstack_mail"
+      - name: Run the Telemetry screen tests
+        working-directory: bridge
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/telemetry-screens"
+          export ORRERY_TELEMETRY_DIR="$root" ORRERY_TELEMETRY_ROOT="$root" ORRERY_TEST_TELEMETRY_ROOT="$root"
+          export PYTHONPATH="$root/tests"
+          ORRERY_CHROME=$(command -v google-chrome)
+          export ORRERY_CHROME
+          python ../scripts/ci_telemetry_screens.py "$RUNNER_TEMP/telemetry-screens.xml"
+
   supplemental:
     needs: plan
     if: ${{ !cancelled() }}
@@ -482,7 +533,7 @@ jobs:
           retention-days: 7
 
   tests:
-    needs: [plan, bridge-shards, reader-browser, submission-guards, supplemental]
+    needs: [plan, bridge-shards, reader-browser, submission-guards, telemetry-screens, supplemental]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -582,6 +633,7 @@ jobs:
           SHARDS_RESULT: ${{ needs.bridge-shards.result }}
           READER_RESULT: ${{ needs.reader-browser.result }}
           SUBMISSION_RESULT: ${{ needs.submission-guards.result }}
+          SCREENS_RESULT: ${{ needs.telemetry-screens.result }}
           SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
           MODE: ${{ steps.scope.outputs.mode }}
           SCOPE: ${{ steps.scope.outputs.scope }}
@@ -610,8 +662,10 @@ jobs:
             test "$SHARDS_RESULT" = skipped
             test "$READER_RESULT" = skipped
             test "$SUBMISSION_RESULT" = skipped
+            test "$SCREENS_RESULT" = skipped
           else
             test "$SHARDS_RESULT" = success
             test "$READER_RESULT" = success
             test "$SUBMISSION_RESULT" = success
+            test "$SCREENS_RESULT" = success
           fi

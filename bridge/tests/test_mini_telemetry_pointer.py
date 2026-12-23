@@ -254,9 +254,8 @@ def test_a_real_mouse_click_opens_a_local_node(browser):
     )
     _click(cdp, center["x"], center["y"])
     activations = cdp.eval("window.__activations")
-    # activateAgent dispatches one, and jumpToAgent/selectAgent dispatches the
-    # second for the same single click.
-    assert activations == ["Alpha", "Alpha"], activations
+    # jumpToAgent selects the roster entry and dispatches the only one.
+    assert activations == ["Alpha"], activations
 
 
 def test_a_real_mouse_click_opens_a_remote_node(browser):
@@ -535,4 +534,4 @@ def test_ring_click_still_works_with_portrait_hit_targets(browser):
     )
     _click(cdp, ring["x"], ring["y"])
     filters = cdp.eval("window.__filters")
-    assert filters == ["Alpha", "Alpha"], filters
+    assert filters == ["Alpha"], filters
