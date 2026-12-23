@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from test_markdown_local_images import FOLLOW_STUBBED_FETCH
 from test_conversation_review_regressions import cockpit, stable_roster
 
 
@@ -35,6 +36,7 @@ def test_mail_body_renders_safe_markdown_and_scrolls_wide_tables(cockpit, view):
           mailPathHits.push(text);return text===MAIL_PATH?{shown:text,path:text}:null;
         })}))):originalMailFetch(url,options);
       window.MAIL_PATH=""" + json.dumps(PATH) + ';window.mailText=' + json.dumps(BODY))
+    js(FOLLOW_STUBBED_FETCH)
     if view == 'reader':
         enable(count=1)
         js("""conversationView.close();

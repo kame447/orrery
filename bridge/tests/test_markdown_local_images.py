@@ -1,9 +1,14 @@
 """Reader Markdown images use the validated local preview route."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 
 from PIL import Image
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conversation_preview import PreviewUnavailable, clicked_path
@@ -15,6 +20,13 @@ def reply(path):
         return {'ok': True, **clicked_path(path)}
     except PreviewUnavailable as error:
         return {'ok': False, 'error': str(error)}
+
+
+# The Reader is preloaded at startup, so its Source may already hold the real
+# fetch. Make it follow the fetch a test installs afterwards.
+FOLLOW_STUBBED_FETCH = """(()=>{const proto=window.OrreryConversationSource?.Source.prototype;
+  for(const name of proto?['pathRequest','documentMedia']:[]){const original=proto[name];
+    proto[name]=function(...args){this.fetcher=(url,options)=>window.fetch(url,options);return original.apply(this,args);};}})()"""
 
 
 def prepare(cockpit, text, previews, *, delayed=False, report=None, document_media=None):
@@ -46,6 +58,7 @@ def prepare(cockpit, text, previews, *, delayed=False, report=None, document_med
         }
         return originalFixtureFetch(url,options);
       };''')
+    js(FOLLOW_STUBBED_FETCH)
     enable(count=1)
     js('conversationView.close();window.fixtureText='+json.dumps(text)+''';
       OrreryConversationSource.Source.prototype.read=async()=>({provider:'codex',mode:'cursor',after:'tail',events:[{
@@ -110,7 +123,8 @@ def test_local_images_in_markdown_file_preview_share_the_same_action(cockpit, tm
     wait("document.querySelector('[data-document-embed][title=\"missing.png\"]').textContent.includes('Not found')")
     assert js("""(()=>{const r=document.querySelector('[data-document-embed] img').getBoundingClientRect();
       return [r.width,r.height];})()""") == [300, 200]
-    assert js("performance.getEntriesByType('resource').every(entry=>!entry.name.startsWith('https://fixture.invalid/'))")
+    # A file preview shows HTTPS images (#299); it loads them lazily, so the request may or may not have left yet.
+    assert js("performance.getEntriesByType('resource').every(entry=>!entry.name.startsWith('https://fixture.invalid/')||entry.name==='https://fixture.invalid/never.png')")
     js("document.querySelector('.conversation-preview-markdown [data-document-embed] img').click()")
     wait("document.querySelector('.conversation-preview-image')?.naturalWidth===640")
     assert js('previewPosts.map(call=>call.payload.path)') == [report]
@@ -154,3 +168,53 @@ def test_extensionless_http_image_loads_in_the_open_markdown_document(cockpit, t
     js("document.querySelector('.conversation-text [data-local-path]').click()")
     wait("document.querySelector('.conversation-preview-markdown img')?.naturalWidth===1")
     assert js('remoteImageRequests') == [{'src':remote, 'policy':'no-referrer', 'loading':'lazy'}]
+
+
+@pytest.fixture
+def image_receiver():
+    png = io.BytesIO()
+    Image.new('RGB', (8, 8), '#83aacd').save(png, 'PNG')
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append((self.path, self.headers.get('Referer')))
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.end_headers()
+            self.wfile.write(png.getvalue())
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{server.server_port}', hits
+    server.shutdown()
+    server.server_close()
+
+
+def test_only_a_file_preview_requests_remote_images(cockpit, tmp_path, image_receiver):
+    origin, hits = image_receiver
+    report = str(tmp_path / 'report.md')
+    previews = {report: {'ok': True, 'kind': 'text',
+                         'text': f'![Shown]({origin}/preview.png)\n\n<img src="{origin}/raw.png">\n\n'
+                                 '![Video](https://www.youtube.com/watch?v=fixture)'}}
+    js, wait, client = prepare(cockpit, f'![Body]({origin}/body.png)\n\n<img src="{origin}/body-raw.png">\n\n[Report]({report})',
+                               previews, report=report)
+    client.call('Network.enable')
+    client.call('Network.setBlockedURLs', urls=['*youtube.com*'])
+    wait("Boolean(document.querySelector('.conversation-text [data-local-path]'))")
+    js("""document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{id:319,sender:'FixturePeer',
+      recipients:['ReviewFixture'],subject:'Remote picture',ts:2000000001,body_md:""" + json.dumps(f'![Mail]({origin}/mail.png)') + """}]}}));""")
+    wait("Boolean(document.querySelector('.mail-request'))")
+    js("document.querySelector('.mail-request').click()")
+    wait("Boolean(document.querySelector('.mail-md .markdown-image'))")
+    time.sleep(.5)
+    assert hits == []
+
+    js("document.querySelector('.conversation-text [data-local-path]').click()")
+    wait("document.querySelector('.conversation-preview-markdown .conversation-markdown-remote-image')?.naturalWidth===8")
+    time.sleep(.5)
+    assert hits == [('/preview.png', None)]
+    assert js("""!document.querySelector('.conversation-preview-markdown a[href*="youtube.com"] img')""")
