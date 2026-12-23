@@ -270,3 +270,10 @@ def test_fast_exit_after_external_resume_targets_the_new_launch():
         assert writes == [LAUNCH, current["session_action_revision"]]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('extra', [{}, {'mail_instance_id': MAIL_INSTANCE, 'mail_agent_id': MAIL_AGENT_ID}])
+def test_exit_naming_the_removed_fresh_mode_is_refused(extra):
+    status, _body, writes = asyncio.run(desktop(
+        {'session': 'FixtureAgent', 'runtime_mode': 'fresh', **extra}))
+    assert status >= 400 and writes == []
