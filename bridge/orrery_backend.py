@@ -42,7 +42,6 @@ import cockpit_service
 import fleet_role
 from host_apps import (RevealUnavailable, host_kind, launch_terminal, launch_url, reveal_in_finder, windows_exe,
                        windows_path, windows_powershell, windows_user, wsl_distro, wsl_terminal_problem)
-from host_clipboard import serve_clipboard_attachments, serve_clipboard_files, windows_clipboard_problem
 
 # Manual and desktop launches can reach this entry point without the shell check.
 if __name__ == "__main__" and sys.version_info < (3, 11):
@@ -57,6 +56,7 @@ from aiohttp import (
     web,
 )
 from yarl import URL
+from host_clipboard import serve_clipboard_attachments, serve_clipboard_files, windows_clipboard_problem
 from control_server import (
     ControlConfig,
     SnapshotOutputOverflow,
