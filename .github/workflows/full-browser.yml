@@ -89,6 +89,10 @@ jobs:
           export PATH="$HOME/tmux-pinned/bin:$PATH"
           export ORRERY_TEST_TELEMETRY_ROOT="$RUNNER_TEMP/telemetry-contract"
           export ORRERY_TELEMETRY_DIR="$RUNNER_TEMP/telemetry-screens"
+          export ORRERY_SCREEN_TELEMETRY="$RUNNER_TEMP/telemetry-screens"
+          mkdir "$RUNNER_TEMP/mail-node-assets"
+          cp "$ORRERY_SCREEN_TELEMETRY"/dashboard/mail_node_reader.{js,css} "$RUNNER_TEMP/mail-node-assets/"
+          export ORRERY_TEST_MAIL_NODE_ASSETS="$RUNNER_TEMP/mail-node-assets"
           ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
           export ORRERY_TEST_BROWSER_BIN ORRERY_CHROME="$ORRERY_TEST_BROWSER_BIN"
           python scripts/ci_full_browser.py run "${{ matrix.shard }}" 8 "$RUNNER_TEMP/survey"

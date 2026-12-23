@@ -14,6 +14,24 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE_TIMEOUT = 900
+# These files need the screen-test Telemetry as their Telemetry checkout; every
+# other file keeps ORRERY_TEST_TELEMETRY_ROOT at the contract pin.
+SCREEN_ROOT_FILES = (
+    "tests/test_mobile_keys.py",
+    "tests/test_peer_cockpit_parity.py",
+    "tests/test_protected_folders.py",
+    "tests/test_remote_terminal_browser.py",
+)
+
+
+def file_env(name, base):
+    env = dict(base)
+    root = env.get("ORRERY_SCREEN_TELEMETRY")
+    if root and name in SCREEN_ROOT_FILES:
+        env["ORRERY_TELEMETRY_ROOT"] = env["ORRERY_TEST_TELEMETRY_ROOT"] = root
+        paths = [f"{root}/tests", f"{root}/packages/agentstack_mail/src", env.get("PYTHONPATH")]
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, paths))
+    return env
 
 
 def shard_files(files, shard, count):
@@ -24,13 +42,18 @@ def run_file(name, out):
     browser_script = str(ROOT / "scripts/test-browser.sh")
     report = out / f"{Path(name).stem}.xml"
     started = time.monotonic()
-    browser = subprocess.check_output([browser_script, "start"], text=True).strip()
+    try:
+        browser = subprocess.check_output([browser_script, "start"], text=True).strip()
+    except subprocess.CalledProcessError:
+        # Leave this file without a report and keep the rest of the shard.
+        print(f"{name}: the browser did not start", flush=True)
+        return
     url = browser.partition("=")[2]
     try:
         subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-rfs", "--tb=short", f"--junitxml={report}", name],
             cwd=ROOT / "bridge", timeout=FILE_TIMEOUT, check=False,
-            env={**os.environ, "ORRERY_TEST_CDP_URL": url, "ORRERY_CDP_URL": url},
+            env={**file_env(name, os.environ), "ORRERY_TEST_CDP_URL": url, "ORRERY_CDP_URL": url},
         )
     except subprocess.TimeoutExpired:
         print(f"{name}: stopped after {FILE_TIMEOUT}s", flush=True)

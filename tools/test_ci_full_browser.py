@@ -1,4 +1,13 @@
-from scripts.ci_full_browser import all_files, shard_files, summarize
+from scripts.ci_full_browser import SCREEN_ROOT_FILES, all_files, file_env, shard_files, summarize
+
+
+def test_only_the_listed_files_see_the_screen_telemetry_as_their_checkout():
+    base = {"ORRERY_SCREEN_TELEMETRY": "/screens", "ORRERY_TEST_TELEMETRY_ROOT": "/contract"}
+    assert set(SCREEN_ROOT_FILES) <= set(all_files())
+    env = file_env(SCREEN_ROOT_FILES[0], base)
+    assert env["ORRERY_TEST_TELEMETRY_ROOT"] == env["ORRERY_TELEMETRY_ROOT"] == "/screens"
+    assert env["PYTHONPATH"].startswith("/screens/tests")
+    assert file_env("tests/test_reader_panel.py", base) == base
 
 
 def test_shards_cover_every_file_once():
