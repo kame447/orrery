@@ -1,6 +1,8 @@
 """Whole-reply Copy: the recorded Markdown of one reply, from one plain button per row."""
 import json
 
+import pytest
+
 from test_conversation_review_regressions import open_agents_fixture
 from test_voice_fold import cockpit  # noqa: F401  (fixture)
 
@@ -75,3 +77,22 @@ def test_rows_keep_their_height_and_stay_plain_until_pointed_at(cockpit):  # noq
     text = js("""(()=>{const s=getSelection(),r=document.createRange();r.setStart(row('110'),0);
         r.setEnd(row('112'),row('112').childNodes.length);s.removeAllRanges();s.addRange(r);return s.toString()})()""")
     assert "Message 110" in text and "Message 112" in text and "Copy" not in text
+
+
+@pytest.mark.parametrize("width,touch", [(1440, False), (390, True)])
+@pytest.mark.parametrize("state", ["wait", "work"])
+def test_the_last_copy_leaves_the_status_row_readable(cockpit, width, touch, state):  # noqa: F811
+    client = cockpit[2]
+    client.call("Emulation.setDeviceMetricsOverride", width=width, height=844, deviceScaleFactor=1, mobile=touch)
+    client.call("Emulation.setTouchEmulationEnabled", enabled=touch)
+    js, wait = open_reader(cockpit, [event("first", "First reply"), event("last", "Last reply")])
+    js(f"currentAgents.forEach(a=>{{a.act_state={state!r};a.work_disp='2m 10s'}});conversationView.close();conversationView.open()")
+    wait(f"!document.querySelector('.conversation-activity').hidden&&"
+         f"document.querySelector('.conversation-activity').dataset.state==={state!r}")
+    # The button and every word of the row below it are apart; an earlier reply's button stays at the left.
+    assert js("""(()=>{const copy=key('last').getBoundingClientRect(),words=[];
+        const walk=document.createTreeWalker(document.querySelector('.conversation-activity'),NodeFilter.SHOW_TEXT);
+        while(walk.nextNode()){const r=document.createRange();r.selectNodeContents(walk.currentNode);
+          words.push(...[...r.getClientRects()].filter(b=>b.width>2));}
+        return words.length>0&&words.every(b=>b.right<=copy.left||b.left>=copy.right||b.top>=copy.bottom)})()""") is True
+    assert js("Math.round(key('first').getBoundingClientRect().left-row('first').getBoundingClientRect().left)") == 0

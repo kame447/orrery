@@ -489,6 +489,8 @@ html[data-pdf-edit-chat-left]{
 .conversation-reply-copy{position:absolute;top:100%;left:0;height:24px;opacity:0;user-select:none;-webkit-user-select:none}
 .conversation-event:hover>.conversation-reply-copy,.conversation-reply-copy:focus-within{opacity:1}
 @media(hover:none){.conversation-reply-copy{opacity:1}}
+/* Idle or Working follows the last reply closely and starts at the left. */
+.conversation-event:last-child>.conversation-reply-copy{left:auto;right:0}
 .conversation-output-toggle{margin-left:auto;flex:none;min-height:24px;height:auto;padding:3px 6px;font-size:calc(var(--conversation-text-size) * 10 / 13)}
 .conversation-code pre{margin:0;padding:10px 12px;max-width:100%;box-sizing:border-box;overflow-x:auto;white-space:pre;overflow-wrap:normal;font:calc(var(--conversation-text-size) * 12 / 13)/1.75 var(--mono);tab-size:2;overscroll-behavior-x:contain}
 .conversation-code pre code{padding:0;background:none;font:inherit}
