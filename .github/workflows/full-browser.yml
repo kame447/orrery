@@ -1,0 +1,115 @@
+# Every bridge test with a browser, including the ones pull request CI skips.
+# Started by hand while its time and failure count are measured; test failures
+# are reported in the summary and do not fail the run.
+name: full browser survey
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Browser survey (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      TMUX_VERSION: '3.8'
+      TMUX_SHA256: e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read the Telemetry ref
+        id: ref
+        run: echo "ref=$(cat .github/telemetry-screen-ref)" >> "$GITHUB_OUTPUT"
+      # The contract pin of tests.yml, then the ref whose screens are tested.
+      - uses: actions/checkout@v4
+        with:
+          repository: gyroid-eth/orrery-telemetry
+          ref: c4d1985c2a0c9587ce412da10f53d8085606912c
+          fetch-depth: 0
+          persist-credentials: false
+          path: .telemetry-contract
+      - uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+          path: .telemetry-screens
+      - name: Place the Telemetry checkouts outside the cockpit checkout
+        run: |
+          mv .telemetry-contract "$RUNNER_TEMP/telemetry-contract"
+          mv .telemetry-screens "$RUNNER_TEMP/telemetry-screens"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install tmux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libncurses-dev bison
+      - name: Restore the built tmux
+        id: tmux-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tmux-pinned
+          key: tmux-ubuntu-24.04-${{ env.TMUX_VERSION }}-${{ env.TMUX_SHA256 }}
+      - name: Build the pinned tmux release
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="tmux-$TMUX_VERSION.tar.gz"
+          curl -sSfLO "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/$archive"
+          echo "$TMUX_SHA256  $archive" | sha256sum -c -
+          tar xzf "$archive"
+          cd "tmux-$TMUX_VERSION"
+          ./configure --prefix="$HOME/tmux-pinned"
+          make -j"$(nproc)"
+          make install
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$RUNNER_TEMP/telemetry-contract/packages/agentstack_mail"
+      - name: Run this shard
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tmux-pinned/bin:$PATH"
+          export ORRERY_TEST_TELEMETRY_ROOT="$RUNNER_TEMP/telemetry-contract"
+          export ORRERY_TELEMETRY_DIR="$RUNNER_TEMP/telemetry-screens"
+          ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
+          export ORRERY_TEST_BROWSER_BIN ORRERY_CHROME="$ORRERY_TEST_BROWSER_BIN"
+          python scripts/ci_full_browser.py run "${{ matrix.shard }}" 8 "$RUNNER_TEMP/survey"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: survey-${{ matrix.shard }}
+          path: ${{ runner.temp }}/survey
+          if-no-files-found: error
+          retention-days: 14
+
+  summary:
+    needs: run
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: survey-*
+          path: ${{ runner.temp }}/survey
+          merge-multiple: true
+      - name: Count the results
+        run: python3 -m scripts.ci_full_browser summary "$RUNNER_TEMP/survey" | tee -a "$GITHUB_STEP_SUMMARY"

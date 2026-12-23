@@ -1,0 +1,83 @@
+"""Run every bridge test file with a browser and count the results.
+
+This is a survey, not a gate: failing tests do not fail the run. Each file gets
+its own pytest process and browser, so one hang or crash loses only that file.
+"""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FILE_TIMEOUT = 900
+
+
+def shard_files(files, shard, count):
+    return sorted(files)[shard::count]
+
+
+def run_file(name, out):
+    browser_script = str(ROOT / "scripts/test-browser.sh")
+    report = out / f"{Path(name).stem}.xml"
+    started = time.monotonic()
+    browser = subprocess.check_output([browser_script, "start"], text=True).strip()
+    url = browser.partition("=")[2]
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-rfs", "--tb=short", f"--junitxml={report}", name],
+            cwd=ROOT / "bridge", timeout=FILE_TIMEOUT, check=False,
+            env={**os.environ, "ORRERY_TEST_CDP_URL": url, "ORRERY_CDP_URL": url},
+        )
+    except subprocess.TimeoutExpired:
+        print(f"{name}: stopped after {FILE_TIMEOUT}s", flush=True)
+    finally:
+        subprocess.run([browser_script, "stop"], check=False)
+    print(f"{name}: {time.monotonic() - started:.0f}s", flush=True)
+
+
+def summarize(out, files):
+    counts = dict(passed=0, failed=0, skipped=0)
+    failed, missing, seconds = [], [], 0.0
+    for name in sorted(files):
+        report = out / f"{Path(name).stem}.xml"
+        try:
+            cases = list(ElementTree.parse(report).iter("testcase"))
+        except (OSError, ElementTree.ParseError):
+            missing.append(name)
+            continue
+        for case in cases:
+            seconds += float(case.get("time") or 0)
+            if case.find("failure") is not None or case.find("error") is not None:
+                counts["failed"] += 1
+                failed.append(f"{case.get('classname')}::{case.get('name')}")
+            elif case.find("skipped") is not None:
+                counts["skipped"] += 1
+            else:
+                counts["passed"] += 1
+    lines = [
+        f"files {len(files) - len(missing)}/{len(files)}, passed {counts['passed']}, "
+        f"failed {counts['failed']}, skipped {counts['skipped']}, test time {seconds / 60:.1f} min",
+        *(f"- no report: {name}" for name in missing),
+        *(f"- failed: {case}" for case in failed),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def all_files(bridge=ROOT / "bridge"):
+    return [f"tests/{path.name}" for path in (bridge / "tests").glob("test_*.py")]
+
+
+if __name__ == "__main__":
+    command, out = sys.argv[1], Path(sys.argv[-1]).resolve()
+    if command == "run":
+        out.mkdir(parents=True, exist_ok=True)
+        for name in shard_files(all_files(), int(sys.argv[2]), int(sys.argv[3])):
+            run_file(name, out)
+    elif command == "summary":
+        print(summarize(out, all_files()), end="")
+    else:
+        raise SystemExit("usage: ci_full_browser.py run SHARD COUNT OUT | summary OUT")
