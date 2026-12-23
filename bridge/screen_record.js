@@ -1,13 +1,17 @@
 /* A small record of what the page held, for the screen that goes black. A page cannot tell that it
    is black, so it notes counts every minute and when it is loaded or left (a reload included), and
-   the entries before the trouble can be read afterwards.
+   the entries before the trouble can be read afterwards. A black screen may be noticed hours later:
+   a day is kept, older minutes thinned to one in ten.
 
    Counts only: no message text, subjects, names or paths, and only the type of the last error.
-   Kept in this window's localStorage (not one of the synced preference keys), newest LIMIT entries;
+   Kept in this window's localStorage (not one of the synced preference keys), at most LIMIT entries;
    nothing is sent anywhere. Read with OrreryScreenRecord.read(). */
 (function(){
   'use strict';
-  const KEY='orrery.screen-record.v1',LIMIT=120,PERIOD=60000,SAMPLE=2000;
+  const KEY='orrery.screen-record.v1',PERIOD=60000,SAMPLE=2000;
+  // FINE newest entries are kept as they are, and LIMIT holds a day even with an error every minute.
+  const FINE=120,COARSE=600000,BEFORE_OPEN=10,LIMIT=1700;
+  const CHECK=5000,QUIET=5000,LATEST=300000;
   let lastError=null;
   const note=error=>{const name=String(error?.name||'');
     lastError={kind:/^[A-Za-z]{0,40}Error$/.test(name)?name:'Error',at:Date.now()};};
@@ -29,6 +33,18 @@
   function read(){
     try{const value=JSON.parse(localStorage.getItem(KEY));return Array.isArray(value)?value:[];}catch(_){return [];}
   }
+  // Of the older timed entries one per ten minutes stays. Entries with an error stay, and so do the
+  // ones just before the page was opened again: that is where the trouble was.
+  function thin(entries){
+    const recent=entries.length-FINE,slots=new Set();
+    const opened=entry=>entry.why==='load'||entry.why==='reload';
+    return entries.filter((entry,at)=>{
+      if(at>=recent||entry.why!=='timer'||entry.error||entries.slice(at+1,at+1+BEFORE_OPEN).some(opened))return true;
+      const slot=Math.floor(entry.at/COARSE);
+      if(slots.has(slot))return false;
+      slots.add(slot);return true;
+    }).slice(-LIMIT);
+  }
   function record(why){
     try{
       const all=document.getElementsByTagName('*'),count=selector=>document.querySelectorAll(selector).length;
@@ -36,11 +52,21 @@
         rows:count('.conversation-events>*'),skipped:count('.conversation-events>.conversation-far'),
         mailRows:count('.mail-assignment'),width:innerWidth,height:innerHeight,scale:devicePixelRatio,
         hidden:document.hidden,error:lastError};
-      localStorage.setItem(KEY,JSON.stringify([...read(),entry].slice(-LIMIT)));
+      localStorage.setItem(KEY,JSON.stringify(thin([...read(),entry])));
+      lastError=null; // an error is noted on one entry
     }catch(_){/* storage full or blocked: the record is only a help */}
   }
   addEventListener('load',()=>record(performance.getEntriesByType('navigation')[0]?.type==='reload'?'reload':'load'));
   addEventListener('pagehide',()=>record('leave'));
-  setInterval(()=>{if(!document.hidden)record('timer');},PERIOD);
+  // Reading styles takes tens of milliseconds on a large page: wait for a pause in the input, but
+  // not for ever. A hidden window is recorded too; the screen may go black while nobody looks.
+  let due=Date.now()+PERIOD,used=0;
+  for(const type of ['keydown','pointerdown','wheel','input','compositionstart'])
+    addEventListener(type,()=>{used=Date.now();},{capture:true,passive:true});
+  setInterval(()=>{
+    const now=Date.now();
+    if(now<due||(now-used<QUIET&&now<due+LATEST))return;
+    due=now+PERIOD;record('timer');
+  },CHECK);
   window.OrreryScreenRecord={read,record};
 })();
