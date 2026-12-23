@@ -3402,3 +3402,44 @@ def test_agy_rows_that_are_not_the_spinner_stay_literal(above):
 @pytest.mark.parametrize('row', ['⠋ Generating...', '⠋ Do you want to proceed...'])
 def test_agy_question_screen_has_no_retry_proof(row):
     assert agy_proof('Allow this fixture command?', '> 1. Yes', '  2. No', row) is None
+
+
+def agy_queued_screen(footer, *, above=None, draft='>', below=()):
+    """The layout a real Antigravity draws after queueing a message mid-turn."""
+    rule = '─' * 80
+    above = above if above is not None else [
+        '─' * 60, '> Run the fixture command.', '', '● Running (sleep 5) (ctrl+o to expand)',
+        '⣾ Running command... 3s', '└ Tip: A fixture hint.',
+        '▸ A queued fixture message. (alt+m to send immediately)']
+    lines = [*above, rule, draft, rule, footer, *below]
+    meta = [str(len(above) + 1), '0', '2', '1', 'agy']
+    return native_frame({'meta': meta, 'lines': lines})
+
+
+QUEUED_FOOTER = '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits · Fixture Model · low'
+
+
+def test_agy_screen_with_a_queued_message_is_the_running_editor():
+    view = agy_queued_screen(QUEUED_FOOTER)
+    assert (view.editor, view.empty, view.running) == ('agy', True, True)
+    before = agy_queued_screen('esc to cancel' + ' ' * 20 + 'accept-edits · Fixture Model · low',
+                               above=['⣾ Generating...'], draft='> A queued fixture message.')
+    assert submission.accepted_after_enter(before, view, 'A queued fixture message.')
+
+
+@pytest.mark.parametrize('footer', [
+    '  Press up to edit queued messages',  # the hint alone
+    '  Press up to edit queued messages, then press enter',
+    '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits',  # no model after the mode
+])
+def test_queue_hint_without_the_agy_status_is_not_agy(footer):
+    view = agy_queued_screen(footer)
+    assert view is None or view.editor != 'agy'
+
+
+def test_queue_hint_in_the_transcript_or_draft_does_not_mark_a_turn():
+    idle = '? for shortcuts' + ' ' * 20 + 'accept-edits · Fixture Model · low'
+    hint = 'Press up to edit queued messages   accept-edits · Fixture Model · low'
+    for view in (agy_queued_screen(idle, above=['  ' + hint, hint, '', 'done']),
+                 agy_queued_screen(idle, above=['done'], draft='> ' + hint)):
+        assert view.editor == 'agy' and not view.running
