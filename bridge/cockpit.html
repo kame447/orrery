@@ -435,7 +435,18 @@
   #orrery.telemetry-physics .node.act-work .motion-ring,.telemetry-ring-sprite{
     animation-play-state:var(--mini-working-ring-play-state,running);
   }
-  :is(.motion-ring,.orrery-motion-ring)[data-composited-motion]{visibility:hidden;animation-name:none!important}
+  :is(.motion-ring,.orrery-motion-ring,.bq,.bx)[data-composited-motion]{visibility:hidden;animation-name:none!important}
+  /* The same bounce as statebounce in network_graph.css. Offsets are shares of the 40-unit badge box. */
+  .telemetry-badge-sprite{position:absolute;will-change:transform,opacity;animation:badge-bounce 1.25s cubic-bezier(.3,1.5,.5,1) infinite}
+  .telemetry-badge-sprite svg{display:block;width:100%;height:100%;overflow:visible}
+  @keyframes badge-bounce{
+    0%{transform:scale(.45) translateY(10%);opacity:.35}
+    35%{transform:scale(1.22) translateY(-7.5%);opacity:1}
+    52%{transform:scale(.92) translateY(0)}
+    66%{transform:scale(1.08)}
+    80%{transform:scale(.98)}
+    100%{transform:scale(1);opacity:1}
+  }
 
   .agent:is(.working,[data-folded-working]) > .medal .ring{
     box-shadow:0 0 0 1px rgb(var(--theme-accent-rgb) / var(--decode-glow));
