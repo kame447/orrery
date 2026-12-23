@@ -2631,18 +2631,6 @@
           </select>
         </label>
       </div>
-      <div class="settings-row" id="pdfEditChatSideRow" hidden>
-        <label class="settings-toggle-row" for="pdfEditChatSide">
-          <span class="settings-toggle-copy">
-            <span class="settings-row-name">Conversation side in PDF Edit</span>
-            <span class="settings-help">Wide PDF Edit layout only. The PDF keeps two-thirds of the space.</span>
-          </span>
-          <select class="settings-select" id="pdfEditChatSide">
-            <option value="right">Right</option>
-            <option value="left">Left</option>
-          </select>
-        </label>
-      </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="colorThemePreference">
           <span class="settings-toggle-copy">
@@ -20502,7 +20490,6 @@ void loadLocalDeepSeekLogo();
 const conversationView=(()=>{
   const key='oc-term-conversation-enabled',setting=document.getElementById('conversationEnabled');
   const defaultViewKey='oc-term-default-view',defaultViewSetting=document.getElementById('agentDefaultView');
-  const pdfEditChatSideKey='oc-term-pdf-edit-chat-side',pdfEditChatSideSetting=document.getElementById('pdfEditChatSide');
   let instance=null,loading=null;
   // On by default: a browser that never chose keeps the panel; an explicit
   // "0" (also synced through prefs) stays off.
@@ -20518,10 +20505,6 @@ const conversationView=(()=>{
   }
   function syncReaderAppearance(){
     defaultViewSetting.value=defaultView();
-    let side='right';
-    try{if(localStorage.getItem(pdfEditChatSideKey)==='left')side='left';}catch(_){}
-    pdfEditChatSideSetting.value=side;
-    document.documentElement.toggleAttribute('data-pdf-edit-chat-left',side==='left');
   }
   async function ensure(){
     if(instance)return instance;
@@ -20818,19 +20801,13 @@ const conversationView=(()=>{
     try{localStorage.setItem(key,setting.checked?'1':'0');}catch(_){}
     if(setting.checked)ensure();
   });
-  document.getElementById('pdfEditChatSideRow').hidden=!PDF_REGION_DELIVERY_ENABLED;
   syncReaderAppearance();
   defaultViewSetting.addEventListener('change',()=>{
     try{localStorage.setItem(defaultViewKey,defaultViewSetting.value);}catch(_){syncReaderAppearance();}
   });
-  pdfEditChatSideSetting.addEventListener('change',()=>{
-    const side=pdfEditChatSideSetting.value;
-    if(side==='left'||side==='right')try{localStorage.setItem(pdfEditChatSideKey,side);}catch(_){}
-    syncReaderAppearance();
-  });
   document.addEventListener('oc:prefs-changed',()=>{syncReaderAppearance();if(enabled())ensure();});
   window.addEventListener('storage',event=>{
-    if(event.key===defaultViewKey||event.key===pdfEditChatSideKey||event.key===null)syncReaderAppearance();
+    if(event.key===defaultViewKey||event.key===null)syncReaderAppearance();
     if(event.key===key&&enabled())ensure();
   });
   if(enabled())ensure();
