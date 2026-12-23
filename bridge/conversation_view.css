@@ -137,7 +137,7 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-preview-pdf .conversation-markdown-pdf{flex:1;min-height:0;height:auto}
 /* Edit PDF: every page in one scroll. The browser's PDF view stays loaded behind
    it, so leaving Edit returns to the same page and zoom. */
-.conversation-preview-pdf .conversation-preview-content:has(> .conversation-pdf-edit:not([data-off])){position:relative;overflow:hidden;padding:0;scrollbar-gutter:auto}
+.conversation-preview-pdf .conversation-preview-content:has(> .conversation-pdf-edit:not([data-off])){position:relative;overflow:hidden;padding:0}
 .conversation-preview-pdf .conversation-preview-content > .conversation-pdf-edit:not([hidden]) ~ iframe.conversation-markdown-pdf{
   position:absolute;inset:0;width:100%;height:100%;min-height:0;visibility:hidden}
 .conversation-pdf-edit:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;padding:6px 8px}
@@ -182,6 +182,38 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-pdf-region-editor > .conversation-pdf-region-add{padding:0;background:var(--amber);color:var(--bg)}
 .conversation-pdf-region-editor > button svg{width:16px;height:16px}
 .conversation-pdf-region-editor > button[hidden]{display:none}
+/* Fixed PDF Edit is a layout of the current Reader, not another viewer. */
+html[data-pdf-edit-chat-left]{
+  --pdf-edit-columns:minmax(0,1fr) minmax(0,2fr);--pdf-edit-order:"chat pdf";
+  --pdf-edit-border-left:1px solid var(--hair);--pdf-edit-border-right:0
+}
+@media (min-width:901px){
+  /* WebKit does not recompute the columns of .grid itself here, so its child spans them. */
+  .grid:has(> .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .col.term{grid-column:1/-1}
+  .grid:has(> .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > :is(.col.roster,.col.mail,.roster-divider,.mail-divider){display:none}
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill){
+    display:grid;grid-template-columns:var(--pdf-edit-columns,minmax(0,2fr) minmax(0,1fr));
+    grid-template-areas:var(--pdf-edit-order,"pdf chat");grid-template-rows:minmax(0,1fr)
+  }
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .conversation-preview{grid-area:pdf;width:auto;border-left:var(--pdf-edit-border-left,0);border-right:var(--pdf-edit-border-right,1px solid var(--hair))}
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .conversation-thread{grid-area:chat}
+}
 .conversation-preview-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:12px var(--oc-pane-pad);border-bottom:1px solid var(--hair)}
 .conversation-preview-title{font:calc(var(--conversation-text-size) * 12 / 13)/1.5 var(--mono);margin:0;padding:6px 0;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 /* Heading buttons: icon only, one tray, always one row (the name wraps). */
