@@ -649,3 +649,17 @@ def test_showing_the_tab_right_after_a_hidden_poll_returns_to_the_three_second_p
         times:calls.filter(c=>c[0]==='agents').map(c=>c[1]).slice(-3),at};""")
     assert r["after3"] == r["during"] + 1
     assert r["times"][-1] - r["times"][-2] == 3000
+
+
+def test_tabs_opened_apart_ask_for_the_peer_snapshot_on_the_same_tick():
+    """Only requests in flight together are shared by the bridge (#123)."""
+    ticks = lambda opened: run("""
+      await advance(20500-now);return calls.filter(c=>c[0]==='peer').map(c=>c[1]);""",
+                               setup=f"now={opened};const pollPeerSnapshot=()=>{{}},pollPeerSnapshotOnTimer=stand('peer');")
+    first, second = ticks(300), ticks(3200)
+    assert first[0] == 300 and second[0] == 3200, "the first read is not delayed"
+    assert first[1:] == second[1:] == [5000, 10000, 15000, 20000]
+    # No wait is longer than the period.
+    for opened in (0, 1, 2499, 2501, 4949, 4951, 4999):
+        times = ticks(opened)
+        assert all(0 < after - before <= 5050 for before, after in zip(times, times[1:])), times
