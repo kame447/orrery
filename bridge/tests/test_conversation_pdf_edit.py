@@ -306,7 +306,7 @@ def test_without_text_positions_the_page_says_so_and_areas_still_work(pdf_edit):
     wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth===" + str(WIDTH))
     status = "document.querySelector('.conversation-pdf-region-status')"
     wait(f"{status}.textContent!==''")
-    assert js(f"{status}.textContent") == 'Text selection is unavailable. You can still draw an area to add a note.'
+    assert js(f"{status}.textContent") == 'The text of this page could not be read, so it cannot be selected. You can still draw an area to add a note.'
     assert js(f"getComputedStyle({status}).display") != 'none'
     drag(1, (800, 900), (4700, 1700))
     wait(f"!{EDITOR}.hidden")
