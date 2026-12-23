@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
+<script src="hidden_mirror.js"></script>
 <script src="spawn_picker.js"></script>
 <script src="effort_slider.js"></script>
 <script src="spawn_catalog_loader.js"></script>
@@ -164,7 +165,7 @@
 
   .app{position:relative;z-index:1;height:100vh;display:grid;
     grid-template-rows:auto 1fr;}
-  .app:has(> .backend-update:not([hidden])){grid-template-rows:auto auto minmax(0,1fr)}
+  .app:has(> .backend-update:not([data-off])){grid-template-rows:auto auto minmax(0,1fr)}
   .backend-update{
     display:flex;align-items:center;gap:12px;min-height:28px;padding:0 20px;
     background:var(--panel);border-bottom:1px solid var(--hair);
@@ -489,7 +490,7 @@
      the fold toggle or steal clicks from it on a narrow rail. */
   .agent .name-copy{--oc-size:18px;flex:none;margin-inline-start:auto}
   /* Keep fold targets stationary. Leaf rows can reclaim the idle copy space. */
-  .agent:not(:hover):not(:focus-within) .crow1:not(:has(.roster-fold:not([hidden]))) .name-copy{
+  .agent:not(:hover):not(:focus-within) .crow1:not(:has(.roster-fold:not([data-off]))) .name-copy{
     width:0;min-width:0;overflow:hidden;
   }
   .agent.unobserved .agent-status{border-style:dashed;background:transparent}
@@ -658,7 +659,7 @@
   .usage-pill .up-p:is(.stale,.previous,.none),.usage-popover :is(.up-dial,.up-bar).up-previous,
   .usage-popover .up-bar.up-unknown{--usage-accent:var(--ink-dim)}
   .usage-pill .up-p[hidden]{display:none}
-  .usage-pill:has(.up-p:not([hidden])) .usage-fallback{display:none}
+  .usage-pill:has(.up-p:not([data-off])) .usage-fallback{display:none}
   /* the provider is named by its logo (bridge/assets: CC0 marks from Simple Icons and SVG Logos; see CREDITS.md) */
   .up-logo{width:16px;height:16px;object-fit:contain;flex:none}
   .up-mark{position:relative;display:grid;place-items:center;width:28px;height:28px}
@@ -1251,9 +1252,9 @@
   #promptExpand[aria-expanded="true"] .prompt-collapse-icon{display:block}
   #promptExpand[aria-expanded="true"]{color:var(--amber)}
   #promptInput::placeholder{color:var(--ink-dim);opacity:1}
-  .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
+  .screen:has(.conversation-panel:not([data-off]) .conversation-submission[data-state="sending"])
     .promptbar.reader-send-pending #promptInput{opacity:0}
-  .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
+  .screen:has(.conversation-panel:not([data-off]) .conversation-submission[data-state="sending"])
     .promptbar.reader-send-pending .conversation-reply-reference{visibility:hidden}
   .prompt-card:has(#promptInput:focus-visible){background:color-mix(in srgb,var(--ink) 2%,var(--prompt-fill))}
   #voiceFold[hidden],#voiceFold[aria-expanded=true] svg:first-child,#voiceFold[aria-expanded=false] svg:last-child{display:none}
@@ -1997,11 +1998,11 @@
   }
   @media(max-width:480px){
     .cockpit-header .header-actions{grid-column:1/-1;grid-row:3;justify-self:end}
-    .promptbar:has(.prompt-visibility:not([hidden])){padding-inline:10px}
-    .prompt-card:has(.prompt-visibility:not([hidden])){--prompt-card-inset:12px}
-    .prompt-chosen:has(.prompt-visibility:not([hidden])){gap:4px}
-    .prompt-chosen:has(.prompt-visibility:not([hidden])) .prompt-target{flex:none}
-    .prompt-chosen:has(.prompt-visibility:not([hidden])) .prompt-ava{width:18px;height:18px}
+    .promptbar:has(.prompt-visibility:not([data-off])){padding-inline:10px}
+    .prompt-card:has(.prompt-visibility:not([data-off])){--prompt-card-inset:12px}
+    .prompt-chosen:has(.prompt-visibility:not([data-off])){gap:4px}
+    .prompt-chosen:has(.prompt-visibility:not([data-off])) .prompt-target{flex:none}
+    .prompt-chosen:has(.prompt-visibility:not([data-off])) .prompt-ava{width:18px;height:18px}
     .prompt-visibility{padding-left:3px}
     .prompt-visibility-trigger{padding-inline:3px}
   }

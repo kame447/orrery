@@ -116,6 +116,71 @@
   const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
+  // Every update otherwise styles, lays out and composites the whole of a long conversation. A row
+  // more than two screens from the view is skipped (content-visibility) at the size it was laid out
+  // at, so no position moves; a row in or near the view is drawn as usual.
+  function skipFarRows(scroll,list){
+    if(!root.IntersectionObserver||!root.CSS?.supports('content-visibility','auto'))return ()=>{};
+    // The size comes from a ResizeObserver, which reports the laid out height exactly. A computed
+    // height or a client rectangle is rounded, and the fractions add up to a visible shift.
+    const sizes=new ResizeObserver(entries=>{
+      for(const {target,contentRect:{height}} of entries){
+        sizes.unobserve(target);
+        if(!height)continue;
+        target.style.containIntrinsicBlockSize=height+'px';target.classList.add('conversation-far');
+      }
+    });
+    const near=new IntersectionObserver(entries=>{
+      for(const {target,isIntersecting,boundingClientRect:{height}} of entries){
+        if(isIntersecting||!height){sizes.unobserve(target);target.classList.remove('conversation-far');}
+        else if(!target.classList.contains('conversation-far'))sizes.observe(target);
+      }
+    },{root:scroll,rootMargin:'200% 0px'});
+    // A skipped row cannot tell that its size is now different: draw it and measure again.
+    const remeasure=row=>{row.classList.remove('conversation-far');near.unobserve(row);near.observe(row);};
+    const changes=new MutationObserver(records=>{
+      const stale=new Set();
+      for(const {type,target,addedNodes,removedNodes,attributeName,oldValue} of records){
+        if(type==='childList'&&target===list){
+          for(const row of removedNodes)if(row.nodeType===1&&row.parentNode!==list){near.unobserve(row);sizes.unobserve(row);}
+          for(const row of addedNodes)if(row.nodeType===1&&row.parentNode===list)near.observe(row);
+          continue;
+        }
+        let row=target;while(row&&row.parentNode!==list)row=row.parentNode;
+        // Our own mark and size on the row itself are not a change of its content.
+        const own=target===row&&attributeName==='class'&&
+          (oldValue||'').replace(/ ?conversation-far/,'')===row.className.replace(/ ?conversation-far/,'');
+        if(!own&&row?.classList.contains('conversation-far'))stale.add(row);
+      }
+      stale.forEach(remeasure);
+    });
+    changes.observe(list,{childList:true,subtree:true,characterData:true,
+      attributes:true,attributeOldValue:true,attributeFilter:['class','hidden','open']});
+    // A picture or frame that arrives late changes its row's height without changing the document.
+    const loaded=event=>{
+      let row=event.target;while(row&&row.parentNode!==list)row=row.parentNode;
+      if(row?.classList.contains('conversation-far'))remeasure(row);
+    };
+    const LOADS=['load','error','loadedmetadata'];
+    LOADS.forEach(type=>list.addEventListener(type,loaded,true));
+    // A remembered height holds for one width and text size only. When either changes, every row
+    // is drawn at once, before the reading position is restored, and rows are skipped again only
+    // after the shape has stayed the same for a while.
+    let shape='',settled=0;
+    const reshaped=new ResizeObserver(([{contentRect:{width}}])=>{
+      const next=width+' '+getComputedStyle(list).getPropertyValue('--conversation-text-size');
+      if(!width||next===shape)return;
+      const first=!shape;shape=next;
+      if(first)return;
+      for(const row of list.children){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
+      clearTimeout(settled);
+      settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
+    });
+    reshaped.observe(list);
+    for(const row of list.children)near.observe(row);
+    return ()=>{clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
+      LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
+  }
   function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
@@ -151,6 +216,8 @@
     if(!expandControl)toggle.after(expandButton);
     const el=selector=>panel.querySelector(selector);
     const scroll=el('.conversation-scroll'),eventsEl=el('.conversation-events');
+    // Before the Reader's own observers: a row is drawn again before the reading position is restored.
+    const releaseFarRows=skipFarRows(scroll,eventsEl);
     let replyScrollTarget=null;
     const motion=root.OrreryConversationMotion?.mount({
       visible:()=>opened&&presented&&!document.hidden,
@@ -213,6 +280,7 @@
       const below=bounds.bottom-box.top+6;
       replyButton.style.top=Math.max(8,Math.min(below,viewport.bottom-box.top-height-6))+'px';
     }
+    let selectionTop=0;
     function planSelection(event){
       if(!onReference||!opened||!presented)return;
       cancelAnimationFrame(selectionFrame);
@@ -222,10 +290,12 @@
         if(!replyButton.hidden)hideSelection();
         return;
       }
-      selectionFrame=requestAnimationFrame(selection);
+      selectionFrame=requestAnimationFrame(()=>{selectionTop=scroll.scrollTop;selection();});
     }
     listen(document,'selectionchange',planSelection);listen(panel,'pointerup',planSelection);listen(panel,'keyup',planSelection);
-    listen(scroll,'scroll',hideSelection,{passive:true});
+    // Restoring the reading position may move by a fraction of a pixel; that must not take the
+    // selection keys away. A scroll by the reader moves further and still does.
+    listen(scroll,'scroll',()=>{if(Math.abs(scroll.scrollTop-selectionTop)>1)hideSelection();},{passive:true});
     listen(replyButton,'pointerdown',event=>{event.preventDefault();event.stopPropagation();});
     listen(replyButton,'click',event=>{
       event.stopPropagation();clearTimeout(jumpTimer);
@@ -1174,9 +1244,10 @@
         const times=dates.length?time(dates[0])+(dates.length>1?'–'+time(dates[dates.length-1]):''):'';
         const full=label+(names?' · '+names:'')+(dates.length?' · '+dates[0].toLocaleString()+(dates.length>1?' – '+dates[dates.length-1].toLocaleString():''):'');
         const button=group.button;button.title=full;button.setAttribute('aria-label',full);button.setAttribute('aria-expanded',String(open));
-        button.querySelector('.conversation-tool-count').textContent=label;
-        button.querySelector('.conversation-tool-names').textContent=names?'· '+names:'';
-        button.querySelector('.conversation-tool-times').textContent=times;
+        // Unchanged text is left alone: a rewrite counts as a change to the row and redraws it.
+        for(const [part,value] of [['count',label],['names',names?'· '+names:''],['times',times]]){
+          const node=button.querySelector('.conversation-tool-'+part);if(node.textContent!==value)node.textContent=value;
+        }
         if(button.nextElementSibling!==run[0])run[0].before(button);
         for(const row of run)if(row.hidden===open)row.hidden=!open;
         groups.push(group);run=[];
@@ -2395,7 +2466,7 @@
     preference();paintControls();
     return Object.freeze({open,close,relocate,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
-      dispose(){cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
+      dispose(){releaseFarRows();cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
   function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',initialOpen=()=>undefined,...options}){
     const screen=document.querySelector('.screen'),toggle=document.getElementById('conversationToggle');
