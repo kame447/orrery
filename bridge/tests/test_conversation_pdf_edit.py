@@ -313,3 +313,30 @@ def test_without_text_positions_the_page_says_so_and_areas_still_work(pdf_edit):
     add_note(js, wait, '図の指示', 1)
     sent = '\n'.join(send(js, wait, 1))
     assert '図の指示' in sent and 'page 1' in sent.lower()
+
+
+CLOSE = "document.querySelector('.conversation-preview-close').click();"
+CHIP = "document.querySelector('.conversation-files .conversation-file').click()"
+
+
+def go_to(js, number):
+    js("(()=>{const page=document.querySelector('.conversation-pdf-region-pageno input');"
+       f"page.value='{number}';page.dispatchEvent(new Event('change',{{bubbles:true}}));}})()")
+
+
+def test_a_typed_page_shows_when_the_page_count_is_unknown(pdf_edit):
+    """Without the text reader only one page stands in the view at a time."""
+    js, wait, client, drag, at = pdf_edit
+    js("editPages=editPages.map(page=>({...page,pages:null,lines:[]}));" + CLOSE + CHIP)
+    wait("document.querySelector('.conversation-preview-add-pdf-note')!==null")
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"1\"] img')?.naturalWidth>0")
+    go_to(js, 2)
+    wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"2\"] img')?.naturalWidth>0")
+    # A page that could not be read can be asked for again.
+    js("window.pages=editPages;editPages=[]")
+    go_to(js, 1)
+    wait("document.querySelector('.conversation-pdf-region-status').textContent.startsWith('PDF pages are unavailable')")
+    js("editPages=pages;document.querySelector('.conversation-preview-add-pdf-note').click();"
+       "document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"1\"] img')?.naturalWidth>0")

@@ -370,8 +370,10 @@
       }
       loadNear();
     },{root:scroller,rootMargin:'100% 0px'}):null;
+    let showing=null;
     function clear(){
-      keepDraft();serial++;request?.abort();request=null;saving=false;
+      // The next show() reads again instead of repeating this answer.
+      keepDraft();serial++;request?.abort();request=showing=null;saving=false;
       resetSelection();scroller.hidden=true;if(float)float.hidden=true;observer?.disconnect();near.clear();
       for(const view of pageViews)if(view.url)root.URL.revokeObjectURL(view.url);
       pageViews=[];sheet.replaceChildren();
@@ -420,7 +422,6 @@
       }finally{view.loading=false;}
       if(turn===serial)loadNear();
     }
-    let showing=null;
     function show(){
       if(showing&&!pageViews.length&&!section.hidden)return showing;
       return showing=open();
