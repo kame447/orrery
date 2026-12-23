@@ -23,6 +23,24 @@
     }
     return quote.trim()&&reply.trim()?{agent,role,ts,id,quote,reply}:null;
   }
+  // Several quotes repeat the single-quote block and end with a Message: line. An
+  // older Reader still shows the first quote as a card and the rest as text.
+  const MESSAGE_LINE='Message:';
+  const block=/^(Reference: [^\n]+\nRecorded message: \S+\n(?:> [^\n]*\n)+)\n/;
+  function sections(text){
+    let rest=String(text||'').replace(/\r\n?/g,'\n');const quotes=[];
+    for(let match;(match=block.exec(rest));){
+      const found=parse(match[1]+'\nx');if(!found)return null;
+      rest=rest.slice(match[0].length);
+      const next=rest.search(/(?:^|\n\n)(?:Reference: [^\n]+\nRecorded message: \S+\n> |Message:(?:\n|$))/);
+      if(next<0)return null;
+      const {agent,role,ts,id,quote}=found,label='Comment on quote '+(quotes.length+1)+':\n';
+      const note=rest.slice(0,next).trim();
+      quotes.push({agent,role,ts,id,quote,note:note.startsWith(label)?note.slice(label.length):note});
+      rest=rest.slice(next).replace(/^\n+/,'');
+    }
+    return quotes.length>1&&/^Message:(?:\n|$)/.test(rest)?{quotes,message:rest.slice(MESSAGE_LINE.length+1)}:null;
+  }
   const normalize=value=>String(value||'').replace(/\s+/gu,' ').trim();
   function matches(sentText,recordText){
     const sent=parse(sentText),record=parse(recordText);
@@ -32,6 +50,10 @@
     // The quoted message id, sender, role, quote and reply identify the send.
     if(sent.agent!==record.agent||sent.id!==record.id||sent.role!==record.role)return false;
     if(normalize(sent.quote)!==normalize(record.quote))return false;
+    const several=sections(sentText),recorded=sections(recordText);
+    if(several||recorded)return Boolean(several&&recorded)&&several.quotes.length===recorded.quotes.length&&
+      normalize(several.message)===normalize(recorded.message)&&several.quotes.every((item,index)=>
+        ['agent','id','role','quote','note'].every(key=>normalize(item[key])===normalize(recorded.quotes[index][key])));
     return normalize(sent.reply)===normalize(record.reply);
   }
   const BUNDLE_DRAFT_BYTES=2*1024*1024,encoder=new TextEncoder();
@@ -83,11 +105,13 @@
       card.classList.add('has-document-notes');
       card.replaceChildren(...notes.map((note,index)=>{
         const row=document.createElement('div');row.className='conversation-reply-note';
-        const title=label.cloneNode(false);title.textContent=[index+1,note.path,note.heading].filter(Boolean).join(' · ');
+        const message=reference.kind==='text';
+        const title=label.cloneNode(false);
+        title.textContent=[index+1,...(message?[note.agent,clock(note.ts)]:[note.path,note.heading])].filter(Boolean).join(' · ');
         const excerpt=quote.cloneNode(false);excerpt.hidden=false;excerpt.textContent=excerpt.title=note.text;
         const comment=edit.cloneNode(false);comment.hidden=false;comment.rows=1;
-        comment.setAttribute('aria-label','Instruction for document note '+(index+1));
-        comment.placeholder='Add an instruction';comment.value=note.comment||'';
+        comment.setAttribute('aria-label',message?'Comment on quote '+(index+1):'Instruction for document note '+(index+1));
+        comment.placeholder=message?'Add a comment (optional)':'Add an instruction';comment.value=note.comment||'';
         comment.oninput=()=>{
           if(!row.isConnected||!reference?.quotes)return;
           const prior=reference.quotes[index],updated={...prior,comment:comment.value};
@@ -101,12 +125,14 @@
           reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?updated:value)};
           version++;updateNoteDelivery();onChange();
         };
-        const close=remove.cloneNode(true);close.setAttribute('aria-label','Remove document note '+(index+1));
+        const close=remove.cloneNode(true);if(message)close.title='Remove quote';
+        close.setAttribute('aria-label',(message?'Remove quote ':'Remove document note ')+(index+1));
         close.onclick=()=>{
           if(!row.isConnected||!reference?.quotes)return;
           const remaining=reference.quotes.filter((_,i)=>i!==index);
           if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
           if(!remaining.length)clear();
+          else if(message&&remaining.length===1&&!remaining[0].comment)showSingle(remaining[0]);
           else{reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();onChange();}
           input.focus({preventScroll:true});
         };
@@ -127,6 +153,29 @@
     edit.oninput=()=>{
       if(reference?.kind==='document'){reference={...reference,text:edit.value};version++;}
     };
+    const clock=ts=>{const at=new Date(ts);return Number.isFinite(at.getTime())?at.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';};
+    function showSingle(value){
+      reference=value;target=value.target||target;version++;repaint();
+      label.textContent=[value.agent,'Message reference',clock(value.ts)].filter(Boolean).join(' · ');label.title=label.textContent;
+      quote.hidden=false;quote.textContent=quote.title=value.text;edit.hidden=true;edit.value='';card.hidden=false;
+      size();onChange();
+    }
+    function appendQuote(value,selected,beforeFocus){
+      const previous=reference.quotes||[{...reference,target}];
+      if(previous.some(item=>item.eventId===value.eventId&&item.agent===value.agent&&item.text===value.text)){
+        onError('This passage is already quoted.');return false;
+      }
+      if(previous.length>=8){onError('Quote up to eight passages.');return false;}
+      const quotes=[...previous,{...value,target:selected}];
+      if(quotes.reduce((n,item)=>n+item.text.length,0)>8192){
+        onError('The quotes together exceed 8,192 characters. Existing quotes were kept.');return false;
+      }
+      beforeFocus?.();
+      reference={kind:'text',agent:quotes[0].agent,quotes};version++;card.hidden=false;
+      host.classList.add('has-conversation-reference');repaint();size();card.scrollTop=card.scrollHeight;
+      input.focus({preventScroll:true});onChange();
+      return true;
+    }
     function appendNote(value,selected,beforeFocus){
       const previous=reference?.quotes||(reference?.kind==='document'?[reference]:[]);
       if(value.kind!=='document'||!value.documentToken||(reference&&!previous.length)||previous.some(note=>
@@ -171,12 +220,13 @@
         onError('Select up to 8,192 characters to reference.');return false;
       }
       if(append)return appendNote(value,selected,beforeFocus);
-      if(reference?.quotes){onError('Remove the document notes before using a single reference.');return false;}
+      if(value.kind==='text'&&reference?.kind==='text')return appendQuote(value,selected,beforeFocus);
+      if(reference?.quotes){onError('Remove the '+(reference.kind==='text'?'quotes':'document notes')+' before using a single reference.');return false;}
       const quoted=value.kind==='document'?documents().formatQuote(value,input.value):null;
       if(value.kind==='document'&&!quoted){onError('The file path, heading or reply leaves no room for a quote.');return false;}
       beforeFocus?.();
       reference=quoted?{...value,text:quoted.text,shortened:quoted.shortened}:value;target=selected;version++;
-      const at=new Date(value.ts),time=Number.isFinite(at.getTime())?at.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+      const time=clock(value.ts);
       label.textContent=[quoted?value.path:value.agent,quoted?(value.heading||'Document quote'):
         value.kind==='file'?'File reference':'Message reference',time].filter(Boolean).join(' · ');
       if(quoted?.shortened)label.textContent+=' · Quote shortened';
@@ -207,11 +257,11 @@
         if(value!==reference)return false;
         // A selected passage travels with the draft, even before a named recipient
         // has a pane. The send path validates that destination independently.
-        if(value?.kind==='text'){
-          if(recipients.length?!recipients.includes(value.agent):selected&&selected.session!==value.agent)return true;
+        if(value?.kind==='text')return (value.quotes||[value]).every(item=>{
+          if(recipients.length?!recipients.includes(item.agent):selected&&selected.session!==item.agent)return true;
           // Among several recipients, the quoted agent's own conversation is the one to check.
-          if(recipients.length>1)return check(value,pinned,getTarget(value.agent));
-        }
+          return check(item,item.target||pinned,recipients.length>1?getTarget(item.agent):selected);
+        });
         if(value?.kind==='document'&&recipients.length&&(recipients.length!==1||recipients[0]!==value.agent)){
           onError('Send the document quote to '+value.agent+' or remove the reference.');return false;
         }
@@ -220,10 +270,18 @@
     }
     function compose(text){
       if(!reference||reference.kind==='document')return text;
+      if(reference.quotes){
+        const parts=reference.quotes.map((item,index)=>quoted(item)+
+          (item.comment?.trim()?'\n\nComment on quote '+(index+1)+':\n'+item.comment.trim():''));
+        return parts.join('\n\n')+'\n\n'+MESSAGE_LINE+'\n'+text;
+      }
+      return quoted(reference)+'\n\n'+text;
+    }
+    function quoted(reference){
       const title='Reference: '+(reference.sourceName||reference.agent)+' · '+reference.role+(reference.ts?' · '+reference.ts:'');
       const provenance='Recorded message: '+reference.eventId;
-      const quoted=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
-      return title+'\n'+provenance+'\n'+quoted+'\n\n'+text;
+      const lines=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
+      return title+'\n'+provenance+'\n'+lines;
     }
     const publicNote=({documentToken,...value})=>value;
     input.addEventListener?.('input',updateNoteDelivery);
@@ -236,5 +294,5 @@
         input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
       }});
   }
-  root.OrreryConversationReply=Object.freeze({mount,parse,matches});
+  root.OrreryConversationReply=Object.freeze({mount,parse,matches,sections});
 })(window);

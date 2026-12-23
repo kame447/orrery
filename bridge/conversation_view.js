@@ -589,7 +589,9 @@
       if(urls.length)submissionUrls.set(row,urls);
     }
     function referenceContent(wireText,displayText=wireText){
-      const parse=root.OrreryConversationReply?.parse;
+      const {parse,sections}=root.OrreryConversationReply||{};
+      const several=sections?.(displayText);
+      if(several)return {reference:several.quotes[0],quotes:several.quotes,body:several.message};
       const reference=parse?.(displayText);
       if(reference)return {reference,body:reference.reply};
       // A verified attachment can be the whole reply. Its display removes
@@ -607,7 +609,7 @@
       const clean=body.slice(0,tag.index);
       if(!clean.trim()||clean.startsWith('[Sticker]')||root.OrreryConversationMarkdown?.commandRecord(clean)||
          root.OrreryConversationMotion?.promptAuthor(clean,agent,(getContext()||{}).parent_agent))return result;
-      return {body:clean,reference,voice:true};
+      return {...result,body:clean,voice:true};
     }
     function markVoice(row,content,at){
       row.dataset.demoCopyMasked='';
@@ -631,8 +633,8 @@
       content.append(button);
     }
     function submissionPreview(detail){
-      const {reference,body,voice}=humanPresentation(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
-      return {reference,voice,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
+      const {reference,quotes,body,voice}=humanPresentation(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
+      return {reference,quotes,voice,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
     }
     function paintQueueAction(row,item){
       const previous=row.querySelector('.conversation-queue-promote');
@@ -691,7 +693,7 @@
             if(item.reference){
               row.classList.add('conversation-has-reference');
               wash=document.createElement('div');wash.className='conversation-reference-body';
-              row.append(referenceCard(item.reference),wash);
+              appendReferences(row,item);row.append(wash);
             }
             const text=document.createElement('p');text.className='conversation-text conversation-submission-text';
             if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.preview,text);else text.textContent=item.preview;
@@ -1789,6 +1791,16 @@
       button.addEventListener('click',()=>{clearTimeout(jumpTimer);jumpReference(button,ref);});
       return button;
     }
+    function appendReferences(row,{reference:single,quotes}){
+      if(!quotes){row.append(referenceCard(single));return;}
+      for(const item of quotes){
+        const card=referenceCard(item);row.append(card);
+        if(!item.note){card.classList.add('conversation-reference-uncommented');continue;}
+        const note=document.createElement('div');note.className='conversation-reference-note conversation-text';
+        if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.note,note);else note.textContent=item.note;
+        row.append(note);
+      }
+    }
     function node(event,{article=document.createElement('article'),live=false}={}){
       article.replaceChildren();article.className='conversation-event';
       delete article.dataset.demoCopyMasked;
@@ -1820,13 +1832,13 @@
       if(human)humanBubble(article);
       const markers=human?splitImageMarkers(event,shownText):{body:shownText,prefix:[],suffix:''};
       const wireBody=event.input_display_text===undefined?markers.body:splitImageMarkers(event).body;
-      const {reference:ref,body,voice}=human&&!event.truncated
+      const {reference:ref,quotes,body,voice}=human&&!event.truncated
         ?humanPresentation(wireBody,markers.body):{reference:null,body:markers.body};
       let content=article;
       if(ref){
         article.classList.add('conversation-has-reference');
         content=document.createElement('div');content.className='conversation-reference-body';
-        article.append(referenceCard(ref),content);
+        appendReferences(article,{reference:ref,quotes});article.append(content);
       }
       role.textContent=event.kind==='tool'?'Tool':event.kind==='tool_result'?'Tool result':shell?'Shell':parent||providerLabel;
       if(parent){
@@ -1885,7 +1897,7 @@
         copy.type='button';copy.className='cockpit-control';copy.textContent='Copy';copy.setAttribute('aria-label','Copy reply');
         holder.append(copy);article.append(holder);
       }
-      const target=article.querySelector('.conversation-text')||byline;
+      const target=content.querySelector('.conversation-text')||byline;
       if(jumpToEvent){
         target.classList.add('conversation-jumpable');target.tabIndex=0;target.setAttribute('role','button');
         const jumpLabel='Show this message in its terminal';
@@ -2600,7 +2612,7 @@
       if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending)renderSubmissions();return;}
       if(typeof detail.text==='string'&&typeof detail.id==='string'&&!submissions.some(item=>item.id===detail.id)){
         const text=normalizePrompt(detail.text);
-        const presentation=pending?{reference:pending.reference,voice:pending.voice,preview:pending.preview}:submissionPreview(detail);
+        const presentation=pending?{reference:pending.reference,quotes:pending.quotes,voice:pending.voice,preview:pending.preview}:submissionPreview(detail);
         submissions.push({id:detail.id,attemptId:pending?attempt:null,name:agent,at:Number.isFinite(detail.submittedAt)?detail.submittedAt:Date.now(),
           text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
