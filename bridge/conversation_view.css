@@ -281,6 +281,8 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-mail-content{padding:0 0 2px 16px}
 .conversation-mail-notice{margin:0 0 9px;font:calc(var(--conversation-text-size) * 10 / 13)/1.7 var(--mono);color:var(--ink-dim)}
 .conversation-mail-text{margin:0;white-space:pre-wrap;font:calc(var(--conversation-text-size) * 12 / 13)/1.8 var(--mono);overflow-wrap:anywhere;tab-size:2}
+.conversation-mail .conversation-mail-text>:last-child{margin-bottom:0}
+@container split-pane (max-width:240px){.conversation-mail-head{column-gap:3px}.conversation-mail-sender{gap:3px}.conversation-mail[open].is-threaded .conversation-mail-route:not(.is-compact) .conversation-mail-sender{max-width:calc(100% + 23px)}}
 .conversation-jumpable{cursor:pointer;outline-offset:3px}
 .conversation-jumpable:hover{background:rgb(var(--theme-ink-rgb) / .035)}
 

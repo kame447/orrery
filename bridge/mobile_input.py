@@ -26,6 +26,8 @@ from terminal_display import clean_terminal_text, mask_terminal_text, terminal_d
 CONTRACT='orrery-mobile-pane-v1'
 RECEIPT_HEADER='X-ORRERY-Mobile-Receipt'
 RECEIPT_OPERATIONS=frozenset({'commit','cancel','status'})
+# A relay that validates queue replies exactly only accepts `error` if it asks.
+QUEUE_REASON_HEADER='X-ORRERY-Mobile-Queue-Reason'
 # Leave half a second for the response on the relay's seven-second connection.
 COMMIT_TIMEOUT=6.5
 APPROVAL_KINDS = ('permission', 'command', 'mcp')
@@ -569,7 +571,7 @@ class InputCoordinator:
     async def request(self,operation,payload, *, expanded_preview=False, preview_lines=None, preview_bytes=None,
                       attachment_label=None, session_capability=False, session_resume_capability=False,
                       managed_send=False, permission_batch=False, steer_capability=False,
-                      viewport_capability=False, instance_identity_capability=False):
+                      viewport_capability=False, instance_identity_capability=False, queue_reason=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
                 'image':{'choice','revision','image'},'file':{'choice','revision','file'},
@@ -797,7 +799,13 @@ class InputCoordinator:
                                valid=valid, claim=claim,
                                deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())))
                 if operation == 'queue':
-                    outcome = await row['bridge'].send_confirmed_input(row['pane_id'], payload['text'], mode=action, **options)
+                    diagnostics = {}
+                    outcome = await row['bridge'].send_confirmed_input(
+                        row['pane_id'], payload['text'], mode=action, diagnostics=diagnostics, **options)
+                    # Name the refusal only when no paste was attempted.
+                    reason = diagnostics.get('reason')
+                    if queue_reason and outcome == 'refused' and reason and not diagnostics.get('paste_attempted'):
+                        return self._reply(state=outcome, error=reason)
                     return self._reply(state=outcome)
                 outcome=await row['bridge'].send_confirmed_interrupt(row['pane_id'], **options)
             finally:self.busy.discard(busy)
@@ -1205,6 +1213,8 @@ def install_routes(app,coordinator):
             if permission_batch:options['permission_batch']=True
             if session_resume:options['session_resume_capability']=True
             if managed_send:options['managed_send']=True
+            if operation=='queue' and request.headers.getall(QUEUE_REASON_HEADER, [])==['1']:
+                options['queue_reason']=True
             if steer_capability:options['steer_capability']=True
             if viewport_capability:options['viewport_capability']=True
             if instance_identity_capability:options['instance_identity_capability']=True
