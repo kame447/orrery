@@ -58,12 +58,24 @@ def test_screen_record_keeps_a_day(cockpit):
 
 def test_screen_record_waits_for_a_pause_in_input(cockpit):
     js, _wait = open_agents_fixture(cockpit, {"Example": "codex"})
-    timed = "OrreryScreenRecord.read().filter(entry=>entry.why==='timer').length"
+    timed = "OrreryScreenRecord.read().filter(entry=>entry.why==='timer')"
     pause = "new Promise(done=>setTimeout(done,6000))"
-    js("window.real=Date.now;window.later=real()+120000;Date.now=()=>later;dispatchEvent(new KeyboardEvent('keydown'))")
-    before = js(timed)
+    key = "dispatchEvent(new KeyboardEvent('keydown'))"
+    js(f"""window.real=Date.now;window.later=real()+120000;Date.now=()=>later;{key};
+       window.styled=0;const style=getComputedStyle;
+       window.getComputedStyle=(...a)=>{{if(new Error().stack.includes('screen_record'))styled++;return style(...a)}}""")
+    before = js(timed + ".length")
     js(pause)
-    assert js(timed) == before
+    assert js(timed + ".length") == before
+    # Long overdue with the input going on: an entry is written without reading any style.
+    js(f"later+=3600000;{key}")
+    js(pause)
+    entry = js(timed + ".at(-1)")
+    assert js(timed + ".length") == before + 1 and js("styled") == 0
+    assert entry["elements"] > 100
+    assert [entry[name] for name in ("layered", "rows", "skipped", "mailRows")] == [None] * 4
+    # The input pauses: the next check takes the full entry.
     js("later+=10000")
     js(pause)
-    assert js(timed) == before + 1
+    entry = js(timed + ".at(-1)")
+    assert js("styled") > 0 and entry["layered"] > 0 and entry["mailRows"] is not None

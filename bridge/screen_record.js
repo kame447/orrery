@@ -45,12 +45,14 @@
       slots.add(slot);return true;
     }).slice(-LIMIT);
   }
-  function record(why){
+  // A light entry leaves out what has to search or style the page: null is "not measured", not 0.
+  function record(why,light){
     try{
       const all=document.getElementsByTagName('*'),count=selector=>document.querySelectorAll(selector).length;
-      const entry={at:Date.now(),why,elements:all.length,layered:layered(all),
-        rows:count('.conversation-events>*'),skipped:count('.conversation-events>.conversation-far'),
-        mailRows:count('.mail-assignment'),width:innerWidth,height:innerHeight,scale:devicePixelRatio,
+      const entry={at:Date.now(),why,elements:all.length,layered:light?null:layered(all),
+        rows:light?null:count('.conversation-events>*'),
+        skipped:light?null:count('.conversation-events>.conversation-far'),
+        mailRows:light?null:count('.mail-assignment'),width:innerWidth,height:innerHeight,scale:devicePixelRatio,
         hidden:document.hidden,error:lastError};
       localStorage.setItem(KEY,JSON.stringify(thin([...read(),entry])));
       lastError=null; // an error is noted on one entry
@@ -58,15 +60,17 @@
   }
   addEventListener('load',()=>record(performance.getEntriesByType('navigation')[0]?.type==='reload'?'reload':'load'));
   addEventListener('pagehide',()=>record('leave'));
-  // Reading styles takes tens of milliseconds on a large page: wait for a pause in the input, but
-  // not for ever. A hidden window is recorded too; the screen may go black while nobody looks.
+  // Reading styles takes tens of milliseconds on a large page: a full entry waits for a pause in
+  // the input, and while the input goes on a light one is written every few minutes instead. A
+  // hidden window is recorded too; the screen may go black while nobody looks.
   let due=Date.now()+PERIOD,used=0;
   for(const type of ['keydown','pointerdown','wheel','input','compositionstart'])
     addEventListener(type,()=>{used=Date.now();},{capture:true,passive:true});
   setInterval(()=>{
     const now=Date.now();
-    if(now<due||(now-used<QUIET&&now<due+LATEST))return;
-    due=now+PERIOD;record('timer');
+    if(now<due)return;
+    if(now-used>=QUIET){due=now+PERIOD;record('timer');}
+    else if(now>=due+LATEST){due=now;record('timer',true);} // the full entry is still owed
   },CHECK);
   window.OrreryScreenRecord={read,record};
 })();
