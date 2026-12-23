@@ -302,3 +302,47 @@ def test_pdf_native_quote_paste_hundred_notes_one_attachment_and_ack(pdf_cockpit
         hidden:document.querySelector('.conversation-reply-reference').hidden,hasReference:readerReply.hasReference};
     })()""")
     assert result == dict(sameFrame=True, sameWindow=True, sameSrc=True, reads=1, hidden=True, hasReference=False)
+
+
+@pytest.mark.parametrize('phase,uploads', [('encode', 0), ('save', 1)])
+def test_large_pdf_notes_stop_when_the_agent_starts_working(pdf_cockpit, phase, uploads):
+    js, wait = pdf_cockpit
+    js(r"""(() => {
+      const fetchBefore=window.fetch,encode=FileReader.prototype.readAsDataURL;
+      const work={...currentAgentNamed('ReviewFixture'),act_state:'work'};
+      Object.assign(pdfFixture,{uploads:0,working:false,release:null,polled:null});
+      window.fetch=(input,options)=>{
+        const path=new URL(typeof input==='string'?input:input.url,location.href).pathname;
+        if(path==='/telemetry/agents'&&pdfFixture.working)return Promise.resolve(Response.json({agents:[work]}));
+        if(path!=='/telemetry/prompt-attachment')return fetchBefore(input,options);
+        pdfFixture.uploads++;
+        return new Promise(resolve=>{pdfFixture.release=()=>resolve(
+          Response.json({ok:true,path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));});
+      };
+      pdfFixture.startWork=()=>{pdfFixture.working=true;pdfFixture.polled=pollAgents();return pdfFixture.polled;};
+      // Hold the encoded file until the roster has reported the new turn.
+      if(PHASE==='encode')FileReader.prototype.readAsDataURL=function(file){
+        if(file.name!=='orrery-document-notes.txt')return encode.call(this,file);
+        FileReader.prototype.readAsDataURL=encode;
+        pdfFixture.startWork().then(()=>encode.call(this,file));
+      };
+      document.querySelector('.conversation-preview-add-pdf-note').click();
+      const form=document.querySelector('[aria-label="Add a note to this PDF"]');
+      form.querySelector('[aria-label="PDF page number or Obsidian link"]').value='2';
+      form.querySelector('[aria-label="PDF quote"]').value='Quoted text';
+      form.querySelector('.conversation-preview-add-pdf-note-button').click();
+      const note=document.querySelector('.conversation-reply-note textarea');
+      note.value='x'.repeat(5000);note.dispatchEvent(new Event('input',{bubbles:true}));
+    })()""".replace('PHASE', repr(phase)))
+    wait('!promptSendBtn.disabled && readerReply.document.quotes.every(n=>n.isCurrent())')
+    assert js("desktopNotePlan(readerReply.document,promptInput.value).mode") == 'attachment'
+    js('promptSendBtn.click()')
+    if phase == 'save':
+        wait('pdfFixture.uploads===1')
+        js('pdfFixture.startWork()')
+        js('pdfFixture.release()')
+    wait('!promptBusy && pdfFixture.polled!==null')
+    assert js("currentAgentNamed('ReviewFixture').act_state") == 'work'
+    assert js('pdfFixture.uploads') == uploads
+    assert not js("packets.some(p=>['submit-prompt','steer-prompt'].includes(p.type))")
+    assert js("document.querySelector('.conversation-reply-note textarea').value.length") == 5000

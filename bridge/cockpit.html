@@ -18210,14 +18210,20 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           }
           const label='orrery-document-notes.txt';
           const file=new File([desktopPlan.text],label,{type:'text/plain'});
+          let targetMoved=false;
           try{
             const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
-            paths=await OrreryPromptAttachments.upload(selection,[{name:label,kind:'file',extension:'txt',file}]);
+            paths=await OrreryPromptAttachments.upload(selection,[{name:label,kind:'file',extension:'txt',file}],()=>{
+              // Encoding the file takes time; the agent may have started working meanwhile.
+              targetMoved=!valid()||!largeNoteTargetReady();
+              if(targetMoved)throw new Error('Terminal or recipient changed');
+            });
             if(paths.length!==1||!/^\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt$/u.test(paths[0]))
               throw new Error('Unexpected attachment receipt');
           }catch(_){
-            logUnroutedPrompt(record.name,'attachment-failed');
-            problem='The document notes file could not be confirmed. Draft kept.';continue;
+            logUnroutedPrompt(record.name,targetMoved?'target-changed':'attachment-failed');
+            problem=targetMoved?'Large document notes need their original idle local terminal. Draft kept.':
+              'The document notes file could not be confirmed. Draft kept.';continue;
           }
         }else if(entries.length){
           try{
