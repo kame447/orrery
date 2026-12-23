@@ -309,7 +309,9 @@ def queued_prompt(editor, above, tail):
         hint = ' (alt+m to send immediately)'
         if rows and BORDER.fullmatch(rows[-1]):
             rows.pop()
-        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[-2])
+        # A real turn usually shows one Tip line between the spinner and the queue.
+        spinner = -3 if len(rows) > 2 and AGY_TIP.match(rows[-2]) else -2
+        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[spinner])
                 and rows[-1].startswith('▸ ') and rows[-1].endswith(hint)
                 and any(row.startswith(CLAUDE_QUEUE_HINT) for row in tail[1:])):
             text = rows[-1][2:-len(hint)]
