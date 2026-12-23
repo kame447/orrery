@@ -120,7 +120,7 @@ window.AudioWorkletNode=class{
   connect(){} disconnect(){}
 };
 Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({
-  getTracks:()=>[],getAudioTracks:()=>[{}]})}});
+  getTracks:()=>[],getAudioTracks:()=>[{getSettings:()=>({echoCancellation:true})}]})}});
 const nativeFetch=window.fetch;
 window.fetch=(u,...args)=>u==='/voice/session'?Promise.resolve(Response.json({ticket:'fixture'})):nativeFetch(u,...args);
 const NativeSocket=window.WebSocket;
