@@ -407,6 +407,13 @@ def tour_browser(request):
         def log_message(self, *_):
             pass
 
+        def translate_path(self, path):
+            # The backend serves these from bridge/assets.
+            if path.startswith('/cockpit-assets/'):
+                name = path.split('?', 1)[0].rsplit('/', 1)[1]
+                return str(BRIDGE / 'assets' / name)
+            return super().translate_path(path)
+
         def do_GET(self):
             if self.path in fixture_responses:
                 content_type, body = fixture_responses[self.path]
