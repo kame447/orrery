@@ -13732,7 +13732,7 @@ const REMOTE_RELAY_CODE_REASONS={
   preview_unavailable:'the remote preview is unavailable',
   'input-not-found':'the message box is unavailable',
   'editor-not-empty':'the terminal message box already contains a draft',
-  'editor-not-ready':'the terminal message box is busy',
+  'editor-not-ready':'the terminal is not ready to accept a message',
   'editor-changed':'the terminal message box changed',
   'pane-locked':'the terminal is busy',
   'pane-changed':'the terminal pane changed',
@@ -17762,7 +17762,7 @@ function clearDeliveredDraft(name,text,ownsDraft){
    beside the composer, the sentence behind it on hover and in the log. */
 const REFUSAL_WORDING={
   'input-not-found':['no input box','The terminal is not showing a message box. A selection dialog, a prompt, or a shell may be in front of the agent.'],
-  'editor-not-ready':['input not ready','The message box is there but not ready for text yet; send again in a moment.'],
+  'editor-not-ready':['input not ready','The terminal is not ready for this send. Check whether a dialog or another terminal screen is covering the input.'],
   'editor-not-empty':['draft in terminal','The terminal message box already has text. Clear it there, then send again.'],
   'editor-changed':['terminal changed','The terminal changed while the prompt was being prepared; send again.'],
   'pane-changed':['terminal changed','The terminal or its session changed while the prompt was being prepared; send again.'],
@@ -17982,7 +17982,7 @@ async function recoverComposerTarget(record,previous,connection,stillValid){
 function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=false){
   const submittedAt=Date.now();
   const attemptId=submittedAt+':attempt:'+(++promptAttemptSequence);
-  const notify=(type,detail={})=>document.dispatchEvent(new CustomEvent(type,{detail:{attemptId,name:target.session,...detail}}));
+  const notify=(type,detail={})=>document.dispatchEvent(new CustomEvent(type,{detail:{attemptId,name:target.session,paneId:target.paneId??null,...detail}}));
   const {top,right,width}=promptInput.getBoundingClientRect();
   const bar=singleDraft?promptInput.closest('.promptbar'):null;
   // Keep the draft intact until delivery is confirmed. While its Reader
