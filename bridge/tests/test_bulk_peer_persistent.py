@@ -30,6 +30,7 @@ def _extract_function(html: str, name: str) -> str:
 def _extract_cockpit_functions() -> str:
     html = COCKPIT.read_text(encoding="utf-8")
     names = [
+        "isUnobservedNativeAgent",
         "isBulkSelectableKind",
         "isBulkSelectableAgent",
         "isBulkAgentRunning",

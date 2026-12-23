@@ -1213,7 +1213,7 @@
   #voiceCaption:empty{display:none}
   /* A notice from ORRERY sits under the status, in the same row. Its mark, size
      and place keep it apart from the words that were heard. */
-  #voiceState:has(#voiceSounds:not([hidden])){display:grid;grid-template:16px 15px/repeat(3,auto);align-items:center;gap:0 6px}
+  #voiceState:has(#voiceSounds:not([data-off])){display:grid;grid-template:16px 15px/repeat(3,auto);align-items:center;gap:0 6px}
   #voiceState #voiceSounds{grid-area:2/1}
   #voiceState #voiceSoundsSwitch{grid-area:1/2/3/3}
   #voiceState #voiceSounds:not([hidden])~#voiceInfo{grid-area:1/3/3/4}
@@ -1221,7 +1221,7 @@
   #voiceSounds svg{flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
   #voiceSoundsSwitch{flex:none;min-width:32px;height:30px;padding:0 7px;border:0;border-radius:8px;cursor:pointer;
     color:var(--amber);background:rgb(var(--theme-accent-rgb)/.12);font:600 12px/1 var(--rail-sans)}
-  #voiceDock:has(#voiceSounds:not([hidden])) #voiceWave{display:none}
+  #voiceDock:has(#voiceSounds:not([data-off])) #voiceWave{display:none}
   #voiceWave{display:block;width:90px;height:28px;min-width:32px}
   @container(max-width:610px){
     #voiceLine{order:1;flex:1 0 100%;border:0;padding:0;gap:4px}
@@ -1239,15 +1239,15 @@
   @container(max-width:345px){
     #voiceWave{width:48px}
   }
-  #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceClose{margin-right:0}
+  #voiceDock[data-dictation]:has(#voiceSounds:not([data-off])) #voiceClose{margin-right:0}
   #voiceDock[data-dictation] #voiceSoundsSwitch{margin-right:auto}
   /* In a narrow pane the notice takes the place of what it already says. */
   @container(max-width:420px){
-    #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceStatus{display:none}
-    #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceClose{gap:0;padding:0 6px}
+    #voiceDock[data-dictation]:has(#voiceSounds:not([data-off])) #voiceStatus{display:none}
+    #voiceDock[data-dictation]:has(#voiceSounds:not([data-off])) #voiceClose{gap:0;padding:0 6px}
   }
   @container(max-width:345px){
-    #voiceDock:has(#voiceSounds:not([hidden])) #voicePicker{display:none}
+    #voiceDock:has(#voiceSounds:not([data-off])) #voicePicker{display:none}
     #voiceDock[data-dictation] #voiceSounds{min-width:0;font-size:11px}
     #voiceSoundsText{overflow:hidden;text-overflow:ellipsis}
     #voiceDock[data-dictation] #voiceSoundsSwitch{min-width:28px;padding:0 4px}
@@ -1300,13 +1300,13 @@
   /* Keep a draft anchored on narrow panes too. Give the speaker and
      waiting queue their full row whenever Converse needs it. */
   @container(min-width:306px) and (max-width:610px){
-    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[hidden] + #voiceNext:empty) #voiceLine{
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off] + #voiceNext:empty) #voiceLine{
       order:0;flex:1 1 0;min-width:154px;gap:2px;flex-wrap:nowrap}
     #voiceDock[data-converse][data-same]:not([data-folded]) #voiceTo{max-width:32%;padding-right:4px;gap:4px}
   }
   @container(min-width:306px) and (max-width:420px){
     /* Reserve the controls before sharing the rest with the recipient name. */
-    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[hidden] + #voiceNext:empty) #voiceLine{min-width:128px}
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off] + #voiceNext:empty) #voiceLine{min-width:128px}
     #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]) #voiceTo{flex:1 1 62px}
     #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage svg{display:none}
     #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage{min-width:31px;padding:0 2px}

@@ -8,7 +8,7 @@ const TARGETS=`
  .conversation-preview,.conversation-preview-notice,.conversation-pdf-region,.conversation-pdf-edit,
  .conversation-preview-pdf-speech,.conversation-panel,.conversation-notices,.conversation-toolbar,
  iframe,.miniorrery,#orrery,#spawnDiscardDraft,.spawn-name-copy,.backend-update,.roster-fold,.up-p,
- #voiceDock,#voiceSession,.prompt-visibility`;
+ #voiceDock,#voiceSession,#voiceSounds,#voiceNow,.prompt-visibility`;
 function sync(element){
   if(element.matches(TARGETS))element.toggleAttribute('data-off',element.hasAttribute('hidden'));
 }
