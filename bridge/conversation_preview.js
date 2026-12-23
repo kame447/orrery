@@ -27,7 +27,6 @@
       fullscreen:'<path d="M2.5 6V2.5H6"/><path d="M10 2.5h3.5V6"/><path d="M13.5 10v3.5H10"/><path d="M6 13.5H2.5V10"/>',
       reveal:'<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/>',
       close:'<path d="m3.5 3.5 9 9"/><path d="m12.5 3.5-9 9"/>',
-      more:'<path d="M3 8h.01M8 8h.01M13 8h.01"/>',
       fit:'<path d="M6 2.5V6H2.5"/><path d="M10 2.5V6h3.5"/><path d="M13.5 10H10v3.5"/><path d="M2.5 10H6v3.5"/>',
       actual:'<path d="m2.5 6.8 1.7-1.3v5.5"/><path d="M8 7.2v.01"/><path d="M8 10.2v.01"/><path d="m11.3 6.8 1.7-1.3v5.5"/>',
       edit:'<path d="m3 11-1 3 3-1 8.5-8.5-2-2z"/><path d="m10 4 2 2"/>',
@@ -41,7 +40,7 @@
     // The preview's heading buttons are the shared instrument keys. Icons
     // come from the bundle; fit/actual are local lightbox glyphs that have no
     // bundle twin.
-    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close',pin:'pin',edit:'edit',more:'more'};
+    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close',pin:'pin',edit:'edit'};
     const iconButton=(cls,icon,name,action)=>{
       const el=create('button','oc-btn oc-btn--standard oc-btn--m conversation-preview-icon '+cls,'');
       el.type='button';el.addEventListener('click',action);
@@ -49,30 +48,6 @@
       if(bundled)el.innerHTML=bundled;else el.appendChild(svgIcon(icon));
       el.setAttribute('aria-label',name);el.title=name;return el;
     };
-    const labeled=control=>{
-      control.classList.add('conversation-preview-labeled');
-      control.appendChild(create('span','',control.getAttribute('aria-label')));
-      return control;
-    };
-    // A PDF's heading keeps its notes tool in words; the rest move under "…".
-    function foldMenu(head,actions,closeButton){
-      const items=[...actions.querySelectorAll(':scope > .conversation-preview-reply,:scope > .conversation-pdf-pin-action,:scope > .conversation-reveal')];
-      if(!items.length)return;
-      const menu=create('div','conversation-preview-menu');menu.setAttribute('role','group');menu.setAttribute('aria-label','More actions');
-      const set=open=>{menu.hidden=!open;more.setAttribute('aria-expanded',String(open));};
-      const more=iconButton('conversation-preview-more','more','More actions',()=>{
-        set(menu.hidden);if(!menu.hidden)items[0].focus({preventScroll:true});
-      });
-      for(const item of items){item.classList.remove('oc-btn','oc-btn--standard','oc-btn--m');item.classList.add('cockpit-control');}
-      menu.append(...items);set(false);
-      menu.addEventListener('click',()=>set(false));
-      head.addEventListener('keydown',event=>{
-        if(event.key!=='Escape'||menu.hidden)return;
-        event.preventDefault();event.stopPropagation();set(false);more.focus({preventScroll:true});
-      });
-      head.addEventListener('focusout',event=>{if(!menu.contains(event.relatedTarget)&&event.relatedTarget!==more)set(false);});
-      actions.insertBefore(more,closeButton);head.appendChild(menu);
-    }
     const panel=host.closest('.conversation-panel'),scroll=panel.querySelector('.conversation-scroll');
     host.addEventListener('keydown',event=>{
       if(event.key!=='Escape'||event.defaultPrevented||!selected)return;
@@ -565,7 +540,7 @@
         if(!controller)prepare();
         form.focus({preventScroll:true});void controller?.show();
       }
-      const edit=labeled(iconButton('conversation-preview-add-pdf-note','edit','Add notes',()=>toggle()));
+      const edit=iconButton('conversation-preview-add-pdf-note','edit','Add notes',()=>toggle());
       edit.setAttribute('aria-pressed','false');
       for(const type of ['pointerdown','mousedown','keydown','keyup'])
         form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
@@ -799,7 +774,6 @@
           }
         }else throw new Error('Unsupported preview response.');
         if(ref.id&&!ref.input_image&&!ref.target)addReveal();
-        if(data.kind==='pdf')foldMenu(head,actions,closeButton);
         return Boolean(record&&data.kind==='pdf'&&data.mime==='application/pdf');
       }catch(error){
         if(token!==generation||error.name==='AbortError')return;
