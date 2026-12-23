@@ -6,7 +6,7 @@ Source of two macOS command-line helpers for reading a PDF aloud:
   needs no network. It opens no audio device.
 - `orrery-pdf-page-reader`: built from `../src-tauri/helpers/pdf-page-reader.swift`.
 
-No released app includes or runs them yet: the app build does not use this folder, and CI does not build it. They need
+Released apps do not include them: the ordinary app build does not use this folder, and CI does not build it. They need
 Apple silicon and macOS 13 or later.
 
 ## Build
@@ -20,5 +20,17 @@ bash app/read-aloud/build.sh
 The first build downloads about 10 MB of voice files from Hugging Face and checks their size and SHA-256. They are kept
 in `target/`, which Git ignores. The helpers are written to `target/bundle/`. The build ends with `check_cli.py`, which
 checks the output of `orrery-chibi-speak` without playing it.
+
+## An app with the helpers
+
+After the build above, from `app/`:
+
+```sh
+npm run build -- --bundles app --config read-aloud/bundle.json
+```
+
+This puts both helpers in `Contents/MacOS/` and their notices in `Contents/Resources/read-aloud/`. The app uses them only
+when it starts with `ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE=1`, and the cockpit has no control for reading aloud yet. An app
+without the helpers answers that reading aloud is unavailable.
 
 See [NOTICE.md](NOTICE.md) for licenses.

@@ -21,8 +21,9 @@ Downloaded at build time by `fetch_models.py`, checked by SHA-256 and embedded i
 
 The files are not in this repository. Both model pages state the Apache License 2.0 for these files, including
 `words.tsv`, and list the training data. chibi-tts learned from synthetic speech of Irodori-TTS v4.1-Small (MIT), in
-voices designed from text captions. chibi-yomi learned from Japanese Wikipedia sentences (CC BY-SA 4.0) and synthetic
-sentences.
+voices designed from text captions. The page of Irodori-TTS adds ethical restrictions to its license: no impersonation
+of a person without their consent, and no speech meant to mislead. chibi-yomi learned from Japanese Wikipedia sentences
+(CC BY-SA 4.0) and synthetic sentences.
 
 This project relies on the publisher's statement that the resulting files are under the Apache License 2.0, including the
 model trained on CC BY-SA 4.0 text. That is this project's own reading, not legal advice. Anyone who distributes a built

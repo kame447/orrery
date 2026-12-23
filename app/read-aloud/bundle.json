@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "resources": {
+      "../read-aloud/NOTICE.md": "read-aloud/NOTICE.md",
+      "../read-aloud/chibi-runtime/LICENSE": "read-aloud/chibi-runtime-LICENSE"
+    },
+    "macOS": {
+      "files": {
+        "MacOS/orrery-chibi-speak": "../read-aloud/target/bundle/orrery-chibi-speak",
+        "MacOS/orrery-pdf-page-reader": "../read-aloud/target/bundle/orrery-pdf-page-reader"
+      }
+    }
+  }
+}
