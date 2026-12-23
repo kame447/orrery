@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import collections
 import contextlib
 import errno
@@ -24,6 +25,7 @@ import stat
 import pathlib
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import sys
 import time
@@ -77,7 +79,7 @@ from usage_probe import (
 from conversation_history import (HistoryUnavailable, UnchangedPolls, bound_agent, bound_signature, conversation_binding, open_reader)
 from conversation_mail import received as recorded_mail
 from conversation_preview import (RecordedDesktopPdfOrigin, ReferenceStore, PreviewUnavailable,
-                                  clicked_path, media_signature, open_file)
+                                  clicked_path, location_of, media_signature, open_file)
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
@@ -4195,6 +4197,228 @@ async def preview_markdown_media(request: web.Request) -> web.StreamResponse:
                                  headers=dict(headers,**{'X-Orrery-Preview-Error':error}))
 
 
+PDF_NOTE_MAX_INPUT = 16 * 1024 * 1024
+PDF_NOTE_MAX_OUTPUT = 8 * 1024 * 1024
+PDF_NOTE_MAX_PIXELS = 2_000_000
+PDF_NOTE_MAX_EDGE = 1600
+_PDF_NOTE_WORK = threading.Lock()
+
+
+def _pdf_note_from_local_page(request: web.Request) -> bool:
+    transport = request.transport
+    if transport is None:
+        return False
+    peer = transport.get_extra_info("peername")
+    local = transport.get_extra_info("sockname")
+    hosts = request.headers.getall("Host", [])
+    if (not isinstance(local, tuple) or len(local) < 2 or type(local[1]) is not int
+            or not 1 <= local[1] <= 65535 or len(hosts) != 1
+            or hosts[0] not in {f"{name}:{local[1]}" for name in ("127.0.0.1", "localhost", "[::1]")}):
+        return False
+    try:
+        address = ip_address(peer[0]) if isinstance(peer, tuple) and peer else None
+        if address is not None and getattr(address, "ipv4_mapped", None) is not None:
+            address = address.ipv4_mapped
+    except (TypeError, ValueError):
+        return False
+    if (address is None or not address.is_loopback or request.scheme != "http"
+            or not request_from_own_page(request, allow_navigation=False, strict_same_origin=True)
+            or any(name in request.headers for name in (
+                "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+                "X-Forwarded-Port", "X-Real-IP",
+            ))):
+        return False
+    return request.headers.getall("Origin", []) == [f"http://{hosts[0]}"]
+
+
+def _read_pdf_note_bytes(store, document, target, wiki, *, fixed=None):
+    if fixed is None:
+        path = store.document_media_path(document, target, wiki=wiki)
+    else:
+        token, grant = fixed
+        if store.media_context(token) is not grant:
+            raise PreviewUnavailable("reference_expired")
+        path = grant.path
+
+    def assert_current(signature):
+        if fixed is None:
+            if store.document_media_path(document, target, wiki=wiki) != path:
+                raise PreviewUnavailable("preview_changed")
+        elif store.media_context(token) is not grant:
+            raise PreviewUnavailable("reference_expired")
+        with open_file(path) as (_, info):
+            if media_signature(info) != signature:
+                raise PreviewUnavailable("preview_changed")
+
+    if path.suffix.lower() != ".pdf":
+        raise PreviewUnavailable("preview_type_denied")
+    with open_file(path) as (fd, info):
+        signature = media_signature(info)
+        if fixed is not None and signature != grant.signature:
+            raise PreviewUnavailable("preview_changed")
+        if info.st_size > PDF_NOTE_MAX_INPUT:
+            raise PreviewUnavailable("preview_too_large")
+        if not media_header_matches(".pdf", os.pread(fd, 64, 0)):
+            raise PreviewUnavailable("preview_type_denied")
+        raw = bytearray()
+        while len(raw) < info.st_size:
+            chunk = os.pread(fd, min(256 * 1024, info.st_size - len(raw)), len(raw))
+            if not chunk:
+                raise PreviewUnavailable("preview_changed")
+            raw.extend(chunk)
+        if media_signature(os.fstat(fd)) != signature:
+            raise PreviewUnavailable("preview_changed")
+        assert_current(signature)
+    return raw, lambda: assert_current(signature), path
+
+
+def _pdf_note_lines(raw, page):
+    """Selectable text of one page, or no lines.
+
+    Only the desktop app names its bundled reader. Without it, or for a scanned
+    page, the picture still opens and area notes keep working.
+    """
+    reader = os.environ.get("ORRERY_PDF_PAGE_READER", "")
+    if not os.path.isabs(reader):
+        return None, []
+    try:
+        reply = json.loads(_run_pdf_note_renderer(raw, page, [reader, str(page), "lines"]))
+        count, lines = reply["page_count"], reply["lines"]
+        if reply["page"] != page or type(count) is not int or not page <= count <= 9999 or type(lines) is not list:
+            return None, []
+        for line in lines:
+            box, edges = line["box"], line["x"]
+            if (set(line) != {"text", "start", "box", "x"} or type(line["text"]) is not str
+                    or type(line["start"]) is not int or line["start"] < 0 or len(box) != 4
+                    or len(edges) != len(line["text"])
+                    or any(type(n) is not int or not 0 <= n <= 10000 for n in (*box, *edges))):
+                return None, []
+        return count, lines
+    except (PreviewUnavailable, ValueError, KeyError, TypeError):
+        return None, []
+
+
+def _run_pdf_note_renderer(raw, page, command=None):
+    import selectors
+
+    helper = HERE / "conversation_pdf_page.py"
+    if sys.platform != "darwin" or not helper.is_file():
+        raise PreviewUnavailable("pdf_renderer_unavailable")
+    expires = time.monotonic() + 5.0
+    try:
+        proc = subprocess.Popen(
+            command or [sys.executable, "-I", "-B", str(helper), str(page)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=HERE, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        )
+    except OSError:
+        raise PreviewUnavailable("pdf_renderer_unavailable") from None
+    png = bytearray()
+    offset = 0
+    try:
+        with selectors.DefaultSelector() as selector:
+            os.set_blocking(proc.stdin.fileno(), False)
+            os.set_blocking(proc.stdout.fileno(), False)
+            selector.register(proc.stdin, selectors.EVENT_WRITE)
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            while selector.get_map():
+                left = expires - time.monotonic()
+                if left <= 0:
+                    raise PreviewUnavailable("pdf_render_timeout")
+                for key, _ in selector.select(left):
+                    fd = key.fd
+                    if key.fileobj is proc.stdin:
+                        try:
+                            offset += os.write(fd, memoryview(raw)[offset:offset + 65536])
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            offset = len(raw)
+                        if offset == len(raw):
+                            selector.unregister(proc.stdin)
+                            proc.stdin.close()
+                    else:
+                        try:
+                            chunk = os.read(fd, min(65536, PDF_NOTE_MAX_OUTPUT + 1 - len(png)))
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            selector.unregister(proc.stdout)
+                        else:
+                            png.extend(chunk)
+                            if len(png) > PDF_NOTE_MAX_OUTPUT:
+                                raise PreviewUnavailable("pdf_render_failed")
+        status = proc.wait(timeout=max(0.0, expires - time.monotonic()))
+        if status != 0:
+            raise PreviewUnavailable({
+                65: "preview_type_denied", 66: "pdf_renderer_unavailable",
+                67: "pdf_page_out_of_range", 68: "pdf_password_protected",
+            }.get(status, "pdf_render_failed"))
+        return bytes(png)
+    except subprocess.TimeoutExpired:
+        raise PreviewUnavailable("pdf_render_timeout") from None
+    except OSError:
+        raise PreviewUnavailable("pdf_render_failed") from None
+    finally:
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        proc.wait()
+        proc.stdin.close()
+        proc.stdout.close()
+
+
+def _pdf_note_result(store, document, target, wiki, *, page=None, version=None, fixed=None):
+    if not _PDF_NOTE_WORK.acquire(blocking=False):
+        raise PreviewUnavailable("pdf_preview_busy")
+    try:
+        if fixed is None:
+            raw, assert_current, path = _read_pdf_note_bytes(store, document, target, wiki)
+        else:
+            raw, assert_current, path = _read_pdf_note_bytes(store, document, target, wiki, fixed=fixed)
+        digest = hashlib.sha256(raw).hexdigest()
+        if version is not None:
+            if digest != version:
+                raise PreviewUnavailable("preview_changed")
+            assert_current()
+            return {}
+        png = _run_pdf_note_renderer(raw, page)
+        if (not isinstance(png, bytes) or not 33 <= len(png) <= PDF_NOTE_MAX_OUTPUT
+                or png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+            raise PreviewUnavailable("pdf_render_failed")
+        width, height = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+        if not (0 < width <= PDF_NOTE_MAX_EDGE and 0 < height <= PDF_NOTE_MAX_EDGE
+                and width * height <= PDF_NOTE_MAX_PIXELS):
+            raise PreviewUnavailable("pdf_render_failed")
+        pages, lines = _pdf_note_lines(raw, page)
+        assert_current()
+        return dict(kind="pdf-page", mime="image/png", data=base64.b64encode(png).decode("ascii"),
+                    page=page, width=width, height=height, pdf_version=digest, pages=pages, lines=lines,
+                    # A link is resolved again for every page; a fixed file cannot move.
+                    **(location_of(path) if fixed is None else {}))
+    finally:
+        _PDF_NOTE_WORK.release()
+
+
+async def _recorded_pdf_region_grant(request, store, token, expected=None):
+    if (not local_recorded_pdf_request(request) or not isinstance(token, str)
+            or re.fullmatch(r"[A-Za-z0-9_-]{32}", token) is None):
+        raise PreviewUnavailable("reference_expired")
+    grant = store.media_context(token)
+    if (type(grant.origin) is not RecordedDesktopPdfOrigin
+            or (expected is not None and grant is not expected)):
+        raise PreviewUnavailable("reference_expired")
+    try:
+        row = await conversation_bound_row(request, grant.origin.owner[0],
+                                           not_before=asyncio.get_running_loop().time())
+        await asyncio.to_thread(grant.origin.verify, row)
+    except HistoryUnavailable:
+        raise PreviewUnavailable("reference_expired") from None
+    if store.media_context(token) is not grant:
+        raise PreviewUnavailable("reference_expired")
+    return grant
+
+
 async def preview_markdown_note(request: web.Request) -> web.Response:
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
     try:
@@ -4203,9 +4427,43 @@ async def preview_markdown_note(request: web.Request) -> web.Response:
         if set(request.query)-{'mobile'} or mobile not in ([],['1']) or not isinstance(payload,dict):
             raise PreviewUnavailable('invalid_query')
         document=payload.get('document')
-        if not isinstance(document,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',document):
+        pdf_keys = set(payload) & {"pdf_page", "pdf_version"}
+        media_pdf = bool(pdf_keys) and "media" in payload
+        if not media_pdf and (not isinstance(document,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',document)):
             raise PreviewUnavailable('invalid_query')
         store=request.app[CONVERSATION_REFERENCES_KEY]
+        if pdf_keys:
+            if mobile or request.query_string or not _pdf_note_from_local_page(request):
+                return web.json_response({"ok":False,"error":"local_browser_required"}, status=403, headers=headers)
+            fields = {"document", "target"} | pdf_keys
+            target, wiki = payload.get("target"), payload.get("wiki", True)
+            if len(pdf_keys) != 1:
+                raise PreviewUnavailable("invalid_query")
+            if media_pdf:
+                if set(payload) != ({"media"} | pdf_keys):
+                    raise PreviewUnavailable("invalid_query")
+            elif (set(payload) not in (fields, fields | {"wiki"})
+                  or not isinstance(target, str) or not 0 < len(target) <= 2000
+                  or type(wiki) is not bool):
+                raise PreviewUnavailable("invalid_query")
+            if "pdf_page" in pdf_keys:
+                page = payload["pdf_page"]
+                if type(page) is not int or not 1 <= page <= 9999:
+                    raise PreviewUnavailable("invalid_query")
+                options = {"page": page}
+            else:
+                version = payload["pdf_version"]
+                if not isinstance(version, str) or re.fullmatch(r"[0-9a-f]{64}", version) is None:
+                    raise PreviewUnavailable("invalid_query")
+                options = {"version": version}
+            if media_pdf:
+                media = payload["media"]
+                grant = await _recorded_pdf_region_grant(request, store, media)
+                options["fixed"] = (media, grant)
+            result = await asyncio.to_thread(_pdf_note_result, store, document, target, wiki, **options)
+            if media_pdf:
+                await _recorded_pdf_region_grant(request, store, media, expected=grant)
+            return web.json_response(dict(result,ok=True),headers=headers)
         row=await phone_document_row(request,store.phone_document_owner(document)) if mobile else None
         if (set(payload)=={'document','target'} or (set(payload)=={'document','target','wiki'} and payload['wiki'] is False)):
             target=payload['target']
