@@ -164,7 +164,7 @@ def test_grouped_font_sliders_are_independent_and_restore_after_reload(cockpit):
     controls = ['leftTextSize', 'readerTextSize', 'terminalFontSize', 'rightTextSize']
     keys = ['oc-term-left-text-size', KEY, 'oc-term-font', 'oc-term-right-text-size']
     selectors = [
-        '.roster-head .colhead-title',
+        '.roster-head',  # the "Agents" word was removed from the head (68a68324)
         '[data-event-id=source] .conversation-text',
         '.termhost .xterm-rows',
         '.mail .mail-head',

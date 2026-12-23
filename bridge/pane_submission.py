@@ -94,8 +94,11 @@ HERMES_TOOL_PROGRESS = re.compile(
 HERMES_GHOST = re.compile(r'\x1b\[38;5;241m[^\x1b]+(?:\x1b\[39m)?[ \t]*$')
 HERMES_MENU_STYLING = re.compile(r'\x1b\[(?:[0-9]+;)*48;[25];[0-9;]+m')
 PASTING = re.compile(r'^\s*(?:Pasting(?:…|\.\.\.)|Waiting for startup\b)', re.I)
+# While messages are queued during a turn, the queue hint takes the place of
+# "esc to cancel". It counts only in front of the mode and its separator.
 AGY_MODE = re.compile(
-    r'^(?:(?:\? for shortcuts|esc to cancel)\s{2,})?(?:auto|plan|accept[- ]edits)\s+·\s+', re.I)
+    r'^(?:(?:\? for shortcuts|esc to cancel|' + re.escape(CLAUDE_QUEUE_HINT)
+    + r')\s{2,})?(?:auto|plan|accept[- ]edits)\s+·\s+', re.I)
 AGY_MODE_ONLY = re.compile(r'^(?:(?:\? for shortcuts|esc to cancel)\s{2,})?(?:auto|plan|accept[- ]edits)$', re.I)
 AGY_MODEL_FOOTER = re.compile(
     r'^(?:(?:\? for shortcuts|esc to cancel)\s{2,})?[^·\n]+\s+·\s+(?:low|medium|high|xhigh|max)$',
@@ -306,7 +309,9 @@ def queued_prompt(editor, above, tail):
         hint = ' (alt+m to send immediately)'
         if rows and BORDER.fullmatch(rows[-1]):
             rows.pop()
-        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[-2])
+        # A real turn usually shows one Tip line between the spinner and the queue.
+        spinner = -3 if len(rows) > 2 and AGY_TIP.match(rows[-2]) else -2
+        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[spinner])
                 and rows[-1].startswith('▸ ') and rows[-1].endswith(hint)
                 and any(row.startswith(CLAUDE_QUEUE_HINT) for row in tail[1:])):
             text = rows[-1][2:-len(hint)]
@@ -1048,7 +1053,7 @@ def _agy_running(above, tail, *, menu):
         return True
     if menu:
         return False
-    if any(row.startswith('esc to cancel') and
+    if any(row.startswith(('esc to cancel', CLAUDE_QUEUE_HINT)) and
            (AGY_MODE.match(row) or AGY_MODE_ONLY.fullmatch(row)) for row in tail[1:]):
         return True
     # While a tool is running, Antigravity can show its activity between
