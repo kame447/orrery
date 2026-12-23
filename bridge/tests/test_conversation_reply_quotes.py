@@ -176,8 +176,11 @@ def test_an_unknown_result_does_not_send_the_quotes_twice(reader):
     js('new Promise(resolve=>setTimeout(resolve,200))')
     assert js(SUBMITS) == [['%901', SENT]]
     assert js("readerReply.compose(promptInput.value)") == SENT
-    # Only the person's explicit choice sends the same reply again.
+    # Back to draft sends nothing; the person's next ordinary Send does, once.
     js('promptUnconfirmedAgain.click()')
+    js('new Promise(resolve=>setTimeout(resolve,200))')
+    assert js(SUBMITS) == [['%901', SENT]] and js(NOTES + '.length') == 3
+    js('sendPrompt()')
     wait(SUBMITS + '.length===2&&!promptBusy')
     assert js(SUBMITS + '[1]') == ['%901', SENT]
 
@@ -220,6 +223,21 @@ def test_a_replaced_recipient_of_the_same_name_does_not_get_the_quotes(reader):
     wait('!promptBusy')
     assert js(SUBMITS) == []
     assert js("readerReply.compose(promptInput.value)") == SENT
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_several_recipients_check_each_quoted_agent_among_them(reader, changed):
+    js, wait, quote = reader
+    add_other_agent(js)
+    quote('one', FIRST)
+    assert js("window.otherCurrent=true;readerReply.add({agent:'OtherFixture',eventId:'far',role:'assistant',ts:'',kind:'text',"
+              "text:'From the other agent.',isCurrent:()=>otherCurrent},()=>{})")
+    # The second quote's conversation changes, not the one that is open.
+    js(f"otherCurrent={json.dumps(not changed)};promptRecipients.set(['ReviewFixture','OtherFixture']);"
+       "packets.length=0;promptInput.value='Compare these.';sendPrompt()")
+    wait('!promptBusy')
+    assert js(SUBMITS + '.map(p=>p[0])') == ([] if changed else ['%901', '%902'])
+    assert js(NOTES + '.length') == (2 if changed else 0)
 
 
 def test_a_changed_conversation_stops_the_send_and_keeps_the_quotes(reader):
