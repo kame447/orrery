@@ -4416,6 +4416,11 @@ async def _recorded_pdf_region_grant(request, store, token, expected=None):
         raise PreviewUnavailable("reference_expired") from None
     if store.media_context(token) is not grant:
         raise PreviewUnavailable("reference_expired")
+    if expected is not None:
+        # The PDF may have been saved again while the conversation was checked.
+        with open_file(grant.path) as (_, info):
+            if media_signature(info) != grant.signature:
+                raise PreviewUnavailable("preview_changed")
     return grant
 
 
