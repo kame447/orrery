@@ -3404,16 +3404,19 @@ def test_agy_question_screen_has_no_retry_proof(row):
     assert agy_proof('Allow this fixture command?', '> 1. Yes', '  2. No', row) is None
 
 
-def agy_queued_screen(footer, *, above=None, draft='>', below=()):
+def agy_queued_lines(footer, *, above=None, draft='>'):
     """The layout a real Antigravity draws after queueing a message mid-turn."""
     rule = '─' * 80
     above = above if above is not None else [
         '─' * 60, '> Run the fixture command.', '', '● Running (sleep 5) (ctrl+o to expand)',
         '⣾ Running command... 3s', '└ Tip: A fixture hint.',
         '▸ A queued fixture message. (alt+m to send immediately)']
-    lines = [*above, rule, draft, rule, footer, *below]
-    meta = [str(len(above) + 1), '0', '2', '1', 'agy']
-    return native_frame({'meta': meta, 'lines': lines})
+    return [*above, rule, draft, rule, footer]
+
+
+def agy_queued_screen(footer, **layout):
+    lines = agy_queued_lines(footer, **layout)
+    return native_frame({'meta': [str(len(lines) - 3), '0', '2', '1', 'agy'], 'lines': lines})
 
 
 QUEUED_FOOTER = '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits · Fixture Model · low'
@@ -3443,3 +3446,26 @@ def test_queue_hint_in_the_transcript_or_draft_does_not_mark_a_turn():
     for view in (agy_queued_screen(idle, above=['  ' + hint, hint, '', 'done']),
                  agy_queued_screen(idle, above=['done'], draft='> ' + hint)):
         assert view.editor == 'agy' and not view.running
+
+
+def test_queued_agy_prompt_is_found_below_one_tip_line():
+    text = 'A queued fixture message.'
+    queued = f'▸ {text} (alt+m to send immediately)'
+    tail = ['─' * 80, 'Press up to edit queued messages   accept-edits · Fixture Model · low']
+    def found(*rows):
+        return submission.queued_prompt('agy', [*rows, '─' * 80], tail)
+    spinner, tip = '⣾ Running command... 3s', '└ Tip: A fixture hint.'
+    assert found(spinner, tip, queued) == text
+    # Only one Tip line is stepped over, never other output.
+    assert found(spinner, tip, tip, queued) is None
+    assert found(spinner, 'ordinary output', queued) is None
+    assert found('ordinary output', tip, queued) is None
+    assert found(tip, queued) is None
+
+
+def test_real_layout_with_a_tip_offers_the_queued_prompt():
+    lines = agy_queued_lines(QUEUED_FOOTER)
+    cursor = len(lines) - 3
+    meta = native_meta({'meta': [str(cursor), '0', '2', '1', 'agy'], 'lines': lines}, generation='')
+    view = submission.frame(meta + '\t', lines, '%1', steer=True)
+    assert view.native_queue_ready and view.queued_prompt == 'A queued fixture message.'
