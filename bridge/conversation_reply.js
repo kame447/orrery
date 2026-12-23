@@ -207,8 +207,11 @@
         if(value!==reference)return false;
         // A selected passage travels with the draft, even before a named recipient
         // has a pane. The send path validates that destination independently.
-        if(value?.kind==='text'&&(recipients.length?recipients.some(name=>name!==value.agent):
-          selected&&selected.session!==value.agent))return true;
+        if(value?.kind==='text'){
+          if(recipients.length?!recipients.includes(value.agent):selected&&selected.session!==value.agent)return true;
+          // Among several recipients, the quoted agent's own conversation is the one to check.
+          if(recipients.length>1)return check(value,pinned,getTarget(value.agent));
+        }
         if(value?.kind==='document'&&recipients.length&&(recipients.length!==1||recipients[0]!==value.agent)){
           onError('Send the document quote to '+value.agent+' or remove the reference.');return false;
         }
