@@ -3,6 +3,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,7 +129,7 @@ def small_pdf(rows):
     return data + b'trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF' % table
 
 
-@pytest.mark.skipif(shutil.which('swiftc') is None, reason='the Swift compiler is required')
+@pytest.mark.skipif(sys.platform != 'darwin' or shutil.which('swiftc') is None, reason='PDFKit and the Swift compiler are required')
 def test_words_inside_figures_and_tables_are_left_out_but_captions_are_read(tmp_path):
     reader = tmp_path / 'reader'
     subprocess.run(['swiftc', str(BRIDGE.parent / 'app/src-tauri/helpers/pdf-page-reader.swift'), '-o', str(reader)],
