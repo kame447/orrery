@@ -2637,7 +2637,9 @@ class TmuxControlBridge:
                     raise KeyNotSent('screen-changed-before-key') from None
                 # No key was sent. Require a fresh, matching screen and keep
                 # both the local revision check and tmux's server-side guard.
-                return await retry_submit_key(view, screen_lines, observation), None
+                # tmux may still refuse that key, so keep agy's screen proof.
+                retried = await retry_submit_key(view, screen_lines, observation)
+                return retried, screen_lines if retry_agy else None
             return view, screen_lines if retry_agy else None
 
         @contextlib.asynccontextmanager

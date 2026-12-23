@@ -434,7 +434,7 @@ async def test_antigravity_selects_exact_slash_candidate_in_private_tmux(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('key_race', ['client', 'server', 'client-repeat', 'server-repeat'])
+@pytest.mark.parametrize('key_race', ['client', 'server', 'client-repeat', 'server-repeat', 'client-then-server'])
 async def test_antigravity_submits_while_the_terminal_spinner_keeps_running(monkeypatch, key_race):
     await check_routes(monkeypatch, 'agy', 'spinner', 80, spinner_event=key_race)
 
@@ -641,8 +641,8 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                         fd = bridge.master_fd
                         original_write = bridge._write_master
                         raced = 0
-                        allowed = spinner_event in ('client', 'server', 'client-repeat', 'server-repeat')
-                        races = {'client-repeat': 3, 'server-repeat': 3, 'client-then-modal': 2,
+                        allowed = spinner_event in ('client', 'server', 'client-repeat', 'server-repeat', 'client-then-server')
+                        races = {'client-repeat': 3, 'server-repeat': 3, 'client-then-modal': 2, 'client-then-server': 2,
                                  'client-endless': float('inf')}.get(spinner_event, 1)
 
                         def change_screen(label):
@@ -678,7 +678,7 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                         assert moved.returncode == 0, moved.stderr
                                     await original_write(payload, before_first=move_after_check)
                                     return
-                                if spinner_event.startswith('server'):
+                                if spinner_event.startswith('server') or spinner_event == 'client-then-server' and raced == 2:
                                     await original_write(payload, before_first=lambda: advance_server_generation(before_first))
                                     return
                                 revision = bridge._approval_generation(pane)
