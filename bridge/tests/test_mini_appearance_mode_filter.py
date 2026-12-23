@@ -2,20 +2,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
-from tools.browser_startup import chrome_command  # noqa: E402
+from tools.browser_startup import chrome_command, wait_for_page  # noqa: E402
 from cdp_client import _MiniCDP  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
@@ -52,12 +49,6 @@ def _find_telemetry_dashboard() -> Path | None:
         if (candidate / "network_core.js").is_file() and (candidate / "network_node.js").is_file():
             return candidate
     return None
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
@@ -226,26 +217,14 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
     assert ready_event.wait(timeout=10)
     base_url = f"http://127.0.0.1:{loop_holder['backend_port']}"
 
-    cdp_port = _free_port()
     user_dir = tempfile.mkdtemp(prefix="orrery-mini-panel-")
-    proc = subprocess.Popen(
-        chrome_command(CHROMIUM, user_dir, cdp_port, window_size="1280,820"),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    ws_url = None
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1) as resp:
-                targets = json.loads(resp.read().decode("utf-8"))
-                page = next((item for item in targets if item.get("type") == "page" and item.get("webSocketDebuggerUrl")), None)
-                if page:
-                    ws_url = page["webSocketDebuggerUrl"]
-                    break
-        except Exception:
-            time.sleep(0.15)
-    assert ws_url
+    log_path = Path(user_dir) / "chrome.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            chrome_command(CHROMIUM, user_dir, 0, window_size="1280,820"),
+            stdout=log, stderr=subprocess.STDOUT,
+        )
+    ws_url = wait_for_page(proc, 0, log_path)["webSocketDebuggerUrl"]
 
     cdp = _MiniCDP(ws_url)
     cdp.call("Page.enable")
