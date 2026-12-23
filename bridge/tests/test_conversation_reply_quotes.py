@@ -7,6 +7,7 @@ import pytest
 
 from test_conversation_inline_images import message, prepare
 from test_conversation_review_regressions import cockpit
+from test_voice_fold import VOICE_STUBS
 
 BRIDGE = Path(__file__).resolve().parents[1]
 FIRST, SECOND, THIRD = 'The cache grows with open files.', 'The first read takes 200 ms.', 'Two windows are not covered.'
@@ -145,6 +146,9 @@ def test_limits_and_duplicates_keep_the_existing_quotes(reader):
     quote('one', FIRST)
     assert not js(add % ("'text'", json.dumps(FIRST)))
     assert not js(add % ("'text'", "'x'.repeat(8192)"))
+    # Nothing is cut silently: the person is told and the first quote is whole.
+    assert 'exceed 8,192 characters' in js('toastEl.textContent')
+    assert js("document.querySelector('.conversation-reply-quote').textContent") == FIRST
     for index in range(7):
         assert js(add % ("'text'", json.dumps(f'Passage {index}')))
     assert not js(add % ("'text'", "'One too many'"))
@@ -152,10 +156,99 @@ def test_limits_and_duplicates_keep_the_existing_quotes(reader):
     assert js(NOTES + '.length') == 8
 
 
-def test_quotes_of_two_agents_can_go_to_either(reader):
-    js, wait, quote = reader
+SUBMITS = "packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])"
+
+
+def add_other_agent(js):
     js("currentAgents.push({name:'OtherFixture',running:true,program:'codex'});"
        "createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901')")
+
+
+def test_an_unknown_result_does_not_send_the_quotes_twice(reader):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js("""packets.length=0;send=p=>{packets.push(p);if(p.type==='submit-prompt')queueMicrotask(()=>
+      handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'unknown'}));return true};
+      promptInput.value='Go ahead.';sendPrompt()""")
+    wait('Boolean(unconfirmedSend)&&!promptBusy')
+    # Sending by reflex is stopped, and the draft with its quotes stays.
+    js('sendPrompt()')
+    js('new Promise(resolve=>setTimeout(resolve,200))')
+    assert js(SUBMITS) == [['%901', SENT]]
+    assert js("readerReply.compose(promptInput.value)") == SENT
+    # Only the person's explicit choice sends the same reply again.
+    js('promptUnconfirmedAgain.click()')
+    wait(SUBMITS + '.length===2&&!promptBusy')
+    assert js(SUBMITS + '[1]') == ['%901', SENT]
+
+
+def test_quotes_go_only_to_the_selected_recipient(reader):
+    js, wait, quote = reader
+    add_other_agent(js)
+    stage_three(js, wait, quote)
+    js("setActive('%902');packets.length=0;promptInput.value='Go ahead.';sendPrompt()")
+    wait(SUBMITS + ".length===1&&!promptBusy")
+    # As with one quote, the text names who was quoted, not who receives it.
+    assert js(SUBMITS) == [['%902', SENT]]
+    wait('!readerReply.hasReference')
+    js("setActive('%901');promptInput.value='Next.';sendPrompt()")
+    wait(SUBMITS + ".length===2")
+    assert js(SUBMITS + '[1]') == ['%901', 'Next.']
+
+
+def test_switching_agents_during_a_send_does_not_redirect_the_quotes(reader):
+    js, wait, quote = reader
+    add_other_agent(js)
+    stage_three(js, wait, quote)
+    js("""packets.length=0;send=p=>{packets.push(p);if(p.type==='submit-prompt')window.answer=()=>
+      handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true};
+      promptInput.value='Go ahead.';void sendPrompt()""")
+    wait("typeof answer==='function'")
+    assert js('[promptBusy,composerAcks.size]') == [True, 1]   # still waiting for the answer
+    js("setActive('%902');answer()")
+    wait('!promptBusy')
+    assert js(SUBMITS) == [['%901', SENT]]
+
+
+def test_a_replaced_recipient_of_the_same_name_does_not_get_the_quotes(reader):
+    js, wait, quote = reader
+    add_other_agent(js)
+    js("Object.assign(currentAgents[1],{created:1,mail_instance_id:'m',mail_agent_id:7})")
+    stage_three(js, wait, quote)
+    js("""promptRecipients.set(['OtherFixture']);promptInput.value='Go ahead.';packets.length=0;
+      currentAgents=currentAgents.map(a=>a.name==='OtherFixture'?{...a,created:2,mail_agent_id:8}:a);sendPrompt()""")
+    wait('!promptBusy')
+    assert js(SUBMITS) == []
+    assert js("readerReply.compose(promptInput.value)") == SENT
+
+
+def test_a_changed_conversation_stops_the_send_and_keeps_the_quotes(reader):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js("packets.length=0;promptInput.value='Go ahead.';currentAgents[0].history_session_id='new';sendPrompt()")
+    assert js(SUBMITS) == []
+    assert js("readerReply.compose(promptInput.value)") == SENT
+
+
+def test_voice_text_is_sent_with_the_quotes(reader):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js(VOICE_STUBS + "document.getElementById('voiceStart').click()")
+    wait("typeof finishStartup==='function'")
+    js('finishStartup()')
+    wait("voiceStatus.textContent==='Listening'")
+    js("emit({generation:0,text:'Go ahead.'})")
+    wait("promptInput.value==='Go ahead.'")
+    assert js(NOTES + '.length') == 3
+    js('packets.length=0;sendPrompt()')
+    wait(SUBMITS + '.length===1')
+    assert js(SUBMITS) == [['%901', SENT]]
+    wait('!readerReply.hasReference')
+
+
+def test_quotes_of_two_agents_can_go_to_either(reader):
+    js, wait, quote = reader
+    add_other_agent(js)
     quote('one', FIRST)
     assert js("readerReply.add({agent:'OtherFixture',eventId:'far',role:'assistant',ts:'',kind:'text',"
               "text:'From the other agent.',isCurrent:()=>false},()=>{})") is False   # must be current when quoted
