@@ -678,3 +678,14 @@ def test_document_preview_reserves_the_quote_gutter_only_for_a_live_selection(co
     js('getSelection().removeAllRanges()')
     wait("!document.querySelector('.conversation-preview-content').classList.contains('has-document-quote')")
     assert js(metrics) == {'quote': False, 'left': 36.0, 'right': 36.0}
+
+
+@pytest.mark.parametrize('cockpit',['disabled'],indirect=True)
+def test_notes_continue_after_the_same_file_is_opened_again(cockpit):
+    js,wait,_=ready_document(cockpit)
+    for count,token in enumerate(['D'*32,'E'*32],1):
+        js('fixtures['+json.dumps(DOCUMENT_PATH)+'].document='+json.dumps(token))
+        select_document(js,wait)
+        js("document.querySelector('.document-note-button').click()")
+        assert js("document.querySelectorAll('.conversation-reply-note').length || Number(!document.querySelector('.conversation-reply-reference').hidden)")==count
+        js("document.querySelector('.conversation-preview-close').click()")

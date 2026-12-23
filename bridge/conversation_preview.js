@@ -725,7 +725,7 @@
                   quoteRequest=new AbortController();
                   documentView.quoteSelection({doc,view:body,host,path:data.document_path,signal:quoteRequest.signal,
                     canReply:()=>token===generation,canNote:canAddDocumentNotes,reply:(value,clear,options)=>
-                      onDocumentReference({...value,documentToken:data.document},clear,options)});
+                      onDocumentReference({...value,documentToken:data.document_path},clear,options)});
                 }
               }
               if(toggle.disabled)return;
