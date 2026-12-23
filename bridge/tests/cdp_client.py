@@ -3,6 +3,28 @@
 from __future__ import annotations
 
 import json
+import time
+
+
+def reload_page(client, timeout: float = 15, **params):
+    """Reload, and return only once the new document is the one answering.
+
+    The old document can still answer for a moment after Page.reload returns,
+    so a wait for something it already had would pass on it.
+    """
+    client.call("Runtime.evaluate", expression="window.__beforeReload=true")
+    client.call("Page.reload", **params)
+    probe = "!window.__beforeReload&&document.readyState!=='loading'"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = client.call("Runtime.evaluate", expression=probe, returnByValue=True)
+        except RuntimeError:  # the old document went away mid-evaluation
+            result = {}
+        if result.get("result", {}).get("value") is True:
+            return
+        time.sleep(0.05)
+    raise AssertionError("The page did not reload")
 
 
 class _MiniCDP:
