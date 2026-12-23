@@ -3631,7 +3631,9 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
         assert keys.count('C-m') == 1
     elif case == 'slash-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
-        assert keys == ['C-m', 'C-m']
+        # The fork keeps proving the screen while Antigravity repaints, until
+        # close to the deadline. Every one of these keys was refused unsent.
+        assert len(keys) > 2 and set(keys) == {'C-m'}
     elif case == 'slash-navigate-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
         assert keys == ['Down', 'Down']
