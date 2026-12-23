@@ -100,7 +100,7 @@ def test_inline_image_uses_validated_png_and_opens_the_existing_preview(cockpit,
 
     js("document.querySelector('[data-markdown-image=\"Tall chart\"]').click()")
     wait("document.querySelector('.conversation-preview-image')?.naturalHeight>0")
-    assert js("document.querySelector('.conversation-preview-title').textContent") == 'Tall chart.png'
+    assert js("document.querySelector('.conversation-preview .conversation-preview-title').textContent") == 'Tall chart.png'
     assert js('previewPosts.at(-1).payload.path') == path
     assert js('previewPosts.at(-1).userRequest')
     js("document.querySelector('[data-markdown-image=Missing]').click()")

@@ -4114,13 +4114,90 @@ function positionTelemetryWorkingRings(){
   const x=(miniWidth-box.width*scale)/2-box.x*scale;
   const y=(miniHeight-box.height*scale)/2-box.y*scale;
   for(const [circle,entry] of sprites){
-    const transforms=circle.parentNode?.transform?.baseVal;
+    const transforms=(entry.group||circle.parentNode)?.transform?.baseVal;
     if(!transforms)continue;
     let matrix=new DOMMatrix();
     for(let i=0;i<transforms.numberOfItems;i++)matrix=matrix.multiply(transforms.getItem(i).matrix);
     placeWorkingRing(entry,x+scale*(matrix.a*entry.cx+matrix.c*entry.cy+matrix.e),
-      y+scale*(matrix.b*entry.cx+matrix.d*entry.cy+matrix.f),scale*Math.hypot(matrix.a,matrix.b));
+      y+scale*(matrix.b*entry.cx+matrix.d*entry.cy+matrix.f),scale*Math.hypot(matrix.a,matrix.b)/(entry.detail||1));
   }
+}
+
+// Half the side of the badge box in graph units: the bounce offsets in cockpit.html are
+// percentages of the whole box. The copy is drawn at twice its size to stay sharp when enlarged.
+const BADGE_PAD=20,BADGE_DETAIL=2;
+const BADGE_PAINT=['font-family','font-size','font-style','font-weight','letter-spacing','fill',
+  'stroke','stroke-width','stroke-linejoin','paint-order','filter'];
+
+// Where the engine really scales the glyph from. WebKit leaves the text position out of a
+// fill-box origin, so ask it with a known scale instead of assuming the middle of the glyph.
+const badgeOrigins=new Map();
+function badgeOrigin(glyph,group,key){
+  let origin=badgeOrigins.get(key);
+  if(!origin){
+    glyph.setAttribute('data-composited-motion','');
+    glyph.style.transform='scale(.5)';
+    const matrix=group.getCTM().inverse().multiply(glyph.getCTM());
+    glyph.style.removeProperty('transform');
+    origin={x:2*matrix.e,y:2*matrix.f};
+    badgeOrigins.set(key,origin);
+    if(badgeOrigins.size>64)badgeOrigins.delete(badgeOrigins.keys().next().value);
+  }
+  return origin;
+}
+
+// Bouncing the "?" and "!" as SVG text makes WebKit lay out the graph and rebuild every
+// compositing layer of the page on each frame. An HTML copy bounces on the GPU instead.
+function readBouncingBadge(glyph,known){
+  const css=getComputedStyle(glyph);
+  if(!known&&css.animationName!=='statebounce')return null;
+  const group=glyph.closest('.node'),matrix=group?.getCTM?.();
+  if(!matrix)return null;
+  const box=glyph.getBBox(),cx=box.x+box.width/2,cy=box.y+box.height/2;
+  const paint=BADGE_PAINT.map(property=>[property,css.getPropertyValue(property)]);
+  return {glyph,group,cx,cy,paint,key:JSON.stringify([cx,cy,paint]),duration:css.animationDuration,
+    opacity:group.style.opacity,scale:Math.hypot(matrix.a,matrix.b)/BADGE_DETAIL,
+    x:matrix.a*cx+matrix.c*cy+matrix.e,y:matrix.b*cx+matrix.d*cy+matrix.f};
+}
+
+function placeBouncingBadge(surface,{glyph,group,cx,cy,paint,key,duration,opacity,scale,x,y}){
+  let entry=surface.ringSprites.get(glyph);
+  if(!entry){
+    const element=document.createElement('div');
+    element.className='telemetry-badge-sprite';
+    element.style.width=element.style.height=`${2*BADGE_PAD*BADGE_DETAIL}px`;
+    element.style.left=element.style.top=`${-BADGE_PAD*BADGE_DETAIL}px`;
+    const anchor=document.createElement('div');
+    anchor.className='telemetry-ring-anchor';
+    if(telemetrySim.drag?.moved&&!glyph.closest('.node.hl'))anchor.classList.add('drag-muted');
+    anchor.appendChild(element);
+    entry={anchor,element,group,detail:BADGE_DETAIL,key:''};
+    surface.ringSprites.set(glyph,entry);
+  }
+  const {anchor,element}=entry;
+  const time=anchor.parentNode?null:glyph.getAnimations()[0]?.currentTime;
+  entry.cx=cx;
+  entry.cy=cy;
+  placeWorkingRing(entry,x,y,scale);
+  if(anchor.style.opacity!==opacity)anchor.style.opacity=opacity;
+  if(element.style.animationDuration!==duration)element.style.animationDuration=duration;
+  if(entry.key!==key){
+    entry.key=key;
+    const art=svgEl('svg',{viewBox:`${cx-BADGE_PAD} ${cy-BADGE_PAD} ${2*BADGE_PAD} ${2*BADGE_PAD}`});
+    const text=svgEl('text',{x:glyph.getAttribute('x'),y:glyph.getAttribute('y'),'text-anchor':'middle'});
+    for(const [property,value] of paint)text.style.setProperty(property,value);
+    text.textContent=glyph.textContent;
+    art.appendChild(text);
+    element.replaceChildren(art);
+    const origin=badgeOrigin(glyph,group,key);
+    element.style.transformOrigin=[origin.x-cx,origin.y-cy].map(offset=>`${(BADGE_PAD+offset)*BADGE_DETAIL}px`).join(' ');
+  }
+  if(!anchor.parentNode){
+    surface.ringLayer.appendChild(anchor);
+    const bounce=element.getAnimations()[0];
+    if(time!=null&&bounce)bounce.currentTime=time;
+  }
+  if(!glyph.hasAttribute('data-composited-motion'))glyph.setAttribute('data-composited-motion','');
 }
 
 function syncWorkingRingLayer(surface=miniMotion){
@@ -4133,6 +4210,9 @@ function syncWorkingRingLayer(surface=miniMotion){
   const circles=visible&&!motionIsReduced()?[...target.querySelectorAll(telemetry
     ?'.node.act-work .motion-ring':'.orrery-agent.is-working .orrery-motion-ring')]:[];
   const sprites=surface.ringSprites??=new Map();
+  const badges=telemetry&&visible&&!motionIsReduced()
+    ?[...target.querySelectorAll('.node.act-question .qbub .bq,.node.act-ask .askbub .bx')]
+      .map(glyph=>readBouncingBadge(glyph,sprites.has(glyph))).filter(Boolean):[];
   // Read the SVG geometry before moving any of the HTML layers.
   const placements=[];
   const viewport=!mini&&circles.length?target.getBoundingClientRect():null;
@@ -4153,14 +4233,14 @@ function syncWorkingRingLayer(surface=miniMotion){
     placements.push({circle,x,y,cx,cy,scale:Math.hypot(matrix.a,matrix.b),pad,opacity:group.style.opacity,
       duration:css.animationDuration,delay:css.animationDelay,...workingRingPicture(circle,css,radius,pad)});
   }
-  const present=new Set(circles);
+  const present=new Set([...circles,...badges.map(badge=>badge.glyph)]);
   for(const [circle,entry] of sprites){
     if(present.has(circle))continue;
     circle.removeAttribute('data-composited-motion');
     entry.anchor.remove();
     sprites.delete(circle);
   }
-  if(!circles.length){
+  if(!present.size){
     surface.ringLayer?.remove();
     surface.ringLayer=null;
     return;
@@ -4231,6 +4311,7 @@ function syncWorkingRingLayer(surface=miniMotion){
       circle.removeAttribute('data-composited-motion');
     });
   }
+  for(const badge of badges)placeBouncingBadge(surface,badge);
 }
 
 function applyTelemetryViewBox(refit=false,moving=telemetrySim.rafId!==null,previousK=telemetrySim.view.k){

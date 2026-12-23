@@ -23,6 +23,24 @@
     }
     return quote.trim()&&reply.trim()?{agent,role,ts,id,quote,reply}:null;
   }
+  // Several quotes repeat the single-quote block and end with a Message: line. An
+  // older Reader still shows the first quote as a card and the rest as text.
+  const MESSAGE_LINE='Message:';
+  const block=/^(Reference: [^\n]+\nRecorded message: \S+\n(?:> [^\n]*\n)+)\n/;
+  function sections(text){
+    let rest=String(text||'').replace(/\r\n?/g,'\n');const quotes=[];
+    for(let match;(match=block.exec(rest));){
+      const found=parse(match[1]+'\nx');if(!found)return null;
+      rest=rest.slice(match[0].length);
+      const next=rest.search(/(?:^|\n\n)(?:Reference: [^\n]+\nRecorded message: \S+\n> |Message:(?:\n|$))/);
+      if(next<0)return null;
+      const {agent,role,ts,id,quote}=found,label='Comment on quote '+(quotes.length+1)+':\n';
+      const note=rest.slice(0,next).trim();
+      quotes.push({agent,role,ts,id,quote,note:note.startsWith(label)?note.slice(label.length):note});
+      rest=rest.slice(next).replace(/^\n+/,'');
+    }
+    return quotes.length>1&&/^Message:(?:\n|$)/.test(rest)?{quotes,message:rest.slice(MESSAGE_LINE.length+1)}:null;
+  }
   const normalize=value=>String(value||'').replace(/\s+/gu,' ').trim();
   function matches(sentText,recordText){
     const sent=parse(sentText),record=parse(recordText);
@@ -32,6 +50,10 @@
     // The quoted message id, sender, role, quote and reply identify the send.
     if(sent.agent!==record.agent||sent.id!==record.id||sent.role!==record.role)return false;
     if(normalize(sent.quote)!==normalize(record.quote))return false;
+    const several=sections(sentText),recorded=sections(recordText);
+    if(several||recorded)return Boolean(several&&recorded)&&several.quotes.length===recorded.quotes.length&&
+      normalize(several.message)===normalize(recorded.message)&&several.quotes.every((item,index)=>
+        ['agent','id','role','quote','note'].every(key=>normalize(item[key])===normalize(recorded.quotes[index][key])));
     return normalize(sent.reply)===normalize(record.reply);
   }
   const BUNDLE_DRAFT_BYTES=2*1024*1024,encoder=new TextEncoder();
@@ -83,42 +105,72 @@
       card.classList.add('has-document-notes');
       card.replaceChildren(...notes.map((note,index)=>{
         const row=document.createElement('div');row.className='conversation-reply-note';
-        const title=label.cloneNode(false);title.textContent=[index+1,note.path,note.heading].filter(Boolean).join(' · ');
+        const message=reference.kind==='text';
+        const title=label.cloneNode(false);
+        title.textContent=[index+1,...(message?[note.agent,clock(note.ts)]:[note.path,note.heading])].filter(Boolean).join(' · ');
         const excerpt=quote.cloneNode(false);excerpt.hidden=false;excerpt.textContent=excerpt.title=note.text;
         const comment=edit.cloneNode(false);comment.hidden=false;comment.rows=1;
-        comment.setAttribute('aria-label','Instruction for document note '+(index+1));
-        comment.placeholder='Add an instruction';comment.value=note.comment||'';
+        comment.setAttribute('aria-label',message?'Comment on quote '+(index+1):'Instruction for document note '+(index+1));
+        comment.placeholder=message?'Add a comment (optional)':'Add an instruction';comment.value=note.comment||'';
         comment.oninput=()=>{
           if(!row.isConnected||!reference?.quotes)return;
-          const prior=reference.quotes[index],updated={...prior,comment:comment.value};
-          if(bundleBytes!==null){
-            const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
-            if(size>BUNDLE_DRAFT_BYTES){
-              comment.value=prior.comment||'';onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return;
-            }
-            bundleBytes=size;
-          }
-          reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?updated:value)};
-          version++;updateNoteDelivery();onChange();
+          if(!setComment(index,comment.value))comment.value=reference.quotes[index].comment||'';
         };
-        const close=remove.cloneNode(true);close.setAttribute('aria-label','Remove document note '+(index+1));
+        const close=remove.cloneNode(true);if(message)close.title='Remove quote';
+        close.setAttribute('aria-label',(message?'Remove quote ':'Remove document note ')+(index+1));
         close.onclick=()=>{
           if(!row.isConnected||!reference?.quotes)return;
-          const remaining=reference.quotes.filter((_,i)=>i!==index);
-          if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
-          if(!remaining.length)clear();
-          else{reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();onChange();}
-          input.focus({preventScroll:true});
+          removeNote(index);input.focus({preventScroll:true});
         };
-        row.append(title,excerpt,comment,close);return row;
+        row.append(title,excerpt,comment,close);
+        if(note.pdfRegionProof){
+          // Its number and comment are on the page; here it is one short chip.
+          const chip=document.createElement('button');chip.type='button';chip.className='conversation-reply-chip';
+          chip.textContent=(index+1)+' · '+(note.heading?.startsWith('PDF area')?note.heading.split(' · ').slice(0,2).join(' · '):note.text);
+          chip.title=note.text+'\n'+(note.comment||'');chip.setAttribute('aria-label','Open document note '+(index+1));
+          chip.onclick=()=>{
+            // Without its page in view, the note opens in place.
+            if(!root.OrreryPdfRegionNote?.openNote?.(note.pdfRegionProof)){row.classList.toggle('conversation-reply-note-chip');size();}
+          };
+          row.classList.add('conversation-reply-note-chip');row.prepend(chip);
+        }
+        return row;
       }));
+    }
+    function removeNote(index){
+      const remaining=reference.quotes.filter((_,i)=>i!==index);
+      if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
+      if(!remaining.length){clear();return;}
+      if(reference.kind==='text'&&remaining.length===1&&!remaining[0].comment){showSingle(remaining[0]);return;}
+      reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();showMarks();onChange();
+    }
+    function setComment(index,value){
+      const prior=reference.quotes[index],updated={...prior,comment:value};
+      if(bundleBytes!==null){
+        const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
+        if(size>BUNDLE_DRAFT_BYTES){
+          onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return false;
+        }
+        bundleBytes=size;
+      }
+      reference={...reference,quotes:reference.quotes.map((note,i)=>i===index?updated:note)};
+      version++;updateNoteDelivery();showMarks();onChange();
+      return true;
+    }
+    // The PDF pages show these notes where they belong and change them only through here.
+    function showMarks(){
+      const at=proof=>reference?.quotes?.findIndex(note=>note.pdfRegionProof===proof)??-1;
+      root.OrreryPdfRegionNote?.syncNotes?.(reference?.quotes||[],{
+        setComment(proof,value){const index=at(proof);if(index<0||!setComment(index,value))return false;repaint();size();return true;},
+        remove(proof){const index=at(proof);if(index>=0)removeNote(index);},
+      });
     }
     function clear(){
       const hadNotes=Boolean(reference?.quotes);
       if(reference)version++;
       reference=target=bundleBytes=null;card.hidden=true;label.textContent=quote.textContent='';
       edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');
-      if(hadNotes)repaint();
+      if(hadNotes){repaint();showMarks();}
       size();
       if(hadNotes)onChange();
     }
@@ -127,6 +179,29 @@
     edit.oninput=()=>{
       if(reference?.kind==='document'){reference={...reference,text:edit.value};version++;}
     };
+    const clock=ts=>{const at=new Date(ts);return Number.isFinite(at.getTime())?at.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';};
+    function showSingle(value){
+      reference=value;target=value.target||target;version++;repaint();
+      label.textContent=[value.agent,'Message reference',clock(value.ts)].filter(Boolean).join(' · ');label.title=label.textContent;
+      quote.hidden=false;quote.textContent=quote.title=value.text;edit.hidden=true;edit.value='';card.hidden=false;
+      size();onChange();
+    }
+    function appendQuote(value,selected,beforeFocus){
+      const previous=reference.quotes||[{...reference,target}];
+      if(previous.some(item=>item.eventId===value.eventId&&item.agent===value.agent&&item.text===value.text)){
+        onError('This passage is already quoted.');return false;
+      }
+      if(previous.length>=8){onError('Quote up to eight passages.');return false;}
+      const quotes=[...previous,{...value,target:selected}];
+      if(quotes.reduce((n,item)=>n+item.text.length,0)>8192){
+        onError('The quotes together exceed 8,192 characters. Existing quotes were kept.');return false;
+      }
+      beforeFocus?.();
+      reference={kind:'text',agent:quotes[0].agent,quotes};version++;card.hidden=false;
+      host.classList.add('has-conversation-reference');repaint();size();card.scrollTop=card.scrollHeight;
+      input.focus({preventScroll:true});onChange();
+      return true;
+    }
     function appendNote(value,selected,beforeFocus){
       const previous=reference?.quotes||(reference?.kind==='document'?[reference]:[]);
       if(value.kind!=='document'||!value.documentToken||(reference&&!previous.length)||previous.some(note=>
@@ -157,7 +232,7 @@
       }
       beforeFocus?.();
       reference=next;target=selected;bundleBytes=bytes;version++;card.hidden=false;
-      host.classList.add('has-conversation-reference');repaint();updateNoteDelivery();size();
+      host.classList.add('has-conversation-reference');repaint();updateNoteDelivery();size();showMarks();
       if(bundle)card.scrollTop=card.scrollHeight;
       onChange();
       return true;
@@ -171,12 +246,13 @@
         onError('Select up to 8,192 characters to reference.');return false;
       }
       if(append)return appendNote(value,selected,beforeFocus);
-      if(reference?.quotes){onError('Remove the document notes before using a single reference.');return false;}
+      if(value.kind==='text'&&reference?.kind==='text')return appendQuote(value,selected,beforeFocus);
+      if(reference?.quotes){onError('Remove the '+(reference.kind==='text'?'quotes':'document notes')+' before using a single reference.');return false;}
       const quoted=value.kind==='document'?documents().formatQuote(value,input.value):null;
       if(value.kind==='document'&&!quoted){onError('The file path, heading or reply leaves no room for a quote.');return false;}
       beforeFocus?.();
       reference=quoted?{...value,text:quoted.text,shortened:quoted.shortened}:value;target=selected;version++;
-      const at=new Date(value.ts),time=Number.isFinite(at.getTime())?at.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+      const time=clock(value.ts);
       label.textContent=[quoted?value.path:value.agent,quoted?(value.heading||'Document quote'):
         value.kind==='file'?'File reference':'Message reference',time].filter(Boolean).join(' · ');
       if(quoted?.shortened)label.textContent+=' · Quote shortened';
@@ -207,8 +283,11 @@
         if(value!==reference)return false;
         // A selected passage travels with the draft, even before a named recipient
         // has a pane. The send path validates that destination independently.
-        if(value?.kind==='text'&&(recipients.length?recipients.some(name=>name!==value.agent):
-          selected&&selected.session!==value.agent))return true;
+        if(value?.kind==='text')return (value.quotes||[value]).every(item=>{
+          if(recipients.length?!recipients.includes(item.agent):selected&&selected.session!==item.agent)return true;
+          // Among several recipients, the quoted agent's own conversation is the one to check.
+          return check(item,item.target||pinned,recipients.length>1?getTarget(item.agent):selected);
+        });
         if(value?.kind==='document'&&recipients.length&&(recipients.length!==1||recipients[0]!==value.agent)){
           onError('Send the document quote to '+value.agent+' or remove the reference.');return false;
         }
@@ -217,14 +296,33 @@
     }
     function compose(text){
       if(!reference||reference.kind==='document')return text;
+      if(reference.quotes){
+        const parts=reference.quotes.map((item,index)=>quoted(item)+
+          (item.comment?.trim()?'\n\nComment on quote '+(index+1)+':\n'+item.comment.trim():''));
+        return parts.join('\n\n')+'\n\n'+MESSAGE_LINE+'\n'+text;
+      }
+      return quoted(reference)+'\n\n'+text;
+    }
+    function quoted(reference){
       const title='Reference: '+(reference.sourceName||reference.agent)+' · '+reference.role+(reference.ts?' · '+reference.ts:'');
       const provenance='Recorded message: '+reference.eventId;
-      const quoted=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
-      return title+'\n'+provenance+'\n'+quoted+'\n\n'+text;
+      const lines=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
+      return title+'\n'+provenance+'\n'+lines;
     }
-    const publicNote=({documentToken,...value})=>value;
+    const publicNote=({documentToken,pdfRegionProof,...value})=>value;
+    function capturePdfRegionPreflight(){
+      const draft=reference,notes=draft?.quotes||(draft?.kind==='document'?[draft]:[]);
+      if(!notes.some(note=>Object.hasOwn(note,'pdfRegionProof')))return null;
+      return async(ownsDraft,{signal}={})=>{
+        const valid=()=>reference===draft&&typeof ownsDraft==='function'&&ownsDraft()===true;
+        const verify=root.OrreryPdfRegionNote?.verifyForSend;
+        if(typeof verify!=='function'||!valid()||signal?.aborted)return false;
+        try{return await verify(notes,valid,{signal})===true&&valid()&&!signal?.aborted;}
+        catch(_){return false;}
+      };
+    }
     input.addEventListener?.('input',updateNoteDelivery);
-    return Object.freeze({add,guard,compose,clear,get version(){return version;},
+    return Object.freeze({add,guard,compose,clear,capturePdfRegionPreflight,get version(){return version;},
       get document(){
         if(reference?.kind!=='document')return null;
         return reference.quotes?{...reference,quotes:reference.quotes.map(publicNote)}:publicNote(reference);
@@ -233,5 +331,5 @@
         input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
       }});
   }
-  root.OrreryConversationReply=Object.freeze({mount,parse,matches});
+  root.OrreryConversationReply=Object.freeze({mount,parse,matches,sections});
 })(window);

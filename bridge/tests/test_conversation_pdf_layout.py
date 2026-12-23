@@ -8,6 +8,9 @@ from test_conversation_review_regressions import cockpit, stable_roster
 def pdf_cockpit(cockpit):
     js, wait, client, _, enable = cockpit
     client.call('Page.bringToFront')
+    # The fixture clears storage in every new document. In the PDF frame, which has
+    # the page's origin, that would switch the Reader off at the next roster poll.
+    client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
     wait('!document.hidden')
     stable_roster(js)
     enable(count=1)
@@ -70,8 +73,8 @@ def pdf_cockpit(cockpit):
     })()""")
     try:
         js("conversationView.open()")
-        wait("document.querySelector('.conversation-file') !== null")
-        js("document.querySelector('.conversation-file').click()")
+        wait("document.querySelector('.conversation-files .conversation-file') !== null")
+        js("document.querySelector('.conversation-files .conversation-file').click()")
         wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])') !== null")
         js("document.querySelector('.conversation-preview-markdown a').click()")
         wait("document.querySelector('.conversation-preview iframe')?.src.endsWith('#page=3')")

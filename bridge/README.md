@@ -278,6 +278,17 @@ References expire after 15 minutes, are capped at 4096 and are revalidated
 against the live binding, pinned transcript inode and original record digest
 for every read. Browser input cannot register a reference or broaden a root.
 
+`POST /telemetry/conversation/markdown-note` with `pdf_page` returns one page of a
+PDF the preview may already open, as a PNG with the SHA-256 of the file
+(`pdf_version`). With `pdf_version` instead, it only confirms that the file is
+unchanged. Only the page served on this machine may ask, and one page is drawn at
+a time. macOS draws the page; other systems answer `pdf_renderer_unavailable`.
+When `ORRERY_PDF_PAGE_READER` names the page reader
+(`app/src-tauri/helpers/pdf-page-reader.swift`), the reply also has the page count
+and the place of each line of text. Without it, `pages` is null and `lines` is empty.
+The Mac app does not include the reader yet.
+References to a PDF recorded by `show_files` last 12 hours, and each use rechecks the conversation.
+
 Bound history can include `markdown_images: [{target, id}]` on an event.
 `target` preserves the spelling inside the Markdown image destination, including `~/` and spaces inside angle brackets.
 The first eight distinct local raster targets in assistant text and recorded Mail bodies are eligible.

@@ -79,7 +79,7 @@ def test_preview_mail_close_reorder_resize_tabs_and_close_owner(cockpit):
     a='ReviewFixture';c='ThirdFixture'
     open_reader(js,wait,a);full(js,a)
     saved_a=place(js,a,a+'-text-11')
-    js("sequencePanels.ReviewFixture.querySelector('.conversation-file').click()")
+    js("sequencePanels.ReviewFixture.querySelector('.conversation-events .conversation-file').click()")
     wait("sequencePanels.ReviewFixture.querySelector('.conversation-preview-text')!==null")
     open_reader(js,wait,c);full(js,c)
     js("sequencePanels.ThirdFixture.querySelector('.conversation-mail-summary').click();window.thirdMail=sequencePanels.ThirdFixture.querySelector('.conversation-mail')")
@@ -128,3 +128,25 @@ def test_collapse_does_not_skip_start_of_message_at_reading_boundary(cockpit):
     assert js("sequencePanels.ReviewFixture.isConnected&&!sequencePanels.ReviewFixture.hidden&&sequencePanels.ReviewFixture.parentElement.classList.contains('conversation-full')")
     assert js("sequencePanels.ReviewFixture.querySelector('.conversation-mail').open")
     assert abs(after['messageTop']-before['messageTop'])<30,(before,after)
+
+
+SCROLL_THEN_CLOSE = """(()=>{const s=sequencePanels.ReviewFixture.querySelector('.conversation-scroll');
+  s.dispatchEvent(new WheelEvent('wheel'));
+  document.querySelector('.split-cell[data-session=OtherFixture] .scl-close').click()})()"""
+
+
+@pytest.mark.parametrize('momentum', [0, 40])
+def test_closing_the_other_pane_right_after_a_scroll_keeps_the_position(cockpit, momentum):
+    # Moving the panel resets its scroll. A scroll just before the move must not
+    # turn that reset into the reader's position, and a scroll that is still
+    # going afterwards (trackpad momentum) continues from where the reader was.
+    js, wait, client = prepare(cockpit, 2)
+    name = 'ReviewFixture'; open_reader(js, wait, name); full(js, name)
+    saved = place(js, name, name + '-text-8')
+    js(SCROLL_THEN_CLOSE)
+    if momentum:
+        js("""new Promise(done=>requestAnimationFrame(()=>{const s=sequencePanels.ReviewFixture.querySelector('.conversation-scroll');
+          s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop+=%d;done()}))""" % momentum)
+    wait_reading_layout(js)
+    time.sleep(.5)
+    verify_anchor(js, name, {'id': saved['id'], 'offset': saved['offset'] - momentum})

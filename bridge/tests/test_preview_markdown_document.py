@@ -362,8 +362,8 @@ def open_preview(js, wait, label, text=SAMPLE):
       OrreryConversationSource.Source.prototype.read=async()=>({mode:'cursor',events:[{id:'artifacts',kind:'tool',role:'assistant',text:'functions.exec',
         references:[{id:'A'.repeat(32),label:""" + json.dumps(label) + """,kind:'file'}]}],before:'file:0',after:'file:1',has_older:false});
       conversationView.close();conversationView.open();""")
-    wait("document.querySelector('.conversation-file')!==null")
-    js("document.querySelector('.conversation-file').click()")
+    wait("document.querySelector('.conversation-events .conversation-file')!==null")
+    js("document.querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-content').textContent.includes('Generated note')")
 
 
@@ -396,7 +396,7 @@ def test_a_markdown_preview_is_a_document_with_a_source_switch(cockpit):  # noqa
     assert js(body + ".querySelector('h1')") is None
     assert js(source + ".getAttribute('aria-pressed')") == 'true'
     # The reader keeps the choice for the next .md it opens, then switches back.
-    js("document.querySelector('.conversation-file').click()")
+    js("document.querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-source')!==null&&previewRequests.length===2")
     wait(body + ".querySelector('.conversation-preview-text')!==null")
     js(source + ".click()")

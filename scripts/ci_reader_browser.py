@@ -92,6 +92,15 @@ TEST_IDS = (
     "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-1600-light]",
     "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-390-dark]",
     "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-390-light]",
+    "tests/test_conversation_lightbox.py::test_full_screen_button_opens_a_modal_layer_fitted_to_the_window",
+    "tests/test_conversation_lightbox.py::test_bar_buttons_are_icons_only_with_names_in_aria_label_and_title",
+    "tests/test_conversation_lightbox.py::test_wheel_zooms_around_the_cursor_and_is_bounded",
+    "tests/test_conversation_lightbox.py::test_drag_pans_and_a_still_click_toggles_actual_size",
+    "tests/test_conversation_lightbox.py::test_arrow_keys_walk_the_conversation_images_and_keys_stay_in_the_layer",
+    "tests/test_conversation_lightbox.py::test_plus_minus_zero_one_and_escape_restore_focus_to_the_button",
+    "tests/test_conversation_lightbox.py::test_clicking_the_preview_image_opens_it_and_escape_returns_to_the_image",
+    "tests/test_conversation_lightbox.py::test_text_preview_has_no_full_screen_door",
+    "tests/test_conversation_lightbox.py::test_closing_the_preview_while_the_layer_is_open_removes_the_layer",
     "tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab",
 )
 
@@ -104,6 +113,7 @@ SHARD_ONE_FILES = (
     "tests/test_markdown_local_images.py",
     "tests/test_conversation_reference_receipt.py",
     "tests/test_roster_bulk_reboot.py",
+    "tests/test_conversation_lightbox.py",
 )
 
 

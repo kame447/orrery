@@ -117,12 +117,12 @@ def test_reader_scales_tools_mail_status_and_question_independently_of_preview(c
     ]
     js = prepare(cockpit, events)
     _, wait, _, _, _ = cockpit
-    wait("Boolean(document.querySelector('.conversation-file')&&document.querySelector('.conversation-mail'))")
+    wait("Boolean(document.querySelector('.conversation-events .conversation-file')&&document.querySelector('.conversation-mail'))")
     js("""document.querySelector('.conversation-mail').open=true;
       const toggle=document.querySelector('.conversation-steps-toggle,.conversation-tool-group');
       if(toggle?.getAttribute('aria-expanded')==='false')toggle.click();
       OrreryConversationSource.Source.prototype.reference=async()=>({ok:true,kind:'text',text:'A fixture document'});
-      document.querySelector('.conversation-file').click();
+      document.querySelector('.conversation-events .conversation-file').click();
       currentAgents[0].act_state='question';document.dispatchEvent(new Event('oc:agents'));
       writePaneOutput(panes.get('%901'),{snapshot:true,data:'ReviewFixture needs your input'});""")
     wait("Boolean(document.querySelector('.conversation-preview-text')&&packets.some(p=>p.type==='approval-inspect'))")
@@ -131,7 +131,7 @@ def test_reader_scales_tools_mail_status_and_question_independently_of_preview(c
         state:'ready',kind:'question',harness:'codex',mode:'choice',token:'fixture-question',
         body:'Review the layout?',default:1,choices:[{id:1,label:'Read the draft'}]});""")
     wait("!document.querySelector('.reader-approval').hidden")
-    preview = ['.conversation-preview-title', '.conversation-preview-text']
+    preview = ['.conversation-preview .conversation-preview-title', '.conversation-preview-text']
     samples = {
         '.conversation-step-tool,.conversation-tool-name': 11,
         '.conversation-activity-label': 11,

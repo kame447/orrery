@@ -230,9 +230,12 @@ async def test_remote_terminal_reaches_peer_pane(tmp_path, monkeypatch, busy):
                         async with client.request(request.method, f'http://127.0.0.1:{dashboard_port}{request.rel_url}',
                                                   data=body or None, headers=headers) as response:
                             data = await response.read()
-                            if request.path.endswith('/commit'):
+                            # A busy editor's next message goes to its queue, which answers
+                            # the same way; an answer without a state only reports support.
+                            if request.path.endswith(('/commit', '/queue')):
                                 receipt = json.loads(data)
-                                commit_receipts.append((receipt.get('state'), receipt.get('error')))
+                                if 'state' in receipt:
+                                    commit_receipts.append((receipt['state'], receipt.get('error')))
                             return web.Response(status=response.status, body=data,
                                                 content_type=response.content_type)
 
