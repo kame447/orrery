@@ -716,8 +716,9 @@
             if(item.voice)markVoice(row,wash,item.at);
             addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
-          const elapsed=Date.now()-item.at,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
-            item.unmatched?'unmatched':elapsed>=60000?'late':'awaiting';
+          // While updates are paused no record is read, so none can be missing.
+          const elapsed=Date.now()-item.at,late=elapsed>=60000&&!paused,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
+            item.unmatched?'unmatched':late?'late':'awaiting';
           const status=state==='sending'?'Sending…':state==='queued'?'Queued':
             state==='withdrawn'?'Removed from queue':
             state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
@@ -742,7 +743,7 @@
           if(row!==after){keepReaderFocus(row);pendingEl.insertBefore(row,after);}
           if(fresh&&item.origin){flights.push([row,item.origin]);item.origin=null;}
           previous=row;
-          if(state==='awaiting')next=Math.min(next,60000-elapsed);
+          if(state==='awaiting'&&elapsed<60000)next=Math.min(next,60000-elapsed);
         }
         updateReferenceCards();
         paintSubmissionExpansion();
@@ -2722,6 +2723,8 @@
     // notification adds an ephemeral delivery receipt, never a provider event.
     // Only a subsequent exact user record replaces it (FIFO for repeated text).
     function followSubmitted(){
+      // A send never moves a Reader that shows earlier messages; only Latest does.
+      if(!nearBottom(true)&&!motion?.followingReply()){load('newer');return;}
       if(!resumePaused()){scroll.scrollTop=scroll.scrollHeight;newCount=0;position();remember(true);load('newer');}
     }
     listen(document,'oc:prompt-sending',event=>{

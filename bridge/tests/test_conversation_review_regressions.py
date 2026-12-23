@@ -659,7 +659,7 @@ def test_disabling_split_readers_aborts_each_request_and_removes_local_controls(
 
 
 @pytest.mark.parametrize('mode', ['cursor', 'snapshot'])
-def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
+def test_submitted_prompt_keeps_older_position(cockpit, mode):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
     enable(mode=mode)
@@ -670,21 +670,27 @@ def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
     js("promptInput.value='Generated prompt for follow regression';sendPrompt()")
     wait("packets.some(p=>p.type==='submit-prompt')")
     wait("pageNumber>=2")
-    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
-    assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
+    assert abs(js("document.querySelector('.conversation-scroll').scrollTop")-120) < 1
+    assert not js("document.querySelector('.conversation-bottom').hidden")
 
 
-def test_submitted_prompt_resumes_reader_paused_at_retention_limit(cockpit):
+def test_submitted_prompt_keeps_reader_paused_until_latest(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
     enable(count=180, text_size=12000)
     time.sleep(.2)
-    js("document.querySelector('.conversation-scroll').scrollTop=120;conversationView.refresh()")
+    js("(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120})();conversationView.refresh()")
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
     old_page = js('pageNumber')
     js("promptInput.value='Generated prompt after reader limit';sendPrompt()")
     wait("packets.some(p=>p.type==='submit-prompt')")
+    time.sleep(.4)
+    assert js('pageNumber') == old_page
+    assert abs(js("document.querySelector('.conversation-scroll').scrollTop")-120) < 1
+    assert 'resume' in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
+    js("document.querySelector('.conversation-latest').click()")
     wait('pageNumber>'+str(old_page))
+    wait("document.querySelector('.conversation-latest').getAttribute('aria-label')==='Latest'")
     assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
     assert js("document.querySelectorAll('.conversation-event').length>0")
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
@@ -951,8 +957,9 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
     js("document.querySelectorAll('.split-history-toggle').forEach(button=>button.click())")
     wait("[...document.querySelectorAll('.split-cell')].every(cell=>cell.querySelectorAll('.conversation-event').length===80)")
     time.sleep(.2)
-    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>{
-        s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120;s.dispatchEvent(new Event('scroll'));});
+    # The first history is at its newest message; the second is read further up.
+    js("""{const second=document.querySelectorAll('.split-cell .conversation-scroll')[1];
+      second.dispatchEvent(new WheelEvent('wheel'));second.scrollTop=120;second.dispatchEvent(new Event('scroll'));}
       focusSplitSession('ReviewFixture');packets.length=0;promptInput.value='Generated split send';sendPrompt();
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
@@ -963,7 +970,7 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
 
 
-def test_submit_while_older_request_pending_must_not_repause(cockpit):
+def test_submit_while_older_request_pending_keeps_the_place(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
     enable(count=80, text_size=1000)
@@ -978,7 +985,10 @@ def test_submit_while_older_request_pending_must_not_repause(cockpit):
         afterSubmitReads++;
         return Promise.resolve({events:[{id:'submitted',kind:'text',role:'user',text:'Submitted prompt'}],after:'new-tail',has_older:true});
       };
-      document.querySelector('.conversation-scroll').scrollTop=120;
+      const scroll=document.querySelector('.conversation-scroll');
+      scroll.dispatchEvent(new WheelEvent('wheel'));scroll.scrollTop=120;
+      const kept=[...document.querySelectorAll('.conversation-event')].find(row=>row.getBoundingClientRect().bottom>scroll.getBoundingClientRect().top);
+      window.keptTop=()=>kept.getBoundingClientRect().top-scroll.getBoundingClientRect().top;window.startTop=keptTop();
       document.querySelector('.conversation-older').click();
       promptInput.value='Generated send during older read';sendPrompt();
     """)
@@ -987,9 +997,9 @@ def test_submit_while_older_request_pending_must_not_repause(cockpit):
     # It is the record's start, so this Load earlier reads no further page.
     js("""resolveOlder({events:Array.from({length:80},(_,i)=>({id:'old-'+i,kind:'text',role:'assistant',text:'old'.repeat(300),cursor_before:'old:'+i,cursor_after:'old:'+(i+1)})),before:'older-start',after:'older-end',has_older:false});""")
     time.sleep(.2)
-    observed = js("""({latest:document.querySelector('.conversation-latest').getAttribute('aria-label'),
-      status:document.querySelector('.conversation-toolbar .conversation-status').textContent,
-      count:document.querySelectorAll('.conversation-event').length,afterSubmitReads,
-      submittedVisible:document.querySelector('.conversation-events').textContent.includes('Submitted prompt')})""")
-    assert 'resume' not in observed['latest'], observed
-    assert observed['afterSubmitReads'] > 0, observed
+    assert abs(js('keptTop()-startTop')) < 1
+    assert 'resume' in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
+    js("document.querySelector('.conversation-latest').click()")
+    wait("document.querySelector('.conversation-events').textContent.includes('Submitted prompt')")
+    assert js('afterSubmitReads') > 0
+    assert 'resume' not in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
