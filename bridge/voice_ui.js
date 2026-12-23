@@ -411,8 +411,7 @@
   const canHold=session=>!!(session?.ready&&session.finish&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
     !session.confirming&&!session.preparing&&!promptBusy&&!promptFiles.pending&&session.ws.readyState===WebSocket.OPEN);
 
-  // The composer is shared. Its own Enter must also respect the original
-  // destination after a terminal click has cancelled the global shortcut.
+  // The composer is shared. Its Enter must respect the original destination.
   // A reconnect does not change the recipient. Keep the stricter draftPlace
   // check for a send that is already waiting for recognition.
   const voicePlace=()=>({session:activeSession(),revision:promptRecipientRevision});
@@ -457,7 +456,6 @@
     const held=takeHeld(session);
     if(!held)return;
     if(held.place!==draftPlace())showToast('Not sent · Recipient changed',true);
-    else if(held.wordless)showToast('Not sent · No words heard',true);
     else sendNow(held.opts);
   }
 
@@ -472,70 +470,16 @@
     });
   }
 
-  // Dictated text can arrive while the focus is elsewhere, and the focus stays
-  // there. The next plain Enter sends it, as if pressed in the editor. Using a
-  // terminal or another field after the speech gives Enter back to it.
-  let dictated=null,used=-Infinity,voiced=0;
-  const TERMINALS='.xterm,.remote-terminal-output';
-  const FIELDS='input,textarea,select,[contenteditable]:not([contenteditable="false"])';
-  const DIALOGS='.overlay,dialog,[popover],[role="dialog"],[role="menu"],[role="listbox"],.sendguard,.prompt-send-menu,.reader-approval';
-
-  // Speech counts before its text arrives: Enter then waits for the words. The
-  // sound of typing, or of a click, does not take Enter from the terminal.
+  // Words belong to the pane they were said at. The sound of typing, or of a
+  // click, is not speech.
+  let used=-Infinity,voiced=0;
   function speechHeard(session,sound){
     // Which pane was in view is remembered from the first sound, even one
     // discounted below as typing: a short word right after a key is speech too.
     session.run=sound?(session.run??0)+1:0;
     if(session.run>=3&&canHold(session))session.heardAt??=voicePlace();
     voiced=sound&&performance.now()-used>1000?voiced+1:0;
-    if(voiced<3)return;
-    if(!dictated&&!session.held&&canHold(session)){
-      // Keep the original destination even if focus changes before transcription.
-      session.speechPlace??=voicePlace();
-      dictated={focus:document.activeElement,wordless:true,place:session.speechPlace};
-    }
-    if(dictated?.wordless)dictated.at=performance.now();
-  }
-
-  function dictatedPointer(event){
-    used=performance.now();
-    if(event.target===promptInput){claimDraft();return;}
-    if(!dictated)return;
-    if(event.target?.closest?.(TERMINALS+','+FIELDS+','+DIALOGS))dictated=null;
-    else dictated.pointer=event.target;
-  }
-
-  function dictatedKey(event){
-    used=performance.now();
-    if(!dictated)return false;
-    const {target,key}=event;
-    // Once it is sent, what the person types next is not dictation.
-    if(target===promptInput){
-      if(key==='Enter'||!promptInput.value)dictated=null;
-      return false;
-    }
-    if(event.metaKey||['Shift','Control','Alt','Meta','CapsLock'].includes(key))return false;
-    if(!live||live.talk||live.target||live.startupTarget||
-       dictated.place.session!==activeSession()||dictated.place.revision!==promptRecipientRevision||
-       (dictated.wordless?!canHold(live)||performance.now()-dictated.at>HOLD_MS:!promptInput.value.trim())||!promptInput.getClientRects().length){
-      dictated=null;
-      return false;
-    }
-    const page=!target||target===document.body||target===document.documentElement||target===document;
-    if(key!=='Enter'||event.shiftKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229){
-      if(!page&&!target.closest?.('.conversation-panel'))dictated=null;
-      return false;
-    }
-    if(event.repeat||document.querySelector('.overlay.on'))return false;
-    if(!page&&!target.closest(TERMINALS)&&(target.closest(FIELDS+','+DIALOGS)||
-       // A control that took the focus since then is asking for this Enter.
-       target!==dictated.focus&&!target.contains(dictated.pointer??null)))return false;
-    event.preventDefault();event.stopImmediatePropagation();
-    const {wordless}=dictated;
-    promptInput.focus({preventScroll:true});
-    promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
-    if(live?.held)live.held.wordless=wordless;
-    return true;
+    if(voiced>=3&&!session.held&&canHold(session))session.speechPlace??=voicePlace();
   }
 
   function boundary(session,event,captured=false){
@@ -1368,12 +1312,7 @@
       const {held,heardAt}=session;
       if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
         dropHeld(session,'Recipient changed');
-      // Text that Enter already waits for needs no second Enter.
-      if(session.held)session.held.wordless=false;
-      if(sendNow){
-        promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
-        if(!session.held)dictated={focus:document.activeElement,place:promptInput.spokenDraft};
-      }
+      if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
       session.speechPlace=session.heardAt=null;
       show(session,session.held?'Finishing':'Listening');
       return;
@@ -1793,10 +1732,14 @@
     else close();
   };
   dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))interrupt(live);};
-  window.addEventListener('pointerdown',dictatedPointer,true);
+  window.addEventListener('pointerdown',event=>{
+    used=performance.now();
+    // A click into the editor gives the draft to the agent now in front.
+    if(event.target===promptInput)claimDraft();
+  },true);
   window.addEventListener('keydown',event=>{
     if(dictating&&event.key==='Enter'&&event.target?.closest?.('#voiceDetails,#voicePicker,#voiceAuto'))return;
-    if(dictatedKey(event))return;
+    used=performance.now();
     if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true]'))return;
     if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||
        (event.target&&event.target===promptInput&&promptComposing)))return;

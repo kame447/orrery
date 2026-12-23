@@ -394,7 +394,7 @@ def test_following_is_a_setting(saved, follows):
 
 
 @pytest.mark.parametrize('then, left', [
-    ("emit(words);key('Enter');", [[], 'Check the build']),
+    ("emit(words);sendPrompt({fromEnter:true});", [[], 'Check the build']),
     ("sendPrompt({fromEnter:true});emit(words);", [[], 'Check the build']),
     # Only the keys were heard: a draft goes to the pane it is sent at.
     ("promptInput.value='Fix it';sendPrompt({fromEnter:true});", [[['SunnyEuler', 'Fix it']], '']),
@@ -405,13 +405,7 @@ def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monke
     monkeypatch.setattr(sys.modules[__name__], 'HARNESS', harness)
     run('place', """
         click('Dict');
-        document.querySelector=()=>null;
-        document.activeElement=document.body={closest:()=>null};
-        promptInput.getClientRects=()=>[{}];promptInput.focus=()=>{};
-        global.KeyboardEvent=class {};
-        promptInput.dispatchEvent=e=>{if(e instanceof KeyboardEvent)sendPrompt({fromEnter:true})};
-        const key=key=>keyHandler({key,target:document.body,preventDefault(){},stopImmediatePropagation(){}});
-        key('ArrowDown');
+        keyHandler({key:'ArrowDown'});
         say(20);
         front='SunnyEuler';
         quiet(80);
