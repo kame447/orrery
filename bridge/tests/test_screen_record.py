@@ -31,6 +31,22 @@ def test_screen_record_is_bounded_and_holds_no_content(cockpit):
     assert "Secret" not in raw and "secret" not in raw
 
 
+def test_screen_record_reads_no_style_of_what_is_not_drawn(cockpit):
+    js, _wait = open_agents_fixture(cockpit, {"Example": "codex"})
+    read = js("""(()=>{
+      const box=document.createElement('div');
+      box.innerHTML='<div class="closed" hidden></div><div class="far" style="content-visibility:auto;margin-top:99999px"></div>';
+      for(const part of box.children)part.innerHTML='<p style="position:relative">x</p>'.repeat(3000);
+      document.body.append(box);
+      return new Promise(done=>requestAnimationFrame(()=>setTimeout(()=>{
+        const style=getComputedStyle,seen={closed:0,far:0,drawn:0};
+        window.getComputedStyle=(element,...rest)=>{
+          seen[element.parentElement?.closest('.closed,.far')?.className||'drawn']++;return style(element,...rest);};
+        OrreryScreenRecord.record('timer');done(seen);})));
+    })()""")
+    assert read["closed"] == read["far"] == 0 and read["drawn"] > 0
+
+
 def test_screen_record_keeps_a_day(cockpit):
     js, _wait = open_agents_fixture(cockpit, {"Example": "codex"})
     # 25 hours of minutes, with one error early on and the page opened again at minute 700.

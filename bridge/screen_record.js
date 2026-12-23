@@ -8,7 +8,7 @@
    nothing is sent anywhere. Read with OrreryScreenRecord.read(). */
 (function(){
   'use strict';
-  const KEY='orrery.screen-record.v1',PERIOD=60000,SAMPLE=2000;
+  const KEY='orrery.screen-record.v1',PERIOD=60000,SAMPLE=500;
   // FINE newest entries are kept as they are, and LIMIT holds a day even with an error every minute.
   const FINE=120,COARSE=600000,BEFORE_OPEN=10,LIMIT=1700;
   const CHECK=5000,QUIET=5000,LATEST=300000;
@@ -19,12 +19,15 @@
   addEventListener('unhandledrejection',event=>note(event.reason));
 
   // Elements whose style can give them a layer of their own. Reading every style of a large page
-  // would itself stall it, so about SAMPLE elements are read and the count is scaled up.
+  // would itself stall it, so about SAMPLE elements are read and the count is scaled up. What is not
+  // drawn (closed panels, far rows) holds no layer, and reading its style makes WebKit lay it out.
   function layered(all){
     const step=Math.max(1,all.length/SAMPLE);let read=0,hits=0;
     for(let at=0;at<all.length;at+=step){
       const element=all[Math.min(all.length-1,Math.floor(at+(step>1?Math.random()*step:0)))];
-      const style=getComputedStyle(element);read++;
+      read++;
+      if(element.checkVisibility?.({contentVisibilityAuto:true})===false)continue;
+      const style=getComputedStyle(element);
       if(style.position!=='static'||style.transform!=='none'||style.willChange!=='auto'||style.filter!=='none'||
          style.opacity!=='1'||style.overflowX!=='visible'||style.isolation==='isolate')hits++;
     }
