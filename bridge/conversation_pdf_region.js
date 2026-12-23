@@ -197,8 +197,7 @@
     const pendingNoteNotice='Add or cancel this PDF note before making another selection.';
     const hintText=()=>areaMode?'Drag around a figure or table to add a note at that spot.':
       pageViews.some(view=>view.page?.lines.length)?'':
-      pageViews.some(view=>view.page&&!view.page.pages)?'Selecting text is unavailable here. '+(fill?
-        'Drag around a figure or table to add a note.':'Use Select figure or table area.'):
+      pageViews.some(view=>view.page&&!view.page.pages)?'Text selection is unavailable. You can still draw an area to add a note.':
       fill?'This page has no selectable text. Drag around a figure or table to add a note.':
       'This page has no selectable text. Use Select figure or table area.';
     // A confirmation leaves after a while; the status row takes no space when empty.
