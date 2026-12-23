@@ -144,7 +144,7 @@ def test_mixed_mail_tool_keeps_byline_file_chip_and_recorded_diff(cockpit):
     js("OrreryConversationSource.Source.prototype.read=async()=>({events:[mixedFixture],after:'fixture:1',has_older:false});conversationView.open()")
     wait("document.querySelector('.conversation-mail')!==null")
     assert js("document.querySelector('.conversation-tool-name').textContent")=='functions.exec'
-    assert js("document.querySelectorAll('.conversation-file').length")==1
+    assert js("document.querySelectorAll('.conversation-events .conversation-file').length")==1
     assert js("document.querySelector('.conversation-diff-code').textContent.includes('-before\\n+after')")
     js("document.querySelector('.conversation-mail-summary').click()")
     assert js("document.querySelector('.conversation-mail').open")

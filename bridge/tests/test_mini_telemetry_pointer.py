@@ -314,6 +314,96 @@ def test_dragging_a_node_moves_it_without_opening_a_pane(browser):
     assert dragging_offset is not None and dragging_offset < 0.25, dragging_offset
 
 
+BADGES = """
+  const glyphs=()=>[...document.querySelectorAll('#orrery .node.act-question .bq,#orrery .node.act-ask .bx')];
+  const sprites=()=>[...document.querySelectorAll('#miniGraphViewport .telemetry-badge-sprite')];
+  const box=element=>{const {left,top,width,height}=element.getBoundingClientRect();return [left,top,width,height];};
+  const settle=async count=>{
+    for(let frame=0;frame<90&&sprites().length!==count;frame++)await new Promise(requestAnimationFrame);
+    return sprites().length;
+  };
+"""
+
+
+def _badge_agents(*states):
+    return [{"name": name, "parent_agent": parent, "provider": "openai", "running": True, "act_state": state}
+            for name, parent, state in zip(("Alpha", "Beta", "Gamma"), ("", "Alpha", "Alpha"), states)]
+
+
+def test_waiting_badges_bounce_outside_the_svg_and_look_the_same(browser):
+    cdp, base = browser
+    _open(cdp, base)
+    _show_agents(cdp, _badge_agents("question", "ask", "wait"))
+    result = cdp.eval("""(async()=>{%s
+      const count=await settle(2);
+      // Animated SVG text lays out the graph on every frame, so none may stay running.
+      const svgAnimations=glyphs().filter(glyph=>glyph.getAnimations().length).length;
+      const moves=[];
+      glyphs().forEach((glyph,index)=>{
+        const sprite=sprites()[index],copy=sprite.querySelector('text');
+        const html=sprite.getAnimations()[0],duration=html.effect.getTiming().duration;
+        html.pause();
+        glyph.removeAttribute('data-composited-motion');
+        const svg=glyph.getAnimations()[0];
+        svg.pause();
+        for(const share of [0,.2,.35,.6,.95]){
+          svg.currentTime=html.currentTime=share*duration;
+          const [from,to]=[box(glyph),box(copy)];
+          moves.push({text:copy.textContent,share,off:Math.max(...from.map((value,i)=>Math.abs(value-to[i]))),
+            opacity:Math.abs(getComputedStyle(glyph).opacity-getComputedStyle(sprite).opacity),
+            sameDuration:svg.effect.getTiming().duration===duration});
+        }
+      });
+      return {count,svgAnimations,moves};
+    })()""" % BADGES)
+    assert result["count"] == 2 and result["svgAnimations"] == 0, result
+    assert {move["text"] for move in result["moves"]} == {"?", "!"}
+    for move in result["moves"]:
+        assert move["off"] < 1 and move["opacity"] < 0.01 and move["sameDuration"], move
+
+
+def test_waiting_badges_follow_a_drag_and_leave_when_answered(browser):
+    cdp, base = browser
+    _open(cdp, base)
+    _show_agents(cdp, _badge_agents("question", "ask", "wait"))
+    offset = """(async()=>{%s
+      await settle(2);
+      const glyph=document.querySelector('[data-telemetry-node="Alpha"] .bq');
+      const copy=sprites().map(sprite=>sprite.querySelector('text')).find(text=>text.textContent==='?');
+      copy.closest('.telemetry-badge-sprite').getAnimations().forEach(animation=>animation.cancel());
+      const [a,b]=[box(glyph),box(copy)];
+      return Math.max(...a.map((value,i)=>Math.abs(value-b[i])));
+    })()""" % BADGES
+    assert cdp.eval(offset) < 0.5
+    center = _node_center(cdp, "Alpha")
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=center["x"], y=center["y"],
+             button="left", buttons=1, clickCount=1)
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=center["x"] + 28, y=center["y"] + 18,
+             button="left", buttons=1)
+    dragging = cdp.eval(offset)
+    cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=center["x"] + 28, y=center["y"] + 18,
+             button="left", buttons=0, clickCount=1)
+    assert dragging < 0.5
+    _show_agents(cdp, _badge_agents("wait", "ask", "wait"))
+    left = cdp.eval("(async()=>{%s;await settle(1);return sprites().map(s=>s.textContent)})()" % BADGES)
+    assert left == ["!"]
+
+
+def test_waiting_badges_stay_still_with_reduced_motion(browser):
+    cdp, base = browser
+    cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
+    try:
+        _open(cdp, base)
+        _show_agents(cdp, _badge_agents("question", "ask", "wait"))
+        state = cdp.eval("""(async()=>{%s
+          await new Promise(resolve=>setTimeout(resolve,300));
+          return {sprites:sprites().length,glyphs:glyphs().map(glyph=>[getComputedStyle(glyph).visibility,glyph.getAnimations().length])};
+        })()""" % BADGES)
+    finally:
+        cdp.call("Emulation.setEmulatedMedia", features=[])
+    assert state == {"sprites": 0, "glyphs": [["visible", 0], ["visible", 0]]}
+
+
 @pytest.mark.parametrize("finish", ["release", "cancel", "fullscreen"])
 def test_drag_focus_tracks_direct_neighbors_until_release(browser, finish):
     cdp, base = browser

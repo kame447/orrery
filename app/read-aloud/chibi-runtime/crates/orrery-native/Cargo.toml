@@ -1,0 +1,19 @@
+[package]
+name = "orrery-chibi-native"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["native"]
+native = ["dep:chibi-core", "dep:chibi-tts", "dep:chibi-yomi", "dep:serde_json"]
+fixture = []
+
+[dependencies]
+chibi-core = { workspace = true, optional = true }
+chibi-tts = { path = "../tts", optional = true }
+chibi-yomi = { path = "../yomi", optional = true }
+serde_json = { workspace = true, optional = true }
