@@ -94,6 +94,23 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     assert js("reader.querySelector('.conversation-submission')===null")
 
 
+def test_working_stays_visible_without_round_and_plus_lighter(cockpit):
+    js,_,_=opened(cockpit,'dark','split-phone')
+    set_activity(js,'work','2m')
+    widths=js("""(async()=>{
+      const link=[...document.querySelectorAll('link[rel=stylesheet]')].find(e=>e.href.includes('conversation_view.css'));
+      const css=await (await fetch(link.href)).text(),old=document.createElement('style');
+      old.textContent=css.replaceAll('round(','unsupported(').replaceAll('plus-lighter','unsupported');
+      link.after(old);link.disabled=true;
+      const label=reader.querySelector('.conversation-activity-label');
+      const read=()=>[...label.querySelectorAll('.working-light>span')].map(copy=>copy.getBoundingClientRect().width);
+      const result={changed:old.textContent!==css,word:label.getBoundingClientRect().width,copies:read()};
+      link.disabled=false;old.remove();return result;
+    })()""")
+    assert widths['changed'] and widths['word']>20
+    assert len(widths['copies'])==2 and all(abs(width-widths['word'])<.5 for width in widths['copies']), widths
+
+
 @pytest.mark.parametrize('theme',['dark','light'])
 def test_question_uses_existing_alert_red_with_readable_contrast(cockpit,theme):
     js,wait,client=opened(cockpit,theme)

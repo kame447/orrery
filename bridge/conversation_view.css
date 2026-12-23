@@ -310,10 +310,11 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
    WebKit recalculate the page's layers on every frame, so two copies of the word, one dim and one
    bright, show through opposite masks. The masks move across on the GPU and the copies move back by
    the same amount, staying on the word. Added together they make one
-   gradient from dim to bright. Whole-pixel widths keep the moving copies sharp. */
+   gradient from dim to bright. Whole-pixel widths keep the moving copies sharp;
+   the plain width keeps the word visible where round() cannot mix units (Safari before 17.2). */
 .conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;isolation:isolate;color:var(--ink-dim)}
 .conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label{display:inline-block;overflow:visible}
-.working-light{display:none;position:absolute;inset:0 auto 0 0;width:round(up,400%,8px);pointer-events:none;
+.working-light{display:none;position:absolute;inset:0 auto 0 0;width:400%;width:round(up,400%,8px);pointer-events:none;
   -webkit-mask:var(--working-mask) 0 0/50% 100%;mask:var(--working-mask) 0 0/50% 100%;
   will-change:transform;animation:conversation-working-light 1.4s linear infinite}
 .working-light>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;will-change:transform;animation:conversation-working-word 1.4s linear infinite}
