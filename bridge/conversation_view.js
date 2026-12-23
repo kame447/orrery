@@ -1607,6 +1607,7 @@
     function relocate(target,{visible=true,suspend=true,focus=false,noticeAnchor=toggle}={}){
       noticeControl=noticeAnchor;
       const changed=screen!==target||presented!==visible||panel.parentElement!==target;
+      const moved=panel.parentElement!==target;
       if(changed){
         saveTables();tableMutating=true;layoutPending=true;
         screen.classList.remove('conversation-open','conversation-full','conversation-enabled','conversation-just-submitted');
@@ -1626,6 +1627,9 @@
       onCoverageChange?.();
       if(!presented||!opened)return;
       viewport();restoreTables();
+      // Moving the panel reset its scroll. Restore at once: a scroll that follows,
+      // or one just before, must not make that reset the reader's position.
+      if(moved)restoreReading(true);
       const rect=screen.getBoundingClientRect(),resized=rect.width!==lastWidth||rect.height!==lastHeight;
       if(changed||resized)layoutChanged();
       if(focus&&lastFocused&&(document.activeElement===document.body||noticeMenu.hidden&&noticeMenu.contains(document.activeElement))){
