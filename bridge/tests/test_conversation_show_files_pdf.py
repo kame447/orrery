@@ -98,6 +98,23 @@ def test_unavailable_file_never_opens(work, form, case):
             store.read(ref['id'], bound, local_recorded_pdf=True)
 
 
+@pytest.mark.parametrize('form', FORMS)
+@pytest.mark.parametrize('change', ['outside-symlink', 'not-pdf'])
+def test_file_changed_after_the_chip_never_opens(work, form, change):
+    pdf, store = work / 'report.pdf', ReferenceStore()
+    bound = form(work, pdf)
+    ref, = chips(bound, store)
+    if change == 'outside-symlink':
+        outside = work.parent / 'outside.pdf'
+        outside.write_bytes(PDF)
+        pdf.unlink()
+        pdf.symlink_to(outside)
+    else:
+        pdf.write_bytes(b'<html>not a PDF</html>')
+    with pytest.raises(PreviewUnavailable):
+        store.read(ref['id'], bound, local_recorded_pdf=True)
+
+
 def test_routes_offer_and_serve_the_pdf_to_the_local_page_only(work, monkeypatch):
     pdf, store = work / 'report.pdf', ReferenceStore()
     bound = codex(work, pdf)
