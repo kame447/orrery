@@ -180,6 +180,8 @@ def test_a_fresh_reading_does_not_say_when_it_was_read(tour_browser):
 def test_mixed_freshness_prefers_current_and_marks_historical_windows(tour_browser, theme, width):
     client, evaluate = tour_browser
     client.call('Emulation.setDeviceMetricsOverride', width=width, height=860, deviceScaleFactor=1, mobile=False)
+    # The dial counts up from its last value; read the value, not a frame of it.
+    client.call('Emulation.setEmulatedMedia', features=[dict(name='prefers-reduced-motion', value='reduce')])
     evaluate(f"OrreryColorTheme.setPreference({json.dumps(theme)})")
     usage_dom(evaluate, payload(dict(provider='claude', status='ok', observed_at=200, buckets=[
         dict(id='five_hour', label='5h', remaining_percent=86, value_status='current', observed_at=200),
