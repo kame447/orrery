@@ -1,0 +1,77 @@
+"""Whole-reply Copy: the recorded Markdown of one reply, from one plain button per row."""
+import json
+
+from test_conversation_review_regressions import open_agents_fixture
+from test_voice_fold import cockpit  # noqa: F401  (fixture)
+
+REPLY = ("## Result\n\n- **one** `code`\n- [link](https://example.com)\n\n```python\nprint('x')\n```\n\n"
+         "| a | b |\n|---|---|\n| 1 | 2 |\n\nLast line  \n")
+
+
+def open_reader(cockpit, events):  # noqa: F811
+    js, wait = open_agents_fixture(cockpit, {"Example": "codex"})
+    page = dict(ok=True, provider="codex", mode="cursor", before="f:0", after="f:9", has_older=False,
+                has_newer=False, events=events)
+    js("window.copyPage=" + json.dumps(page))
+    js("""window.copied=[];window.copyFails=false;
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{
+          if(copyFails)throw new Error('denied');copied.push(text);}}});
+        OrreryConversationSource.Source.prototype.read=async(_name,opt={})=>
+          opt.after?{...copyPage,events:[],unchanged:true}:copyPage;
+        openFixtureAgent('Example');finishAgentAttach('Example',1);conversationView.open();
+        window.row=id=>document.querySelector(`.conversation-event[data-event-id="${id}"]`);
+        window.key=id=>row(id).querySelector('.conversation-reply-copy button')""")
+    wait(f"!!document.querySelector('.conversation-event[data-event-id=\"{events[-1]['id']}\"]')")
+    return js, wait
+
+
+def event(key, text, role="assistant", kind="text", **extra):
+    return dict(id=key, kind=kind, role=role, ts="2026-01-01T10:42:00Z", text=text, **extra)
+
+
+def test_copy_gives_the_recorded_markdown_and_says_so(cockpit):  # noqa: F811
+    js, wait = open_reader(cockpit, [
+        event("ask", "Please check"), event("mine", "My words", role="user"), event("tool", "Read", kind="tool"),
+        event("long", "Shortened", truncated=True), event("reply", REPLY), event("other", "Another reply")])
+    # Only the agent's own complete replies have the button.
+    assert js("[...document.querySelectorAll('.conversation-reply-copy')].map(x=>x.parentElement.dataset.eventId)") == [
+        "ask", "reply", "other"]
+    assert js("[key('reply').type,key('reply').getAttribute('aria-label')]") == ["button", "Copy reply"]
+    # A keyboard reaches it, and the face is the code Copy's.
+    js("key('reply').focus()")
+    assert js("document.activeElement===key('reply')") is True
+    assert js("getComputedStyle(row('reply').querySelector('.conversation-reply-copy')).opacity") == "1"
+    assert js("!!row('reply').querySelector('.conversation-reply-copy .conversation-code-copy-face')") is True
+    js("key('reply').click()")
+    wait("row('reply').querySelector('.conversation-reply-copy [role=status]').textContent==='Copied'")
+    assert js("copied") == [REPLY]
+    wait("key('reply').textContent==='Copy'")
+    # A mouse press takes no focus, so the button goes when the pointer leaves, also after the
+    # roster moves the reader and puts the focus back.
+    js("document.querySelector('.conversation-scroll').focus()")
+    assert js("key('other').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))") is False
+    js("copyFails=true;key('other').focus();key('other').click()")
+    wait("row('other').querySelector('.conversation-reply-copy [role=status]').textContent==='Copy unavailable'")
+    assert js("copied") == [REPLY]
+
+
+def test_rows_keep_their_height_and_stay_plain_until_pointed_at(cockpit):  # noqa: F811
+    js, wait = open_reader(cockpit, [event(str(i), f"Message {i}\n" + "line\n" * (i % 5)) for i in range(120)])
+    wait("document.querySelectorAll('.conversation-events>.conversation-far').length>20")
+    height = "document.querySelector('.conversation-scroll').scrollHeight"
+    before = js(height)
+    assert js("document.querySelectorAll('.conversation-reply-copy').length") == 120
+    assert js("document.querySelectorAll('.conversation-code-copy-face').length") == 0
+    js("""window.gone=document.createElement('style');gone.textContent='.conversation-reply-copy{display:none!important}';
+        document.head.append(gone)""")
+    assert js(height) == before
+    js("gone.remove()")
+    # A row that is not drawn gives its whole text as well.
+    assert js("document.querySelector('.conversation-far .conversation-reply-copy button')!==null")
+    js("document.querySelector('.conversation-far .conversation-reply-copy button').click()")
+    wait("copied.length===1")
+    assert js("copied[0]===copyPage.events.find(e=>e.text===copied[0])?.text") is True
+    # Selecting across replies does not pick the button's word up.
+    text = js("""(()=>{const s=getSelection(),r=document.createRange();r.setStart(row('110'),0);
+        r.setEnd(row('112'),row('112').childNodes.length);s.removeAllRanges();s.addRange(r);return s.toString()})()""")
+    assert "Message 110" in text and "Message 112" in text and "Copy" not in text

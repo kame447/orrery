@@ -224,9 +224,10 @@ def test_the_network_frames_operations_stop_holds_and_end_with_its_document(cock
     js, wait, client = prepare(cockpit, 'claude')
     holding(js, wait)
     client.call('Fetch.enable', patterns=[{'urlPattern': '*/api/jump*'}])   # the action never answers
+    # The frame drops anything but an HTML document, so both targets are pages.
     try:
-        js("networkFrame.src='/conversation_source.js';0")
-        wait("networkFrame.contentWindow.location.pathname==='/conversation_source.js'&&networkFrame.contentWindow.__orreryHoldsYield===true")
+        js("networkFrame.src='/tour.html?first';0")
+        wait("networkFrame.contentWindow.location.search==='?first'&&networkFrame.contentWindow.__orreryHoldsYield===true")
         js("window.n0=R.reads.length;networkFrame.contentWindow.fetch('/api/jserr',{method:'POST',body:'{}'}).catch(()=>{});0")
         time.sleep(.5)
         assert js('R.aborted') == 0                                         # not an operation
@@ -234,10 +235,10 @@ def test_the_network_frames_operations_stop_holds_and_end_with_its_document(cock
         wait('R.aborted===1')
         time.sleep(1.0)
         assert js('R.reads.length') == js('n0')                            # held off while it is in flight
-        js("window.t1=performance.now();networkFrame.src='/conversation_preview.js';0")
+        js("window.t1=performance.now();networkFrame.src='/tour.html?second';0")
         wait('R.reads.length>n0')
         assert js('R.reads[n0].at-t1') <= BOUND_MS and js('R.reads[n0].wait') == 25
-        wait("networkFrame.contentWindow.location.pathname==='/conversation_preview.js'&&networkFrame.contentWindow.__orreryHoldsYield===true")
+        wait("networkFrame.contentWindow.location.search==='?second'&&networkFrame.contentWindow.__orreryHoldsYield===true")
         js("window.n1=R.reads.length;networkFrame.contentWindow.fetch('/api/kill',{method:'POST',body:'{}'}).catch(()=>{});0")
         wait('R.aborted===2')
     finally:

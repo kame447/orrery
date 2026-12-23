@@ -254,15 +254,15 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     wait('!promptBusy')
     assert js('promptInput.value') == 'Generated unconfirmed prompt'
     assert not js('promptUnconfirmed.hidden')
-    # One short word inline; the recipient and the sentence are on hover, and
-    # the inline text stays clear of joiners like '→' and '·'.
-    assert js('promptUnconfirmedMsg.textContent') == 'Not confirmed'
+    # Who may already have it is visible; the sentence is on hover, and the
+    # inline text stays clear of joiners like '→' and '·'.
+    assert js('promptUnconfirmedMsg.textContent') == 'Not confirmed. May have reached ReviewFixture'
     assert js("promptUnconfirmed.textContent.includes('→')") is False
     assert js("promptUnconfirmed.textContent.includes('·')") is False
     assert js("promptUnconfirmed.title.includes('ReviewFixture')")
     assert js("promptUnconfirmed.getAttribute('aria-label')===promptUnconfirmed.title")
-    assert js("promptUnconfirmedAgain.textContent.trim()") == ''
-    assert js('promptUnconfirmedAgain.title') == 'Send the same prompt again'
+    assert js("promptUnconfirmedAgain.textContent.trim()") == 'Back to draft'
+    assert js('promptUnconfirmedAgain.title') == 'Return to the draft; nothing is sent'
     assert js("promptUnconfirmedDismiss.getAttribute('aria-label')") == 'Dismiss: the prompt did not arrive'
     assert js('diag') == [{'recipient': 'ReviewFixture', 'reason': 'delivery-unconfirmed'}]
     js('packets.length=0;sendPrompt()')
@@ -270,6 +270,10 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     assert js("packets.filter(packet=>packet.type==='submit-prompt')") == []
     assert js("toastEl.textContent.includes('Delivery unconfirmed')")
     js('promptUnconfirmedAgain.click()')
+    time.sleep(.3)
+    assert js("packets.filter(packet=>packet.type==='submit-prompt')") == []
+    assert js("promptUnconfirmed.hidden&&document.activeElement===promptInput")
+    js('sendPrompt()')
     wait("!promptBusy&&packets.filter(packet=>packet.type==='submit-prompt').length===1")
     assert js('promptInput.value') == ''
     assert js('promptUnconfirmed.hidden')

@@ -44,7 +44,7 @@ def prepare(cockpit, width=1100):
 
 
 def open_ref(js, wait, index):
-    js("document.querySelectorAll('.conversation-file')[%d].click()" % index)
+    js("document.querySelectorAll('.conversation-events .conversation-file')[%d].click()" % index)
     wait("document.querySelector('.conversation-preview-content')&&!document.querySelector('.conversation-preview-content').textContent.startsWith('Loading')")
     time.sleep(.2)
 
@@ -63,7 +63,7 @@ def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
     assert all((b['title'] or b['tip']) == b['label'] for b in buttons)
     assert len({b['top'] for b in buttons}) == 1
     assert all(b['w'] == b['h'] for b in buttons)
-    assert js("document.querySelector('.conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
+    assert js("document.querySelector('.conversation-preview .conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
 
 
 def test_markdown_heading_keeps_reply_and_source_in_the_same_row(cockpit):

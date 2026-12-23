@@ -100,9 +100,9 @@ def test_attachment_wikilinks_share_the_embed_search_and_scope(vault,tmp_path):
     assert store.document_media_path(token,'paper.pdf',wiki=True)==pdf
     image=store.read_document_link(token,name)
     assert image['kind']=='image' and image['width']==4 and image['height']==2
-    assert store.read_document_link(token,'paper.pdf')=={
-        'kind':'pdf','mime':'application/pdf','label':'paper.pdf',
-    }
+    paper=store.read_document_link(token,'paper.pdf')
+    assert len(paper.pop('location'))==64  # a digest naming the file, never its path
+    assert paper=={'kind':'pdf','mime':'application/pdf','label':'paper.pdf'}
     assert store.read_document_link(token,'release.json')['text']=='Dotted note'
 
 
@@ -220,12 +220,12 @@ def test_reader_follows_a_heading_and_returns_to_the_same_scroll_position(cockpi
         const saved=body.scrollTop;link.click();return saved;
     })()""")
     assert old>0
-    wait("document.querySelector('.conversation-preview-title')?.textContent==='child.md'&&Boolean(document.querySelector('.conversation-preview-markdown h2'))")
+    wait("document.querySelector('.conversation-preview .conversation-preview-title')?.textContent==='child.md'&&Boolean(document.querySelector('.conversation-preview-markdown h2'))")
     assert js("""(()=>{
       const heading=document.querySelector('.conversation-preview-markdown h2'),body=heading.closest('.conversation-preview-content');
       return heading.textContent==="""+json.dumps(destination)+"""&&Math.abs(heading.getBoundingClientRect().top-body.getBoundingClientRect().top)<2;
     })()""")
     js("document.querySelector('.conversation-preview-back').click()")
-    wait("document.querySelector('.conversation-preview-title')?.textContent==='parent.md'&&Boolean(document.querySelector('.markdown-wikilink[href]'))")
+    wait("document.querySelector('.conversation-preview .conversation-preview-title')?.textContent==='parent.md'&&Boolean(document.querySelector('.markdown-wikilink[href]'))")
     assert abs(js("document.querySelector('.conversation-preview-content').scrollTop")-old)<2
     assert js("!document.querySelector('.conversation-preview-back')")
