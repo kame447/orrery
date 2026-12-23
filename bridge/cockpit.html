@@ -17900,26 +17900,32 @@ function paintUnconfirmedSend(){
   promptUnconfirmed.setAttribute('aria-label',detail);
   promptUnconfirmed.hidden=false;
 }
-// A receipt can arrive after the wait ended. Drop that recipient from the notice
-// and from an untouched draft; when it was the last one, finish as a normal send.
-function watchLateDelivery(attempt,draft,entries){
-  const notice=unconfirmedSend,reader=readerReply,version=readerReply?.version??0,revision=promptDraftRevision;
-  const addressed=promptRecipients.selectedParties().length>0;
-  let recipients=promptRecipientRevision;
-  const untouched=name=>{
+// Tells later whether the composer still holds exactly what it holds now.
+function snapshotDraft(draft,entries){
+  const reader=readerReply,version=readerReply?.version??0,revision=promptDraftRevision,recipients=promptRecipientRevision;
+  return ()=>{
     const files=promptFiles.entries;
     return promptInput.value===draft&&promptDraftRevision===revision&&readerReply===reader&&(readerReply?.version??0)===version&&
-      promptRecipientRevision===recipients&&(addressed||activeSession()===name)&&
-      files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
+      promptRecipientRevision===recipients&&files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
   };
+}
+// A receipt can arrive after the wait ended. Drop that recipient from the notice;
+// when it was the last one, finish as a normal send. `sentOnly` is false when the
+// person already changed the draft during the send: that part was never sent.
+function watchLateDelivery(attempt,draft,entries,sentOnly){
+  const notice=unconfirmedSend,addressed=promptRecipients.selectedParties().length>0;
+  let untouched=snapshotDraft(draft,entries);
   attempt.settle=name=>{
     if(notice&&unconfirmedSend===notice){
       notice.names=notice.names.filter(value=>value!==name);
       if(notice.names.length)paintUnconfirmedSend();else hideUnconfirmedSend();
     }
-    if(!untouched(name))return;
+    if(!sentOnly||!untouched()||!addressed&&activeSession()!==name){
+      if(promptInput.value||readerReply?.hasReference||promptFiles.entries.length)showToast(`${name} received the earlier prompt. Draft kept.`);
+      return;
+    }
     const left=promptRecipients.selectedParties().filter(party=>party.isLocal===false||party.name!==name);
-    promptRecipients.set(left);recipients=promptRecipientRevision;
+    promptRecipients.set(left);untouched=snapshotDraft(draft,entries);
     if(left.length)keepAddressees(entries);
     else clearSentDraft(draft);
   };
@@ -18434,7 +18440,8 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       // Read the composer before the refusal pins the recipients below, which
       // advances the recipient revision and would make ownsDraft() false.
       const steerRefused=refused.filter(record=>record.steer);
-      const canQueue=steerRefused.length===1&&steerRefused[0].name===activeSession()&&ownsDraft();
+      const sentOnly=ownsDraft();
+      const canQueue=steerRefused.length===1&&steerRefused[0].name===activeSession()&&sentOnly;
       if(manageDraft&&explicit&&recipientsUnchanged()){
         promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
         keepAddressees(entries);
@@ -18447,7 +18454,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const protectNotes=Boolean(desktopPlan?.expanded&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
         markUnconfirmedSend(draft,unknown,steerTarget,[],null,protectNotes);
-        watchLateDelivery(attempt,draft,entries);
+        watchLateDelivery(attempt,draft,entries,sentOnly);
       }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
     }else if(manageDraft){
@@ -19474,7 +19481,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
       const planned=plannedFor(tab);
       return planned===null?'The quote and input do not fit. Not sent.':remoteTextRefusal(planned);
     };
-    const attempt={accepted:new Set(),settle:null};
+    const attempt={accepted:new Set(),settle:null},untouched=snapshotDraft(draft,entries);
     const localSend=records.length?sendPreparedPrompt(records,draft,makeCompose(tabs.map(tab=>tab.key)),
       stillValid,entries,true,documentQuote,null,{quiet:true,manageDraft:false,holdBusy:true,attempt}).catch(()=>
         records.map(record=>({name:record.name,status:'unknown',problem:'Local send stopped before its receipt was available'}))):[];
@@ -19492,9 +19499,10 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     const [localResults,remoteResults]=await Promise.all([localSend,remoteSend]);
     for(const result of localResults)if(result.status==='unknown'&&attempt.accepted.has(result.name))
       Object.assign(result,{status:'accepted',receipt:null});
+    const sentOnly=untouched();
     finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic),
       (readerReply?.version??0)===referenceVersion);
-    watchLateDelivery(attempt,draft,entries);
+    watchLateDelivery(attempt,draft,entries,sentOnly);
   }finally{
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }

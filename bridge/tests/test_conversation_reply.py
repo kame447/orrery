@@ -380,6 +380,45 @@ def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown,aft
     assert len(js(SUBMITS))==2
 
 
+@pytest.mark.parametrize('recipients', [[], ['ReviewFixture'], ['ReviewFixture','OtherFixture']], ids=['open', 'addressed', 'batch'])
+@pytest.mark.parametrize('added', ['text', 'reference', 'attachment'])
+def test_a_late_receipt_keeps_what_was_added_during_the_send(cockpit,added,recipients):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          window.late=[];send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            late.push(()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'}));return true};
+          promptRecipients.set("""+json.dumps(recipients)+""");promptInput.value='Review this';void sendPrompt()""")
+    wait('late.length===1')
+    if added=='text':
+        js("promptInput.value='Review this and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if added=='reference':
+        assert js("""readerReply.add({agent:'ReviewFixture',eventId:'quote',role:'assistant',ts:'',kind:'text',
+            text:'Added during the send',isCurrent:()=>true},()=>{})""")
+    if added=='attachment':
+        # Files cannot be added while a send waits, so add one beside the notice.
+        js("promptFiles.addPaths(['/fixture/note.txt'])")
+        assert js('promptFiles.entries.length')==0
+    kept=js('[promptInput.value,readerReply.hasReference,promptFiles.entries.length]')
+    js('slowTimers.shift()()')
+    # A reference added during a batch stops the sends that have not started.
+    if len(recipients)==2 and added!='reference':
+        wait('late.length===2')
+        js('slowTimers.shift()()')
+    wait('!promptBusy')
+    assert js('late.length')==(2 if len(recipients)==2 and added!='reference' else 1)
+    if added=='attachment':
+        js("promptFiles.addPaths(['/fixture/note.txt'])")
+        kept[2]=1
+    js('late.forEach(accept=>accept())')
+    assert js("promptUnconfirmed.hidden&&toastEl.textContent.endsWith('received the earlier prompt. Draft kept.')")
+    assert js('[promptInput.value,readerReply.hasReference,promptFiles.entries.length]')==kept
+    assert kept!=['Review this',False,0]
+
+
 def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):
     js,wait,client=ready(cockpit)
     two_agents(js)

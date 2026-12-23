@@ -272,7 +272,7 @@ def test_remote_attachment_terminates_claude_file_completion():
 def test_remote_send_freezes_the_reference_before_terminal_lookup():
     run_node(functions('sendRemoteTabPrompt', 'sendLivePrompt', 'relayRemoteBatch',
                        'relayRemotePrompt', 'finishLiveSend', constants=('NATIVE_QUEUE_PROGRAMS',)) + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{},tab={key:'Alpha@host-b',name:'Alpha',machine:'host-b',agent:{}};
     const activeRemoteSession=tab.key,remoteTabForParty=()=>tab,programForRecord=()=>'codex';
     const document={getElementById:()=>({})},promptCard={refresh:none},promptRecipients={close:none,set:none};
@@ -337,7 +337,7 @@ def test_live_send_keeps_unconfirmed_remote_draft_and_delivers_to_local_agent(re
     run_node(functions('nativeQueueText', 'remoteQueueRequest', 'sendLivePrompt', 'finishLiveSend',
                        'relayRemoteBatch', 'relayRemotePrompt', constants=('NATIVE_QUEUE_PROGRAMS',))
              + f"\nconst remoteState={json.dumps(remote_state)};\n" + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{}, tab={key:'Alpha@host-b',name:'Alpha',machine:'host-b',agent:{name:'Alpha'}};
     const promptInput={value:'Draft',readOnly:false};
     const toasts=[],unconfirmed=[],selections=[],keepAddressees=none;
@@ -385,7 +385,7 @@ def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None,
     run_node(functions('nativeQueueText', 'trackPrompt', 'clearSentDraft', 'sameSteerTarget',
                        'sendPreparedPrompt', constants=('NATIVE_QUEUE_PROGRAMS',))
              + f"\nconst {{status,lateReaderMount,recipientEdits,attachmentLoss,steer}}={scenario};\n" + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{}, flags=new Set(), events=[], clip={}, socket={}, keepAddressees=none;
     const target={session:'Fixture',paneId:'%1',pane:{meta:{sessionId:'$1'}},tmuxSessionId:'$1',
       incarnation:'old',socket};
@@ -500,7 +500,7 @@ def test_remote_tab_reference_guard_runs_before_the_remote_send(bypass_guard):
 @pytest.mark.parametrize('bypass_guard', [False, True], ids=['message', 'document-bypass'])
 def test_remote_only_live_send_reference_guard_runs_before_preflight(bypass_guard):
     run_node(functions('sendLivePrompt') + f"\nconst bypassGuard={json.dumps(bypass_guard)};\n" + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{};
     const party={name:'Alpha',isLocal:false,party_key:'v1:inst-b:3'};
     const tab={key:'Alpha@host-b',name:'Alpha',machine:'host-b',
@@ -598,7 +598,7 @@ def test_mixed_send_checks_all_recipients_for_quotes(is_document):
 
 def test_live_send_with_local_records_skips_the_remote_reference_recheck():
     run_node(functions('sendLivePrompt') + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{};
     const partyA={name:'Alpha',isLocal:false},partyB={name:'Beta',isLocal:false};
     const tabA={key:'Alpha@host-b',name:'Alpha',machine:'host-b',
@@ -632,7 +632,7 @@ def test_live_send_with_local_records_skips_the_remote_reference_recheck():
 
 def test_live_send_to_multiple_remote_agents_checks_the_selected_reference_conversation():
     run_node(functions('sendLivePrompt') + r"""
-    const watchLateDelivery=()=>{};
+    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{};
     const partyA={name:'Alpha',isLocal:false},partyB={name:'Beta',isLocal:false};
     const tabA={key:'Alpha@host-b',name:'Alpha',machine:'host-b',
