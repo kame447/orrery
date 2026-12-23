@@ -10,6 +10,7 @@
   ],
   "local": false,
   "permissions": [
+    "allow-paper-speech-enabled",
     "allow-paper-speech-open",
     "allow-paper-speech-next",
     "allow-paper-speech-cancel"

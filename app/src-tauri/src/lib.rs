@@ -1095,7 +1095,7 @@ fn spawn_backend_sidecar() -> Result<(), String> {
 #[cfg(not(windows))]
 fn spawn_app_backend_sidecar(_app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    if std::env::var("ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE").as_deref() == Ok("1") {
+    if paper_speech::switched_on() {
         use std::sync::Arc;
         let ingress = _app.try_state::<Arc<paper_reader_transport::NativePaperIngress>>()
             .ok_or("Paper Reader private channel unavailable")?;
@@ -1424,6 +1424,8 @@ pub fn run() {
         sticker_registration_token,
         sticker_sync,
         sticker_show,
+        #[cfg(target_os = "macos")]
+        paper_speech::paper_speech_enabled,
         #[cfg(target_os = "macos")]
         paper_speech::paper_speech_open,
         #[cfg(target_os = "macos")]

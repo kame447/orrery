@@ -26,6 +26,7 @@ fn main() {
     ];
     // Added to BASE_COMMANDS on macOS.
     const MACOS_COMMANDS: &[&str] = &[
+        "paper_speech_enabled",
         "paper_speech_open",
         "paper_speech_next",
         "paper_speech_cancel",

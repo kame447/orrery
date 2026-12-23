@@ -71,6 +71,15 @@ fn allowed_origin(label: &str, url: &str) -> bool {
     label == "main" && url == crate::BACKEND_URL
 }
 
+fn is_on(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+/// Whether this app was started with reading aloud switched on.
+pub(crate) fn switched_on() -> bool {
+    is_on(std::env::var("ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE").ok().as_deref())
+}
+
 fn allowed_window(window: &WebviewWindow) -> bool {
     window.url().ok().is_some_and(|url| allowed_origin(window.label(), url.as_str()))
 }
@@ -131,6 +140,13 @@ fn opened_response(id: JobId, page: u32, page_count: u32, skipped: bool, page_in
         return None;
     }
     Some(json!({ "kind": "opened", "jobId": id.to_wire(), "page": page, "pageCount": page_count, "skipped": skipped }))
+}
+
+/// Only on or off, so that the cockpit can keep the button and say why reading
+/// is not ready, or show nothing at all.
+#[tauri::command]
+pub(crate) fn paper_speech_enabled(window: WebviewWindow) -> bool {
+    allowed_window(&window) && switched_on()
 }
 
 #[tauri::command]
@@ -267,6 +283,14 @@ mod tests {
             let error = opening.run().err().expect("no helper to run");
             assert_eq!(error, Error::Worker(WorkerError::Unavailable));
             assert_eq!(open_blocked(Some(error)), json!({ "kind":"blocked", "reason":"unavailable" }));
+        }
+    }
+
+    #[test]
+    fn paper_reading_is_off_unless_the_switch_is_exactly_one() {
+        assert!(is_on(Some("1")));
+        for value in [None, Some(""), Some("0"), Some("true"), Some("1 ")] {
+            assert!(!is_on(value), "{value:?}");
         }
     }
 

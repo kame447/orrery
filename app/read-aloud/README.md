@@ -33,4 +33,7 @@ This puts both helpers in `Contents/MacOS/` and their notices in `Contents/Resou
 when it starts with `ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE=1`, and the cockpit has no control for reading aloud yet. An app
 without the helpers answers that reading aloud is unavailable.
 
+Adding the helpers has been checked only on a Mac with Apple silicon. With developer tools that lack the libraries for
+Intel, the build of the desktop sticker helper stops.
+
 See [NOTICE.md](NOTICE.md) for licenses.
