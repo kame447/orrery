@@ -911,7 +911,7 @@ async def test_agy_slow_paste_and_enter_have_separate_desktop_deadlines(monkeypa
     monkeypatch.setattr(bridge, '_write_master', write)
     diagnostics = {}
     if bounded:
-        result = await bridge._composer_effect('%1', text, proof=None, deadline=105, diagnostics=diagnostics)
+        result = await bridge._composer_effect('%1', text, deadline=105, diagnostics=diagnostics)
         assert result == 'unknown'
         assert not entered  # An external deadline is never extended.
     else:
