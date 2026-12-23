@@ -1284,6 +1284,9 @@
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
   .prompt-footer:has(#voiceDock:not([hidden])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
+  /* The hidden actions also hold the expand button. Keep its room (button, margin
+     and gap) so Stop stays where it is. */
+  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand:not([hidden])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
     #voiceDock:not([hidden]):has(#voiceSession:not([hidden])) + .prompt-send-actions{margin-left:0}
   }
