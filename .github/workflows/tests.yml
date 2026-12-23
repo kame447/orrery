@@ -213,6 +213,60 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  # Keys must not reach a screen that changed, or be sent twice. These checks
+  # need tmux 3.8, newer than the runner's, so build the official release.
+  submission-guards:
+    name: Send-safety regressions (tmux 3.8)
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TMUX_VERSION: '3.8'
+      TMUX_SHA256: e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tmux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libncurses-dev bison
+      - name: Restore the built tmux
+        id: tmux-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tmux-pinned
+          key: tmux-ubuntu-24.04-${{ env.TMUX_VERSION }}-${{ env.TMUX_SHA256 }}
+      - name: Build the pinned tmux release
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="tmux-$TMUX_VERSION.tar.gz"
+          curl -sSfLO "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/$archive"
+          echo "$TMUX_SHA256  $archive" | sha256sum -c -
+          tar xzf "$archive"
+          cd "tmux-$TMUX_VERSION"
+          ./configure --prefix="$HOME/tmux-pinned"
+          make -j"$(nproc)"
+          make install
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio
+      - name: Run the send-safety tests
+        working-directory: bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tmux-pinned/bin:$PATH"
+          test "$(tmux -V)" = "tmux $TMUX_VERSION"
+          python ../scripts/ci_submission_guards.py "$RUNNER_TEMP/submission-guards.xml"
+
   supplemental:
     needs: plan
     if: ${{ !cancelled() }}
@@ -428,7 +482,7 @@ jobs:
           retention-days: 7
 
   tests:
-    needs: [plan, bridge-shards, reader-browser, supplemental]
+    needs: [plan, bridge-shards, reader-browser, submission-guards, supplemental]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -527,6 +581,7 @@ jobs:
         env:
           SHARDS_RESULT: ${{ needs.bridge-shards.result }}
           READER_RESULT: ${{ needs.reader-browser.result }}
+          SUBMISSION_RESULT: ${{ needs.submission-guards.result }}
           SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
           MODE: ${{ steps.scope.outputs.mode }}
           SCOPE: ${{ steps.scope.outputs.scope }}
@@ -554,7 +609,9 @@ jobs:
           if [[ "$MODE" == selected ]]; then
             test "$SHARDS_RESULT" = skipped
             test "$READER_RESULT" = skipped
+            test "$SUBMISSION_RESULT" = skipped
           else
             test "$SHARDS_RESULT" = success
             test "$READER_RESULT" = success
+            test "$SUBMISSION_RESULT" = success
           fi
