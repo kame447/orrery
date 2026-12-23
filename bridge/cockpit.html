@@ -822,11 +822,15 @@
   .agent-detail-notify-status{color:var(--ink-dim);font:10px var(--mono)}
   .agent-detail-notify-help{display:block;margin-top:6px;color:var(--ink-dim);font:10px var(--mono)}
   .agent-detail-notify-row{margin-top:6px;color:var(--ink);font:11px var(--mono)}
-  .agent-detail-notify-row button{flex:none;min-width:40px;padding:3px 7px;border:1px solid var(--hair);
+  .agent-detail-notify-row button,.agent-detail-effort-reservation button{flex:none;min-width:40px;padding:3px 7px;border:1px solid var(--hair);
     border-radius:6px;color:var(--ink-dim);background:var(--panel);font:10px var(--mono);cursor:pointer}
   .agent-detail-notify-row button[aria-pressed="true"]{color:var(--amber);border-color:var(--amber)}
   .agent-detail-notify-row button[aria-disabled="true"]{opacity:.65;cursor:default}
-  .agent-detail-notify-row button:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
+  .agent-detail-notify-row button:focus-visible,.agent-detail-effort-reservation button:focus-visible{outline:1px solid var(--amber);outline-offset:2px}
+  /* A held change: its own line under the effort row, text in the value column. */
+  .agent-detail-effort-reservation{flex:1 0 100%;font-family:var(--rail-sans)}
+  .agent-detail-effort-reservation button{margin-inline-start:6px}
+  .agent-detail-effort-reservation button:hover{background:var(--rail-selection);color:var(--amber)}
   .agent-detail-observed{
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
     border-color:var(--hair);background:var(--panel-2);
@@ -897,7 +901,7 @@
   .agent-detail[data-mini-dock] .agent-detail-meta + .agent-detail-permissions{border-top:1px solid var(--hair)}
   /* The effort row has only an icon in the label column; give its control
      the rest of the narrow dock so the compact slider cannot overflow. */
-  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort{
+  .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > :is(.agent-detail-effort,.agent-detail-effort-reservation){
     grid-template-columns:auto minmax(0,1fr);
   }
   .agent-detail[data-mini-dock] :is(.agent-detail-meta,.agent-detail-permissions) > .agent-detail-effort .effort-orbit{min-width:0}
@@ -10274,6 +10278,9 @@ function agentDetailModel(a,homeDir,hiddenChildren=[],api=null,busy=false,pendin
     efforts:Array.isArray(a.efforts)&&a.efforts.length?a.efforts:null,
     effort_default:text(a.effort_default),effort_live:a.effort_live===true,
     effort_source:text(a.effort_source),session_action_revision:a.session_action_revision,
+    effort_reservation:['reserved','sent','failed','cancelled','unconfirmed'].includes(a.effort_reservation?.state)
+      &&text(a.effort_reservation.value)?{value:a.effort_reservation.value,state:a.effort_reservation.state,
+        error:text(a.effort_reservation.error)}:null,
     decode_tps:Number.isFinite(a.decode_tps)&&a.decode_tps>0?a.decode_tps:null,
     decode_avg_tps:Number.isFinite(a.decode_avg_tps)?a.decode_avg_tps:null,
     decode_source:text(a.decode_source),decode_at:Number.isFinite(a.decode_at)?a.decode_at:null,
@@ -10533,6 +10540,18 @@ async function startDesktopNotify(){
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
 }
+/* A requested level is shown apart from the slider, which keeps the observed one. */
+function agentDetailEffortReservation(detail){
+  const reservation=detail.effort_reservation;
+  if(!reservation)return'';
+  const {value,state,error}=reservation;
+  const message=state==='reserved'?`${value} reserved for the next prompt`
+    :state==='sent'?`${value} sent, not confirmed yet`
+    :`${value} ${state==='cancelled'?'cancelled':state==='failed'?'not applied':'not confirmed'}${error?': '+error:''}`;
+  return `<div class="agent-detail-item agent-detail-effort-reservation" role="status">
+    <span class="agent-detail-icon" aria-hidden="true"></span><span class="agent-detail-value">${esc(message)}${state==='reserved'
+      ?' <button type="button" data-effort-withdraw>Cancel</button>':''}</span></div>`;
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -10563,8 +10582,9 @@ function agentDetailHTML(detail,mini=false){
       title="${esc('Effort'+(detail.effort?': '+detail.effort:'')+(detail.effort_source&&detail.effort_source!=='unknown'?' · '+detail.effort_source:''))}">
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
+    const reservation=agentDetailEffortReservation(detail);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+reservation+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10592,7 +10612,8 @@ function agentDetailHTML(detail,mini=false){
     decodeRow=agentDetailItem('decode',title,
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
-  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
+  const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow
+    +agentDetailEffortReservation(detail)+decodeRow;
   return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
@@ -11039,6 +11060,11 @@ agentDetail.addEventListener('click',event=>{
     if(name)void saveDesktopNotify(name,notify.dataset.desktopNotify);
     return;
   }
+  if(event.target.closest('[data-effort-withdraw]')){
+    const name=detailAnchor?.dataset.agent;
+    if(name)void commitEffort(name,null);
+    return;
+  }
   const button=event.target.closest('[data-computer],[data-browser]');
   const peer=detailAnchor?.__ocPeerModel||null;
   const a=peer?null:currentAgentNamed(detailAnchor?.dataset.agent);
@@ -11471,6 +11497,9 @@ function effortController(agent){
     effortControllers.set(agent.name,state);
   }
   state.levels=info.levels;state.fallback=info.fallback;state.live=info.live;state.source=info.source;
+  // A snapshot taken before the reservation must not clear it at once.
+  if(agent.effort_reservation?.state==='reserved')state.reserved=true;
+  else if(now>(state.reservedUntil||0))state.reserved=false;
   // An older roster snapshot can arrive after a successful command. Only
   // ignore the previous value, for this launch, until confirmation or expiry.
   if(state.awaiting && state.awaiting.revision===agent.session_action_revision
@@ -11507,7 +11536,7 @@ function mountEffort(host,agent,compact){
   const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
     compact,disabled:!state.live,reason:effortReason(state),unobserved:state.unobserved,
     onChange:value=>{state.value=value;state.unobserved=false;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
-    onCommit:value=>commitEffort(state.name,value)});
+    onCommit:(value,repeat)=>commitEffort(state.name,value,repeat)});
   if(!view)return null;
   view.host=host;state.views.add(view);
   return view;
@@ -11517,7 +11546,7 @@ function effortExpected(agent){
     'created','running','category','program','session_action_revision'];
   return Object.fromEntries(fields.filter(field=>agent[field]!==undefined).map(field=>[field,agent[field]]));
 }
-async function commitEffort(name,value){
+async function commitEffort(name,value,repeat=false){
   const state=effortControllers.get(name);
   const peer=state?.peer||null;
   const agent=peer?null:currentAgentNamed(name);
@@ -11525,7 +11554,10 @@ async function commitEffort(name,value){
   // The slider preview (state.value) has already changed in onChange. Send
   // only when the release value differs from the last requested value, so a
   // drag sends once and a pending value can be reverted.
-  if(value===state.requested&&!state.requestedUnobserved)return;
+  // While a change is reserved, choosing the current value withdraws it.
+  // Without one, confirming the shown value again (repeat) sends nothing.
+  if(repeat&&!state.reserved)return;
+  if(value===state.requested&&!state.requestedUnobserved&&!state.reserved)return;
   const previous=state.requested,previousUnobserved=state.requestedUnobserved;
   const remaining=(state.retryAt||0)-performance.now();
   if(remaining>0){
@@ -11547,13 +11579,17 @@ async function commitEffort(name,value){
       result=await postBulkAgentAction('session-action',{
         session:name,action:'effort',value,api,expected:effortExpected(agent)});
     }
-    state.value=result.value??value;state.unobserved=false;
-    state.requested=state.value;state.requestedUnobserved=false;
-    state.awaiting=result.pending===true&&!peer
+    // Telemetry tracks this request until the agent shows it: keep the observed level.
+    const tracked=result.tracked===true||result.cancelled===true;
+    state.reserved=result.reserved===true;
+    state.reservedUntil=state.reserved?performance.now()+20000:0;
+    state.value=tracked?previous:result.value??value;state.unobserved=tracked&&previousUnobserved;
+    state.requested=state.value;state.requestedUnobserved=state.unobserved;
+    state.awaiting=result.pending===true&&!peer&&!tracked
       ?{before:previous,beforeUnobserved:previousUnobserved,
         revision:agent.session_action_revision,until:performance.now()+20000}:null;
     if(state.awaiting)state.editingUntil=0;
-    if(result.pending===true){
+    if(result.pending===true&&!tracked){
       // Keep the chosen value on the slider until the plugin acknowledges it.
       state.source='pending';
     }
@@ -11561,7 +11597,9 @@ async function commitEffort(name,value){
     const label=OrreryDemo.mask(name);
     const effective=result.value??null;
     const choice=effective!==null?effective:'adapter default';
-    showToast(`${label}: effort change requested (${choice}). Not yet confirmed.`,false);
+    showToast(result.cancelled===true?`${label}: effort reservation cancelled.`
+      :result.reserved===true?`${label}: ${choice} reserved. Applied at the next prompt.`
+      :`${label}: effort change requested (${choice}). Not yet confirmed.`,false);
   }catch(error){
     if(error?.retryMs>0)state.retryAt=performance.now()+error.retryMs;
     state.value=previous;state.unobserved=previousUnobserved;

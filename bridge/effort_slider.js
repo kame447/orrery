@@ -68,7 +68,11 @@ window.EffortSlider={
       document.removeEventListener('pointerup',release);
       document.removeEventListener('pointercancel',release);
     };
+    // The native change event is silent when a gesture ends where it began,
+    // which is how a person takes back a change that is still only reserved.
+    let pressed=null;
     input.addEventListener('pointerdown',()=>{
+      pressed=input.value;
       dragging(true);
       document.addEventListener('pointerup',release);
       document.addEventListener('pointercancel',release);
@@ -76,15 +80,18 @@ window.EffortSlider={
     input.addEventListener('pointerup',()=>{
       release();
       if(control.hasAttribute('data-effort-cancelled'))return;
+      const unchanged=pressed===input.value;pressed=null;
       if(selected===null){choose();if(onCommit)onCommit(selected);}
+      else if(unchanged&&onCommit)onCommit(selected,true);
     });
     input.addEventListener('pointercancel',release);
     // A click or Enter on the current default detent changes the UI to an
     // explicit value without a native change event; commit that once.
     input.addEventListener('keydown',event=>{
       if(control.hasAttribute('data-effort-cancelled'))return;
-      if(selected===null&&['Enter',' '].includes(event.key)&&!event.metaKey&&!event.ctrlKey){
-        event.preventDefault();choose();if(onCommit)onCommit(selected);
+      if(['Enter',' '].includes(event.key)&&!event.metaKey&&!event.ctrlKey){
+        event.preventDefault();
+        const repeat=selected!==null;choose();if(onCommit)onCommit(selected,repeat);
       }
     });
     reset.addEventListener('click',()=>{
