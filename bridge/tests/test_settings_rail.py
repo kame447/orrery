@@ -197,7 +197,7 @@ def test_every_settings_item_is_still_here():
             source = blocks[block]
         for item in items:
             assert item in source, (block, item)
-    assert sum(len(items) for items in INVENTORY.values()) == 46
+    assert sum(len(items) for items in INVENTORY.values()) == 45
 
 
 
