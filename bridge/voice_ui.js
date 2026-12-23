@@ -22,9 +22,43 @@
   const setup=el('Setup');
   let live=null;
   const auto=el('Auto');
+  const sensitivityKey='oc-voice-sensitivity',sensitivity=el('Sensitivity');
+  function setSensitivity(value){
+    // The next clip reads this value. Never reset a pending detection.
+    sensitivity.value=value==='low'||value==='high'?value:'standard';
+  }
+  try{setSensitivity(localStorage.getItem(sensitivityKey));}catch{setSensitivity('standard');}
+  sensitivity.onchange=()=>{
+    setSensitivity(sensitivity.value);
+    try{localStorage.setItem(sensitivityKey,sensitivity.value);}catch{}
+  };
   const machineKey='oc-voice-machine',machine=el('Machine'),availability=el('Availability');
-  let destination='';
+  const modelKey='oc-voice-model',modelSelect=el('Model'),modelHelp=el('ModelHelp');
+  const modelHelpLocal='Auto uses Kanaria for JA and Whisper otherwise. Kanaria runs on CPU for JA only; EN and Auto use Whisper.';
+  const modelHelpRemote='This machine only; remote peers use Auto.';
+  let destination='',modelChoice='auto';
   try{destination=localStorage.getItem(machineKey)||'';}catch{}
+  try{
+    const savedModel=localStorage.getItem(modelKey);
+    if(savedModel==='whisper'||savedModel==='kanaria')modelChoice=savedModel;
+  }catch{}
+  function syncModelControl(){
+    if(!modelSelect)return;
+    const remote=Boolean(destination);
+    modelSelect.disabled=remote;
+    if(modelHelp)modelHelp.textContent=remote?modelHelpRemote:modelHelpLocal;
+  }
+  if(modelSelect){
+    modelSelect.value=modelChoice;
+    syncModelControl();
+    modelSelect.onchange=()=>{
+      const next=modelSelect.value==='whisper'||modelSelect.value==='kanaria'?modelSelect.value:'auto';
+      if(next===modelChoice)return;
+      if(live||!setup.hidden)close();
+      modelChoice=next;
+      try{localStorage.setItem(modelKey,modelChoice);}catch{}
+    };
+  }
 
   function voiceURL(name,action){
     return 'ws://'+location.host+'/telemetry/peer-relay/'+encodeURIComponent(name)+'/voice/'+action;
@@ -87,6 +121,7 @@
     if(value===destination)return;
     if(live||!setup.hidden)close();
     destination=value;
+    syncModelControl();
   }
   machine.onchange=()=>{
     switchMachine(machine.value);
@@ -94,6 +129,7 @@
     void refreshMachines();
   };
   window.addEventListener('storage',event=>{
+    if(event.key===sensitivityKey||event.key===null)setSensitivity(event.newValue);
     if(event.key===machineKey||event.key===null){
       switchMachine(event.newValue||'');
       if(document.getElementById('settingsPopover')?.matches?.(':popover-open'))void refreshMachines();
@@ -151,6 +187,10 @@
     const sections=[
       ['JA / EN transcription · '+info.profile,info.repo+' · '+size+' GB · '+info.license],
       ['Hugging Face revision',info.revision],
+      ...(info.japanese?[['JA transcription · '+info.profile,
+        info.japanese.repo+' · '+(info.japanese.size/1e9).toFixed(3)+' GB · '+info.japanese.license+'\n'+info.japanese.revision+'\n'+info.japanese.model
+        +(info.japanese.packages?'\n'+info.japanese.packages.join(' · '):'')
+        +(info.japanese.venv?'\n'+info.japanese.venv:'')]]:[]),
       ...(info.speech||[]).map(m=>[m.name+' · '+m.purpose,
         (m.size/1e6).toFixed(2)+' MB · '+m.license+'\n'+m.repo+'\n'+m.revision+'\n'+m.path]),
       ...(info.english?[['English speech · '+info.english.join(' · '),info.english_env]]:[]),
@@ -177,6 +217,7 @@
     el('Proceed').hidden=false;
     if(live)el('Note').after(infoButton);
     el('Proceed').textContent=live?'Install & Start':'Restart on CPU';
+    el('Cancel').textContent=live?.optionalInstall?'Skip & use Whisper':'Cancel';
     el('Note').textContent=note;
     el('Session').hidden=true;
     dock.hidden=setup.hidden=false;
@@ -186,17 +227,27 @@
   function dismiss(){
     if(setup.hidden)return;
     el('State').append(infoButton);
+    el('Cancel').textContent='Cancel';
     setup.hidden=true;
     el('Session').hidden=false;
     dock.hidden=!live;
   }
 
-  el('Cancel').onclick=()=>{if(live?.talk)mode(live);else if(live?.playback)setPlayback(live,false);else close();(live?stop:start).focus();};
+  el('Cancel').onclick=()=>{
+    if(live?.optionalInstall){
+      live.optionalInstall=false;
+      dismiss();
+      display('Loading models');
+      live.ws.send('skip_install');
+    }else if(live?.talk)mode(live);else if(live?.playback)setPlayback(live,false);else close();
+    (live?stop:start).focus();
+  };
   el('Proceed').onclick=()=>{
     if(setup.hidden||el('Proceed').hidden)return;
     dismiss();
     (live?stop:start).focus();
     if(!live)return begin(true);
+    live.optionalInstall=false;
     display('Preparing voice setup');
     live.ws.send(live.preparing?'tts:install':'install');
   };
@@ -237,6 +288,7 @@
     el('Status').toggleAttribute('data-long',state.length>9);
     el('Caption').textContent=OrreryDemo.mask(text);
     speaking=state==='Speaking';
+    el('ManualStop').hidden=!speaking||live?.aec!==false;
     play.hidden=!!live?.talk||speaking||!live?.ready;
     dock.toggleAttribute('data-speaking',speaking);
     const label=speaking?'Interrupt reply':state==='Listening'?'Stop listening':'Stop voice';
@@ -514,7 +566,7 @@
       display('Speaking');
       source.start();
       playbackMeter(session,source);
-      session.node.port.postMessage({generation:session.generation,mode:session.aec?'monitor':'peak',clip:++speech.clip});
+      session.node.port.postMessage({generation:session.generation,mode:session.aec?'monitor':'peak',sensitivity:sensitivity.value,clip:++speech.clip});
     }catch{
       if(session.speech===speech&&live===session)fallback(session,'Playback unavailable · Dictation');
     }
@@ -1002,8 +1054,13 @@
       stage='worklet';
       const node=session.node=new AudioWorkletNode(context,'voice-capture');
       stage='connection';
+      const params=new URLSearchParams();
+      if(cpu)params.set('profile','CPU-Light');
+      if(modelChoice!=='auto')params.set('model',modelChoice);
+      if(language!=='auto')params.set('language',language);
+      const query=params.toString();
       const ws=session.ws=new WebSocket(session.machine?voiceURL(session.machine,'ws'):
-        'ws://'+location.host+'/voice/ws'+(cpu?'?profile=CPU-Light':''));
+        'ws://'+location.host+'/voice/ws'+(query?'?'+query:''));
       function unavailable(reason){
         if(live!==session)return;
         if(!session.machine)return close(reason);
@@ -1035,7 +1092,10 @@
         if(event.progress||event.install){
           clearTimeout(session.deadline);
           session.deadline=setTimeout(timeout,event.install?300000:1800000);
-          if(event.install)showSetup('Install '+el('Profile').textContent+' voice · ~'+event.install);
+          if(event.install){
+            session.optionalInstall=event.optional===true;
+            showSetup((event.optional?'Install Kanaria (JA) · ~':'Install '+el('Profile').textContent+' voice · ~')+event.install);
+          }
           else display(event.progress);
         }
         if(event.restart_cpu){
@@ -1182,7 +1242,7 @@
     }
     if((live||!setup.hidden)&&event.key==='Escape'){
       event.preventDefault();event.stopImmediatePropagation();
-      if(!options.hidden)setMenu(false,true);else if(!setup.hidden)el('Cancel').click();else if(live?.speech||live?.confirming)interrupt(live);else close();
+      if(!options.hidden)setMenu(false,true);else if(!setup.hidden){if(live?.optionalInstall)close();else el('Cancel').click();}else if(live?.speech||live?.confirming)interrupt(live);else close();
     }
   },true);
   window.addEventListener('pagehide',()=>close());

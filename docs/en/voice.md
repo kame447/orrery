@@ -10,7 +10,7 @@
 ## Try a draft first
 
 1. Open cockpit in the desktop app or a browser. Click the **microphone** in the composer. Allow microphone access if your browser or operating system asks.
-2. If a download estimate appears, click **Install & Start**. Allow about 800 MB for CPU-Light, 2.5 GB for MLX or 4 GB for CUDA. This step disappears once recognition is installed.
+2. If a download estimate appears, click **Install & Start**. Allow about 800 MB for CPU-Light (+350 MB with Kanaria for JA), 2.5 GB for MLX or 4 GB for CUDA. This step disappears once recognition is installed.
 3. When the composer shows **Listening**, say “Summarize today’s changes in three points” and pause for about a second. The text appears at the end of your draft. Speak again to add more.
 4. Click **■** on the far right to stop listening. Your draft and recipients stay in place. Check both and press **Enter** to send, or delete the draft if you were just testing.
 
@@ -47,6 +47,8 @@ On desktop, use the **square (■) at the far right** of the composer.
 
 During playback you can also click the waveform or press **Esc** to interrupt. You can speak over the reply if your browser confirms echo cancellation is active. To make sure your next question is heard, interrupt manually and wait for Listening before speaking.
 
+To adjust how loudly you need to speak to interrupt a reply, open **Settings → Voice → Interruption sensitivity**. The default is **Standard**. Choose **High** to interrupt with a softer voice or **Low** if playback pauses when you’re silent. Each browser remembers its own setting. Changes during playback take effect on the next audio clip.
+
 To decline installation, click **Cancel**. Once progress appears, click **■** to interrupt setup. Click the microphone to try again.
 
 ## Process speech on another computer
@@ -54,8 +56,8 @@ To decline installation, click **Cancel**. Once progress appears, click **■** 
 For example, you can speak into a laptop and run recognition and speech synthesis on a GPU computer. **Voice machine** selects where speech is processed. You still choose the agent in the composer.
 
 1. Update both cockpits, the local Telemetry dashboard and the other computer’s Peer Mail service to versions supporting voice relay. The existing Peer Mail connection works without extra ports or phone access.
-2. On the other computer, select **Settings → Orrery → Voice machine → This machine**. Complete microphone setup and, if needed, speaker setup as above. Close voice and leave cockpit running.
-3. On your computer, open **Settings → Orrery → Voice machine** and select the paired computer. Check the installation status of the recognition profile and **Speech** (playback), then click the microphone.
+2. On the other computer, select **Settings → Voice → Voice machine → This machine**. Complete microphone setup and, if needed, speaker setup as above. Close voice and leave cockpit running.
+3. On your computer, open **Settings → Voice → Voice machine** and select the paired computer. Check the installation status of the recognition profile and **Speech** (playback), then click the microphone.
 
 Switching computers ends the current voice session. Each browser remembers its selection. Voice won’t install models remotely or switch back automatically. To process speech locally again, select the default **This machine**.
 
@@ -63,7 +65,7 @@ Switching computers ends the current voice session. Each browser remembers its s
 
 1. Set up recognition and playback in cockpit first, then close desktop voice. [Connect your phone over HTTPS](mobile.md) and open the conversation in Reader.
 2. Tap the **microphone** and grant access. When **Starting** changes to **Ready**, speak. You start in Dictation, which adds text to your draft.
-3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×.
+3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×. If the browser confirms echo cancellation is active, you can also adjust **Voice details → Interruption sensitivity**.
 4. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. Hiding the page also ends the session.
 
 ## Troubleshooting
@@ -99,7 +101,7 @@ Converse stays in Listening after a temporary refusal or an unconfirmed submissi
 
 With confirmed echo cancellation, the browser monitors microphone levels locally only while audio plays. Monitoring pauses during synthesis, decoding and gaps between sentences. Playback stops when at least 10 of the last 12 samples of 20 ms each exceed the threshold, including the first and last. After allowing 100 ms for echo to decay, the browser requires at least 80 ms of speech in the next 120 ms before forwarding up to 360 ms of audio preceding detection and the subsequent audio for recognition. Otherwise it discards the buffer. Prolonged echoes or loud background noise can still trigger false positives.
 
-One window per backend can use voice. After setup, disconnecting or spending five minutes without speech or replies ends the worker. With voice off there is no voice process or polling. Downloaded models remain on disk.
+One window per backend can use voice. When recognition is installed, the backend keeps one lightweight standby worker without loaded model weights. Disconnecting or spending thirty minutes without speech or replies unloads the weights and returns the worker to standby (stopping when the backend exits). With voice off there is no microphone capture or polling. Downloaded models remain on disk.
 
 </details>
 
@@ -138,6 +140,11 @@ On This machine, click ⓘ before installation or during use to check locations 
 | MLX | `mlx-community/whisper-large-v3-turbo` · `a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb` | 1.614 GB | Whisper MIT · conversion unspecified | `mlx-whisper==0.4.3`, `numpy==2.2.6` |
 | CUDA | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` · `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf` | 1.622 GB | MIT | `faster-whisper==1.2.1`, `numpy==2.2.6`, `nvidia-cublas-cu12==12.9.3.13`, `nvidia-cudnn-cu12==9.29.0.40` |
 | CPU-Light | `Systran/faster-whisper-small` · `536b0662742c02347bc0e980a01041f333bce120` | 0.486 GB | MIT | `faster-whisper==1.2.1`, `numpy==2.2.6` |
+| Kanaria (JA) | `Parakeet-Inc/kanaria` · `3aa46a13011f357e7acb029e1ab0b4fa0986036a` | 0.287 GB | Apache-2.0 (ModernBERT-Ja-70M: MIT) | `sherpa-onnx==2.0.4`, `numpy==2.2.6` |
+
+On all profiles (MLX, CUDA and CPU-Light), the default (`Auto`) model uses Kanaria (q8, `sherpa-onnx`) in a private `venv-Kanaria-*` environment (about 350 MB) whenever the recognition language is **JA**. English acronyms are written in katakana and numbers in kanji numerals. **EN** and **Auto** continue to use each profile’s Whisper model, and switching applies from the next utterance (a 1.5 s continuation keeps the original language). Without Kanaria, opening voice with **JA** selected offers an optional install (about 350 MB; **Skip & use Whisper** declines and remembers the choice). If Kanaria is missing, invalid or fails, recognition falls back immediately to the profile’s Whisper model without downloading. Switching to **JA** while voice is open does not ask; it stays on Whisper until you open voice again.
+
+In **Settings → Voice → Voice recognition model**, choose `Auto` (default), `Whisper` or `Kanaria (JA)` (saved per browser, This machine only; disabled on remote peers, which use Auto). Choose `Whisper` to keep using Whisper for **JA** as well.
 
 Python 3.14 and later use `numpy==2.3.5`. Apple Silicon selects MLX. Linux or WSL2 with an NVIDIA GPU of at least 4 GB selects CUDA. Other systems use CPU-Light. On WSL2 grant microphone access to the Windows browser. CUDA library paths apply only to the voice process.
 
@@ -150,11 +157,13 @@ python3 bridge/voice_profiles.py install
 python3 bridge/voice_profiles.py install --profile CPU-Light
 ```
 
+By default the manual `install` also downloads the Japanese Kanaria model. Add `--model whisper` to skip it.
+
 Use the same base Python interpreter as the backend. If a patch upgrade or another change replaces it, close voice, remove only the private environment shown in ⓘ and reinstall with the updated Python. Keep the cached model.
 
 Setup looks for uv on PATH and then at `~/.local/bin/uv`. When creating a private environment, setup downloads fresh packages to avoid inheriting write permissions from the shared uv cache. Existing verified environments are reused. If uv is unavailable, setup uses standard venv and pip, which require ensurepip in the base Python installation. If environment creation fails, check the cockpit backend log for `[orrery voice setup]`.
 
-Environments live under `~/.cache/orrery/voice/venv-<profile>-<Python version>-<spec hash>` and models under `~/.cache/orrery/voice/<profile>`. Before running the interpreter, setup checks ownership and permissions, the Python binary and configuration, library contents, direct package versions, model revision and hashes. Invalid environments remain untouched. A changed package specification creates a separate environment and leaves earlier versions in place. To uninstall, close voice and remove the two directories shown in ⓘ using your file manager.
+Environments live under `~/.cache/orrery/voice/venv-<profile>-<Python version>-<spec hash>` and models under `~/.cache/orrery/voice/<profile>` (plus `~/.cache/orrery/voice/Kanaria` for CPU-Light Japanese). At startup, setup checks ownership and permissions, the Python binary and configuration, library contents, direct package versions, model revision and hashes in full, keeping the verified snapshot inside the standby worker. Before loading weights for each session, the worker checks that nothing changed; any change or missing file terminates the worker without loading so the next start runs full verification again. Invalid environments remain untouched. A changed package specification creates a separate environment and leaves earlier versions in place. To uninstall, close voice and remove the directories shown in ⓘ (including `Kanaria` for CPU-Light) using your file manager.
 
 During setup, each progress update allows up to 30 minutes for the next step. The CLI allows 30 minutes for the entire installation. Cancelling can leave a `.partial` directory. Retrying creates a fresh directory. Stop all sessions and installers before removing unwanted older versions or interrupted downloads.
 

@@ -445,6 +445,11 @@ def test_direct_toggles_and_startup_cleanup(stall):
     if(mode==='blocked-lang')global.localStorage.getItem=()=>{throw Error('denied')};
     if(code!=='auto')saved.set('oc-voice-language',code);
     require('./voice_ui.js');
+    assert.equal(get('voiceSensitivity').value,'standard');
+    get('voiceSensitivity').value='high';
+    get('voiceSensitivity').onchange();
+    assert.equal(saved.get('oc-voice-sensitivity'),'high');
+    saved.delete('oc-voice-sensitivity');
     const click=name=>get('voice'+name).onclick({stopPropagation(){}});
     get('voiceSetup').hidden=true;
     click('Start');
@@ -719,6 +724,18 @@ def test_direct_toggles_and_startup_cleanup(stall):
           await new Promise(setImmediate);
           assert.equal(get('voiceCaption').textContent,'');
           assert.equal(get('voiceStatus').textContent,'Speaking');
+          if(route==='party')assert.equal(get('voiceManualStop').hidden,false);
+          if(route==='tab'){
+            const send=processor.port.postMessage;
+            processor.port.postMessage=data=>{
+              if(data.detected){
+                get('voiceSensitivity').value='low';
+                get('voiceSensitivity').onchange();
+                assert.equal(processor.mode,'pending');
+              }
+              send(data);
+            };
+          }
           if(route==='mail'||route==='before'||route==='legacy_instance'||route==='legacy_instance_demo'){
             feed(10);
             source.onended();
@@ -1064,7 +1081,7 @@ def test_private_install_and_manifest(tmp_path, monkeypatch, profile):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
     assert voice_profiles.provision(profile, True)
     voice_profiles.main(["install", "--profile", profile])
-    assert calls == [profile]
+    assert calls == [profile, voice_profiles.KANARIA]
     folder = voice_setup.environment(root, profile)
     folder.chmod(0o755)
     with pytest.raises(voice_setup.UnsafeEnvironment):
@@ -1297,7 +1314,8 @@ def test_cpu_restart_is_explicit(monkeypatch, profile, stage):
         if stage == "unsafe":
             raise voice_profiles.UnsafeCache()
         raise MemoryError
-    monkeypatch.setattr(voice_profiles, "recognizer", broken if stage == "load" else lambda _: broken)
+    monkeypatch.setattr(voice_profiles, "recognizer", broken if stage == "load" else lambda *_: broken)
+    monkeypatch.setattr(voice_profiles, "_verified_snapshot", lambda _: ((), b""))
     if stage == "unsafe":
         with pytest.raises(voice_profiles.UnsafeCache):
             voice_profiles.worker(profile)
@@ -1362,7 +1380,7 @@ def test_first_probe_cpu_restart(monkeypatch, tmp_path, profile, failure):
         return run([sys.executable, "-I", "-S", "-c", stub + command[-1]],
                    stderr=subprocess.DEVNULL, **kwargs)
 
-    def provision(selected, interactive):
+    def provision(selected, interactive, *_, remote=False, language="auto"):
         if failure == "verification":
             raise voice_setup.UnsafeEnvironment("Invalid virtual environment base")
         if failure == "installer":
@@ -1440,13 +1458,14 @@ def test_language_and_noise(monkeypatch, profile):
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=lambda *a, **kw: fake))
     monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(
         frombuffer=lambda *a, **kw: SimpleNamespace(astype=lambda dtype: 0), float32=float))
-    transcribe = voice_profiles.recognizer(profile)
+    transcribe = voice_profiles.recognizer(profile, "whisper")
     for language in ("ja", "en", "auto"):
         assert transcribe(b"", language, 5) == "と"
         assert calls[-1]["language"] == (None if language == "auto" else language)
         assert calls[-1]["initial_prompt"] is None
         assert transcribe(b"", language, 20) == "と"
-        assert calls[-1]["initial_prompt"] == voice_profiles.TECH_TERMS
+        expected = voice_profiles.TECH_TERMS_JA if language == "ja" else voice_profiles.TECH_TERMS
+        assert calls[-1]["initial_prompt"] == expected
 
 
 @pytest.mark.parametrize("suffix", ["", "。", ".", "．"])
@@ -1523,7 +1542,7 @@ def test_speech_install_checks(tmp_path, monkeypatch, failure):
     def pin(data):
         return len(data), hashlib.sha256(data).hexdigest()
 
-    monkeypatch.setattr(voice_setup, "installed", lambda *_: True)
+    monkeypatch.setattr(voice_setup, "installed", lambda *_, **__: True)
     monkeypatch.setattr(voice_setup, "environment", lambda root, _: root / "Phonon")
     archive = io.BytesIO()
     executable = b"runtime"
@@ -1713,7 +1732,7 @@ print(json.dumps(dict(tts="ready",snapshot=[])))
             return child
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", fixture)
-        assert voice_gateway.IDLE_SECONDS == 300
+        assert voice_gateway.IDLE_SECONDS == 1800
         monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 2)
         async with TestClient(TestServer(app)) as client:
             headers = {"Origin": str(client.make_url("/")).rstrip("/")}
@@ -2966,3 +2985,1033 @@ def test_converse_claude_atomic_rewrite_resyncs_and_fails_closed_on_bounds():
     });
     """
     subprocess.run(["node", "-e", script], check=True, cwd=Path(__file__).resolve().parents[1])
+
+
+def test_interruption_sensitivity_changes_only_the_monitor_threshold():
+    script = """
+    const assert=require('node:assert/strict');
+    global.currentTime=0;
+    global.sampleRate=16000;
+    global.AudioWorkletProcessor=class {port={postMessage:m=>this.frames.push(m)};};
+    global.registerProcessor=(_,klass)=>global.Capture=klass;
+    require('./voice_worklet.js');
+    for(const [sensitivity,threshold] of [['low',.045],['standard',.035],['high',.028],
+                                          [undefined,.035],['invalid',.035]]){
+      const node=new Capture();
+      node.frames=[];
+      function feed(count,rms){
+        for(let i=0;i<count;i++){
+          node.process([[new Float32Array(320).fill(rms)]]);
+          global.currentTime+=.02;
+        }
+      }
+      node.port.onmessage({data:{mode:'monitor',sensitivity}});
+      feed(12,threshold-.0001);
+      feed(5,threshold+.0001);
+      feed(2,0);
+      feed(4,threshold+.0001);
+      assert.equal(node.frames.length,0);
+      feed(1,threshold+.0001);
+      assert.equal(node.frames.at(-1).detected,true);
+      node.port.onmessage({data:{mode:'confirm',stoppedAt:currentTime}});
+      feed(5,.05);
+      feed(6,.023);
+      assert.deepEqual(node.frames.at(-1).preRoll,[]);
+    }
+    """
+    subprocess.run(["node", "-e", script], check=True, cwd=Path(__file__).resolve().parents[1])
+
+
+def test_pending_detection_survives_same_clip_monitor():
+    script = """
+    const assert=require('node:assert/strict');
+    global.currentTime=0;
+    global.sampleRate=16000;
+    const messages=[];
+    global.AudioWorkletProcessor=class {port={postMessage:m=>messages.push(m)}};
+    global.registerProcessor=(_,klass)=>global.Capture=klass;
+    require('./voice_worklet.js');
+    const node=new Capture();
+    function feed(count){
+      for(let i=0;i<count;i++){
+        node.process([[new Float32Array(320).fill(.05)]]);
+        global.currentTime+=.020;
+      }
+    }
+    const monitor={mode:'monitor',generation:1,clip:1};
+    node.port.onmessage({data:monitor});
+    feed(12);
+    assert.ok(messages.at(-1).detected);
+    node.port.onmessage({data:{...monitor,sensitivity:'high'}});
+    node.port.onmessage({data:{mode:'confirm',generation:2,stoppedAt:currentTime}});
+    feed(200);
+    assert.equal(node.mode,'listen');
+    assert.equal(node.ring.length,0);
+    assert.equal(messages.filter(m=>m.preRoll?.length).length,1);
+    """
+    subprocess.run(["node", "-e", script], check=True, cwd=Path(__file__).resolve().parents[1])
+
+
+def _setup_worker_fixture(tmp_path, monkeypatch, profile):
+    root = tmp_path / "cache"
+    monkeypatch.setattr(voice_profiles, "ROOT", root)
+    body = b"model-bytes"
+    monkeypatch.setitem(voice_profiles.MANIFEST, profile, ("fixture", "rev1", {
+        "data": (len(body), hashlib.sha256(body).hexdigest())}))
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(body))
+    target = voice_profiles.install(profile)
+    env_dir = voice_setup.environment(root, profile)
+    site = make_environment(env_dir) if profile == "CPU-Light" else None
+    if site is None:
+        env_dir.mkdir(mode=0o700, parents=True)
+        site = env_dir / "lib" / ("python" + voice_setup.VERSION) / "site-packages"
+        site.mkdir(mode=0o700, parents=True)
+    subdep = site / "subdep"
+    subdep.mkdir(mode=0o700)
+    lib = subdep / "helper.so"
+    lib.write_bytes(b"v1")
+    lib.chmod(0o600)
+    return root, target, env_dir, lib
+
+
+def _mock_recognizer_modules(monkeypatch, profile, events):
+    import types
+    numpy_mod = types.ModuleType("numpy")
+    numpy_mod.float32 = float
+    numpy_mod.frombuffer = lambda b, dtype=None: types.SimpleNamespace(astype=lambda _: b)
+    monkeypatch.setitem(sys.modules, "numpy", numpy_mod)
+    if profile == "MLX":
+        holder = types.SimpleNamespace(model=None, model_path=None)
+
+        def get_model(path, dtype):
+            events.append(("load", path))
+            holder.model = types.SimpleNamespace(parameters=lambda: {})
+
+        holder.get_model = get_model
+        mlx_core = types.SimpleNamespace(
+            float16="fp16", eval=lambda _: None,
+            clear_cache=lambda: events.append(("clear_cache", None)))
+        mlx_pkg = types.ModuleType("mlx")
+        mlx_pkg.core = mlx_core
+        mlx_transcribe = types.ModuleType("mlx_whisper.transcribe")
+        mlx_transcribe.ModelHolder = holder
+        mlx_whisper = types.ModuleType("mlx_whisper")
+        mlx_whisper.transcribe = lambda samples, path_or_hf_repo, **kw: {
+            "segments": [{"text": "ok", "no_speech_prob": 0.0}]}
+        monkeypatch.setitem(sys.modules, "mlx", mlx_pkg)
+        monkeypatch.setitem(sys.modules, "mlx.core", mlx_core)
+        monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_whisper)
+        monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", mlx_transcribe)
+    else:
+        class FakeModel:
+            def __init__(self, path, device, compute_type, local_files_only):
+                events.append(("load", device, compute_type))
+
+            def transcribe(self, samples, **kw):
+                return [types.SimpleNamespace(text="ok", no_speech_prob=0.0)], None
+
+        fw = types.ModuleType("faster_whisper")
+        fw.WhisperModel = FakeModel
+        monkeypatch.setitem(sys.modules, "faster_whisper", fw)
+
+
+@pytest.mark.parametrize("tamper", ["model", "transitive_venv"])
+def test_worker_standby_detects_tamper_before_load(tmp_path, monkeypatch, capsys, tamper):
+    profile = "MLX"
+    _, target, _, lib = _setup_worker_fixture(tmp_path, monkeypatch, profile)
+    events = []
+    _mock_recognizer_modules(monkeypatch, profile, events)
+
+    class MutatingStdin:
+        def __init__(self):
+            self.step = 0
+
+        def readline(self):
+            self.step += 1
+            if self.step == 1:
+                if tamper == "model":
+                    (target / "data").write_bytes(b"tampered-bytes")
+                else:
+                    lib.write_bytes(b"tampered-so")
+                return b"warm\n"
+            return b""
+
+    monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": MutatingStdin()})())
+    voice_profiles.worker(profile)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [{"ready": profile, "standby": True}, {"stale": profile}]
+    assert events == []
+
+
+def test_base_interpreter_compared_by_content_not_owner(tmp_path, monkeypatch):
+    profile = "CPU-Light"
+    folder = voice_setup.environment(tmp_path, profile)
+    make_environment(folder)
+    real_lstat = Path.lstat
+
+    def foreign_base_stat(path, *args, **kwargs):
+        info = real_lstat(path, *args, **kwargs)
+        if path == voice_setup.BASE:
+            # Simulate a root-owned system interpreter (e.g. /usr/bin/python).
+            return type("FakeStat", (), {k: (0 if k == "st_uid" else getattr(info, k)) for k in (
+                "st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid",
+                "st_size", "st_atime", "st_mtime", "st_ctime", "st_ctime_ns", "st_mtime_ns")})()
+        return info
+
+    monkeypatch.setattr(Path, "lstat", foreign_base_stat)
+    assert voice_setup.installed(folder, profile)
+
+
+@pytest.mark.parametrize("profile", ["MLX", "CUDA", "CPU-Light"])
+def test_worker_standby_warm_unload_all_profiles(tmp_path, monkeypatch, capsys, profile):
+    _setup_worker_fixture(tmp_path, monkeypatch, profile)
+    events = []
+    _mock_recognizer_modules(monkeypatch, profile, events)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"warm\nunload\nquit\n")))
+    voice_profiles.worker(profile)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [
+        {"ready": profile, "standby": True},
+        {"warmed": profile},
+        {"unloaded": profile},
+    ]
+    assert events[0][0] == "load"
+    if profile == "MLX":
+        assert ("clear_cache", None) in events
+    elif profile == "CUDA":
+        assert events[0][1:] == ("cuda", "int8_float16")
+    else:
+        assert events[0][1:] == ("cpu", "int8")
+
+
+def test_gateway_standby_reuse_race_cancel_idle_and_isolation(monkeypatch):
+    async def run():
+        gateway = voice_gateway.Gateway(orrery_backend.request_from_own_page,
+                                        orrery_backend.BackendActivity().prepare_websocket)
+        app = web.Application()
+        app.router.add_post("/voice/session", gateway.issue)
+        app.router.add_get("/voice/ws", gateway.connect)
+        app.on_shutdown.append(gateway.close)
+        children = []
+        mode = {"behavior": "normal"}
+        spawn = asyncio.create_subprocess_exec
+        import voice_peer
+        monkeypatch.setattr(voice_peer, "installed", lambda: {"profile": "MLX", "recognition": True, "speech": False})
+
+        async def fixture(*args, **kwargs):
+            prof = "CPU-Light" if "CPU-Light" in args else "MLX"
+            behavior = mode["behavior"]
+            script = f"""
+import json, sys, time
+prof = {prof!r}
+behavior = {behavior!r}
+print(json.dumps(dict(details=dict(profile=prof))), flush=True)
+if behavior == "slow_warm":
+    print(json.dumps(dict(progress="Checking voice setup")), flush=True)
+    time.sleep(0.25)
+    print(json.dumps(dict(loading=prof)), flush=True)
+    time.sleep(0.05)
+elif behavior == "hang_warm":
+    print(json.dumps(dict(progress="Checking voice setup")), flush=True)
+    time.sleep(10)
+print(json.dumps(dict(ready=prof, standby=True)), flush=True)
+for line in sys.stdin.buffer:
+    if line == b"warm\\n":
+        if behavior == "stale":
+            print(json.dumps(dict(stale=prof)), flush=True)
+            break
+        sys.stderr.write("WARM\\n"); sys.stderr.flush()
+        print(json.dumps(dict(warmed=prof)), flush=True)
+    elif line == b"unload\\n":
+        if behavior == "hang_unload":
+            time.sleep(10)
+        sys.stderr.write("UNLOAD\\n"); sys.stderr.flush()
+        print(json.dumps(dict(unloaded=prof)), flush=True)
+    elif line == b"quit\\n":
+        break
+"""
+            child = await spawn(sys.executable, "-u", "-c", script,
+                                stderr=asyncio.subprocess.PIPE, **kwargs)
+            children.append(child)
+            return child
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fixture)
+        async with TestClient(TestServer(app)) as client:
+            headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+
+            async def open_ws(query=""):
+                ticket = await (await client.post("/voice/session", headers=headers)).json()
+                ws = await client.ws_connect("/voice/ws" + query, headers=headers)
+                await ws.send_str(ticket["ticket"])
+                return ws
+
+            async def wait_standby():
+                for _ in range(100):
+                    if gateway._standby is not None:
+                        return
+                    await asyncio.sleep(0.01)
+                raise AssertionError("standby did not park")
+
+            # Launch race: session arriving during warm() receives progress/loading and shares the single worker.
+            mode["behavior"] = "slow_warm"
+            gateway.schedule_warm()
+            await asyncio.sleep(0.04)
+            ws1 = await open_ws()
+            seen = []
+            while True:
+                ev = await ws1.receive_json()
+                seen.append(next(iter(ev)))
+                if "ready" in ev:
+                    assert ev == {"ready": "MLX"}
+                    break
+            assert "progress" in seen and "loading" in seen
+            assert len(children) == 1
+            mode["behavior"] = "normal"
+            await ws1.close()
+            await wait_standby()
+            assert children[0].returncode is None
+
+            # Second session reuses standby with zero extra spawn.
+            ws2 = await open_ws()
+            assert "details" in await ws2.receive_json()
+            assert await ws2.receive_json() == {"ready": "MLX"}
+            assert len(children) == 1
+            await ws2.close()
+            await wait_standby()
+
+            # Client disconnecting while waiting for warm releases busy immediately; warm finishes into standby.
+            gateway._standby = None
+            await _kill_if_alive(children[0])
+            mode["behavior"] = "slow_warm"
+            gateway.schedule_warm()
+            await asyncio.sleep(0.04)
+            ws_drop = await open_ws()
+            ev_drop = await ws_drop.receive_json()
+            assert "details" in ev_drop or "progress" in ev_drop
+            await ws_drop.close()
+            for _ in range(50):
+                if not gateway.busy:
+                    break
+                await asyncio.sleep(0.01)
+            assert not gateway.busy
+            await wait_standby()
+            drop_standby = gateway._standby[0]
+            mode["behavior"] = "normal"
+
+            # Actual idle timeout sends the 30-min message, unloads, and returns to standby.
+            monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 0.2)
+            ws_idle = await open_ws()
+            assert "details" in await ws_idle.receive_json()
+            assert await ws_idle.receive_json() == {"ready": "MLX"}
+            err = await asyncio.wait_for(ws_idle.receive_json(), 2)
+            assert err == {"error": "Voice closed after thirty minutes of inactivity."}
+            await ws_idle.close()
+            await wait_standby()
+            monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 1800)
+
+            # Explicit CPU-Light and model!=auto leave standby untouched, track active, and kill on close.
+            ws_cpu = await open_ws("?profile=CPU-Light")
+            assert "details" in await ws_cpu.receive_json()
+            assert await ws_cpu.receive_json() == {"ready": "CPU-Light"}
+            cpu_proc = children[-1]
+            assert cpu_proc in gateway._active
+            await ws_cpu.close()
+            await asyncio.wait_for(cpu_proc.wait(), 2)
+
+            ws_kanaria = await open_ws("?model=kanaria")
+            assert "details" in await ws_kanaria.receive_json()
+            assert await ws_kanaria.receive_json() == {"ready": "MLX"}
+            kanaria_proc = children[-1]
+            assert kanaria_proc in gateway._active and kanaria_proc is not drop_standby
+            await ws_kanaria.close()
+            await asyncio.wait_for(kanaria_proc.wait(), 2)
+
+            # Stale cache on warm emits error, kills worker, does not recycle.
+            mode["behavior"] = "stale"
+            gateway._standby = None
+            await _kill_if_alive(drop_standby)
+            gateway._warm_task = None
+            ws_stale = await open_ws()
+            assert "details" in await ws_stale.receive_json()
+            assert await ws_stale.receive_json() == {"ready": "MLX"}
+            stale_child = children[-1]
+            assert "cache changed" in (await ws_stale.receive_json())["error"]
+            await ws_stale.close()
+            await asyncio.wait_for(stale_child.wait(), 2)
+            assert gateway._standby is None
+
+            # Deadline-boundary press: warm() times out cleanly, kills hung process, fallback launches once.
+            mode["behavior"] = "hang_warm"
+            monkeypatch.setattr(voice_gateway, "WARM_TIMEOUT_SECONDS", 0.25)
+            gateway.schedule_warm()
+            await asyncio.sleep(0.05)
+            ws_edge = await open_ws()
+            assert "details" in await ws_edge.receive_json()
+            assert "progress" in await ws_edge.receive_json()
+            hung_warm_proc = children[-1]
+            mode["behavior"] = "normal"
+            await asyncio.wait_for(hung_warm_proc.wait(), 2)
+            # Fallback launch delivers details + ready without leaving duplicate warm child alive.
+            while True:
+                ev = await asyncio.wait_for(ws_edge.receive_json(), 2)
+                if "ready" in ev:
+                    assert ev == {"ready": "MLX"}
+                    break
+            fallback_proc = children[-1]
+            assert fallback_proc is not hung_warm_proc
+            await ws_edge.close()
+            await wait_standby()
+            monkeypatch.setattr(voice_gateway, "WARM_TIMEOUT_SECONDS", 120)
+
+            # Slow unload (> UNLOAD_SECONDS) kills worker instead of hanging or recycling.
+            gateway._standby = None
+            await _kill_if_alive(fallback_proc)
+            gateway._warm_task = None
+            mode["behavior"] = "hang_unload"
+            monkeypatch.setattr(voice_gateway, "UNLOAD_SECONDS", 0.2)
+            ws_hang = await open_ws()
+            assert "details" in await ws_hang.receive_json()
+            assert await ws_hang.receive_json() == {"ready": "MLX"}
+            hung_proc = children[-1]
+            await ws_hang.close()
+            await asyncio.wait_for(hung_proc.wait(), 2)
+            assert not gateway._active
+
+            # Cancelling a borrowed model!=auto session via gateway.close() kills its active child cleanly.
+            mode["behavior"] = "normal"
+            monkeypatch.setattr(voice_gateway, "UNLOAD_SECONDS", 2)
+            ws_cancel = await open_ws("?model=kanaria")
+            assert "details" in await ws_cancel.receive_json()
+            assert await ws_cancel.receive_json() == {"ready": "MLX"}
+            assert len(gateway._active) == 1
+            cancel_proc = next(iter(gateway._active))
+            await gateway.close()
+            await asyncio.wait_for(cancel_proc.wait(), 2)
+            await ws_cancel.close()
+            assert not gateway._active and gateway._standby is None
+
+        # Shutdown cancels any re-warm and kills all children.
+        for child in children:
+            await asyncio.wait_for(child.wait(), 2)
+        stderr = (await children[0].stderr.read()).decode().splitlines()
+        assert stderr == ["WARM", "UNLOAD", "WARM", "UNLOAD"]
+
+    async def _kill_if_alive(proc):
+        await voice_gateway._kill_process(proc)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=12))
+
+
+def test_gateway_press_during_uninstalled_check(monkeypatch):
+    async def run():
+        import threading
+        import voice_peer
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_uninstalled():
+            entered.set()
+            release.wait(2)
+            return {"profile": "MLX", "recognition": False, "speech": False}
+
+        monkeypatch.setattr(voice_peer, "installed", slow_uninstalled)
+        gateway = voice_gateway.Gateway(orrery_backend.request_from_own_page,
+                                        orrery_backend.BackendActivity().prepare_websocket)
+        app = web.Application()
+        app.router.add_post("/voice/session", gateway.issue)
+        app.router.add_get("/voice/ws", gateway.connect)
+        app.on_shutdown.append(gateway.close)
+        spawn = asyncio.create_subprocess_exec
+        children = []
+
+        async def fixture(*args, **kwargs):
+            script = 'import json; print(json.dumps({"install": "2.5 GB"}), flush=True)'
+            child = await spawn(sys.executable, "-u", "-c", script, **kwargs)
+            children.append(child)
+            return child
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fixture)
+        async with TestClient(TestServer(app)) as client:
+            headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+            gateway.schedule_warm()
+            assert await asyncio.to_thread(entered.wait, 2)
+            ticket = await (await client.post("/voice/session", headers=headers)).json()
+            ws = await client.ws_connect("/voice/ws", headers=headers)
+            await ws.send_str(ticket["ticket"])
+            # Progress arrives immediately even before installed() finishes.
+            assert await asyncio.wait_for(ws.receive_json(), 1) == {"progress": "Checking voice setup"}
+            release.set()
+            # Early return from installed() still notifies waiter so install prompt launches.
+            assert await asyncio.wait_for(ws.receive_json(), 2) == {"install": "2.5 GB"}
+            await ws.close()
+        for child in children:
+            await asyncio.wait_for(child.wait(), 2)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=8))
+
+
+@pytest.mark.parametrize("state", ["prompt", "declined", "installed", "english", "cuda", "no_standby"])
+def test_cpu_light_ja_kanaria_prompt_bypasses_standby(tmp_path, monkeypatch, state):
+    async def run():
+        import voice_peer
+
+        root = tmp_path / "voice"
+        root.mkdir(mode=0o700)
+        monkeypatch.setattr(voice_profiles, "ROOT", root)
+        profile = "CUDA" if state == "cuda" else "CPU-Light"
+        detect_calls = []
+        monkeypatch.setattr(voice_profiles, "detect",
+                            lambda: (detect_calls.append(1) or profile))
+        monkeypatch.setattr(voice_peer, "installed",
+                            lambda: {"profile": profile, "recognition": True, "speech": False})
+        if state == "declined":
+            (root / ".kanaria-declined").touch()
+        elif state == "installed":
+            k_model = root / voice_profiles.KANARIA
+            k_model.mkdir(mode=0o700)
+            (k_model / ".revision").write_text("rev")
+            k_env = voice_setup.environment(root, voice_profiles.KANARIA)
+            k_env.mkdir(mode=0o700)
+            (k_env / ".packages").write_bytes(b"ok")
+
+        gateway = voice_gateway.Gateway(orrery_backend.request_from_own_page,
+                                        orrery_backend.BackendActivity().prepare_websocket)
+        app = web.Application()
+        app.router.add_post("/voice/session", gateway.issue)
+        app.router.add_get("/voice/ws", gateway.connect)
+        app.on_shutdown.append(gateway.close)
+        spawn = asyncio.create_subprocess_exec
+        children = []
+        cmds = []
+
+        async def fixture(*cmd, **kwargs):
+            cmds.append(cmd)
+            if "--remote" in cmd:
+                script = f"""
+import json, sys
+print(json.dumps({{"details": {{"profile": {profile!r}}}}}), flush=True)
+print(json.dumps({{"ready": {profile!r}, "standby": True}}), flush=True)
+for line in sys.stdin.buffer:
+    if line == b"warm\\n":
+        print(json.dumps({{"warmed": {profile!r}}}), flush=True)
+    elif line == b"unload\\n":
+        print(json.dumps({{"unloaded": {profile!r}}}), flush=True)
+    elif line == b"quit\\n":
+        break
+"""
+            else:
+                script = 'import json; print(json.dumps({"install": "350 MB", "optional": True}), flush=True)'
+            child = await spawn(sys.executable, "-u", "-c", script, **kwargs)
+            children.append(child)
+            return child
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", fixture)
+        async with TestClient(TestServer(app)) as client:
+            headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+            standby_pid = None
+            if state != "no_standby":
+                await gateway.warm()
+                assert len(children) == 1 and gateway._standby is not None
+                standby_pid = gateway._standby[0].pid
+            detect_calls.clear()
+
+            lang = "en" if state == "english" else "ja"
+            ticket = await (await client.post("/voice/session", headers=headers)).json()
+            ws = await client.ws_connect(f"/voice/ws?language={lang}", headers=headers)
+            await ws.send_str(ticket["ticket"])
+            if state in ("prompt", "cuda", "no_standby"):
+                ev = await asyncio.wait_for(ws.receive_json(), 2)
+                assert ev == {"install": "350 MB", "optional": True}
+                assert "--remote" not in cmds[-1] and "--language" in cmds[-1] and "ja" in cmds[-1]
+                if standby_pid is not None:
+                    assert len(children) == 2
+                    assert gateway._standby is not None and gateway._standby[0].pid == standby_pid
+                await ws.close()
+                await asyncio.wait_for(children[-1].wait(), 2)
+            else:
+                assert "details" in await ws.receive_json()
+                assert await ws.receive_json() == {"ready": profile}
+                assert len(children) == 1
+                await ws.close()
+                for _ in range(100):
+                    if gateway._standby is not None:
+                        break
+                    await asyncio.sleep(0.01)
+                assert gateway._standby is not None and gateway._standby[0].pid == standby_pid
+            assert detect_calls == []
+        for child in children:
+            await asyncio.wait_for(child.wait(), 2)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))
+
+
+def test_cpu_light_kanaria_switch_and_fallback(tmp_path, monkeypatch):
+    import types
+
+    root = tmp_path / "voice"
+    monkeypatch.setattr(voice_profiles, "ROOT", root)
+    details = voice_profiles.details("CPU-Light")
+    ja = details["japanese"]
+    repo, revision, files = voice_profiles.MANIFEST[voice_profiles.KANARIA]
+    assert ja["repo"] == repo and ja["revision"] == revision
+    assert ja["size"] == sum(item[0] for item in files.values())
+    assert ja["model"] == "~/.cache/orrery/voice/Kanaria"
+    assert "sherpa-onnx==2.0.4" in ja["packages"]
+    assert "venv-Kanaria-" in ja["venv"]
+    assert "sherpa-onnx==2.0.4" not in details["packages"]
+    assert "sherpa-onnx==2.0.4" not in voice_setup.PACKAGES["CUDA"]
+    for doc in ("docs/voice.md", "docs/en/voice.md"):
+        text = (Path(__file__).resolve().parents[2] / doc).read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| Kanaria (JA) |"))
+        for value in (repo, revision, ja["license"], f'{ja["size"]/1e9:.3f}', "sherpa-onnx==2.0.4"):
+            assert value in row
+
+    # Verify Kanaria downloads from onnx/v1_0/ inside approved provision and CPU-Light tolerates failure.
+    seen_urls = []
+    body = b"small"
+    ja_body = b"kanaria"
+    monkeypatch.setitem(voice_profiles.MANIFEST, "CPU-Light", ("fixture", "r1", {
+        "data": (len(body), hashlib.sha256(body).hexdigest())}))
+    monkeypatch.setitem(voice_profiles.MANIFEST, voice_profiles.KANARIA, ("fixture/kanaria", "r2", {
+        "encoder.q8.onnx": (len(ja_body), hashlib.sha256(ja_body).hexdigest())}))
+
+    def fetch(url, timeout=45):
+        seen_urls.append(url)
+        if "kanaria" in url:
+            raise OSError("offline")
+        return io.BytesIO(body)
+
+    def build(folder, selected, progress):
+        folder.mkdir(mode=0o700)
+        (folder / ".packages").write_bytes(voice_setup.fingerprint(selected))
+        (folder / ".packages").chmod(0o600)
+
+    events = []
+    monkeypatch.setattr(voice_profiles, "emit", lambda **kw: events.append(kw))
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(voice_setup, "build", build)
+    monkeypatch.setattr(voice_setup, "static_check", lambda _, p: voice_setup.fingerprint(p))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
+    assert voice_profiles.provision("CPU-Light", True, language="ja")
+    assert any(u.endswith("/onnx/v1_0/encoder.q8.onnx") for u in seen_urls)
+    assert (root / "CPU-Light" / "data").read_bytes() == body
+    assert not (root / voice_profiles.KANARIA).exists()
+    assert any("using Whisper" in e.get("progress", "") for e in events)
+
+    # InstallTimeout must not be swallowed during optional Kanaria install.
+    def timeout_fetch(url, timeout=45):
+        if "kanaria" in url:
+            raise voice_profiles.InstallTimeout("deadline")
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen", timeout_fetch)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
+    with pytest.raises(voice_profiles.InstallTimeout):
+        voice_profiles.provision("CPU-Light", True, language="ja")
+
+    # Tampered Kanaria venv must not block Whisper startup or overwrite the venv.
+    ja_folder = voice_setup.environment(root, voice_profiles.KANARIA)
+    ja_folder.chmod(0o755)
+    events.clear()
+    called_build = []
+    monkeypatch.setattr(voice_setup, "build", lambda *a: called_build.append(a))
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen",
+                        lambda *a, **kw: pytest.fail("unexpected download"))
+    assert voice_profiles.provision("CPU-Light", True, language="ja")
+    assert called_build == []
+    assert any("using Whisper" in e.get("progress", "") for e in events)
+
+    # Explicit CLI `install --model kanaria` must fail (re-raise) on invalid venv or bad hash.
+    with pytest.raises(voice_setup.UnsafeEnvironment):
+        voice_profiles.main(["install", "--profile", "CPU-Light", "--model", "kanaria"])
+    ja_folder.chmod(0o700)
+    bad_ja = root / voice_profiles.KANARIA
+    bad_ja.mkdir(mode=0o700)
+    (bad_ja / "encoder.q8.onnx").write_bytes(b"corrupt")
+    (bad_ja / "encoder.q8.onnx").chmod(0o600)
+    (bad_ja / ".revision").write_text("r2")
+    (bad_ja / ".revision").chmod(0o600)
+    with pytest.raises(voice_profiles.UnsafeCache):
+        voice_profiles.main(["install", "--profile", "CPU-Light", "--model", "kanaria"])
+    import shutil
+    shutil.rmtree(bad_ja)
+
+    # Worker/helper must NEVER call urlopen when Kanaria is missing.
+    class FakeArray:
+        def __init__(self, data):
+            self.data = data
+
+        def astype(self, dtype):
+            return self
+
+        def __truediv__(self, value):
+            return self
+
+        def any(self):
+            return any(self.data)
+
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(
+        frombuffer=lambda buf, dtype=None: FakeArray(buf), float32=float))
+    calls = []
+    fake_seg = types.SimpleNamespace(text="whisper", no_speech_prob=0.0)
+
+    class FakeWhisper:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, samples, **kwargs):
+            calls.append(("whisper", kwargs.get("language")))
+            return [fake_seg], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
+    transcribe_missing = voice_profiles.recognizer("CPU-Light", "auto")
+    pcm = (b"\x01\x00" * 1600)
+    assert transcribe_missing(pcm, "ja", 20) == "whisper"
+    assert calls == [("whisper", "ja")]
+
+    # Switching JA <-> EN/Auto mid-session applies on the next utterance.
+    calls.clear()
+    monkeypatch.setattr(voice_profiles, "kanaria_helper",
+                        lambda: (lambda p: (calls.append(("kanaria-helper", "ja")) or "kanaria")))
+    transcribe = voice_profiles.recognizer("CPU-Light")
+    silence = bytes(3200)
+    assert transcribe(pcm, "ja", 20) == "kanaria"
+    assert transcribe(pcm, "en", 20) == "whisper"
+    assert transcribe(pcm, "auto", 20) == "whisper"
+    assert transcribe(pcm, "ja", 20) == "kanaria"
+    assert transcribe(silence, "ja", 20) == ""
+    assert calls == [("kanaria-helper", "ja"), ("whisper", "en"), ("whisper", None), ("kanaria-helper", "ja")]
+
+    # Failing/corrupt Kanaria falls back to faster-whisper small.
+    calls.clear()
+
+    def broken():
+        raise voice_profiles.UnsafeCache("bad hash")
+
+    monkeypatch.setattr(voice_profiles, "kanaria_helper", broken)
+    transcribe_fb = voice_profiles.recognizer("CPU-Light")
+    assert transcribe_fb(pcm, "ja", 20) == "whisper"
+    assert transcribe_fb(pcm, "ja", 20) == "whisper"
+    assert calls == [("whisper", "ja"), ("whisper", "ja")]
+
+    # Runtime failure during Kanaria inference also falls back cleanly.
+    calls.clear()
+
+    def failing_run(data):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(voice_profiles, "kanaria_helper", lambda: failing_run)
+    transcribe_rt = voice_profiles.recognizer("CPU-Light")
+    assert transcribe_rt(pcm, "ja", 20) == "whisper"
+    assert transcribe_rt(pcm, "ja", 20) == "whisper"
+    assert calls == [("whisper", "ja"), ("whisper", "ja")]
+
+
+@pytest.mark.parametrize("profile", ["MLX", "CUDA", "CPU-Light"])
+@pytest.mark.parametrize("choice", ["auto", "whisper", "kanaria"])
+@pytest.mark.parametrize("language", ["ja", "en", "auto"])
+def test_voice_model_matrix(tmp_path, monkeypatch, profile, choice, language):
+    import types
+
+    expected_kanaria = language == "ja" and choice != "whisper"
+    assert voice_profiles.use_kanaria(profile, choice, language) is expected_kanaria
+
+    monkeypatch.setattr(voice_profiles, "ROOT", tmp_path / "voice")
+    details = voice_profiles.details(profile, choice)
+    if voice_profiles.use_kanaria(profile, choice, "ja"):
+        assert details["japanese"]["repo"] == "Parakeet-Inc/kanaria"
+        assert "sherpa-onnx==2.0.4" in details["japanese"]["packages"]
+        assert "venv-Kanaria-" in details["japanese"]["venv"]
+    else:
+        assert "japanese" not in details
+
+    class FakeArray:
+        def __init__(self, data):
+            self.data = data
+
+        def astype(self, dtype):
+            return self
+
+        def __truediv__(self, value):
+            return self
+
+        def any(self):
+            return any(self.data)
+
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(
+        frombuffer=lambda buf, dtype=None: FakeArray(buf), float32=float))
+    calls = []
+    if profile == "MLX":
+        monkeypatch.setitem(sys.modules, "mlx_whisper", types.SimpleNamespace(
+            transcribe=lambda *a, **kw: (calls.append(("whisper", kw.get("language")))
+                                         or {"segments": [{"text": "whisper", "no_speech_prob": 0.0}]})))
+    else:
+        class FakeWhisper:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def transcribe(self, samples, **kwargs):
+                calls.append(("whisper", kwargs.get("language")))
+                return [types.SimpleNamespace(text="whisper", no_speech_prob=0.0)], None
+
+        monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
+
+    monkeypatch.setattr(voice_profiles, "kanaria_helper",
+                        lambda: (lambda p: (calls.append(("kanaria-helper", "ja")) or "kanaria")))
+    transcribe = voice_profiles.recognizer(profile, choice)
+    result = transcribe(b"\x01\x00" * 1600, language, 20)
+    if expected_kanaria:
+        assert result == "kanaria"
+        assert calls == [("kanaria-helper", "ja")]
+    else:
+        assert result == "whisper"
+        assert calls == [("whisper", None if language == "auto" else language)]
+
+
+def test_kanaria_install_on_cuda_and_ui_selector(tmp_path, monkeypatch):
+    root = tmp_path / "voice"
+    monkeypatch.setattr(voice_profiles, "ROOT", root)
+    body = b"cuda-model"
+    ja_body = b"kanaria-model"
+    monkeypatch.setitem(voice_profiles.MANIFEST, "CUDA", ("fixture/cuda", "r1", {
+        "data": (len(body), hashlib.sha256(body).hexdigest())}))
+    monkeypatch.setitem(voice_profiles.MANIFEST, voice_profiles.KANARIA, ("fixture/kanaria", "r2", {
+        "encoder.q8.onnx": (len(ja_body), hashlib.sha256(ja_body).hexdigest())}))
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen",
+                        lambda url, timeout=45: io.BytesIO(ja_body if "kanaria" in url else body))
+    built = []
+
+    def build(folder, selected, progress):
+        built.append(selected)
+        folder.mkdir(mode=0o700)
+        (folder / ".packages").write_bytes(voice_setup.fingerprint(selected))
+        (folder / ".packages").chmod(0o600)
+
+    monkeypatch.setattr(voice_setup, "build", build)
+    monkeypatch.setattr(voice_setup, "static_check", lambda _, p: voice_setup.fingerprint(p))
+    events = []
+    monkeypatch.setattr(voice_profiles, "emit", lambda **kw: events.append(kw))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
+    assert voice_profiles.provision("CUDA", True, "kanaria")
+    assert built == ["CUDA", voice_profiles.KANARIA]
+    assert any(e.get("install") == "4 GB + 350 MB" for e in events)
+    assert (root / voice_profiles.KANARIA / "encoder.q8.onnx").read_bytes() == ja_body
+    # Second launch with both present does not prompt for install again.
+    events.clear()
+    built.clear()
+    assert voice_profiles.provision("CUDA", True, "kanaria")
+    assert built == [] and not any("install" in e for e in events)
+
+    # Existing CPU-Light without Kanaria: JA/EN x accept/decline.
+    cpu_root = tmp_path / "cpu_upgrade"
+    cpu_root.mkdir(mode=0o700)
+    monkeypatch.setattr(voice_profiles, "ROOT", cpu_root)
+    small_body = b"small-existing"
+    monkeypatch.setitem(voice_profiles.MANIFEST, "CPU-Light", ("fixture/small", "rs", {
+        "data": (len(small_body), hashlib.sha256(small_body).hexdigest())}))
+    small_dir = cpu_root / "CPU-Light"
+    small_dir.mkdir(mode=0o700)
+    (small_dir / "data").write_bytes(small_body)
+    (small_dir / "data").chmod(0o600)
+    (small_dir / ".revision").write_text("rs")
+    (small_dir / ".revision").chmod(0o600)
+    small_env = voice_setup.environment(cpu_root, "CPU-Light")
+    small_env.mkdir(mode=0o700)
+    (small_env / ".packages").write_bytes(voice_setup.fingerprint("CPU-Light"))
+    (small_env / ".packages").chmod(0o600)
+
+    # EN + Auto: never prompts for Kanaria install regardless of accept/decline.
+    for reply in (b"install\n", b"skip\n"):
+        events.clear()
+        built.clear()
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(reply)))
+        assert voice_profiles.provision("CPU-Light", True, "auto", language="en")
+        assert built == [] and not any("install" in e for e in events)
+
+    # JA + Auto + decline: continues with Whisper and writes declined marker (no repeat nag).
+    events.clear()
+    built.clear()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"skip\n")))
+    assert voice_profiles.provision("CPU-Light", True, "auto", language="ja")
+    assert built == []
+    assert any(e.get("install") == "350 MB" and e.get("optional") is True for e in events)
+    assert any("skipped" in e.get("progress", "") for e in events)
+    assert (cpu_root / ".kanaria-declined").is_file()
+
+    # Second JA + Auto launch does not nag again.
+    events.clear()
+    built.clear()
+    assert voice_profiles.provision("CPU-Light", True, "auto", language="ja")
+    assert built == [] and not any("install" in e for e in events)
+
+    # Even when main venv needs upgrade (need_main=True), declined marker excludes Kanaria from estimate & build.
+    import shutil
+    shutil.rmtree(small_env)
+    events.clear()
+    built.clear()
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen",
+                        lambda *a, **kw: pytest.fail("unexpected Kanaria download"))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
+    assert voice_profiles.provision("CPU-Light", True, "auto", language="ja")
+    assert built == ["CPU-Light"]
+    assert any(e.get("install") == "800 MB" for e in events)
+    assert not any("350 MB" in str(e.get("install", "")) for e in events)
+
+    # Failure to write .kanaria-declined must still continue with Whisper.
+    (cpu_root / ".kanaria-declined").unlink()
+    real_checked_file = voice_profiles.checked_file
+    def fail_declined(path, *a, **kw):
+        if Path(path).name == ".kanaria-declined":
+            raise OSError("read-only")
+        return real_checked_file(path, *a, **kw)
+    monkeypatch.setattr(voice_profiles, "checked_file", fail_declined)
+    events.clear()
+    built.clear()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"skip\n")))
+    assert voice_profiles.provision("CPU-Light", True, "auto", language="ja")
+    assert built == []
+    assert any("skipped" in e.get("progress", "") for e in events)
+    monkeypatch.undo()
+    monkeypatch.setattr(voice_profiles, "ROOT", cpu_root)
+    monkeypatch.setattr(voice_setup, "build", build)
+    monkeypatch.setattr(voice_setup, "static_check", lambda _, p: voice_setup.fingerprint(p))
+    monkeypatch.setattr(voice_profiles, "emit", lambda **kw: events.append(kw))
+    monkeypatch.setitem(voice_profiles.MANIFEST, "CPU-Light", ("fixture/small", "rs", {
+        "data": (len(small_body), hashlib.sha256(small_body).hexdigest())}))
+    monkeypatch.setitem(voice_profiles.MANIFEST, voice_profiles.KANARIA, ("fixture/kanaria", "r2", {
+        "encoder.q8.onnx": (len(ja_body), hashlib.sha256(ja_body).hexdigest())}))
+
+    # Explicit Kanaria selection prompts even after auto decline; accept installs & clears marker.
+    (cpu_root / ".kanaria-declined").write_bytes(b"")
+    (cpu_root / ".kanaria-declined").chmod(0o600)
+    events.clear()
+    built.clear()
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen",
+                        lambda url, timeout=45: io.BytesIO(ja_body if "kanaria" in url else small_body))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"install\n")))
+    assert voice_profiles.provision("CPU-Light", True, "kanaria", language="ja")
+    assert built == [voice_profiles.KANARIA]
+    assert any(e.get("install") == "350 MB" and e.get("optional") is True for e in events)
+    assert not (cpu_root / ".kanaria-declined").exists()
+
+    # Verify Settings UI disables model selector on remote peer, and optional install Cancel vs Escape.
+    ui_script = """
+    const assert=require('node:assert/strict');
+    const fs=require('node:fs');
+    const store={'oc-voice-model':'kanaria','oc-voice-machine':'peer-a'};
+    const nodes={};
+    const keyHandlers=[];
+    const mk=id=>nodes[id]??={value:'',textContent:'',hidden:true,disabled:false,children:[],options:[],
+      append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x},
+      add(x){this.children.push(x)},after(){},focus(){},setAttribute(){},removeAttribute(){},
+      addEventListener(){},toggleAttribute(){},click(){this.onclick?.();},getContext:()=>({clearRect(){}})};
+    global.window=global;
+    global.addEventListener=(t,fn)=>{if(t==='keydown')keyHandlers.push(fn);};
+    global.Option=function(text,value){this.text=text;this.value=value;};
+    global.document={body:{},documentElement:{dataset:{}},getElementById:mk,addEventListener(){},
+      createElement:()=>({append(){},setAttribute(){},classList:{add(){},remove(){},toggle(){}}}),createTextNode:t=>t};
+    global.location={host:'fixture'};
+    global.matchMedia=()=>({matches:false,addEventListener(){}});
+    global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;}};
+    global.OrreryDemo={on:false,ready:Promise.resolve(),mask:x=>x};
+    global.peerLatestSnapshot=null;
+    global.showToast=()=>{};
+    global.getComputedStyle=()=>({color:'white'});
+    global.performance={now:()=>0};
+    global.promptInput={};
+    global.promptComposing=false;
+    global.promptRecipients={names:[]};
+    eval(fs.readFileSync('voice_ui.js','utf8'));
+    assert.equal(mk('voiceModel').value,'kanaria');
+    assert.equal(mk('voiceModel').disabled,true);
+    assert.match(mk('voiceModelHelp').textContent,/This machine only/);
+    mk('voiceMachine').value='';
+    mk('voiceMachine').onchange();
+    assert.equal(mk('voiceModel').disabled,false);
+    assert.match(mk('voiceModelHelp').textContent,/Kanaria/);
+    // Escape vs Skip & use Whisper on optional install prompt.
+    (async()=>{
+      const sockets=[];
+      global.fetch=async()=>({ok:true,json:async()=>({ticket:'t'})});
+      Object.defineProperty(global,'navigator',{configurable:true,value:{mediaDevices:{getUserMedia:async()=>({getAudioTracks:()=>[{getSettings:()=>({})}],getTracks:()=>[{stop(){}}]})}}});
+      global.AudioContext=class{constructor(){this.sampleRate=16000;this.audioWorklet={addModule:async()=>{}};this.destination={};}async resume(){}async close(){}};
+      global.AudioWorkletNode=class{constructor(){this.port={onmessage:null,postMessage(){}};}connect(){}disconnect(){}};
+      global.WebSocket=class{constructor(url){this.url=url;this.sent=[];this.closed=false;sockets.push(this);queueMicrotask(()=>this.onopen?.());}send(m){this.sent.push(m);}close(){this.closed=true;}};
+      // 1. Optional install -> click Skip & use Whisper sends skip_install and keeps socket open.
+      mk('voiceStart').onclick();
+      for(let i=0;i<20&&!sockets.length;i++)await new Promise(r=>setTimeout(r,5));
+      assert.equal(sockets.length,1);
+      const ws1=sockets[0];
+      assert.match(ws1.url,/model=kanaria/);
+      ws1.onmessage({data:JSON.stringify({install:'350 MB',optional:true})});
+      assert.equal(mk('voiceCancel').textContent,'Skip & use Whisper');
+      mk('voiceCancel').onclick();
+      assert.ok(ws1.sent.includes('skip_install'));
+      assert.equal(ws1.closed,false);
+      assert.equal(mk('voiceCancel').textContent,'Cancel');
+      // 2. Optional install -> press Escape closes socket WITHOUT skip_install.
+      const ws1Count=ws1.sent.length;
+      ws1.onmessage({data:JSON.stringify({install:'350 MB',optional:true})});
+      assert.equal(mk('voiceCancel').textContent,'Skip & use Whisper');
+      keyHandlers[keyHandlers.length-1]({key:'Escape',target:null,preventDefault(){},stopImmediatePropagation(){}});
+      assert.equal(ws1.closed,true);
+      assert.equal(ws1.sent.filter(x=>x==='skip_install').length,1);
+      assert.equal(ws1.sent.length,ws1Count);
+    })().catch(e=>{console.error(e);process.exit(1);});
+    """
+    subprocess.run(["node", "-e", ui_script], check=True, cwd=Path(__file__).resolve().parents[1])
+
+
+@pytest.mark.parametrize("profile", ["MLX", "CUDA"])
+@pytest.mark.parametrize("kanaria_state", ["installed", "missing", "declined"])
+@pytest.mark.parametrize("language", ["ja", "en"])
+def test_gpu_kanaria_default_ja_matrix(tmp_path, monkeypatch, profile, kanaria_state, language):
+    root = tmp_path / "voice"
+    root.mkdir(mode=0o700)
+    monkeypatch.setattr(voice_profiles, "ROOT", root)
+    main_body = b"whisper-weights"
+    ja_body = b"kanaria-weights"
+    monkeypatch.setitem(voice_profiles.MANIFEST, profile, ("fixture/main", "rm", {
+        "data": (len(main_body), hashlib.sha256(main_body).hexdigest())}))
+    monkeypatch.setitem(voice_profiles.MANIFEST, voice_profiles.KANARIA, ("fixture/kanaria", "rk", {
+        "encoder.q8.onnx": (len(ja_body), hashlib.sha256(ja_body).hexdigest())}))
+    main_dir = root / profile
+    main_dir.mkdir(mode=0o700)
+    (main_dir / "data").write_bytes(main_body)
+    (main_dir / "data").chmod(0o600)
+    (main_dir / ".revision").write_text("rm")
+    (main_dir / ".revision").chmod(0o600)
+    main_env = voice_setup.environment(root, profile)
+    main_env.mkdir(mode=0o700)
+    (main_env / ".packages").write_bytes(voice_setup.fingerprint(profile))
+    (main_env / ".packages").chmod(0o600)
+
+    if kanaria_state == "installed":
+        ja_dir = root / voice_profiles.KANARIA
+        ja_dir.mkdir(mode=0o700)
+        (ja_dir / "encoder.q8.onnx").write_bytes(ja_body)
+        (ja_dir / "encoder.q8.onnx").chmod(0o600)
+        (ja_dir / ".revision").write_text("rk")
+        (ja_dir / ".revision").chmod(0o600)
+        ja_env = voice_setup.environment(root, voice_profiles.KANARIA)
+        ja_env.mkdir(mode=0o700)
+        (ja_env / ".packages").write_bytes(voice_setup.fingerprint(voice_profiles.KANARIA))
+        (ja_env / ".packages").chmod(0o600)
+    elif kanaria_state == "declined":
+        (root / ".kanaria-declined").write_bytes(b"")
+        (root / ".kanaria-declined").chmod(0o600)
+
+    monkeypatch.setattr(voice_setup, "static_check", lambda _, p: voice_setup.fingerprint(p))
+    monkeypatch.setattr(voice_profiles.urllib.request, "urlopen",
+                        lambda *a, **kw: pytest.fail("unexpected download"))
+    events = []
+    monkeypatch.setattr(voice_profiles, "emit", lambda **kw: events.append(kw))
+    if language == "ja" and kanaria_state == "missing":
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"skip\n")))
+        assert voice_profiles.provision(profile, True, "auto", language=language)
+        assert any(e.get("install") == "350 MB" and e.get("optional") is True for e in events)
+        assert (root / ".kanaria-declined").is_file()
+    else:
+        assert voice_profiles.provision(profile, True, "auto", language=language)
+        assert not any("install" in e for e in events)
