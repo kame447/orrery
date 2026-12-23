@@ -327,7 +327,7 @@ PROXY_ROUTES = {
     "/telemetry/agent-history": ("/api/agent-history", ("names", "include_pane_states")),
     "/telemetry/agents": ("/api/agents", ("scope", "days")),
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
-    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only", "similarity")),
+    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
     "/telemetry/connections": ("/api/connections", ()),
     "/telemetry/spawn-workspace": ("/api/spawn-workspace", ("provider", "dir")),
@@ -2860,10 +2860,6 @@ def hide_selftest_nodes(body: bytes) -> bytes:
     if not hidden:
         return body
     payload["nodes"] = [n for n in nodes if not is_selftest_entry(n)]
-    sim = payload.get("similarity")
-    if isinstance(sim, dict):
-        sim["eligible"] = [n for n in sim.get("eligible", []) if n not in hidden]
-        sim["pairs"] = [e for e in sim.get("pairs", []) if not hidden.intersection(e[:2])]
     for key in ("edges", "spawn"):
         links = payload.get(key)
         if isinstance(links, list):

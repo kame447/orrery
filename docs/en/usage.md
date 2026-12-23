@@ -24,7 +24,6 @@ Open a short visual guide from the [task index](README.md#choose-a-task) or the 
 | See how much CPU, memory and disk your computers have left | Look at the ring to the left of the `LEFT` pill. Click it for each computer and the agents' browsers | [Machine load](#machine-load) |
 | Go back to the end of the terminal from past output | `↓ BOTTOM`, `Cmd+↓`, or click the active session label / pane tab again | [Terminal](#terminal) |
 | Start a new agent | `+ NEW AGENT`, then choose the engine, directory, and task | [NEW AGENT](#new-agent) |
-| Find agents doing similar work | Drag a face in the Mini Graph’s **Planetarium** view | [Find agents doing similar work](inspect-mini-graph.md#find-agents-doing-similar-work) |
 | Change a running agent’s reasoning effort mid-session | Drag and release the **Effort** slider in the roster or Mini Graph detail card (or tap the Reader header on a phone) | [Change reasoning effort while running](#change-reasoning-effort-while-running) |
 | Read the conversation between agents | Open a card in the right mail rail. To follow two agents, click an edge in the Planetarium (TELEMETRY) NETWORK | [ORRERY Mail](#orrery-mail) · [TELEMETRY](#telemetry) |
 | See the spawn parent–child relationships and recent traffic | Look at the mini-orrery. In the ORRERY Mail `...` menu, use `Full screen` to enlarge the current view, or `Telemetry` to open the Planetarium network | [Mini-orrery](#mini-orrery) · [Planetarium](#planetarium) |
@@ -564,7 +563,7 @@ The mini-orrery (Mini graph) sits at the top of the right pane and shows live ag
 | **Focus** | The agent you have open, and the agents within **Network depth** (1–3 hops) of it through parent–child and Mail links |
 | **Planetarium** (default) | The same agents as Focus, drawn like the ORRERY Telemetry network |
 
-In **Planetarium**, drag an agent to highlight its connections. Agents doing similar work keep brighter faces. Release to restore the graph ([Find agents doing similar work](inspect-mini-graph.md#find-agents-doing-similar-work)). This also works in full screen.
+In **Planetarium**, drag an agent to highlight its connections and dim agents outside its immediate neighborhood. Release to restore the graph. This also works in full screen.
 
 The Mini graph starts in **Planetarium**. The view you choose with **Mini graph view** in the **...** menu is saved in this browser and used the next time you open it.
 
@@ -605,7 +604,7 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | Line and node appearance, such as **Maximum halo width**, **Node size** and **Name text size** | Focus | Halo width and opacity, line width and minimum opacity, node and name size, ring spacing |
 | **Show role** | All | Whether roles appear under nodes |
 | **Role text size** | All | Size of the role text (70–160%, 90% by default) |
-| **Graph physics** | Planetarium | The layout settings of the ORRERY Telemetry network, including the pull between similar work (**Work similarity**) and scores during a drag (**Show similarity while dragging**) |
+| **Graph physics** | Planetarium | The layout settings of the ORRERY Telemetry network |
 
 ### Reading colors, rings and marks
 

@@ -1,4 +1,4 @@
-"""Voice and work-similarity clips. The page is the real cockpit; only the microphone, the sound and the agents are made up."""
+"""Voice clips. The page is the real cockpit; only the microphone, the sound and the agents are made up."""
 
 from __future__ import annotations
 
@@ -372,68 +372,6 @@ def still_path(gallery, name):
     output = gallery.root / GUIDES / name
     output.parent.mkdir(parents=True, exist_ok=True)
     return output
-
-
-# Made-up scores between 0 and 1 for the work of the dragged agent.
-SIMILAR = {"NimbleTuring": .46, "Orion": .38, "Lyra": .21, "AmberCurie": .12, "Vega": .07,
-           "QuietNoether": .04, "BoldHopper": .03, "SwiftBell": .02}
-
-
-def save_similarity(camera, gallery, url):
-    """Drag a face in Mini: agents with similar work stay bright and show their scores."""
-    camera.scale = 2
-    camera.resize(*VIEWPORT)
-    camera.page.call("Page.addScriptToEvaluateOnNewDocument", source=f"""
-      (()=>{{
-        const nextFetch=window.fetch,scores={json.dumps(SIMILAR)};
-        window.fetch=async(url,...rest)=>{{
-          const address=new URL(String(url?.url??url),location.href);
-          if(address.searchParams.get('similarity')!=='only')return nextFetch(url,...rest);
-          const keys=[...document.querySelectorAll('#orrery [data-label-for]')].map(e=>e.dataset.labelFor);
-          const mine=keys.find(key=>key.includes('PatientFaraday'));
-          return Response.json({{similarity:{{version:'demo',eligible:keys,pairs:keys.filter(key=>key!==mine)
-            .map(key=>[mine,key,scores[Object.keys(scores).find(name=>key.includes(name))]??.02])}}}});
-        }};
-      }})();""")
-    open_machines(camera, url, 430, reader=False)
-    camera.wait("document.querySelectorAll('#orrery [data-label-for]').length>=9")
-    camera.click("#roster [data-name=AmberCurie]")
-    left, top, right, bottom = camera.rect("#orrery")
-    film = Recorder(camera)
-    # Widen the right side with its own handle, so that the graph fills the frame.
-    film.pointer.append((0, (left - 3, 380), False))
-    film.move((left - 3, 380), .1)
-    film.press("mousePressed")
-    film.move((left - 255, 380), .5, drag=True)
-    film.press("mouseReleased")
-    film.move((700, 700), .1)
-    film.drain(7)
-    film.js("""document.dispatchEvent(new CustomEvent('oc:telemetry-netparams',{detail:{reset:false,
-      params:{...JSON.parse(localStorage.getItem('oc-telemetry-netparams')),SIM_SHOW:1}}}))""")
-    where = ("(()=>{const m=document.querySelector('#orrery [data-label-for=PatientFaraday]').getScreenCTM();return [m.e,m.f]})()")
-    left, top, right, bottom = camera.rect("#orrery")
-    width = max(right - left + 16, (bottom - top + 16) * SIZE[0] / SIZE[1])
-    near = ((left + right - width) / 2, top - 8, width)
-    film.start()
-    film.drain(.3)
-    film.look((0, 0, VIEWPORT[0]))
-    film.drain(.9)
-    film.look(near, .7)
-    x, y = film.js(where)
-    film.move((x, y), .9)
-    film.drain(.4)
-    film.press("mousePressed")
-    film.drain(.12)
-    x, y = x - 40, y - 42
-    film.move((x, y), .9, drag=True)
-    # A held face keeps moving a little, as a hand does.
-    for step in range(1, 9):
-        film.move((x + 7 * math.sin(step), y - 5 + 5 * math.cos(step)), .24, drag=True)
-    film.press("mouseReleased")
-    film.move((x + 100, y + 92), .5)
-    film.drain(1.1)
-    film.stop()
-    save_clip(gallery.root / GUIDES / "mini-similarity.gif", film.pictures(SIZE, step=.14), lossy=80, colors=128)
 
 
 def save_clip(output, pictures, *, lossy=30, colors=224):

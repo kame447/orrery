@@ -24,7 +24,6 @@ ORRERY cockpit は、左の roster、中央の terminal、右の ORRERY Mail rai
 | コンピューターの CPU・メモリー・ディスクの余裕を知りたい | `LEFT` pill の左の輪を見る。クリックでコンピューターごとの値と agent のブラウザー | [コンピューターの負荷](#コンピューターの負荷) |
 | terminal の過去出力から末尾へ戻りたい | `↓ BOTTOM`、`Cmd+↓`、または active な session label / pane tab を再クリック | [Terminal](#terminal) |
 | agent を新しく起動したい | `+ NEW AGENT` で engine、directory、task を指定 | [NEW AGENT](#new-agent) |
-| 似た仕事をしている agent を探したい | Mini Graph の **Planetarium** で顔をドラッグする | [似た仕事の agent を探す](inspect-mini-graph.md#似た仕事の-agent-を探す) |
 | 動いている agent の reasoning effort を途中で変えたい | 左 roster や Mini Graph の詳細カード（スマホは Reader 見出しタップ）の **Effort** スライダーをドラッグして離す | [Effort を途中で変える](#effort-を途中で変える) |
 | agent 間の会話を読みたい | 右 mail rail の card を開く。二者間を追う場合は Planetarium（TELEMETRY）の NETWORK edge をクリック | [ORRERY Mail](#orrery-mail)・[TELEMETRY](#telemetry) |
 | spawn の親子関係と最近の通信を見たい | mini-orrery を見る。ORRERY Mail 見出し右上の `...` の `Full screen` で今の表示を全画面に、`Telemetry` でネットワーク図の Planetarium を開く | [Mini-orrery](#mini-orrery)・[Planetarium](#planetarium) |
@@ -568,7 +567,7 @@ mini-orrery（Mini graph）は、右の pane の上に、稼働中の agent と�
 | **Focus** | 開いている agent と、親子と Mail の線で **Network depth**（1〜3 hop）以内につながる agent |
 | **Planetarium**（既定） | ORRERY Telemetry の network 図と同じ描き方で、Focus と同じ範囲の agent |
 
-**Planetarium** で agent をドラッグすると、その agent につながる線が強調され、似た仕事の agent ほど顔が明るく残ります。離すと元に戻ります（[似た仕事の agent を探す](inspect-mini-graph.md#似た仕事の-agent-を探す)）。全画面でも同じです。
+**Planetarium** で agent をドラッグすると、その agent につながる線が強調され、直接つながっていない agent は薄くなります。離すと元に戻ります。全画面でも同じです。
 
 最初は **Planetarium** で表示します。**...** の **Mini graph view** で選んだ View はこの browser に保存され、次に開いたときも同じ View で表示します。
 
@@ -609,7 +608,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | **Maximum halo width**・**Node size**・**Name text size** など線と node の見た目 | Focus | 線の光の幅と濃さ、線の太さと最低の濃さ、node と名前の大きさ、輪の間隔 |
 | **Show role** | すべて | node の下に役割を出すか |
 | **Role text size** | すべて | 役割の文字の大きさ（70〜160%、既定 90%） |
-| **Graph physics** | Planetarium | ORRERY Telemetry の network 図の配置の設定。似た仕事を引き寄せる力（**Work similarity**）と、ドラッグ中の数値（**Show similarity while dragging**）もここです |
+| **Graph physics** | Planetarium | ORRERY Telemetry の network 図の配置の設定 |
 
 ### 色・輪・印の読み方
 
