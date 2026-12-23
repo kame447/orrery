@@ -177,8 +177,20 @@
       settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
     });
     reshaped.observe(list);
+    // Copying a selection leaves out the text of skipped rows (WebKit), so nothing is skipped while
+    // text of the conversation is selected. The mark is on the list: rows that are replaced or
+    // added under a selection are covered without being tracked.
+    const selecting=()=>{
+      const selection=document.getSelection();let on=false;
+      for(let i=0;selection&&!selection.isCollapsed&&i<selection.rangeCount;i++)on=on||selection.getRangeAt(i).intersectsNode(list);
+      list.classList.toggle('conversation-selecting',on);
+    };
+    document.addEventListener('selectionchange',selecting);
+    // selectionchange is delivered later; a copy right after selecting must not be early.
+    document.addEventListener('copy',selecting,true);
     for(const row of list.children)near.observe(row);
-    return ()=>{clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
+    return ()=>{document.removeEventListener('selectionchange',selecting);document.removeEventListener('copy',selecting,true);
+      clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
       LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
   }
   function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
