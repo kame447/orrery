@@ -61,7 +61,7 @@ def pdf_edit(cockpit):
       const prior=window.fetch;
       window.fetch=(input,options)=>{
         const url=new URL(typeof input==='string'?input:input.url,location.href);
-        if(url.pathname.startsWith('/telemetry/agents'))return Promise.resolve(Response.json({agents:[{...agent}]}));
+        if(url.pathname.startsWith('/telemetry/agents'))return Promise.resolve(Response.json({agents:currentAgents.map(a=>({...a}))}));
         if(url.pathname==='/telemetry/prompt-attachment'){
           edit.uploads.push(JSON.parse(options.body));
           return Promise.resolve(Response.json({ok:true,path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));
