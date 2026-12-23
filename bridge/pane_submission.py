@@ -2071,7 +2071,9 @@ def agy_spinner_screen(lines, aligned, cursor, *, has_question_screen=_has_quest
     spinner = start - 2
     if spinner >= 1 and AGY_TIP.match(plain[spinner]):
         spinner -= 1
-    if spinner < 0 or not working(aligned[spinner]):
+    # Two spinner-like rows there leave the live one in doubt.
+    if (spinner < 0 or not working(aligned[spinner])
+            or sum(map(working, aligned[max(0, start - 3):start])) != 1):
         return lines
     ordinal = sum(working(row) for row in aligned[:spinner])
     exact = [i for i, row in enumerate(lines) if working(row)]
