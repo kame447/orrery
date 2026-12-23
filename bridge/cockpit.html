@@ -10535,8 +10535,9 @@ function loadUnpushedWork(el,name){
     let value;
     try{
       const response=await fetch('/api/unpushed-work?name='+encodeURIComponent(name),{cache:'no-store'});
-      // 404 is an older Telemetry or an agent it does not know: show nothing.
-      value=response.status===404?null:response.ok?await response.json():{failed:true};
+      // 404 is an older Telemetry or an agent it does not know. 403 is a page on
+      // another device, which is always refused. Show nothing for either.
+      value=response.status===404||response.status===403?null:response.ok?await response.json():{failed:true};
     }catch(_){value={failed:true};}
     // Opening a card again asks again: a late answer must not replace the newer one.
     if(opening!==unpushedTimer)return;

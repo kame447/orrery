@@ -44,12 +44,14 @@ def cockpit(tmp_path, monkeypatch):
             if first:
                 await asyncio.sleep(2)
             payload = answer(place("orrery", 0 if first else 1))
+        if request.query["name"] == "Broken":
+            return web.json_response({"ok": False}, status=500)
         if payload is None:
             return web.json_response({"ok": False, "error": "agent_unavailable"}, status=404)
         return web.json_response(payload)
 
     rows = [{"name": name, "running": True, "category": "agent", "program": "codex", "cwd": "/home/fixture/orrery"}
-            for name in ("Alpha", "Beta", "Gamma", "Delta", "Slow")]
+            for name in ("Alpha", "Beta", "Gamma", "Delta", "Slow", "Broken")]
     thread, holder = _start_cockpit_servers(
         tmp_path, monkeypatch, local_agents_fn=lambda: rows,
         peer_snapshot_fn=lambda: (200, {"configured": False}), network_core_js="",
@@ -142,3 +144,39 @@ def test_the_card_asks_once_per_opening_and_tells_the_states_apart(cockpit, tmp_
         wait(f"({text}||'').includes('1 commit')")
         page.eval("new Promise(done=>setTimeout(done,2300))")
         assert asked[-2:] == ["Slow", "Slow"] and "1 commit" in page.eval(text)
+
+
+@pytest.mark.skipif(not CHROMIUM, reason="needs an isolated Chrome")
+@pytest.mark.parametrize("headers, name, shown", [
+    ({}, "Broken", "Unpushed work\nCould not check"),
+    ({"X-Forwarded-For": "100.64.0.2"}, "Alpha", None)], ids=["failed-here", "refused-elsewhere"])
+def test_another_device_never_sees_the_section_but_a_failure_here_is_told(cockpit, tmp_path, headers, name, shown):
+    port, asked = cockpit
+    with _launch_chromium(str(tmp_path)) as page:
+        page.call("Network.enable")
+        page.call("Network.setExtraHTTPHeaders", headers=headers)
+        page.call("Page.navigate", url=f"http://127.0.0.1:{port}/cockpit.html")
+
+        def wait(expression):
+            end = time.time() + 15
+            while time.time() < end:
+                if page.eval(expression):
+                    return
+                time.sleep(0.05)
+            raise AssertionError((expression, page.eval("agentDetail.innerText")))
+
+        wait(f"!!document.querySelector('.agent[data-name={name}]')")
+        page.eval("""window.seen=[];window.answers=[];
+          const ask=window.fetch.bind(window);
+          window.fetch=async(url,...rest)=>{const response=await ask(url,...rest);
+            if(String(url).includes('/unpushed-work'))answers.push(response.status);return response;};
+          new MutationObserver(()=>{const part=agentDetail.querySelector('.agent-detail-unpushed');
+            if(part)seen.push(part.innerText);}).observe(agentDetail,{childList:true,subtree:true});true""")
+        page.eval(f"document.querySelector('.agent[data-name={name}]').dispatchEvent(new MouseEvent('mouseenter'));true")
+        wait("answers.length===1")
+        page.eval("new Promise(done=>setTimeout(done,700))")
+        assert page.eval("[answers[0],agentDetail.hidden,agentDetail.innerText.includes(" + json.dumps(name) + ")]") == [
+            503 if shown else 403, False, True]
+        # The section is never drawn and removed again, only drawn or not.
+        assert page.eval("[...new Set(seen)]") == ([shown] if shown else [])
+        assert asked == ([name] if shown else [])
