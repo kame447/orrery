@@ -446,3 +446,21 @@ def test_create_app_refuses_fresh_runtime_mode(monkeypatch):
     monkeypatch.setenv('AGENTSTACK_RUNTIME_MODE', 'fresh')
     with pytest.raises(rt.TargetRefused, match='^FRESH_HOST_PREPARATION_REQUIRED$'):
         ob.create_app('tmux')
+
+
+def test_direct_control_server_start_refuses_fresh_runtime_mode(monkeypatch):
+    import control_server
+    import pytest
+    import runtime_target as rt
+    started = []
+
+    async def run_server(config):
+        started.append(config)
+
+    # Neither a tmux session nor a listening socket, whatever main() decides.
+    monkeypatch.setattr(control_server, 'run_server', run_server)
+    monkeypatch.setattr(control_server, 'ensure_tmux_session', lambda *a, **k: started.append(a))
+    monkeypatch.setenv('AGENTSTACK_RUNTIME_MODE', 'fresh')
+    with pytest.raises(rt.TargetRefused, match='^FRESH_HOST_PREPARATION_REQUIRED$'):
+        control_server.main([])
+    assert started == []

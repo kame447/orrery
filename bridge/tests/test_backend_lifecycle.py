@@ -544,3 +544,39 @@ def test_unreaped_legacy_guard_blocks_replacement_after_retirement(tmp_path, mon
         assert state.bridge.process is None
 
     asyncio.run(run())
+
+
+def test_shutdown_waits_for_recorders_already_retiring(tmp_path, monkeypatch):
+    """close() during the retirement of a vanished session saves every pane."""
+    async def run():
+        manager = backend.SessionBridgeManager("tmux", history_dir=tmp_path)
+        saving = asyncio.Event()
+        finish_save = asyncio.Event()
+        saved = []
+
+        async def empty_roster(_target):
+            return []
+
+        async def stop(_record):
+            for pane in ("%1", "%2"):
+                saving.set()
+                await finish_save.wait()
+                saved.append(pane)
+
+        manager.states["gone"] = backend.SessionState(bridge=SimpleNamespace(process=None))
+        monkeypatch.setattr(backend, "shared_session_list", empty_roster)
+        monkeypatch.setattr(manager, "_stop_bridge", stop)
+        roster = manager._roster_task = asyncio.create_task(manager._reconcile_sessions())
+        await asyncio.wait_for(saving.wait(), 2)
+        closing = asyncio.create_task(manager.close())
+        try:
+            await asyncio.wait_for(asyncio.gather(roster, return_exceptions=True), 2)
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not closing.done() and not saved
+        finally:
+            finish_save.set()
+            await asyncio.wait_for(closing, 2)
+        assert saved == ["%1", "%2"]
+
+    asyncio.run(run())

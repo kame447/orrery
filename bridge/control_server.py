@@ -3402,6 +3402,8 @@ def main(argv: list[str]) -> int:
         raise SystemExit("This control-mode bridge is restricted to 127.0.0.1.")
 
     session = args.session or DEFAULT_TEST_SESSION
+    if os.environ.get('AGENTSTACK_RUNTIME_MODE') == 'fresh':
+        raise TargetRefused('FRESH_HOST_PREPARATION_REQUIRED')
     target = LegacyTargetBoundary(args.tmux_bin)
     ensure_tmux_session(target, session, create=args.session is None)
     config = ControlConfig(
