@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from test_conversation_pdf_edit import EDITOR, pdf_edit  # noqa: F401
 from test_prompt_composer import cockpit, terminal  # noqa: F401
 
 
@@ -34,7 +35,7 @@ const current={state:'current',boot:'2-8',running_commit:commit,installed_commit
 const rolledBack={...current,running_commit:stale.running_commit,installed_commit:stale.running_commit};
 let phase='checkout', status=stale, reloads=0, hide;
 const context={
-  document:{getElementById:()=>notice,addEventListener(){},dispatchEvent(event){reloadEvents.push(event.type);}},
+  document:{getElementById:()=>notice,querySelectorAll:()=>[],addEventListener(){},dispatchEvent(event){reloadEvents.push(event.type);}},
   Event,location:{reload(){reloads++;}},
   saveBackendTabs(){reloadEvents.push('save tabs');},
   sessionStorage:{getItem:key=>store.get(key)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
@@ -321,6 +322,22 @@ def test_an_attachment_or_quote_holds_the_reload_until_it_is_gone(cockpit, kept,
         shot = client.call('Page.captureScreenshot', format='png')
         Path(shots, f'reload-held-{words}.png').write_bytes(base64.b64decode(shot['data']))
     js("promptFiles.clear();readerReply.clear();noteBackendBoot('boot-2')")
+    wait_for_reload(js)
+
+
+def test_a_pdf_note_being_written_holds_the_reload_until_it_is_gone(pdf_edit):
+    js, wait, _, drag, _ = pdf_edit
+    comment = f"{EDITOR}.querySelector('textarea')"
+    drag(1, (800, 1300), (4700, 1300))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{comment}.value='Half written'")
+    js("window.samePage=true;noteBackendBoot('boot-1');noteBackendBoot('boot-2');noteBackendBoot('boot-2')")
+    time.sleep(.3)
+    assert js('window.samePage===true')
+    assert js(f"{comment}.value") == 'Half written'
+    assert js("[backendUpdate.hidden,backendUpdate.dataset.state,backendUpdateText.textContent]") == [
+        False, 'waiting', 'Cockpit updated · reloads after you send or remove the PDF note']
+    js(f"{EDITOR}.querySelector('.conversation-pdf-region-cancel-note').click();noteBackendBoot('boot-2')")
     wait_for_reload(js)
 
 

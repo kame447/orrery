@@ -4719,14 +4719,19 @@ function restoreBackendTabs(firstList){
 }
 function reloadCockpit(){
   const files=typeof promptFiles!=='undefined'&&(promptFiles.entries.length||promptFiles.pending);
-  if(files||typeof readerReply!=='undefined'&&readerReply?.hasReference){
-    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':'quote'}`);
+  const quote=typeof readerReply!=='undefined'&&readerReply?.hasReference;
+  if(files||quote||unfinishedPdfNote()){
+    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':quote?'quote':'PDF note'}`);
     return false;
   }
   saveBackendTabs();
   document.dispatchEvent(new Event('oc:backend-reload'));
   location.reload();
   return true;
+}
+// Text typed for a PDF note is only in its box until it is added to the reply.
+function unfinishedPdfNote(){
+  return [...document.querySelectorAll('.conversation-preview textarea.conversation-reply-edit')].some(input=>input.value);
 }
 function noteBackendBoot(id){
   if(!id)return;
