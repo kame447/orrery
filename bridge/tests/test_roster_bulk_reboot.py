@@ -1341,13 +1341,13 @@ def test_embedded_exit_merges_the_hyphenated_mail_identity(roster):
 @pytest.mark.parametrize("roster", [{"api": 45, "unobserved": True}], indirect=True)
 def test_unobserved_native_launch_stays_visible_and_cannot_trigger_bulk_or_jump(roster):
     js, wait, state = roster
+    # Select lists only rows that a bulk action can work on (9d1c3db8).
+    assert not js("tiles.has('UnobservedFixture')")
+    js("setRosterSelectMode(false)")
     assert js("tiles.has('UnobservedFixture')")
     assert js("tiles.get('UnobservedFixture').querySelector('.agent-status').getAttribute('aria-label')") == "Status unobserved"
     assert not js("tiles.get('UnobservedFixture').querySelector('.roster-observation').hidden")
-    assert js("tiles.get('UnobservedFixture').getAttribute('aria-disabled')") == "true"
     js("tiles.get('UnobservedFixture').click()")
-    assert js("bulkSelectedAgents.size") == 0
-    js("setRosterSelectMode(false);tiles.get('UnobservedFixture').click()")
     assert js("toastEl.textContent") == "Agent status unobserved · retry when live"
     assert state["trace"] == []
     # A stale native-session list must not let a deep link, palette session,

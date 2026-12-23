@@ -376,7 +376,10 @@ def test_body_path_reply_cites_the_clicked_message(cockpit, filename):
 
 
 def test_path_in_preview_without_origin_has_no_reply_button(cockpit):
-    js, wait, _ = prepare(cockpit, [shown()])
+    event = shown()
+    # A Markdown preview is a scoped document and does not link bare paths.
+    event['references'][1]['label'] = 'report.txt'
+    js, wait, _ = prepare(cockpit, [event])
     payload = json.dumps(dict(kind='text', text='See /fixture/plot.png'))
     js('OrreryConversationSource.Source.prototype.reference=async()=>('+payload+');'+
        'OrreryConversationSource.Source.prototype.probePaths=async texts=>texts.map(path=>({shown:path,path}));'+
@@ -406,9 +409,13 @@ def test_browser_preview_prose_paths_and_screenshots(cockpit,tmp_path):
     js('OrreryConversationSource.Source.prototype.reference=async()=>({kind:"text",text:"Image: '+text+'。\\n[home]('+home+')"});pathReader.panel.querySelector(".conversation-events").replaceChildren();pathEvents=[{id:"recorded",kind:"tool",role:"assistant",text:"read",references:[{id:"A".repeat(32),label:"preview.md",kind:"file"}]}];pathReader.refresh()')
     wait('document.querySelector(".conversation-file")!==null')
     js('document.querySelector(".conversation-file").click()')
-    wait('document.querySelectorAll(".conversation-preview-markdown a[data-local-path]").length===2')
+    # A .md preview is a scoped document: its bare path stays text and a link
+    # that leaves the document's scope is disabled.
+    wait('document.querySelector(".conversation-preview-markdown a[aria-disabled=true]")!==null')
+    assert js('document.querySelector(".conversation-preview-markdown a[aria-disabled=true]").textContent')=='home'
+    assert not js('!!document.querySelector(".conversation-preview-markdown a[data-local-path]")')
+    assert text in js('document.querySelector(".conversation-preview-markdown").textContent')
     assert js('document.querySelector(".conversation-preview-notice").textContent')=='Current file · may differ from the recorded edit'
-    assert js('document.querySelector(".conversation-preview-markdown a[data-local-path]").textContent')==text
     print('Path link screenshots:',output)
 
 

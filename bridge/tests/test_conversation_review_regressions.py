@@ -947,7 +947,8 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
     js("document.querySelectorAll('.split-history-toggle').forEach(button=>button.click())")
     wait("[...document.querySelectorAll('.split-cell')].every(cell=>cell.querySelectorAll('.conversation-event').length===80)")
     time.sleep(.2)
-    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>s.scrollTop=120);
+    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>{
+        s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120;s.dispatchEvent(new Event('scroll'));});
       focusSplitSession('ReviewFixture');packets.length=0;promptInput.value='Generated split send';sendPrompt();
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'

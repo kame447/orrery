@@ -176,7 +176,8 @@ def test_width_and_roster_changes_keep_mail_body_and_restore_all_names(cockpit):
     wait("!mailReader.querySelector('.conversation-mail-more').textContent")
     assert js("mailReader.querySelectorAll('.conversation-mail-recipients .conversation-mail-peer:not([hidden])').length")==3
     client.call('Emulation.setDeviceMetricsOverride',width=1800,height=1000,deviceScaleFactor=1,mobile=False)
-    js("document.querySelector('.split-cell[data-session=ReviewFixture] .conversation-expand').click()")
+    # The fork opens Reader full width by default, so only expand a side panel.
+    js("(b=>b.getAttribute('aria-pressed')==='true'||b.click())(document.querySelector('.split-cell[data-session=ReviewFixture] .conversation-expand'))")
     wait("mailReader.getBoundingClientRect().width>=300")
     wait_reading_layout(js)
     assert not js("mailReader.querySelector('.conversation-mail-route').classList.contains('is-compact')")
