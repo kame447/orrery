@@ -362,6 +362,7 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
 
     extracted = "\n".join([
         grab("function clearPeerMiniState(){", "function activatePeerAgent("),
+        grab("function timestampMs(", "function observedMailTime("),
         grab("function peerPartyMachineId(", "function drawnMailDeliveryPath("),
     ])
 
@@ -370,6 +371,7 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
       const E = require({json.dumps(str(effects_js))});
       const PG = E.peerGraph;
       const mailEffects = E;
+      const MAIL_EDGE_LIFETIME = 90000;
       const document = {{ hidden: false }};
       const replay = null;
       const miniMotion = {{}};
@@ -377,6 +379,7 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
       const peerEdgeSubjects = new Map();
       let peerSelectedPartyKey = '', peerLastLayout = null;
       let peerSeenDeliveredIds = null, peerConnectedMachines = null, peerMachinesWithHistory = null;
+      let peerSeenIdsByMachine = null, peerMaxTsByMachine = null, peerPageStartedAt = Math.floor(Date.now() / 1000) * 1000;
       let fired = [];
       const motionSurfaces = () => [miniMotion];
       const peerFixture = () => F;
@@ -387,6 +390,8 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
       {extracted}
 
       const nowSec = Math.floor(Date.now() / 1000);
+      const freshSec = nowSec + 1;
+      const oldSec = nowSec - 600;
       const recentSec = nowSec - 5;
       const party = (id, aid, name, isLocal) => ({{
         party: {{ v: 1, mail_instance_id: id, agent_id: aid }},
@@ -438,37 +443,72 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
 
       function runScenarios(mode) {{
         resetPeerDeliveryTracking();
-        // 1. Connected peer with no edges yet -> first delivery must animate (1).
+        // 1. Connected peer with no edges yet -> first fresh delivery must animate (1).
         const noEdge0 = step(mode, makeSnap([wslA], []));
-        const noEdgeFirst = step(mode, makeSnap([wslA], [msg('first', mac, wslA)]));
+        const noEdgeFirst = step(mode, makeSnap([wslA], [msg('first', mac, wslA, freshSec)]));
 
         // 2. Recent history (5s old) -> disconnect -> reconnect -> next new delivery: 0, 0, 0, 1.
         resetPeerDeliveryTracking();
         const hist0 = step(mode, makeSnap([wslA], [msg('h1', mac, wslA), msg('h2', mac, wslA)]));
         const histDisc = step(mode, makeSnap([], []));
         const histBack = step(mode, makeSnap([wslA], [msg('h1', mac, wslA), msg('h2', mac, wslA)]));
-        const histNext = step(mode, makeSnap([wslA], [msg('h1', mac, wslA), msg('h2', mac, wslA), msg('h3', mac, wslA)]));
+        const histNext = step(mode, makeSnap([wslA], [msg('h1', mac, wslA), msg('h2', mac, wslA), msg('h3', mac, wslA, freshSec)]));
 
-        // 3. First-ever appearance of a remote machine animates as before (offline boot is out of scope).
+        // 3. First-ever appearance of a remote machine:
+        //    - fresh delivery (created after page load) still animates: [0, 1, 1].
         resetPeerDeliveryTracking();
         const boot0 = step(mode, makeSnap([], []));
-        const bootConn = step(mode, makeSnap([wslA], [msg('b1', mac, wslA)]));
-        const bootNext = step(mode, makeSnap([wslA], [msg('b1', mac, wslA), msg('b2', mac, wslA)]));
+        const bootConn = step(mode, makeSnap([wslA], [msg('b1', mac, wslA, freshSec)]));
+        const bootNext = step(mode, makeSnap([wslA], [msg('b1', mac, wslA, freshSec), msg('b2', mac, wslA, freshSec)]));
+
+        // 3b. App restart with historical rows arriving on first snapshot of a peer:
+        //     local-only empty -> peer with old history -> [0, 0, 1]
+        resetPeerDeliveryTracking();
+        const restartLocalFirst = [
+          step(mode, makeSnap([], [])).length,
+          step(mode, makeSnap([wslA], [msg('old-1', mac, wslA, oldSec), msg('old-2', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('old-1', mac, wslA, oldSec), msg('old-2', mac, wslA, oldSec), msg('new-1', mac, wslA, freshSec)])).length,
+        ];
+        //     peer present with empty messages -> old history arrives -> [0, 0, 1]
+        resetPeerDeliveryTracking();
+        const restartEmptyMsgsFirst = [
+          step(mode, makeSnap([wslA], [])).length,
+          step(mode, makeSnap([wslA], [msg('old-3', mac, wslA, oldSec), msg('old-4', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('old-3', mac, wslA, oldSec), msg('old-4', mac, wslA, oldSec), msg('new-2', mac, wslA, freshSec)])).length,
+        ];
+
+        // 3c. Connected peer's messages transiently drop to [] or partially drop while agent stays -> same IDs return: [0, 0, 0, 1].
+        resetPeerDeliveryTracking();
+        const flapConnected = [
+          step(mode, makeSnap([wslA], [msg('f1', mac, wslA, oldSec), msg('f2', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [])).length,
+          step(mode, makeSnap([wslA], [msg('f1', mac, wslA, oldSec), msg('f2', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('f1', mac, wslA, oldSec), msg('f2', mac, wslA, oldSec), msg('f3', mac, wslA, freshSec)])).length,
+        ];
+        resetPeerDeliveryTracking();
+        const partialFlapConnected = [
+          step(mode, makeSnap([wslA], [msg('p-stay', mac, wslA, oldSec), msg('p1', mac, wslA, oldSec), msg('p2', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('p-stay', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('p-stay', mac, wslA, oldSec), msg('p1', mac, wslA, oldSec), msg('p2', mac, wslA, oldSec)])).length,
+          step(mode, makeSnap([wslA], [msg('p-stay', mac, wslA, oldSec), msg('p1', mac, wslA, oldSec), msg('p2', mac, wslA, oldSec), msg('p3', mac, wslA, freshSec)])).length,
+        ];
 
         // 4. Multi-peer: only wsl-a drops & returns while wsl-b gets a new delivery in the same snapshot.
         resetPeerDeliveryTracking();
         step(mode, makeSnap([wslA, wslB], [msg('a1', mac, wslA), msg('b1', mac, wslB)]));
         step(mode, makeSnap([wslB], [msg('b1', mac, wslB)]));
         const partialReturn = step(mode, makeSnap([wslA, wslB], [
-          msg('a1', mac, wslA), msg('a-new-same-snap', mac, wslA),
-          msg('b1', mac, wslB), msg('b-new', mac, wslB),
+          msg('a1', mac, wslA), msg('a-new-same-snap', mac, wslA, freshSec),
+          msg('b1', mac, wslB), msg('b-new', mac, wslB, freshSec),
         ]));
 
-        // 5. No artificial 6-comet cap, no 90s clock-skew cutoff, and no 1000-ID eviction replay.
+        // 5. No artificial 6-comet cap, no browser-vs-peer clock-skew cutoff, and no 1000-ID eviction replay.
         resetPeerDeliveryTracking();
         step(mode, makeSnap([wslA], []));
-        const burst8 = step(mode, makeSnap([wslA], Array.from({{ length: 8 }}, (_, i) => msg(`burst-${{i}}`, mac, wslA))));
-        const skew95 = step(mode, makeSnap([wslA], [msg('skew', mac, wslA, nowSec - 95)]));
+        const burst8 = step(mode, makeSnap([wslA], Array.from({{ length: 8 }}, (_, i) => msg(`burst-${{i}}`, mac, wslA, freshSec))));
+        resetPeerDeliveryTracking();
+        step(mode, makeSnap([wslA], [msg('skew-base', mac, wslA, nowSec - 100)]));
+        const skew95 = step(mode, makeSnap([wslA], [msg('skew-base', mac, wslA, nowSec - 100), msg('skew', mac, wslA, nowSec - 95)]));
         const big = Array.from({{ length: 1001 }}, (_, i) => msg(`big-${{i}}`, mac, wslA));
         resetPeerDeliveryTracking();
         step(mode, makeSnap([wslA], big));
@@ -479,12 +519,16 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
         step(mode, makeSnap([wslA], [msg('keep-1', mac, wslA)]));
         clearPeerMiniState();
         const afterDisplayClear = step(mode, makeSnap([wslA], [msg('keep-1', mac, wslA)]));
-        const freshAfterDisplayClear = step(mode, makeSnap([wslA], [msg('keep-1', mac, wslA), msg('keep-2', mac, wslA)]));
+        const freshAfterDisplayClear = step(mode, makeSnap([wslA], [msg('keep-1', mac, wslA), msg('keep-2', mac, wslA, freshSec)]));
 
         return {{
           noEdge: [noEdge0.length, noEdgeFirst.length],
           history: [hist0.length, histDisc.length, histBack.length, histNext.length],
           offlineBoot: [boot0.length, bootConn.length, bootNext.length],
+          restartLocalFirst,
+          restartEmptyMsgsFirst,
+          flapConnected,
+          partialFlapConnected,
           partialReturn,
           burst8: burst8.length,
           skew95: skew95.length,
@@ -506,6 +550,10 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
         "noEdge": [0, 1],
         "history": [0, 0, 0, 1],
         "offlineBoot": [0, 1, 1],
+        "restartLocalFirst": [0, 0, 1],
+        "restartEmptyMsgsFirst": [0, 0, 1],
+        "flapConnected": [0, 0, 0, 1],
+        "partialFlapConnected": [0, 0, 0, 1],
         "partialReturn": ["b-new"],
         "burst8": 8,
         "skew95": 1,
@@ -514,6 +562,293 @@ def test_peer_delivery_tracking_handles_no_edges_reconnect_and_partial_peer_retu
     }
     assert data["network"] == expected
     assert data["telemetry"] == expected
+
+
+def test_telemetry_animates_remote_to_remote_peer_mail_once():
+    """Intra-remote and cross-remote deliveries animate once in Telemetry without doubling local Mail."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    source = (BRIDGE / "orrery_view.js").read_text(encoding="utf-8")
+
+    def grab(start: str, end: str) -> str:
+        i = source.index(start)
+        j = source.index(end, i)
+        return source[i:j]
+
+    extracted = "\n".join([
+        grab("function clearPeerMiniState(){", "function activatePeerAgent("),
+        grab("function timestampMs(", "function observedMailTime("),
+        grab("function peerPartyMachineId(", "function drawnMailDeliveryPath("),
+    ])
+
+    script = f"""
+      const F = require({json.dumps(str(BRIDGE / "peer_fixture.js"))});
+      const E = require({json.dumps(str(BRIDGE / "mail_graph_effects.js"))});
+      const PG = E.peerGraph;
+      const mailEffects = E;
+      const MAIL_EDGE_LIFETIME = 90000;
+      const document = {{ hidden: false }};
+      const replay = null;
+      const miniMotion = {{}};
+      const miniSvg = {{ classList: {{ remove() {{}} }}, dataset: {{}} }};
+      const peerEdgeSubjects = new Map();
+      let peerSelectedPartyKey = '', peerLastLayout = null;
+      let peerSeenDeliveredIds = null, peerConnectedMachines = null, peerMachinesWithHistory = null;
+      let peerSeenIdsByMachine = null, peerMaxTsByMachine = null, peerPageStartedAt = Math.floor(Date.now() / 1000) * 1000;
+      let fired = [];
+      const motionSurfaces = () => [miniMotion];
+      const peerFixture = () => F;
+      const showMailDelivery = (_surface, from, to, msg) => {{
+        fired.push({{ id: msg.id, from, to }});
+        return true;
+      }};
+      {extracted}
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const freshSec = nowSec + 1;
+      const oldSec = nowSec - 600;
+      const party = (id, aid, name, isLocal, slug) => ({{
+        party: {{ v: 1, mail_instance_id: id, agent_id: aid }},
+        party_key: `v1:${{id}}:${{aid}}`, name, machine_id: id, machine_slug: slug,
+        qualified_name: isLocal ? name : `${{name}}@${{slug}}`,
+        isLocal, shareable: true, running: true, act_state: 'wait',
+      }});
+      const localA = party('mac', '1', 'LocalA', true, 'mac');
+      const localB = party('mac', '2', 'LocalB', true, 'mac');
+      const airA = party('air', '10', 'RemoteA', false, 'air');
+      const airB = party('air', '11', 'RemoteB', false, 'air');
+      const wslA = party('wsl', '20', 'RemoteC', false, 'wsl');
+      const msg = (id, sender, recipients, ts) => ({{
+        id, sender_party: sender, recipients, shareable: true,
+        delivery_state: 'delivered', resolution_state: 'resolved',
+        subject: id, created_ts: ts, delivered_at: ts,
+      }});
+      const makeSnap = messages => ({{
+        configured: true, synthetic: false,
+        machines: [
+          {{ id: 'mac', name: 'Mac', slug: 'mac', isLocal: true, shareable: true }},
+          {{ id: 'air', name: 'Air', slug: 'air', isLocal: false, shareable: true }},
+          {{ id: 'wsl', name: 'WSL', slug: 'wsl', isLocal: false, shareable: true }},
+        ],
+        agents: [localA, localB, airA, airB, wslA],
+        messages,
+      }});
+      const step = messages => {{
+        fired = [];
+        const raw = makeSnap(messages);
+        const composed = PG.composePeerGraphSnapshot(raw, {{ agents: [localA, localB], focusName: 'LocalA' }}, F);
+        const nodes = composed.agents.map(a => ({{ name: a.isLocal ? a.name : a.qualified_name, party_key: a.party_key }}));
+        playTelemetryPeerDeliveries({{
+          peerMessages: composed.messages,
+          peerRemoteMachines: peerRemoteMachineIds(composed),
+          nodes,
+        }});
+        return fired;
+      }};
+
+      // Initial snapshot with stale intra-remote history must stay silent.
+      const initial = step([msg('peer-edge-air-1-RemoteB', airA, [airB], oldSec)]);
+
+      // Fresh intra-remote (Air -> Air) and cross-remote (Air -> WSL) animate once.
+      const intra = step([
+        msg('peer-edge-air-1-RemoteB', airA, [airB], oldSec),
+        msg('peer-edge-air-2-RemoteB', airA, [airB], freshSec),
+      ]);
+      const intraRepeat = step([
+        msg('peer-edge-air-1-RemoteB', airA, [airB], oldSec),
+        msg('peer-edge-air-2-RemoteB', airA, [airB], freshSec),
+      ]);
+      const cross = step([
+        msg('peer-edge-air-1-RemoteB', airA, [airB], oldSec),
+        msg('peer-edge-air-2-RemoteB', airA, [airB], freshSec),
+        msg('peer-edge-wsl-3-RemoteC', airA, [wslA], freshSec),
+      ]);
+
+      // Mixed recipients (remote -> [local, remote]) only animate the remote recipient.
+      const mixed = step([
+        msg('peer-edge-air-4-mixed', airA, [localA, airB], freshSec),
+      ]);
+
+      // Remote -> local and local -> local stay skipped (handled by local Mail poll).
+      const toLocal = step([
+        msg('peer-edge-mac-5-LocalA', airA, [localA], freshSec),
+        msg('peer-edge-mac-6-LocalB', localA, [localB], freshSec),
+      ]);
+
+      // Reconnect of Air with prior history suppresses intra-remote history.
+      const rawNoAir = {{
+        configured: true, synthetic: false,
+        machines: [
+          {{ id: 'mac', name: 'Mac', slug: 'mac', isLocal: true, shareable: true }},
+          {{ id: 'wsl', name: 'WSL', slug: 'wsl', isLocal: false, shareable: true }},
+        ],
+        agents: [localA, localB, wslA],
+        messages: [],
+      }};
+      const compNoAir = PG.composePeerGraphSnapshot(rawNoAir, {{ agents: [localA, localB], focusName: 'LocalA' }}, F);
+      playTelemetryPeerDeliveries({{
+        peerMessages: compNoAir.messages,
+        peerRemoteMachines: peerRemoteMachineIds(compNoAir),
+        nodes: compNoAir.agents.map(a => ({{ name: a.isLocal ? a.name : a.qualified_name, party_key: a.party_key }})),
+      }});
+      const afterReconnect = step([
+        msg('peer-edge-air-2-RemoteB', airA, [airB], freshSec),
+        msg('peer-edge-air-7-RemoteB', airA, [airB], freshSec),
+      ]);
+
+      console.log(JSON.stringify({{ initial, intra, intraRepeat, cross, mixed, toLocal, afterReconnect }}));
+    """
+
+    res = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=20)
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == {
+        "initial": [],
+        "intra": [{"id": "peer-edge-air-2-RemoteB", "from": "RemoteA@air", "to": "RemoteB@air"}],
+        "intraRepeat": [],
+        "cross": [{"id": "peer-edge-wsl-3-RemoteC", "from": "RemoteA@air", "to": "RemoteC@wsl"}],
+        "mixed": [{"id": "peer-edge-air-4-mixed", "from": "RemoteA@air", "to": "RemoteB@air"}],
+        "toLocal": [],
+        "afterReconnect": [],
+    }
+
+
+def test_peer_window_churn_does_not_replay_old_ids_while_allowing_clock_skew():
+    """Old rows sliding into a bounded per-machine window stay silent while fresh rows still animate."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    source = (BRIDGE / "orrery_view.js").read_text(encoding="utf-8")
+
+    def grab(start: str, end: str) -> str:
+        i = source.index(start)
+        j = source.index(end, i)
+        return source[i:j]
+
+    extracted = "\n".join([
+        grab("function clearPeerMiniState(){", "function activatePeerAgent("),
+        grab("function timestampMs(", "function observedMailTime("),
+        grab("function peerPartyMachineId(", "function drawnMailDeliveryPath("),
+    ])
+
+    script = f"""
+      const F = require({json.dumps(str(BRIDGE / "peer_fixture.js"))});
+      const E = require({json.dumps(str(BRIDGE / "mail_graph_effects.js"))});
+      const PG = E.peerGraph;
+      const mailEffects = E;
+      const MAIL_EDGE_LIFETIME = 90000;
+      const document = {{ hidden: false }};
+      const replay = null;
+      const miniMotion = {{}};
+      const miniSvg = {{ classList: {{ remove() {{}} }}, dataset: {{}} }};
+      const peerEdgeSubjects = new Map();
+      let peerSelectedPartyKey = '', peerLastLayout = null;
+      let peerSeenDeliveredIds = null, peerConnectedMachines = null, peerMachinesWithHistory = null;
+      let peerSeenIdsByMachine = null, peerMaxTsByMachine = null;
+      let peerPageStartedAt = Math.floor(Date.now() / 1000) * 1000;
+      let fired = [];
+      const motionSurfaces = () => [miniMotion];
+      const peerFixture = () => F;
+      const showMailDelivery = (_surface, from, to, msg) => {{
+        fired.push({{ id: msg.id, from, to }});
+        return true;
+      }};
+      {extracted}
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const party = (id, aid, name, isLocal, slug) => ({{
+        party: {{ v: 1, mail_instance_id: id, agent_id: aid }},
+        party_key: `v1:${{id}}:${{aid}}`, name, machine_id: id, machine_slug: slug,
+        qualified_name: isLocal ? name : `${{name}}@${{slug}}`,
+        isLocal, shareable: true, running: true, act_state: 'wait',
+      }});
+      const localA = party('mac', '1', 'LocalA', true, 'mac');
+      const airA = party('air', '10', 'RemoteA', false, 'air');
+      const wslA = party('wsl', '20', 'RemoteB', false, 'wsl');
+      const msg = (id, sender, rec, ts) => ({{
+        id, sender_party: sender, recipients: [rec], shareable: true,
+        delivery_state: 'delivered', resolution_state: 'resolved',
+        subject: id, created_ts: ts, delivered_at: ts,
+      }});
+      const makeSnap = messages => ({{
+        configured: true, synthetic: false,
+        machines: [
+          {{ id: 'mac', name: 'Mac', slug: 'mac', isLocal: true, shareable: true }},
+          {{ id: 'air', name: 'Air', slug: 'air', isLocal: false, shareable: true }},
+          {{ id: 'wsl', name: 'WSL', slug: 'wsl', isLocal: false, shareable: true }},
+        ],
+        agents: [localA, airA, wslA],
+        messages,
+      }});
+      const step = messages => {{
+        fired = [];
+        const composed = PG.composePeerGraphSnapshot(makeSnap(messages), {{ agents: [localA], focusName: 'LocalA' }}, F);
+        const nodes = composed.agents.map(a => ({{ name: a.isLocal ? a.name : a.qualified_name, party_key: a.party_key }}));
+        playTelemetryPeerDeliveries({{
+          peerMessages: composed.messages,
+          peerRemoteMachines: peerRemoteMachineIds(composed),
+          nodes,
+        }});
+        return fired.map(x => x.id);
+      }};
+
+      // Connected peer with recent rows in a bounded window.
+      const base = step([
+        msg('peer-edge-wsl-7350-RemoteB', localA, wslA, nowSec),
+        msg('peer-edge-wsl-7351-RemoteB', localA, wslA, nowSec),
+      ]);
+      // Never-seen old rows slide into the window as newer rows rotate out.
+      const oldSlide = step([
+        msg('peer-edge-wsl-6671-RemoteB', localA, wslA, nowSec - 1800),
+        msg('peer-edge-wsl-6710-RemoteB', localA, wslA, nowSec - 600),
+      ]);
+      // Even a row 100s older than the peer's latest seen timestamp stays silent.
+      const slightlyOldSlide = step([
+        msg('peer-edge-wsl-6734-RemoteB', localA, wslA, nowSec - 100),
+        msg('peer-edge-wsl-6671-RemoteB', localA, wslA, nowSec - 1800),
+      ]);
+      // Cross-remote old row sliding into WSL's window also stays silent.
+      const crossOldSlide = step([
+        msg('peer-edge-wsl-6769-RemoteB', airA, wslA, nowSec - 600),
+        msg('peer-edge-wsl-6671-RemoteB', localA, wslA, nowSec - 1800),
+      ]);
+      // Genuinely fresh row and slightly delayed real row (30s) still animate.
+      const freshAndDelayed = step([
+        msg('peer-edge-wsl-7352-RemoteB', localA, wslA, nowSec + 1),
+        msg('peer-edge-wsl-7353-RemoteB', localA, wslA, nowSec - 30),
+      ]);
+
+      // A peer whose entire clock lags the browser by 5 minutes still animates new rows
+      // relative to its own high-water mark, while older rows stay suppressed.
+      resetPeerDeliveryTracking();
+      const skewBase = step([msg('peer-edge-air-100-RemoteA', localA, airA, nowSec - 300)]);
+      const skewNew = step([
+        msg('peer-edge-air-100-RemoteA', localA, airA, nowSec - 300),
+        msg('peer-edge-air-101-RemoteA', localA, airA, nowSec - 295),
+      ]);
+      const skewOldSlide = step([
+        msg('peer-edge-air-101-RemoteA', localA, airA, nowSec - 295),
+        msg('peer-edge-air-050-RemoteA', localA, airA, nowSec - 600),
+      ]);
+
+      console.log(JSON.stringify({{
+        base, oldSlide, slightlyOldSlide, crossOldSlide, freshAndDelayed,
+        skewBase, skewNew, skewOldSlide,
+      }}));
+    """
+
+    res = subprocess.run([node, "-e", script], text=True, capture_output=True, timeout=20)
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == {
+        "base": [],
+        "oldSlide": [],
+        "slightlyOldSlide": [],
+        "crossOldSlide": [],
+        "freshAndDelayed": ["peer-edge-wsl-7352-RemoteB", "peer-edge-wsl-7353-RemoteB"],
+        "skewBase": [],
+        "skewNew": ["peer-edge-air-101-RemoteA"],
+        "skewOldSlide": [],
+    }
 
 
 def test_telemetry_arrival_subject_shows_and_clears_on_a_node_without_a_role(telemetry_browser):
