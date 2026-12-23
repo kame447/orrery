@@ -25,7 +25,9 @@ If recognition picks the wrong language, change **Auto** (automatic detection) i
 1. Select one running agent. If voice is closed, click the microphone. Click the **speech bubble** in the composer.
 2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Idle** or **Loading models**.
 3. At **Listening**, ask a question and pause. After sending, **Thinking** means you’re waiting for a reply and **Speaking** means it’s playing. Read the full text in Reader.
-4. Ask your next question when **Listening** returns. To go back to drafts, click the **pen**. This stops playback and pending reads and turns off both Auto-send and the speaker.
+4. You can keep talking during **Thinking**. To go back to drafts, click the **pen**. This stops playback and pending reads and turns off both Auto-send and the speaker.
+
+While the agent works, Converse tries [Current turn](steer.md). If steering is unavailable or refused, Converse combines follow-ups while the agent is working. It finishes playing the earlier reply before sending normally. The two-minute hold limit pauses during playback. After ten minutes in total, Converse stops playback, ends the hold and resumes listening. When it expires, you’ll see **Not sent · Check terminal**. On expiry or refusal, Reader restores unsent speech to the input field. If you already have a draft or attachment, press ↑ in the field to recall the speech from input history. If delivery is uncertain, Converse checks history without automatically resending. You can keep talking during that check. Closing voice or changing modes or recipients discards unsent speech.
 
 Converse folds the empty editor. Click the **keyboard** (Type a message) to type. The editor stays open while you have a draft or attachment.
 
@@ -66,7 +68,7 @@ Switching computers ends the current voice session. Each browser remembers its s
 1. Set up recognition and playback in cockpit first, then close desktop voice. [Connect your phone over HTTPS](mobile.md) and open the conversation in Reader.
 2. Tap the **microphone** and grant access. When **Starting** changes to **Ready**, speak. You start in Dictation, which adds text to your draft.
 3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×. If the browser confirms echo cancellation is active, you can also adjust **Voice details → Interruption sensitivity**.
-4. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. Hiding the page also ends the session.
+4. Keep talking during **Thinking**. If a send fails, you can speak again at **Ready**. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. Hiding the page also ends the session.
 
 ## Troubleshooting
 
@@ -91,7 +93,7 @@ This machine processes speech on the cockpit host. Like typed drafts, dictated d
 
 Only the chosen peer receives microphone audio (16 kHz mono PCM16 with a speech flag), language, original reply text for playback, speaker selection and control signals for playback, interruptions and waiting for replies. The connection uses mutual TLS with Peer Mail certificates. Transcripts, WAV audio and status come back. Demo still uses original text. The speaking computer keeps recipient selection, consent, reply matching and interruption decisions. Delivery to agents is unchanged.
 
-A pause of about 0.8 seconds ends an utterance. For unfinished Japanese phrases such as “あとね、この”, recognition waits up to 1.5 seconds of total silence and joins any continuation.
+A pause of about 1.0 seconds ends an utterance. For unfinished Japanese phrases such as “あとね、この”, recognition waits up to 1.5 seconds of total silence and joins any continuation.
 
 In desktop Converse, each transcript includes a short spoken-reply request and a turn identifier. The first turn adds guidance for plain spoken replies and pre-tool filler phrases, and the turn after an interrupted reply notes that unplayed parts were not heard (Reader folds these tags under the microphone marker). If a pre-tool remark is followed by later assistant replies in the same turn, Converse continues reading them in order.
 
