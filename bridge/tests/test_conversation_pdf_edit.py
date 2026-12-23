@@ -152,14 +152,32 @@ def view_state(js):
     })()""")
 
 
+LAYOUT = """(()=>{const box=e=>{const r=e.getBoundingClientRect();return [r.left,r.width].map(Math.round)};
+  return Object.fromEntries([['roster','.grid > .col.roster'],['orrery','#orrery'],['mail','.grid > .col.mail'],
+    ['thread','.conversation-thread'],['pdf','.conversation-preview']]
+    .map(([name,at])=>[name,box(document.querySelector(at))]))})()"""
+
+
+@pytest.mark.parametrize('width', [1440, 900, 700])
+def test_the_pencil_moves_no_column(pdf_edit, width):
+    js, wait, client, drag, at = pdf_edit
+    shown = "!document.querySelector('.conversation-pdf-edit').hidden"
+    pencil = "document.querySelector('.conversation-preview-add-pdf-note').click()"
+    client.call('Emulation.setDeviceMetricsOverride', width=width, height=900, deviceScaleFactor=1, mobile=False)
+    # The diagram takes the new window's width a moment later.
+    wait("document.querySelector('#orrery').clientWidth===document.querySelector('#orrery').parentElement.clientWidth")
+    assert js(shown)
+    notes = js(LAYOUT)
+    if width == 1440:
+        assert notes['roster'][1] > 0 and notes['mail'][1] > 0
+    js(pencil)
+    assert not js(shown) and js(LAYOUT) == notes
+    js(pencil)
+    assert js(shown) and js(LAYOUT) == notes
+
+
 def test_select_text_comment_above_it_and_send_twice_without_losing_the_page(pdf_edit):
     js, wait, client, drag, at = pdf_edit
-    layout = js("""(() => {
-      const chat=document.querySelector('.conversation-panel:not([hidden]) .conversation-thread').getBoundingClientRect();
-      const pdf=document.querySelector('.conversation-preview').getBoundingClientRect();
-      return pdf.width/chat.width;
-    })()""")
-    assert 1.8 < layout < 2.2
     js("document.querySelector('[aria-label=\"Zoom in\"]').click();"
        "document.querySelector('.conversation-pdf-region-scroll').scrollTop=60")
     # The end of the left column continues at the top of the right one.
