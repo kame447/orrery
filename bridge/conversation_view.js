@@ -716,8 +716,9 @@
             if(item.voice)markVoice(row,wash,item.at);
             addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
-          const elapsed=Date.now()-item.at,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
-            item.unmatched?'unmatched':elapsed>=60000?'late':'awaiting';
+          // While updates are paused no record is read, so none can be missing.
+          const elapsed=Date.now()-item.at,late=elapsed>=60000&&!paused,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
+            item.unmatched?'unmatched':late?'late':'awaiting';
           const status=state==='sending'?'Sending…':state==='queued'?'Queued':
             state==='withdrawn'?'Removed from queue':
             state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
@@ -742,7 +743,7 @@
           if(row!==after){keepReaderFocus(row);pendingEl.insertBefore(row,after);}
           if(fresh&&item.origin){flights.push([row,item.origin]);item.origin=null;}
           previous=row;
-          if(state==='awaiting')next=Math.min(next,60000-elapsed);
+          if(state==='awaiting'&&elapsed<60000)next=Math.min(next,60000-elapsed);
         }
         updateReferenceCards();
         paintSubmissionExpansion();
@@ -1117,7 +1118,21 @@
           // Keep the receipt without claiming that no record has arrived.
           eligible[0].unmatched=true;
           // A later attachment or text block can carry the matching text.
-          if(!event.queue_delivery)matchedSubmissions.add(key);
+          // Keep a full, first-seen cursor record available when its exact
+          // Antigravity send is still waiting for its submission acknowledgement.
+          const pendingMatches=appendOnly&&direction==='newer'&&!remoteRead&&providerLabel==='Antigravity'&&
+            !event.queue_delivery&&!event.queue_attachment&&!event.queue_fallback&&
+            !replayed?.has(key)&&
+            Boolean(body)&&Number.isFinite(ts)?[...sending.values()].filter(item=>
+              item.matchable&&item.raw&&!item.attachments?.length&&!item.withdrawn&&!item.known.has(key)&&
+              (ts>=item.at||coarseSameSecond(item))&&normalizePrompt(item.raw)===text):[];
+          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:null;
+          if(owner){
+            // A same-second send that began during the read is still a possible
+            // competitor. Only a unique send with a fresh read may reserve the
+            // row, and another receipt must not claim it on its own ACK.
+            for(const item of [...submissions,...sending.values()])if(item!==owner)item.known.add(key);
+          }else if(!event.queue_delivery)matchedSubmissions.add(key);
         }
       }
       if(repairedRows)updateReferenceCards();
@@ -2722,6 +2737,8 @@
     // notification adds an ephemeral delivery receipt, never a provider event.
     // Only a subsequent exact user record replaces it (FIFO for repeated text).
     function followSubmitted(){
+      // A send never moves a Reader that shows earlier messages; only Latest does.
+      if(!nearBottom(true)&&!motion?.followingReply()){load('newer');return;}
       if(!resumePaused()){scroll.scrollTop=scroll.scrollHeight;newCount=0;position();remember(true);load('newer');}
     }
     listen(document,'oc:prompt-sending',event=>{
