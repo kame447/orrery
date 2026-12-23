@@ -162,6 +162,7 @@ def test_no_pin_without_a_bound_conversation_and_a_recorded_pdf(pin_reader, chan
 
 OPEN = ROW + ".querySelector('[data-pin-open]').click()"
 STATUS = ROW + ".querySelector('[role=status]').textContent"
+CHOICES = '[...' + ROW + ".querySelectorAll('.conversation-pdf-pin-choices button')].map(item=>item.textContent)"
 
 
 @pytest.fixture
@@ -221,21 +222,25 @@ def test_a_pin_opens_far_above_the_loaded_part_with_one_read(far_reader):
     assert js(STORED) == []
 
 
-@pytest.mark.parametrize('link', ['refused', 'absent'])
-def test_a_pinned_pdf_that_was_renamed_says_so_without_searching(far_reader, link):
+@pytest.mark.parametrize('link', ['refused', 'not-kept', 'absent'])
+def test_a_missing_pinned_pdf_says_so_when_nothing_can_replace_it(far_reader, link):
     js, wait = far_reader
     pin(js, wait)
     js('conversationView.close()')
     js("delete pinFixture.record['5000'].references" if link == 'absent' else
        "OrreryConversationSource.Source.prototype.reference=async()=>{"
-       "throw Object.assign(new Error('This file could not be opened.'),{code:'preview_unavailable'})}")
+       "throw Object.assign(new Error('This file could not be opened.'),{code:'preview_unavailable'})};"
+       "OrreryConversationSource.Source.prototype.pinnedPdf=async()=>(%s)" % (
+           "{state:'limit',contents:'2'.repeat(64)}" if link == 'refused' else "{state:'unknown',contents:''}"))
     grow(js, wait)
     js(OPEN)
     wait(STATUS + "!==''")
     assert js(STATUS) == ('The pinned PDF could not be opened. It may have been moved, renamed or deleted. '
                           'Open the PDF again and pin it, or choose Unpin.')
     assert js("document.querySelector('.conversation-preview').hidden")
-    assert js('pinFixture.opened') == [] and js('pinFixture.queries.length') == 1
+    assert js('pinFixture.opened') == [] and js(CHOICES) == []
+    # Later messages are read only when the server knows what the old file held, and only so far.
+    assert js('pinFixture.queries.length') == (9 if link == 'refused' else 1)
     js(ROW + ".querySelector('[data-pin-remove]').click()")
     wait(ROW + '.hidden')
     assert js(STORED) == []
@@ -298,3 +303,171 @@ def test_an_older_pin_out_of_reach_offers_what_to_do(far_reader):
                           'Open the PDF again and pin it, or choose Unpin.')
     assert not js(ROW + ".querySelector('[data-pin-open]').disabled")
     assert js('pinFixture.opened') == [] and len(js(STORED)) == 1
+
+
+CONTENTS = '2'*64
+MOVED = 'The pinned PDF could not be opened. It may have been moved, renamed or deleted.'
+NONE_SAME = ' No PDF with the same contents was found, so none was opened.'
+SEVERAL = ' More than one PDF has the same contents, so none was opened.'
+ADVICE = ' Open the PDF again and pin it, or choose Unpin.'
+
+
+@pytest.fixture
+def renamed_reader(far_reader):
+    """The pinned file is gone. `show` adds a PDF to a later message; `folder` is the server's answer."""
+    js, wait = far_reader
+    js(r"""(() => {
+      const source=OrreryConversationSource.Source.prototype,read=source.read,file='f'.repeat(24);
+      Object.assign(pinFixture.event.references[0],{pdf_location:'a'.repeat(64),pdf_folder:'b'.repeat(64)});
+      placed('5000',pinFixture.event);
+      Object.assign(pinFixture,{later:[],missing:[],asked:[],contents:{},folder:{state:'none',contents:'%s'}});
+      window.show=(n,label,contents,folder='b')=>{
+        const id=String(n).repeat(32);
+        const event={id:'shown-'+n,ts:'2026-12-23T02:00:00Z',kind:'text',role:'assistant',text:'Shown '+n,
+          cursor_after:file+':'+(6000+n),references:[{id,label,kind:'file',pdf_pin_key:String(n).repeat(64),
+            pdf_location:String(n).repeat(64),pdf_folder:folder.repeat(64)}]};
+        pinFixture.later.push(event);placed(String(6000+n),event);pinFixture.contents[id]=contents;
+      };
+      source.read=async function(agent,options={}){
+        if(options.limit!==200)return read.call(this,agent,options);
+        pinFixture.queries.push([options.before,200]);
+        return {ok:true,agent,mode:'cursor',before:file+':'+(pinFixture.far?800000-pinFixture.queries.length:4000),after:file+':900000',has_older:true,
+          events:structuredClone([pinFixture.event,...pinFixture.later])};
+      };
+      source.reference=async id=>{
+        if(pinFixture.missing.includes(id))
+          throw Object.assign(new Error('This file could not be opened.'),{code:'preview_unavailable'});
+        pinFixture.opened.push(id);
+        return {ok:true,kind:'pdf',mime:'application/pdf',label:'paper.pdf',media:'m'.repeat(32),
+          pdf_contents:pinFixture.contents[id]};
+      };
+      source.pinnedPdf=async(...args)=>{pinFixture.asked.push(args[0]);return {ok:true,...pinFixture.folder};};
+    })()""" % CONTENTS)
+    reopen(js, wait)
+    pin(js, wait)
+    assert js(STORED)[0][1].endswith('.' + 'c'*64 + '.5000')
+    js("pinFixture.missing.push('p'.repeat(32))")
+    return js, wait
+
+
+def test_a_renamed_pdf_the_conversation_showed_becomes_the_pin(renamed_reader):
+    js, wait = renamed_reader
+    # The folder search finds the same file: still a single PDF.
+    js(f"show(3,'[A] - Final.pdf','{CONTENTS}');show(4,'other.pdf','{'7'*64}');"
+       "Object.assign(pinFixture.folder,{state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'3'.repeat(64)})")
+    grow(js, wait)
+    js(OPEN)
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    wait(STATUS + "!==''")
+    assert js(STATUS) == 'The pinned PDF is now named [A] - Final.pdf. The pin was updated.'
+    assert js('pinFixture.opened').pop() == '3'*32 and js(CHOICES) == []
+    stored, = js(STORED)
+    assert stored[1].split('.')[1:] == ['3'*64, '6003']
+    assert 'Final' not in json.dumps(stored)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    # The next click goes straight to the new file.
+    grow(js, wait)
+    js(OPEN)
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    assert set(js('pinFixture.opened')) == {'3'*32}
+    assert js('pinFixture.queries') == [['f'*24 + ':6003', 1]]
+
+
+def test_a_renamed_pdf_only_the_folder_has_opens_and_keeps_the_pin(renamed_reader):
+    js, wait = renamed_reader
+    js("Object.assign(pinFixture.folder,{state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'9'.repeat(64)})")
+    before = js(STORED)
+    grow(js, wait)
+    js(OPEN)
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    wait(STATUS + "!==''")
+    assert js(STATUS) == 'The pinned PDF is now named [A] - Final.pdf.'
+    assert js('pinFixture.asked') == ['p'*32]
+    assert js('pinFixture.opened') == ['z'*32] and js(STORED) == before
+    assert js("document.querySelector('.conversation-preview .conversation-preview-title').textContent") == '[A] - Final.pdf'
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    js(PIN + '.click()')
+    wait(ROW + '.hidden')
+    assert js(STORED) == []
+
+
+def test_a_rebuilt_pdf_is_never_opened_without_a_choice(renamed_reader):
+    js, wait = renamed_reader
+    js(f"show(3,'[A] - Final.pdf','{'9'*64}');show(4,'elsewhere.pdf','{'8'*64}','c');"
+       f"show(5,'gone.pdf','');pinFixture.missing.push('5'.repeat(32))")
+    before = js(STORED)
+    grow(js, wait)
+    js(OPEN)
+    wait(CHOICES + '.length>0')
+    # Only a PDF from the same folder that still opens is offered.
+    assert js(CHOICES) == ['[A] - Final.pdf']
+    assert js(STATUS) == MOVED + NONE_SAME + ' Choose the PDF to pin instead, from those this conversation showed:'
+    assert js("document.querySelector('.conversation-preview').hidden") and js(STORED) == before
+    js(ROW + ".querySelector('.conversation-pdf-pin-choices button').click()")
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    wait(STATUS + "==='PDF pinned.'")
+    assert js(STORED)[0][1].split('.')[1] == '3'*64 and js(CHOICES) == []
+
+
+def test_two_copies_of_the_pinned_pdf_are_a_choice(renamed_reader):
+    js, wait = renamed_reader
+    js(f"show(3,'one.pdf','{CONTENTS}');show(4,'two.pdf','{CONTENTS}');show(5,'third.pdf','{'7'*64}')")
+    before = js(STORED)
+    grow(js, wait)
+    js(OPEN)
+    wait(CHOICES + '.length>0')
+    assert js(CHOICES) == ['two.pdf', 'one.pdf'] and js(STORED) == before
+    assert js(STATUS).startswith(MOVED + SEVERAL)
+    assert js("document.querySelector('.conversation-preview').hidden")
+    js(ROW + ".querySelector('[data-pin-remove]').click()")
+    wait(ROW + '.hidden')
+    assert js(CHOICES) == [] and js(STORED) == []
+
+
+@pytest.mark.parametrize('folder', ["{state:'several'}",
+                                    "{state:'found',ref:'z'.repeat(32),label:'copy.pdf',location:'9'.repeat(64)}"],
+                         ids=['two-in-the-folder', 'one-shown-one-in-the-folder'])
+def test_a_copy_the_conversation_never_showed_is_not_named(renamed_reader, folder):
+    js, wait = renamed_reader
+    js(f"show(3,'shown.pdf','{CONTENTS}');Object.assign(pinFixture.folder,{folder})")
+    grow(js, wait)
+    js(OPEN)
+    wait(CHOICES + '.length>0')
+    assert js(CHOICES) == ['shown.pdf'] and js(STATUS).startswith(MOVED + SEVERAL)
+    assert js("document.querySelector('.conversation-preview').hidden")
+    assert 'copy.pdf' not in js("document.querySelector('.conversation-panel').textContent")
+
+
+@pytest.mark.parametrize('case', ['folder', 'conversation'])
+def test_one_match_is_only_a_choice_when_a_search_stopped_early(renamed_reader, case):
+    js, wait = renamed_reader
+    # Another copy may be in the part that was not searched.
+    js(f"show(3,'shown.pdf','{CONTENTS}','{'b' if case == 'folder' else 'c'}');" +
+       ("pinFixture.folder.state='limit'" if case == 'folder' else 'pinFixture.far=true'))
+    before = js(STORED)
+    grow(js, wait)
+    js(OPEN)
+    wait(STATUS + "!==''")
+    assert js(STATUS).startswith(MOVED) and js(CHOICES) == ['shown.pdf'] and js(STORED) == before
+    assert js("document.querySelector('.conversation-preview').hidden")
+    js(ROW + ".querySelector('.conversation-pdf-pin-choices button').click()")
+    wait(STATUS + "==='PDF pinned.'")
+    assert js(STORED)[0][1].split('.')[1] == '3'*64
+
+
+@pytest.mark.parametrize('case', ['changed', 'limit', 'old-pin'])
+def test_nothing_is_opened_when_the_pdf_cannot_be_recognized(renamed_reader, case):
+    js, wait = renamed_reader
+    if case == 'limit':
+        js("pinFixture.folder.state='limit'")
+    if case == 'old-pin':
+        # The server has not opened this PDF since it began to keep contents: advice only, no choices.
+        js(f"pinFixture.folder={{state:'unknown',contents:''}};show(3,'[A] - Final.pdf','{CONTENTS}')")
+    before = js(STORED)
+    grow(js, wait)
+    js(OPEN)
+    wait(STATUS + "!==''")
+    assert js(STATUS) == MOVED + (NONE_SAME if case == 'changed' else '') + ADVICE
+    assert js("document.querySelector('.conversation-preview').hidden")
+    assert js('pinFixture.opened') == [] and js(STORED) == before
+    assert js('pinFixture.asked') == ['p'*32] and js(CHOICES) == []

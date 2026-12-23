@@ -20597,6 +20597,10 @@ const conversationView=(()=>{
           if(activeRemoteSourceTab())return [];
           return baseSource.probePaths(texts,options);
         },
+        async pinnedPdf(ref,options){
+          if(activeRemoteSourceTab())throw new Error('A pinned PDF is only available on local agents.');
+          return baseSource.pinnedPdf(ref,options);
+        },
         async pathPreview(path,options){
           if(activeRemoteSourceTab())throw new Error('Local path preview is unavailable for remote agents.');
           return baseSource.pathPreview(path,options);

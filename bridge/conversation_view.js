@@ -75,7 +75,7 @@
   // nobody asked for those. From the NETWORK frame: the dashboard's actions.
   const USER_POSTS=new Set(['/telemetry/open-url','/telemetry/reveal-path','/telemetry/open-ghostty',
     '/telemetry/spawn','/api/exit','/telemetry/session-action','/telemetry/conversation/reveal','/telemetry/conversation/path-image','/telemetry/conversation/markdown-note',
-    '/telemetry/conversation/mail-path','/telemetry/clipboard/attachments']);
+    '/telemetry/conversation/mail-path','/telemetry/conversation/pinned-pdf','/telemetry/clipboard/attachments']);
   const FRAME_POSTS=new Set(['/api/jump','/api/kill','/api/exit','/api/annotate','/api/spawn','/api/reactivate']);
   const USER_GETS=new Set(['/telemetry/clipboard/files','/telemetry/conversation/preview','/telemetry/conversation/markdown-media']);
   function userRequest(input,init,{frame=false,origin=root.location?.origin}={}){
@@ -176,7 +176,8 @@
       '<button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text conversation-file" type="button" data-pin-open title="Open the PDF pinned to this conversation">'+
       (root.OrreryIcons?.markup('pin')||'')+'<span>Open pinned PDF</span></button>'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" type="button" data-pin-remove>Unpin</button>'+
-      '<span class="conversation-preview-title" role="status"></span></div>'+
+      '<span class="conversation-preview-title" role="status"></span>'+
+      '<div class="conversation-pdf-pin-choices" role="group" aria-label="PDFs to pin instead" hidden></div></div>'+
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
@@ -1172,6 +1173,7 @@
     }
     let pinScope='',pinKey='',pinned='',pinRequest=null,pinRevision=0,pinControl=null,pinOrigin=null;
     const missingPdf='The pinned PDF could not be opened. It may have been moved, renamed or deleted.';
+    const pinChoices=pinRow.querySelector('.conversation-pdf-pin-choices');
     // The pinned message may be far above the loaded part.
     const pinOriginHeld=origin=>origin===pinOrigin||events.get(origin.id)===origin;
     function currentPinScope(){
@@ -1193,7 +1195,7 @@
         return;
       }
       if(scope!==pinScope)pinRequest=pinOrigin=null;
-      pinScope=scope;pinKey=pinned='';pinRow.hidden=true;pinStatus.textContent='';
+      pinScope=scope;pinKey=pinned='';pinRow.hidden=true;pinStatus.textContent='';showPinChoices([]);
       const revision=++pinRevision;
       paintPdfPinControl();
       if(!scope)return;
@@ -1257,10 +1259,61 @@
       }
       return {};
     }
-    listen(pinOpen,'click',async()=>{
+    // The pinned file is gone. The server knows what it held when it was last open, and
+    // looks in its folder; it names a PDF there only when that is the single one with
+    // these contents. PDFs this conversation showed, newest first, can take its place
+    // too: each has its own link, which the server checks as usual. When a search stopped
+    // early, another copy may exist, so a match is only offered.
+    async function findMovedPdf({origin:pinnedOrigin,ref:pinnedRef},value,current){
+      const folder=await source.pinnedPdf(pinnedRef.id),shown=new Map(),files=[];
+      if(!current()||!folder.contents)return null;
+      const offset=cursor=>Number(/^[a-f0-9]{24}:(\d+)/.exec(cursor||'')?.[1]||0),stop=offset(pinnedOrigin.cursor_after);
+      let cursor=null,complete=false;
+      for(let pages=0;pages<8&&!complete;pages++){
+        const page=await source.read(agent,{before:cursor,limit:200});
+        if(!current()||(last.bindingId&&page.binding_id!==last.bindingId))return null;
+        for(const origin of page.events.slice().reverse())for(const ref of (origin.references||[]).slice(0,24)){
+          if(pdfPinRef(origin,ref)&&pinDigest.test(ref.pdf_location)&&ref.pdf_location!==pinnedRef.pdf_location&&
+             !shown.has(ref.pdf_location))shown.set(ref.pdf_location,{origin,ref});
+        }
+        complete=!page.has_older||page.before===cursor||offset(page.before)<=stop;
+        cursor=page.before;
+      }
+      for(const {origin,ref} of [...shown.values()].slice(0,24)){
+        const data=await source.reference(ref.id).catch(()=>null),item=await digestPdfPin(pdfPinEvent(origin));
+        if(!current())return null;
+        const place=pinPlace(origin);
+        if(data&&item)files.push({ref,contents:data.pdf_contents,value:item+'.'+pdfPinRef(origin,ref)+(place&&'.'+place)});
+      }
+      const same=files.filter(file=>file.contents===folder.contents),beside=folder.state==='found'?folder:null;
+      const several=same.length>1||folder.state==='several'||
+        Boolean(beside&&same.some(file=>file.ref.pdf_location!==beside.location));
+      complete=complete&&shown.size<=24;
+      const unsure=several||folder.state==='limit'||(!complete&&!beside);
+      return {match:unsure?null:same[0]||null,beside:several||same.length?null:beside,several,complete,
+        none:folder.state==='none'&&!same.length,
+        choices:same.length?same:files.filter(file=>file.ref.pdf_folder===pinnedRef.pdf_folder)};
+    }
+    function showPinChoices(files){
+      pinChoices.hidden=!files.length;
+      pinChoices.replaceChildren(...files.map(file=>{
+        const choice=document.createElement('button');
+        choice.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text conversation-file';
+        choice.type='button';choice.textContent=file.ref.label;
+        choice.addEventListener('click',()=>{if(!pinRequest&&movePin(file.value))void openPin('PDF pinned.');});
+        return choice;
+      }));
+    }
+    function movePin(next){
+      if(pinKey&&pinScope===currentPinScope()&&savePdfPin(pdfPinStorage(),pinKey,next)){pinned=next;return true;}
+      pinStatus.textContent='Could not save the PDF pin.';
+      return false;
+    }
+    // `moved` is what to say once a pin that has just changed its file is open.
+    async function openPin(moved=''){
       const scope=currentPinScope(),value=pinned,token=generation;
       if(!scope||!value||pinRequest)return;
-      const marker={};pinRequest=marker;pinOpen.disabled=true;pinStatus.textContent='';
+      const marker={};pinRequest=marker;pinOpen.disabled=true;pinStatus.textContent='';showPinChoices([]);
       const current=()=>pinRequest===marker&&pinned===value&&generation===token&&scope===currentPinScope();
       const read=place=>readPinnedPdf(place,value,current).catch(()=>({}));
       try{
@@ -1289,18 +1342,48 @@
           }
           if(!current())return;
         }
+        if(problem===missingPdf&&found.ref&&!moved){
+          const other=await findMovedPdf(found,value,current).catch(()=>null);
+          if(!current())return;
+          if(other?.match){
+            const name=other.match.ref.label;
+            pinRequest=null;
+            if(movePin(other.match.value))return openPin(name===found.ref.label?
+              'The pinned PDF was moved. The pin now opens it there.':'The pinned PDF is now named '+name+'. The pin was updated.');
+            pinOpen.disabled=false;return;
+          }
+          if(other?.beside){
+            // Its message still names the old file, so the pin stays and this link is made for each click.
+            const ref={...found.ref,id:other.beside.ref,label:other.beside.label};
+            found={ref,origin:{...found.origin,references:[ref]}};
+            moved='The pinned PDF is now named '+ref.label+'.';problem='';
+          }else if(other){
+            const reason=other.several?' More than one PDF has the same contents, so none was opened.':
+              other.none?' No PDF with the same contents was found, so none was opened.':'';
+            if(other.choices.length){
+              showPinChoices(other.choices);
+              pinStatus.textContent=missingPdf+reason+' Choose the PDF to pin instead, from those this conversation showed'+
+                (other.complete?':':' recently:');
+              return;
+            }
+            problem+=reason;
+          }
+        }
         if(!problem){
           marker.ref=found.ref;pinOrigin=found.origin;
           if(await preview.open(found.ref,{record:found.origin})){
             const place=pinPlace(found.origin),next=value.split('.').slice(0,2).join('.')+'.'+place;
-            if(place&&next!==value&&current()&&savePdfPin(pdfPinStorage(),pinKey,next))pinned=next;
+            if(!current())return;
+            if(place&&next!==value&&savePdfPin(pdfPinStorage(),pinKey,next))pinned=next;
+            pinStatus.textContent=moved;
             return;
           }
           problem=missingPdf;
         }
         if(current())pinStatus.textContent=problem+' Open the PDF again and pin it, or choose Unpin.';
       }finally{if(pinRequest===marker){pinRequest=null;pinOpen.disabled=false;}}
-    });
+    }
+    listen(pinOpen,'click',()=>void openPin());
     listen(pinRow.querySelector('[data-pin-remove]'),'click',()=>{
       if(!pinKey||pinScope!==currentPinScope())return;
       if(savePdfPin(pdfPinStorage(),pinKey,'')){keepReaderFocus(pinRow);pinRequest=null;void refreshPdfPin(true);}

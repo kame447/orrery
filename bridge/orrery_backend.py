@@ -4098,6 +4098,31 @@ async def preview_clicked_path(request: web.Request) -> web.Response:
         return web.json_response({'ok':False,'error':'invalid_query'},status=400,headers=headers)
 
 
+async def find_pinned_pdf(request: web.Request) -> web.Response:
+    """Own page on this computer only: look for a recorded PDF that is gone, in its own folder."""
+    headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+             'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
+    try:
+        if not local_recorded_pdf_request(request):raise PreviewUnavailable('reference_expired')
+        payload=await request.json()
+        if (request.query or not isinstance(payload,dict) or set(payload)!={'ref'}
+                or not isinstance(payload['ref'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',payload['ref'])):
+            raise PreviewUnavailable('invalid_query')
+        store=request.app[CONVERSATION_REFERENCES_KEY]
+        name=store.owner(payload['ref'])
+        row=await conversation_bound_row(request,name)
+        result=await asyncio.to_thread(store.read,payload['ref'],row,local_recorded_pdf=True,find_renamed=True)
+        current=await conversation_bound_row(request,name)
+        if conversation_binding(row)!=conversation_binding(current):raise PreviewUnavailable('reference_expired')
+        return web.json_response(dict(result,ok=True),headers=headers)
+    except (PreviewUnavailable,HistoryUnavailable) as exc:
+        return web.json_response({'ok':False,'error':str(exc)},status=400,headers=headers)
+    except (ClientError,asyncio.TimeoutError):
+        return web.json_response({'ok':False,'error':'dashboard_unavailable'},status=502,headers=headers)
+    except (ValueError,TypeError,OSError,sqlite3.Error):
+        return web.json_response({'ok':False,'error':'preview_unavailable'},status=400,headers=headers)
+
+
 async def preview_mail_path(request: web.Request) -> web.Response:
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
              'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
@@ -7658,7 +7683,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app[CODEX_SKILLS_LIMIT] = asyncio.Semaphore(2)
     app[CONVERSATION_UNCHANGED_KEY] = UnchangedPolls()
     app[CONVERSATION_REFERENCES_KEY] = ReferenceStore(image_roots=conversation_image_roots,
-                                                    workspace_roots=conversation_workspace_roots)
+                                                    workspace_roots=conversation_workspace_roots,
+                                                    shown_pdfs=PREFS_PATH.with_name('shown-pdfs.json'))
     app.cleanup_ctx.append(app_resources)
     from mobile_input import InputCoordinator, MAIL_INSTANCE_ID, PaneResolver, install_routes
     from mobile_session import MobileSessions
@@ -7806,6 +7832,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get('/telemetry/conversation/detail', serve_conversation_detail)
     app.router.add_post('/telemetry/conversation/path-image', preview_clicked_path)
     app.router.add_post('/telemetry/conversation/mail-path', preview_mail_path)
+    app.router.add_post('/telemetry/conversation/pinned-pdf', find_pinned_pdf)
     app.router.add_get('/telemetry/conversation/markdown-media', preview_markdown_media)
     app.router.add_post('/telemetry/conversation/markdown-note', preview_markdown_note)
     app.router.add_post('/telemetry/conversation/path-probe', probe_conversation_paths)

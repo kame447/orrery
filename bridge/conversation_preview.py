@@ -16,6 +16,7 @@ import secrets
 import shlex
 import stat
 import struct
+import tempfile
 import threading
 import time
 import warnings
@@ -68,6 +69,63 @@ def location_of(path):
     """Tells two PDFs apart by where they are, on which machine, without naming the path."""
     if path.suffix.lower()!='.pdf':return {}
     return dict(location=hashlib.sha256(f'{platform.node()}\0{path}'.encode('utf-8','surrogateescape')).hexdigest())
+
+
+def pdf_contents(path):
+    """The digest of one PDF's bytes, and the signature of the file they were read from."""
+    with open_file(path) as (fd,info):
+        digest=hashlib.sha256();offset=0
+        while offset<info.st_size and (chunk:=os.pread(fd,min(1024*1024,info.st_size-offset),offset)):
+            digest.update(chunk);offset+=len(chunk)
+        if media_signature(os.fstat(fd))!=media_signature(info):raise PreviewUnavailable('preview_changed')
+    return digest.hexdigest(),media_signature(info)
+
+
+def pdf_pin_key(key):
+    return hashlib.sha256(b'reader-pdf-pin-v1\0'+ascii(key).encode('ascii')).hexdigest()
+
+
+class ShownPdfs:
+    """What each recorded PDF held when the Reader last opened it, for finding it renamed.
+
+    Two digests per PDF: its recorded link and its contents. The page sends neither.
+    A file that cannot be read or written only turns the search off.
+    """
+    LIMIT=512
+
+    def __init__(self,path=None):
+        self.path=path;self.lock=threading.Lock()
+
+    def _load(self):
+        if self.path is None:return {}
+        try:
+            fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as source:
+                if not private_attachment(os.fstat(fd)):return {}
+                items=json.loads(source.read(256*self.LIMIT))
+            if not isinstance(items,list) or len(items)>self.LIMIT:return {}
+            if any(not isinstance(item,list) or len(item)!=2 or any(
+                    not isinstance(value,str) or not re.fullmatch(r'[a-f0-9]{64}',value) for value in item) for item in items):return {}
+            return dict(items)
+        except (OSError,ValueError,RecursionError):return {}
+
+    def get(self,key):
+        with self.lock:return self._load().get(key)
+
+    def remember(self,key,contents):
+        if self.path is None:return
+        with self.lock:
+            items=self._load()
+            if items and list(items.items())[-1]==(key,contents):return
+            items.pop(key,None);items[key]=contents
+            temporary=None
+            try:
+                self.path.parent.mkdir(parents=True,exist_ok=True)
+                fd,temporary=tempfile.mkstemp(prefix='.shown-pdfs-',dir=self.path.parent)  # Always 0600.
+                with os.fdopen(fd,'w') as target:json.dump(list(items.items())[-self.LIMIT:],target)
+                os.replace(temporary,self.path)
+            except OSError:
+                if temporary is not None:Path(temporary).unlink(missing_ok=True)
 
 
 def resolve_clicked_path(value):
@@ -457,15 +515,21 @@ def media_signature(info):
 
 
 RECORDED_PDF_TTL=12*3600
+# Looking for a renamed PDF: names in its folder, PDFs among them, and bytes to read.
+PDF_SEARCH_NAMES=5000
+PDF_SEARCH_FILES=64
+PDF_SEARCH_BYTES=512*1024*1024
 
 
 class ReferenceStore:
-    def __init__(self,*,image_roots=(),workspace_roots=(),ttl=900,max_refs=4096,clock=time.monotonic,max_pixels=MAX_INPUT_PIXELS):
+    def __init__(self,*,image_roots=(),workspace_roots=(),ttl=900,max_refs=4096,clock=time.monotonic,max_pixels=MAX_INPUT_PIXELS,shown_pdfs=None):
         self.image_roots=tuple(root for value in image_roots if (root:=root_path(value)))
         self.workspace_roots=tuple(root for value in workspace_roots if (root:=root_path(value)))
         self.ttl,self.max_refs,self.clock,self.max_pixels=ttl,max_refs,clock,max_pixels
         self.refs=OrderedDict();self.by_key={};self.lock=threading.RLock()
         self.uploads=OrderedDict()
+        self.shown_pdfs=ShownPdfs(shown_pdfs)
+        self.pdf_reads=OrderedDict()
         self.step_images=OrderedDict()
         self.documents=OrderedDict()
         self.document_media=OrderedDict()
@@ -900,7 +964,11 @@ class ReferenceStore:
                 reference=dict(id=ref,label=path.name[:160],kind='image' if path.suffix.lower() in IMAGE_EXT else 'file')
                 if pdf:
                     # A pin matches a freshly authorized reference; it never grants access.
-                    reference['pdf_pin_key']=hashlib.sha256(b'reader-pdf-pin-v1\0'+ascii(key).encode('ascii')).hexdigest()
+                    reference['pdf_pin_key']=pdf_pin_key(key)
+                    # Which PDFs are one path, and which share a folder, without naming either.
+                    reference['pdf_location']=location_of(path)['location']
+                    reference['pdf_folder']=hashlib.sha256(
+                        f'{platform.node()}\0{path.parent}'.encode('utf-8','surrogateescape')).hexdigest()
                 if path.suffix.lower()=='.html':reference['format']='html'
                 if step_image:event['step']=dict(step,image=reference)
                 else:refs.append(reference)
@@ -1059,7 +1127,8 @@ class ReferenceStore:
         if result['kind']!='image' or saved_path(image['path'])!=path:raise PreviewUnavailable('reference_expired')
         return result
 
-    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,local_recorded_pdf=False):
+    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,local_recorded_pdf=False,
+             find_renamed=False):
         recorded_pdf=False
         with self.lock:
             self.prune();entry=self.refs.get(ref)
@@ -1120,8 +1189,14 @@ class ReferenceStore:
                     if str(path)!=entry['key'][-1]:raise PreviewUnavailable('reference_expired')
                     if html and path.suffix.lower()!='.html':raise PreviewUnavailable('preview_type_denied')
                     if recorded_pdf:
+                        moved=entry.get('moved')
+                        if find_renamed:
+                            contents=self.shown_pdfs.get(pdf_pin_key(entry['key']))
+                            state,moved=self.find_renamed_pdf(path,document_cwd,contents)
+                        elif moved:self.check_renamed_pdf(path,document_cwd,*moved)
+                        target=moved[0] if moved else path
                         if reveal:
-                            with open_file(path):pass
+                            with open_file(target):pass
                     elif path.suffix.lower() in VIDEO_EXT:
                         result=self.read_video(path,entry,mobile,thumbnail)
                     elif html and reveal:
@@ -1136,10 +1211,21 @@ class ReferenceStore:
                     if stored_attachment(path,cwd)!=attachment:raise PreviewUnavailable('reference_expired')
                 elif not entry.get('input_image') and self.policy(value,workspace(stream),**options)!=path:raise PreviewUnavailable('reference_expired')
                 stream.assert_identity()
-            if reveal:return path
+            if find_renamed:
+                if not recorded_pdf:raise PreviewUnavailable('preview_type_denied')
+                return dict(self.renamed_reference(entry,moved) if moved else {},state=state,contents=contents or '')
+            if reveal:return target if recorded_pdf else path
             if recorded_pdf:
                 origin=RecordedDesktopPdfOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])
-                return self.grant_media(path,origin=origin)
+                result=self.grant_media(target,origin=origin)
+                signature=self.media_context(result['media']).signature
+                if moved:
+                    if signature!=moved[1]:raise PreviewUnavailable('preview_changed')
+                    return dict(result,pdf_contents=moved[2])
+                if signature[2]>PDF_SEARCH_BYTES:return result
+                contents=self.read_pdf_contents(target,signature)
+                self.shown_pdfs.remember(pdf_pin_key(entry['key']),contents)
+                return dict(result,pdf_contents=contents)
             if html:return result
             if not thumbnail and not entry.get('input_image'):
                 origin=(PhoneDocumentOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])
@@ -1149,6 +1235,62 @@ class ReferenceStore:
         except (HistoryUnavailable,OSError,ValueError,KeyError,TypeError) as exc:
             if isinstance(exc,PreviewUnavailable):raise
             raise PreviewUnavailable('reference_expired') from None
+
+    def read_pdf_contents(self,path,signature):
+        """Read a PDF once, and again only when its file changed."""
+        with self.lock:known=self.pdf_reads.get(path)
+        if known and known[0]==signature:return known[1]
+        contents,seen=pdf_contents(path)
+        if seen!=signature:raise PreviewUnavailable('preview_changed')
+        with self.lock:
+            self.pdf_reads[path]=(signature,contents);self.pdf_reads.move_to_end(path)
+            while len(self.pdf_reads)>256:self.pdf_reads.popitem(last=False)
+        return contents
+
+    def find_renamed_pdf(self,path,cwd,contents):
+        """The one PDF with these contents directly in the folder of a recorded PDF that is gone."""
+        self.assert_missing(path)
+        if contents is None:return 'unknown',None
+        names=[];size=0
+        with open_directory(path.parent) as folder,os.scandir(folder) as items:
+            for count,item in enumerate(items):
+                if count>=PDF_SEARCH_NAMES:return 'limit',None
+                if not item.name.lower().endswith('.pdf') or not item.is_file(follow_symlinks=False):continue
+                names.append(item.name);size+=item.stat(follow_symlinks=False).st_size
+                if len(names)>PDF_SEARCH_FILES or size>PDF_SEARCH_BYTES:return 'limit',None
+        found=[]
+        for name in names:
+            try:
+                target=self.policy(str(path.parent/name),cwd,document_media=True)
+                digest,signature=pdf_contents(target)
+            except PreviewUnavailable:continue
+            if digest==contents:found.append((target,signature,digest))
+        self.assert_missing(path)
+        if len(found)!=1:return 'several' if found else 'none',None
+        return 'found',found[0]
+
+    def assert_missing(self,path):
+        try:path.lstat()
+        except FileNotFoundError:return
+        raise PreviewUnavailable('preview_changed')
+
+    def check_renamed_pdf(self,path,cwd,target,signature,_contents):
+        """The recorded PDF is still gone, and the found one is still the file that was read."""
+        self.assert_missing(path)
+        if self.policy(str(target),cwd,document_media=True)!=target:raise PreviewUnavailable('preview_changed')
+        with open_file(target) as (_,info):
+            if media_signature(info)!=signature:raise PreviewUnavailable('preview_changed')
+
+    def renamed_reference(self,entry,moved):
+        """A link to the found file that still depends on the same record."""
+        target,signature,_=moved
+        key=('renamed-pdf',str(target),signature,*entry['key'])
+        ref=secrets.token_urlsafe(24)
+        with self.lock:
+            self.by_key[key]=ref
+            self.refs[ref]=dict(entry,key=key,moved=moved,expires=self.clock()+self.ttl)
+            self.prune()
+        return dict(ref=ref,label=target.name[:160],**location_of(target))
 
     def read_video(self,path,entry,mobile,thumbnail):
         if thumbnail:raise PreviewUnavailable('preview_type_denied')
