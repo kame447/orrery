@@ -45,6 +45,7 @@ const listEl=mailEl.querySelector('.mailview-list');
 const filterEl=mailEl.querySelector('.mailfilters');
 document.querySelector('.mail-head')?.appendChild(filterEl);
 const cardsEl=mailEl.querySelector('.mailcards');
+window.OrrerySkipFarRows?.(listEl,cardsEl);
 const drawerEl=mailEl.querySelector('.maildrawer');
 const drawerHead=drawerEl.querySelector('.drawer-head');
 const drawerScroll=drawerEl.querySelector('.drawer-scroll');

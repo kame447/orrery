@@ -328,3 +328,5 @@
   overflow-wrap:anywhere;font-size:calc(var(--right-text-size,12px) * 11 / 12);
 }
 .mail-delivery-detail .mail-delivery-notice {display:block;margin-top:6px}
+/* Rows far from the view are not drawn (far_rows.js), except while text in the list is selected. */
+.mailcards:not(.conversation-selecting)>.conversation-far{content-visibility:auto}
