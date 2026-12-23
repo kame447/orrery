@@ -20056,7 +20056,7 @@ recoverHeldPrompt();
    wrong order and lose mail when the tab comes back, while a pace of 15 to
    20 s only blurs those stamps by that much. Nothing here is shown to
    anyone while the tab is hidden, and showing it asks again at once. */
-function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
+function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible,alignEarly=false}={}){
   let inFlight=null,timer=0,started=-Infinity;
   function run(){
     clearTimeout(timer);timer=0;
@@ -20072,7 +20072,8 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
       if(!failed&&!document.hidden&&alignVisible?.(due)){
         // Let independent tabs reach the bridge on the same tick and share
         // its in-flight read. A missed tick keeps the ordinary poll deadline.
-        const aligned=Math.round(due/ms)*ms;
+        // alignEarly never waits longer than the period; its margin absorbs an early timer.
+        const aligned=(alignEarly?Math.floor((due+50)/ms):Math.round(due/ms))*ms;
         if(aligned>=now)due=aligned;
       }
       inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,due-now));
@@ -20105,7 +20106,8 @@ const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
   alignVisible:due=>pollGraph.phaseEligible&&!networkOverlay.classList.contains('on')&&
     due%GRAPH_POLL_MS<=GRAPH_MAX_EARLY_ALIGN_MS,
 });
-const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
+// visible tabs ask on the same tick, so the bridge can share the read
+const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true,alignVisible:()=>true,alignEarly:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
 const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
