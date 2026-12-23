@@ -949,6 +949,10 @@ def _agy_slash_menu(lines, plain, start, cursor):
     if first >= len(plain) or not BORDER.fullmatch(plain[first - 1].strip()):
         return SlashMenu(False)
     screen = [row.rstrip() for row in plain]
+    spinners = [index for index in range(max(0, start - 3), start)
+                if AGY_SPINNER_ROW.fullmatch(plain[index].rstrip())]
+    if len(spinners) == 1:
+        screen[spinners[0]] = AGY_SPINNER_NORMALIZED
     stop = min(len(plain), cursor + 20)
     footer = next((index for index in range(first, stop)
                    if screen[index].strip() == AGY_COMMAND_HELP), None)
@@ -1706,7 +1710,8 @@ def mismatched_command(observed, text, *, operator=False):
 
 def _navigation_menu(view):
     if (view is not None and (view.command_ends_at_cursor or view.editor == 'hermes' and view.command_after_separator)
-            and not (view.waiting or view.running or view.scrolled or view.draft_continues or view.mcp_preparing)
+            and not (view.waiting or (view.running and not (view.editor == 'agy' and view.has_output_generation))
+                     or view.scrolled or view.draft_continues or view.mcp_preparing)
             and view.command_menu and view.command_menu.screen and view.command_menu.selected_index is not None):
         return view.command_menu
     return None
