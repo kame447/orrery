@@ -109,12 +109,10 @@ def test_multiple_document_notes_send_one_guarded_reply(cockpit):
       document.querySelectorAll('.conversation-reply-note textarea').forEach((input,i)=>{
         input.value=['Explain the wording','👋'.repeat(1100)][i];input.dispatchEvent(new Event('input',{bubbles:true}));
       });""")
-    if js("promptSendBtn.disabled"):
-        assert not js("packets.some(p=>p.type==='submit-prompt')")
-        js("sendPrompt({fromSendButton:true})")
-    else:
-        js("promptSendBtn.click()")
-    assert 'do not fit' in js('toastEl.textContent')
+    # Notes too long for one message become a text file, which only the Send button may share.
+    assert 'one text file' in js("document.querySelector('.conversation-note-delivery').textContent")
+    js("sendPrompt()")
+    assert 'choose Send' in js('toastEl.textContent')
     assert js("document.querySelectorAll('.conversation-reply-note').length===2 && !packets.some(p=>p.type==='submit-prompt')")
     js("""const last=document.querySelectorAll('.conversation-reply-note textarea')[1];
       last.value='Check the full sentence';last.dispatchEvent(new Event('input',{bubbles:true}));promptSendBtn.click()""")

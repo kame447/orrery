@@ -186,13 +186,14 @@
     }
     return {add,addPaths,clear,paste,get pending(){return pending;},get entries(){return entries.slice();}};
   }
-  async function upload(target,entries){
+  async function upload(target,entries,beforeSave=()=>{}){
     const paths=[];
     for(const entry of entries){
       const label=entry.name.slice(0,256);
       const body=entry.path?{...target,kind:'path',sourcePath:entry.path,label}:
         {...target,kind:entry.kind,data:await dataFor(entry.file),label};
       if(!entry.path&&entry.kind==='file')body.format=entry.extension;
+      beforeSave();
       const response=await fetch('/telemetry/prompt-attachment',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
       });

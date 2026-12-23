@@ -70,7 +70,7 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   const ctx=vm.createContext({AbortController,TextEncoder,URL,setTimeout:()=>1,clearTimeout(){},
     ResizeObserver:Observer,MutationObserver:Observer,IntersectionObserver:Observer,
     document:{createElement:make,createElementNS:(_,tag)=>make(tag),body:doc},host,composer,input,db,pane,
-    binding:'fixture',local:true});
+    binding:'fixture',local:true,canBundle:false});
   ctx.window=ctx;
   for(const name of names.slice(0,-1))vm.runInContext(sources[name],ctx);
   const start=sources[names[4]].indexOf('    const preview=root.OrreryConversationPreview?.mount');
@@ -80,7 +80,7 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
     'const root=window,agent="Fixture",contextKey=binding,source=db,el=()=>host;'+
     'const layoutChanged=()=>{},expand=()=>{},onActivate=()=>{},changeTail=fn=>fn();'+
     'const getContext=()=>binding,fingerprint=value=>value,canAddDocumentNotes=()=>local;'+
-    'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane});'+
+    'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane,canStageNoteBundle:()=>canBundle});'+
     'const onReference=(value,focus,options)=>reply.add(value,focus,options);'+
     sources[names[4]].slice(start,end)+'return {preview,reply};})()',ctx);
   const {parsePdfNoteAnchor:parse,formatQuote}=ctx.OrreryDocumentQuote;
@@ -108,6 +108,84 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   const frame=host.querySelector('iframe'),control=host.querySelector('.conversation-preview-add-pdf-note');
   assert.equal(frame.src,mediaUrl+'#page=3');control.click();
   const [link,text,,add,status]=host.querySelector('.conversation-preview-content').children[0].children;
+  // Copy as quote only fills the untouched form; Add still stages the note.
+  const paste=(value,{cancelable=true,defaultPrevented=false,field=text}={})=>{
+    const types=[];
+    const event={cancelable,defaultPrevented,clipboardData:{getData(type){types.push(type);return value;}},
+      preventDefault(){this.defaultPrevented=true;}};
+    field.handlers.paste?.(event);
+    return {prevented:event.defaultPrevented,types};
+  };
+  const copied='> 対話のずれを確認する [[Notes/fixture.pdf#page=3&selection=1,0,2,4|試験資料、3ページ]]';
+  const standard=copied.replace(' [[','\n\n[[');
+  for(const wrong of [standard.replace('\n\n','\n'),standard.replace('\n\n','\n\n\n'),
+    standard.replace('\n\n','\n> 次の行\n\n'),standard+'\n余分な行',standard.replace('Notes/','Other/')]){
+    assert.deepEqual(paste(wrong),{prevented:false,types:['text/plain']});
+    assert.deepEqual([link.value,text.value],['','']);
+  }
+  for(const [standardCopy,field] of [[standard,text],[standard.replace(/\n/g,'\r\n')+'\r\n',link]]){
+    assert.deepEqual(paste(standardCopy,{field}),{prevented:true,types:['text/plain']});
+    assert.deepEqual([link.value,text.value],['3','対話のずれを確認する']);
+    assert.equal(reply.document,null);
+    link.value=text.value='';
+  }
+  assert.deepEqual(paste('普通の貼り付け'),{prevented:false,types:['text/plain']});
+  assert.deepEqual(paste(copied.replace('Notes/','Other/')),{prevented:false,types:['text/plain']});
+  const atByteLimit='あ'.repeat(1365)+'a';
+  const withQuote=value=>copied.replace('対話のずれを確認する',value);
+  for(const over of [atByteLimit+'a','あ'.repeat(1366)]){
+    assert.deepEqual(paste(withQuote(over)),{prevented:false,types:['text/plain']});
+    assert.deepEqual([link.value,text.value],['','']);
+  }
+  assert.deepEqual(paste(withQuote(atByteLimit)),{prevented:true,types:['text/plain']});
+  assert.deepEqual([link.value,text.value],['3',atByteLimit]);
+  assert.equal(reply.document,null);
+  link.value=text.value='';
+  assert.deepEqual([link.value,text.value],['','']);
+  for(const field of [link,text]){
+    field.value=' ';
+    assert.deepEqual(paste(copied),{prevented:false,types:[]});
+    assert.equal(field.value,' ');
+    field.value='';
+  }
+  preview.setVisible(false);
+  assert.deepEqual(paste(copied),{prevented:false,types:[]});
+  preview.setVisible(true);
+  ctx.local=false;
+  assert.deepEqual(paste(copied),{prevented:false,types:[]});
+  ctx.local=true;
+  frame.src=mediaUrl.replace('synthetic-fixture','other-grant')+'#page=3';
+  assert.deepEqual(paste(copied),{prevented:false,types:[]});
+  frame.src=mediaUrl+'#page=3';
+  assert.deepEqual(paste(copied,{cancelable:false}),{prevented:false,types:[]});
+  assert.deepEqual(paste(copied,{defaultPrevented:true}),{prevented:true,types:[]});
+  assert.deepEqual(paste(copied+'\r\n'),{prevented:true,types:['text/plain']});
+  assert.deepEqual([link.value,text.value],['3','対話のずれを確認する']);
+  assert.equal(reply.document,null);
+  add.click();
+  assert.equal(reply.document.quotes[0].text,'対話のずれを確認する');
+  assert.match(reply.document.quotes[0].heading,/PDF page hint 3/);
+  assert(!formatQuote(reply.document,'').prefix.includes('selection='));
+  reply.clear();
+  for(let i=1;i<=4;i++){
+    const copiedNote=standard.replace('対話のずれを確認する','Quote '+i);
+    assert.equal(paste(copiedNote).prevented,true);
+    assert.equal(reply.document?.quotes.length||0,i-1);
+    add.click();
+    assert.equal(reply.document.quotes.length,i);
+    const field=composer.children[0].children[i-1].children[2];
+    field.value='Instruction '+i;field.oninput();
+  }
+  const fourNotes=JSON.stringify(reply.document),version=reply.version;
+  const wireAtCap=formatQuote(reply.document,'').prefix;
+  for(let i=1;i<=4;i++)assert(wireAtCap.includes('Quote: "Quote '+i+'" | Instruction: "Instruction '+i+'"'));
+  assert.equal(paste(standard.replace('対話のずれを確認する','Fifth quote')).prevented,true);
+  add.click();
+  assert.equal(text.value,'Fifth quote');
+  assert.equal(reply.version,version);
+  assert.equal(JSON.stringify(reply.document),fourNotes);
+  assert(!wireAtCap.includes('selection=')&&!wireAtCap.includes('existing-note-grant'));
+  reply.clear();link.value=text.value='';
   link.value='[[Other/fixture.pdf#page=3]]';text.value='Rejected';add.click();
   assert.equal(reply.document,null);
   link.value='[[Notes/fixture.pdf#page=3&selection=1,0,2,4]]';text.value='First quotation';add.click();
@@ -140,6 +218,53 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   assert.equal(reply.document.quotes.length,2);
   reply.clear();ctx.local=false;await open(target);
   assert.equal(host.querySelector('.conversation-preview-add-pdf-note'),null);
+
+  // A capable local owner can stage a paper-sized draft before sending.
+  ctx.local=true;ctx.canBundle=true;await open(target);
+  const bulkFrame=host.querySelector('iframe');
+  host.querySelector('.conversation-preview-add-pdf-note').click();
+  const [bulkPage,bulkQuote,,bulkAdd]=host.querySelector('.conversation-preview-content').children[0].children;
+  const row=(i)=>({
+    text:'  検証用の引用 '+i+'：本文の「対応」を確認する | note  ',
+    comment:'確認指示 '+i+'：この段落の根拠を示す\n第二行もそのまま。'
+  });
+  const stage=(i)=>{
+    const entry=row(i);
+    bulkPage.value=String(i%3+1);bulkQuote.value=entry.text;bulkAdd.click();
+  };
+  for(let i=1;i<=100;i++){
+    stage(i);
+    assert.equal(reply.document?.quotes.length,i);
+    const field=composer.children[0].children[i-1].children[2];
+    field.value=row(i).comment;field.oninput();
+  }
+  const snapshot=JSON.parse(JSON.stringify(reply.document.quotes.map(({text,comment})=>({text,comment}))));
+  assert.deepEqual(snapshot,Array.from({length:100},(_,i)=>row(i+1)));
+  assert.equal(host.querySelector('iframe'),bulkFrame);
+  assert(reply.guard(['Fixture'])(pane));
+  assert.equal(reply.guard(['Other'])(pane),false);
+  assert(reply.document.quotes.every(note=>!Object.hasOwn(note,'documentToken')));
+  assert.equal(formatQuote(reply.document,''),null,'bulk staging has not changed legacy wire format');
+  stage(101);
+  assert.equal(reply.document.quotes.length,101);
+  assert.equal(reply.document.quotes[100].text,row(101).text);
+  const heldGuard=reply.guard(['Fixture']);
+  composer.children[0].children[50].children[3].onclick();
+  assert.equal(heldGuard(pane),false);
+  assert.equal(reply.document.quotes.length,100);
+  assert.deepEqual(JSON.parse(JSON.stringify(reply.document.quotes.slice(0,99).map(({text,comment})=>({text,comment})))),
+    snapshot.filter((_,i)=>i!==50));
+  for(let i=102;i<=257;i++)stage(i);
+  assert.equal(reply.document.quotes.length,256);
+  assert.equal(reply.document.quotes[255].text,row(257).text);
+  const beforeRefusal=JSON.stringify(reply.document),revisionAtLimit=reply.version;
+  stage(258);
+  assert.equal(reply.version,revisionAtLimit);
+  assert.equal(JSON.stringify(reply.document),beforeRefusal);
+  assert.equal(bulkQuote.value,row(258).text);
+  bulkFrame.src=mediaUrl.replace('synthetic-fixture','other-grant')+'#page=3';
+  assert.equal(reply.guard(['Fixture'])(pane),false,'a stale viewing grant cannot supply a bulk draft');
+  assert.equal(reply.document.quotes.length,256);
   process.stdout.write('PDF notes contract: 13 links + existing composer and viewer guards passed\n');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """

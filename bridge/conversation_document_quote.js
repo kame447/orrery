@@ -43,6 +43,47 @@
     return size(prefix)+size(reply)<=4096?{prefix,text:first.text,shortened:false}:null;
   }
 
+  const desktopNoteCountMax=256,desktopNoteBytesMax=2*1024*1024;
+  function formatDesktopNoteBundle(value,reply=''){
+    const {agent,quotes}=value||{};
+    const first=Array.isArray(quotes)&&quotes[0],path=first?.path;
+    if(!first||quotes.length>desktopNoteCountMax||typeof agent!=='string'||!agent||
+      typeof path!=='string'||!path||typeof reply!=='string'||
+      agent.length+path.length+reply.length>desktopNoteBytesMax)return null;
+    let bytes=0;
+    const lines=[];
+    const append=line=>{
+      if(line.length>desktopNoteBytesMax-bytes)return false;
+      const used=size(line);
+      if(used>desktopNoteBytesMax-bytes)return false;
+      lines.push(line);bytes+=used;return true;
+    };
+    const pathField=quoteField(path),agentField=quoteField(agent);
+    if(!append('Document notes\nFile: '+pathField+'\n'))return null;
+    let inline='Document notes: '+agentField+' | File: '+pathField;
+    const replyBytes=size(reply);
+    const notesOnly=!reply.trim();
+    for(const [index,note] of quotes.entries()){
+      if(note?.agent!==agent||note.path!==path||note.shortened||
+        typeof note.text!=='string'||!note.text.trim()||
+        (note.heading!=null&&typeof note.heading!=='string')||
+        (note.comment!=null&&typeof note.comment!=='string'))return null;
+      const heading=note.heading??'',comment=note.comment??'';
+      if((notesOnly&&!comment.trim())||
+        heading.length+note.text.length+comment.length>desktopNoteBytesMax-bytes)return null;
+      const h=heading?quoteField(heading):'',q=quoteField(note.text),c=quoteField(comment);
+      const label='Note '+(index+1)+':';
+      if(!append('\n'+label+'\n'+(h?'Heading: '+h+'\n':'')+'Quote: '+q+'\nInstruction: '+c+'\n'))return null;
+      if(inline!==null){
+        inline+=' | '+label+' '+(h?'Heading: '+h+' | ':'')+'Quote: '+q+' | Instruction: '+c;
+        if(size(inline)+replyBytes+(reply.length?replyMarker.length:0)>4096)inline=null;
+      }
+    }
+    if(reply.length&&!append('\nReply: '+quoteField(reply)+'\n'))return null;
+    if(inline!==null&&reply.length)inline+=replyMarker+reply;
+    return {text:lines.join(''),bytes,count:quotes.length,inline};
+  }
+
   function parsePdfNoteAnchor(value,openTarget){
     const usablePath=path=>typeof path==='string'&&/\.pdf$/i.test(path)&&path.length<=1200&&
       !/[\\:#?%[\]|\p{Cc}\p{Cf}\p{Cs}]/u.test(path)&&!path.startsWith('~')&&
@@ -73,5 +114,5 @@
     return {page,selection:null,selectionOmitted:true};
   }
 
-  root.OrreryDocumentQuote=Object.freeze({formatQuote,parsePdfNoteAnchor});
+  root.OrreryDocumentQuote=Object.freeze({formatQuote,parsePdfNoteAnchor,formatDesktopNoteBundle});
 })(typeof window==='undefined'?globalThis:window);

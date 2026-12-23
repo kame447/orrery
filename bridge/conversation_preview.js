@@ -469,6 +469,18 @@
     function dismiss(){
       close();(returnFocus?.()||scroll)?.focus({preventScroll:true});
     }
+    function parsePdfQuotePaste(value,target,parse,maxLength){
+      if(typeof value!=='string'||!value.startsWith('> '))return null;
+      const line=value.replace(/\r\n/g,'\n').replace(/\n$/u,'');
+      const block=line.lastIndexOf('\n\n[[');
+      const split=block<0?line.lastIndexOf(' [['):block;
+      if(split<3||!line.endsWith(']]'))return null;
+      const text=line.slice(2,split),link=line.slice(split+(block<0?1:2));
+      if(/[\r\n\u2028\u2029]/u.test(text+link)||text.length>maxLength||!text.trim()||new TextEncoder().encode(text).length>maxLength)return null;
+      const anchor=parse(link,target);
+      return anchor?.selectionOmitted?{page:anchor.page,text}:null;
+    }
+
     function attachPdfNote(ref,token,viewer,body,actions,closeButton){
       const target=ref.note?.target,parse=root.OrreryDocumentQuote?.parsePdfNoteAnchor;
       if(!onDocumentReference||!canAddDocumentNotes()||!ref.note?.document||
@@ -485,7 +497,15 @@
       const quote=create('textarea','conversation-reply-edit');
       quote.setAttribute('aria-label','PDF quote');quote.rows=2;quote.maxLength=4096;
       quote.placeholder='Paste the text to revise';
-      const hint=create('p','', 'Only the page and your pasted quote are added. The TeX location is not verified.');
+      const pasteQuote=event=>{
+        if(event.defaultPrevented||!event.cancelable||form.hidden||!viewerCurrent()||link.value||quote.value)return;
+        const pasted=parsePdfQuotePaste(event.clipboardData?.getData('text/plain'),target,parse,quote.maxLength);
+        if(!pasted)return;
+        event.preventDefault();
+        link.value=String(pasted.page);quote.value=pasted.text;
+      };
+      link.addEventListener('paste',pasteQuote);quote.addEventListener('paste',pasteQuote);
+      const hint=create('p','', 'Paste an Obsidian quote, or enter a page and paste text. Add stages a note; it does not send it. The TeX location is not verified.');
       const status=create('p','');status.setAttribute('role','status');
       const show=iconButton('conversation-preview-add-pdf-note','reply','Add PDF note',()=>{
         if(!viewerCurrent())return;
@@ -498,11 +518,11 @@
       const add=button('conversation-preview-add-pdf-note-button','Add to this PDF',()=>{
         if(!viewerCurrent()){status.textContent='The PDF or conversation changed. Reopen the PDF and try again.';return;}
         const anchor=parse(link.value,target);
-        const text=quote.value.trim();
-        if(!anchor||!text){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
+        const text=quote.value;
+        if(!anchor||!text.trim()){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
         const heading='PDF page hint '+anchor.page+' · TeX location unverified';
         if(onDocumentReference({path:target,heading,text,documentToken},()=>{},
-          {append:true,pdfViewIsCurrent:viewerCurrent})!==true)return;
+          {append:true,pdfViewIsCurrent:viewerCurrent})!==true){status.textContent='';return;}
         link.value=quote.value='';
         status.textContent=(anchor.selectionOmitted?'Selection offsets were not saved. ':'Added. ')+
           'Write the instruction in the document note next to the send box.';
