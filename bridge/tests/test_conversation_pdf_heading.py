@@ -17,7 +17,7 @@ BOUND = """(() => {
   conversationView.close();conversationView.open();
 })()"""
 CHIP = "document.querySelector('.conversation-files .conversation-file')"
-ACTIONS = ['Reply with reference', 'Full screen PDF', 'Pin PDF to this conversation', 'Add notes', 'Reveal in file manager']
+ACTIONS = ['Reply with reference', 'Full screen PDF', 'Add notes', 'Pin PDF to this conversation', 'Reveal in file manager']
 
 
 def open_heading(pdf_edit, width):
