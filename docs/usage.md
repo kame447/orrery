@@ -240,7 +240,7 @@ Select mode では eligible な live agent を複数選び、ORRERY Telemetry �
 
 `Esc` で Select mode を抜けます。
 
-別のコンピューターの agent も選べます（常駐の agent は選べません）。**Message** はその agent へ送り、**Exit** は止めてよいかを相手のコンピューターが決めます。**Reboot** は手元の agent だけです。
+別のコンピューターの agent も選べます。**Message** はその agent へ送り、**Exit** は止めてよいかを相手のコンピューターが決めます。**Reboot** は手元の agent だけです。
 
 これは agent process へ終了を依頼する変更操作です。mail の読み取りや UI filter とは異なり、実行前に対象を再確認してください。ORRERY Telemetry dashboard が不達の場合は利用できません。
 

@@ -238,7 +238,7 @@ In Select mode you choose multiple eligible live agents, and ORRERY sends reques
 
 `Esc` leaves Select mode.
 
-Agents on another computer can be selected too, except persistent ones. **Message** sends to that agent, and for **Exit** the other computer decides whether the agent may stop. **Reboot** works only on agents on this computer.
+Agents on another computer can be selected too. **Message** sends to that agent, and for **Exit** the other computer decides whether the agent may stop. **Reboot** works only on agents on this computer.
 
 This is a state-changing operation that asks the agent processes to exit. Unlike reading mail or applying a UI filter, re-check the targets before running it. It is unavailable when the ORRERY Telemetry dashboard is unreachable.
 
