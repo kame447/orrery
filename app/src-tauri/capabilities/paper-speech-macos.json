@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "paper-speech-macos",
+  "description": "Allow the macOS main Cockpit to play a granted local PDF page.",
+  "platforms": [
+    "macOS"
+  ],
+  "windows": [
+    "main"
+  ],
+  "local": false,
+  "permissions": [
+    "allow-paper-speech-enabled",
+    "allow-paper-speech-open",
+    "allow-paper-speech-next",
+    "allow-paper-speech-cancel"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:8791/"
+    ]
+  }
+}

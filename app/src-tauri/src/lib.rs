@@ -19,6 +19,16 @@ mod windows_backend;
 #[cfg(not(windows))]
 mod backend_sidecar;
 #[cfg(target_os = "macos")]
+mod paper_jobs;
+#[cfg(target_os = "macos")]
+mod paper_process;
+#[cfg(target_os = "macos")]
+mod paper_reader_broker;
+#[cfg(target_os = "macos")]
+mod paper_reader_transport;
+#[cfg(target_os = "macos")]
+mod paper_speech;
+#[cfg(target_os = "macos")]
 mod sticker_link;
 #[cfg(target_os = "macos")]
 mod sticker_reply;
@@ -413,7 +423,7 @@ fn backend_status() -> Result<serde_json::Value, String> {
 }
 
 #[cfg(not(windows))]
-fn restart_backend(boot: &str, commit: &str, automatic: bool) -> Result<serde_json::Value, String> {
+fn restart_backend(app: &AppHandle, boot: &str, commit: &str, automatic: bool) -> Result<serde_json::Value, String> {
     let intent = if automatic { "automatic" } else { "manual" };
     let output = sidecar_lifecycle("stop", &[boot, commit, intent])?;
     let result: serde_json::Value = serde_json::from_str(&output).map_err(|_| "Invalid backend restart response.")?;
@@ -425,7 +435,12 @@ fn restart_backend(boot: &str, commit: &str, automatic: bool) -> Result<serde_js
     }
     let (boot, commit) = stopped_backend_identity(&result)?;
     if !backend_online()? {
-        spawn_backend_sidecar()?;
+        // The reading channel is tied to one backend process, so a new one is needed.
+        // The old backend is gone: without the channel, start it anyway.
+        spawn_app_backend_sidecar(app).or_else(|reason| {
+            eprintln!("ORRERY backend restarted without reading aloud: {reason}");
+            spawn_backend_sidecar()
+        })?;
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(35);
     while std::time::Instant::now() < deadline {
@@ -468,7 +483,7 @@ async fn restart_cockpit_backend(
         #[cfg(windows)]
         let result = windows_backend::restart_backend(&boot, &commit, automatic);
         #[cfg(not(windows))]
-        let result = restart_backend(&boot, &commit, automatic);
+        let result = restart_backend(window.app_handle(), &boot, &commit, automatic);
         if automatic && !matches!(&result, Ok(value) if matches!(value["state"].as_str(), Some("busy" | "spent"))) {
             let entry = serde_json::json!({
                 "boot": boot, "running_commit": running_commit, "installed_commit": commit,
@@ -1074,6 +1089,29 @@ fn backend_log_stdio() -> (std::process::Stdio, std::process::Stdio) {
 // while idle and attaches tmux sessions lazily.
 #[cfg(not(windows))]
 fn spawn_backend_sidecar() -> Result<(), String> {
+    spawn_backend_sidecar_with_input(std::process::Stdio::null(), false)
+}
+
+#[cfg(not(windows))]
+fn spawn_app_backend_sidecar(_app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if paper_speech::switched_on() {
+        use std::sync::Arc;
+        let ingress = _app.try_state::<Arc<paper_reader_transport::NativePaperIngress>>()
+            .ok_or("Paper Reader private channel unavailable")?;
+        let handle = AppHandle::clone(_app);
+        let stdin = paper_reader_transport::start_owned_backend_channel(
+            Arc::clone(ingress.inner()),
+            move || handle.get_webview_window("main").is_some_and(|w| paper_speech::playback_window(&w)),
+            paper_os_nonce,
+        ).map_err(|_| "Paper Reader private channel unavailable")?;
+        return spawn_backend_sidecar_with_input(stdin, true);
+    }
+    spawn_backend_sidecar()
+}
+
+#[cfg(not(windows))]
+fn spawn_backend_sidecar_with_input(stdin: std::process::Stdio, paper: bool) -> Result<(), String> {
     let (python, script) = backend_sidecar_paths()?;
 
     if !python.exists() || !script.exists() {
@@ -1094,9 +1132,18 @@ fn spawn_backend_sidecar() -> Result<(), String> {
     for (key,value) in plan["env"].as_object().ok_or("FRESH_STARTUP_UNAVAILABLE")? {
         command.env(key, value.as_str().ok_or("FRESH_STARTUP_UNAVAILABLE")?);
     }
+    if paper {
+        command.env("ORRERY_PAPER_PRIVATE_STDIN", "1");
+        #[cfg(target_os = "macos")]
+        if let Some(reader) = paper_process::page_reader() {
+            command.env("ORRERY_PDF_PAGE_READER", reader);
+        }
+    } else {
+        command.env_remove("ORRERY_PAPER_PRIVATE_STDIN");
+    }
     command
         .arg(&script)
-        .stdin(std::process::Stdio::null())
+        .stdin(stdin)
         .stdout(stdout)
         .stderr(stderr);
     let pid = backend_sidecar::spawn(command)
@@ -1116,6 +1163,8 @@ fn toggle_window(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
 
     match window.is_visible() {
         Ok(true) => {
+            #[cfg(target_os = "macos")]
+            retire_main_paper_view(app);
             let _ = window.hide();
         }
         Ok(false) => {
@@ -1203,6 +1252,51 @@ fn handle_desktop_close(app: &AppHandle, event: MenuEvent) {
     });
 }
 
+#[cfg(target_os = "macos")]
+fn paper_os_nonce() -> Option<String> {
+    let mut bytes = [0u8; 24];
+    // SAFETY: the OS fills exactly this writable stack buffer (under 256 B).
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        return None;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut nonce = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        nonce.push(HEX[(byte >> 4) as usize] as char);
+        nonce.push(HEX[(byte & 15) as usize] as char);
+    }
+    Some(nonce)
+}
+
+#[cfg(target_os = "macos")]
+fn install_paper_speech(app: &tauri::App) -> Result<(), &'static str> {
+    use std::sync::Arc;
+    use paper_reader_broker::VerifiedPaperReaderBroker;
+    use paper_speech::PaperSpeech;
+    let broker = Arc::new(VerifiedPaperReaderBroker::new(paper_os_nonce));
+    let speech = Arc::new(PaperSpeech::new(broker.clone()));
+    let weak_speech = Arc::downgrade(&speech);
+    if !broker.connect_retirement(Arc::new(move |lease| {
+        if let Some(speech) = weak_speech.upgrade() {
+            speech.retire_lease(lease);
+        }
+    })) {
+        return Err("Paper Reader retirement hook is already registered");
+    }
+    let ingress = Arc::new(paper_reader_transport::NativePaperIngress::new(Arc::clone(&broker)));
+    if !app.manage(broker) || !app.manage(speech) || !app.manage(ingress) {
+        return Err("Paper Reader state is already registered");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn retire_main_paper_view(app: &AppHandle) {
+    if let Some(ingress) = app.try_state::<std::sync::Arc<paper_reader_transport::NativePaperIngress>>() {
+        ingress.invalidate();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Start on the bundled offline page. No configured HTTP page is loaded
@@ -1214,10 +1308,24 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows))]
     let builder = builder.menu(desktop_menu).on_menu_event(handle_desktop_close);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                retire_main_paper_view(webview.app_handle());
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                retire_main_paper_view(window.app_handle());
+            }
+        });
     let builder = builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            install_paper_speech(app)?;
             #[cfg(windows)]
             app.manage(sticker_win::StickerWinState::new());
             #[cfg(target_os = "macos")]
@@ -1252,7 +1360,7 @@ pub fn run() {
                     // Offline page keeps retrying every 3 s and auto-navigates to
                     // the cockpit once the sidecar is up.
                     match online {
-                        Ok(false) => if let Err(reason) = spawn_backend_sidecar() {
+                        Ok(false) => if let Err(reason) = spawn_app_backend_sidecar(app.handle()) {
                             eprintln!("ORRERY remains offline: {reason}");
                         },
                         Err(reason) => eprintln!("ORRERY remains offline: {reason}"),
@@ -1315,7 +1423,15 @@ pub fn run() {
         tour_window_exists,
         sticker_registration_token,
         sticker_sync,
-        sticker_show
+        sticker_show,
+        #[cfg(target_os = "macos")]
+        paper_speech::paper_speech_enabled,
+        #[cfg(target_os = "macos")]
+        paper_speech::paper_speech_open,
+        #[cfg(target_os = "macos")]
+        paper_speech::paper_speech_next,
+        #[cfg(target_os = "macos")]
+        paper_speech::paper_speech_cancel,
     ]);
     builder
         .run(context)
