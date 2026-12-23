@@ -72,12 +72,24 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     wait("reader.querySelector('.conversation-submission')!==null")
     assert js("reader.querySelector('.conversation-pending').nextElementSibling===reader.querySelector('.conversation-activity')")
     assert js("reader.querySelector('.conversation-activity').getBoundingClientRect().right<=readerScroll.getBoundingClientRect().right")
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationName") == 'conversation-working-shimmer'
+    motion=lambda key:js(f"(()=>{{const light=reader.querySelector('.conversation-activity-label .working-light');return [light,light.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
+    assert motion('animationName') == ['conversation-working-light','conversation-working-word']
+    assert js("reader.querySelector('.conversation-activity-label').textContent") == 'Working'
+    # Only transforms may run: anything else repaints the page on every frame.
+    assert js("reader.getAnimations({subtree:true}).filter(a=>a.animationName?.startsWith('conversation-working')).flatMap(a=>a.effect.getKeyframes()).every(k=>Object.keys(k).every(p=>['offset','easing','composite','computedOffset','transform'].includes(p)))")
+    # Both copies stay exactly on the word while the masks cross it.
+    drift=js("""(()=>{const label=reader.querySelector('.conversation-activity-label'),copies=[...label.querySelectorAll('.working-light>span')];
+      const moves=copies.flatMap(e=>[e,e.parentNode]).flatMap(e=>e.getAnimations());moves.forEach(a=>a.pause());
+      const off=[0,.3,.6,.95].flatMap(share=>{moves.forEach(a=>a.currentTime=share*1400);
+        const word=label.getBoundingClientRect();
+        return copies.map(copy=>{const at=copy.getBoundingClientRect();return Math.max(Math.abs(word.left-at.left),Math.abs(word.top-at.top))})});
+      moves.forEach(a=>a.play());return off.length===8?Math.max(...off):null})()""")
+    assert drift is not None and drift < 0.5
     client.call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationName") == 'none'
+    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label .working-light')).display") == 'none'
     client.call('Emulation.setEmulatedMedia',features=[])
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
-    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label')).animationPlayState") == 'paused'
+    assert motion('animationPlayState') == ['paused','paused']
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));currentAgents[0].history_session_id='new-activity-binding';document.dispatchEvent(new Event('oc:agents'))")
     assert js("reader.querySelector('.conversation-submission')===null")
 

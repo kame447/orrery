@@ -306,10 +306,27 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-activity-copy{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .conversation-activity[data-state="work"] .conversation-activity-copy{margin-inline-start:0}
 .conversation-activity[data-state="work"] .conversation-activity-label{color:var(--ink-dim)}
-@keyframes conversation-working-shimmer{to{background-position:-200% 0}}
-.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{background:linear-gradient(90deg,var(--ink-dim) 20%,var(--ink) 50%,var(--ink-dim) 80%) 0 0/200% 100%;background-clip:text;color:transparent;animation:conversation-working-shimmer 1.4s linear infinite}
-.conversation-activity.activity-paused[data-state="work"] .conversation-activity-label{animation-play-state:paused}
-@media(prefers-reduced-motion:reduce){.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{animation:none;background:none;color:var(--ink-dim)}}
+/* A band of light crosses the word every 1.4s. Moving a background repaints the text and makes
+   WebKit recalculate the page's layers on every frame, so two copies of the word, one dim and one
+   bright, show through opposite masks. The masks move across on the GPU and the copies move back by
+   the same amount, staying on the word. Added together they make one
+   gradient from dim to bright. Whole-pixel widths keep the moving copies sharp. */
+.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;isolation:isolate;color:var(--ink-dim)}
+.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label{display:inline-block;overflow:visible}
+.working-light{display:none;position:absolute;inset:0 auto 0 0;width:round(up,400%,8px);pointer-events:none;
+  -webkit-mask:var(--working-mask) 0 0/50% 100%;mask:var(--working-mask) 0 0/50% 100%;
+  will-change:transform;animation:conversation-working-light 1.4s linear infinite}
+.working-light>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;will-change:transform;animation:conversation-working-word 1.4s linear infinite}
+.working-light>span::before{content:attr(data-text)}
+.working-light.is-dim{--working-mask:linear-gradient(90deg,#000 20%,transparent 50%,#000 80%);color:var(--ink-dim)}
+.working-light.is-bright{--working-mask:linear-gradient(90deg,transparent 20%,#000 50%,transparent 80%);color:var(--ink);mix-blend-mode:plus-lighter}
+@keyframes conversation-working-light{from{transform:translateX(-50%)}to{transform:translateX(0)}}
+@keyframes conversation-working-word{from{transform:translateX(0)}to{transform:translateX(-200%)}}
+.conversation-activity.activity-paused .working-light,.conversation-activity.activity-paused .working-light>span{animation-play-state:paused}
+@media(prefers-reduced-motion:no-preference){
+  :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-light{display:block}
+  :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-text{color:transparent}
+}
 .conversation-broadcast{color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13) var(--rail-sans);white-space:nowrap;text-align:right}
 .conversation-submission{max-width:min(84%,70ch);margin:0 0 24px auto}
 .conversation-sent-ack{color:var(--amber);font:calc(var(--conversation-text-size) * 11 / 13) var(--mono)}

@@ -270,16 +270,17 @@ def test_codex_unmatched_tools_remain_in_existing_group(cockpit, unknown):
 def test_hidden_reader_pauses_working_shimmer_and_elapsed_timer(cockpit):
     rows=events('codex')+[project(native('ImageView',ident='image',path='/fixture/a.png'),11)]
     js,wait,client=prepare(cockpit,'codex',rows=rows)
-    assert js("getComputedStyle(document.querySelector('.conversation-steps-heading')).animationName")=='conversation-working-shimmer'
+    motion=lambda key:js(f"(()=>{{const light=document.querySelector('.conversation-steps-heading .working-light');return [light,light.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
+    assert motion('animationName')==['conversation-working-light','conversation-working-word']
     js("""Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));""")
     assert js("document.querySelector('.conversation-steps').classList.contains('is-paused')")
-    assert js("getComputedStyle(document.querySelector('.conversation-steps-heading')).animationPlayState")=='paused'
+    assert motion('animationPlayState')==['paused','paused']
     before=js("document.querySelector('.conversation-steps-time').textContent")
     time.sleep(1.1)
     assert js("document.querySelector('.conversation-steps-time').textContent")==before
     js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
-    assert js("getComputedStyle(document.querySelector('.conversation-steps-heading')).animationPlayState")=='running'
+    assert motion('animationPlayState')==['running','running']
 
 
 def test_step_expansion_uses_soft_height_spring_and_reverses_from_current_height(cockpit):
