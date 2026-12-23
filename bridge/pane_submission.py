@@ -133,11 +133,15 @@ AGY_COMMAND_ROW = re.compile(r'^([> ]) (' + SLASH_NAME.pattern + r')(?=[ \t]|$)'
 AGY_COMMAND_HELP = '↑/↓ Navigate · enter Select · tab Complete'
 AGY_COMMAND_MORE = re.compile(r'[↑↓] [1-9]\d* more')
 AGY_ARGUMENT_HINT = re.compile(r'\x1b\[90m\[[A-Za-z0-9_-]+\](?:\x1b\[(?:39|0)m)? *$')
-AGY_WORKING = re.compile(r'^[\u2800-\u28ff]\s+Working(?:…|\.\.\.)$')
 # The spinner row names the current step: a fixed label, the running tool, or
 # the model's thought title cut at the pane width. After the first second of a
 # step, agy appends the elapsed time.
 AGY_SPINNER = re.compile(r'^[\u2800-\u28ff]\s+\S.*(?:…|\.\.\.)(?: (?:\d+h )?(?:\d+m )?\d+s)?$')
+# Only agy's own column-0 layout (1-2 spaces after the braille glyph) may be
+# ignored when proving an unchanged screen.
+AGY_SPINNER_ROW = re.compile(r'^[\u2800-\u28ff] {1,2}\S.*(?:…|\.\.\.)(?: (?:\d+h )?(?:\d+m )?\d+s)?$')
+AGY_SPINNER_NORMALIZED = '\x00agy-spinner\x00'
+AGY_TIP = re.compile(r'^└ Tip: ')
 AGY_TOOL_RUNNING = re.compile(r'^● \[\d{2}:\d{2}:\d{2}\] \S.* running$')
 CODEX_WORK_LABEL = r'[^\s()\n·•][^()\n·•]{0,159}'
 CODEX_WORK_CLOCK = r'\((?:\d{1,16}h )?(?:[0-5]?\dm )?[0-5]?\ds • esc to interrupt\)'
@@ -2019,14 +2023,15 @@ def agy_spinner_screen(lines, aligned, cursor):
     """Normalize only the spinner immediately above the active composer.
 
     The aligned capture locates the composer; -J capture preserves real trailing
-    spaces. Map the spinner by its ordinal among Working lines in both captures.
-    Leave other rows unchanged. Return no retry screen for approval chrome
+    spaces. Map the spinner by its ordinal among spinner lines in both captures
+    and replace the whole row: its glyph, step label and elapsed time all change
+    during one turn. Leave other rows unchanged. Return no retry screen for approval chrome
     or an ambiguous composer frame.
     """
     from question_screen import question_candidate
 
     def working(row):
-        return bool(AGY_WORKING.fullmatch(SGR.sub('', row).strip()))
+        return bool(AGY_SPINNER_ROW.fullmatch(SGR.sub('', row).rstrip()))
 
     plain = [SGR.sub('', row).rstrip() for row in aligned]
     starts = [i for i in range(min(cursor + 1, len(plain)))
@@ -2043,16 +2048,18 @@ def agy_spinner_screen(lines, aligned, cursor):
         return None
     if question_candidate('\n'.join([*plain[max(0, start - 7):start], *plain[cursor + 1:]])):
         return None
-    candidates = [i for i in range(max(0, start - 3), start) if working(aligned[i])]
-    if len(candidates) != 1:
+    # The spinner sits on the composer's upper rule, or one Tip line above it.
+    spinner = start - 2
+    if spinner >= 1 and AGY_TIP.match(plain[spinner]):
+        spinner -= 1
+    if spinner < 0 or not working(aligned[spinner]):
         return lines
-    ordinal = sum(working(row) for row in aligned[:candidates[0]])
+    ordinal = sum(working(row) for row in aligned[:spinner])
     exact = [i for i, row in enumerate(lines) if working(row)]
     if len(exact) != sum(working(row) for row in aligned) or ordinal >= len(exact):
         return lines
     result = list(lines)
-    index = exact[ordinal]
-    result[index] = re.sub(r'[\u2800-\u28ff]', '\u2800', result[index], count=1)
+    result[exact[ordinal]] = AGY_SPINNER_NORMALIZED
     return result
 
 

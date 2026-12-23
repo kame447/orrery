@@ -267,16 +267,16 @@ async def test_legacy_attach_reuses_slots_of_ended_sessions(endpoint):
 
 def test_terminal_argv_carries_the_pinned_linux_socket(endpoint,monkeypatch):
     deploy(endpoint['home'])
-    import orrery_backend as backend
+    import host_apps
     boundary=LegacyTargetBoundary(endpoint['binary'],home=endpoint['home'],environ=endpoint['env'])
     admitted=[];spawned=[];opened=[]
-    monkeypatch.setattr(backend,'require_target',lambda value,op,**kw:admitted.append((value,op,kw)))
-    monkeypatch.setattr(backend.subprocess,'Popen',lambda argv,**kw:spawned.append((argv,kw)))
-    monkeypatch.setattr(backend,'wsl_terminal_problem',lambda:None)
-    monkeypatch.setattr(backend,'wsl_distro',lambda:'FixtureLinux')
-    monkeypatch.setattr(backend,'run_opener',lambda argv:opened.append(argv))
-    backend.launch_ghostty(boundary,'orrery-normal')
-    backend.launch_windows_terminal(boundary,'orrery-normal')
+    monkeypatch.setattr(host_apps,'require_target',lambda value,op,**kw:admitted.append((value,op,kw)))
+    monkeypatch.setattr(host_apps.subprocess,'Popen',lambda argv,**kw:spawned.append((argv,kw)))
+    monkeypatch.setattr(host_apps,'wsl_terminal_problem',lambda:None)
+    monkeypatch.setattr(host_apps,'wsl_distro',lambda:'FixtureLinux')
+    monkeypatch.setattr(host_apps,'run_opener',lambda argv:opened.append(argv))
+    host_apps.launch_ghostty(boundary,'orrery-normal')
+    host_apps.launch_windows_terminal(boundary,'orrery-normal')
     assert spawned[0][0][-6:]==[endpoint['binary'],'-S',endpoint['socket'],'attach','-t','=orrery-normal']
     assert 'TMUX' not in spawned[0][1]['env']
     assert opened[0]==['wt.exe','-w','0','new-tab','--title','orrery-normal','wsl.exe','-d','FixtureLinux',

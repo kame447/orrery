@@ -3366,3 +3366,39 @@ def test_claude_shell_confirmation_rejects_scrolled_suffix():
     observed = replace(claude_bash_screen('echo exact visible suffix'),
                        bash_mode=False, scrolled=True)
     assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
+
+
+def agy_frame(*above, footer=()):
+    rule = '─' * 40
+    rows = [*above, rule, '> a draft', rule, *footer]
+    return rows, len(above) + 1
+
+
+def agy_proof(*above, footer=()):
+    rows, cursor = agy_frame(*above, footer=footer)
+    return submission.agy_spinner_screen(rows, rows, cursor)
+
+
+@pytest.mark.parametrize('tip', [(), ('└ Tip: A fixture hint.',)])
+def test_agy_spinner_row_is_one_row_whatever_it_says(tip):
+    proofs = [agy_proof('transcript', row, *tip, footer=('● [00:00:00] sleep 5 running',))
+              for row in ('⣷ Generating...', '⢿ Running command... 10s', '⠋ Working…',
+                          '⣾ Planning a fixture step, foll... 1m 2s')]
+    assert proofs[0] is not None and all(proof == proofs[0] for proof in proofs)
+
+
+@pytest.mark.parametrize('above', [
+    ('⠋ Allow this fixture command...', 'transcript'),  # not on the composer rule
+    ('⠋ Allow this fixture command...', 'transcript', '└ Tip: A fixture hint.'),
+    ('  ⠋ Generating...',),  # indented transcript
+    ('⠋ Do you want to proceed?',),  # not a step label
+    ('Allow this fixture command...',),  # no spinner glyph
+])
+def test_agy_rows_that_are_not_the_spinner_stay_literal(above):
+    rows, cursor = agy_frame(*above)
+    assert submission.agy_spinner_screen(rows, rows, cursor) == rows
+
+
+@pytest.mark.parametrize('row', ['⠋ Generating...', '⠋ Do you want to proceed...'])
+def test_agy_question_screen_has_no_retry_proof(row):
+    assert agy_proof('Allow this fixture command?', '> 1. Yes', '  2. No', row) is None
