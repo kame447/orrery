@@ -1037,9 +1037,22 @@ def test_orrery_view_three_modes_local_colors_and_remote_portraits():
                 check.equal(clicks.at(-1), verified);
               }}
             }}
-            if (index < 4) check.ok(group.querySelector('.mini-provider-badge'));
+            // The logo already names the service: no second badge beside it.
+            if (index < 4) check.equal(Boolean(group.querySelector('.mini-provider-badge')), agent !== verified, 'badge on surface ' + index);
+            else check.equal(group.classList.contains('is-chatgpt-mcp'), agent === verified, 'class on surface ' + index);
           }});
         }}
+        // Telemetry's own node can bring a badge and a seat for the same logo.
+        const dressed = sandbox.OrreryNetworkNode.render(verified.name, {{ isRemote: false }});
+        for (const name of ['provider-badge', 'chatgpt-mcp-seat']) {{
+          const extra = new FakeEl('g');
+          extra.setAttribute('class', name);
+          dressed.appendChild(extra);
+        }}
+        ensureTelemetryPortrait(dressed, {{ _agent: verified }}, verified.name);
+        check.ok(central(dressed));
+        check.equal(dressed.querySelector('.provider-badge'), null);
+        check.equal(dressed.querySelector('.chatgpt-mcp-seat'), null);
         const kept = graph(generic, false);
         check.equal(mergeTelemetryNodeGroup(kept, graph(verified, true)), kept);
         check.ok(central(kept));
