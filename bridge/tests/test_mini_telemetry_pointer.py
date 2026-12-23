@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from test_peer_graph import CHROMIUM, _free_port, _MiniCDP, _QuietHandler
-from tools.browser_startup import chrome_command  # noqa: E402
+from test_peer_graph import CHROMIUM, _MiniCDP, _QuietHandler
+from tools.browser_startup import chrome_command, wait_for_page  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
 PORTRAIT_PNG = base64.b64decode(
@@ -115,28 +115,14 @@ def browser():
             httpd.shutdown()
             httpd.server_close()
         return
-    cdp_port = _free_port()
     user_dir = tempfile.mkdtemp(prefix="orrery-telemetry-pointer-")
-    proc = subprocess.Popen(
-        chrome_command(CHROMIUM, user_dir, cdp_port, window_size="1500,1000"),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    ws_url = None
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1) as resp:
-                targets = json.loads(resp.read().decode("utf-8"))
-            page = next(
-                (t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")),
-                None,
-            )
-            if page:
-                ws_url = page["webSocketDebuggerUrl"]
-                break
-        except Exception:
-            time.sleep(0.15)
-    assert ws_url, "headless chromium did not expose a CDP target"
+    log_path = Path(user_dir) / "chrome.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            chrome_command(CHROMIUM, user_dir, 0, window_size="1500,1000"),
+            stdout=log, stderr=subprocess.STDOUT,
+        )
+    ws_url = wait_for_page(proc, 0, log_path)["webSocketDebuggerUrl"]
     cdp = _MiniCDP(ws_url)
     _configure_page(cdp)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -254,9 +240,8 @@ def test_a_real_mouse_click_opens_a_local_node(browser):
     )
     _click(cdp, center["x"], center["y"])
     activations = cdp.eval("window.__activations")
-    # activateAgent dispatches one, and jumpToAgent/selectAgent dispatches the
-    # second for the same single click.
-    assert activations == ["Alpha", "Alpha"], activations
+    # jumpToAgent selects the roster entry and dispatches the only one.
+    assert activations == ["Alpha"], activations
 
 
 def test_a_real_mouse_click_opens_a_remote_node(browser):
@@ -535,4 +520,4 @@ def test_ring_click_still_works_with_portrait_hit_targets(browser):
     )
     _click(cdp, ring["x"], ring["y"])
     filters = cdp.eval("window.__filters")
-    assert filters == ["Alpha", "Alpha"], filters
+    assert filters == ["Alpha"], filters
