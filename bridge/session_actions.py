@@ -665,6 +665,8 @@ async def desktop_exit(request):
         history = body.get("history_session_id")
         if set(body) - (REF | {"session", "expected_start", "history_session_id", "runtime_mode"}):
             raise ValueError("Invalid Exit request")
+        if body.get("runtime_mode") == "fresh":
+            raise ValueError("Fresh mode is not available")
         if history is not None and (not isinstance(history, str) or body.get("runtime_mode") not in (None, "legacy")):
             raise ValueError("Invalid Exit history")
         if "expected_start" in body and not (isinstance(expected, str) and REVISION.fullmatch(expected)):

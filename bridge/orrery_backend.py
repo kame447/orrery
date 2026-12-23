@@ -2569,6 +2569,7 @@ class SessionBridgeManager:
         finally:
             await asyncio.gather(
                 *(self._stop_bridge(state) for state in states),
+                *(asyncio.shield(retirement) for retirement in stale_retirements),
                 return_exceptions=True,
             )
             async with self._lock:
