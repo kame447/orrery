@@ -27,6 +27,16 @@ SCREEN_ROOT_FILES = (
 def file_env(name, base):
     env = dict(base)
     root = env.get("ORRERY_SCREEN_TELEMETRY")
+    contract = env.get("ORRERY_TEST_TELEMETRY_ROOT")
+    if name == "tests/test_runtime_target.py":
+        # Its global Mail server refuses a root under the account's home,
+        # which is where a runner keeps RUNNER_TEMP.
+        env["TMPDIR"] = "/tmp"
+    if contract and name == "tests/test_mobile_input.py":
+        # It imports the contract checkout's dashboard package, which the
+        # shards of tests.yml get from a test file run earlier in the process.
+        paths = [contract, f"{contract}/packages/agentstack_mail/src", env.get("PYTHONPATH")]
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, paths))
     if root and name in SCREEN_ROOT_FILES:
         env["ORRERY_TELEMETRY_ROOT"] = env["ORRERY_TEST_TELEMETRY_ROOT"] = root
         paths = [f"{root}/tests", f"{root}/packages/agentstack_mail/src", env.get("PYTHONPATH")]
