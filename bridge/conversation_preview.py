@@ -884,6 +884,9 @@ class ReferenceStore:
                                     index=index,step_image=step_image,expires=self.clock()+self.ttl)
                 self.refs.move_to_end(ref)
                 reference=dict(id=ref,label=path.name[:160],kind='image' if path.suffix.lower() in IMAGE_EXT else 'file')
+                if pdf:
+                    # A pin matches a freshly authorized reference; it never grants access.
+                    reference['pdf_pin_key']=hashlib.sha256(b'reader-pdf-pin-v1\0'+ascii(key).encode('ascii')).hexdigest()
                 if path.suffix.lower()=='.html':reference['format']='html'
                 if step_image:event['step']=dict(step,image=reference)
                 else:refs.append(reference)
