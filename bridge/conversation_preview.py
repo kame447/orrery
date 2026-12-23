@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import secrets
 import shlex
@@ -61,6 +62,12 @@ TEXT_EXT=MARKDOWN_EXT | {'.txt','.py','.js','.mjs','.cjs','.ts','.tsx','.jsx','.
 RASTER_FORMATS=('PNG','JPEG','GIF','WEBP')
 COMPOSER_ATTACHMENT=re.compile(rf'@?(\./\.orrery-input-(?:images|files)/[a-f0-9]{{32}}(?:\.{FILE_SUFFIX})?)\Z')
 PHONE_ATTACHMENT=re.compile(r"(?:\A| )\[(image|file): ('(?:[^']|'\\'')*')\]\Z")
+
+
+def location_of(path):
+    """Tells two PDFs apart by where they are, on which machine, without naming the path."""
+    if path.suffix.lower()!='.pdf':return {}
+    return dict(location=hashlib.sha256(f'{platform.node()}\0{path}'.encode('utf-8','surrogateescape')).hexdigest())
 
 
 def resolve_clicked_path(value):
@@ -449,6 +456,9 @@ def media_signature(info):
     return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 
 
+RECORDED_PDF_TTL=12*3600
+
+
 class ReferenceStore:
     def __init__(self,*,image_roots=(),workspace_roots=(),ttl=900,max_refs=4096,clock=time.monotonic,max_pixels=MAX_INPUT_PIXELS):
         self.image_roots=tuple(root for value in image_roots if (root:=root_path(value)))
@@ -676,11 +686,14 @@ class ReferenceStore:
                 raise PreviewUnavailable('preview_type_denied')
             grant=DocumentMedia(path,media_signature(info),origin)
         token=secrets.token_urlsafe(24)
+        # Collecting notes on a paper takes longer than the usual lifetime. Every
+        # use still rechecks the conversation, its record and the file.
+        ttl=max(self.ttl,RECORDED_PDF_TTL) if type(origin) is RecordedDesktopPdfOrigin else self.ttl
         with self.lock:
-            self.document_media[token]=(self.clock()+self.ttl,grant)
+            self.document_media[token]=(self.clock()+ttl,grant)
             while len(self.document_media)>256:self.document_media.popitem(last=False)
         return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],
-                    label=path.name[:160],media=token)
+                    label=path.name[:160],media=token,**location_of(path))
 
     def document_link_path(self,context,target,*,wiki):
         try:
@@ -710,7 +723,8 @@ class ReferenceStore:
         suffix=path.suffix.lower()
         if suffix in MEDIA_MIME:
             if mobile:return self.grant_media(path,origin=context.origin)
-            return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],label=path.name[:160])
+            return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],label=path.name[:160],
+                        **location_of(path))
         return self.document_preview(path,self.read_file(path,mobile=mobile),parent=context)
 
     def decorate_all(self,row,stream,events,*,local_recorded_pdf=False):
