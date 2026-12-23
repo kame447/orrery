@@ -89,7 +89,7 @@ const start = 1700000000000;
 let now = start, timerId = 0;
 const timers = new Map();
 const context = vm.createContext({
-  assert, root, window: root, document, scroll, pendingEl, source: {}, AbortController,
+  assert, root, window: root, document, scroll, pendingEl, source: {}, AbortController, TextEncoder,
   promptEvents, screen: {classList: {add: noop, remove: noop}}, queueMicrotask: noop,
   listen(target, type, handler) { assert.equal(target, document); promptEvents.set(type, handler); },
   followSubmitted: noop,
