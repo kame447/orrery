@@ -2185,6 +2185,8 @@ def test_legacy_instance_identity_end_to_end_and_fail_closed(tmp_path, monkeypat
     'keys-pre-effect-reregistered',
     'interrupt-pre-effect-reregistered',
     'queue-post-paste-pre-submit-scope-drift',
+    'queue-draft-present',
+    'queue-draft-present-old-relay',
 ])
 def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_path, monkeypatch, case):
     import orrery_backend as ob
@@ -2203,7 +2205,7 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
 
     async def scenario():
         bridge = bridge_fixture(tmp_path, name='FixtureAgent')
-        if case == 'queue-post-paste-pre-submit-scope-drift':
+        if case.startswith('queue-'):
             from control_server import CommandResult
             draft_state = {'draft': '', 'staged': ''}
             monkeypatch.setattr(submission, 'try_lock', lambda view: os.open(os.devnull, os.O_RDONLY))
@@ -2349,7 +2351,7 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
             async with ClientSession() as client:
                 scope = {'contract': mobile.CONTRACT, 'owner': 'fixture@example.invalid', 'reader_epoch': 'b' * 32}
 
-                async def post(op, fields=None, *, receipt=False):
+                async def post(op, fields=None, *, receipt=False, queue_reason=False):
                     hdrs = {
                         'Origin': f'http://127.0.0.1:{port}',
                         'Content-Type': 'application/json',
@@ -2358,6 +2360,8 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
                     }
                     if receipt:
                         hdrs[mobile.RECEIPT_HEADER] = '1'
+                    if queue_reason:
+                        hdrs[mobile.QUEUE_REASON_HEADER] = '1'
                     async with client.post(
                         f'http://127.0.0.1:{port}/_mobile/terminal/{op}',
                         data=json.dumps(dict(scope, **(fields or {}))),
@@ -2391,8 +2395,20 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
                     assert not any(w.startswith(b'send-keys') for w in writes)
                     return
 
+                if case.startswith('queue-draft-present'):
+                    draft_state['draft'] = 'unsent words'
+                    asks = not case.endswith('old-relay')
+                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'},
+                                            queue_reason=asks)
+                    assert st == 200 and result['state'] == 'refused'
+                    assert result.get('error') == ('editor-not-empty' if asks else None)
+                    assert not any(w.startswith((b'paste-buffer', b'send-keys')) for w in writes)
+                    return
+
                 if case == 'queue-post-paste-pre-submit-scope-drift':
-                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'})
+                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'},
+                                            queue_reason=True)
+                    assert 'error' not in result  # pasted: stays unconfirmed, with no reason
                     assert st == 200 and result['state'] == 'unknown'
                     assert events[-1] == 'agents'
                     assert any(w.startswith(b'paste-buffer') for w in writes)
