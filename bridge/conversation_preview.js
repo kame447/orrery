@@ -667,7 +667,10 @@
           if(pdf&&media.mime==='application/pdf'){
             attachPdfNote(ref,token,viewer,body,actions,closeButton);
             const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
-            if(pin)actions.insertBefore(iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin),closeButton);
+            if(pin){
+              const control=iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin.click);
+              actions.insertBefore(control,closeButton);pin.attach(control);
+            }
           }
         }else throw new Error('Unsupported preview response.');
         if(ref.id&&!ref.input_image&&!ref.target)addReveal();

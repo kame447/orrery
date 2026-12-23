@@ -137,6 +137,9 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-preview-title{font:calc(var(--conversation-text-size) * 12 / 13)/1.5 var(--mono);margin:0;padding:6px 0;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 /* Heading buttons: icon only, one tray, always one row (the name wraps). */
 .conversation-preview-head .oc-tray{flex:none}
+.conversation-preview-head .oc-tray > .oc-btn.conversation-pdf-pin-action[aria-pressed="true"]{
+  color:var(--ink);border-color:var(--oc-selected-edge)
+}
 .conversation-preview-notice{font:calc(var(--conversation-text-size) * 10 / 13)/1.6 var(--mono);padding:10px 12px;color:var(--ink-dim)}
 .conversation-preview-content{flex:1;min-height:0;overflow:auto;padding:12px;font:calc(var(--conversation-text-size) * 12 / 13)/1.7 var(--mono);overflow-wrap:anywhere;overscroll-behavior:contain}
 .conversation-preview-text{margin:0;white-space:pre-wrap;font:inherit;tab-size:2}
