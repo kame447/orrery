@@ -17822,18 +17822,19 @@ function logUnroutedPrompt(recipient,reason){
   reportPromptOutcome(recipient,reason);
 }
 function hideUnconfirmedSend(){
-  unconfirmedSend=null;promptUnconfirmed.hidden=true;
+  unconfirmedSend=null;promptUnconfirmed.hidden=true;promptUnconfirmedAgain.hidden=false;
   promptUnconfirmed.title='';promptUnconfirmed.removeAttribute('aria-label');
 }
-function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null){
+function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,documentNotes=false){
   if(!held)for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
   // A late answer may already have proven delivery and emptied the composer.
-  if(!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,steerTarget,entries,held,names:records.map(record=>record.name)};
+  if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
+  unconfirmedSend={text,steerTarget,entries,held,documentNotes,names:records.map(record=>record.name)};
   // The toast already names the recipient; the composer keeps one word and
   // puts the sentence behind hover, like the refusal label next to it.
   const detail=`The prompt may already be in the terminal of ${unconfirmedSend.names.join(', ')}. `+
-    'Check it, then send again or dismiss.';
+    (documentNotes?'Check the terminal, then dismiss this notice before sending the notes again.':'Check it, then send again or dismiss.');
+  promptUnconfirmedAgain.hidden=documentNotes;
   promptUnconfirmedMsg.textContent='Not confirmed';
   promptUnconfirmed.title=detail;
   promptUnconfirmed.setAttribute('aria-label',detail);
@@ -18155,6 +18156,8 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   const connection=socket;
   const manageDraft=options.manageDraft!==false;
   const documentNotes=Array.isArray(documentQuote?.quotes);
+  const desktopPlan=options.desktopDocumentPlan,noteAttachment=desktopPlan?.mode==='attachment';
+  const deliveryReader=readerReply;
   const draftRevision=promptDraftRevision,referenceVersion=readerReply?.version??0;
   const recipientRevision=promptRecipientRevision;
   const recipientsUnchanged=()=>promptRecipientRevision===recipientRevision;
@@ -18177,6 +18180,11 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const valid=()=>socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target)&&
           (!documentNotes||ownsDraft()&&!activeRemoteTab())&&
           (!steerTarget||sameSteerTarget(steerTarget,target)&&sameSteerTarget(steerTarget,availableSteerTarget()));
+        const largeNoteTargetReady=()=>{
+          const row=currentAgentNamed(target?.session);
+          return localDocumentNotesOrigin()&&!activeRemoteTab()&&!promptRecipients.hasRemote()&&
+            row?.running===true&&row.act_state==='wait'&&!readerApproval?.waiting?.().has(row.name);
+        };
         if(!target){
           const changed=socket!==connection||!sameRecipient(record);
           logUnroutedPrompt(record.name,changed?'target-changed':'target-unavailable');
@@ -18200,7 +18208,36 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           continue;
         }
         let paths=[];
-        if(entries.length){
+        if(noteAttachment){
+          // A generated packet is not a user attachment. Keep the original draft
+          // snapshot and write only after the same local reader/pane rechecks.
+          if(!documentNotes||!options.fromDocumentNoteButton||records.length!==1||entries.length||steerTarget||
+            !documentNotesReady(documentQuote)||!valid()||!largeNoteTargetReady()){
+            problem='Large document notes need their original idle local terminal. Draft kept.';continue;
+          }
+          if(typeof desktopPlan.text!=='string'||desktopPlan.count!==documentQuote.quotes.length||
+             !Number.isSafeInteger(desktopPlan.bytes)||desktopPlan.bytes<1||desktopPlan.bytes>2*1024*1024||
+             new TextEncoder().encode(desktopPlan.text).length!==desktopPlan.bytes){
+            problem='The notes do not fit in a text attachment. Draft kept.';continue;
+          }
+          const label='orrery-document-notes.txt';
+          const file=new File([desktopPlan.text],label,{type:'text/plain'});
+          let targetMoved=false;
+          try{
+            const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
+            paths=await OrreryPromptAttachments.upload(selection,[{name:label,kind:'file',extension:'txt',file}],()=>{
+              // Encoding the file takes time; the agent may have started working meanwhile.
+              targetMoved=!valid()||!largeNoteTargetReady();
+              if(targetMoved)throw new Error('Terminal or recipient changed');
+            });
+            if(paths.length!==1||!/^\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt$/u.test(paths[0]))
+              throw new Error('Unexpected attachment receipt');
+          }catch(_){
+            logUnroutedPrompt(record.name,targetMoved?'target-changed':'attachment-failed');
+            problem=targetMoved?'Large document notes need their original idle local terminal. Draft kept.':
+              'The document notes file could not be confirmed. Draft kept.';continue;
+          }
+        }else if(entries.length){
           try{
             const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
             if(options.sticker){
@@ -18215,7 +18252,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             continue;
           }
         }
-        if(!valid()){
+        if(!valid()||noteAttachment&&!largeNoteTargetReady()){
           logUnroutedPrompt(record.name,'target-changed');
           problem='Terminal or recipient changed';
           continue;
@@ -18228,11 +18265,14 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const body=[record.draft,references].filter(Boolean).join('\n\n');
         // The chooser leaves a space for arguments. A bare command should reach
         // the terminal without it so the terminal can show its matching picker.
-        const formatted=documentQuote?OrreryConversationDocument.formatQuote(documentQuote,body):null;
-        if(documentQuote&&!formatted){problem='The quote and input do not fit';continue;}
-        const text=formatted?formatted.prefix+body:compose(body,record).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
-        if(formatted&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
-        receipt=trackPrompt(target,text,formatted?formatted.prefix+record.draft:compose(record.draft,record),entries,records.length===1&&!options.pendingPrompt);
+        const inline=documentQuote&&!noteAttachment&&!steerTarget&&typeof desktopPlan?.inline==='string'?desktopPlan.inline:null;
+        const formatted=documentQuote&&!noteAttachment&&inline===null?OrreryConversationDocument.formatQuote(documentQuote,body):null;
+        if(documentQuote&&!noteAttachment&&inline===null&&!formatted){problem='The quote and input do not fit';continue;}
+        const text=noteAttachment?'Read the attached document review notes and follow each instruction in order: '+references:
+          inline??(formatted?formatted.prefix+body:compose(body,record).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1'));
+        if((formatted||inline!==null||noteAttachment)&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
+        const display=noteAttachment||inline!==null?text:formatted?formatted.prefix+record.draft:compose(record.draft,record);
+        receipt=trackPrompt(target,text,display,entries,records.length===1&&!options.pendingPrompt);
         const onLate=late=>{
           if(options.sticker){
             if(late.status==='accepted'||late.status==='sent')options.onStickerAccepted?.();
@@ -18249,7 +18289,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           clearDeliveredDraft(record.name,draft,ownsDraft);
         };
         const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text};
-        if(!steerTarget&&records.length===1&&NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program)
+        if(!noteAttachment&&!steerTarget&&records.length===1&&NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program)
           &&currentAgentNamed(target.session)?.act_state==='work'&&nativeQueueText(text))message.mode='queue';
         let reply=await requestComposerInput(target,message,onLate);
         if(!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
@@ -18313,7 +18353,12 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       if(manageDraft&&sent.length)pushPromptHistory(draft);
       // Delivery is not "nothing happened": keep the text, but mark it and keep
       // the same text from going out again by reflex.
-      if(manageDraft&&unknown.length)markUnconfirmedSend(draft,unknown,steerTarget);
+      if(manageDraft&&unknown.length){
+        const current=readerReply===deliveryReader?readerReply?.document:null;
+        const protectNotes=Boolean(desktopPlan?.expanded&&current?.quotes?.length&&
+          current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
+        markUnconfirmedSend(draft,unknown,steerTarget,[],null,protectNotes);
+      }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
     }else if(manageDraft){
       hideUnconfirmedSend();hideRefusalNotice();
@@ -19357,6 +19402,26 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }
 }
+let desktopNotePlanCache=null;
+function desktopNotePlan(documentQuote,draft,version=readerReply?.version??-1){
+  if(!Array.isArray(documentQuote?.quotes)){
+    desktopNotePlanCache=null;return null;
+  }
+  const reader=readerReply,agent=documentQuote.agent,path=documentQuote.quotes[0]?.path,count=documentQuote.quotes.length;
+  if(reader&&desktopNotePlanCache?.reader===reader&&desktopNotePlanCache.version===version&&
+     desktopNotePlanCache.draft===draft&&desktopNotePlanCache.agent===agent&&
+     desktopNotePlanCache.path===path&&desktopNotePlanCache.count===count)return desktopNotePlanCache.plan;
+  const legacy=OrreryConversationDocument.formatQuote(documentQuote,draft);
+  const formatter=window.OrreryDocumentQuote?.formatDesktopNoteBundle;
+  const enabled=typeof formatter==='function';
+  const expanded=enabled?formatter(documentQuote,draft):null;
+  const ready=documentNotesReady(documentQuote);
+  const plan=expanded?.inline?(ready?{mode:'inline',inline:expanded.inline,expanded:!legacy||legacy.shortened}:
+    legacy&&!legacy.shortened?{mode:'inline'}:null):expanded?
+    {mode:'attachment',expanded:true,text:expanded.text,bytes:expanded.bytes,count:expanded.count}:
+    !enabled&&legacy?{mode:'inline'}:null;
+  desktopNotePlanCache={reader,version,draft,agent,path,count,plan};return plan;
+}
 function documentNotesReady(documentQuote){
   return Array.isArray(documentQuote?.quotes)&&documentQuote.quotes.length>0&&
     documentQuote.quotes.every(note=>typeof note?.comment==='string'&&note.comment.trim());
@@ -19373,6 +19438,10 @@ function sendPrompt(opts={}){
   const draft=promptInput.value;
   const entries=promptFiles.entries;
   const documentQuote=readerReply?.document,documentNotes=Array.isArray(documentQuote?.quotes);
+  if(documentNotes&&unconfirmedSend?.documentNotes){
+    promptUnconfirmed.hidden=false;
+    showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
+  }
   const instant=opts.fromEnter&&!heldPrompt&&!OrreryDemo.on&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
@@ -19467,8 +19536,14 @@ function sendPrompt(opts={}){
   const referenceTarget=names.length===1?namedComposerTarget(names[0]):target;
   const stillValid=(selected=referenceTarget)=>!referenceGuard||referenceGuard(names.length>1?referenceTarget:selected);
   if(!stillValid())return;
-  if(documentQuote&&!OrreryConversationDocument.formatQuote(documentQuote,draft)){
-    showToast('The quote and input do not fit',true);return;
+  const desktopDocumentPlan=documentNotes?desktopNotePlan(documentQuote,draft):null;
+  if(documentQuote&&!(documentNotes?desktopDocumentPlan:OrreryConversationDocument.formatQuote(documentQuote,draft))){
+    showToast('The quote and input do not fit. Draft kept.',true);return;
+  }
+  if(desktopDocumentPlan?.expanded&&
+     (!opts.fromSendButton||wantsSteer||opts.delivery||!documentNotesReady(documentQuote))){
+    showToast(desktopDocumentPlan.mode==='attachment'?'Add an instruction to every note, then choose Send to share one text file.':
+      'Add an instruction to every note, then choose Send.',true);return;
   }
   const records=(names.length?names:[target.session]).map(name=>({
     ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,
@@ -19499,7 +19574,7 @@ function sendPrompt(opts={}){
         mixed||addressedMixed)+value;
     };
     const sendLocal=options=>sendPreparedPrompt(records,draft,makeCompose([]),stillValid,entries,Boolean(names.length),
-      documentQuote,steerTarget,options);
+      documentQuote,steerTarget,{...options,desktopDocumentPlan,fromDocumentNoteButton:opts.fromSendButton===true});
     if(mixed){
       const remoteDrafts=new Map();
       if(mode==='visible'){
@@ -19635,14 +19710,19 @@ const promptCard=OrreryPromptComposer.mount({
     const names=promptRecipients.names;
     const changing=names.length?names.every(name=>pendingAgentAction(name)):Boolean(!remote&&pendingAgentAction(pane?.session||pendingStageSession));
     const quote=readerReply?.document;
+    if(!Array.isArray(quote?.quotes))desktopNotePlanCache=null;
     const notesOnly=Array.isArray(quote?.quotes)&&!promptInput.value.trim()&&!promptFiles.entries.length;
     const hasDocumentNotes=notesOnly&&documentNotesReady(quote);
     const pending=promptBusy||promptFiles.pending||changing||notesOnly&&!hasDocumentNotes;
     refreshVoiceFold?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
+    const notesInFile=documentNotesReady(quote)&&canAddDocumentNotes(quote.agent)&&
+      (!names.length?pane?.session===quote.agent:names.length===1&&names[0]===quote.agent)&&
+      desktopNotePlan(quote,promptInput.value)?.mode==='attachment';
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
-      sendTitle:notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':sendTitle,
+      sendTitle:notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':
+        notesInFile?'Send document notes as one text file':sendTitle,
       hasFiles:promptFiles.entries.length>0,hasDocumentNotes,
       working:agent?.running===true&&agent.act_state==='work'};
   },
@@ -19748,6 +19828,9 @@ sendGuardFix.addEventListener('click',()=>{
 sendGuardRaw.addEventListener('click',()=>{hideSendGuard();sendPrompt({bypassGuard:true});});
 sendGuardCancel.addEventListener('click',()=>{hideSendGuard();promptInput.focus();});
 promptUnconfirmedAgain.addEventListener('click',()=>{
+  if(unconfirmedSend?.documentNotes){
+    showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
+  }
   const held=unconfirmedSend?.held;
   if(held){
     if(promptBusy)return;
@@ -20068,7 +20151,7 @@ recoverHeldPrompt();
    wrong order and lose mail when the tab comes back, while a pace of 15 to
    20 s only blurs those stamps by that much. Nothing here is shown to
    anyone while the tab is hidden, and showing it asks again at once. */
-function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
+function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible,alignEarly=false}={}){
   let inFlight=null,timer=0,started=-Infinity;
   function run(){
     clearTimeout(timer);timer=0;
@@ -20084,7 +20167,8 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible}={}){
       if(!failed&&!document.hidden&&alignVisible?.(due)){
         // Let independent tabs reach the bridge on the same tick and share
         // its in-flight read. A missed tick keeps the ordinary poll deadline.
-        const aligned=Math.round(due/ms)*ms;
+        // alignEarly never waits longer than the period; its margin absorbs an early timer.
+        const aligned=(alignEarly?Math.floor((due+50)/ms):Math.round(due/ms))*ms;
         if(aligned>=now)due=aligned;
       }
       inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,due-now));
@@ -20117,9 +20201,10 @@ const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
   alignVisible:due=>pollGraph.phaseEligible&&!networkOverlay.classList.contains('on')&&
     due%GRAPH_POLL_MS<=GRAPH_MAX_EARLY_ALIGN_MS,
 });
-const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
+// visible tabs ask on the same tick, so the bridge can share the read
+const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true,alignVisible:()=>true,alignEarly:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
-const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000):null;
+const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000,{alignVisible:()=>true,alignEarly:true}):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
 const backendUpdatePoll=!soloSession&&typeof appInvoke==='function'&&appInvoke()
   ?startPoll(checkBackendUpdate,15000,{whileHidden:true,hiddenMs:60000}):null;
@@ -20480,7 +20565,16 @@ const conversationView=(()=>{
         },
       };
       readerReply=OrreryConversationReply.mount({host:promptInput.closest('.promptbar'),input:promptInput,
-        getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onChange:()=>promptCard.refresh(),
+        getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),
+        canStageNoteBundle:selected=>typeof window.OrreryDocumentQuote?.formatDesktopNoteBundle==='function'&&
+          typeof selected?.session==='string'&&canAddDocumentNotes(selected.session),
+        getDocumentNoteDelivery:(quote,draft,version)=>{
+          const names=promptRecipients.names;
+          if(!documentNotesReady(quote)||!canAddDocumentNotes(quote.agent)||
+             (names.length?names.length!==1||names[0]!==quote.agent:activeSession()!==quote.agent))return null;
+          return desktopNotePlan(quote,draft,version)?.mode??null;
+        },
+        onChange:()=>promptCard.refresh(),
         onError:text=>showToast(text,true)});
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,

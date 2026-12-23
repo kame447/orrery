@@ -56,8 +56,9 @@ def test_real_telemetry_handler_to_cockpit_mail_shape_and_no_legacy_fallback(tmp
             monkeypatch.setenv('ORRERY_DASHBOARD_URL','http://127.0.0.1:'+str(server.server_port))
             monkeypatch.setenv('ORRERY_FRESH_MAIL_INSTANCE_ID',runtime.config['instance_id'])
             def forbidden(*args,**kwargs):pytest.fail('fresh reader entered legacy SQLite')
-            for name in ('mail_connection','query_mail_recent','query_mail_message','query_mail_thread'):
+            for name in ('query_mail_recent','query_mail_message','query_mail_thread'):
                 monkeypatch.setattr(ob,name,forbidden)
+            monkeypatch.setattr(ob.mail_reader,'mail_connection',forbidden)
             app=web.Application()
             session=ClientSession(timeout=ClientTimeout(total=5));app[ob.HTTP_SESSION_KEY]=session
             app.router.add_get('/recent',ob.serve_mail_recent)

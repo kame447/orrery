@@ -34,8 +34,12 @@
     if(normalize(sent.quote)!==normalize(record.quote))return false;
     return normalize(sent.reply)===normalize(record.reply);
   }
-  function mount({host,input,getTarget,onError=()=>{},onChange=()=>{}}){
-    let reference=null,target=null,version=0;
+  const BUNDLE_DRAFT_BYTES=2*1024*1024,encoder=new TextEncoder();
+  const textBytes=value=>typeof value==='string'?encoder.encode(value).length:0;
+  const noteBytes=note=>textBytes(note.path)+textBytes(note.heading)+textBytes(note.text)+textBytes(note.comment);
+  function mount({host,input,getTarget,onError=()=>{},onChange=()=>{},canStageNoteBundle=()=>false,
+    getDocumentNoteDelivery=()=>null}){
+    let reference=null,target=null,version=0,bundleBytes=null,noteDelivery=null;
     const screen=host.closest('.screen');
     const card=document.createElement('section');card.className='conversation-reply-reference';card.hidden=true;
     card.setAttribute('aria-label','Reply reference');
@@ -52,6 +56,24 @@
       screen.style.setProperty('--conversation-reply-space',space+'px');
     }
     const observer=new ResizeObserver(size);observer.observe(card);
+    function updateNoteDelivery(){
+      const count=reference?.quotes?.length||0;
+      let mode=null;
+      if(bundleBytes!==null&&count){
+        try{mode=getDocumentNoteDelivery({kind:'document',agent:reference.agent,
+          quotes:reference.quotes.map(publicNote)},input.value,version);}catch(_){}
+      }
+      const text=mode==='attachment'?count+' document notes use one text file in the original agent’s workspace when sent.':'';
+      if(!text){if(noteDelivery){noteDelivery.hidden=true;noteDelivery.textContent='';}return;}
+      if(!noteDelivery){
+        noteDelivery=document.createElement('div');
+        noteDelivery.className='conversation-reply-label conversation-note-delivery';noteDelivery.setAttribute('role','status');
+        noteDelivery.style.cssText='white-space:normal;position:sticky;bottom:0;background:var(--panel);padding:4px 0';
+      }
+      if(noteDelivery.parentNode!==card)card.append(noteDelivery);
+      if(noteDelivery.textContent!==text)noteDelivery.textContent=text;
+      noteDelivery.hidden=false;
+    }
     function repaint(){
       const notes=reference?.quotes;
       if(!notes){
@@ -68,15 +90,24 @@
         comment.placeholder='Add an instruction';comment.value=note.comment||'';
         comment.oninput=()=>{
           if(!row.isConnected||!reference?.quotes)return;
-          reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?{...value,comment:comment.value}:value)};
-          version++;onChange();
+          const prior=reference.quotes[index],updated={...prior,comment:comment.value};
+          if(bundleBytes!==null){
+            const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
+            if(size>BUNDLE_DRAFT_BYTES){
+              comment.value=prior.comment||'';onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return;
+            }
+            bundleBytes=size;
+          }
+          reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?updated:value)};
+          version++;updateNoteDelivery();onChange();
         };
         const close=remove.cloneNode(true);close.setAttribute('aria-label','Remove document note '+(index+1));
         close.onclick=()=>{
           if(!row.isConnected||!reference?.quotes)return;
           const remaining=reference.quotes.filter((_,i)=>i!==index);
+          if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
           if(!remaining.length)clear();
-          else{reference={...reference,quotes:remaining};version++;repaint();size();onChange();}
+          else{reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();onChange();}
           input.focus({preventScroll:true});
         };
         row.append(title,excerpt,comment,close);return row;
@@ -85,7 +116,7 @@
     function clear(){
       const hadNotes=Boolean(reference?.quotes);
       if(reference)version++;
-      reference=target=null;card.hidden=true;label.textContent=quote.textContent='';
+      reference=target=bundleBytes=null;card.hidden=true;label.textContent=quote.textContent='';
       edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');
       if(hadNotes)repaint();
       size();
@@ -103,16 +134,32 @@
         onError('Document notes must use the same open document. Remove the previous reference first.');return false;
       }
       if(previous.some(note=>!check(note,target,selected)))return false;
-      if(previous.length>=4){onError('Select up to four document notes.');return false;}
+      const bundle=canStageNoteBundle(selected)===true;
+      const limit=bundle?256:4;
+      if(previous.length>=limit){
+        onError(bundle?'Select up to 256 document notes.':'Select up to four document notes.');return false;
+      }
       const quotes=[...previous,value];
       const next={kind:'document',agent:value.agent,quotes};
-      const formatted=documents().formatQuote(next,input.value);
-      if(!formatted||(!previous.length&&formatted.shortened)){
-        onError('The notes and input do not fit. Shorten your selection or remove a note.');return false;
+      // Bulk draft storage does not serialize/shorten notes through the legacy text path.
+      let bytes=null;
+      if(bundle){
+        if(quotes.some(note=>note.shortened)){
+          onError('Remove the shortened quote and select it again before adding document notes.');return false;
+        }
+        bytes=(bundleBytes??previous.reduce((n,note)=>n+noteBytes(note),0))+noteBytes(value);
+        if(bytes>BUNDLE_DRAFT_BYTES){onError('Document note draft exceeds 2 MiB. Existing notes were kept.');return false;}
+      }else{
+        const formatted=documents().formatQuote(next,input.value);
+        if(!formatted||(!previous.length&&formatted.shortened)){
+          onError('The notes and input do not fit. Shorten your selection or remove a note.');return false;
+        }
       }
       beforeFocus?.();
-      reference=next;target=selected;version++;card.hidden=false;
-      host.classList.add('has-conversation-reference');repaint();size();onChange();
+      reference=next;target=selected;bundleBytes=bytes;version++;card.hidden=false;
+      host.classList.add('has-conversation-reference');repaint();updateNoteDelivery();size();
+      if(bundle)card.scrollTop=card.scrollHeight;
+      onChange();
       return true;
     }
     function add(value,beforeFocus,{append=false}={}){
@@ -176,12 +223,15 @@
       return title+'\n'+provenance+'\n'+quoted+'\n\n'+text;
     }
     const publicNote=({documentToken,...value})=>value;
+    input.addEventListener?.('input',updateNoteDelivery);
     return Object.freeze({add,guard,compose,clear,get version(){return version;},
       get document(){
         if(reference?.kind!=='document')return null;
         return reference.quotes?{...reference,quotes:reference.quotes.map(publicNote)}:publicNote(reference);
       },
-      get hasReference(){return Boolean(reference);},dispose(){observer.disconnect();clear();card.remove();}});
+      get hasReference(){return Boolean(reference);},dispose(){
+        input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
+      }});
   }
   root.OrreryConversationReply=Object.freeze({mount,parse,matches});
 })(window);

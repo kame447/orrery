@@ -309,8 +309,12 @@ def test_legacy_limit_pauses_updates_while_reading_and_latest_reloads(cockpit):
     for n in range(2, 5):
         js("document.querySelector('.conversation-scroll').scrollTop=1e9;conversationView.refresh()")
         wait("document.querySelectorAll('.conversation-event').length===" + str(n * 200))
-    js("document.querySelector('.conversation-scroll').scrollTop=110;conversationView.refresh()")
+    # The reading position is saved only for a user's scroll. Without the wheel,
+    # the relayout that the pause causes returns the Reader to the tail.
+    js("""(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));
+      s.scrollTop=110;s.dispatchEvent(new Event('scroll'));conversationView.refresh();})()""")
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
+    wait_reading_layout(js)
     assert js("document.querySelectorAll('.conversation-event').length") == 800
     assert js("document.querySelector('.conversation-scroll').scrollTop") == 110
     js("document.querySelector('.conversation-latest').click()")
@@ -947,7 +951,8 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
     js("document.querySelectorAll('.split-history-toggle').forEach(button=>button.click())")
     wait("[...document.querySelectorAll('.split-cell')].every(cell=>cell.querySelectorAll('.conversation-event').length===80)")
     time.sleep(.2)
-    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>s.scrollTop=120);
+    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>{
+        s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120;s.dispatchEvent(new Event('scroll'));});
       focusSplitSession('ReviewFixture');packets.length=0;promptInput.value='Generated split send';sendPrompt();
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'

@@ -537,7 +537,7 @@ def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
     const promptRecipients={selectedParties:()=>[],names:[],visibility:'hidden'};
     globalThis.OrreryPeerFixture={isLiveMode:()=>false};
     let unconfirmedSend=null;
-    const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedMsg={},readerReply=null;
+    const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedMsg={},promptUnconfirmedAgain={},readerReply=null;
     const reportPromptOutcome=none;
     const toasts=[];
     const showToast=(message,error)=>{toasts.push([message,error]);};
