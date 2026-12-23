@@ -199,6 +199,16 @@ def test_quick_answers_keep_the_old_pace():
     assert r == {"graph": 3, "agents": 5, "mail": 4}
 
 
+def test_tabs_opened_apart_ask_for_mail_on_the_same_tick():
+    """Only requests in flight together are shared by the bridge (#123)."""
+    ticks = lambda opened: run("""
+      await advance(16500-now);return calls.filter(c=>c[0]==='mail').map(c=>c[1]);""",
+                               setup=f"now={opened};")
+    first, second = ticks(300), ticks(2700)
+    assert first[0] == 300 and second[0] == 2700, "the first read is not delayed"
+    assert first[2:] == second[1:] == [8000, 12000, 16000]
+
+
 def test_visible_idle_roster_tabs_converge_on_the_same_tick():
     result = run("""
       const other=[];

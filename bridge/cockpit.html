@@ -20105,7 +20105,8 @@ const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
   alignVisible:due=>pollGraph.phaseEligible&&!networkOverlay.classList.contains('on')&&
     due%GRAPH_POLL_MS<=GRAPH_MAX_EARLY_ALIGN_MS,
 });
-const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
+// visible tabs ask on the same tick, so the bridge can share the read
+const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true,alignVisible:()=>true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
 const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
