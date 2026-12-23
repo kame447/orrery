@@ -22,10 +22,12 @@ def test_close_is_the_rightmost_matching_icon_and_remains_hittable(cockpit, them
     assert data['rightmost'] and data['inside'] and data['hit'],data
     assert data['label']=='Close ReviewFixture pane' and data['svg'],data
     assert data['width']==data['otherWidth'] and data['height']==data['otherHeight'],data
-    assert data['width']>=16 and data['height']>=24,data
+    # Shared button sizes (#325): the split pane is about 456, 180 and 125px wide here.
+    assert data['width']==data['height']=={1600:24,390:22,280:20}[width],data
     assert data['style']==data['otherStyle'],data
     js("closeHead.querySelector('.scl-close').focus()")
-    assert js("getComputedStyle(document.activeElement).outlineStyle") != 'none'
+    # The shared buttons draw their focus ring as a shadow, not an outline.
+    assert js("getComputedStyle(document.activeElement).boxShadow") != 'none'
 
 
 @pytest.mark.parametrize('key,code,text', [('Enter',13,'\r'),(' ',32,' ')])

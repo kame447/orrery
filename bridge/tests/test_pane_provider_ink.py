@@ -18,7 +18,8 @@ LOGO="modelHead.querySelector('.pane-avatar .provider-badge .provider-logo')"
 def test_provider_artwork_has_a_consistent_visible_extent(cockpit,layout,theme,width):
     js,wait,client=prepare(cockpit,layout)
     client.call('Emulation.setDeviceMetricsOverride',width=width,height=844,deviceScaleFactor=1,mobile=False)
-    js('OrreryColorTheme.setPreference('+json.dumps(theme)+')')
+    # A local DeepSeek model shows its maker's mark only while dsh is enabled.
+    js('window.AGENTSTACK_DSH_ENABLED=true;OrreryColorTheme.setPreference('+json.dumps(theme)+')')
     for provider,program,model in CASES:
         paint(js,dict(provider=provider,program=program,model=model,model_raw=model.lower(),running=True,act_state='wait'))
         wait("(()=>{const img="+LOGO+";return img?.complete&&img.naturalWidth>0})()")
