@@ -58,7 +58,7 @@ INVENTORY = {
     "voice": ["Interruption sensitivity", "Voice machine", "Voice recognition model"],
     "experimental": ["Efficient file reads and edits"],
 }
-RAIL_READY = "document.querySelectorAll('.settings-rail-item').length===12"
+RAIL_READY = "document.querySelectorAll('.settings-rail-item').length===13"
 
 
 def node(script: str):
