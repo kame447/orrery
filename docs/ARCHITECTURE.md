@@ -46,6 +46,7 @@ browser が session を選ぶまで pane attach は遅延します。recorder co
 | `GET /telemetry/usage?refresh=` | Claude / Codex のアカウント利用枠。provider ごとに60秒 cache、失敗時は前回値を `stale` で保持。`refresh=1` で cache を飛ばす |
 | `GET /telemetry/mail/recent?limit=&agent=` | project-scoped SQLite recent。limit 1〜100、既定40 |
 | `GET /telemetry/mail/message?id=` | message detail / recipient |
+| `GET /telemetry/mail/delivery?of=` | `:8770/api/mail/terminal-delivery`。通知が端末に届いたか。`of` は `宛先:Mail の番号` で、繰り返し可 |
 | `GET /telemetry/mail/thread?thread_id=&limit=` | thread。既定 / 最大50 / 100 |
 | `GET /telemetry/portrait?name=&hi=&style=pixel` | local PNG または initials SVG |
 | `GET /telemetry/sessions` | tmux inventory と interactive client flag |
