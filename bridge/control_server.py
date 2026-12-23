@@ -2580,14 +2580,12 @@ class TmuxControlBridge:
             # no key has gone out, Antigravity proves the same screen again
             # until the deadline. A changed screen still stops at once.
             while True:
-                started = time.monotonic()
                 try:
                     return await retry_submit_key_once(view, screen_lines, observation)
                 except RepaintedBeforeKey:
-                    now = time.monotonic()
-                    # Don't start a proof that can't finish: the deadline would
+                    # Don't start a proof that may not finish: the deadline would
                     # report it as an unavailable terminal.
-                    if view.editor != 'agy' or now + 2 * (now - started) + submission.POLL >= deadline:
+                    if view.editor != 'agy' or time.monotonic() + submission.REDRAW_GRACE >= deadline:
                         raise
                     await asyncio.sleep(submission.POLL)
 
