@@ -2169,6 +2169,9 @@ class TmuxControlBridge:
         class ScreenChangedBeforeKey(KeyNotSent):
             pass
 
+        class RepaintedBeforeKey(ScreenChangedBeforeKey):
+            pass
+
         def check_stream():
             remaining = deadline - time.monotonic()
             if (self.master_fd is None or self._closed or remaining <= 0
@@ -2573,6 +2576,22 @@ class TmuxControlBridge:
             return 'C-m'
 
         async def retry_submit_key(view, screen_lines, observation):
+            # A spinner can repaint again between this proof and the key. While
+            # no key has gone out, Antigravity proves the same screen again
+            # until the deadline. A changed screen still stops at once.
+            while True:
+                started = time.monotonic()
+                try:
+                    return await retry_submit_key_once(view, screen_lines, observation)
+                except RepaintedBeforeKey:
+                    now = time.monotonic()
+                    # Don't start a proof that can't finish: the deadline would
+                    # report it as an unavailable terminal.
+                    if view.editor != 'agy' or now + 2 * (now - started) + submission.POLL >= deadline:
+                        raise
+                    await asyncio.sleep(submission.POLL)
+
+        async def retry_submit_key_once(view, screen_lines, observation):
             fd, incarnation, generation = observation
             retry_generation = self._approval_generation(pane_id)
             if screen_lines is None or generation[1] != retry_generation[1]:
@@ -2591,7 +2610,10 @@ class TmuxControlBridge:
                 current_lines = await capture_retry_screen(retry_metadata, retry_generation)
             if current_lines != screen_lines:
                 raise ScreenChangedBeforeKey('screen-changed-before-key')
-            await begin_observed_key(current, submit_key(current), (fd, incarnation, retry_generation))
+            try:
+                await begin_observed_key(current, submit_key(current), (fd, incarnation, retry_generation))
+            except ScreenChangedBeforeKey:
+                raise RepaintedBeforeKey('screen-changed-before-key') from None
             return current
 
         def redraw_may_retry(view):
@@ -3157,12 +3179,15 @@ class TmuxControlBridge:
                                 result = await complete_command()
                                 if result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]:
                                     enter_attempted = False
-                                if (result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]
+                                while (result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]
                                         and retry_screen is not None):
                                     # The conditional ran its refusal branch, so no Enter was sent.
                                     async with authorized():
                                         entered_from = await retry_submit_key(entered_from, retry_screen, observation)
                                     result = await complete_command()
+                                    if (entered_from.editor != 'agy' or strict_mobile
+                                            or time.monotonic() + submission.REDRAW_GRACE >= deadline):
+                                        break
                                 if not result.ok or result.overflow:
                                     return outcome('unknown', 'enter-unconfirmed')
                                 if result.lines == [submission.KEY_REFUSED]:
