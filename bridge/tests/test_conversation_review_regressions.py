@@ -309,8 +309,12 @@ def test_legacy_limit_pauses_updates_while_reading_and_latest_reloads(cockpit):
     for n in range(2, 5):
         js("document.querySelector('.conversation-scroll').scrollTop=1e9;conversationView.refresh()")
         wait("document.querySelectorAll('.conversation-event').length===" + str(n * 200))
-    js("document.querySelector('.conversation-scroll').scrollTop=110;conversationView.refresh()")
+    # The reading position is saved only for a user's scroll. Without the wheel,
+    # the relayout that the pause causes returns the Reader to the tail.
+    js("""(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));
+      s.scrollTop=110;s.dispatchEvent(new Event('scroll'));conversationView.refresh();})()""")
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
+    wait_reading_layout(js)
     assert js("document.querySelectorAll('.conversation-event').length") == 800
     assert js("document.querySelector('.conversation-scroll').scrollTop") == 110
     js("document.querySelector('.conversation-latest').click()")
