@@ -284,7 +284,7 @@
         }
         record.row=row;
         if(inMessage){
-          const body=row.querySelector(':scope > .conversation-reference-body, :scope > .conversation-sticker-detail')||row;
+          const body=row.querySelector(':scope > .conversation-reference-body')||row;
           if(record.node.parentElement!==body){body.append(record.node);syncInputMarkers(record);}
         }else if(row.nextElementSibling!==record.node)row.after(record.node);
       }
