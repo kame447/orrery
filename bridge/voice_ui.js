@@ -199,7 +199,7 @@
     const sections=[
       ['JA / EN transcription · '+info.profile,info.repo+' · '+size+' GB · '+info.license],
       ['Hugging Face revision',info.revision],
-      ...(info.japanese?[['JA transcription · '+info.profile,
+      ...(info.japanese&&(destination||modelChoice!=='whisper')?[['JA transcription · '+info.profile,
         info.japanese.repo+' · '+(info.japanese.size/1e9).toFixed(3)+' GB · '+info.japanese.license+'\n'+info.japanese.revision+'\n'+info.japanese.model
         +(info.japanese.packages?'\n'+info.japanese.packages.join(' · '):'')
         +(info.japanese.venv?'\n'+info.japanese.venv:'')]]:[]),
@@ -973,6 +973,8 @@
     }
   }
 
+  const EDITOR_RETRIES=6;
+
   async function deliver(session,text){
     if(!valid(session))return;
     if(!session.target){
@@ -1016,7 +1018,7 @@
         const totalDeadline=performance.now()+MAX_TOTAL_HOLD_MS;
         const expired=()=>holdClock(session)>=deadline||performance.now()>=totalDeadline;
         let deferred=!!session.pending||session.talk&&(promptBusy||agentWorking(session));
-        let attempted=false,retries=0,draining=null;
+        let attempted=false,retries=0,clashes=0,draining=null;
         while(active()){
           if(expired()){
             // A missing TTS end must not pin either the outbox or capture.
@@ -1067,6 +1069,12 @@
           // Only put a definitely unsent transcript back ahead of new speech.
           if(result?.status==='refused'||result?.status==='unsubmitted'){
             box.text=body+(box.text?' '+box.text:'');
+          }
+          // An automatic notice can be in the terminal's editor for a moment.
+          // Nothing was written, so try again before treating it as a draft.
+          if(session.talk&&result?.status==='refused'&&result.reason==='editor-not-empty'&&clashes++<EDITOR_RETRIES){
+            await abortableDelay(500,signal);
+            continue;
           }
           const busy=['busy','input_busy','editor-not-ready'].includes(result?.reason);
           if(result?.status==='refused'&&result.reason!=='editor-not-empty'&&

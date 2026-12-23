@@ -16,6 +16,8 @@ import tempfile
 
 from aiohttp import web, WSMsgType
 
+import voice_names
+
 IDLE_SECONDS = 1800
 DRAIN_SECONDS = 1
 UNLOAD_SECONDS = 2
@@ -50,6 +52,9 @@ END = 50
 GRACE = 75
 MAX_BYTES = 300 * 16_000 * 2  # Five minutes of mono PCM16.
 MIN_VOICED = 3
+# Seconds before the agent roster is refreshed, and before an old one is ignored.
+NAMES_FRESH = 60
+NAMES_EXPIRE = 300
 
 
 def log_playback(message):
@@ -194,10 +199,16 @@ class Turns:
 
 
 class Gateway:
-    def __init__(self, own_page, prepare_websocket, *, read_prefs=None):
+    def __init__(self, own_page, prepare_websocket, *, read_prefs=None, live_names=None):
         self.own_page = own_page
         self.prepare_websocket = prepare_websocket
         self.read_prefs = read_prefs
+        self.live_names = live_names
+        self._names = frozenset()
+        self._names_at = float("-inf")
+        self._names_tried = float("-inf")
+        self._names_task = None
+        self._annotations = set()
         self.tickets = {}
         self.busy = False
         self._standby = None
@@ -207,6 +218,41 @@ class Gateway:
         self._warm_listeners = set()
         self._active = set()
         self._closing = False
+
+    def refresh_names(self):
+        """Refresh the roster behind the conversation. A transcript never waits for it."""
+        now = time.monotonic()
+        if (self.live_names is None or self._closing or now - self._names_tried < NAMES_FRESH
+                or self._names_task and not self._names_task.done()):
+            return
+
+        async def fetch():
+            try:
+                names = frozenset(await asyncio.wait_for(self.live_names(), 10))
+            except Exception:
+                return  # Keep the last roster until it expires.
+            self._names, self._names_at = names, time.monotonic()
+
+        self._names_tried = now
+        self._names_task = asyncio.create_task(fetch())
+
+    def correct_names(self, event):
+        """Fix misheard agent names in a worker's text event, or leave it as it is."""
+        capture = event.pop("capture", None)
+        if not event["text"] or time.monotonic() - self._names_at > NAMES_EXPIRE:
+            return
+        try:
+            text, changes = voice_names.correct(event["text"], self._names)
+        except Exception:
+            return
+        if changes:
+            event["text"] = text
+            if capture:
+                from voice_profiles import annotate_capture
+                task = asyncio.create_task(asyncio.to_thread(
+                    annotate_capture, capture, corrected_text=text, corrected_names=changes))
+                self._annotations.add(task)
+                task.add_done_callback(self._annotations.discard)
 
     def _broadcast_warm(self, event):
         for queue in list(self._warm_listeners):
@@ -359,6 +405,8 @@ class Gateway:
 
     async def close(self, _app=None):
         self._closing = True
+        if self._names_task:
+            self._names_task.cancel()
         if self._warm_task:
             task, self._warm_task = self._warm_task, None
             task.cancel()
@@ -445,8 +493,10 @@ class Gateway:
                     saved_lang = await asyncio.to_thread(self._saved_language)
                     if saved_lang in ("ja", "en"):
                         kwargs["default_language"] = saved_lang
-                allow_standby = model_choice == "auto"
-                if allow_standby and lang_choice == "ja":
+                # Whisper needs nothing beyond the standby's profile. An explicit
+                # Kanaria choice may still have to offer its own installation.
+                allow_standby = model_choice in ("auto", "whisper")
+                if model_choice == "auto" and lang_choice == "ja":
                     standby_profile = self._standby[1] if self._standby is not None else None
                     if standby_profile is None:
                         allow_standby = False
@@ -503,6 +553,8 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
         deadline = loop.time() + IDLE_SECONDS
         ready = awaiting_install = False
 
+        if gateway is not None:
+            gateway.refresh_names()
         turns = Turns()
         initial_language = default_language if default_language is not None else language
         if initial_language in ("ja", "en", "auto"):
@@ -516,7 +568,7 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
                     return
                 warm_sent = True
                 try:
-                    process.stdin.write(b"warm\n")
+                    process.stdin.write(b"warm\n" if model == "auto" else f"warm {model}\n".encode())
                     await asyncio.wait_for(process.stdin.drain(), DRAIN_SECONDS)
                 except BaseException:
                     drain_failed = True
@@ -575,6 +627,8 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
                 elif event.get("ready") or event.get("text") or awaiting_install:
                     deadline = loop.time() + IDLE_SECONDS
                 if "text" in event:
+                    if gateway is not None:
+                        gateway.correct_names(event)
                     turns.resolve(event)
                     await flush()
                 else:
@@ -756,6 +810,9 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
                 voiced, frame = message.data[0], message.data[1:]
                 if voiced:
                     deadline = loop.time() + IDLE_SECONDS
+                    # Speech starts at least a second before its transcript.
+                    if gateway is not None:
+                        gateway.refresh_names()
                 turns.add(bool(voiced), frame)
                 if turns.queue:
                     await flush()
@@ -785,7 +842,10 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
     finally:
         if process is not None:
             parked = False
-            can_park = (use_standby and supports_standby and not failed and not drain_failed
+            # A worker launched for one model has details for that model only. Replace it
+            # with a general standby instead of parking it.
+            can_park = (use_standby and (standby is not None or model == "auto")
+                        and supports_standby and not failed and not drain_failed
                         and not stale and not turns.worker_busy and process.returncode is None)
             if can_park:
                 parked = await gateway.park_standby(process, profile, details)
