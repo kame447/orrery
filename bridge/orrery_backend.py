@@ -400,6 +400,7 @@ def peer_relay_timeout(method: str, tail: str) -> int:
 
 
 MAIL_NODE_HISTORY = "/api/mail/node-history"
+UNPUSHED_WORK = "/api/unpushed-work"
 MAIL_NODE_STATIC_FILES = frozenset({"mail_node_reader.js", "mail_node_reader.css"})
 MAIL_NODE_GLOBAL_READS = frozenset({"/api/version", "/api/agents", "/api/graph",
                                     "/api/runtime-observations", "/api/mail-watcher-health"})
@@ -4884,6 +4885,29 @@ async def proxy_mail_node_history(request: web.Request) -> web.Response:
     return mail_node_error(503, "mail_node_history_unavailable")
 
 
+async def proxy_unpushed_work(request: web.Request) -> web.Response:
+    """One local agent's unpushed work, for a page of this cockpit only."""
+    if request.method != "GET" or not mail_node_local_page(request):
+        return mail_node_error(403, "local_browser_required")
+    if set(request.query) != {"name"} or len(request.query.getall("name")) != 1:
+        return mail_node_error(400, "invalid_request")
+    if LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
+        try:
+            async with request.app[HTTP_SESSION_KEY].get(
+                DASHBOARD_URL + UNPUSHED_WORK, params=request.query,
+                timeout=ClientTimeout(total=30), allow_redirects=False,
+            ) as response:
+                if response.status == 200 and response.content_type == "application/json":
+                    return web.Response(body=await response.read(), content_type="application/json",
+                                        headers={"Cache-Control": "no-store"})
+                # An older Telemetry has no such route.
+                if response.status == 404:
+                    return mail_node_error(404, "unpushed_work_unavailable")
+        except (ClientError, OSError, asyncio.TimeoutError):
+            pass
+    return mail_node_error(503, "unpushed_work_unavailable")
+
+
 async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     """Same-origin embed support: forward /network/*, /api/*, /assets/* to :8770.
 
@@ -4904,6 +4928,8 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     upstream = URL(url)
     if upstream.path == MAIL_NODE_HISTORY:
         return await proxy_mail_node_history(request)
+    if upstream.path == UNPUSHED_WORK:
+        return await proxy_unpushed_work(request)
     authorization = request.headers.getall("Authorization", [])
     if authorization and request.method == "GET" and upstream.path in MAIL_NODE_GLOBAL_READS:
         if len(authorization) != 1 or not mail_node_local_page(request):

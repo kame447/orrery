@@ -800,6 +800,12 @@
   .agent-detail-value{min-width:0;overflow-wrap:anywhere}
   .agent-detail-model{font-weight:500}
   .agent-detail-directory{color:var(--ink-dim)}
+  .agent-detail-unpushed{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)}
+  .agent-detail-unpushed-head{color:var(--ink);font:500 11px var(--mono)}
+  .agent-detail-unpushed-place{display:flex;flex-wrap:wrap;gap:0 10px;overflow-wrap:anywhere}
+  .agent-detail-unpushed-place span,.agent-detail-unpushed small{color:var(--ink-dim)}
+  .agent-detail-unpushed-place .has-work{color:var(--amber)}
+  .agent-detail-unpushed small{flex-basis:100%;font:10px var(--mono)}
   .agent-detail-permissions{
     display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:9px;padding:6px 8px;
     border:1px solid rgb(var(--theme-accent-rgb) / .26);border-radius:7px;
@@ -10517,6 +10523,55 @@ async function startDesktopNotify(){
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
 }
+// Unpushed work is read once each time a card opens, never on a timer.
+const UNPUSHED_OPEN_DELAY_MS=300;
+const unpushedWork=new Map();
+let unpushedTimer=0;
+function loadUnpushedWork(el,name){
+  clearTimeout(unpushedTimer);
+  // Passing over the roster opens cards too; only a card that stays asks Git.
+  unpushedTimer=setTimeout(async()=>{
+    if(detailAnchor!==el)return;
+    let value;
+    try{
+      const response=await fetch('/api/unpushed-work?name='+encodeURIComponent(name),{cache:'no-store'});
+      // 404 is an older Telemetry or an agent it does not know: show nothing.
+      value=response.status===404?null:response.ok?await response.json():{failed:true};
+    }catch(_){value={failed:true};}
+    unpushedWork.set(name,value);
+    if(detailAnchor===el)showAgentDetail(el);
+  },UNPUSHED_OPEN_DELAY_MS);
+}
+function unpushedPlaceText(place){
+  const fixed={missing:'Folder missing',not_git:'Not a Git folder',unavailable:'Could not check'}[place.state];
+  if(fixed)return fixed;
+  const parts=[place.state==='no_remote'?'No remote':place.unpushed===0?'Nothing unpushed'
+    :place.unpushed+(place.unpushed===1?' commit':' commits')];
+  if(place.uncommitted!==false)parts.push(place.uncommitted?'uncommitted changes':'uncommitted unknown');
+  if(place.detached)parts.push('detached');
+  else if(place.state==='git'&&!place.upstream)parts.push('no upstream');
+  return parts.join(' · ');
+}
+function agentDetailUnpushed(work){
+  if(!work||globalThis.OrreryDemo?.on)return '';
+  let body;
+  if(work.failed||!Array.isArray(work.places))body='<span>Could not check</span>';
+  else if(!work.known)body='<span>Unknown</span><small>No file reservations to find the folder from</small>';
+  else{
+    body=work.places.map(place=>{
+      const left=place.unpushed>0||place.uncommitted===true;
+      const shared=place.shared_with.join(', ')+(place.shared_more?` and ${place.shared_more} more`:'');
+      return `<div class="agent-detail-unpushed-place"><strong>${esc(place.folder)
+        +(place.repository?' ('+esc(place.repository)+')':'')}</strong><span${left?' class="has-work"':''}>${
+        unpushedPlaceText(place)}</span>${shared?`<small>Also used by ${esc(shared)}</small>`:''}</div>`;
+    }).join('');
+    if(work.more)body+=`<small>${work.more} more ${work.more===1?'folder':'folders'} not checked</small>`;
+    const checked=new Date(work.checked_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    body+=`<small>From file reservations · as of last fetch · checked ${esc(checked)}</small>`;
+  }
+  return `<div class="agent-detail-unpushed" role="group" aria-label="Unpushed work">
+    <div class="agent-detail-unpushed-head">Unpushed work</div>${body}</div>`;
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -10548,7 +10603,7 @@ function agentDetailHTML(detail,mini=false){
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10577,7 +10632,7 @@ function agentDetailHTML(detail,mini=false){
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
   const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
-  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
+  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
@@ -10661,12 +10716,17 @@ function showAgentDetail(el){
   if((!peerDetail||!mini)&&(rosterEditor.isEditing(peerDetail?el.dataset.peerPartyKey:a.name)||
       el.matches('.filtered-out,.folded-out'))){hideAgentDetail(el);return;}
   if(detailAnchor!==el)clearTimeout(detailHideTimer);
-  if(detailAnchor!==el)approvalReview=null;
+  if(detailAnchor!==el){
+    approvalReview=null;
+    clearTimeout(unpushedTimer);
+    if(a)loadUnpushedWork(el,a.name);
+  }
   detailAnchor=el;
   const row=peerDetail?null:rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
   const detailModel=peerDetail||agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
     bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  if(a)detailModel.unpushed=unpushedWork.get(a.name);
   const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
   const effortFocus=focused?.closest('.agent-detail-effort')

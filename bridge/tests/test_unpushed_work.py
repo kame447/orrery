@@ -1,0 +1,127 @@
+"""The agent card's unpushed work: this computer's cockpit only, read when a card opens."""
+import json
+import time
+from http.client import HTTPConnection
+
+import pytest
+from aiohttp import web
+
+from test_cockpit_portrait_fallback_and_crew_counts import (
+    CHROMIUM, _launch_chromium, _start_cockpit_servers, _stop_cockpit_servers,
+)
+
+
+def place(folder, unpushed, **extra):
+    return {"folder": folder, "repository": None, "state": "git", "unpushed": unpushed, "uncommitted": False,
+            "detached": False, "upstream": True, "shared_with": [], "shared_more": 0, **extra}
+
+
+def answer(*places, more=0):
+    return {"ok": True, "known": bool(places), "source": "file_reservations", "places": list(places),
+            "more": more, "checked_at": "2026-12-23T08:20:00+00:00"}
+
+
+WORK = answer(
+    place("orrery-telemetry-cancel-closed", 1, upstream=False),
+    place("shared-tree", 2, uncommitted=True, shared_with=["CalmBohr", "WarmNoether"], shared_more=1),
+    place("same", 0, repository="orrery"),
+    place("<img src=x>", 3, detached=True, uncommitted=None),
+    place("gone", None, state="missing"), more=2)
+ANSWERS = {"Alpha": WORK, "Beta": answer(place("orrery", 0)), "Gamma": answer()}
+
+
+@pytest.fixture
+def cockpit(tmp_path, monkeypatch):
+    asked = []
+
+    async def work(request):
+        asked.append(request.query["name"])
+        payload = ANSWERS.get(request.query["name"])
+        if payload is None:
+            return web.json_response({"ok": False, "error": "agent_unavailable"}, status=404)
+        return web.json_response(payload)
+
+    rows = [{"name": name, "running": True, "category": "agent", "program": "codex", "cwd": "/home/fixture/orrery"}
+            for name in ("Alpha", "Beta", "Gamma", "Delta")]
+    thread, holder = _start_cockpit_servers(
+        tmp_path, monkeypatch, local_agents_fn=lambda: rows,
+        peer_snapshot_fn=lambda: (200, {"configured": False}), network_core_js="",
+        configure_dashboard=lambda app: app.router.add_get("/api/unpushed-work", work))
+    try:
+        yield holder["backend_port"], asked
+    finally:
+        _stop_cockpit_servers(thread, holder)
+
+
+def test_only_a_page_of_this_cockpit_reaches_telemetry(cockpit):
+    port, asked = cockpit
+    client = HTTPConnection("127.0.0.1", port, timeout=5)
+
+    def get(path, **headers):
+        client.request("GET", path, headers=headers)
+        response = client.getresponse()
+        return response.status, response.read()
+
+    try:
+        assert json.loads(get("/api/unpushed-work?name=Alpha")[1]) == WORK
+        assert asked == ["Alpha"]
+        for path in ("/api/unpushed-work?name=Alpha", "/network/api/unpushed-work?name=Alpha",
+                     "/network/%61pi/unpushed-work?name=Alpha"):
+            for headers in ({"X-Forwarded-For": "100.64.0.2"}, {"X-Forwarded-Host": "mac.example.ts.net"},
+                            {"Forwarded": "for=100.64.0.2"}, {"Host": "mac.example.ts.net"},
+                            {"Origin": "https://example.com"}, {"Sec-Fetch-Site": "cross-site"}):
+                assert get(path, **headers)[0] == 403, (path, headers)
+        assert get("/api/unpushed-work")[0] == 400
+        assert get("/telemetry/peer-relay/other/api/unpushed-work?name=Alpha")[0] in (400, 403, 404)
+        assert asked == ["Alpha"]
+        assert get("/api/unpushed-work?name=Nobody")[0] == 404
+    finally:
+        client.close()
+
+
+@pytest.mark.skipif(not CHROMIUM, reason="needs an isolated Chrome")
+def test_the_card_asks_once_per_opening_and_tells_the_states_apart(cockpit, tmp_path):
+    port, asked = cockpit
+    with _launch_chromium(str(tmp_path)) as page:
+        page.call("Page.navigate", url=f"http://127.0.0.1:{port}/cockpit.html")
+
+        def wait(expression):
+            end = time.time() + 15
+            while time.time() < end:
+                if page.eval(expression):
+                    return
+                time.sleep(0.05)
+            raise AssertionError((expression, page.eval("document.getElementById('agentDetail')?.innerText")))
+
+        def send(name, event):
+            page.eval(f"document.querySelector('.agent[data-name=\"{name}\"]')"
+                      f".dispatchEvent(new MouseEvent('{event}'));true")
+
+        text = "document.querySelector('#agentDetail:not([hidden]) .agent-detail-unpushed')?.innerText"
+        wait("!!document.querySelector('.agent[data-name=Delta]')")
+        # Passing over a row opens and leaves its card without asking Git.
+        send("Beta", "mouseenter")
+        send("Alpha", "mouseenter")
+        wait(f"({text}||'').includes('cancel-closed')")
+        assert asked == ["Alpha"]
+        shown = page.eval(text)
+        for line in ("1 commit · no upstream", "2 commits · uncommitted changes",
+                     "Also used by CalmBohr, WarmNoether and 1 more", "same (orrery)", "Nothing unpushed",
+                     "<img src=x>", "3 commits · uncommitted unknown · detached", "Folder missing",
+                     "2 more folders not checked", "From file reservations · as of last fetch · checked"):
+            assert line in shown, (line, shown)
+        # Roster updates redraw the open card but never ask again.
+        page.eval("showAgentDetail(detailAnchor);new Promise(done=>setTimeout(done,700))")
+        assert asked == ["Alpha"]
+        send("Beta", "mouseenter")
+        wait(f"({text}||'').includes('Nothing unpushed')")
+        send("Gamma", "mouseenter")
+        wait(f"({text}||'').includes('Unknown')")
+        assert "0" not in page.eval(text) and "Nothing" not in page.eval(text)
+        send("Delta", "mouseenter")
+        wait("agentDetail.innerText.includes('Delta')")
+        page.eval("new Promise(done=>setTimeout(done,700))")
+        assert asked == ["Alpha", "Beta", "Gamma", "Delta"] and page.eval(f"{text}===undefined")
+        send("Alpha", "mouseenter")
+        page.eval("new Promise(done=>setTimeout(done,700))")
+        assert asked[-1] == "Alpha" and len(asked) == 5
