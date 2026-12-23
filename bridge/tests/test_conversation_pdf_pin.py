@@ -84,7 +84,7 @@ def test_pin_opens_the_recorded_pdf_again_and_unpin_clears_it(pin_reader):
     wait('!' + ROW + '.hidden')
     js('pinFixture.opened.length=0;' + ROW + ".querySelector('[data-pin-open]').click()")
     wait("Boolean(document.querySelector('.conversation-preview iframe'))")
-    assert js('pinFixture.opened') == ['p'*32]
+    assert set(js('pinFixture.opened')) == {'p'*32}
     wait(PIN + "?.getAttribute('aria-pressed')==='true'")
     assert js(PIN + '.title') == 'Unpin PDF from this conversation'
 
@@ -109,15 +109,15 @@ def test_a_pin_uses_the_new_reference_and_grants_nothing_by_itself(pin_reader):
     reopen(js, wait)
     wait('!' + ROW + '.hidden')
     js('pinFixture.opened.length=0;' + ROW + ".querySelector('[data-pin-open]').click()")
-    wait('pinFixture.opened.length===1')
-    assert js('pinFixture.opened') == ['q'*32]
+    wait('pinFixture.opened.length>0')
+    assert set(js('pinFixture.opened')) == {'q'*32}
 
     # The same name in the same message, but a different file.
     js("pinFixture.event.references[0].pdf_pin_key='d'.repeat(64)")
     reopen(js, wait)
     wait('!' + ROW + '.hidden')
     js('pinFixture.opened.length=0;' + ROW + ".querySelector('[data-pin-open]').click()")
-    wait(ROW + ".querySelector('[role=status]').textContent.startsWith('Original PDF link is unavailable here.')")
+    wait(ROW + ".querySelector('[role=status]').textContent.startsWith('The pinned PDF could not be opened.')")
     assert js('pinFixture.opened') == []
 
 
@@ -158,3 +158,143 @@ def test_no_pin_without_a_bound_conversation_and_a_recorded_pdf(pin_reader, chan
     open_pdf(js, wait)
     wait("Boolean(document.querySelector('.conversation-preview-fullscreen'))")
     assert js(PIN + '===null') and js(ROW + '.hidden')
+
+
+OPEN = ROW + ".querySelector('[data-pin-open]').click()"
+STATUS = ROW + ".querySelector('[role=status]').textContent"
+
+
+@pytest.fixture
+def far_reader(pin_reader):
+    """A long conversation; `grow` puts the pinned message far above the loaded part."""
+    js, wait = pin_reader
+    js(r"""(() => {
+      const file='f'.repeat(24);
+      Object.assign(pinFixture.event,{cursor_after:file+':5000'});
+      Object.assign(pinFixture,{record:{},queries:[],grown:false});
+      window.placed=(place,event)=>pinFixture.record[place]={...structuredClone(event),cursor_after:file+':'+place};
+      placed('5000',pinFixture.event);
+      const filler=n=>({id:'later-'+n,ts:'2026-12-23T01:00:00Z',kind:'text',role:'assistant',text:'Later '+n,
+        cursor_before:file+':'+n,cursor_after:file+':'+(n+1)});
+      OrreryConversationSource.Source.prototype.read=async(agent,options={})=>{
+        pinFixture.reads++;
+        const {before=null,after=null,limit=null}=options;
+        if(before!==null||after===null)pinFixture.queries.push([before,limit]);
+        if(limit===1&&before!==null){
+          const event=pinFixture.record[before.split(':').slice(1).join(':')];
+          return {ok:true,agent,mode:'cursor',before:file+':1',after:before,has_older:true,events:event?[structuredClone(event)]:[]};
+        }
+        const at=before===null?900000:Number(before.split(':')[1]);
+        const events=after!==null?[]:pinFixture.grown?[filler(at-10),filler(at-5)]:[structuredClone(pinFixture.event)];
+        return {ok:true,agent,mode:'cursor',before:file+':'+(pinFixture.grown?at-10:1),after:after??file+':900000',
+          has_older:pinFixture.grown,events};
+      };
+      window.grow=()=>{pinFixture.grown=true;conversationView.close();pinFixture.queries.length=0;
+        pinFixture.opened.length=0;conversationView.open();};
+    })()""")
+    reopen(js, wait)
+    return js, wait
+
+
+def grow(js, wait):
+    js('grow()')
+    wait("document.querySelector('.conversation-events').textContent.includes('Later')&&!" + ROW + '.hidden')
+    js("pinFixture.queries.length=0")
+
+
+def test_a_pin_opens_far_above_the_loaded_part_with_one_read(far_reader):
+    js, wait = far_reader
+    pin(js, wait)
+    stored = js(STORED)
+    assert stored[0][1].endswith('.' + 'c'*64 + '.5000')
+    assert not any(text in json.dumps(stored) for text in ('paper', 'fixture', 'session-one', 'p'*32, 'f'*24))
+    js("pinFixture.record['5000'].references[0].id='q'.repeat(32)")
+    grow(js, wait)
+    js(OPEN)
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    assert set(js('pinFixture.opened')) == {'q'*32}
+    assert js('pinFixture.queries') == [['f'*24 + ':5000', 1]]
+    # The heading still knows this PDF is the pinned one, and can unpin it.
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    js(PIN + '.click()')
+    wait(ROW + '.hidden')
+    assert js(STORED) == []
+
+
+@pytest.mark.parametrize('link', ['refused', 'absent'])
+def test_a_pinned_pdf_that_was_renamed_says_so_without_searching(far_reader, link):
+    js, wait = far_reader
+    pin(js, wait)
+    js('conversationView.close()')
+    js("delete pinFixture.record['5000'].references" if link == 'absent' else
+       "OrreryConversationSource.Source.prototype.reference=async()=>{"
+       "throw Object.assign(new Error('This file could not be opened.'),{code:'preview_unavailable'})}")
+    grow(js, wait)
+    js(OPEN)
+    wait(STATUS + "!==''")
+    assert js(STATUS) == ('The pinned PDF could not be opened. It may have been moved, renamed or deleted. '
+                          'Open the PDF again and pin it, or choose Unpin.')
+    assert js("document.querySelector('.conversation-preview').hidden")
+    assert js('pinFixture.opened') == [] and js('pinFixture.queries.length') == 1
+    js(ROW + ".querySelector('[data-pin-remove]').click()")
+    wait(ROW + '.hidden')
+    assert js(STORED) == []
+
+
+def test_another_message_at_the_same_place_is_not_opened(far_reader):
+    js, wait = far_reader
+    pin(js, wait)
+    js("placed('5000',{...pinFixture.event,id:'another-message'})")
+    grow(js, wait)
+    js(OPEN)
+    wait(STATUS + ".startsWith('The message with this PDF could not be found or read.')")
+    assert js('pinFixture.opened') == []
+
+
+def test_each_conversation_opens_its_own_pin(far_reader):
+    js, wait = far_reader
+    pin(js, wait)
+    js("""conversationView.close();setPinContext({history_session_id:'session-two',transcript_path:'/fixture/two.jsonl'});
+      Object.assign(pinFixture.event,{id:'second-event',cursor_after:'f'.repeat(24)+':7000'});
+      Object.assign(pinFixture.event.references[0],{id:'s'.repeat(32),pdf_pin_key:'e'.repeat(64)});
+      placed('7000',pinFixture.event)""")
+    reopen(js, wait)
+    assert js(ROW + '.hidden')
+    pin(js, wait)
+    for session, path, ref in (('session-one', '/fixture/one.jsonl', 'p'), ('session-two', '/fixture/two.jsonl', 's')):
+        js(f"conversationView.close();setPinContext({{history_session_id:'{session}',transcript_path:'{path}'}})")
+        grow(js, wait)
+        js(OPEN)
+        wait('pinFixture.opened.length>0')
+        assert set(js('pinFixture.opened')) == {ref*32}
+        wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+
+
+def test_an_older_pin_gets_its_place_when_it_opens(far_reader):
+    js, wait = far_reader
+    pin(js, wait)
+    old = "localStorage.setItem('oc-reader-pdf-pins-v1',JSON.stringify([[%s[0][0],%s[0][1].slice(0,129)]]))" % (STORED, STORED)
+    js(old)
+    reopen(js, wait)
+    wait('!' + ROW + '.hidden')
+    # The loaded link may have expired; the message gives a fresh one.
+    js("pinFixture.record['5000'].references[0].id='q'.repeat(32);pinFixture.opened.length=0;" + OPEN)
+    wait("Boolean(document.querySelector('.conversation-preview iframe'))")
+    assert set(js('pinFixture.opened')) == {'q'*32}
+    wait(STORED + "[0][1].endsWith('.5000')")
+    grow(js, wait)
+    js(OPEN)
+    wait('pinFixture.opened.length>0')
+
+
+def test_an_older_pin_out_of_reach_offers_what_to_do(far_reader):
+    js, wait = far_reader
+    pin(js, wait)
+    js("localStorage.setItem('oc-reader-pdf-pins-v1',JSON.stringify([[%s[0][0],%s[0][1].slice(0,129)]]))" % (STORED, STORED))
+    grow(js, wait)
+    js(OPEN)
+    wait(STATUS + "!==''")
+    assert js(STATUS) == ('The message with this PDF could not be found or read. '
+                          'Open the PDF again and pin it, or choose Unpin.')
+    assert not js(ROW + ".querySelector('[data-pin-open]').disabled")
+    assert js('pinFixture.opened') == [] and len(js(STORED)) == 1

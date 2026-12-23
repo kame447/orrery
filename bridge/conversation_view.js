@@ -117,7 +117,11 @@
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
   const PDF_PIN_KEY='oc-reader-pdf-pins-v1';
-  const pinDigest=/^[a-f0-9]{64}$/,pinValue=/^[a-f0-9]{64}\.[a-f0-9]{64}$/;
+  const pinDigest=/^[a-f0-9]{64}$/,pinValue=/^[a-f0-9]{64}\.[a-f0-9]{64}(?:\.\d{1,20}(?::\d{1,10}:\d{1,3})?)?$/;
+  // A pin is message.file.place: two digests, then where the message ends in the
+  // record. Older pins have no place. The place finds a message; it opens nothing.
+  const samePin=(a,b)=>a.split('.').slice(0,2).join('.')===b.split('.').slice(0,2).join('.');
+  const pinPlace=origin=>/^[a-f0-9]{24}:(\d{1,20}(?::\d{1,10}:\d{1,3})?)$/.exec(origin?.cursor_after||'')?.[1]||'';
   function pdfPinScope(context,binding){
     if(context.isRemote===true||context.isLocal===false||context.peerRemote===true||context.history_binding!=='bound'||!context.history_session_id||
        !(context.project_key||context.mail_instance_id)||!context.terminalPaneId||!binding)return '';
@@ -142,7 +146,7 @@
   function pdfPinRecords(storage){
     try{
       const raw=storage.getItem(PDF_PIN_KEY);
-      if(!raw||raw.length>7600)return [];
+      if(!raw||raw.length>12000)return [];
       const entries=JSON.parse(raw);
       return Array.isArray(entries)?entries.slice(0,32).filter(pair=>Array.isArray(pair)&&pair.length===2&&
         typeof pair[0]==='string'&&pinDigest.test(pair[0])&&typeof pair[1]==='string'&&pinValue.test(pair[1])):[];
@@ -169,7 +173,7 @@
     panel.setAttribute('aria-label','Reader');
     panel.innerHTML='<div class="conversation-process" hidden><span class="conversation-process-dot" aria-hidden="true"></span><span class="conversation-process-label" role="status" aria-live="polite">Compacting context…</span><span class="conversation-process-time"></span></div><div class="conversation-body"><div class="conversation-thread">'+
       '<div class="conversation-preview-head conversation-pdf-pin" role="group" aria-label="Pinned PDF" hidden>'+
-      '<button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text conversation-file" type="button" data-pin-open title="If the original link expires, reopen the original and pin it again.">'+
+      '<button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text conversation-file" type="button" data-pin-open title="Open the PDF pinned to this conversation">'+
       (root.OrreryIcons?.markup('pin')||'')+'<span>Open pinned PDF</span></button>'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" type="button" data-pin-remove>Unpin</button>'+
       '<span class="conversation-preview-title" role="status"></span></div>'+
@@ -1166,7 +1170,10 @@
       const state=document.documentElement.getAttribute('data-demo');
       return Number.isFinite(root.OrreryPrefs?.rev)&&root.OrreryDemo?.on===false&&(state===null||state==='off');
     }
-    let pinScope='',pinKey='',pinned='',pinRequest=null,pinRevision=0,pinControl=null;
+    let pinScope='',pinKey='',pinned='',pinRequest=null,pinRevision=0,pinControl=null,pinOrigin=null;
+    const missingPdf='The pinned PDF could not be opened. It may have been moved, renamed or deleted.';
+    // The pinned message may be far above the loaded part.
+    const pinOriginHeld=origin=>origin===pinOrigin||events.get(origin.id)===origin;
     function currentPinScope(){
       const context=getContext()||{};
       return opened&&presented&&!document.hidden&&demoOff()&&
@@ -1175,7 +1182,7 @@
     function paintPdfPinControl(){
       if(!pinControl)return;
       if(!pinControl.control.isConnected){pinControl=null;return;}
-      const active=Boolean(pinControl.value&&pinScope===pinControl.scope&&pinned===pinControl.value&&pinControl.current());
+      const active=Boolean(pinControl.value&&pinScope===pinControl.scope&&samePin(pinned,pinControl.value)&&pinControl.current());
       pinControl.control.setAttribute('aria-pressed',String(active));
       pinControl.control.title=active?'Unpin PDF from this conversation':'Pin PDF to this conversation';
     }
@@ -1185,7 +1192,7 @@
         if(pinControl&&!pinControl.current())paintPdfPinControl();
         return;
       }
-      if(scope!==pinScope)pinRequest=null;
+      if(scope!==pinScope)pinRequest=pinOrigin=null;
       pinScope=scope;pinKey=pinned='';pinRow.hidden=true;pinStatus.textContent='';
       const revision=++pinRevision;
       paintPdfPinControl();
@@ -1197,9 +1204,10 @@
     }
     function pdfPinAction(ref,origin){
       const scope=currentPinScope(),token=generation,file=pdfPinRef(origin,ref);
-      if(!scope||!file||events.get(origin.id)!==origin)return null;
+      if(!scope||!file||!pinOriginHeld(origin))return null;
       const current=()=>scope===currentPinScope()&&generation===token&&preview.selected===ref&&
-        events.get(origin.id)===origin&&pdfPinRef(origin,ref)===file;
+        pinOriginHeld(origin)&&pdfPinRef(origin,ref)===file;
+      const place=pinPlace(origin);
       const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin))]);
       return {
         attach(control){
@@ -1207,16 +1215,16 @@
           pinControl=binding;paintPdfPinControl();
           void identity.then(([key,item])=>{
             if(!key||!item||pinControl!==binding||!current())return;
-            binding.value=item+'.'+file;paintPdfPinControl();
+            binding.value=item+'.'+file+(place&&'.'+place);paintPdfPinControl();
           });
         },
         async click(event){
           const control=event.currentTarget,revision=++pinRevision;
           const [key,item]=await identity;
           if(!key||!item||revision!==pinRevision||!control.isConnected||!current())return;
-          const value=item+'.'+file,storage=pdfPinStorage();
+          const value=item+'.'+file+(place&&'.'+place),storage=pdfPinStorage();
           const saved=pdfPinRecords(storage).find(([stored])=>stored===key)?.[1]||'';
-          const next=saved===value?'':value;
+          const next=samePin(saved,value)?'':value;
           if(!savePdfPin(storage,key,next)){message('Could not save the PDF pin.');void refreshPdfPin(true);return;}
           pinRequest=null;
           await refreshPdfPin(true);
@@ -1224,20 +1232,28 @@
         }
       };
     }
-    async function findPinnedPdf(value,current){
+    // Each read lets the server check the conversation, the record and the file
+    // again; `ref` is missing when the message no longer leads to that file.
+    async function readPinnedPdf(place,value,current){
+      const [item,file]=value.split('.'),record=/^([a-f0-9]{24}):/.exec(after||before||'')?.[1];
+      if(!record||!place)return {};
+      const page=await source.read(agent,{before:record+':'+place,limit:1}),origin=page.events.at(-1);
+      if(!current()||(last.bindingId&&page.binding_id!==last.bindingId)||
+         await digestPdfPin(pdfPinEvent(origin))!==item||!current())return {};
+      const matches=(origin.references||[]).slice(0,24).filter(ref=>pdfPinRef(origin,ref)===file);
+      return {origin,ref:matches.length===1?matches[0]:null};
+    }
+    async function findPinnedPdf(value,seen,current){
       const [item,file]=value.split('.');
       for(const row of rawRows()){
         const origin=events.get(row.dataset.eventId),identity=pdfPinEvent(origin);
-        if(!identity||!Array.isArray(origin.references))continue;
-        const matches=origin.references.slice(0,24).filter(ref=>pdfPinRef(origin,ref)===file);
-        if(matches.length!==1)continue;
-        const ref=matches[0];
-        if(![...row.querySelectorAll('button.conversation-file[data-ref-id]')]
-          .some(chip=>chip.dataset.refId===ref.id))continue;
+        if(!identity||seen.has(origin))continue;
+        seen.add(origin);
         const matched=await digestPdfPin(identity)===item;
         if(!current())return {};
-        if(matched&&events.get(origin.id)===origin&&eventsEl.contains(row)&&pdfPinRef(origin,ref)===file)
-          return {ref,origin};
+        if(!matched)continue;
+        const matches=(origin.references||[]).slice(0,24).filter(ref=>pdfPinRef(origin,ref)===file);
+        return {origin,ref:matches.length===1?matches[0]:null};
       }
       return {};
     }
@@ -1246,18 +1262,43 @@
       if(!scope||!value||pinRequest)return;
       const marker={};pinRequest=marker;pinOpen.disabled=true;pinStatus.textContent='';
       const current=()=>pinRequest===marker&&pinned===value&&generation===token&&scope===currentPinScope();
+      const read=place=>readPinnedPdf(place,value,current).catch(()=>({}));
       try{
         await initialRead;
-        const cursors=new Set();
-        while(current()){
-          const found=await findPinnedPdf(value,current);
-          if(!current())return;
-          if(found.ref){marker.ref=found.ref;if(await preview.open(found.ref,{record:found.origin}))return;break;}
+        let found=await read(value.split('.')[2]);
+        const cursors=new Set(),seen=new Set();
+        while(current()&&!found.origin){
+          found=await findPinnedPdf(value,seen,current);
+          if(found.origin){
+            // A loaded link may have expired; its message gives a fresh one.
+            const fresh=await read(pinPlace(found.origin));
+            if(fresh.origin)found=fresh;
+            break;
+          }
           if(cursors.size>=3||!canReadReference({})||cursors.has(before))break;
           cursors.add(before);
           if(!await loadEarlier())break;
         }
-        if(current())pinStatus.textContent='Original PDF link is unavailable here. Reopen it and pin it again.';
+        if(!current())return;
+        let problem=found.origin?missingPdf:'The message with this PDF could not be found or read.';
+        if(found.ref){
+          // Asked first, so that a missing file is told here and opens no empty preview.
+          try{await source.reference(found.ref.id);problem='';}
+          catch(error){
+            if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))problem=error.message;
+          }
+          if(!current())return;
+        }
+        if(!problem){
+          marker.ref=found.ref;pinOrigin=found.origin;
+          if(await preview.open(found.ref,{record:found.origin})){
+            const place=pinPlace(found.origin),next=value.split('.').slice(0,2).join('.')+'.'+place;
+            if(place&&next!==value&&current()&&savePdfPin(pdfPinStorage(),pinKey,next))pinned=next;
+            return;
+          }
+          problem=missingPdf;
+        }
+        if(current())pinStatus.textContent=problem+' Open the PDF again and pin it, or choose Unpin.';
       }finally{if(pinRequest===marker){pinRequest=null;pinOpen.disabled=false;}}
     });
     listen(pinRow.querySelector('[data-pin-remove]'),'click',()=>{
