@@ -1386,6 +1386,23 @@ function reconcile(parent,want){
     next=node.nextElementSibling;
   }
 }
+// Only rows at the view are seen to move. Reading the position of every row of a long list takes
+// longer than the rest of the update, so they are found by bisection: the list is one column, its
+// positions are in order. One view of margin covers rows still moving from the last update.
+function nearView(nodes,top,bottom){
+  let low=0,high=nodes.length;
+  while(low<high){const mid=(low+high)>>1;if(nodes[mid].getBoundingClientRect().bottom<top)low=mid+1;else high=mid;}
+  const found=[];
+  for(;low<nodes.length&&nodes[low].getBoundingClientRect().top<=bottom;low++)found.push(nodes[low]);
+  return found;
+}
+function movingCandidates(){
+  if(!listEl.getClientRects().length)return [];
+  const view=listEl.getBoundingClientRect(),top=view.top-view.height,bottom=view.bottom+view.height;
+  const near=nearView(cardsEl.children,top,bottom),groups=near.filter(node=>node.matches('.mail-assignee'));
+  // Groups before their rows: a row moves relative to its group.
+  return [...near,...groups.flatMap(group=>nearView(group.querySelector('.mail-assignments').children,top,bottom))];
+}
 function renderMail({animate=false,fresh=new Set()}={}){
   if(paneWindow&&!mailPhoneOpen()){
     syncMailPhone();
@@ -1418,10 +1435,7 @@ function renderMail({animate=false,fresh=new Set()}={}){
   }
   const visible=assignmentsForView(visibleAssignments());
   const focus=cardsEl.contains(document.activeElement)?document.activeElement:null;
-  const moving=animate?OC.railPositions([
-    ...[...groupsByName.values()].map(group=>group.el),
-    ...[...rowsByKey.values()].map(row=>row.el)
-  ],listEl):null;
+  const moving=animate?OC.railPositions(movingCandidates(),listEl):null;
   const groups=new Map(),used=new Set(),arrivals=new Set(),timelineRows=[];
   for(const a of visible){
     const existing=rowsByKey.get(a.key);
