@@ -72,6 +72,14 @@ TEST_IDS = (
     "tests/test_conversation_submissions.py::test_failed_or_guarded_send_never_claims_sent[removed]",
     "tests/test_instant_prompt.py::test_refusal_after_changing_panes_keeps_each_draft_separate",
     "tests/test_peer_recipients.py::test_single_remote_send_checks_address_and_confirmation",
+    "tests/test_markdown_local_images.py::test_inline_image_uses_validated_png_and_opens_the_existing_preview",
+    "tests/test_markdown_local_images.py::test_local_images_in_markdown_file_preview_share_the_same_action",
+    "tests/test_markdown_local_images.py::test_closing_reader_aborts_a_pending_markdown_image",
+    "tests/test_markdown_local_images.py::test_extensionless_http_image_loads_in_the_open_markdown_document",
+    "tests/test_markdown_local_images.py::test_only_a_file_preview_requests_remote_images",
+    "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[[child#Destination|Jump to section]]-True]",
+    "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[**Jump to section**](../docs/child.md#section-destination)-False]",
+    "tests/test_mail_markdown.py::test_mail_body_renders_safe_markdown_and_scrolls_wide_tables[False-reader]",
     "tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab",
 )
 
