@@ -1709,6 +1709,14 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
     """Verify the qualified Lineage selection and the Focus peer decoration."""
     cdp, base_url = browser_harness
     cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
+    # This test injects its own peer snapshot. The page also reads the real one
+    # at load, and the file server's 404 would clear the injected machines if it
+    # arrived afterwards (AmberRemote then disappears). A 503 leaves them alone.
+    no_real_snapshot = cdp.call("Page.addScriptToEvaluateOnNewDocument", source=(
+        "const realFetch=window.fetch.bind(window);"
+        "window.fetch=(input,init)=>String(input?.url??input).includes('/telemetry/peer-snapshot')"
+        "?Promise.resolve(new Response('',{status:503})):realFetch(input,init);"
+    ))["identifier"]
     _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
 
     try:
@@ -1834,6 +1842,7 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
             })()"""
         )
     finally:
+        cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=no_real_snapshot)
         cdp.eval("window.OrreryPeerFixture.setEnabled(false); window.OC.setMiniView('network');")
 
     assert res["activeAgentAfterRemoteClick"] == "AmberRemote@amber-host"
