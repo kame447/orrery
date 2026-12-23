@@ -9563,6 +9563,7 @@ function configureReaderAgentButton(button,name,options){
     button._stoppedMailTarget=null;
     if(!button._remoteAgentClickBound){
       button._remoteAgentClickBound=true;
+      button._mailClickBound=false;
       button.onclick=event=>{
         event.stopPropagation();
         if(openRemoteAgentTab(button._remoteAgentTarget,null,event)!==false)return;
@@ -9588,8 +9589,8 @@ function configureReaderAgentButton(button,name,options){
     button._remoteAgentTarget=null;
     button._remoteAgentFallback=null;
     button._stoppedMailTarget=null;
-    if(button._remoteAgentClickBound||!button.onclick){
-      button._remoteAgentClickBound=false;
+    if(button._remoteAgentClickBound||button._mailClickBound||!button.onclick){
+      button._remoteAgentClickBound=button._mailClickBound=false;
       button.onclick=event=>{
         event.stopPropagation();
         const target=button.dataset.agentName;
@@ -9623,6 +9624,7 @@ function configureReaderAgentButton(button,name,options){
   if(button.title!==nextTitle)button.title=nextTitle;
   if(button.ariaLabel!==label)button.ariaLabel=label;
   button._stoppedMailTarget=targetName;
+  button._mailClickBound=true;
   button.onclick=event=>{
     event.stopPropagation();
     const target=button._stoppedMailTarget;

@@ -690,12 +690,13 @@
   function claimDraft(){
     if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
     if(live?.speechPlace)live.speechPlace=voicePlace();
+    if(live?.heardAt)live.heardAt=voicePlace();
   }
   function holdPrompt(opts){
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace;
+    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace||session?.heardAt;
     if(opts.fromEnter&&place&&place.revision===promptRecipientRevision&&place.session!==activeSession()){
       showToast('Not sent · Recipient changed',true);
       return true;
@@ -722,7 +723,7 @@
 
   function finished(session){
     session.unsettled=false;
-    session.speechPlace=null;
+    session.speechPlace=session.heardAt=null;
     session.sounds=0;
     const held=takeHeld(session);
     if(!held)return;
@@ -753,6 +754,10 @@
   // Speech counts before its text arrives: Enter then waits for the words. The
   // sound of typing, or of a click, does not take Enter from the terminal.
   function speechHeard(session,sound){
+    // Which pane was in view is remembered from the first sound, even one
+    // discounted below as typing: a short word right after a key is speech too.
+    session.run=sound?(session.run??0)+1:0;
+    if(session.run>=3&&canHold(session))session.heardAt??=voicePlace();
     voiced=sound&&performance.now()-used>1000?voiced+1:0;
     if(voiced<3)return;
     if(!dictated&&!session.held&&canHold(session)){
@@ -807,7 +812,7 @@
   function boundary(session,event,captured=false){
     dropHeld(session,'Voice mode changed');
     session.unsettled=false;
-    session.speechPlace=null;
+    session.speechPlace=session.heardAt=null;
     session.sounds=0;
     const generation=++session.generation;
     // The gateway forgets unfinished speech here.
@@ -1641,10 +1646,10 @@
       // Text that Enter already waits for needs no second Enter.
       if(session.held)session.held.wordless=false;
       if(sendNow){
-        promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||voicePlace();
+        promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
         if(!session.held)dictated={focus:document.activeElement,place:promptInput.spokenDraft};
       }
-      session.speechPlace=null;
+      session.speechPlace=session.heardAt=null;
       show(session,session.held?'Finishing':'Listening');
       return;
     }

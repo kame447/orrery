@@ -476,3 +476,29 @@ def test_following_is_a_setting(saved, follows):
       toggle.checked=false;toggle.onchange();
       assert.deepEqual([talking(),saved.get('oc-voice-follow-pane')],[followed?'false':'true','0']);
     """ % follows, saved)
+
+
+@pytest.mark.parametrize('enter_before_text', [False, True])
+def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monkeypatch, enter_before_text):
+    harness = HARNESS.replace('global.addEventListener=()=>{};', """let keyHandler;
+        global.addEventListener=(type,cb)=>{if(type==='keydown')keyHandler=cb;};""")
+    monkeypatch.setattr(sys.modules[__name__], 'HARNESS', harness)
+    run('place', """
+        click('Dict');
+        document.querySelector=()=>null;
+        document.activeElement=document.body={closest:()=>null};
+        promptInput.getClientRects=()=>[{}];promptInput.focus=()=>{};
+        global.KeyboardEvent=class {};
+        promptInput.dispatchEvent=e=>{if(e instanceof KeyboardEvent)sendPrompt({fromEnter:true})};
+        const key=key=>keyHandler({key,target:document.body,preventDefault(){},stopImmediatePropagation(){}});
+        key('ArrowDown');
+        say(20);
+        front='SunnyEuler';
+        quiet(80);
+        if(BEFORE)sendPrompt({fromEnter:true});
+        emit({generation:generation(),text:"Check the build"});
+        if(!BEFORE)key('Enter');
+        emit({generation:generation(),finished:true});await settle();
+        assert.deepEqual(submitted,[]);
+        assert.equal(promptInput.value,'Check the build');
+    """.replace('BEFORE', str(enter_before_text).lower()))
