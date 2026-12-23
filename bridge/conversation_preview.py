@@ -645,6 +645,41 @@ class ReferenceStore:
     def media_context(self,token):
         return self._fixed_grant(self.document_media,token)
 
+    def read_saved_pdf_for_speech(self, token, *, current, sealed_desktop_grant=None):
+        """Private adapter only: current() is an app-owned main-window lease.
+        The caller must recheck it before releasing audio from a worker.
+        """
+        if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', token)
+                or not callable(current) or current() is not True):
+            raise PreviewUnavailable('reference_expired')
+        grant = self.media_context(token)
+        if current() is not True:
+            raise PreviewUnavailable('reference_expired')
+        if (grant.origin is not None or sealed_desktop_grant is not None) and (
+                sealed_desktop_grant is not grant
+                or type(grant.origin) is not RecordedDesktopPdfOrigin):
+            raise PreviewUnavailable('reference_expired')
+        if grant.path.suffix.lower() != '.pdf':
+            raise PreviewUnavailable('preview_type_denied')
+        with open_file(grant.path) as (fd, info):
+            if media_signature(info) != grant.signature or current() is not True:
+                raise PreviewUnavailable('preview_changed')
+            size = info.st_size
+            if not 0 < size <= 16 * 1024 * 1024:
+                raise PreviewUnavailable('preview_too_large')
+            data = os.pread(fd, size, 0)
+            if len(data) != size or media_signature(os.fstat(fd)) != grant.signature:
+                raise PreviewUnavailable('preview_changed')
+            if not media_header_matches('.pdf', data[:64]):
+                raise PreviewUnavailable('preview_type_denied')
+            # An atomic path replacement can leave the old descriptor readable.
+            with open_file(grant.path) as (_, saved):
+                if media_signature(saved) != grant.signature:
+                    raise PreviewUnavailable('preview_changed')
+            if self.media_context(token) is not grant or current() is not True:
+                raise PreviewUnavailable('reference_expired')
+            return data
+
     def open_phone_media(self,token,row):
         grant=self.media_context(token)
         if grant.origin is None or isinstance(grant.origin, RecordedDesktopPdfOrigin):
@@ -750,8 +785,8 @@ class ReferenceStore:
                 raise PreviewUnavailable('preview_type_denied')
             grant=DocumentMedia(path,media_signature(info),origin)
         token=secrets.token_urlsafe(24)
-        # Collecting notes on a paper takes longer than the usual lifetime. Every
-        # use still rechecks the conversation, its record and the file.
+        # Listening to a paper or collecting notes on it takes longer than the usual
+        # lifetime. Every use still rechecks the conversation, its record and the file.
         ttl=max(self.ttl,RECORDED_PDF_TTL) if type(origin) is RecordedDesktopPdfOrigin else self.ttl
         with self.lock:
             self.document_media[token]=(self.clock()+ttl,grant)
