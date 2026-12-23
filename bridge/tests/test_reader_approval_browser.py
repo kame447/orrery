@@ -447,7 +447,8 @@ def test_details_match_selected_b_components(approval_browser,theme,text,title,k
     js("document.querySelector('.reader-approval-toggle').click()")
     assert js("document.querySelector('.reader-approval-eyebrow').textContent").startswith('Approval needed')
     assert js("document.querySelector('.reader-approval-kind').textContent")==kind
-    assert js("getComputedStyle(document.querySelector('.reader-approval-title')).fontSize")=='21px'
+    # The title is 21/13 of the Reader text size, whose default is 12px.
+    assert js("parseFloat(getComputedStyle(document.querySelector('.reader-approval-title')).fontSize)")==pytest.approx(21*12/13,abs=.01)
     assert 'Fraunces' in js("getComputedStyle(document.querySelector('.reader-approval-title')).fontFamily")
     assert js("getComputedStyle(document.querySelector('.reader-approval-full')).borderTopWidth")=='1px'
     assert js("[...document.querySelectorAll('.reader-approval-choice kbd')].map(e=>e.textContent)")==keys
