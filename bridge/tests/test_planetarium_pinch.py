@@ -62,6 +62,14 @@ near(scale(),.808,.001);near(drawn(X,Y).x,under.x);near(drawn(X,Y).y,under.y);
 pinch(.5);
 near(scale(),.404,.001);near(drawn(X,Y).x,under.x);
 
+// A large graph of a few agents starts near the largest scale. The place under the pointer stays there too.
+for(const zoomIn of [()=>pinch(2),()=>{for(let i=0;i<20;i++)zoomTelemetryView(1.1,X,Y);}]){
+  telemetrySim.view={k:2.5,vx:10,vy:20};telemetrySim.fitK=2.5;applyTelemetryViewBox();
+  const held=drawn(X,Y);
+  zoomIn();
+  near(scale(),4,.001);near(drawn(X,Y).x,held.x);near(drawn(X,Y).y,held.y);
+}
+
 // The other views still zoom inside their scroll area.
 miniMode='orrery';telemetrySim.mounted=false;miniZoom=1;paintMiniZoom();
 pinch(2);

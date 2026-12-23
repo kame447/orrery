@@ -4333,7 +4333,8 @@ function zoomTelemetryView(factor,clientX,clientY){
   const py=Number.isFinite(clientY)?clientY-bounds.top:bounds.height/2;
   const oldK=telemetrySim.view.k;
   const minK=Math.max(0.18,(telemetrySim.fitK||1)*0.6);
-  const maxK=Math.max(2.5,(telemetrySim.fitK||1)*MINI_MAX_ZOOM);
+  // applyTelemetryViewBox draws at most 4. A larger scale here would move the place under the pointer.
+  const maxK=Math.min(4,Math.max(2.5,(telemetrySim.fitK||1)*MINI_MAX_ZOOM));
   const nextK=Math.max(minK,Math.min(maxK,oldK*factor));
   if(Math.abs(nextK-oldK)<1e-4)return;
   const wx=telemetrySim.view.vx+px/oldK;
