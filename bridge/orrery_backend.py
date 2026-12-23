@@ -325,7 +325,7 @@ PROXY_ROUTES = {
     "/telemetry/agent-history": ("/api/agent-history", ("names", "include_pane_states")),
     "/telemetry/agents": ("/api/agents", ("scope", "days")),
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
-    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only")),
+    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only", "similarity")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
     "/telemetry/connections": ("/api/connections", ()),
     "/telemetry/spawn-workspace": ("/api/spawn-workspace", ("provider", "dir")),
@@ -1011,7 +1011,7 @@ BACKEND_COMMIT = _checkout_commit()
 # app window and browser tabs. Drafts, histories and caches stay per window.
 # Mirrors SYNC_RE in bridge/prefs_sync.js.
 PREFS_KEY_RE = re.compile(
-    r"^(oc-(term-|mini-|split-|pinned-|settings-)|oc-mail-(view|layout-v1)$|oc-voice-language$|orrery\.(color-theme|spawn-advanced)"
+    r"^(oc-(term-|mini-|split-|pinned-|settings-)|oc-mail-(view|layout-v1)$|oc-voice-(language|scientists|own)$|orrery\.(color-theme|spawn-advanced)"
     r"|orrery\.demo\.shared\.v1$|agentstack\.theme-profile\.v1\.state$|agentdash\.(netparams|netctl|holdMs))"
 )
 PREFS_MAX_VALUE = 16 * 1024
@@ -2857,6 +2857,10 @@ def hide_selftest_nodes(body: bytes) -> bytes:
     if not hidden:
         return body
     payload["nodes"] = [n for n in nodes if not is_selftest_entry(n)]
+    sim = payload.get("similarity")
+    if isinstance(sim, dict):
+        sim["eligible"] = [n for n in sim.get("eligible", []) if n not in hidden]
+        sim["pairs"] = [e for e in sim.get("pairs", []) if not hidden.intersection(e[:2])]
     for key in ("edges", "spawn"):
         links = payload.get(key)
         if isinstance(links, list):
@@ -6898,7 +6902,7 @@ async def json_writes_only(request: web.Request, handler):
 
 
 PUBLIC_FILES = {"/" + name: name for name in (
-    "voice_ui.js", "voice_worklet.js",
+    "voice_ui.js", "voice_scientists.js", "voice_worklet.js",
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
     "planetarium_replay.js", "planetarium_replay.css", "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
     "tooltip.css",
@@ -7213,6 +7217,8 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/portrait", proxy_dashboard_passthrough)
     app.router.add_post("/voice/session", voice.issue)
     app.router.add_get("/voice/ws", voice.connect)
+    import voice_scientists
+    voice_scientists.Pages().add_to(app.router)
     app.router.add_get("/ws", websocket_handler)
     app.router.add_get("/telemetry/assets/deepseek.svg", serve_dsh_asset)
     for path in PUBLIC_FILES:

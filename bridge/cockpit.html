@@ -1211,6 +1211,17 @@
   #voiceCaption{text-align:center;color:var(--ink);font:18px/1.4 var(--serif);max-height:4.2em;overflow:auto;overflow-wrap:anywhere}
   #voiceManualStop{order:2;flex:1 0 100%;text-align:center;color:var(--ink-dim);font-size:12px}
   #voiceCaption:empty{display:none}
+  /* A notice from ORRERY sits under the status, in the same row. Its mark, size
+     and place keep it apart from the words that were heard. */
+  #voiceState:has(#voiceSounds:not([hidden])){display:grid;grid-template:16px 15px/repeat(3,auto);align-items:center;gap:0 6px}
+  #voiceState #voiceSounds{grid-area:2/1}
+  #voiceState #voiceSoundsSwitch{grid-area:1/2/3/3}
+  #voiceState #voiceSounds:not([hidden])~#voiceInfo{grid-area:1/3/3/4}
+  #voiceSounds:not([hidden]){display:flex;align-items:center;gap:4px;color:var(--amber);font:12px/15px var(--rail-sans);white-space:nowrap}
+  #voiceSounds svg{flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+  #voiceSoundsSwitch{flex:none;min-width:32px;height:30px;padding:0 7px;border:0;border-radius:8px;cursor:pointer;
+    color:var(--amber);background:rgb(var(--theme-accent-rgb)/.12);font:600 12px/1 var(--rail-sans)}
+  #voiceDock:has(#voiceSounds:not([hidden])) #voiceWave{display:none}
   #voiceWave{display:block;width:90px;height:28px;min-width:32px}
   @container(max-width:610px){
     #voiceLine{order:1;flex:1 0 100%;border:0;padding:0;gap:4px}
@@ -1228,8 +1239,77 @@
   @container(max-width:345px){
     #voiceWave{width:48px}
   }
+  #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceClose{margin-right:0}
+  #voiceDock[data-dictation] #voiceSoundsSwitch{margin-right:auto}
+  /* In a narrow pane the notice takes the place of what it already says. */
+  @container(max-width:420px){
+    #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceStatus{display:none}
+    #voiceDock[data-dictation]:has(#voiceSounds:not([hidden])) #voiceClose{gap:0;padding:0 6px}
+  }
+  @container(max-width:345px){
+    #voiceDock:has(#voiceSounds:not([hidden])) #voicePicker{display:none}
+    #voiceDock[data-dictation] #voiceSounds{min-width:0;font-size:11px}
+    #voiceSoundsText{overflow:hidden;text-overflow:ellipsis}
+    #voiceDock[data-dictation] #voiceSoundsSwitch{min-width:28px;padding:0 4px}
+  }
   @container(max-width:318px){
     #voiceLine{flex-wrap:wrap}
+  }
+  /* Dictation keeps the same footer height. The picker opens over the card,
+     so opening it doesn't resize the terminal or move the send button. */
+  #voiceLanguage [data-icon],#voiceClose .voice-mic{display:none}
+  #voiceDock[data-dictation] #voiceLine{order:0;flex:1 1 0;margin:0;padding:0;border:0;flex-wrap:nowrap}
+  #voiceDock[data-dictation] #voiceState,#voiceDock[data-dictation] #voiceLanguage>:not([data-icon]),
+  #voiceDock[data-dictation] #voiceClose>svg:not(.voice-mic){display:none}
+  #voiceDock[data-dictation] #voiceClose{display:flex;gap:8px;min-width:0;width:auto;padding:0 10px;
+    border-color:transparent;color:var(--amber);font:13px var(--rail-sans);margin-right:auto}
+  #voiceDock[data-dictation] #voiceClose .voice-mic{display:block;flex:none;width:16px;height:16px;
+    fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7}
+  #voiceDock[data-dictation] #voiceStatus{width:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #voiceDock[data-dictation] #voiceWave{min-width:0;width:68px;flex:0 10 68px}
+  #voiceDock[data-dictation] #voiceLine:has(#voiceStatus[data-long]) #voiceWave{display:none}
+  #voiceDock[data-dictation] #voiceStatus:not([data-long]){flex:none}
+  #voiceDock[data-dictation] #voiceLanguage{min-width:30px;padding:0;justify-content:center;
+    background:none;border-color:transparent;color:var(--ink-dim)}
+  #voiceDock[data-dictation] #voiceLanguage:is(:hover,[aria-expanded=true]){color:var(--amber);background:var(--prompt-soft)}
+  #voiceDock[data-dictation] #voiceLanguage [data-icon]{display:flex}
+  #voiceDock[data-dictation] #voiceLanguage svg{width:16px;height:16px}
+  #voiceDock[data-dictation] #voiceDetails:not([hidden]){
+    display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+    position:absolute;z-index:6;right:0;bottom:calc(100% + 8px);width:min(264px,100%);
+    max-height:60vh;overflow:auto;
+    padding:10px;border-radius:12px;border:1px solid var(--prompt-strong);
+    background:var(--elev);color:var(--ink);box-shadow:0 8px 22px #0006}
+  #voiceDetails #voiceOptions{position:static;order:1;flex:1 0 100%;padding:0;
+    background:none;border:0;box-shadow:none;animation:none}
+  #voiceDetails #voiceInfo{width:30px;justify-content:center}
+  #voiceDetails #voiceProfile{display:none}
+  #voiceDetails #voiceFacts{order:2;flex:1 0 100%;min-width:0}
+  .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{flex:0 1 auto;max-width:32%}
+  @container(max-width:420px){
+    #voiceDock[data-dictation] #voiceClose{padding:0 5px;gap:4px;font-size:11px}
+    #voiceDock[data-dictation] #voiceWave{width:32px;flex-basis:32px}
+    #voiceDock[data-dictation] #voiceLanguage{min-width:24px}
+    #voiceDock[data-dictation] #voiceLine:has(>#voiceAuto) #voiceWave{display:none}
+  }
+  @container(max-width:340px){
+    .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{max-width:28%}
+    .prompt-footer:has(#voiceDock[data-dictation] #voiceLine>#voiceAuto) .prompt-ava{display:none}
+    #voiceDock[data-dictation] #voiceLine{gap:2px}
+  }
+  /* Keep a draft anchored on narrow panes too. Give the speaker and
+     waiting queue their full row whenever Converse needs it. */
+  @container(min-width:306px) and (max-width:610px){
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[hidden] + #voiceNext:empty) #voiceLine{
+      order:0;flex:1 1 0;min-width:154px;gap:2px;flex-wrap:nowrap}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceTo{max-width:32%;padding-right:4px;gap:4px}
+  }
+  @container(min-width:306px) and (max-width:420px){
+    /* Reserve the controls before sharing the rest with the recipient name. */
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[hidden] + #voiceNext:empty) #voiceLine{min-width:128px}
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]) #voiceTo{flex:1 1 62px}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage svg{display:none}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage{min-width:31px;padding:0 2px}
   }
   #voiceStart svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   .termstage{position:absolute;left:0;right:0;top:40px;bottom:var(--prompt-height);z-index:1}
@@ -1259,6 +1339,7 @@
   .prompt-ava-ini{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;flex:none;
     background:#24282f;color:var(--ink,#ece5d6);font-family:var(--serif);font-size:11px;font-weight:600;line-height:1;
     border:1px solid var(--hair)}
+  html[data-color-theme="light"] .prompt-ava-ini{background:var(--panel-2)}
   .prompt-ava-ini[hidden]{display:none}
   #promptInput{display:block;resize:none;flex:none;width:100%;height:32px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
@@ -1836,6 +1917,47 @@
   .settings-select:focus-visible{border-color:rgb(var(--theme-accent-rgb) / .45);outline:none}
   .settings-select:disabled{opacity:.45;cursor:not-allowed}
   #voiceMachine,#voiceModel{flex-shrink:0;max-width:50%}
+  .scientist-language{display:flex;align-items:center;gap:12px;padding:6px 0;font-size:11.5px}
+  .scientist-language>span{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+  .scientist-language .settings-help{display:block}
+  .scientist-language button{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid var(--hair);border-radius:8px;background:none;color:var(--amber);cursor:pointer}
+  .scientist-language button:hover{background:var(--hair-2)}
+  .scientist-language button:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  .scientist-language button:disabled{opacity:.45;cursor:progress}
+  .scientist-language svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .scientist-language>svg{margin:0 7px;color:var(--ink-dim)}
+  #scientistFaces{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:3px}
+  #scientistFaces button{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;padding:4px 0 3px;
+    border:1px solid transparent;border-radius:7px;background:none;color:var(--ink-dim);font:inherit;font-size:9px;cursor:pointer}
+  #scientistFaces img,#scientistFace{display:block;border-radius:5px;image-rendering:pixelated}
+  #scientistFaces button:hover{background:var(--hair-2);color:var(--ink)}
+  #scientistFaces button[aria-pressed="true"]{border-color:var(--amber);color:var(--ink);background:rgb(var(--theme-accent-rgb) / .1)}
+  #scientistFaces button[data-silent]>*{opacity:.32}
+  #scientistFaces button:focus-visible,#scientistPlay:focus-visible,.scientist-agent button:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  #scientistNow:not([hidden]){display:flex;align-items:center;gap:12px;margin-top:10px;padding:10px 0;border-top:1px solid var(--hair);
+    position:sticky;bottom:0;background:var(--panel)}
+  #scientistFace{flex:none}
+  .scientist-copy{flex:1 1 0;min-width:0}
+  #scientistUsing{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+  .scientist-agent{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow-wrap:anywhere;padding:1px 6px;border:1px solid var(--hair);border-radius:6px}
+  .scientist-agent[data-own]{color:var(--amber);border-color:rgb(var(--theme-accent-rgb) / .45)}
+  .scientist-agent button{display:grid;place-items:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:none;color:inherit;cursor:pointer}
+  .scientist-agent svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  #scientistGive{flex:0 1 136px;width:136px;min-width:0}
+  #scientistPlay{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:8px;background:none;color:var(--amber);cursor:pointer}
+  #scientistPlay[hidden],#scientistGive[hidden]{display:none}
+  #scientistPlay:hover{background:var(--hair-2)}
+  #scientistPlay svg{width:24px;height:24px;fill:currentColor}
+  #scientistPlay .scientist-wave{display:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  #scientistPlay[data-playing] .scientist-idle{display:none}
+  #scientistPlay[data-playing] .scientist-wave{display:block}
+  #scientistRow summary{cursor:pointer}
+  #scientistNotice{white-space:pre-line;overflow-wrap:anywhere;margin:8px 0 0}
+  #scientistStatus:empty{display:none}
+  @media(max-width:640px){
+    #scientistNow:not([hidden]){flex-wrap:wrap}
+    #scientistGive{order:1;flex:1 0 100%}
+  }
   #contextRotationThreshold{width:6em;min-width:0}
   #contextRotationCandidates{display:flex;flex-wrap:wrap;gap:6px}
   #contextRotationPacket{color:var(--ink);font-size:11.5px;overflow-wrap:anywhere}
@@ -2384,7 +2506,7 @@
               </span>
               <input id="promptFilePicker" type="file" multiple hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s prompt-clip" id="promptClip" type="button" title="Attach files" aria-label="Attach files" data-icon="paperclip"></button>
-              <button id="voiceStart" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Start voice" aria-label="Start voice" aria-pressed="false">
+              <button id="voiceStart" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Start voice input" aria-label="Start voice input" aria-pressed="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3"/></svg>
               </button>
               <div id="voiceDock" hidden>
@@ -2396,29 +2518,33 @@
                 <div id="voiceSession">
                   <div id="voiceLine">
                     <div id="voiceModes" role="group" aria-label="Voice mode">
-                      <button id="voiceDict" type="button" title="Dictation" aria-label="Dictation" aria-pressed="true">
+                      <button id="voiceDict" type="button" title="Dictate into the message box" aria-label="Dictate into the message box" aria-pressed="true">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h13M3 10h9M3 15h5M11 20l1-4 8-8 3 3-8 8z"/></svg>
                       </button>
-                      <button id="voiceTalk" type="button" title="Converse · Send and speak replies" aria-label="Converse · Send and speak replies" aria-pressed="false">
+                      <button id="voiceTalk" type="button" title="Converse: send speech and hear replies" aria-label="Converse: send speech and hear replies" aria-pressed="false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h15v9H8l-5 4zM11 17h5l5 4V9"/></svg>
                       </button>
                     </div>
                     <canvas id="voiceWave" width="180" height="56" aria-hidden="true"></canvas>
                     <div id="voiceState">
                       <span id="voiceStatus" role="status"></span>
-                      <button id="voiceInfo" type="button" title="Model and package details" aria-label="Model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
+                      <span id="voiceSounds" role="status" hidden>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="M8 4.4v4.4M8 11.4v.01"/></svg><span id="voiceSoundsText"></span>
+                      </span>
+                      <button id="voiceSoundsSwitch" type="button" hidden></button>
+                      <button id="voiceInfo" type="button" title="Voice model and package details" aria-label="Voice model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
                         <span id="voiceProfile"></span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 10v7M12 6v2"/></svg>
                       </button>
                     </div>
                     <div id="voicePlayback">
-                      <button id="voicePlay" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Read original replies aloud, including in Demo" aria-label="Read original replies aloud, including in Demo" aria-pressed="false">
+                      <button id="voicePlay" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Read agent replies aloud: Off" aria-label="Read agent replies aloud: Off" aria-pressed="false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM15 8q4 4 0 8M18 5q7 7 0 14"/></svg>
                       </button>
                     </div>
                     <div id="voicePicker">
                       <button id="voiceLanguage" type="button" aria-controls="voiceOptions" aria-expanded="false">
-                        <span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+                        <span data-icon="settings" aria-hidden="true"></span><span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
                       </button>
                       <div id="voiceOptions" hidden role="group" aria-label="Transcription language">
                         <button type="button" data-language="ja" title="Japanese" aria-label="Japanese">JA · Japanese</button>
@@ -2426,7 +2552,7 @@
                         <button type="button" data-language="auto" title="Detect language" aria-label="Automatic detection">Auto</button>
                       </div>
                     </div>
-                    <button id="voiceAuto" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Auto-send" aria-label="Auto-send" aria-pressed="false">
+                    <button id="voiceAuto" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Send dictated text automatically: Off" aria-label="Send dictated text automatically: Off" aria-pressed="false">
                       <svg viewBox="0 0 24 24" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2 2 13h6l-2 9 8-12H8zM15 12h7m-4-4 4 4-4 4"/></svg>
                     </button>
                     <button id="voiceClose" type="button" class="oc-btn oc-btn--primary oc-btn--l" title="Stop listening" aria-label="Stop listening">
@@ -2462,8 +2588,8 @@
               </button>
             </div>
             <div class="prompt-send-menu" id="promptSendMenu" role="group" aria-label="Send options" hidden>
-              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendQueue" type="button" title="Queue" aria-label="Queue"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
-              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendCurrent" type="button" title="Current turn" aria-label="Current turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendQueue" type="button" title="Queue for the next turn" aria-label="Queue for the next turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendCurrent" type="button" title="Send to the current turn" aria-label="Send to the current turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
             </div>
           </div>
           <div class="slashmenu" id="slashMenu" hidden></div>
@@ -2818,6 +2944,15 @@
         </label>
       </div>
       <div class="settings-row">
+        <label class="settings-toggle-row" for="voiceFollow">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Converse follows the pane</span>
+            <span class="settings-help">Talk to the agent in the center pane and hear every reply in order. Only for agents on This machine.</span>
+          </span>
+          <span class="settings-switch"><input id="voiceFollow" type="checkbox"></span>
+        </label>
+      </div>
+      <div class="settings-row">
         <label class="settings-toggle-row" for="voiceModel">
           <span class="settings-toggle-copy">
             <span class="settings-row-name">Voice recognition model</span>
@@ -2829,6 +2964,36 @@
             <option value="kanaria">Kanaria (JA)</option>
           </select>
         </label>
+      </div>
+      <div class="settings-row" id="scientistRow" hidden>
+        <label class="settings-toggle-row" for="scientistVoices">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Scientist voices</span>
+            <span class="settings-help" id="scientistHelp"></span>
+          </span>
+          <span class="settings-switch"><input id="scientistVoices" type="checkbox"></span>
+        </label>
+        <div id="scientistLanguages"></div>
+        <div id="scientistBody" hidden>
+          <div id="scientistFaces" role="group" aria-label="Scientist voices"></div>
+          <div id="scientistNow" hidden>
+            <img id="scientistFace" width="44" height="44" alt="">
+            <div class="scientist-copy">
+              <span class="settings-row-name" id="scientistName"></span>
+              <div class="settings-help" id="scientistUsing"></div>
+            </div>
+            <select class="settings-select" id="scientistGive" title="Give this voice to an agent" aria-label="Give this voice to an agent"></select>
+            <button id="scientistPlay" type="button">
+              <svg class="scientist-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+              <svg class="scientist-wave" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 7v10M13 9v6M17 5v14M21 10v4"/></svg>
+            </button>
+          </div>
+        </div>
+        <span class="settings-help" id="scientistStatus" role="status"></span>
+        <details class="settings-help">
+          <summary>Invented voices. They do not reproduce the real scientists.</summary>
+          <p id="scientistNotice"></p>
+        </details>
       </div>
     </section>
     <section data-settings-block="orrery" data-settings-label="Orrery" aria-labelledby="orrerySettingsTitle">
@@ -3106,6 +3271,7 @@
 <script src="exit_dust.js"></script>
 <script src="prompt_composer.js"></script>
 <script defer src="voice_ui.js"></script>
+<script defer src="voice_scientists.js"></script>
 <script src="prompt_recipients.js"></script>
 <script src="prompt_attachments.js"></script>
 <script>
@@ -7875,7 +8041,9 @@ if(soloSession){
       const emitAt=traceKey?Date.now():0;
       if(traceKey)stickerTrace('emit-begin',traceKey);
       try{
-        await tauriEvents.emit(ack,result);
+        // An app without sticker_answer listens for an event, which it can miss.
+        try{await appInvoke()('sticker_answer',{ack,result});}
+        catch{await tauriEvents.emit(ack,result);}
         if(traceKey)stickerTrace('emit-done',traceKey,'ok',Math.max(0,Date.now()-emitAt));
       }catch(error){
         if(traceKey)stickerTrace('emit-done',traceKey,'error',Math.max(0,Date.now()-emitAt));
@@ -9293,6 +9461,7 @@ function isBulkSelectablePeer(agent){
   const raw=agent.raw||agent;
   const remote=agent.isLocal===false||raw.isLocal===false||Boolean(agent.partyKey||raw.party_key);
   return Boolean(remote&&agent.shareable!==false&&raw.shareable!==false&&
+    agent.lifecycle!=='persistent'&&raw.lifecycle!=='persistent'&&
     !raw.retired&&raw.category!=='retired'&&raw.category!=='warmup');
 }
 function isBulkPeerExitEligible(agent){
@@ -9366,6 +9535,7 @@ function configureReaderAgentButton(button,name,options){
     if(button.ariaLabel!==label)button.ariaLabel=label;
     button._remoteAgentTarget=remoteAgent;
     button._remoteAgentFallback=options?.fallbackParty||null;
+    button._stoppedMailTarget=null;
     if(!button._remoteAgentClickBound){
       button._remoteAgentClickBound=true;
       button.onclick=event=>{
@@ -9376,39 +9546,64 @@ function configureReaderAgentButton(button,name,options){
     }
     return;
   }
-  if(options?.isRemote===true||options?.party?.isLocal===false||button?.dataset?.peerRemote==='1'){
-    if(button.type!=='button')button.type='button';
-    if(button.classList.contains('reader-agent-link'))button.classList.remove('reader-agent-link');
-    if(!button.disabled)button.disabled=true;
-    button._remoteAgentClickBound=false;
-    if(button.onclick!==null)button.onclick=null;
-    return;
-  }
-  const known=Boolean(name&&(!soloSession||name===soloSession)&&currentAgentNamed(name)&&!agentHasNoTerminal(name));
+  const remote=Boolean(options?.isRemote===true||options?.party?.isLocal===false||button?.dataset?.peerRemote==='1');
+  const present=!remote&&Boolean(name&&currentAgentNamed(name));
+  const known=present&&(!soloSession||name===soloSession)&&!agentHasNoTerminal(name);
   let enabled=false;
   try{enabled=localStorage.getItem('oc-term-conversation-enabled')!=='0';}catch(_){}
   if(button.type!=='button')button.type='button';
+  if(known&&enabled){
+    if(!button.classList.contains('reader-agent-link'))button.classList.add('reader-agent-link');
+    if(button.disabled)button.disabled=false;
+    if(button.dataset.agentName!==name)button.dataset.agentName=name;
+    const label=options?.formatLabel?.(false)??('Open '+name+' Reader');
+    const nextTitle=[label,button.dataset.delivery].filter(Boolean).join(' · ');
+    if(button.title!==nextTitle)button.title=nextTitle;
+    if(button.ariaLabel!==label)button.ariaLabel=label;
+    button._remoteAgentTarget=null;
+    button._remoteAgentFallback=null;
+    button._stoppedMailTarget=null;
+    if(button._remoteAgentClickBound||!button.onclick){
+      button._remoteAgentClickBound=false;
+      button.onclick=event=>{
+        event.stopPropagation();
+        const target=button.dataset.agentName;
+        selectAgent(target);
+        if(activeSession()===target)conversationView.open(target);
+        else jumpToSessionTarget(target,{reader:true});
+      };
+    }
+    return;
+  }
+  const targetName=typeof name==='string'?name.trim():'';
+  const mailFallback=!soloSession&&Boolean(targetName)&&!targetName.startsWith('recorded ');
+  button._remoteAgentClickBound=false;
+  button._remoteAgentTarget=null;
+  button._remoteAgentFallback=null;
+  if(!mailFallback){
+    if(button.classList.contains('reader-agent-link'))button.classList.remove('reader-agent-link');
+    if(!button.disabled)button.disabled=true;
+    button._stoppedMailTarget=null;
+    if(button.onclick!==null)button.onclick=null;
+    return;
+  }
   if(!button.classList.contains('reader-agent-link'))button.classList.add('reader-agent-link');
-  const nextDisabled=!known||!enabled;
-  if(button.disabled!==nextDisabled)button.disabled=nextDisabled;
-  if(button.dataset.agentName!==name)button.dataset.agentName=name;
-  const customLabel=options?.formatLabel?.(nextDisabled);
-  const label=customLabel??(nextDisabled?name:'Open '+name+' Reader');
+  if(button.disabled)button.disabled=false;
+  if(button.dataset.agentName!==targetName)button.dataset.agentName=targetName;
+  const host=targetName.split('@')[1]||options?.party?.machineId;
+  const machine=host&&findMachineInSnapshot(currentPeerSnapshotForPortrait(),host);
+  const unknown=(remote||host)&&(!machine||remoteMachineRecordFor(null,machine).offline);
+  const label=targetName+(present||unknown?' · Open Mail':' · Not running · Open Mail');
   const nextTitle=[label,button.dataset.delivery].filter(Boolean).join(' · ');
   if(button.title!==nextTitle)button.title=nextTitle;
-  if(nextDisabled&&customLabel==null){
-    if(button.hasAttribute('aria-label'))button.removeAttribute('aria-label');
-  }else if(button.ariaLabel!==label)button.ariaLabel=label;
-  if(button._remoteAgentClickBound||!button.onclick){
-    button._remoteAgentClickBound=false;
-    button.onclick=event=>{
-      event.stopPropagation();
-      const target=button.dataset.agentName;
-      selectAgent(target);
-      if(activeSession()===target)conversationView.open(target);
-      else jumpToSessionTarget(target,{reader:true});
-    };
-  }
+  if(button.ariaLabel!==label)button.ariaLabel=label;
+  button._stoppedMailTarget=targetName;
+  button.onclick=event=>{
+    event.stopPropagation();
+    const target=button._stoppedMailTarget;
+    if(!target)return;
+    document.dispatchEvent(new CustomEvent('oc:filter-agent',{detail:{agent:target,openMail:true}}));
+  };
 }
 function paintSplitRoles(agents){
   agents.forEach(agent=>{
@@ -10483,7 +10678,7 @@ async function pollDesktopNotify(){
           void loadDesktopNotify(event.agent);
       }
       const label=event.kind==='finished'?'Work finished':event.state==='ask'?'Approval requested':'Reply needed';
-      const name=window.OrreryDemo?.on?'An agent':event.agent;
+      const name=window.OrreryDemo?.mask(event.agent)??event.agent;
       api.sendNotification({id:nextDesktopNotifyId(),title:label,body:name,extra:{agent:event.agent}});
     }
   }catch(_){}
@@ -18021,11 +18216,11 @@ function requestComposerInput(target,message,onLate=null){
     catch(_){dispatchFailed('unknown');}
   });
 }
-function recipientRefusal(agent){
+function recipientRefusal(agent,{allowPersistent=false}={}){
   if(!agent?.name)return 'Agent unavailable';
   const action=pendingAgentAction(agent.name);
   if(action)return action;
-  if(agent.lifecycle==='persistent'||agent.category==='warmup')return 'This agent is managed separately';
+  if((!allowPersistent&&agent.lifecycle==='persistent')||agent.category==='warmup')return 'This agent is managed separately';
   if(/^codex-app/.test(String(agent.harness||agent.program||agent.cmd||''))||agentHasNoTerminal(agent.name))
     return 'This agent has no terminal input';
   if(!isBulkAgentRunning(agent))return 'Agent is stopped';
@@ -18036,7 +18231,7 @@ function recipientRefusal(agent){
 function sameRecipient(record,target=null){
   if(record.singlePane)return Boolean(record.target)&&targetProgram(record.name)===record.vocabulary.program;
   const agent=currentAgentNamed(record.name);
-  const stable=!recipientRefusal(agent)&&targetProgram(record.name)===record.vocabulary.program&&
+  const stable=!recipientRefusal(agent,{allowPersistent:record.sticker===true})&&targetProgram(record.name)===record.vocabulary.program&&
     ['mail_instance_id','mail_agent_id','created'].every(key=>record[key]===agent[key]);
   return stable&&(!target||['mail_instance_id','mail_agent_id'].every(key=>
     target.pane.meta[key]==null||record[key]===target.pane.meta[key]));
@@ -18456,7 +18651,7 @@ async function sendStickerReply({session:name,pin,text,question,files,onStickerA
   if(rosterMailScope!=='instance'||soloSession||!agent||agent.name!==name||remoteTabs.has(name))
     return {status:'unavailable'};
   const {mail_instance_id,mail_agent_id,created}=agent;
-  const allowed=stickerDestinationAvailable(name)&&!recipientRefusal(agent)&&
+  const allowed=stickerDestinationAvailable(name)&&!recipientRefusal(agent,{allowPersistent:true})&&
     (created||(mail_instance_id&&Number.isSafeInteger(mail_agent_id)));
   const vocabulary=composerVocabulary(name);
   // The existing roster identifies a single pane even with no tab open.
@@ -18514,7 +18709,7 @@ async function sendStickerReply({session:name,pin,text,question,files,onStickerA
        typeof f.sourceVersion!=='string'||!/^-?[0-9]{1,20}(?::[0-9]{1,20}){4}$/.test(f.sourceVersion))||
      /[\x00-\x08\x0b-\x1f\x7f]/u.test(text)||inspectPrompt(text,vocabulary))return {status:'invalid'};
   const entries=files.map(({path,sourceVersion})=>({path,sourceVersion,name:path.split('/').pop(),kind:'file'}));
-  const record={name,mail_instance_id,mail_agent_id,created,vocabulary,draft:text,target};
+  const record={name,mail_instance_id,mail_agent_id,created,vocabulary,draft:text,target,sticker:true};
   let approval=false;
   const valid=current=>{
     approval=waiting(current);
@@ -18827,7 +19022,7 @@ async function stickerDisplayRequest(record,agent,sender){
     provider:provider&&provider.asset?provider.asset:undefined,
     title:displayName,
     items:[item],
-    replyReady:true,
+    replyReady:Boolean(record.pin),
     replyRoute:record.route,
     attachmentsEnabled:false,
   };
@@ -19492,7 +19687,7 @@ function sendPrompt(opts={}){
     promptUnconfirmed.hidden=false;
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
-  const instant=opts.fromEnter&&!heldPrompt&&!OrreryDemo.on&&!entries.length&&!readerReply?.hasReference&&
+  const instant=opts.fromEnter&&!heldPrompt&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
   if(!draft.trim()&&!entries.length){
@@ -19764,6 +19959,8 @@ const promptCard=OrreryPromptComposer.mount({
     const notesOnly=Array.isArray(quote?.quotes)&&!promptInput.value.trim()&&!promptFiles.entries.length;
     const hasDocumentNotes=notesOnly&&documentNotesReady(quote);
     const pending=promptBusy||promptFiles.pending||changing||notesOnly&&!hasDocumentNotes;
+    // A cleared composer forgets dictation even when no input event fires.
+    if(!promptInput.value)promptInput.spokenDraft=null;
     refreshVoiceFold?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
     const notesInFile=documentNotesReady(quote)&&canAddDocumentNotes(quote.agent)&&
