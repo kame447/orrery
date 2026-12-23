@@ -350,8 +350,9 @@ assert.equal(compaction(status,'codex'),null);
 """
     subprocess.run([node, "-e", test, str(source)], check=True)
 
-@pytest.mark.parametrize('variant', ['known', 'foreign', 'unfinished'])
-def test_native_show_files_pdf_is_local_to_current_observed_call(tmp_path, log, variant):
+@pytest.mark.parametrize('encoded', [False, True])
+@pytest.mark.parametrize('variant', ['known', 'foreign', 'unfinished', 'outside'])
+def test_native_show_files_pdf_is_local_to_current_observed_call(tmp_path, log, variant, encoded):
     from conversation_preview import PreviewUnavailable
 
     transcript, row = log
@@ -366,8 +367,15 @@ def test_native_show_files_pdf_is_local_to_current_observed_call(tmp_path, log, 
         observed['tool_calls'][0]['args']['ServerName'] = 'unrelated'
     elif variant == 'unfinished':
         observed['status'] = 'RUNNING'
+    if encoded:
+        args = observed['tool_calls'][0]['args']
+        args.update({key: json.dumps(value) for key, value in args.items()})
     transcript.write_bytes(b''.join(map(line, records)))
-    store = ReferenceStore(workspace_roots=(root,))
+    workspace = root
+    if variant == 'outside':
+        workspace = root / 'workspace'
+        workspace.mkdir()
+    store = ReferenceStore(workspace_roots=(workspace,))
     with history.open_reader(row) as reader:
         events = reader.read_page()['events']
         store.decorate_all(row, reader, events, local_recorded_pdf=True)
