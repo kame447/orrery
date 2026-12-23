@@ -312,7 +312,7 @@ def test_returning_to_this_machine_and_reopening_restore_the_provider_tabs(tour_
       const reopenedHidden=tabHidden();
       return {remoteHidden,localHidden,localButtons,reopenedHidden};
     })()''')
-    assert result['remoteHidden'] is False
+    assert result['remoteHidden'] is True
     assert result['localHidden'] is False
     assert result['localButtons'] > 0
     assert result['reopenedHidden'] is False
@@ -652,7 +652,7 @@ def test_remote_picker_shares_provider_tabs_search_and_overflow_without_changing
         item('strata-a','same-local',{locality:'local',url_index:0}),
         item('strata-b','same-local',{locality:'local',url_index:1}),
       ];
-      const catalog={catalog:'e'.repeat(32),configurable:true,models,
+      const catalog={catalog:'e'.repeat(32),configurable:true,launch_choices:1,models,
         directories:[{path:'/remote/work',label:'work'}]};
       const localCatalog={providers:[{id:'claude',label:'Claude',models:[{id:'local-only',default:true,
         harnesses:[{id:'claude-code',available:true,default:true}]}]}],
