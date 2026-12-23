@@ -563,7 +563,7 @@ def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
 
 
 @pytest.mark.parametrize('is_document', [True, False], ids=['document', 'message'])
-def test_mixed_send_checks_all_recipients_for_document_quotes(is_document):
+def test_mixed_send_checks_all_recipients_for_quotes(is_document):
     run_node(functions('addresseesFor', 'sendPrompt') + f"\nconst isDocument={json.dumps(is_document)};\n" + r"""
     let addressedSend=null;const localTabKeyOf=party=>party.name;
     const heldPrompt=null;
@@ -591,7 +591,7 @@ def test_mixed_send_checks_all_recipients_for_document_quotes(is_document):
     let sent=0;
     const sendLivePrompt=()=>{sent++;};
     sendPrompt();
-    assert.deepEqual(checked,isDocument?[['Alpha','Beta@host-b','Gamma@host-b']]:[['Alpha']]);
+    assert.deepEqual(checked,[['Alpha','Beta@host-b','Gamma@host-b']]);
     assert.equal(sent,isDocument?0:1);
     """)
 

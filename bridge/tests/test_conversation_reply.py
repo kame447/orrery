@@ -258,6 +258,26 @@ def test_message_quote_follows_the_destination(cockpit,explicit,program):
                              f'Recorded message: quote\n> {PASSAGE}\n\nReview this')
 
 
+@pytest.mark.parametrize('recipients,changed,sent', [
+    (['ReviewFixture','OtherFixture'],True,[]), (['OtherFixture','ReviewFixture'],True,[]),
+    (['ReviewFixture','OtherFixture'],False,['%901','%902']), (['OtherFixture','ThirdFixture'],True,['%902','%903'])],
+    ids=['changed', 'changed-last', 'unchanged', 'not-a-recipient'])
+def test_a_changed_conversation_stops_a_reference_to_several_agents(cockpit,recipients,changed,sent):
+    js,wait,client=ready(cockpit)
+    js("""for(const [name,id] of [['OtherFixture','902'],['ThirdFixture','903']]){
+            currentAgents.push({name,running:true,program:'codex'});
+            createPane(name,{paneId:'%'+id,windowId:'@'+id,width:80,height:20});}
+          setActive('%901')""")
+    stage(js,wait,client)
+    js('promptRecipients.set('+json.dumps(recipients)+')')
+    if changed:
+        js("currentAgents[0].history_session_id='new'")
+    js("promptInput.value='Review this';packets.length=0;sendPrompt()")
+    wait('!promptBusy')
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==sent
+    assert js('[promptInput.value,readerReply.hasReference]')==(['',False] if sent else ['Review this',True])
+
+
 SUBMITS="packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])"
 IDENTITY="{created:1,mail_instance_id:'m',mail_agent_id:7,history_session_id:'one'}"
 

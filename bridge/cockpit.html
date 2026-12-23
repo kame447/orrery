@@ -19445,8 +19445,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
         const referenceTarget=(typeof remoteTabs!=='undefined'?remoteTabs.get(tab.key)?.replyTarget:null)||tab.replyTarget;
         if(!referenceGuard(referenceTarget))return;
       }else{
-        // The local multi-recipient send checks that the reference's own
-        // conversation is still selected, not every recipient.
+        // guard() looks up a quoted agent's own conversation when it is a recipient.
         const selected=(typeof activeRemoteTab==='function'?activeRemoteTab()?.replyTarget:null)||
           (typeof captureComposerTarget==='function'?captureComposerTarget():null);
         if(!referenceGuard(selected))return;
@@ -19629,7 +19628,7 @@ function sendPrompt(opts={}){
   const action=!names.length&&pendingAgentAction(target?.session);
   if(action){showToast(`${action} ${OrreryDemo.mask(target.session)}…`);return;}
   if(!target&&!names.length){showToast('Select an agent first.',true);return;}
-  const referenceRecipients=mixed&&documentQuote?[...names,...remoteParties.map(party=>remoteTabKeyOf(party))]:names;
+  const referenceRecipients=mixed?[...names,...remoteParties.map(party=>remoteTabKeyOf(party))]:names;
   const referenceGuard=readerReply?.guard(referenceRecipients);
   const referenceTarget=names.length===1?namedComposerTarget(names[0]):target;
   const stillValid=(selected=referenceTarget)=>!referenceGuard||referenceGuard(names.length>1?referenceTarget:selected);
