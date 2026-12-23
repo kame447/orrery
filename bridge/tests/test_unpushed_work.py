@@ -1,4 +1,5 @@
 """The agent card's unpushed work: this computer's cockpit only, read when a card opens."""
+import asyncio
 import json
 import time
 from http.client import HTTPConnection
@@ -37,12 +38,18 @@ def cockpit(tmp_path, monkeypatch):
     async def work(request):
         asked.append(request.query["name"])
         payload = ANSWERS.get(request.query["name"])
+        if request.query["name"] == "Slow":
+            # The first answer is old and arrives after the second one.
+            first = asked.count("Slow") == 1
+            if first:
+                await asyncio.sleep(2)
+            payload = answer(place("orrery", 0 if first else 1))
         if payload is None:
             return web.json_response({"ok": False, "error": "agent_unavailable"}, status=404)
         return web.json_response(payload)
 
     rows = [{"name": name, "running": True, "category": "agent", "program": "codex", "cwd": "/home/fixture/orrery"}
-            for name in ("Alpha", "Beta", "Gamma", "Delta")]
+            for name in ("Alpha", "Beta", "Gamma", "Delta", "Slow")]
     thread, holder = _start_cockpit_servers(
         tmp_path, monkeypatch, local_agents_fn=lambda: rows,
         peer_snapshot_fn=lambda: (200, {"configured": False}), network_core_js="",
@@ -125,3 +132,13 @@ def test_the_card_asks_once_per_opening_and_tells_the_states_apart(cockpit, tmp_
         send("Alpha", "mouseenter")
         page.eval("new Promise(done=>setTimeout(done,700))")
         assert asked[-1] == "Alpha" and len(asked) == 5
+        # A card opened again keeps its newer answer when the older one arrives late.
+        send("Slow", "mouseenter")
+        end = time.time() + 15
+        while asked[-1] != "Slow" and time.time() < end:
+            time.sleep(0.02)
+        send("Beta", "mouseenter")
+        send("Slow", "mouseenter")
+        wait(f"({text}||'').includes('1 commit')")
+        page.eval("new Promise(done=>setTimeout(done,2300))")
+        assert asked[-2:] == ["Slow", "Slow"] and "1 commit" in page.eval(text)

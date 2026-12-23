@@ -10530,7 +10530,7 @@ let unpushedTimer=0;
 function loadUnpushedWork(el,name){
   clearTimeout(unpushedTimer);
   // Passing over the roster opens cards too; only a card that stays asks Git.
-  unpushedTimer=setTimeout(async()=>{
+  const opening=unpushedTimer=setTimeout(async()=>{
     if(detailAnchor!==el)return;
     let value;
     try{
@@ -10538,6 +10538,8 @@ function loadUnpushedWork(el,name){
       // 404 is an older Telemetry or an agent it does not know: show nothing.
       value=response.status===404?null:response.ok?await response.json():{failed:true};
     }catch(_){value={failed:true};}
+    // Opening a card again asks again: a late answer must not replace the newer one.
+    if(opening!==unpushedTimer)return;
     unpushedWork.set(name,value);
     if(detailAnchor===el)showAgentDetail(el);
   },UNPUSHED_OPEN_DELAY_MS);
