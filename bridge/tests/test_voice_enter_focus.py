@@ -81,7 +81,8 @@ def test_enter_elsewhere_sends_dictated_text(cockpit, monkeypatch, focus):
         js("conversationView.open()")
         wait("document.querySelector('.conversation-panel')?.getClientRects().length>0")
         js("""(()=>{const panel=document.querySelector('.conversation-panel');
-          window.spot=panel.querySelector('[tabindex],button,a')??panel;spot.focus()})()""")
+          // A hidden control, such as the pinned PDF's, cannot take the focus.
+          window.spot=[...panel.querySelectorAll('[tabindex],button,a')].find(el=>el.getClientRects().length)??panel;spot.focus()})()""")
         focus = "spot"
     js("document.activeElement.blur()" if focus == "document.body" else focus + ".focus()")
     assert js("document.activeElement===" + focus)
