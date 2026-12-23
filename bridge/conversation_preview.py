@@ -1286,7 +1286,7 @@ class ReferenceStore:
         ref=secrets.token_urlsafe(24)
         with self.lock:
             self.by_key[key]=ref
-            self.refs[ref]=dict(entry,key=key,moved=moved,expires=self.clock()+self.ttl)
+            self.refs[ref]=dict(entry,key=key,moved=moved)
             self.prune()
         return dict(ref=ref,label=target.name[:160],**location_of(target))
 
