@@ -150,8 +150,6 @@ ALLOWED = {
         + "|".join(map(re.escape, (
             # Speech for a Japanese voice, never shown.
             "const SPOKEN_NAME_END_JA='です。';",
-            # For a person who speaks Japanese while another language is chosen.
-            "const SOUNDS={ja:'日本語に聞こえます',en:'Sounds like English'};",
         )))
         + r")$"
     ),

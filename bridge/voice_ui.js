@@ -225,11 +225,11 @@
     labelPicker();
     if(on){
       stop.append(status,wave);
-      picker.before(stop,el('Sounds'),el('SoundsSwitch'));
+      picker.before(stop);
       details.prepend(modes,playback,auto,infoButton,options);
     }else{
       line.prepend(modes,wave);
-      state.append(status,el('Sounds'),el('SoundsSwitch'),infoButton);
+      state.append(status,infoButton);
       picker.before(playback);
       picker.append(options);
       line.append(auto,stop);
@@ -245,29 +245,7 @@
     labelPicker();
     for(const button of options.children)button.setAttribute('aria-pressed',String(button.dataset.language===value));
     if(live?.ws?.readyState===WebSocket.OPEN)live.ws.send('language:'+value);
-    hideSounds();
   }
-  function chooseLanguage(value){
-    selectLanguage(value);
-    try{localStorage.setItem(languageKey,language);}catch{}
-  }
-
-  // Written for the person who used the language, so in that language.
-  const SOUNDS={ja:'日本語に聞こえます',en:'Sounds like English'};
-  function hideSounds(){el('Sounds').hidden=el('SoundsSwitch').hidden=true;}
-  // Show it once in a conversation, until the person's next words. Only the
-  // person switches the language.
-  function noteLanguage(session,code){
-    if(!SOUNDS[code]||session.languageNoted||language===code)return;
-    session.languageNoted=true;
-    const button=el('SoundsSwitch');
-    el('SoundsText').textContent=SOUNDS[code];
-    el('SoundsText').lang=button.dataset.language=code;
-    button.textContent=code.toUpperCase();
-    describe(button,code==='ja'?'Japanese':'English');
-    el('Sounds').hidden=button.hidden=false;
-  }
-  el('SoundsSwitch').onclick=()=>chooseLanguage(el('SoundsSwitch').dataset.language);
   selectLanguage(language);
   if(language!=='auto'&&window.OrreryPrefs?.synced?.(languageKey)&&window.OrreryPrefs.rev!==null){
     try{localStorage.setItem(languageKey,language);}catch{}
@@ -285,7 +263,8 @@
   options.onclick=event=>{
     const button=event.target?.closest?.('#voiceOptions button[data-language]');
     if(button){
-      chooseLanguage(button.dataset.language);
+      selectLanguage(button.dataset.language);
+      try{localStorage.setItem(languageKey,language);}catch{}
       setMenu(false,true);
     }
   };
@@ -880,7 +859,6 @@
     const restoreFocus=bar&&dock.contains(document.activeElement);
     dropHeld(session,'Voice closed');
     live=null;
-    hideSounds();
     setMenu(false);
     infoButton.hidden=true;
     infoButton.setAttribute('aria-expanded','false');
@@ -1964,15 +1942,12 @@
           }else display('Listening');
         }
         if(session.ready&&!session.preparing&&event.generation===session.generation){
-          if(event.text?.trim())hideSounds();
-          if(event.sounds)noteLanguage(session,event.sounds);
           if(session.follow&&event.hearing!==undefined){
             session.follow.hearing=event.hearing;
             paintFloor(session);
             pumpReplies(session);
           }
           else if(event.finished)finished(session);
-          else if(event.unheard)display('Listening','Could not make that out. Please repeat.');
           else if(event.too_long)dropHeld(session,'Too long'),display('Listening','Too long. Please repeat in shorter phrases.');
           else if(event.text&&session.follow)followText(session,event);
           else if(event.text)void deliver(session,event.text);

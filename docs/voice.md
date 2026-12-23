@@ -32,8 +32,6 @@
 
 **Auto** は、1 秒に満たない短い返事の言語を決めきれないとき、同じ音声セッションで直前に長く話した言語でも認識し、音に合うほうを採ります。最初の一言が短いと、比べる言語がまだ無いため間違えることがあります。
 
-**JA** か **EN** にしたまま別の言語で 1 秒以上話し、聞き取りの確信が低いときは、もう一方の言語で 1 回だけ聞き直します。別の言語に聞こえると「日本語に聞こえます」または「Sounds like English」と、切り替えるボタンが出ます。出るのは 1 回の音声セッションで 1 度だけで、押すまで設定は変わりません。どちらの言語でも聞き取れなければ **Could not make that out. Please repeat.** と出ます。
-
 ## 返事を声で聞く
 
 **自動送信では、聞き間違いや周囲の会話もそのまま送られます。** Demo で隠れるのは画面上の表示だけです。返信の原文が周りの人にも聞こえるので、必要に応じてイヤホンを使ってください。
@@ -122,7 +120,6 @@ Converse では空の入力欄が折りたたまれます。文字を打つに�
 | Still waiting · Repeat after reply / Too long | 返事が終わってから、または短く区切って話し直します。約 5 分に達した発話は破棄されます。 |
 | Check terminal · Not confirmed / Check terminal draft | 重複送信を避けるため、話し直す前に端末で送信済みか確認します。残った下書きは送るか消します。 |
 | Check Reader · Dictation / Use text for this turn | Reader の履歴を確認し、未送信なら文字で送ります。承認操作は画面で行います。 |
-| Could not make that out. Please repeat. | どちらの言語でも聞き取れませんでした。少し大きな声で話し直すか、歯車で言語を選びます。 |
 | Restart on CPU | MLX や CUDA が失敗した場合に押します。必要なら CPU-Light を導入し、Listening に戻ってから話し直します。 |
 | Peer voice unsupported / Peer unreachable | 前者は中継に対応した版に更新します。後者は処理先の cockpit と接続を確認します。 |
 | Set up voice in cockpit first. / Set up playback in cockpit. Dictation only. | スマホでは導入できません。cockpit で前者はマイク、後者は歯車の中のスピーカーから導入します。 |

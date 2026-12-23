@@ -111,9 +111,6 @@ class Turn:
     quiet: int = 0
     submitted: bool = False
     result: str | None = None
-    # What a person should learn about this speech: "sounds" names the language
-    # it was in when that is not the chosen one, "unheard" that it was dropped.
-    note: dict = field(default_factory=dict)
     # Used only while the client names a recipient for its speech.
     mark: int | None = None
     heard: bool = False  # Real speech so far, not only a click.
@@ -205,7 +202,6 @@ class Turns:
         self.worker_busy = False
         if event["generation"] == self.generation and self.queue:
             self.queue[0].result = event["text"]
-            self.queue[0].note = {key: event[key] for key in ("sounds", "unheard") if key in event}
 
     def advance(self):
         while self.queue or self.finishing is not None:
@@ -257,8 +253,8 @@ class Turns:
                     following.voiced += turn.voiced
                     continue
             self.queue.popleft()
-            if turn.result or turn.note:
-                event = {"generation": self.generation, "text": turn.result, **turn.note}
+            if turn.result:
+                event = {"generation": self.generation, "text": turn.result}
                 return event if turn.mark is None else dict(event, mark=turn.mark)
 
     @property

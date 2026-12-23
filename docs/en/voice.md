@@ -32,8 +32,6 @@ If recognition picks the wrong language, change **Auto** (automatic detection) i
 
 When **Auto** is unsure about a reply with under a second of speech, it also tries the language of your last longer utterance in the same voice session and keeps the better fit. If your first utterance is short, there is no earlier language to compare, so it may still pick the wrong one.
 
-If you speak another language for a second or more with **JA** or **EN** selected and recognition is unsure, it tries the other language once. When that fits, you see “日本語に聞こえます” or “Sounds like English” with a button to switch. This appears once per voice session, and the setting changes only if you click. If neither language works, you see **Could not make that out. Please repeat.**
-
 ## Hear replies aloud
 
 **Automatic sending includes recognition errors and nearby conversations.** Demo masks only the screen. Anyone nearby can hear the original reply, so use headphones if needed.
@@ -122,7 +120,6 @@ Switching computers ends the current voice session. Each browser remembers its s
 | Still waiting · Repeat after reply / Too long | Wait for the reply to finish or repeat in shorter phrases. Utterances reaching about five minutes are discarded. |
 | Check terminal · Not confirmed / Check terminal draft | To avoid duplicates, check the terminal for a sent message before repeating. Send or clear any remaining draft. |
 | Check Reader · Dictation / Use text for this turn | Check Reader history and type the message if it wasn’t sent. Handle approvals on screen. |
-| Could not make that out. Please repeat. | Neither language could be recognized. Speak a little louder, or choose the language in the gear menu. |
 | Restart on CPU | Click this after an MLX or CUDA failure. Install CPU-Light if prompted and repeat once Listening returns. |
 | Peer voice unsupported / Peer unreachable | For the first, update to versions with voice relay. For the second, check the other cockpit and connection. |
 | Set up voice in cockpit first. / Set up playback in cockpit. Dictation only. | Setup runs in cockpit. Use the microphone for the first message or the speaker in the gear menu for the second, then retry on your phone. |
