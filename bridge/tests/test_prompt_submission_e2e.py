@@ -97,8 +97,14 @@ def notice_rows(harness, prompt, text, width):
 
 def run_remote_keys(entered):
     """Record what the terminal received while stepping through an approval."""
+    screen = []
+
     def draw(*lines):
+        screen[:] = lines
         os.write(1, ('\x1b[2J\x1b[H' + '\r\n'.join(lines)).encode())
+
+    # A terminal program draws again when the viewer resizes its window.
+    signal.signal(signal.SIGWINCH, lambda *_: draw(*screen))
 
     def receive(expected, result):
         received = b''.join(os.read(0, 1) for _ in expected)
@@ -136,7 +142,13 @@ def run_editor(harness, state, width, entered):
     status_row = 0
     static_line = None
 
+    shown = ['', False]
+
     def show(text='', *, agy_log_selected=False):
+        nonlocal width, border
+        shown[:] = [text, agy_log_selected]
+        width = os.get_terminal_size(1).columns
+        border = '─' * width
         selected = text if text in COMMANDS[harness] else None
         if harness == 'claude' and text == '/lo':
             selected = '/login'
@@ -277,6 +289,7 @@ def run_editor(harness, state, width, entered):
                 next_tick = max(next_tick + period, time.monotonic())
         return os.read(0, 1)
 
+    signal.signal(signal.SIGWINCH, lambda *_: show(shown[0], agy_log_selected=shown[1]))
     while True:
         first = read_input()
         if not first:
@@ -502,7 +515,7 @@ class FixturePaneResolver:
         assert view is not None and view.pane == pane_id
         return dict(session=bridge.config.session, pane_id=pane_id, incarnation=bridge._incarnation,
                     identity=[str(view.socket), view.server, view.pane, view.process],
-                    height=bridge.panes[pane_id].height)
+                    height=bridge.panes[pane_id].height, width=bridge.panes[pane_id].width)
 
     @contextlib.contextmanager
     def admission(self, row, deadline):
