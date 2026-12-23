@@ -4441,6 +4441,11 @@ async def _recorded_pdf_region_grant(request, store, token, expected=None):
         raise PreviewUnavailable("reference_expired") from None
     if store.media_context(token) is not grant:
         raise PreviewUnavailable("reference_expired")
+    if expected is not None:
+        # The PDF may have been saved again while the conversation was checked.
+        with open_file(grant.path) as (_, info):
+            if media_signature(info) != grant.signature:
+                raise PreviewUnavailable("preview_changed")
     return grant
 
 
@@ -7613,7 +7618,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
-    "conversation_motion.js",
+    "conversation_motion.js", "conversation_pdf_region.js",
     "conversation_steps.js", "conversation_steps.css",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
     "conversation_document_quote.js",

@@ -259,3 +259,28 @@ def test_macos_draws_the_page_the_right_way_up(rotate, size, corner):
         assert image.getpixel((size[0] // 2, size[1] // 2)) == (255, 255, 255)
     with pytest.raises(PreviewUnavailable, match="pdf_page_out_of_range"):
         backend._run_pdf_note_renderer(small_pdf(), 2)
+
+
+@pytest.mark.parametrize("question", ["version", "page"])
+def test_a_pdf_saved_again_during_the_last_conversation_check_is_refused(fixture, drawn, monkeypatch, question):
+    """The answer decides whether notes made on the earlier version are sent."""
+    transcript, bound, pdf = fixture
+    store, ref = issued(transcript, bound, pdf)
+    media = store.read(ref, bound, local_recorded_pdf=True)["media"]
+    version = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    monkeypatch.setattr(backend, "local_recorded_pdf_request", lambda request: True)
+    checks = []
+
+    async def bound_row(request, name, *, not_before):
+        checks.append(name)
+        if len(checks) == 2:
+            pdf.write_bytes(b"%PDF-1.4\nsaved again")
+        return bound
+    monkeypatch.setattr(backend, "conversation_bound_row", bound_row)
+
+    async def check():
+        async with served(store) as ask:
+            body = {"pdf_version": version} if question == "version" else {"pdf_page": 1}
+            assert await ask({"media": media, **body}) == (400, {"ok": False, "error": "preview_changed"})
+    asyncio.run(check())
+    assert len(checks) == 2

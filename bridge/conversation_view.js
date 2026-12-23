@@ -162,7 +162,7 @@
       return storage.getItem(PDF_PIN_KEY)===saved;
     }catch(_){return false;}
   }
-  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
+  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false,canStagePdfRegions=()=>false}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -1145,10 +1145,23 @@
       paintStatus();
       paintActivity();
     }
+    // PDF notes belong to this conversation's terminal while its page is in view.
+    function capturePdfEditOwner(){
+      const owner=getContext()||{},name=agent,key=contextKey,pane=owner.terminalPaneId;
+      if(!opened||!presented||document.hidden||!name||!key||owner.name!==name||
+         owner.isRemote===true||typeof pane!=='string'||!pane||fingerprint(owner)!==key)return null;
+      return ()=>{
+        const current=getContext()||{};
+        return opened&&presented&&!document.hidden&&agent===name&&contextKey===key&&
+          current.name===name&&current.isRemote!==true&&current.terminalPaneId===pane&&fingerprint(current)===key;
+      };
+    }
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
     },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+      capturePdfEditOwner,conversationKey:()=>contextKey,
+      canStagePdfRegions:()=>canStagePdfRegions(agent),
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
       onDocumentReference:onReference?(value,clearSelection,options)=>{
         const owner=agent,key=contextKey,pdfViewIsCurrent=options?.pdfViewIsCurrent;

@@ -114,37 +114,63 @@
         comment.placeholder=message?'Add a comment (optional)':'Add an instruction';comment.value=note.comment||'';
         comment.oninput=()=>{
           if(!row.isConnected||!reference?.quotes)return;
-          const prior=reference.quotes[index],updated={...prior,comment:comment.value};
-          if(bundleBytes!==null){
-            const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
-            if(size>BUNDLE_DRAFT_BYTES){
-              comment.value=prior.comment||'';onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return;
-            }
-            bundleBytes=size;
-          }
-          reference={...reference,quotes:reference.quotes.map((value,i)=>i===index?updated:value)};
-          version++;updateNoteDelivery();onChange();
+          if(!setComment(index,comment.value))comment.value=reference.quotes[index].comment||'';
         };
         const close=remove.cloneNode(true);if(message)close.title='Remove quote';
         close.setAttribute('aria-label',(message?'Remove quote ':'Remove document note ')+(index+1));
         close.onclick=()=>{
           if(!row.isConnected||!reference?.quotes)return;
-          const remaining=reference.quotes.filter((_,i)=>i!==index);
-          if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
-          if(!remaining.length)clear();
-          else if(message&&remaining.length===1&&!remaining[0].comment)showSingle(remaining[0]);
-          else{reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();onChange();}
-          input.focus({preventScroll:true});
+          removeNote(index);input.focus({preventScroll:true});
         };
-        row.append(title,excerpt,comment,close);return row;
+        row.append(title,excerpt,comment,close);
+        if(note.pdfRegionProof){
+          // Its number and comment are on the page; here it is one short chip.
+          const chip=document.createElement('button');chip.type='button';chip.className='conversation-reply-chip';
+          chip.textContent=(index+1)+' · '+(note.heading?.startsWith('PDF area')?note.heading.split(' · ').slice(0,2).join(' · '):note.text);
+          chip.title=note.text+'\n'+(note.comment||'');chip.setAttribute('aria-label','Open document note '+(index+1));
+          chip.onclick=()=>{
+            // Without its page in view, the note opens in place.
+            if(!root.OrreryPdfRegionNote?.openNote?.(note.pdfRegionProof)){row.classList.toggle('conversation-reply-note-chip');size();}
+          };
+          row.classList.add('conversation-reply-note-chip');row.prepend(chip);
+        }
+        return row;
       }));
+    }
+    function removeNote(index){
+      const remaining=reference.quotes.filter((_,i)=>i!==index);
+      if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
+      if(!remaining.length){clear();return;}
+      if(reference.kind==='text'&&remaining.length===1&&!remaining[0].comment){showSingle(remaining[0]);return;}
+      reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();showMarks();onChange();
+    }
+    function setComment(index,value){
+      const prior=reference.quotes[index],updated={...prior,comment:value};
+      if(bundleBytes!==null){
+        const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
+        if(size>BUNDLE_DRAFT_BYTES){
+          onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return false;
+        }
+        bundleBytes=size;
+      }
+      reference={...reference,quotes:reference.quotes.map((note,i)=>i===index?updated:note)};
+      version++;updateNoteDelivery();showMarks();onChange();
+      return true;
+    }
+    // The PDF pages show these notes where they belong and change them only through here.
+    function showMarks(){
+      const at=proof=>reference?.quotes?.findIndex(note=>note.pdfRegionProof===proof)??-1;
+      root.OrreryPdfRegionNote?.syncNotes?.(reference?.quotes||[],{
+        setComment(proof,value){const index=at(proof);if(index<0||!setComment(index,value))return false;repaint();size();return true;},
+        remove(proof){const index=at(proof);if(index>=0)removeNote(index);},
+      });
     }
     function clear(){
       const hadNotes=Boolean(reference?.quotes);
       if(reference)version++;
       reference=target=bundleBytes=null;card.hidden=true;label.textContent=quote.textContent='';
       edit.value='';label.removeAttribute('title');host.classList.remove('has-conversation-reference');
-      if(hadNotes)repaint();
+      if(hadNotes){repaint();showMarks();}
       size();
       if(hadNotes)onChange();
     }
@@ -206,7 +232,7 @@
       }
       beforeFocus?.();
       reference=next;target=selected;bundleBytes=bytes;version++;card.hidden=false;
-      host.classList.add('has-conversation-reference');repaint();updateNoteDelivery();size();
+      host.classList.add('has-conversation-reference');repaint();updateNoteDelivery();size();showMarks();
       if(bundle)card.scrollTop=card.scrollHeight;
       onChange();
       return true;
@@ -283,9 +309,20 @@
       const lines=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
       return title+'\n'+provenance+'\n'+lines;
     }
-    const publicNote=({documentToken,...value})=>value;
+    const publicNote=({documentToken,pdfRegionProof,...value})=>value;
+    function capturePdfRegionPreflight(){
+      const draft=reference,notes=draft?.quotes||(draft?.kind==='document'?[draft]:[]);
+      if(!notes.some(note=>Object.hasOwn(note,'pdfRegionProof')))return null;
+      return async(ownsDraft,{signal}={})=>{
+        const valid=()=>reference===draft&&typeof ownsDraft==='function'&&ownsDraft()===true;
+        const verify=root.OrreryPdfRegionNote?.verifyForSend;
+        if(typeof verify!=='function'||!valid()||signal?.aborted)return false;
+        try{return await verify(notes,valid,{signal})===true&&valid()&&!signal?.aborted;}
+        catch(_){return false;}
+      };
+    }
     input.addEventListener?.('input',updateNoteDelivery);
-    return Object.freeze({add,guard,compose,clear,get version(){return version;},
+    return Object.freeze({add,guard,compose,clear,capturePdfRegionPreflight,get version(){return version;},
       get document(){
         if(reference?.kind!=='document')return null;
         return reference.quotes?{...reference,quotes:reference.quotes.map(publicNote)}:publicNote(reference);

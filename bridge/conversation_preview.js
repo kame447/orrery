@@ -3,11 +3,18 @@
 (function(root){
   'use strict';
   const MAX_TEXT=131072,INLINE_MARGIN=200;
+  function fixedRecordedPdfMedia(token,media){
+    return typeof token==='string'&&/^[A-Za-z0-9_-]{32}$/.test(token)&&media?.mime==='application/pdf'&&
+      media.url==='/telemetry/conversation/markdown-media?media='+token;
+  }
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
-    onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn()}){
+    onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn(),capturePdfEditOwner=null,
+    conversationKey=null,
+    canStagePdfRegions=()=>false}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
-    let linkRequest=null,nativePreview=null,quoteRequest=null;
+    let noticeTimer=0;
+    let linkRequest=null,nativePreview=null,quoteRequest=null,pdfRegionPicker=null;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
     const fileLabel=(tag,cls,text)=>{const el=create(tag,cls,text);el.dataset.demoPath='';return el;};
@@ -22,6 +29,7 @@
       close:'<path d="m3.5 3.5 9 9"/><path d="m12.5 3.5-9 9"/>',
       fit:'<path d="M6 2.5V6H2.5"/><path d="M10 2.5V6h3.5"/><path d="M13.5 10H10v3.5"/><path d="M2.5 10H6v3.5"/>',
       actual:'<path d="m2.5 6.8 1.7-1.3v5.5"/><path d="M8 7.2v.01"/><path d="M8 10.2v.01"/><path d="m11.3 6.8 1.7-1.3v5.5"/>',
+      edit:'<path d="m3 11-1 3 3-1 8.5-8.5-2-2z"/><path d="m10 4 2 2"/>',
     };
     const svgIcon=icon=>{
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -32,7 +40,7 @@
     // The preview's heading buttons are the shared instrument keys. Icons
     // come from the bundle; fit/actual are local lightbox glyphs that have no
     // bundle twin.
-    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close',pin:'pin'};
+    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close',pin:'pin',edit:'edit'};
     const iconButton=(cls,icon,name,action)=>{
       const el=create('button','oc-btn oc-btn--standard oc-btn--m conversation-preview-icon '+cls,'');
       el.type='button';el.addEventListener('click',action);
@@ -103,7 +111,8 @@
       for(const entry of inlineEntries()){
         if(value)observeEntry(entry);else if(entry.request||entry.embed)release(entry);
       }
-      if(!value)closePdfFullscreen();
+      if(!value){closePdfFullscreen();pdfRegionPicker?.pause();}
+      else pdfRegionPicker?.resume();
       schedule();
     }
     function pngUrl(data){
@@ -284,7 +293,8 @@
     }
     function cancel(){
       generation++;closePdfFullscreen();request?.abort();request=null;
-      host.classList.remove('conversation-preview-pdf');
+      pdfRegionPicker?.dispose();pdfRegionPicker=null;
+      host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
       linkRequest?.abort();linkRequest=null;
       quoteRequest?.abort();quoteRequest=null;
       if(nativePreview){
@@ -481,11 +491,71 @@
       return anchor?.selectionOmitted?{page:anchor.page,text}:null;
     }
 
-    function attachPdfNote(ref,token,viewer,body,actions,closeButton){
+    function recordedFixedPdf(ref,data,mediaToken,media){
+      if(ref.note||ref.media||ref.path||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{32}$/u.test(ref.id)||
+         !fixedRecordedPdfMedia(mediaToken,media)||typeof data.label!=='string'||
+         !/^[^/\\\x00-\x1f\x7f]{1,155}\.pdf$/iu.test(data.label))return null;
+      return Object.freeze({media:mediaToken,label:data.label,url:media.url});
+    }
+    /* Edit shows the saved PDF's pages beside the conversation. Selecting text or
+       drawing an area adds a quote with its comment to the existing reply box. */
+    function attachRecordedPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton){
+      if(!onDocumentReference||!canAddDocumentNotes())return;
+      const documentToken=draftKey&&root.OrreryPdfRegionNote?.documentToken?.(draftKey)||Symbol('recorded-pdf-view');
+      const current=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
+        viewer.getAttribute('src')?.split('#',1)[0]===fixed.url&&!host.hidden&&visible&&canAddDocumentNotes();
+      const form=create('section','conversation-preview-notice conversation-pdf-edit');form.hidden=true;
+      form.setAttribute('aria-label','Edit this PDF');form.tabIndex=-1;
+      const region=root.OrreryPdfRegionNote;let ownerCurrent=null;
+      const regionCurrent=()=>typeof ownerCurrent==='function'&&ownerCurrent()===true&&current();
+      const page=create('input','conversation-reply-edit');
+      page.type='number';page.min='1';page.max='9999';page.step='1';page.value='1';
+      page.setAttribute('aria-label','PDF page');page.title='Go to page';
+      const count=create('span','conversation-pdf-page-count',''),pager=create('div','conversation-pdf-region-pageno');
+      pager.append(page,count);
+      const wanted=()=>/^[1-9]\d{0,3}$/u.test(page.value)?Number(page.value):null;
+      let controller=null;
+      const unavailable=create('p','','PDF notes are not available right now. Close Edit PDF and open it again.');
+      // Pages load on the first Edit; opening a PDF only shows it.
+      function prepare(){
+        ownerCurrent=capturePdfEditOwner?.();
+        if(canStagePdfRegions()!==true||typeof region?.mount!=='function'||!regionCurrent()){form.replaceChildren(unavailable);return;}
+        form.replaceChildren();
+        controller=pdfRegionPicker=region.mount({form,source,note:{media:fixed.media},pager,draftKey,
+          referenceLabel:fixed.label,getPage:wanted,fill:true,
+          onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
+          onPages:number=>{count.textContent='/ '+number;},
+          isCurrent:regionCurrent,regionSendReady:true,
+          stage:value=>onDocumentReference({...value,path:fixed.label,documentToken},()=>{},
+            {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):regionCurrent})});
+      }
+      page.addEventListener('change',()=>controller?.goTo(wanted()));
+      function toggle(open=form.hidden){
+        if(!current())return;
+        form.hidden=!open;
+        host.toggleAttribute('data-pdf-pages',open);
+        host.classList.toggle('conversation-preview-document',form.hidden);
+        edit.setAttribute('aria-pressed',String(!form.hidden));
+        if(form.hidden){controller?.hide();return;}
+        if(!controller)prepare();
+        form.focus({preventScroll:true});void controller?.show();
+      }
+      const edit=iconButton('conversation-preview-add-pdf-note','edit','Add notes',()=>toggle());
+      edit.setAttribute('aria-pressed','false');
+      for(const type of ['pointerdown','mousedown','keydown','keyup'])
+        form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
+      host.classList.add('conversation-preview-document');
+      body.insertBefore(form,viewer);actions.insertBefore(edit,closeButton);
+      // A note left unfinished on this PDF is shown again.
+      if(region?.hasDraft?.(draftKey))toggle(true);
+    }
+
+    function attachPdfNote(ref,draftKey,location,token,viewer,body,actions,closeButton){
       const target=ref.note?.target,parse=root.OrreryDocumentQuote?.parsePdfNoteAnchor;
       if(!onDocumentReference||!canAddDocumentNotes()||!ref.note?.document||
         ref.note.wiki===false||!parse?.('1',target))return;
-      const documentToken=Symbol('pdf-note-view'),resource=viewer.src.split('#',1)[0];
+      const documentToken=draftKey&&root.OrreryPdfRegionNote?.documentToken?.(draftKey)||Symbol('pdf-note-view'),
+        resource=viewer.src.split('#',1)[0];
       const viewerCurrent=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
         viewer.hasAttribute('src')&&viewer.src.split('#',1)[0]===resource&&
         !host.hidden&&visible&&canAddDocumentNotes();
@@ -511,6 +581,7 @@
         if(!viewerCurrent())return;
         form.hidden=!form.hidden;show.setAttribute('aria-expanded',String(!form.hidden));
         if(!form.hidden)link.focus({preventScroll:true});
+        else pdfRegionPicker?.dismiss();
       });
       show.setAttribute('aria-expanded','false');
       for(const type of ['pointerdown','mousedown','keydown','keyup'])
@@ -528,7 +599,14 @@
           'Write the instruction in the document note next to the send box.';
       });
       form.append(link,quote,hint,add,status);
+      const region=root.OrreryPdfRegionNote;
+      if(canStagePdfRegions()===true&&typeof region?.mount==='function')
+        pdfRegionPicker=region.mount({form,source,note:ref.note,draftKey,location,getPage:()=>parse(link.value,target)?.page,
+          isCurrent:viewerCurrent,regionSendReady:true,
+          stage:value=>onDocumentReference({...value,path:target,documentToken},()=>{},
+            {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):viewerCurrent})});
       body.insertBefore(form,viewer);actions.insertBefore(show,closeButton);
+      if(pdfRegionPicker&&region.hasDraft(draftKey)){show.click();void pdfRegionPicker.show();}
     }
 
     async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null}={}){
@@ -540,6 +618,8 @@
       if((ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path))&&await source.openHtml?.(ref))return;
       if(!follow&&!saved)noteHistory.length=0;
       onBeforeOpen(ref);cancel();current=null;selected=ref;markSelected();const token=generation;
+      // Whose PDF this is, taken before another conversation can take the view.
+      const conversation=conversationKey?.()||null;
       const openingPdf=/\.pdf$/i.test(ref.note?.target||ref.label);
       let isMarkdown=!openingPdf&&(Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label)));
       host.classList.toggle('conversation-preview-pdf',openingPdf);
@@ -561,13 +641,24 @@
         reply.addEventListener('pointerdown',event=>event.preventDefault());
         actions.insertBefore(reply,closeButton);
       }
-      const notice=create('div','conversation-preview-notice',ref.path||ref.media||ref.note?'':ref.input_image?'Recorded input image':'Current file · may differ from the recorded edit');
+      const currentPdfNotice=openingPdf&&!ref.path&&!ref.media&&!ref.note&&!ref.input_image;
+      const notice=create('div','conversation-preview-notice',currentPdfNotice?
+        'Current saved PDF · may differ from when it was shown.':
+        ref.path||ref.media||ref.note?'':ref.input_image?'Recorded input image':'Current file · may differ from the recorded edit');
+      if(currentPdfNotice){notice.title='This preview opens the saved PDF, not a historical snapshot.';notice.classList.add('conversation-preview-current-pdf');}
       const body=create('div','conversation-preview-content','Loading preview…');body.tabIndex=0;
       host.replaceChildren(head,notice,body);closeButton.focus();
       function addReveal(){
         const reveal=iconButton('conversation-reveal','reveal','Reveal in file manager',async()=>{
           reveal.disabled=true;
-          try{if(ref.path)await source.revealPath(ref.path);else await source.reference(ref.id,{reveal:true});if(token===generation)notice.textContent='Selected in file manager';}
+          try{
+            if(ref.path)await source.revealPath(ref.path);else await source.reference(ref.id,{reveal:true});
+            if(token===generation){
+              notice.textContent='Selected in file manager';notice.classList.remove('conversation-preview-current-pdf');
+              clearTimeout(noticeTimer);
+              noticeTimer=setTimeout(()=>{if(notice.textContent==='Selected in file manager')notice.textContent='';},4000);
+            }
+          }
           catch(error){if(token===generation)notice.textContent=error.message;}
           finally{reveal.disabled=false;}
         });
@@ -659,13 +750,22 @@
           const viewer=pdf?documentView.mediaElement('pdf',name):documentView.mediaElement('video',name);
           const page=pdf&&/^page=[1-9]\d{0,8}$/.test(heading)?'#'+heading:'';
           viewer.addEventListener('error',()=>{
-            if(token===generation)body.textContent='Media playback unavailable.';
+            if(token===generation){
+              pdfRegionPicker?.dispose();pdfRegionPicker=null;
+              body.textContent='Media playback unavailable.';
+            }
           });
           nativePreview=viewer;viewer.src=media.url+page;body.appendChild(viewer);
           if(pdf)actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen PDF',
             ()=>openPdfFullscreen(viewer,name)),closeButton);
           if(pdf&&media.mime==='application/pdf'){
-            attachPdfNote(ref,token,viewer,body,actions,closeButton);
+            const fixed=recordedFixedPdf(ref,data,mediaToken,media);
+            // Unfinished notes belong to this conversation and this file.
+            const draftKey=conversation&&typeof data.location==='string'&&data.location?
+              JSON.stringify([conversation,data.location]):null;
+            if(fixed&&canStagePdfRegions()===true)
+              attachRecordedPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
+            else attachPdfNote(ref,draftKey,data.location,token,viewer,body,actions,closeButton);
             const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
             if(pin){
               const control=iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin.click);
