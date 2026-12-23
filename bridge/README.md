@@ -273,9 +273,10 @@ Telemetry API extension, not local transcript discovery.
 
 `GET /telemetry/conversation/preview?ref=<id>` and JSON
 `POST /telemetry/conversation/reveal` with only `{"ref":"<id>"}` accept no path.
-References expire after 15 minutes, are capped at 4096 and are revalidated
-against the live binding, pinned transcript inode and original record digest
-for every read. Browser input cannot register a reference or broaden a root.
+References do not expire with time. At most 16384 are kept, the oldest dropped
+first, and each is revalidated against the live binding, pinned transcript
+inode and original record digest for every read. Browser input cannot register
+a reference or broaden a root.
 
 `POST /telemetry/conversation/markdown-note` with `pdf_page` returns one page of a
 PDF the preview may already open, as a PNG with the SHA-256 of the file
