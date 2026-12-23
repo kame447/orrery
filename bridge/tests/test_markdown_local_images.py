@@ -247,6 +247,28 @@ def scroll_through(js, wait):
         wait(f"document.querySelectorAll('.conversation-preview-markdown [data-document-embed] img')[{index}].getBoundingClientRect().height>200")
 
 
+def test_closing_a_picture_returns_to_its_place_in_the_document(cockpit, tmp_path, monkeypatch):
+    js, wait, client = long_document(cockpit, tmp_path, monkeypatch)
+    scroll_through(js, wait)
+    js(NOTE + ".scrollIntoView()")
+    wait("document.querySelector('img[alt=\"Chart 9\"]').getBoundingClientRect().height>200")
+    place = js(f"{NOTE}.getBoundingClientRect().top")
+    for close in ('button', 'Escape'):
+        js("document.querySelector('img[alt=\"Chart 9\"]').click()")
+        wait("document.querySelector('.conversation-preview-image')?.naturalWidth===600")
+        assert not js("Boolean(document.querySelector('.conversation-preview-back'))")
+        if close == 'button':
+            js("document.querySelector('.conversation-preview-close').click()")
+        else:
+            for kind in ('keyDown', 'keyUp'):
+                client.call('Input.dispatchKeyEvent', type=kind, key='Escape', code='Escape', windowsVirtualKeyCode=27)
+        wait("Boolean(document.querySelector('.conversation-preview-markdown'))")
+        wait("document.querySelector('img[alt=\"Chart 9\"]')?.getBoundingClientRect().height>200")
+        assert abs(js(f"{NOTE}.getBoundingClientRect().top") - place) <= 1
+    js("document.querySelector('.conversation-preview-close').click()")
+    assert js("document.querySelector('.conversation-preview').hidden")
+
+
 def test_pictures_leaving_and_entering_do_not_move_the_document(cockpit, tmp_path, monkeypatch):
     js, wait, _ = long_document(cockpit, tmp_path, monkeypatch)
     scroll_through(js, wait)
