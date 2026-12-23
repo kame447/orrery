@@ -1160,8 +1160,8 @@
   #voiceFacts strong{color:var(--amber);font-weight:500}
   #voiceFacts div+div{margin-top:7px}
   /* Only the controls share the footer row. Notices and setup keep the full width. */
-  .prompt-footer:has(#voiceDock:not([hidden])){flex-wrap:wrap;container-type:inline-size}
-  .prompt-footer:has(#voiceDock:not([hidden])) .prompt-meta{flex:1 1 0;max-width:max-content;min-width:42px}
+  .prompt-footer:has(#voiceDock:not([data-off])){flex-wrap:wrap;container-type:inline-size}
+  .prompt-footer:has(#voiceDock:not([data-off])) .prompt-meta{flex:1 1 0;max-width:max-content;min-width:42px}
   #voiceDock:not([hidden]),#voiceSession:not([hidden]){display:contents}
   #voiceDock{color:var(--amber);font:13px var(--rail-sans)}
   #voiceSetup,#voiceDetails,#voiceCaption{order:2;flex:1 0 100%}
@@ -1282,13 +1282,13 @@
   #voiceFold svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
   .prompt-card:has(#voiceDock[data-folded]) #promptInput:placeholder-shown:not(:focus){
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
-  .prompt-footer:has(#voiceDock:not([hidden])) #voiceStart{display:none}
+  .prompt-footer:has(#voiceDock:not([data-off])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
   /* The hidden actions also hold the expand button. Keep its room (button, margin
      and gap) so Stop stays where it is. */
-  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand:not([hidden])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
+  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
-    #voiceDock:not([hidden]):has(#voiceSession:not([hidden])) + .prompt-send-actions{margin-left:0}
+    #voiceDock:not([hidden]):has(#voiceSession:not([data-off])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
     .prompt-card:has(#voiceDock[data-folded]){animation:voice-fold-in 180ms ease-out}
