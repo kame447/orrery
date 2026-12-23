@@ -74,11 +74,13 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   ctx.window=ctx;
   for(const name of names.slice(0,-1))vm.runInContext(sources[name],ctx);
   const start=sources[names[4]].indexOf('    const preview=root.OrreryConversationPreview?.mount');
-  const end=sources[names[4]].indexOf('    const stopPathLinks=',start);
+  // The pinned PDF row follows the mount and needs the whole Reader.
+  const end=sources[names[4]].indexOf('    const pinRow=',start);
   assert(start>=0&&end>start);
   const {preview,reply}=vm.runInContext('(()=>{'+
     'const root=window,agent="Fixture",contextKey=binding,source=db,el=()=>host;'+
     'const layoutChanged=()=>{},expand=()=>{},onActivate=()=>{},changeTail=fn=>fn();'+
+    'const pinRequest=null,pdfPinAction=()=>null,capturePdfEditOwner=()=>null,canStagePdfRegions=()=>false;'+
     'const getContext=()=>binding,fingerprint=value=>value,canAddDocumentNotes=()=>local;'+
     'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane,canStageNoteBundle:()=>canBundle});'+
     'const onReference=(value,focus,options)=>reply.add(value,focus,options);'+

@@ -346,8 +346,8 @@ def test_recorded_chips_open_inert_split_preview_without_resizing(cockpit):
         references:[{id:'A'.repeat(32),label:'sample.txt',kind:'file'}],diff:'--- a/sample.txt\\n+++ b/sample.txt\\n@@\\n-old\\n+new',
         diff_status:'Recorded edit request · outcome unconfirmed'}],before:'file:0',after:'file:1',has_older:false});
       conversationView.close();conversationView.open();packets.length=0;""")
-    wait("document.querySelector('.conversation-file')!==null")
-    js("document.querySelector('.conversation-file').click()")
+    wait("document.querySelector('.conversation-events .conversation-file')!==null")
+    js("document.querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')!==null")
     assert js("document.querySelector('.screen').classList.contains('conversation-full')")
     assert js("document.querySelector('.conversation-preview-text').textContent.startsWith('<img')")
@@ -369,8 +369,8 @@ def test_preview_request_cancels_and_cannot_restore_after_close(cockpit):
       OrreryConversationSource.Source.prototype.reference=(ref,options)=>{previewSignal=options.signal;return new Promise(resolve=>finishPreview=resolve)};
       OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'ref',kind:'tool',role:'assistant',text:'view_image',references:[{id:'B'.repeat(32),label:'plot.png',kind:'image'}]}],has_older:false});
       conversationView.close();conversationView.open();""")
-    wait("document.querySelector('.conversation-file')!==null")
-    js("document.querySelector('.conversation-file').click();conversationView.close()")
+    wait("document.querySelector('.conversation-events .conversation-file')!==null")
+    js("document.querySelector('.conversation-events .conversation-file').click();conversationView.close()")
     assert js("previewSignal.aborted")
     js("finishPreview({kind:'text',text:'STALE_CONTENT'})")
     time.sleep(.1)
@@ -391,8 +391,8 @@ def test_snapshot_change_keeps_open_preview(cockpit, change):
       });
       OrreryConversationSource.Source.prototype.reference=async()=>({ok:true,kind:'text',text:'Generated preview'});
       conversationView.close();conversationView.open();""")
-    wait("!!document.querySelector('.conversation-file')")
-    js("document.querySelector('.conversation-file').click()")
+    wait("!!document.querySelector('.conversation-events .conversation-file')")
+    js("document.querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')?.textContent==='Generated preview'")
     js("window.openPreviewText=document.querySelector('.conversation-preview-text')")
     first = "document.querySelector('[data-event-id=snapshot-0]')"
@@ -625,7 +625,7 @@ def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit
     js("promptInput.focus();promptInput.value='split fixture prompt';promptInput.dispatchEvent(new Event('input'));promptSend.click()")
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
     assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==['%901']
-    js("document.querySelector('.split-cell .split-history-toggle').click();document.querySelectorAll('.split-cell')[1].querySelector('.conversation-file').click()")
+    js("document.querySelector('.split-cell .split-history-toggle').click();document.querySelectorAll('.split-cell')[1].querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelectorAll('.split-cell')[1].querySelector('.conversation-preview-text')!==null")
     assert js('promptTarget.textContent')==names[1]
     assert js("document.querySelector('.screen').classList.contains('conversation-open')")==False
@@ -848,7 +848,7 @@ def test_default_reader_full_closes_preview_when_restoring_side_panel(cockpit):
       OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Generated preview'});
       openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901);""")
     wait('!!document.querySelector(".screen.conversation-full .conversation-file")')
-    js('document.querySelector(".conversation-file").click()')
+    js('document.querySelector(".conversation-events .conversation-file").click()')
     wait('!!document.querySelector(".conversation-preview-text")')
     js('document.querySelector(".scr-head .conversation-expand").click()')
     assert js('!!document.querySelector(".screen.conversation-open:not(.conversation-full)")')
@@ -930,8 +930,8 @@ def test_submitted_prompt_returns_from_preview_to_history(cockpit):
     js("""conversationView.close();OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Generated preview'});
       OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'file-event',kind:'text',role:'assistant',text:'Generated event',references:[{id:'A'.repeat(32),label:'example.py',kind:'file'}]}],before:null,after:'fixture:1',has_older:false});
       conversationView.open();""")
-    wait("document.querySelector('.conversation-file')!==null")
-    js("document.querySelector('.conversation-file').click()")
+    wait("document.querySelector('.conversation-events .conversation-file')!==null")
+    js("document.querySelector('.conversation-events .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')!==null")
     js("promptInput.value='Generated prompt from preview';sendPrompt()")
     wait("document.querySelector('.conversation-preview').hidden")

@@ -99,11 +99,7 @@ def test_voice_display(cockpit, request):
         assert "Fixture Person quoted" in js("copyRow('[data-event-id=\"2\"]')")
 
 
-def start_voice(cockpit):
-    js, wait, _, _, _ = cockpit
-    open_agents_fixture(cockpit, {"Example": "codex"}, reader_enabled=False)
-    js("openFixtureAgent('Example');finishAgentAttach('Example',1)")
-    js("""window.AudioContext=class{
+VOICE_STUBS = """window.AudioContext=class{
   audioWorklet={addModule:async()=>{}};
   async resume(){} async close(){}
   createMediaStreamSource(){return {connect(){}}}
@@ -140,7 +136,14 @@ window.WebSocket=class extends NativeSocket{
    return ws;
  }
 };
-captureComposerTarget=()=>({session:'Example',incarnation:'fixture'});
+"""
+
+
+def start_voice(cockpit):
+    js, wait, _, _, _ = cockpit
+    open_agents_fixture(cockpit, {"Example": "codex"}, reader_enabled=False)
+    js("openFixtureAgent('Example');finishAgentAttach('Example',1)")
+    js(VOICE_STUBS + """captureComposerTarget=()=>({session:'Example',incarnation:'fixture'});
 currentAgentNamed=()=>({name:'Example',program:'codex',provider:'local',running:true});
 document.getElementById('voiceStart').click();""")
     wait("typeof finishStartup==='function'")
