@@ -441,7 +441,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kame447/orrery-telemetry
-          ref: cead570f7495d1174efd7d79cdb04ddaf9671be0
+          ref: 6d995dd2d52bcf66f44616e0f100a02c4923aece
           sparse-checkout: bin/lib/pane_submission_core.py
           sparse-checkout-cone-mode: false
           persist-credentials: false

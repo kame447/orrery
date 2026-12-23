@@ -637,6 +637,26 @@ assert.equal(pendingEl.children.length, outcome === 'accepted' ? 0 : 1);
 """)
 
 
+@pytest.mark.parametrize("recorded", ["the send itself", "something else"])
+def test_record_before_ack_is_matched_beside_an_older_unrecorded_send(recorded):
+    run_reader(f"const same = {str(recorded == 'the send itself').lower()};" + """
+const second = 'This is the follow-up';
+const attempt = {name: 'Fixture', attemptId: 'attempt', text: second};
+advance(20);
+send('first', 'This is the first message', 20);
+advance(100);
+// Both notices carry the time SEND was pressed, as the composer sends them.
+const at = Date.now();
+promptEvents.get('oc:prompt-sending')({detail: {...attempt, startedAt: at}});
+advance(50);
+const text = same ? second : 'A different conversation turn';
+events.set('E1', userEvent('E1', text, 150));
+record('E1', text, 150);
+promptEvents.get('oc:prompt-submitted')({detail: {...attempt, id: 'second', submittedAt: at, broadcastCount: 1}});
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), same ? ['first'] : ['first', 'second']);
+""")
+
+
 def test_invalid_cursor_recovery_cannot_switch_native_recording():
     run_reader("""
 (async () => {

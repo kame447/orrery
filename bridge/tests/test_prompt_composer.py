@@ -565,8 +565,11 @@ def test_expanded_composer_respects_a_short_viewport(cockpit):
         {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
     js(r"promptInput.value='Fixture line\n'.repeat(30);promptInput.dispatchEvent(new Event('input'));document.getElementById('promptExpand').click()")
     wait("document.getElementById('promptExpand').getAttribute('aria-expanded')==='true'")
+    tall = js("document.getElementById('promptResizeHandle').getAttribute('aria-valuemax')")
     client.call('Emulation.setDeviceMetricsOverride', width=1000, height=480, deviceScaleFactor=1, mobile=False)
-    wait("promptInput.clientHeight<=Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax'))")
+    # The box already fits the tall window's limit, so wait for the short window's limit first.
+    wait("(max=>max<" + tall + "&&promptInput.clientHeight<=max)"
+         "(Number(document.getElementById('promptResizeHandle').getAttribute('aria-valuemax')))")
     assert js("""(()=>{
       const host=promptInput.closest('.promptbar'),stage=document.querySelector('.termstage');
       const screen=host.closest('.screen');

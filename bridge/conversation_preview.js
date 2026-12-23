@@ -534,7 +534,6 @@
         if(!current())return;
         form.hidden=!open;
         host.toggleAttribute('data-pdf-pages',open);
-        host.classList.toggle('conversation-preview-document',form.hidden);
         edit.setAttribute('aria-pressed',String(!form.hidden));
         if(form.hidden){controller?.hide();return;}
         if(!controller)prepare();
