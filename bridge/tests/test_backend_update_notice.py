@@ -341,6 +341,27 @@ def test_a_pdf_note_being_written_holds_the_reload_until_it_is_gone(pdf_edit):
     wait_for_reload(js)
 
 
+def test_a_pdf_note_put_away_with_its_pdf_holds_the_reload_too(pdf_edit):
+    js, wait, _, drag, _ = pdf_edit
+    drag(1, (800, 1300), (4700, 1300))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{EDITOR}.querySelector('textarea').value='Half written'")
+    js("document.querySelector('.conversation-preview-close').click();"
+       "window.samePage=true;noteBackendBoot('boot-1');noteBackendBoot('boot-2');noteBackendBoot('boot-2')")
+    time.sleep(.3)
+    assert js("[window.samePage,backendUpdate.dataset.state,backendUpdateText.textContent]") == [
+        True, 'waiting', 'Cockpit updated · reloads after you send or remove the PDF note in paper.pdf']
+    # A long name is cut short; it does not make the page wider than the window.
+    js("showBackendUpdate('waiting','paper-'.repeat(200))")
+    assert js('document.documentElement.scrollWidth<=innerWidth')
+    # Opening that PDF again brings the note back; cancelling it lets the page reload.
+    js("document.querySelector('.conversation-files .conversation-file').click()")
+    wait("document.querySelector('.conversation-pdf-region-editor')?.hidden===false")
+    assert js(f"{EDITOR}.querySelector('textarea').value") == 'Half written'
+    js(f"{EDITOR}.querySelector('.conversation-pdf-region-cancel-note').click();noteBackendBoot('boot-2')")
+    wait_for_reload(js)
+
+
 def test_a_text_draft_alone_reloads_at_once(cockpit):
     js, *_ = terminal(cockpit)
     js("window.samePage=true;promptInput.value='Text only';saveDraft();noteBackendBoot('boot-1');noteBackendBoot('boot-2')")

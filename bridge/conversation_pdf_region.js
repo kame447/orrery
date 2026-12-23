@@ -273,7 +273,7 @@
       const {proof,replaces,...place}=selected;
       const note=proof?proofs.get(proof)?.number:replaces;
       if(proof&&!note)return;
-      drafts.set(draftKey,[...drafts.get(draftKey)??[],{version:scope.version,place,note,text:comment.value,written}]);
+      drafts.set(draftKey,[...drafts.get(draftKey)??[],{version:scope.version,place,note,text:comment.value,written,name:label.split('/').at(-1)}]);
     }
     // Notes already in the reply box, made in a view of this file that has closed,
     // belong to this one if the file is unchanged. An open view keeps its own.
@@ -616,5 +616,7 @@
     }});
   }
   const hasDraft=key=>drafts.has(key);
-  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,documentToken,openFor,verifyForSend,syncNotes,openNote,point,area,textPosition,joinText});
+  // The file of a note that was put away unfinished, if there is one.
+  const draftName=()=>[...drafts.values()].at(-1)?.[0].name;
+  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,draftName,documentToken,openFor,verifyForSend,syncNotes,openNote,point,area,textPosition,joinText});
 })(typeof window==='undefined'?globalThis:window);

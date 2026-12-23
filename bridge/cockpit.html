@@ -168,7 +168,7 @@
     grid-template-rows:auto 1fr;}
   .app:has(> .backend-update:not([data-off])){grid-template-rows:auto auto minmax(0,1fr)}
   .backend-update{
-    display:flex;align-items:center;gap:12px;min-height:28px;padding:0 20px;
+    display:flex;align-items:center;gap:12px;min-width:0;min-height:28px;padding:0 20px;
     background:var(--panel);border-bottom:1px solid var(--hair);
     color:var(--amber);font:500 12px var(--rail-sans);
   }
@@ -4720,8 +4720,9 @@ function restoreBackendTabs(firstList){
 function reloadCockpit(){
   const files=typeof promptFiles!=='undefined'&&(promptFiles.entries.length||promptFiles.pending);
   const quote=typeof readerReply!=='undefined'&&readerReply?.hasReference;
-  if(files||quote||unfinishedPdfNote()){
-    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':quote?'quote':'PDF note'}`);
+  const note=unfinishedPdfNote();
+  if(files||quote||note){
+    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':quote?'quote':note}`);
     return false;
   }
   saveBackendTabs();
@@ -4729,9 +4730,12 @@ function reloadCockpit(){
   location.reload();
   return true;
 }
-// Text typed for a PDF note is only in its box until it is added to the reply.
+// Text typed for a PDF note is only in this page until it is added to the reply:
+// in its box or, once the PDF is closed, put away until that PDF opens again.
 function unfinishedPdfNote(){
-  return [...document.querySelectorAll('.conversation-preview textarea.conversation-reply-edit')].some(input=>input.value);
+  if([...document.querySelectorAll('.conversation-preview textarea.conversation-reply-edit')].some(input=>input.value))return 'PDF note';
+  const name=globalThis.OrreryPdfRegionNote?.draftName();
+  return name&&`PDF note in ${name}`;
 }
 function noteBackendBoot(id){
   if(!id)return;
