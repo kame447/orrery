@@ -1,4 +1,5 @@
 """Isolated voice protocol tests. No model, microphone or agent required."""
+import ast
 import asyncio
 from datetime import datetime, timezone
 import hashlib
@@ -187,10 +188,10 @@ print(json.dumps(dict(ready="CPU-Light")))
 if sys.argv[1]=="1": time.sleep(30)
 for line in sys.stdin.buffer:
     generation,length,language,voiced=line.split()
-    assert (language, int(voiced)) in ((b"ja", 3), (b"en", 1550), (b"en", 14959))
+    assert (language, int(voiced)) in ((b"ja", 3), (b"en", 1550), (b"en", 14949))
     generation=int(generation)
     onset=b"o"*640 if int(voiced)==3 else b""
-    assert sys.stdin.buffer.read(int(length))==onset+bytes((int(voiced)+40)*640)
+    assert sys.stdin.buffer.read(int(length))==onset+bytes((int(voiced)+50)*640)
     if generation == 4:
         time.sleep(1.4)
     print(json.dumps(dict(text="hello", generation=generation)))
@@ -226,7 +227,7 @@ for line in sys.stdin.buffer:
             await ws.send_bytes(bytes([1])*641)
             await ws.send_str("playback")
             await ws.send_bytes(bytes([1])*641)
-            for _ in range(40):
+            for _ in range(50):
                 await ws.send_bytes(bytes(641))
             await ws.send_str("playback_end")
             await ws.send_bytes(bytes([0])+bytes([1])*640)
@@ -237,14 +238,14 @@ for line in sys.stdin.buffer:
             await ws.send_str("language:en")
             for _ in range(2):
                 await ws.send_bytes(bytes([1]) + bytes(640))
-            for _ in range(40):
+            for _ in range(50):
                 await ws.send_bytes(bytes(641))
             assert await ws.receive_json() == {"generation": 3, "text": "hello"}
             # Send 31 seconds, then the largest complete turn through the real pipe.
-            for count in (1550, 14959):
+            for count in (1550, 14949):
                 for _ in range(count):
                     await ws.send_bytes(bytes([1]) + bytes(640))
-                for _ in range(40):
+                for _ in range(50):
                     await ws.send_bytes(bytes(641))
                 assert await asyncio.wait_for(ws.receive_json(), 10) == {"generation": 3, "text": "hello"}
             # Generation 4 computes longer than the pipe drain deadline. Generation 5
@@ -253,7 +254,7 @@ for line in sys.stdin.buffer:
                 await ws.send_str("barge_in")
                 for _ in range(1550):
                     await ws.send_bytes(bytes([1]) + bytes(640))
-                for _ in range(40):
+                for _ in range(50):
                     await ws.send_bytes(bytes(641))
             assert await asyncio.wait_for(ws.receive_json(), 5) == {"generation": 5, "text": "hello"}
             await ws.close()
@@ -265,7 +266,7 @@ for line in sys.stdin.buffer:
             assert "ready" in await ws.receive_json()
             for _ in range(1400):
                 await ws.send_bytes(bytes([1])+bytes(640))
-            for _ in range(40):
+            for _ in range(50):
                 await ws.send_bytes(bytes(641))
             await asyncio.wait_for(children[1].wait(), 2)
             await ws.close()
@@ -526,6 +527,7 @@ def test_direct_toggles_and_startup_cleanup(stall):
         global.readerApproval=global.readerReply=null;
         global.composerVocabulary=global.remoteVocabulary=()=>({program});
         global.promptInput={value:'draft',dispatchEvent(){}};
+        global.pushPromptHistory=()=>{};
         global.remoteRelayErrorMessage=code=>code;
         global.currentAgentNamed=()=>({running:true,program,provider:'local'});
         const instance=(route==='party'||route==='legacy_instance'||route==='legacy_instance_demo')
@@ -1412,7 +1414,7 @@ def frames(turns, speech, silence):
 def test_join_keeps_original_language(late):
     turns = voice_gateway.Turns()
     turns.language = "ja"
-    assert frames(turns, 6, 40).startswith(b"0 29440 ja 6\n")
+    assert frames(turns, 6, 50).startswith(b"0 35840 ja 6\n")
     turns.language = "en"
     if late:
         assert frames(turns, 0, 10) is None
@@ -1422,20 +1424,20 @@ def test_join_keeps_original_language(late):
     if not late:
         assert frames(turns, 0, 10) is None
         assert frames(turns, 5, 0) is None
-    assert frames(turns, 0, 40).startswith(b"0 64640 ja 11\n")
+    assert frames(turns, 0, 50).startswith(b"0 77440 ja 11\n")
     turns.resolve({"generation": 0, "text": "あとね、この UI"})
     assert turns.advance()["text"] == "あとね、この UI"
-    assert frames(turns, 4, 40).startswith(b"0 28160 en 4\n")
+    assert frames(turns, 4, 50).startswith(b"0 34560 en 4\n")
 
 
 @pytest.mark.parametrize("text", ["はい", "いいえ", "OK", "と", "こんにちは", "その", "私が", "これの", "次は", "続けて"])
 def test_short_answers_and_grace(text):
     turns = voice_gateway.Turns()
-    assert frames(turns, 2, 40) is None
-    assert frames(turns, 4, 40)
+    assert frames(turns, 2, 50) is None
+    assert frames(turns, 4, 50)
     turns.resolve({"generation": 0, "text": text})
     if text in ("その", "私が", "これの", "次は", "続けて"):
-        assert frames(turns, 0, 34) is None
+        assert frames(turns, 0, 24) is None
         turns.add(False, bytes(640))
     assert turns.advance()["text"] == text
 
@@ -1484,12 +1486,12 @@ def test_punctuated_endings(suffix):
 def test_audio_limit(length, join):
     turns = voice_gateway.Turns()
     if join:
-        assert frames(turns, 60, 40)
-        assert frames(turns, length - 140, 40) is None
+        assert frames(turns, 60, 50)
+        assert frames(turns, length - 160, 50) is None
         turns.resolve({"generation": 0, "text": "あとね、この。"})
         result = turns.advance()
     else:
-        result = frames(turns, length - 40, 40)
+        result = frames(turns, length - 50, 50)
     if length < 15000:
         assert result.startswith(b"0 9599360 ")
         turns.resolve({"generation": 0, "text": "complete"})
@@ -1497,33 +1499,33 @@ def test_audio_limit(length, join):
     else:
         assert result == {"generation": 0, "too_long": True}
     assert turns.advance() is None
-    assert frames(turns, 4, 40).startswith(b"0 28160 ")
+    assert frames(turns, 4, 50).startswith(b"0 34560 ")
 
 
 def test_overflow_swallows_tail_until_pause():
     turns = voice_gateway.Turns()
     assert frames(turns, 15000, 0)["too_long"]
-    assert frames(turns, 100, 39) is None
-    assert frames(turns, 50, 40) is None
-    assert frames(turns, 5, 40).startswith(b"0 28800 ")
+    assert frames(turns, 100, 49) is None
+    assert frames(turns, 50, 50) is None
+    assert frames(turns, 5, 50).startswith(b"0 35200 ")
 
 
 def test_overflow_discards_late_result_before_next_turn():
     turns = voice_gateway.Turns()
-    assert frames(turns, 14959, 40)
+    assert frames(turns, 14949, 50)
     assert frames(turns, 0, 1)["too_long"]
-    assert frames(turns, 5, 40) is None
+    assert frames(turns, 5, 50) is None
     turns.resolve({"generation": 0, "text": "partial"})
-    assert turns.advance().startswith(b"0 28800 ")
+    assert turns.advance().startswith(b"0 35200 ")
     turns.resolve({"generation": 0, "text": "next"})
     assert turns.advance()["text"] == "next"
 
 
 def test_reset_keeps_worker_busy_until_obsolete_result_arrives():
     turns = voice_gateway.Turns()
-    assert frames(turns, 1550, 40).startswith(b"0 ")
+    assert frames(turns, 1550, 50).startswith(b"0 ")
     turns.reset()
-    assert frames(turns, 14959, 40) is None
+    assert frames(turns, 14949, 50) is None
     turns.resolve({"generation": 0, "text": "obsolete"})
     assert turns.advance().startswith(b"1 9599360 ")
     turns.resolve({"generation": 1, "text": "current"})
@@ -1878,6 +1880,9 @@ def test_converse_guidance_and_continuation(program, remote):
     global.sameSteerTarget=()=>true;
     global.composerVocabulary=global.remoteVocabulary=()=>({program});
     global.promptInput={value:'',dispatchEvent(){}};
+    const recovered=[];
+    global.pushPromptHistory=text=>recovered.push(text);
+    global.promptFiles={entries:[],pending:false};
     global.remoteRelayErrorMessage=code=>code;
     global.peerSnapshotPending=false;
     global.peerSnapshotCurrent=true;
@@ -1923,37 +1928,52 @@ def test_converse_guidance_and_continuation(program, remote):
     let sentTexts=[], pages=[], cursorSeq=0, preparedText='', readyToServePages=false;
     const remoteHistory=[{id:'anchor',kind:'text',role:'assistant',text:'old'}];
     const response=(payload,status=200)=>({ok:status===200,status,json:async()=>payload});
-    global.sendPreparedPrompt=async(records,text)=>{
+    const modes=[];
+    let outcome='accepted',preparedMode,releaseDraft;
+    global.STEER_PROGRAMS=new Set(['codex']);
+    global.nativeQueueText=()=>true;
+    global.sendPreparedPrompt=async(records,text,compose,valid,entries,explicit,quote,steer)=>{
+      modes.push(steer?'steer':'normal');
       sentTexts.push(text);
+      if(outcome==='draft')await new Promise(resolve=>{releaseDraft=resolve});
+      if(outcome==='draft')return [{status:'refused',reason:'editor-not-empty'}];
+      if(steer&&outcome==='refused')return [{status:'refused',reason:'steer-unavailable'}];
       if(sentTexts.length===1&&text.startsWith('Refused'))return [{status:'refused',reason:'editor-not-empty'}];
       if(pages[0]?.[0]?.role==='user'&&pages[0][0].text==='')pages[0][0].text=text;
       readyToServePages=true;
-      return [{status:'accepted'}];
+      return [{status:steer?outcome:'accepted'}];
     };
     let failFirstRemote=true;
     global.fetch=async(url,opts)=>{
       if(url==='/voice/session')return response({ticket:'sample'});
       const target={name:'Fixture',mail_instance_id:'a'.repeat(32),mail_agent_id:9,choice:'choice',revision:'rev'};
-      if(url.endsWith('/terminal'))return response({enabled:true,epoch:'epoch',supported:'fresh-managed-pane'});
+      if(url.endsWith('/terminal'))return response({enabled:true,epoch:'epoch',supported:'fresh-managed-pane',steer:opts.headers['X-ORRERY-Mobile-Steer']==='1'});
       if(url.endsWith('/targets'))return response({epoch:'epoch',targets:[target],truncated:false});
       if(url.endsWith('/preview'))return response({epoch:'epoch',target});
       if(url.endsWith('/prepare')){
         preparedText=JSON.parse(opts.body).text;
-        return response({epoch:'epoch',target,intent:'intent',confirmation:'confirmation',text:preparedText,state:'prepared'});
+        preparedMode=JSON.parse(opts.body).mode;
+        if(preparedMode)assert.equal(opts.headers['X-ORRERY-Mobile-Steer'],'1');
+        return response({epoch:'epoch',target,intent:'intent',confirmation:'confirmation',text:preparedText,state:'prepared',mode:preparedMode});
       }
       if(url.endsWith('/commit')){
         sentTexts.push(preparedText);
+        modes.push(preparedMode||'normal');
+        if(outcome==='draft')await new Promise(resolve=>{releaseDraft=resolve});
+        if(outcome==='draft')return response({state:'refused',error:'editor-not-empty',ok:false});
+        if(preparedMode&&outcome==='refused')return response({state:'refused',error:'steer-unavailable',ok:false});
         if(failFirstRemote&&preparedText.startsWith('Refused')){
           failFirstRemote=false;
           return response({state:'refused',error:'input_busy',ok:false});
         }
         if(pages[0]?.[0]?.role==='user'&&pages[0][0].text==='')pages[0][0].text=preparedText;
         readyToServePages=true;
-        return response({state:'accepted',ok:true});
+        return response({state:preparedMode?outcome:'accepted',mode:preparedMode,ok:true});
       }
       assert.ok(url.endsWith('/peer-relay/peer/view/conversation?name=Fixture'));
       if(!readyToServePages||!pages.length)return response({ok:true,agent:'Fixture',events:remoteHistory});
       const next=pages.shift();
+      if(next?.[0]?.id==='uaccepted')now+=45000;
       if(next?.throwOmitted)return response({ok:true,agent:'Fixture',omitted:true,events:remoteHistory});
       remoteHistory.push(...next);
       return response({ok:true,agent:'Fixture',events:remoteHistory});
@@ -1962,6 +1982,7 @@ def test_converse_guidance_and_continuation(program, remote):
       if(!after)return {after:'c0',events:[]};
       if(!pages.length)return {after:'c'+(++cursorSeq),events:[]};
       const next=pages.shift();
+      if(next?.[0]?.id==='uaccepted')now+=45000;
       if(next.throwOmitted)return {after:'c'+(++cursorSeq),omitted:true,events:[]};
       return {after:'c'+(++cursorSeq),events:next};
     };
@@ -1990,6 +2011,8 @@ def test_converse_guidance_and_continuation(program, remote):
         emit({generation:gen,text:'Refused'});
         await tick();
         assert.ok(sentTexts.at(-1).includes('Converse mode:'));
+        assert.equal(promptInput.value,'Refused');
+        promptInput.value='';
 
         // 1) Initial turn: two-stage filler + tool -> final answer (separated by tool delay).
         readyToServePages=false;
@@ -2127,6 +2150,97 @@ def test_converse_guidance_and_continuation(program, remote):
         await new Promise(r=>setTimeout(r,350));
         await tick();
         assert.ok(!ws.sent.some(s=>s.includes('Too late.')));
+
+        if(program==='codex'){
+          const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          const finish=async()=>{await audio(nextGen());source.onended();emit({tts:'end',generation:gen});nextGen();await tick();};
+          for(const scenario of ['accepted','unknown','refused','stalled','unsupported']){
+            outcome=scenario==='stalled'?'refused':scenario;
+            if(scenario==='unsupported')STEER_PROGRAMS.clear();
+            readyToServePages=false;
+            pages=[];
+            emit({generation:gen,text:'First part'});
+            await tick();
+            const first=sentTexts.at(-1),start=modes.length;
+            agent.act_state='work';
+            const held=['refused','stalled','unsupported'].includes(scenario);
+            const second=[{id:'u'+scenario,kind:'text',role:'user',text:''},
+                          {id:'a'+scenario,kind:'text',role:'assistant',text:'Answer '+scenario}];
+            if(!held){readyToServePages=false;pages=[second];}
+            emit({generation:gen,text:'Second part'});
+            await tick();
+            assert.deepEqual(modes.slice(start),scenario==='unsupported'?[]:['steer']);
+            if(held){
+              if(scenario==='unsupported')emit({generation:gen,text:'and more'});
+              pages=[[{id:'first'+scenario,kind:'text',role:'user',text:first},
+                      {id:'old'+scenario,kind:'text',role:'assistant',text:'First answer'}]];
+              agent.act_state=scenario==='unsupported'?'unknown':'wait';
+              await pause(450);
+              assert.equal(ws.sent.at(-1),'tts:say:Preston:First answer');
+              // A long first answer must not consume the hold budget.
+              now+=121000;
+              await pause(400);
+              assert.equal(promptInput.value,'');
+              assert.deepEqual(modes.slice(start),scenario==='unsupported'?[]:['steer']);
+              if(scenario==='stalled'){
+                // The worker never sends end after the last clip.
+                await audio(nextGen());source.onended();
+                const stalledGen=gen;
+                now+=480000;
+                await pause(400);
+                assert.equal(ws.sent.at(-1),'barge_in');
+                nextGen();
+                assert.equal(promptInput.value,'Second part');
+                assert.equal(get('voiceCaption').textContent,'Not sent · Check terminal');
+                emit({tts:'end',generation:stalledGen});
+                assert.deepEqual(modes.slice(start),['steer']);
+                promptInput.value='';
+                continue;
+              }
+              readyToServePages=false;
+              pages=[second];
+              await finish();
+              await pause(400);
+              assert.deepEqual(modes.slice(start),scenario==='unsupported'?['normal']:['steer','normal']);
+              if(scenario==='refused')assert.equal(sentTexts.at(-1),sentTexts.at(-2));
+            }
+            agent.act_state='wait';
+            const prefix=scenario==='unsupported'?'Second part and more':'Second part';
+            assert.ok(sentTexts.at(-1).startsWith(prefix+' [Voice '));
+            assert.equal(ws.sent.at(-1),'tts:say:Preston:Answer '+scenario);
+            await finish();
+          }
+          const count=modes.length;
+          agent.act_state='work';
+          emit({generation:gen,text:'Expired'});
+          await tick();
+          now+=121000;
+          await pause(400);
+          assert.equal(modes.length,count);
+          assert.equal(get('voiceCaption').textContent,'Not sent · Check terminal');
+          assert.equal(promptInput.value,'Expired');
+          promptInput.value='';
+          STEER_PROGRAMS.add('codex');
+          outcome='draft';
+          emit({generation:gen,text:'Draft blocked'});
+          await tick();
+          emit({generation:gen,text:'while sending'});
+          releaseDraft();
+          await pause(450);
+          assert.equal(modes.length,count+1);
+          assert.equal(get('voiceCaption').textContent,'Check terminal draft');
+          assert.equal(promptInput.value,'Draft blocked while sending');
+          promptInput.value='Typed draft';
+          emit({generation:gen,text:'Next'});
+          await tick();
+          emit({generation:gen,text:'part'});
+          releaseDraft();
+          await tick();
+          assert.equal(promptInput.value,'Typed draft');
+          assert.deepEqual(recovered,['Next part']);
+          agent.act_state='wait';
+          outcome='accepted';
+        }
 
         // Omitted history during followUp falls back safely to Dictation.
         readyToServePages=false;
@@ -4103,7 +4217,7 @@ for line in sys.stdin.buffer:
                 await ws.send_str("language:auto")
             for _ in range(3):
                 await ws.send_bytes(b"\x01" + bytes(640))
-            for _ in range(40):
+            for _ in range(50):
                 await ws.send_bytes(bytes(641))
             assert await asyncio.wait_for(ws.receive_json(), 5) == {"generation": 0, "text": expected_initial}
 
@@ -4111,7 +4225,7 @@ for line in sys.stdin.buffer:
                 await ws.send_str("language:en")
                 for _ in range(3):
                     await ws.send_bytes(b"\x01" + bytes(640))
-                for _ in range(40):
+                for _ in range(50):
                     await ws.send_bytes(bytes(641))
                 assert await asyncio.wait_for(ws.receive_json(), 5) == {"generation": 0, "text": "en"}
 
@@ -4158,7 +4272,7 @@ for line in sys.stdin.buffer:
             assert await ws.receive_json() == {"ready": "CPU-Light"}
             for _ in range(3):
                 await ws.send_bytes(b"\x01" + bytes(640))
-            for _ in range(40):
+            for _ in range(50):
                 await ws.send_bytes(bytes(641))
             assert await asyncio.wait_for(ws.receive_json(), 5) == {"generation": 0, "text": "ja"}
             await ws.close()
@@ -4298,3 +4412,47 @@ def test_voice_capture_saves_private_wav_json_and_prunes(fake_mlx_recognizer, mo
         assert keep_wav.read_bytes() == b"user"
     finally:
         os.umask(old_umask)
+
+
+def _hold_fixture():
+    """The Converse fixture above, stopped where a follow-up is held unsent."""
+    source = next(node for node in ast.parse(Path(__file__).read_text(encoding='utf-8')).body
+                  if getattr(node, 'name', None) == 'test_converse_guidance_and_continuation')
+    prefix = ast.literal_eval(source.body[0].value).split('// 0) Refused send')[0]
+    prefix = prefix.replace('global.sameSteerTarget=()=>true;',
+        'global.sameSteerTarget=(a,b)=>!!(a&&b&&a.session===b.session&&a.incarnation===b.incarnation);')
+    return prefix + r"""
+        const scenario=process.argv[3],speech='Please include the comparison chart';
+        const pause=ms=>new Promise(r=>setTimeout(r,ms));
+        const speak=text=>emit({generation:gen,text});
+        if(scenario==='history-lost'||scenario==='history-lost-with-draft'){speak('First question');await tick();}
+        agent.act_state='work';outcome='refused';
+        speak(speech);await tick(12);
+        if(scenario==='history-lost-with-draft')promptInput.value='typed draft';
+        if(scenario.startsWith('history-lost'))pages.push({throwOmitted:true});
+        else if(scenario==='question'){
+          global.readerApproval={question:()=>({kind:'permission'})};agent.act_state='ask';
+          speak('And please check the date');
+        }else if(remote){tab.agent={...agent,agent_id:22};}
+        else global.captureComposerTarget=()=>({session:'Other',incarnation:'different'});
+        await pause(820);
+        assert.equal(get('voiceDict')['aria-pressed'],'true','Converse stayed on');
+        const kept=[promptInput.value,...recovered].filter(value=>value.includes(speech));
+        if(scenario==='other-recipient')assert.deepEqual(kept,[]);
+        else assert.equal(kept.length,1,JSON.stringify({input:promptInput.value,recovered}));
+        if(scenario==='history-lost-with-draft'){
+          assert.equal(promptInput.value,'typed draft');
+          assert.deepEqual(recovered,[speech]);
+        }
+        click('Close');
+        process.exit(0);
+      }catch(e){console.error(e);process.exit(1);}
+    });
+"""
+
+
+@pytest.mark.parametrize('remote', [False, True])
+@pytest.mark.parametrize('scenario', ['history-lost', 'history-lost-with-draft', 'question', 'other-recipient'])
+def test_converse_keeps_held_words_when_it_returns_to_dictation_by_itself(scenario, remote):
+    subprocess.run(['node', '-e', _hold_fixture(), 'codex', str(int(remote)), scenario],
+                   cwd=Path(__file__).parents[1], check=True, timeout=20)
