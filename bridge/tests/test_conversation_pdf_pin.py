@@ -39,6 +39,8 @@ def pin_reader(pdf_cockpit):
       source.documentMedia=async()=>({url:pdfFixture.url,mime:'application/pdf'});
       window.setPinContext=change=>{
         pinFixture.agent={...pinFixture.agent,...change};
+        // A roster answer already on its way still has the previous identity.
+        rosterAnnotationEpoch++;
         liveRosterAgents=[pinFixture.agent];currentAgents=[pinFixture.agent];
       };
       setPinContext({});
