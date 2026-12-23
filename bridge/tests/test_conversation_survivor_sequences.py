@@ -79,7 +79,7 @@ def test_preview_mail_close_reorder_resize_tabs_and_close_owner(cockpit):
     a='ReviewFixture';c='ThirdFixture'
     open_reader(js,wait,a);full(js,a)
     saved_a=place(js,a,a+'-text-11')
-    js("sequencePanels.ReviewFixture.querySelector('.conversation-file').click()")
+    js("sequencePanels.ReviewFixture.querySelector('.conversation-events .conversation-file').click()")
     wait("sequencePanels.ReviewFixture.querySelector('.conversation-preview-text')!==null")
     open_reader(js,wait,c);full(js,c)
     js("sequencePanels.ThirdFixture.querySelector('.conversation-mail-summary').click();window.thirdMail=sequencePanels.ThirdFixture.querySelector('.conversation-mail')")

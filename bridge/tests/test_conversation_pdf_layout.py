@@ -70,8 +70,8 @@ def pdf_cockpit(cockpit):
     })()""")
     try:
         js("conversationView.open()")
-        wait("document.querySelector('.conversation-file') !== null")
-        js("document.querySelector('.conversation-file').click()")
+        wait("document.querySelector('.conversation-events .conversation-file') !== null")
+        js("document.querySelector('.conversation-events .conversation-file').click()")
         wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])') !== null")
         js("document.querySelector('.conversation-preview-markdown a').click()")
         wait("document.querySelector('.conversation-preview iframe')?.src.endsWith('#page=3')")

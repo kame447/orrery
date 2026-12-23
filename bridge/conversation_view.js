@@ -116,6 +116,48 @@
   const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
+  const PDF_PIN_KEY='oc-reader-pdf-pins-v1';
+  const pinDigest=/^[a-f0-9]{64}$/,pinValue=/^[a-f0-9]{64}\.[a-f0-9]{64}$/;
+  function pdfPinScope(context,binding){
+    if(context.isRemote===true||context.isLocal===false||context.peerRemote===true||context.history_binding!=='bound'||!context.history_session_id||
+       !(context.project_key||context.mail_instance_id)||!context.terminalPaneId||!binding)return '';
+    return JSON.stringify([context.project_key??null,context.mail_instance_id??null,binding]);
+  }
+  function pdfPinEvent(origin){
+    return !origin||origin.live||origin.truncated||origin.omitted||typeof origin.id!=='string'||!origin.id||
+      origin.id.length>512?'':JSON.stringify([origin.id,origin.ts??null]);
+  }
+  function pdfPinRef(origin,ref){
+    return pdfPinEvent(origin)&&ref?.kind==='file'&&typeof ref.pdf_pin_key==='string'&&pinDigest.test(ref.pdf_pin_key)&&
+      typeof ref.id==='string'&&/^[A-Za-z0-9_-]{32}$/.test(ref.id)&&Array.isArray(origin.references)&&
+      origin.references.slice(0,24).includes(ref)?ref.pdf_pin_key:'';
+  }
+  function pdfPinStorage(){try{return root.localStorage;}catch(_){return null;}}
+  async function digestPdfPin(value){
+    try{
+      const bytes=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+      return [...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
+    }catch(_){return '';}
+  }
+  function pdfPinRecords(storage){
+    try{
+      const raw=storage.getItem(PDF_PIN_KEY);
+      if(!raw||raw.length>7600)return [];
+      const entries=JSON.parse(raw);
+      return Array.isArray(entries)?entries.slice(0,32).filter(pair=>Array.isArray(pair)&&pair.length===2&&
+        typeof pair[0]==='string'&&pinDigest.test(pair[0])&&typeof pair[1]==='string'&&pinValue.test(pair[1])):[];
+    }catch(_){return [];}
+  }
+  function savePdfPin(storage,key,value){
+    if(!pinDigest.test(key)||(value&&!pinValue.test(value)))return false;
+    try{
+      const entries=pdfPinRecords(storage).filter(([scope])=>scope!==key);
+      if(value)entries.unshift([key,value]);
+      const saved=JSON.stringify(entries.slice(0,32));
+      storage.setItem(PDF_PIN_KEY,saved);
+      return storage.getItem(PDF_PIN_KEY)===saved;
+    }catch(_){return false;}
+  }
   function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
@@ -126,6 +168,11 @@
     panel.className='conversation-panel';panel.id=panelId;panel.hidden=true;
     panel.setAttribute('aria-label','Reader');
     panel.innerHTML='<div class="conversation-process" hidden><span class="conversation-process-dot" aria-hidden="true"></span><span class="conversation-process-label" role="status" aria-live="polite">Compacting context…</span><span class="conversation-process-time"></span></div><div class="conversation-body"><div class="conversation-thread">'+
+      '<div class="conversation-preview-head conversation-pdf-pin" role="group" aria-label="Pinned PDF" hidden>'+
+      '<button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text conversation-file" type="button" data-pin-open title="If the original link expires, reopen the original and pin it again.">'+
+      (root.OrreryIcons?.markup('pin')||'')+'<span>Open pinned PDF</span></button>'+
+      '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" type="button" data-pin-remove>Unpin</button>'+
+      '<span class="conversation-preview-title" role="status"></span></div>'+
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
@@ -1068,8 +1115,11 @@
       paintStatus();
       paintActivity();
     }
-    const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:layoutChanged,onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
-      canAddDocumentNotes:()=>canAddDocumentNotes(agent),
+    const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
+      if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
+      layoutChanged();
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+      canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
       onDocumentReference:onReference?(value,clearSelection,options)=>{
         const owner=agent,key=contextKey,pdfViewIsCurrent=options?.pdfViewIsCurrent;
         const isCurrent=()=>fingerprint(getContext()||{})===key&&
@@ -1084,6 +1134,121 @@
           event.step?.image?.id===ref.id||event.references?.some(value=>value.id===ref.id));
         if(event)reference(event,ref.path||ref.label,'file',()=>preview.closeAfterReply());
       }:null});
+    const pinRow=el('.conversation-pdf-pin'),pinOpen=pinRow.querySelector('[data-pin-open]'),
+      pinStatus=pinRow.querySelector('[role=status]');
+    function demoOff(){
+      // Demo.known reports the mask identities and is never true on plain startup.
+      const state=document.documentElement.getAttribute('data-demo');
+      return Number.isFinite(root.OrreryPrefs?.rev)&&root.OrreryDemo?.on===false&&(state===null||state==='off');
+    }
+    let pinScope='',pinKey='',pinned='',pinRequest=null,pinRevision=0,pinControl=null;
+    function currentPinScope(){
+      const context=getContext()||{};
+      return opened&&presented&&!document.hidden&&demoOff()&&
+        fingerprint(context)===contextKey?pdfPinScope(context,contextKey):'';
+    }
+    function paintPdfPinControl(){
+      if(!pinControl)return;
+      if(!pinControl.control.isConnected){pinControl=null;return;}
+      const active=Boolean(pinControl.value&&pinScope===pinControl.scope&&pinned===pinControl.value&&pinControl.current());
+      pinControl.control.setAttribute('aria-pressed',String(active));
+      pinControl.control.title=active?'Unpin PDF from this conversation':'Pin PDF to this conversation';
+    }
+    async function refreshPdfPin(force=false){
+      const scope=currentPinScope();
+      if(!force&&scope===pinScope){
+        if(pinControl&&!pinControl.current())paintPdfPinControl();
+        return;
+      }
+      if(scope!==pinScope)pinRequest=null;
+      pinScope=scope;pinKey=pinned='';pinRow.hidden=true;pinStatus.textContent='';
+      const revision=++pinRevision;
+      paintPdfPinControl();
+      if(!scope)return;
+      const key=await digestPdfPin(scope);
+      if(!key||revision!==pinRevision||scope!==currentPinScope())return;
+      pinKey=key;pinned=pdfPinRecords(pdfPinStorage()).find(([stored])=>stored===key)?.[1]||'';
+      pinRow.hidden=!pinned;pinOpen.disabled=false;paintPdfPinControl();
+    }
+    function pdfPinAction(ref,origin){
+      const scope=currentPinScope(),token=generation,file=pdfPinRef(origin,ref);
+      if(!scope||!file||events.get(origin.id)!==origin)return null;
+      const current=()=>scope===currentPinScope()&&generation===token&&preview.selected===ref&&
+        events.get(origin.id)===origin&&pdfPinRef(origin,ref)===file;
+      const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin))]);
+      return {
+        attach(control){
+          const binding={control,scope,current,value:''};
+          pinControl=binding;paintPdfPinControl();
+          void identity.then(([key,item])=>{
+            if(!key||!item||pinControl!==binding||!current())return;
+            binding.value=item+'.'+file;paintPdfPinControl();
+          });
+        },
+        async click(event){
+          const control=event.currentTarget,revision=++pinRevision;
+          const [key,item]=await identity;
+          if(!key||!item||revision!==pinRevision||!control.isConnected||!current())return;
+          const value=item+'.'+file,storage=pdfPinStorage();
+          const saved=pdfPinRecords(storage).find(([stored])=>stored===key)?.[1]||'';
+          const next=saved===value?'':value;
+          if(!savePdfPin(storage,key,next)){message('Could not save the PDF pin.');void refreshPdfPin(true);return;}
+          pinRequest=null;
+          await refreshPdfPin(true);
+          if(next&&current()&&pinKey===key&&pinned===next)pinStatus.textContent='PDF pinned.';
+        }
+      };
+    }
+    async function findPinnedPdf(value,current){
+      const [item,file]=value.split('.');
+      for(const row of rawRows()){
+        const origin=events.get(row.dataset.eventId),identity=pdfPinEvent(origin);
+        if(!identity||!Array.isArray(origin.references))continue;
+        const matches=origin.references.slice(0,24).filter(ref=>pdfPinRef(origin,ref)===file);
+        if(matches.length!==1)continue;
+        const ref=matches[0];
+        if(![...row.querySelectorAll('button.conversation-file[data-ref-id]')]
+          .some(chip=>chip.dataset.refId===ref.id))continue;
+        const matched=await digestPdfPin(identity)===item;
+        if(!current())return {};
+        if(matched&&events.get(origin.id)===origin&&eventsEl.contains(row)&&pdfPinRef(origin,ref)===file)
+          return {ref,origin};
+      }
+      return {};
+    }
+    listen(pinOpen,'click',async()=>{
+      const scope=currentPinScope(),value=pinned,token=generation;
+      if(!scope||!value||pinRequest)return;
+      const marker={};pinRequest=marker;pinOpen.disabled=true;pinStatus.textContent='';
+      const current=()=>pinRequest===marker&&pinned===value&&generation===token&&scope===currentPinScope();
+      try{
+        await initialRead;
+        const cursors=new Set();
+        while(current()){
+          const found=await findPinnedPdf(value,current);
+          if(!current())return;
+          if(found.ref){marker.ref=found.ref;if(await preview.open(found.ref,{record:found.origin}))return;break;}
+          if(cursors.size>=3||!canReadReference({})||cursors.has(before))break;
+          cursors.add(before);
+          if(!await loadEarlier())break;
+        }
+        if(current())pinStatus.textContent='Original PDF link is unavailable here. Reopen it and pin it again.';
+      }finally{if(pinRequest===marker){pinRequest=null;pinOpen.disabled=false;}}
+    });
+    listen(pinRow.querySelector('[data-pin-remove]'),'click',()=>{
+      if(!pinKey||pinScope!==currentPinScope())return;
+      if(savePdfPin(pdfPinStorage(),pinKey,'')){keepReaderFocus(pinRow);pinRequest=null;void refreshPdfPin(true);}
+      else pinStatus.textContent='Could not remove the PDF pin.';
+    });
+    listen(root,'storage',event=>{if(event.key===PDF_PIN_KEY||event.key===null)void refreshPdfPin(true);});
+    listen(document,'oc:prefs-changed',()=>void refreshPdfPin());
+    listen(document,'visibilitychange',()=>void refreshPdfPin());
+    const pinDemo=new MutationObserver(()=>{
+      if(!demoOff())el('.conversation-pdf-pin-action')?.remove();
+      void refreshPdfPin();
+    });
+    pinDemo.observe(document.documentElement,{attributes:true,attributeFilter:['data-demo']});
+    listeners.push(()=>pinDemo.disconnect());
     const stopPathLinks=root.OrreryConversationMarkdown?.observePaths?.(panel,source);
     let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false,invalidCursor=null;
     let before=null,after=null,hasOlder=false,mode='',newCount=0,events=new Map();
@@ -2286,13 +2451,14 @@
       for(const heading of panel.querySelectorAll('.conversation-speaker'))root.OrreryConversationSpeaker?.paint(heading,
         {name:agent,model:heading.dataset.recordedModel,harness:heading.dataset.harness,context:current,renderAvatar,configureAgentButton});
       if(screen.classList.contains('split-cell')&&!screen.classList.contains('focused'))motion?.finishRecorded();
-      if(name===agent&&key===contextKey){paintTail(current);return;}
+      if(name===agent&&key===contextKey){void refreshPdfPin();paintTail(current);return;}
       readContext(current);
     }
     function readContext(current,op=null){
       const key=fingerprint(current),sameBinding=key===contextKey,name=String(current.name||''),sameAgent=name===agent;
       stop();last={...initialPoll};agent=name;contextKey=key;
       clear({keepSubmissions:sameBinding,keepReading:sameAgent});boundContext={...current};
+      pinRequest=null;void refreshPdfPin(true);
       paintActivity(current);
       panel.setAttribute('aria-label',agent?'Reader for '+agent:'Reader');message('');
       if(!agent){empty.textContent='Select an agent pane to read its conversation.';message('No agent selected');endOp(op);return;}

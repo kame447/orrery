@@ -4,7 +4,7 @@
   'use strict';
   const MAX_TEXT=131072,INLINE_MARGIN=200;
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
-    onDocumentReference=null,canAddDocumentNotes=()=>false,returnFocus=null,openExternalUrl=null,mutate=fn=>fn()}){
+    onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn()}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
     let linkRequest=null,nativePreview=null,quoteRequest=null;
@@ -32,7 +32,7 @@
     // The preview's heading buttons are the shared instrument keys. Icons
     // come from the bundle; fit/actual are local lightbox glyphs that have no
     // bundle twin.
-    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close'};
+    const ICON_NAMES={reply:'reply',back:'back',source:'code',fullscreen:'fullscreen',reveal:'folder',close:'close',pin:'pin'};
     const iconButton=(cls,icon,name,action)=>{
       const el=create('button','oc-btn oc-btn--standard oc-btn--m conversation-preview-icon '+cls,'');
       el.type='button';el.addEventListener('click',action);
@@ -531,7 +531,7 @@
       body.insertBefore(form,viewer);actions.insertBefore(show,closeButton);
     }
 
-    async function open(ref,{follow=false,saved=null,heading='',wiki=true}={}){
+    async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null}={}){
       // Reader path clicks must use a recorded grant for video playback.
       if(ref.path&&/\.(mp4|mov|webm)$/i.test(ref.path)){
         const recorded=ref.origin?.references?.find(item=>item.target===ref.path);
@@ -539,7 +539,7 @@
       }
       if((ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path))&&await source.openHtml?.(ref))return;
       if(!follow&&!saved)noteHistory.length=0;
-      onBeforeOpen();cancel();current=null;selected=ref;markSelected();const token=generation;
+      onBeforeOpen(ref);cancel();current=null;selected=ref;markSelected();const token=generation;
       const openingPdf=/\.pdf$/i.test(ref.note?.target||ref.label);
       let isMarkdown=!openingPdf&&(Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label)));
       host.classList.toggle('conversation-preview-pdf',openingPdf);
@@ -664,9 +664,17 @@
           nativePreview=viewer;viewer.src=media.url+page;body.appendChild(viewer);
           if(pdf)actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen PDF',
             ()=>openPdfFullscreen(viewer,name)),closeButton);
-          if(pdf&&media.mime==='application/pdf')attachPdfNote(ref,token,viewer,body,actions,closeButton);
+          if(pdf&&media.mime==='application/pdf'){
+            attachPdfNote(ref,token,viewer,body,actions,closeButton);
+            const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
+            if(pin){
+              const control=iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin.click);
+              actions.insertBefore(control,closeButton);pin.attach(control);
+            }
+          }
         }else throw new Error('Unsupported preview response.');
         if(ref.id&&!ref.input_image&&!ref.target)addReveal();
+        return Boolean(record&&data.kind==='pdf'&&data.mime==='application/pdf');
       }catch(error){
         if(token!==generation||error.name==='AbortError')return;
         host.classList.remove('conversation-preview-pdf');
@@ -685,7 +693,7 @@
           if(!ref||!/^[A-Za-z0-9_-]{32}$/.test(ref.id)||typeof ref.label!=='string')continue;
           if(event.input_images===true&&ref.input_image===true&&article.classList.contains('conversation-human'))continue;
           remember(ref);
-          const chip=button('conversation-file',ref.kind==='image'?'▧ ':'▤ ',()=>open(ref));
+          const chip=button('conversation-file',ref.kind==='image'?'▧ ':'▤ ',()=>open(ref,{record:event}));
           chip.appendChild(fileLabel('span','',ref.label));
           chip.title=source.openHtml&&ref.format==='html'?'Open in browser':'Preview current '+(ref.kind==='image'?'image':'file');chip.dataset.refId=ref.id;chips.appendChild(chip);
           chip.setAttribute('aria-pressed',String(selected?.id===ref.id));

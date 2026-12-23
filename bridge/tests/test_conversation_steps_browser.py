@@ -174,7 +174,7 @@ def test_clicking_an_image_step_opens_the_existing_reader_preview(cockpit, provi
     js("document.querySelector('.conversation-step-image:not([hidden])').click()")
     wait("document.querySelector('.conversation-preview-image')?.naturalWidth===640")
     assert js('previewCalls') == ['i'*32]
-    assert js("document.querySelector('.conversation-preview-title').textContent") == 'diagram.png'
+    assert js("document.querySelector('.conversation-preview .conversation-preview-title').textContent") == 'diagram.png'
     assert js("Boolean(document.querySelector('.conversation-preview-fullscreen'))")
     if capture and provider == 'codex':
         (folder/'desktop-preview.png').write_bytes(base64.b64decode(client.call('Page.captureScreenshot', format='png')['data']))
@@ -207,7 +207,7 @@ def test_files_from_separate_steps_pack_and_wrap_below_the_heading(cockpit):
     assert 0 < geometry['wrappedGap'] <= 8
     js("""OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Recorded file.'});
           document.querySelectorAll('.conversation-step-record .conversation-file')[1].click()""")
-    wait("document.querySelector('.conversation-preview-title')?.textContent==='reader-after.png'")
+    wait("document.querySelector('.conversation-preview .conversation-preview-title')?.textContent==='reader-after.png'")
     wait("document.querySelector('.conversation-preview-text')?.textContent==='Recorded file.'")
 
 

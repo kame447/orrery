@@ -59,7 +59,7 @@ def prepare(cockpit):
 
 
 def open_preview(js, wait, index=0):
-    js("document.querySelectorAll('.conversation-file')[%d].click()" % index)
+    js("document.querySelectorAll('.conversation-events .conversation-file')[%d].click()" % index)
     wait("document.querySelector('.conversation-preview-image')?.naturalWidth>0")
 
 
@@ -208,7 +208,7 @@ def test_arrow_keys_walk_the_conversation_images_and_keys_stay_in_the_layer(cock
     assert (v['w'], v['h']) == (900, 1200)
     assert v['s'] == pytest.approx(fit_scale(v), abs=1e-3)
     assert first_url in js('lbRevoked')  # the previous image's object URL was released
-    assert js("document.querySelector('.conversation-preview-title').textContent") == 'fig1.png'  # preview follows
+    assert js("document.querySelector('.conversation-preview .conversation-preview-title').textContent") == 'fig1.png'  # preview follows
     key(client, 'ArrowRight')
     wait("document.querySelector('.conversation-lightbox-name').textContent==='fig2.png'&&document.querySelector('.conversation-lightbox-image').getAttribute('src')")
     assert js("document.querySelector('.conversation-lightbox-nav.next').disabled")
@@ -252,7 +252,7 @@ def test_clicking_the_preview_image_opens_it_and_escape_returns_to_the_image(coc
 
 def test_text_preview_has_no_full_screen_door(cockpit):
     js, wait, client = prepare(cockpit)
-    js("document.querySelectorAll('.conversation-file')[3].click()")
+    js("document.querySelectorAll('.conversation-events .conversation-file')[3].click()")
     wait("document.querySelector('.conversation-preview-text')!==null")
     assert js("document.querySelector('.conversation-preview-fullscreen')") is None
 
