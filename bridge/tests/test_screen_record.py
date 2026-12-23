@@ -21,10 +21,15 @@ def test_screen_record_is_bounded_and_holds_no_content(cockpit):
         excerpt:'SecretText'}]}}));
       const error=new TypeError('SecretText /secret/path');
       dispatchEvent(new ErrorEvent('error',{error,message:error.message,filename:'/secret/path.js'}));
-      for(let i=0;i<300;i++)OrreryScreenRecord.record('timer')""")
+      OrreryScreenRecord.record('oldest');
+      for(let i=0;i<300;i++)OrreryScreenRecord.record('timer');
+      OrreryScreenRecord.record('newest')""")
     raw = js("localStorage.getItem('orrery.screen-record.v1')")
     entries = json.loads(raw)
     assert len(entries) == 120
+    # The oldest entries go first, and the whole record stays small.
+    assert entries[-1]["why"] == "newest" and all(entry["why"] != "oldest" for entry in entries)
+    assert len(raw) < 40_000
     assert set(entries[-1]) == FIELDS
     assert entries[-1]["error"]["kind"] == "TypeError" and set(entries[-1]["error"]) == {"kind", "at"}
     assert entries[-1]["elements"] > 100 and 0 < entries[-1]["layered"] <= entries[-1]["elements"]
