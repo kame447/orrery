@@ -266,14 +266,7 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     js("voiceLanguage.click();voiceOptions.querySelector('[data-language=auto]').click();voiceLanguage.click();voiceTalk.click()")
     wait("voiceDock.hasAttribute('data-folded')&&voiceStatus.textContent==='Listening'")
     js("Promise.all(card.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)")
-    # Converse names both sides in place of the waveform and the status word.
-    js("""window.footerGeometry=()=>[voiceDict,voiceTalk,voiceLanguage,voiceClose,voiceTo,promptClip,voiceFold].map(el=>{
-        const r=el.getBoundingClientRect();
-        return [r.left,r.top+r.height/2,r.width];
-      })""")
     positions = js("footerGeometry()")
-    assert js("[voiceWave,document.querySelector('.prompt-meta')].every(el=>el.offsetWidth===0)&&voiceStatus.offsetWidth===1")
-    assert js("voiceTo.title.startsWith('You are talking to ')&&voiceNow.hidden&&voiceNext.children.length===0")
     # When folded, the editor key takes the send position.
     assert js("voiceFold.getBoundingClientRect().left") == send_left
     assert all(width > 0 for _, _, width in positions)
@@ -285,17 +278,16 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     assert js("footerGeometry()") == positions
     check_stop("Stop voice")
     js("reply()")
-    wait("voiceStatus.textContent==='Speaking'&&voiceClose.offsetWidth>0&&voiceNow.offsetWidth>0")
-    assert js("voiceNow.title.endsWith(' is speaking. Click to open')&&voiceNowName.innerText.length>0")
+    wait("voiceStatus.textContent==='Speaking'&&voiceClose.offsetWidth>0&&hasBars()")
     assert js("footerGeometry()") == positions
     check_stop("Interrupt reply")
     js("voiceClose.click()")
     wait("interrupted&&!voiceDock.hidden&&voiceStatus.textContent==='Listening'")
     assert js("footerGeometry()") == positions
-    wait("voiceNow.hidden")
+    assert not js("hasBars()")
     check_stop("Stop listening")
     js("voiceDict.click()")
-    assert js("voiceTo.offsetWidth===0&&voiceSeat.offsetWidth===0&&voiceWave.offsetWidth>0")
+    assert js("voiceWave.offsetWidth>0")
     for size in (680, 450, 390, 382, 340):
         js(f"bar.style.width='{size}px'")
         assert js("""[voiceClose,voicePicker]
@@ -349,8 +341,6 @@ def test_dictation_picker_keyboard_and_errors(cockpit):
     before = js("anchor()")
     js("voiceLanguage.click();voiceTalk.click()")
     wait("voiceDock.hasAttribute('data-converse')&&voiceStatus.textContent==='Listening'")
-    assert js("anchor()") == before
-    assert js("voiceFace.offsetWidth>0")
     js("voiceDict.click()")
     assert js("anchor()") == before
     js("emit({error:'Microphone test failure'})")

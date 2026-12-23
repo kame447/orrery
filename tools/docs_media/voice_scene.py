@@ -320,7 +320,7 @@ def save_voice(camera, gallery, url):
     film.look((0, whole[1] + 60, 940), .5)
     film.drain(.4)
     film.click("#roster [data-name=PatientFaraday] .cname", .6)
-    film.until("voiceTo.title.includes('PatientFaraday')")
+    film.until("activeSession()==='PatientFaraday'")
     read_full(film.js)
     film.drain(.35)
     film.move((760, 330), .35)

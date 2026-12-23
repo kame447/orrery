@@ -1284,20 +1284,6 @@
     .prompt-footer:has(#voiceDock[data-dictation] #voiceLine>#voiceAuto) .prompt-ava{display:none}
     #voiceDock[data-dictation] #voiceLine{gap:2px}
   }
-  /* Keep a draft anchored on narrow panes too. Give the speaker and
-     waiting queue their full row whenever Converse needs it. */
-  @container(min-width:306px) and (max-width:610px){
-    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off] + #voiceNext:empty) #voiceLine{
-      order:0;flex:1 1 0;min-width:154px;gap:2px;flex-wrap:nowrap}
-    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceTo{max-width:32%;padding-right:4px;gap:4px}
-  }
-  @container(min-width:306px) and (max-width:420px){
-    /* Reserve the controls before sharing the rest with the recipient name. */
-    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off] + #voiceNext:empty) #voiceLine{min-width:128px}
-    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]) #voiceTo{flex:1 1 62px}
-    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage svg{display:none}
-    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage{min-width:31px;padding:0 2px}
-  }
   #voiceStart svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   .termstage{position:absolute;left:0;right:0;top:40px;bottom:var(--prompt-height);z-index:1}
   /* Keep the browser draft separate from the shared terminal input. */

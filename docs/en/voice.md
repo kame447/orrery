@@ -41,8 +41,8 @@ When **Auto** is unsure about a reply with under a second of speech, it also tri
 ![Switching from Dictation to Converse with the speech bubble in the gear menu, then talking to the agent in another pane](../images/guides/voice-converse.gif)
 
 1. Select one running agent. If voice is closed, click the microphone. Open the **gear** and click the **speech bubble**.
-2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Loading models**.
-3. Ask a question and pause. The **microphone** beside the recipient on the left **turns yellow** while it hears you. After sending, **Thinking** means you’re waiting for a reply. When playback starts, the **face and name of the agent speaking** appear in the bottom row of the composer. Read the full text in Reader.
+2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Idle** or **Loading models**.
+3. At **Listening**, ask a question and pause. After sending, **Thinking** means you’re waiting for a reply and **Speaking** means it’s playing. Read the full text in Reader.
 4. You can keep talking during **Thinking** and during playback. To go back to drafts, click the **pen** in the composer (in Converse, the pen and speech bubble sit in the composer itself). This stops playback and pending reads and turns off both Auto-send and the speaker.
 
 **Converse follows the center pane.** After you switch panes, your next words go to the agent now in the center, and replies from agents in other panes are still read in order. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane** (on by default). With it off, or when the agent or the speech processing is on another computer, Converse does not follow: switching panes returns you to Dictation.
@@ -70,11 +70,11 @@ On desktop, use the **microphone** in Dictation, or the **■** toward the right
 
 | What is happening | What clicking the microphone (Dictation) or ■ (Converse) does |
 | --- | --- |
-| Listening (Converse shows no word for it) | Stops listening and closes voice. |
+| Listening | Stops listening and closes voice. |
 | Thinking | Stops waiting and closes voice. It cannot cancel a request already sent. |
-| A reply is playing | Stops only the reply and returns to Listening. **Click again to close voice.** |
+| Speaking | Stops only the reply and returns to Listening. **Click again to close voice.** |
 
-During playback you can also press **Esc** to interrupt. In Converse, Esc goes to the agent while the cursor is in the editor, so use ■ then. You can speak over the reply if your browser confirms echo cancellation is active. To make sure your next question is heard, interrupt manually and wait for Listening before speaking.
+During playback you can also click the waveform or press **Esc** to interrupt. In Converse, Esc goes to the agent while the cursor is in the editor, so use ■ then. You can speak over the reply if your browser confirms echo cancellation is active. To make sure your next question is heard, interrupt manually and wait for Listening before speaking.
 
 To adjust how loudly you need to speak to interrupt a reply, open **Settings → Voice → Interruption sensitivity**. The default is **Standard**. Choose **High** to interrupt with a softer voice or **Low** if playback pauses when you’re silent. Each browser remembers its own setting. Changes during playback take effect on the next audio clip.
 
@@ -184,9 +184,7 @@ Acronyms spelled in katakana, such as ユーアイ, are written as "UI". This co
 
 A number that Kanaria writes as 三千九十 becomes 3090. This covers only numbers with thousands and something below them. Round numbers such as 三千, and numbers with 万 or above, stay as they are.
 
-In Converse the composer shows both sides: the agent who gets your words on the left, and the agent who is speaking on the right. The microphone on the left turns amber while you talk. A speaking agent appears in green with its picture, name and waves, and agents waiting to be read line up at the right end. A faint face with a dashed ring and "···" is an agent you asked by voice who has not replied yet. Click a picture or name on the right to open that pane. Your words are sent even while a reply is being read. A "…" beside the name on the left means that a terminal cannot take them yet.
-
-Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. If there is no agent or a send fails, your words stay in the editor. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
+Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. Your words are sent even while a reply is being read. If there is no agent or a send fails, your words stay in the editor. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
 
 If you press **Enter** right after speaking in Dictation, the prompt waits for your last words and is then sent once. `Finishing` appears meanwhile. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. Without new speech, Enter sends at once.
 

@@ -354,222 +354,6 @@
       ?JSON.stringify([target.session,target.incarnation,agent.harness||agent.program,provider]):null;
   }
 
-  // Converse shows both sides in the composer's own line. Your words go to the
-  // agent on the left. The voice you hear, and who waits, are on the right.
-  const FLOOR_CSS=`<style>
-    #voiceTo,#voiceSeat{display:none}
-    #voiceDock[data-converse] :is(#voiceWave,#voicePlayback){display:none}
-    #voiceDock[data-converse][data-quiet] #voiceStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-    .prompt-footer:has(#voiceDock[data-converse]:not([hidden]):is([data-folded],[data-same])) .prompt-meta{display:none}
-    #voiceDock[data-converse] #voiceTo{order:-1;display:flex;align-items:center;gap:7px;flex:0 1 auto;min-width:42px;min-height:33px;
-      box-sizing:border-box;padding:3px 10px 3px 4px;border-radius:7px;background:var(--prompt-soft);color:var(--ink)}
-    #voiceDock[data-converse] #voiceLine{flex:1 1 0}
-    #voiceDock[data-converse] #voiceSeat{flex:1 1 0;min-width:0;height:34px;display:flex;align-items:center;padding-left:6px}
-    #voiceTo svg{flex:none;width:15px;height:15px;color:var(--ink-dim)}
-    #voiceTo path{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
-    #voiceTo rect{fill:currentColor;transform:scaleY(0);transform-box:fill-box;transform-origin:bottom}
-    #voiceDock[data-converse] #voiceTo[data-on],#voiceTo[data-on] svg{color:var(--amber)}
-    #voiceTo[data-on] rect{transform:scaleY(.7)}
-    #voiceTo[data-unsent]::after{content:'…';font:600 15px/20px var(--rail-sans);color:var(--amber)}
-    .voice-name{position:relative;display:block;min-width:0;height:20px;overflow:hidden;font:500 13px/20px var(--rail-sans)}
-    .voice-name b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .voice-name .out{position:absolute;inset:0;text-overflow:clip}
-    #voiceSeat button{border:0;background:none;color:inherit;cursor:pointer;border-radius:9px}
-    #voiceSeat button:hover{background:var(--hair)}
-    #voiceSeat button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
-    #voiceNow{display:flex;align-items:center;gap:8px;min-width:0;height:32px;padding:0 9px 0 4px}
-    #voiceNow i{width:2.5px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.16)}
-    #voiceNow i:nth-child(even){transform:scaleY(.6)}
-    #voiceBars{display:flex;align-items:center;gap:2px;flex:none;width:20px;height:16px}
-    #voiceNext{display:flex;align-items:center;flex:none;margin:0 2px 0 auto}
-    #voiceNext button{display:grid;place-items:center;width:25px;height:32px;padding:0}
-    #voiceNext button[data-awaited]{position:relative}
-    #voiceNext button[data-awaited] .medal{opacity:.5}
-    #voiceNext button[data-awaited] .medal .face{box-shadow:none;outline:1px dashed var(--ink-dim);outline-offset:1px}
-    #voiceNext button[data-awaited]::after{content:'···';position:absolute;right:0;bottom:2px;padding:0 2px;border-radius:5px;
-      background:var(--prompt-soft);color:var(--ink);font:700 9px/9px var(--rail-sans)}
-    #voiceNext>span{font-size:11px;color:var(--ink-dim);padding:0 5px 0 3px}
-    :is(#voiceTo,#voiceSeat) .medal{position:relative;flex:none;display:block;width:21px;height:21px;margin:0}
-    :is(#voiceTo,#voiceSeat) .medal .face{font-size:11px;box-shadow:0 0 0 1px var(--hair)}
-    :is(#voiceTo,#voiceSeat) :is(.provider-badge,.pill){display:none!important}
-    #voiceFace,#voiceNowFace{flex:none;display:block}
-    #voiceNow .medal{width:24px;height:24px}
-    #voiceNow .medal .face{font-size:12px;box-shadow:0 0 0 2px #8ce0cc}
-    html[data-color-theme="light"] #voiceNow .medal .face{box-shadow:0 0 0 2px #116757}
-    #voiceTo[data-on] .medal .face{box-shadow:0 0 0 2px var(--amber)}
-    @container(max-width:610px){#voiceDock[data-converse] #voiceLine{flex:1 0 100%}#voiceDock[data-converse] #voiceSeat{padding-left:2px}}
-    @container(max-width:420px){
-      #voiceDock[data-converse] #voiceSeat{padding-left:0}
-      #voiceNow{gap:5px;padding:0 3px}#voiceBars{width:11px}#voiceBars i:nth-child(n+4){display:none}
-      #voiceNext button{width:22px}#voiceNext>span{padding:0 3px 0 1px}
-    }
-  </style>`;
-  const TO=`<span id="voiceTo" role="img"><span id="voiceFace"></span><svg viewBox="0 0 24 24" aria-hidden="true">
-    <clipPath id="voiceMicShape"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z"/></clipPath>
-    <g clip-path="url(#voiceMicShape)"><rect id="voiceLevel" x="8" y="2" width="8" height="13"/></g>
-    <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3"/></svg><span id="voiceToName" class="voice-name"></span></span>`;
-  const SEAT=`<div id="voiceSeat"><button id="voiceNow" type="button" hidden><span id="voiceNowFace"></span>
-    <span id="voiceBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="voiceNowName" class="voice-name"></span></button><span id="voiceNext"></span></div>`;
-  let floor=null,seatWidth=0;
-  const hasFloor=!!el('State')?.insertAdjacentHTML;
-  if(hasFloor){
-    dock.insertAdjacentHTML('afterbegin',FLOOR_CSS+TO);
-    el('State').insertAdjacentHTML('afterend',SEAT);
-    if(window.ResizeObserver)new ResizeObserver(([entry])=>{seatWidth=entry.contentRect.width;requestAnimationFrame(()=>paintFloor());}).observe(el('Seat'));
-  }
-
-  // Agents who were asked by voice and have not answered. The reply reader
-  // clears "pending" on an answer, the end of the turn, a stopped agent or a
-  // timeout. An agent that went idle without any of these leaves after 30 s.
-  function awaitedReplies(follow){
-    const now=performance.now();
-    return [...follow.lanes.values()].filter(lane=>{
-      const asked=lane.pending;
-      if(!asked)return false;
-      if(agentWorking(lane)){asked.idleAt=null;return true;}
-      return now-(asked.idleAt??=now)<30000;
-    }).map(lane=>lane.name);
-  }
-
-  // Everything here is a session key. Only the labels are names.
-  function floorState(session){
-    const follow=session.follow,target=(session.target?session:session.startupTarget)?.target;
-    const to=follow?(follow.hearing===null?follow.current:follow.marks.get(follow.hearing))?.name??'':target?.session??'';
-    const now=session.speech?session.speech.lane?.name??to:'';
-    const waiting=follow?[...new Set(follow.replies.map(reply=>reply.lane.name))].filter(name=>name!==now):[];
-    const talking=!now&&(follow?follow.hearing!==null:performance.now()-(session.voicedAt??-Infinity)<700);
-    const awaited=follow?awaitedReplies(follow).filter(name=>name!==now&&!waiting.includes(name)):[];
-    // The speaker's name comes first, so a narrow line shows fewer faces.
-    const room=!now||seatWidth>250?3:seatWidth>150?1:0;
-    const shown=room&&waiting.length+awaited.length===room+1&&seatWidth>210?room+1:room;
-    // Words that a terminal has not taken yet. A normal send is faster than this.
-    const unsent=follow?[...follow.lanes.values()].filter(lane=>lane.outbox&&performance.now()-lane.outbox.since>1500).map(lane=>lane.name):[];
-    return {to,now,talking,waiting,awaited,unsent,shown,same:to===activeSession(),quiet:!!now||/^(Listening|Idle|Speaking|)$/.test(el('Status').textContent)};
-  }
-
-  function openAgent(key){
-    if(remoteTabs.has(key))focusRemoteTab(key);
-    else jumpToAgent(key);
-  }
-
-  function moveIn(node,frames,duration){
-    if(!reduced.matches)return node?.animate?.(frames,{duration,easing:'cubic-bezier(.2,.8,.25,1)'});
-  }
-
-  function paintName(slot,text,roll){
-    const old=slot.querySelector('b:not(.out)');
-    if(old?.textContent===text)return;
-    slot.querySelectorAll('.out').forEach(node=>node.remove());
-    const next=document.createElement('b');
-    next.textContent=text;
-    const leaving=old&&roll?moveIn(old,[{transform:'none',opacity:1},{transform:'translateY(-100%)',opacity:0}],200):null;
-    if(leaving){
-      old.className='out';
-      leaving.onfinish=()=>old.remove();
-      moveIn(next,[{transform:'translateY(100%)',opacity:0},{transform:'none',opacity:1}],240);
-    }else old?.remove();
-    slot.append(next);
-  }
-
-  // Runs for every microphone frame but touches the page only on a change.
-  // Nothing here is a live region, so it never interrupts a screen reader.
-  function paintFloor(session=live){
-    if(!hasFloor||!session||!(session.talk||session.startupTarget))return;
-    const next=floorState(session),key=JSON.stringify(next),last=floor;
-    if(key===last?.key)return;
-    floor={...next,key};
-    const {to,now,talking,waiting,awaited,unsent,shown,same,quiet}=next;
-    const label=name=>OrreryDemo.mask(remoteTabs.get(name)?.name??name);
-    const box=node=>node.getBoundingClientRect();
-    dock.toggleAttribute('data-same',same);
-    dock.toggleAttribute('data-quiet',quiet);
-    const own=(to?'You are talking to '+label(to):'No agent. Your words stay in the editor')+
-      (unsent.length?'. Waiting to send to '+unsent.map(label).join(', '):'');
-    el('To').toggleAttribute('data-unsent',!!unsent.length);
-    el('To').title=own;
-    el('To').setAttribute('aria-label',own);
-    el('To').toggleAttribute('data-on',talking);
-    if(!talking)el('Level').style.transform='';
-    if(!last||last.to!==to){
-      const face=to&&conversationAvatar(to,'');
-      el('Face').replaceChildren(...face?[face]:[]);
-      if(last)moveIn(face||null,[{transform:'scale(.6)',opacity:0},{transform:'none',opacity:1}],200);
-    }
-    paintName(el('ToName'),to?label(to):'Editor',!!last);
-
-    const seats=new Map([...el('Next').querySelectorAll('button')].map(button=>[button.value,box(button.firstChild)]));
-    const speaker=el('Now');
-    if(!last)speaker.hidden=true;
-    if(now){
-      const continued=!speaker.hidden&&!!last?.now;
-      speaker.hidden=false;
-      speaker.value=now;
-      speaker.title=label(now)+' is speaking. Click to open';
-      speaker.setAttribute('aria-label',speaker.title);
-      paintName(el('NowName'),label(now),continued);
-      if(last?.now!==now){
-        const face=conversationAvatar(now,''),from=seats.get(now);
-        el('NowFace').replaceChildren(face);
-        const place=from&&box(face);
-        moveIn(face,from?[{transform:`translate(${from.x-place.x}px,${from.y-place.y}px) scale(${from.width/place.width})`},{transform:'none'}]
-          :[{transform:'scale(.5)',opacity:0},{transform:'none',opacity:1}],from?300:220);
-      }
-    }else if(!speaker.hidden){
-      const fade=moveIn(speaker,[{opacity:1,filter:'blur(0)'},{opacity:0,filter:'blur(3px)'}],160);
-      const hide=()=>{if(!floor?.now)speaker.hidden=true;};
-      if(fade)fade.onfinish=hide;else hide();
-    }
-
-    const queue=[...waiting,...awaited];
-    const faces=queue.slice(0,shown).map((name,i)=>{
-      const pending=i>=waiting.length;
-      const button=document.createElement('button');
-      button.type='button';
-      button.value=name;
-      button.title=pending?'Waiting for '+label(name)+' to reply. Click to open':label(name)+' speaks next. Click to open';
-      button.toggleAttribute('data-awaited',pending);
-      button.setAttribute('aria-label',button.title);
-      button.append(conversationAvatar(name,''));
-      return button;
-    });
-    if(queue.length>shown){
-      const more=document.createElement('span');
-      more.textContent='+'+(queue.length-shown);
-      more.title=queue.slice(shown).map((name,i)=>label(name)+(shown+i<waiting.length?' speaks next':' has not replied yet')).join(', ');
-      faces.push(more);
-    }
-    // Keep a focused face in place while others come and go.
-    const focused=document.activeElement?.closest?.('#voiceNext button')?.value;
-    el('Next').replaceChildren(...faces);
-    for(const button of el('Next').querySelectorAll('button')){
-      if(button.value===focused)button.focus();
-      const from=seats.get(button.value);
-      if(!from)moveIn(button.firstChild,[{transform:'scale(.3)',opacity:0},{transform:'scale(1.12)',opacity:1,offset:.7},{transform:'none'}],240);
-      else{
-        const shift=from.x-box(button.firstChild).x;
-        if(Math.abs(shift)>1)moveIn(button.firstChild,[{transform:`translateX(${shift}px)`},{transform:'none'}],240);
-      }
-    }
-  }
-  if(hasFloor)el('Seat').addEventListener('click',event=>{
-    const button=event.target.closest('button');
-    if(!button)return;
-    event.stopPropagation();
-    openAgent(button.value);
-  });
-
-  // The same measured level fills the microphone or moves the speaker's waves.
-  const bars=[0,0,0,0,0];
-  let barsAt=0;
-  function paintLevel(strength){
-    if(!floor||reduced.matches)return;
-    if(floor.talking)el('Level').style.transform=`scaleY(${.15+.85*strength})`;
-    if(!floor.now||performance.now()-barsAt<45)return;
-    barsAt=performance.now();
-    bars.shift();bars.push(strength);
-    [...el('Bars').children].forEach((bar,index)=>{bar.style.transform=`scaleY(${Math.max(.16,bars[index])})`;});
-  }
-
   let speaking=false;
   function display(state,text=''){
     el('Status').textContent=state;
@@ -579,17 +363,12 @@
     el('ManualStop').hidden=!speaking||live?.aec!==false;
     play.hidden=!!live?.talk||speaking||!live?.ready;
     dock.toggleAttribute('data-speaking',speaking);
-    paintFloor();
     const label=speaking?'Interrupt reply':state==='Listening'?'Stop listening':'Stop voice';
     describe(stop,state.length>9?label+' · '+state:label);
   }
 
   function meter(session,level){
     if(document.hidden)return;
-    const db=20*Math.log10(Math.max(level,1e-6));
-    const x=Math.max(0,Math.min(1,(db+54)/48));
-    const strength=x*x*(3-2*x);
-    if(floor){paintLevel(strength);return;}
     const quiet=reduced.matches||level<0.018;
     if(quiet&&session.quiet)return;
     session.quiet=quiet;
@@ -603,6 +382,9 @@
       ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(wave.width,mid);ctx.stroke();
       return;
     }
+    const db=20*Math.log10(level);
+    const x=Math.max(0,Math.min(1,(db+54)/48));
+    const strength=x*x*(3-2*x);
     // Start each utterance across the whole meter, even for a short syllable.
     if(!levels[levels.length-1])levels.fill(strength);
     else levels.copyWithin(0,1);
@@ -911,8 +693,6 @@
   function paintMode(session){
     const talk=!!(session?.talk||session?.startupTarget);
     dock.toggleAttribute('data-converse',talk);
-    if(!talk)floor=null;
-    if(session)session.quiet=false;
     dictationLayout(!!session&&!talk);
     setFoldMode(talk);
     el('Dict').setAttribute('aria-pressed',String(!talk));
@@ -923,7 +703,6 @@
     if(session){
       session.color=getComputedStyle(dock).color;
       if(session.levels.at(-1))meter(session,0);
-      paintFloor(session);
     }
   }
 
@@ -1030,7 +809,6 @@
       if(follow.marks.size>200)follow.marks.delete(follow.marks.keys().next().value);
       session.ws.send('mark:'+follow.mark);
     }
-    paintFloor(session);
   }
 
   function followText(session,event){
@@ -1064,7 +842,6 @@
     follow.spoken=lane;
     readAloud(lane,intro+text);
     if(session.speech)session.speech.lane=lane;
-    paintFloor(session);
   }
 
   const followToggle=el('Follow');
@@ -1189,7 +966,6 @@
     session.speech={clip:0,since:session.speech?.since??performance.now(),queue};
     boundary(session,'playback');
     session.ws.send('tts:say:'+speaker+':'+speechExcerpt(text));
-    paintFloor();
   }
 
   const MAX_SPEECH_QUEUE_ITEMS=8;
@@ -1213,7 +989,6 @@
     if(session.lane){
       session.follow.replies.push(...texts.map(text=>({lane:session,text})));
       pumpReplies(live);
-      paintFloor();
       return;
     }
     if(session.speech){
@@ -1620,7 +1395,7 @@
     // One buffer per recipient. Playback and the existing history reader stay
     // independent of the next submission until the terminal takes it.
     if(session.pending)session.pending.hasContinuation=true;
-    const box=session.outbox={text,since:performance.now(),controller:new AbortController()};
+    const box=session.outbox={text,controller:new AbortController()};
     const {signal}=box.controller;
     const active=()=>session.outbox===box&&valid(session);
     show(session,'Sending',text);
@@ -1911,7 +1686,6 @@
         if(session.ready&&!session.preparing&&event.generation===session.generation){
           if(session.follow&&event.hearing!==undefined){
             session.follow.hearing=event.hearing;
-            paintFloor(session);
             pumpReplies(session);
           }
           else if(event.finished)finished(session);
@@ -1950,10 +1724,6 @@
           const follow=session.follow;
           follow.voiced=new Uint8Array(data.pcm)[0]?follow.voiced+1:0;
           if(follow.voiced>=3)follow.voicedAt=performance.now();
-        }else if(session.talk){
-          session.voiced=new Uint8Array(data.pcm)[0]?(session.voiced??0)+1:0;
-          if(session.voiced>=3)session.voicedAt=performance.now();
-          paintFloor(session);
         }
         if(!session.unsettled&&new Uint8Array(data.pcm)[0]&&++session.sounds>=3)session.unsettled=true;
         speechHeard(session,new Uint8Array(data.pcm)[0]);
@@ -2022,7 +1792,7 @@
     if(speaking&&live)interrupt(live);
     else close();
   };
-  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo,#voiceNow,#voiceNext'))interrupt(live);};
+  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))interrupt(live);};
   window.addEventListener('pointerdown',dictatedPointer,true);
   window.addEventListener('keydown',event=>{
     if(dictating&&event.key==='Enter'&&event.target?.closest?.('#voiceDetails,#voicePicker,#voiceAuto'))return;
