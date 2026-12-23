@@ -289,6 +289,19 @@ eval(slice('const backendTabStateKey=', 'function reloadCockpit()')+
     assert result.returncode == 0, result.stderr
 
 
+def wait_for_reload(js):
+    """A check can meet the page being replaced; the browser then answers with an error, not a value."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if js("window.samePage===undefined&&document.readyState==='complete'"):
+                return
+        except RuntimeError as error:
+            assert 'navigated' in str(error), error
+        time.sleep(.03)
+    raise AssertionError('the page did not reload')
+
+
 @pytest.mark.parametrize('kept, words', [
     ("promptFiles.add([new File(['a,b'],'result.csv',{type:'text/csv'})])", 'attachment'),
     ("""readerReply.add({agent:'ReviewFixture',role:'user',eventId:'old',
@@ -308,10 +321,10 @@ def test_an_attachment_or_quote_holds_the_reload_until_it_is_gone(cockpit, kept,
         shot = client.call('Page.captureScreenshot', format='png')
         Path(shots, f'reload-held-{words}.png').write_bytes(base64.b64decode(shot['data']))
     js("promptFiles.clear();readerReply.clear();noteBackendBoot('boot-2')")
-    wait('window.samePage===undefined')
+    wait_for_reload(js)
 
 
 def test_a_text_draft_alone_reloads_at_once(cockpit):
-    js, wait, _ = terminal(cockpit)
+    js, *_ = terminal(cockpit)
     js("window.samePage=true;promptInput.value='Text only';saveDraft();noteBackendBoot('boot-1');noteBackendBoot('boot-2')")
-    wait('window.samePage===undefined')
+    wait_for_reload(js)
