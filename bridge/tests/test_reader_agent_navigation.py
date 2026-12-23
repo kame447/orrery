@@ -33,7 +33,7 @@ def prepare(cockpit):
           role:'assistant',text:'Generated Reader for '+name}]});
       conversationView.open();
       document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{id:501,sender:'BuildFixture',
-        recipients:['ReviewFixture','AuditFixture','UnknownFixture'],subject:'Generated rail subject',
+        recipients:['AuditFixture','ReviewFixture','UnknownFixture'],subject:'Generated rail subject',
         ts:2000000000,body_md:'Generated rail body'}]}}));""")
     wait("document.querySelector('[data-event-id=sent] .conversation-mail-peer')!==null")
     wait("document.querySelector('.mail-request .mail-peer[data-agent-name=AuditFixture]')!==null")
