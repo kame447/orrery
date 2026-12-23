@@ -926,7 +926,7 @@
           ([text,imagePromptText(event)].includes(normalizePrompt(item.raw))||root.OrreryConversationReply?.matches?.(item.raw,event.text)));
         const record=item&&rawRows().find(row=>row.dataset.eventId===event.id);
         if(!record)continue;
-        item.recorded=true;
+        item.recorded=key;
         const row=[...pendingEl.children].find(row=>row.dataset.submissionId===item.id);
         landings.push([record,origins.get(row)]);
       }
@@ -1149,7 +1149,9 @@
             Boolean(body)&&Number.isFinite(ts)?[...sending.values()].filter(item=>
               item.matchable&&item.raw&&!item.attachments?.length&&!item.withdrawn&&!item.known.has(key)&&
               (ts>=item.at||coarseSameSecond(item))&&normalizePrompt(item.raw)===text):[];
-          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:null;
+          // A record already standing in for a newer send belongs to that send.
+          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:
+            [...sending.values()].find(item=>item.recorded===key);
           if(owner){
             // A same-second send that began during the read is still a possible
             // competitor. Only a unique send with a fresh read may reserve the
