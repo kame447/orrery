@@ -402,6 +402,11 @@
   }
   .agent:hover{background:rgb(var(--theme-ink-rgb) / .05)}
   .agent:is(.filtered-out,.folded-out){display:none}
+  /* The local disclosure is also visible without a peer connection. */
+  #rosterPersonalHeader{display:flex;align-items:center;gap:6px;width:100%;padding:6px 6px 4px;border:0;
+    background:transparent;color:var(--ink-dim);font:500 var(--left-text-size,13px)/1.25 var(--serif);text-align:left;cursor:pointer}
+  #rosterPersonalHeader:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  #rosterPersonalHeader .peer-machine-chevron{margin-left:auto;opacity:1}
   #pendingSpawnRows:empty{display:none}
   .agent.spawn-pending{cursor:default;background:none}
   .agent.spawn-pending[hidden]{display:none}
@@ -636,6 +641,7 @@
   .medal .face .ini{position:relative;z-index:1}
   .medal .face img{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:cover;
     filter:grayscale(1) contrast(1.07)}
+  .agent.service-portrait-color>.medal>.face>img{filter:contrast(1.07)}
   .medal .face::after{content:"";position:absolute;inset:0;z-index:3;background:
     radial-gradient(circle at 30% 25%, rgba(255,255,255,.35), transparent 45%),
     radial-gradient(circle at 70% 85%, rgba(0,0,0,.3), transparent 50%);mix-blend-mode:soft-light}
@@ -9097,6 +9103,11 @@ const rosterPeriods=[...document.querySelectorAll('#rosterPeriods [data-period]'
 const tiles=new Map();   // name -> tile element
 const PINNED_AGENT_KEY='oc-pinned-agents',ROSTER_FOLD_KEY='oc-roster-folds';
 const ROSTER_GROUPING_KEY='oc-settings-roster-grouping';
+const ROSTER_PERSONAL_OPEN_KEY='oc-roster-personal-open';
+function storedRosterPersonalOpen(){
+  try{return localStorage.getItem(ROSTER_PERSONAL_OPEN_KEY)!=='0';}catch(_){return true;}
+}
+let rosterPersonalOpen=storedRosterPersonalOpen(),rosterPersonalHeader=null;
 function storedRosterGrouping(){
   try{if(localStorage.getItem(ROSTER_GROUPING_KEY)==='team')return 'team';}catch(_){}
   return 'machine';
@@ -9140,6 +9151,13 @@ rosterGroupingControl.addEventListener('click',event=>{
 });
 window.addEventListener('storage',event=>{
   if(event.key===ROSTER_GROUPING_KEY||event.key===null)setRosterGrouping(storedRosterGrouping());
+  if(event.key===ROSTER_PERSONAL_OPEN_KEY||event.key===null){
+    const open=storedRosterPersonalOpen();
+    if(open!==rosterPersonalOpen){
+      rosterPersonalOpen=open;
+      if(rosterGrouping==='machine')reorderRoster(currentAgents);
+    }
+  }
 });
 paintRosterGrouping();
 function storedRosterNames(key){
@@ -11300,6 +11318,8 @@ function paintTile(el,a){
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
   paintRosterActivityTime(dot,a.last_active);
+  const portraitService=window.OrreryLineage?.serviceRootKind?.(a);
+  el.classList.toggle('service-portrait-color',portraitService==='dot'||portraitService==='muse');
   paintAgentPortrait(el.querySelector('.face'),a.name);
   const name=el.querySelector('.cname');
   setTitle(name,label);
@@ -11813,23 +11833,60 @@ function tickRosterClock(now){
   if(rosterRows.some(row=>row.folded&&row.activity===1&&!row.foldedWorking&&row.activityUntil<=now))
     reorderRoster(currentAgents);
 }
+function isPersonalRosterAgent(agent){
+  if(!agent||agent.isLocal===false||agent.synthetic===true||agent.terminal!==false||
+    agent.running!==true||agent.retired===true||agent.category==='retired'||agent.state==='retired'||
+    agent.rosterUnobserved||agent.observation?.state==='unknown')return false;
+  const kind=window.OrreryLineage?.serviceRootKind?.(agent);
+  return kind==='dot'||kind==='muse';
+}
+function revealRosterFolds(){
+  return rosterSelectMode||needOnly||Boolean(normalizeSearchText(rosterFilter.value));
+}
+function paintRosterPersonalHeader(first,count,open){
+  if(!count){rosterPersonalHeader?.remove();return;}
+  if(!rosterPersonalHeader){
+    const button=document.createElement('button');
+    button.type='button';button.id='rosterPersonalHeader';button.className='peer-machine-header';
+    button.setAttribute('data-roster-local-group-header','');
+    button.innerHTML='<span class="peer-machine-name">Personal agents</span><span class="peer-machine-total" aria-hidden="true"></span><span class="peer-machine-chevron" aria-hidden="true"></span>';
+    button.addEventListener('click',()=>{
+      if(revealRosterFolds())return;
+      rosterPersonalOpen=!rosterPersonalOpen;
+      try{localStorage.setItem(ROSTER_PERSONAL_OPEN_KEY,rosterPersonalOpen?'1':'0');}catch(_){}
+      reorderRoster(currentAgents);
+    });
+    rosterPersonalHeader=button;
+  }
+  setAttr(rosterPersonalHeader,'aria-expanded',open);
+  setText(rosterPersonalHeader.querySelector('.peer-machine-total'),String(count));
+  setText(rosterPersonalHeader.querySelector('.peer-machine-chevron'),open?'▾':'▸');
+  if(rosterPersonalHeader.parentNode!==rosterEl||rosterPersonalHeader.nextElementSibling!==first)
+    rosterEl.insertBefore(rosterPersonalHeader,first);
+}
 function reorderRoster(live,positions=null){
-  const reveal=rosterSelectMode||needOnly||Boolean(normalizeSearchText(rosterFilter.value));
+  const reveal=revealRosterFolds();
   const peerModel=rosterGrouping==='team'?renderPeerRoster(live):null;
   const byTeam=Boolean(peerModel?.active);
   const want=rosterOrder(live.filter(agent=>tiles.has(agent.name)),reveal,byTeam?peerModel:null);
+  const personalNames=new Set(rosterGrouping==='machine'?live.filter(isPersonalRosterAgent).map(agent=>agent.name):[]);
+  const personal=want.filter(row=>!row.remote&&!row.isPinned&&personalNames.has(row.name));
+  const grouped=new Set(personal),open=reveal||rosterPersonalOpen;
+  // Only the painted order changes; row.index/end still describe the original tree.
+  const display=personal.length?[...want.filter(row=>!grouped.has(row)),...personal]:want;
+  const foldedOut=row=>row.hidden||!open&&grouped.has(row);
   const current=[...rosterEl.querySelectorAll(byTeam?':scope > .agent:not(.spawn-pending)':
     ':scope > .agent:not([data-peer-remote="1"])')];
-  const orderChanged=want.length!==current.length||want.some((row,i)=>row.element!==current[i]||
+  const orderChanged=display.length!==current.length||display.some((row,i)=>row.element!==current[i]||
     row.depth!==Number(current[i].dataset.rosterDepth));
-  const foldChanged=want.some(row=>row.hidden!==row.element.classList.contains('folded-out'));
+  const foldChanged=display.some(row=>foldedOut(row)!==row.element.classList.contains('folded-out'));
   if(orderChanged||foldChanged)positions??=railPositions(current,rosterEl);
   const focus=rosterEl.contains(document.activeElement)?document.activeElement:null;
   rosterRows=want;
   rosterRowsByName=new Map(want.filter(row=>!row.remote).map(row=>[row.name,row]));
   let next=rosterEl.firstElementChild;
   let placedRemotePins=false;
-  for(const row of want){
+  for(const row of display){
     if(!byTeam&&!row.isPinned&&!placedRemotePins){
       placedRemotePins=true;
       if(orderChanged){
@@ -11840,7 +11897,8 @@ function reorderRoster(live,positions=null){
         }
       }
     }
-    const {depth,isPinned,hidden,remote,element:el}=row;
+    const {depth,isPinned,remote,element:el}=row;
+    const hidden=foldedOut(row);
     el.toggleAttribute('data-pinned-branch',isPinned);
     if(remote)OrreryPeerAgents.applyRowFoldState(el,{...row,agent:remote,descendantCount:row.end-row.index-1},reveal);
     else{
@@ -11859,6 +11917,7 @@ function reorderRoster(live,positions=null){
     }
     if(hidden||el.classList.contains('filtered-out'))hideAgentDetail(el);
   }
+  paintRosterPersonalHeader(personal[0]?.element,personal.filter(row=>!row.hidden&&!row.element.classList.contains('filtered-out')).length,open);
   if(orderChanged&&focus?.getClientRects().length&&focus!==document.activeElement)focus.focus({preventScroll:true});
   paintPinnedBoundary();
   if(byTeam)syncRemoteRosterSelection();

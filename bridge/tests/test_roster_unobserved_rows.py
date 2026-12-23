@@ -268,6 +268,7 @@ def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
       const tiles=new Map(),foldedAgents=new Set(['ParentA']);
       let items=[],rosterRows=[],rosterRowsByName=new Map(),renders=0;
       const rosterPast=null,detailAnchor=null,rosterEditor={reposition(){}};
+      const rosterPersonalHeader=null,rosterPersonalOpen=true;
       const railPositions=()=>null,paintPinnedBoundary=()=>{},hideAgentDetail=()=>{};
       const activityOf=()=>0,agentNeedsYou=()=>false,renderPeerRoster=()=>null;
       const setAttr=(node,key,value)=>node.attrs.set(key,String(value));
@@ -306,7 +307,8 @@ def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
         }
         reorderRoster(currentAgents);
       };
-    """, functions=("pollGraph", "rosterParent", "rosterOrder", "paintRosterFold", "reorderRoster"))
+    """, functions=("pollGraph", "rosterParent", "rosterOrder", "paintRosterFold", "reorderRoster",
+                  "revealRosterFolds", "paintRosterPersonalHeader"))
     assert out == {
         "before": {"rows": ["ParentA", "Child", "ParentB"], "childHidden": True, "oldFoldHidden": False},
         "after": {"rows": ["ParentA", "ParentB", "Child"], "childHidden": False, "oldFoldHidden": True},
