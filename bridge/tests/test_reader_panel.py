@@ -10,6 +10,8 @@ from test_split_pane_headers import setup
 def opened(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
+    # These tests start from the side panel, not the reader-full default.
+    js("localStorage.setItem('oc-term-default-view','reader')")
     enable(count=80)
     return js, wait, client
 
@@ -29,7 +31,8 @@ def test_reader_header_icons_toggle_and_full_width(cockpit, theme):
     assert js('document.querySelector(".scr-head .conversation-expand").getAttribute("aria-pressed")') == 'true'
     assert js('document.querySelector(".scr-head .conversation-expand").getAttribute("aria-label")') == 'Restore side panel'
     js('document.querySelector(".scr-head .conversation-expand").focus()')
-    assert js('getComputedStyle(document.activeElement).outlineStyle') != 'none'
+    # The shared button language draws the focus ring with a shadow.
+    assert js('getComputedStyle(document.activeElement).boxShadow') != 'none'
     js('queueStageFit(activeId)')
     time.sleep(.2)
     assert js('document.activeElement.classList.contains("conversation-expand")')
@@ -50,7 +53,7 @@ def test_latest_shows_only_when_reading_earlier_and_keeps_the_tail_clear(cockpit
     wait('document.querySelector(".conversation-bottom").hidden')
     js('''{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=0;s.dispatchEvent(new Event('scroll'));}''')
     wait('!document.querySelector(".conversation-bottom").hidden')
-    assert js("parseFloat(getComputedStyle(document.querySelector('.conversation-scroll')).paddingRight)") == 18
+    assert js("parseFloat(getComputedStyle(document.querySelector('.conversation-scroll')).paddingRight)") == 28
     assert js("parseFloat(getComputedStyle(document.querySelector('.conversation-scroll')).paddingBottom)") >= 42
     assert js("getComputedStyle(document.querySelector('.conversation-latest')).backgroundColor") == js("getComputedStyle(document.querySelector('.conversation-panel')).backgroundColor")
     assert js('document.querySelector(".conversation-latest").getAttribute("aria-label").startsWith("Latest")')
