@@ -20095,7 +20095,7 @@ const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
 });
 const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
-const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000):null;
+const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000,{alignVisible:()=>true}):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
 const backendUpdatePoll=!soloSession&&typeof appInvoke==='function'&&appInvoke()
   ?startPoll(checkBackendUpdate,15000,{whileHidden:true,hiddenMs:60000}):null;
