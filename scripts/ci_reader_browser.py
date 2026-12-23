@@ -80,6 +80,18 @@ TEST_IDS = (
     "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[[child#Destination|Jump to section]]-True]",
     "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[**Jump to section**](../docs/child.md#section-destination)-False]",
     "tests/test_mail_markdown.py::test_mail_body_renders_safe_markdown_and_scrolls_wide_tables[False-reader]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-desktop-dark]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-desktop-light]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-phone-dark]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-phone-light]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-split-dark]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-split-light]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-split-phone-dark]",
+    "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-split-phone-light]",
+    "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-1600-dark]",
+    "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-1600-light]",
+    "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-390-dark]",
+    "tests/test_reader_notices.py::test_sparse_reader_keeps_mode_notice_and_first_rows_separate[dsh-390-light]",
     "tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab",
 )
 
