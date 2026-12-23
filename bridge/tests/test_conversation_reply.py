@@ -258,6 +258,156 @@ def test_message_quote_follows_the_destination(cockpit,explicit,program):
                              f'Recorded message: quote\n> {PASSAGE}\n\nReview this')
 
 
+SUBMITS="packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])"
+IDENTITY="{created:1,mail_instance_id:'m',mail_agent_id:7,history_session_id:'one'}"
+
+
+def settle(js):
+    js('new Promise(resolve=>setTimeout(resolve,250))')
+
+
+def two_agents(js):
+    js("""Object.assign(currentAgents[0],"""+IDENTITY+""");
+          currentAgents.push({name:'OtherFixture',running:true,program:'codex',created:1});
+          createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
+          window.answers={'%901':'unknown','%902':'unknown'};packets.length=0;window.closeFirst=false;
+          send=p=>{packets.push(p);if(p.type==='submit-prompt')queueMicrotask(()=>{
+            if(closeFirst){closeFirst=false;handle({type:'close',session:'ReviewFixture',paneId:'%901'});}
+            handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:answers[p.paneId]});});return true};""")
+
+
+def change_first(js,**values):
+    js(f"currentAgents=currentAgents.map(a=>a.name==='ReviewFixture'?{{...a,...{json.dumps(values)}}}:a)")
+
+
+@pytest.mark.parametrize('content', ['text', 'enter', 'reference', 'attachment'])
+@pytest.mark.parametrize('change', ['same', 'closed', 'switched', 'replaced', 'new-conversation'])
+def test_back_to_draft_sends_nothing_and_a_normal_send_reaches_the_shown_agent(cockpit,change,content):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""const priorFetch=fetch;window.fetch=(url,options)=>String(url).startsWith('/telemetry/prompt-attachment')?
+          Promise.resolve(Response.json({ok:true,path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'})):priorFetch(url,options)""")
+    if content=='reference':
+        stage(js,wait,client)
+    if content=='attachment':
+        js("promptFiles.add([new File(['x'],'note.txt',{type:'text/plain'})])")
+        wait('promptFiles.entries.length===1&&!promptFiles.pending')
+    js(f"closeFirst={json.dumps(change=='closed')};promptInput.value='Review this';sendPrompt({{fromEnter:{json.dumps(content=='enter')}}})")
+    wait('Boolean(unconfirmedSend)&&!promptBusy')
+    [first]=js(SUBMITS)
+    assert first[0]=='%901'
+    assert js('promptUnconfirmedMsg.textContent')=='Not confirmed. May have reached ReviewFixture'
+    if change=='switched':
+        js("setActive('%902')")
+    if change=='replaced':
+        change_first(js,created=2,mail_agent_id=8)
+    if change=='new-conversation':
+        change_first(js,history_session_id='two')
+    js("answers={'%901':'accepted','%902':'accepted'};promptUnconfirmedAgain.click()")
+    settle(js)
+    assert js(SUBMITS)==[first]
+    assert js('[promptInput.value,readerReply.hasReference,promptFiles.entries.length,promptUnconfirmed.hidden,heldPrompt]')==[
+        'Review this',content=='reference',int(content=='attachment'),True,None]
+    shown=js("activeSession()")
+    assert shown==('OtherFixture' if change in ('closed','switched') else 'ReviewFixture')
+    js('sendPrompt()')
+    settle(js)
+    if content=='reference' and change in ('replaced','new-conversation'):
+        # The reference's own check still stops a changed conversation.
+        assert js(SUBMITS)==[first] and js('promptInput.value')=='Review this'
+        return
+    assert [pane for pane,_ in js(SUBMITS)]==['%901','%901' if shown=='ReviewFixture' else '%902']
+    assert js('[promptInput.value,promptFiles.entries.length]')==['',0]
+
+
+@pytest.mark.parametrize('from_enter', [False, True])
+def test_back_to_draft_keeps_another_draft(cockpit,from_enter):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js(f"promptInput.value='Review this';sendPrompt({{fromEnter:{json.dumps(from_enter)}}})")
+    wait('Boolean(unconfirmedSend)&&!promptBusy')
+    js("promptInput.value='Another draft';promptInput.dispatchEvent(new Event('input',{bubbles:true}));promptUnconfirmedAgain.click()")
+    assert js('[promptInput.value,promptHistory.at(-1),promptUnconfirmed.hidden]')==['Another draft','Review this',True]
+    assert len(js(SUBMITS))==1
+
+
+@pytest.mark.parametrize('after_back', [False, True], ids=['notice', 'back-to-draft'])
+@pytest.mark.parametrize('unknown', [['%902'], ['%901','%902']], ids=['one-unknown', 'both-unknown'])
+def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown,after_back):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          window.late={};send=p=>{packets.push(p);if(p.type==='submit-prompt'){
+            late[p.paneId]=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});}return true};
+          promptRecipients.set(['ReviewFixture','OtherFixture']);promptInput.value='Review this';void sendPrompt()""")
+    for pane in ('%901','%902'):
+        wait(f"Boolean(late['{pane}'])")
+        js("slowTimers.shift()()" if pane in unknown else f"slowTimers.shift();late['{pane}']()")
+    wait('Boolean(unconfirmedSend)&&!promptBusy')
+    names={'%901':'ReviewFixture','%902':'OtherFixture'}
+    assert js('promptRecipients.names')==[names[pane] for pane in unknown]
+    if after_back:
+        js('promptUnconfirmedAgain.click()')
+    for index,pane in enumerate(unknown):
+        js(f"late['{pane}']()")
+        left=[names[pane] for pane in unknown[index+1:]]
+        assert js('promptRecipients.names')==left
+        assert js('promptInput.value')==('Review this' if left else '')
+        assert js('promptUnconfirmed.hidden')==(after_back or not left)
+    assert len(js(SUBMITS))==2
+
+
+def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          window.late={};send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            late[p.paneId]=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true};
+          promptRecipients.set(['ReviewFixture','OtherFixture']);promptInput.value='Review this';void sendPrompt()""")
+    wait("Boolean(late['%901'])")
+    js('slowTimers.shift()()')
+    wait("Boolean(late['%902'])")
+    js("late['%901']();late['%902']()")
+    wait('!promptBusy')
+    assert js('[promptInput.value,promptRecipients.names,promptUnconfirmed.hidden]')==['',[],True]
+
+
+@pytest.mark.parametrize('switched', [False, True])
+def test_back_to_draft_for_another_machine(cockpit,switched):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.relayCommits=[];window.relayState='unknown';
+        const original=window.fetch;
+        window.fetch=(url,options)=>{
+          if(String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation'))
+            return Promise.resolve(Response.json({ok:true,events:[],after:'end'}));
+          if(String(url).endsWith('/view/terminal/commit')){
+            relayCommits.push(JSON.parse(options.body));
+            return Promise.resolve(Response.json({ok:relayState==='accepted',state:relayState}));
+          }
+          return original(url,options);
+        };
+        openRemoteAgentTab({name:'PeerFixture',program:'codex',running:true,history_binding:'bound'},
+          {slug:'node-b',name:'node-b'});
+        promptInput.value='Review this';sendPrompt()""")
+    wait('Boolean(unconfirmedSend)&&!promptBusy')
+    assert js('promptUnconfirmedMsg.textContent')=='Not confirmed. May have reached PeerFixture@node-b'
+    if switched:
+        js("setActive('%901')")
+    js("relayState='accepted';answers['%901']='accepted';promptUnconfirmedAgain.click()")
+    settle(js)
+    assert js('relayCommits.length')==1 and js(SUBMITS)==[] and js('promptInput.value')=='Review this'
+    js('sendPrompt()')
+    settle(js);wait('!promptBusy')
+    assert [js('relayCommits.length'),[pane for pane,_ in js(SUBMITS)]]==([1,['%901']] if switched else [2,[]])
+
+
 @pytest.mark.parametrize('from_peer', [True, False], ids=['peer-to-local', 'local-to-peer'])
 def test_message_quote_crosses_machines(cockpit,from_peer):
     js,wait,client=ready(cockpit)
