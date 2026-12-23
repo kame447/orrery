@@ -16,8 +16,6 @@ import tempfile
 import urllib.request
 
 import voice_names
-import voice_scientists
-import voice_scientists_english
 import voice_setup as setup
 
 MODELS = {
@@ -196,14 +194,12 @@ import ptts
 request = json.loads(sys.stdin.buffer.readline())
 tts = ptts.TTS(sys.argv[1], lang="en", device="cpu", quant="q8_0")
 voice = request["voice"]
+if voice not in ("Preston", "Edwin", "Easton", "Hadley", "Harper"):
+    raise ValueError("Unknown voice")
 tts.add_voice(voice, sys.argv[2])
-texts = [request["text"]]
-if len(sys.argv) > 3:  # A model that needs help with digits and long sentences. See voice_scientists_english.
-    exec(sys.argv[3])
-    texts = pieces(spell(ptts.normalize(prepare(texts[0]), lang="en")))
-print(json.dumps(dict(type="ready", model=dict(sample_rate=tts.sample_rate))))
-for text in texts:
-    for chunk in tts.stream(text, voice=voice):
+with tts.stream(request["text"], voice=voice) as stream:
+    print(json.dumps(dict(type="ready", model=dict(sample_rate=stream.sample_rate))))
+    for chunk in stream:
         pcm = (np.clip(chunk, -1, 1) * 32767).astype("<i2").tobytes()
         for i in range(0, len(pcm), 96000):
             data = base64.b64encode(pcm[i:i+96000]).decode()
@@ -240,14 +236,7 @@ console.log(JSON.stringify({type: "end"}));
 """
 
 
-def valid_key(key):
-    """An English speaker, and maybe a scientist: Edwin or Edwin+Darwin."""
-    speaker, plus, scientist = key.partition("+")
-    return speaker in VOICES and (not plus or re.fullmatch("[A-Za-z]{2,32}", scientist) is not None)
-
-
 def speech_request(root, snapshot, sentence, key="Preston"):
-    key, _, scientist = key.partition("+")
     japanese_voice = VOICES[key]
     english = not re.search(JAPANESE, sentence)
     # Only the last snapshot entry describes the Phonon Python environment.
@@ -256,19 +245,13 @@ def speech_request(root, snapshot, sentence, key="Preston"):
         raise setup.UnsafeEnvironment("Speech files changed")
     if english:
         python, _ = setup.runtime(setup.environment(root, "Phonon"), "Phonon")
-        if scientist and (found := voice_scientists_english.find(scientist)):
-            args = [python, "-I", "-B", "-c", ENGLISH_WORKER, *found, voice_scientists_english.SPELL]
-            return args, (json.dumps({"text": sentence, "voice": scientist}) + "\n").encode()
         voice = root / key / next(iter(MODELS[key][2]))
         args = [python, "-I", "-B", "-c", ENGLISH_WORKER, root / "Phonon", voice]
         return args, (json.dumps({"text": sentence, "voice": key}) + "\n").encode()
     sentence = voice_names.spoken(sentence)  # Only the voice sees the readings.
     yomi = root / "chibi-yomi"
-    model = root / "chibi-tts" / "chibi-tts-int4.gguf"
-    if scientist and (found := voice_scientists.find(scientist)):
-        model, japanese_voice = found
     args = [root / NODE / "node", "--input-type=module", "-e", JAPANESE_WORKER, root / BIN,
-            yomi / "chibi-yomi-int4.gguf", yomi / "words.tsv", model]
+            yomi / "chibi-yomi-int4.gguf", yomi / "words.tsv", root / "chibi-tts" / "chibi-tts-int4.gguf"]
     return args, (json.dumps({"text": sentence, "voice": japanese_voice}) + "\n").encode()
 
 
@@ -312,15 +295,8 @@ async def exchange(child, body):
 
 
 async def synthesize(root, cwd, snapshot, sentence, key="Preston"):
-    try:
-        request = await asyncio.to_thread(speech_request, root, snapshot, sentence, key)
-        return await run_worker(cwd, *request)
-    except Exception as error:
-        speaker, _, scientist = key.partition("+")
-        if not scientist:
-            raise
-        print(f"voice: {scientist} could not speak: {type(error).__name__}", file=sys.stderr)
-        return await synthesize(root, cwd, snapshot, sentence, speaker)
+    request = await asyncio.to_thread(speech_request, root, snapshot, sentence, key)
+    return await run_worker(cwd, *request)
 
 
 async def run_worker(cwd, args, body):

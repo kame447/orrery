@@ -30,7 +30,7 @@ Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orche
   <em>90-second overview (Japanese, with visual diagrams): see how workflows change when AI agents talk directly to each other—across PCs, from a phone, and with desktop stickers you can answer on the spot or when you return.</em>
 </p>
 
-<p align="center">Watch the introduction videos, including the 50 scientist voices, in the <a href="https://gyroid-eth.github.io/orrery/?lang=en">video gallery</a>.</p>
+<p align="center">Watch the introduction videos in the <a href="https://gyroid-eth.github.io/orrery/?lang=en">video gallery</a>.</p>
 
 ---
 
@@ -248,7 +248,6 @@ See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/m
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, press `Esc` to interrupt).
 - **Japanese and English speech** runs locally by default. Japanese is recognized with Kanaria (ORRERY asks once before the ~350 MB download when you open voice with JA selected; if you switch to JA while voice is open, it stays on Whisper until you open it again) and English with Whisper. Playback uses chibi-tts for Japanese and Phonon for English. Switch Japanese recognition back to Whisper in Settings → Voice. Selecting another Voice machine sends microphone audio and original reply text to that computer.
 - **Talk to the agent in view**: Converse follows the center pane, and reads replies from other panes in order, each after the agent’s name.
-- **50 scientist voices (optional)**: Agents with names such as `BoldDarwin` each speak in their own invented synthetic voice ([how to turn them on](docs/en/voice.md#use-the-scientist-voices-optional)).
 - **Voice chat from Reader on a phone or iPad**: With recognition and playback set up in cockpit, the same Dictation and Converse work from Reader on a phone or iPad.
 - **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
 - **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.

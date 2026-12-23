@@ -1789,6 +1789,17 @@ def test_speech_sentences_skip_markup_and_code():
     assert all(len(s) <= 180 for s in voice_tts.sentences("a" * 480))
 
 
+def test_long_text_is_not_cut_inside_a_word():
+    import voice_tts
+    text = "The second half of this sentence has no comma at all because it only lists " + "remaining sentences " * 12
+    parts = list(voice_tts.sentences(text))
+    assert len(parts) > 1 and " ".join(parts) == text.strip() and all(len(p) <= 180 for p in parts)
+    listed = "One " * 30 + "two, " + "three " * 30
+    assert next(voice_tts.sentences(listed)).endswith("two,")
+    japanese = "Mail \u306e\u8fd4\u4e8b, " * 40
+    assert list(voice_tts.sentences(japanese)) == [japanese[i:i + 180].strip() for i in range(0, len(japanese), 180)]
+
+
 @pytest.mark.parametrize("failure", ["archive", "executable", "model", "symlink", "replace", "node_archive", "node_binary", "node_replace", "none"])
 def test_speech_install_checks(tmp_path, monkeypatch, failure):
     import tarfile
