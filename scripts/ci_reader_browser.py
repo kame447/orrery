@@ -84,10 +84,30 @@ TEST_IDS = (
 )
 
 
-def verify_report(path: Path) -> None:
+SHARD_COUNT = 2
+# Shard 1 runs these files and shard 0 every other one. Balanced by the times of
+# CI run 51229558613, about 160 seconds each.
+SHARD_ONE_FILES = (
+    "tests/test_reader_restore_bottom.py",
+    "tests/test_markdown_local_images.py",
+    "tests/test_conversation_reference_receipt.py",
+    "tests/test_roster_bulk_reboot.py",
+)
+
+
+def shard_ids(shard: int) -> tuple[str, ...]:
+    if shard not in range(SHARD_COUNT):
+        raise ValueError(f"no such shard: {shard}")
+    return tuple(
+        node_id for node_id in TEST_IDS
+        if (node_id.split("::", 1)[0] in SHARD_ONE_FILES) == (shard == 1)
+    )
+
+
+def verify_report(path: Path, test_ids: tuple[str, ...] = TEST_IDS) -> None:
     expected = Counter(
         (filename.removesuffix(".py").replace("/", "."), name)
-        for filename, name in (node_id.split("::", 1) for node_id in TEST_IDS)
+        for filename, name in (node_id.split("::", 1) for node_id in test_ids)
     )
     cases = list(ElementTree.parse(path).iter("testcase"))
     recorded = Counter((case.get("classname", ""), case.get("name", "")) for case in cases)
@@ -102,15 +122,39 @@ def verify_report(path: Path) -> None:
                 raise ValueError(f"{case.attrib['classname']}::{case.attrib['name']} reported {outcome}")
 
 
-if __name__ == "__main__":
-    report = Path(sys.argv[1])
+def merge_reports(directory: Path, output: Path) -> None:
+    """Join the shard reports and apply the same checks to the whole set."""
+    reports = sorted(directory.rglob("reader-browser-*.xml"))
+    names = [report.name for report in reports]
+    if names != [f"reader-browser-{shard}.xml" for shard in range(SHARD_COUNT)]:
+        raise ValueError(f"expected one report from each of {SHARD_COUNT} shards, found {names!r}")
+    merged = ElementTree.Element("testsuites")
+    for report in reports:
+        merged.extend(ElementTree.parse(report).getroot().iter("testsuite"))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    ElementTree.ElementTree(merged).write(output, encoding="utf-8", xml_declaration=True)
+    verify_report(output)
+
+
+def run_shard(shard: int, report: Path) -> None:
+    test_ids = shard_ids(shard)
     result = subprocess.run([
         sys.executable, "-m", "pytest", "-q", "-rs", f"--junitxml={report}",
-        *TEST_IDS,
+        *test_ids,
     ], check=False)
     if result.returncode:
         raise SystemExit(result.returncode)
+    verify_report(report, test_ids)
+
+
+if __name__ == "__main__":
     try:
-        verify_report(report)
+        match sys.argv[1:]:
+            case ["--shard", shard, report]:
+                run_shard(int(shard), Path(report))
+            case ["--merge", directory, output]:
+                merge_reports(Path(directory), Path(output))
+            case _:
+                raise SystemExit("usage: ci_reader_browser.py --shard N REPORT | --merge DIRECTORY OUTPUT")
     except (OSError, ValueError, ElementTree.ParseError) as error:
         raise SystemExit(f"Required browser report rejected: {error}") from error
