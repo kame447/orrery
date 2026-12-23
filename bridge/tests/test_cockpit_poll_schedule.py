@@ -644,4 +644,8 @@ def test_tabs_opened_apart_ask_for_the_peer_snapshot_on_the_same_tick():
                                setup=f"now={opened};const pollPeerSnapshot=()=>{{}},pollPeerSnapshotOnTimer=stand('peer');")
     first, second = ticks(300), ticks(3200)
     assert first[0] == 300 and second[0] == 3200, "the first read is not delayed"
-    assert first[2:] == second[1:] == [10000, 15000, 20000]
+    assert first[1:] == second[1:] == [5000, 10000, 15000, 20000]
+    # No wait is longer than the period.
+    for opened in (0, 1, 2499, 2501, 4949, 4951, 4999):
+        times = ticks(opened)
+        assert all(0 < after - before <= 5050 for before, after in zip(times, times[1:])), times
