@@ -8765,16 +8765,20 @@ function rosterProviderKey(agent){
     const maker=window.orreryLocalModelMaker(String(agent.model_raw||agent.model||''));
     return maker==='deepseek'&&window.AGENTSTACK_DSH_ENABLED!==true?'':maker;
   }
-  if(Object.hasOwn(alias,provider))return alias[provider];
+  const external=agent.node_kind==='external_mcp';
+  if(Object.hasOwn(alias,provider))return external&&alias[provider]==='openai'&&provider!=='openai'?'':alias[provider];
   const model=String(agent.model||'').toLowerCase();
   if(/deepseek/.test(model))return 'deepseek';
   if(/claude|opus|sonnet|haiku|fable|mythos/.test(model))return 'anthropic';
-  if(/codex|gpt/.test(model))return 'openai';
+  if(/codex|gpt/.test(model))return external?'':'openai';
   if(/gemini/.test(model))return 'google';
   const program=String(agent.program||agent.cmd||'').trim().split(/\s+/)[0].split('/').pop().toLowerCase();
-  return Object.hasOwn(alias,program)?alias[program]:'';
+  const key=Object.hasOwn(alias,program)?alias[program]:'';
+  return external&&key==='openai'?'':key;
 }
 function providerPresentation(agent){
+  if(agent.node_kind==='external_mcp'&&agent.provider==='openai')
+    return {provider:{asset:'openai',label:'ChatGPT'},text:'ChatGPT',compactText:'CH',cls:''};
   const key=rosterProviderKey(agent),provider=ROSTER_PROVIDER[key];
   if(rosterIsLocal(agent)){
     return {provider,text:(provider?provider.label:'Unknown maker')+' · Local',

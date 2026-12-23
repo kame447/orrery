@@ -843,7 +843,7 @@ def test_orrery_view_three_modes_local_colors_and_remote_portraits():
           pendingAgentAction: () => '',
           decodeRingValues: tps => (tps > 0 ? {{ spin: '1.80s', glow: '0.280' }} : null),
           providerPresentation: () => ({{ provider: null, text: 'Claude', compactText: 'CL', local: false }}),
-          providerLogoSrc: () => '',
+          providerLogoSrc: asset => 'cockpit-assets/' + asset + '.svg',
           jumpToAgent() {{}},
           peer: {{
             openMailForParty() {{}},
@@ -912,7 +912,10 @@ def test_orrery_view_three_modes_local_colors_and_remote_portraits():
         }};
 
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
-        vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW_JS))}, 'utf8'), sandbox);
+        const view = fs.readFileSync({json.dumps(str(ORRERY_VIEW_JS))}, 'utf8');
+        const boundary = view.lastIndexOf('}})();');
+        vm.runInContext(view.slice(0, boundary) + '\\nwindow.chatGPTFixture = {{ drawMiniAgent, drawPlanetAgent, '
+          + 'drawPeerMiniAgent, ensureTelemetryPortrait, mergeTelemetryNodeGroup }};\\n' + view.slice(boundary), sandbox);
 
         const F = sandbox.window.OrreryPeerFixture;
         F.setEnabled(true);
@@ -991,6 +994,58 @@ def test_orrery_view_three_modes_local_colors_and_remote_portraits():
           localMulti: telSingleLocal?.getAttribute('data-multimachine-local') || null,
           localColor: telSingleLocal?.style.getPropertyValue('--machine-color') || '',
         }};
+
+        const check = require('node:assert/strict');
+        const {{ drawMiniAgent, drawPlanetAgent, drawPeerMiniAgent,
+          ensureTelemetryPortrait, mergeTelemetryNodeGroup }} = sandbox.chatGPTFixture;
+        const external = {{ name: 'ChatGPTMCP', running: false, isLocal: true, synthetic: false,
+          party_key: 'synthetic:test', node_kind: 'external_mcp' }};
+        const verified = {{ ...external, provider: 'openai' }};
+        const generic = {{ ...external, model: 'gpt-fixture', program: 'codex-cli' }};
+        const controls = [verified, generic, {{ ...external, provider: 'codex' }},
+          {{ ...external, node_kind: 'terminal', provider: 'openai' }},
+          {{ ...external, name: 'NULL', node_kind: 'terminal', provider: 'dot' }},
+          {{ ...external, name: 'Muse', node_kind: 'terminal', provider: 'muse' }}];
+        const dim = {{ nodeScale: 1, captionWidth: 100, captionTop: 25, captionHeight: 24 }};
+        const graph = (agent, prior) => {{
+          const group = sandbox.OrreryNetworkNode.render(agent.name, {{ isRemote: prior }});
+          ensureTelemetryPortrait(group, {{ _agent: agent }}, agent.name);
+          return group;
+        }};
+        const target = () => new FakeEl('g'), defs = () => new FakeEl('defs');
+        const central = group => group.querySelector('.chatgpt-mcp-portrait');
+        const clicks = [];
+        sandbox.OC.openExternalMailNode = agent => (clicks.push(agent), true);
+        for (const agent of controls) {{
+          const position = {{ agent, x: 20, y: 40 }};
+          const peer = large => drawPeerMiniAgent(target(), defs(), position, dim, {{}}, [], new Set(), large);
+          const surfaces = [drawMiniAgent(target(), defs(), position, 1, dim),
+            drawPlanetAgent(target(), defs(), position, 1, 'portrait-test', dim),
+            peer(false), peer(true), graph(agent, false), graph(agent, true)];
+          surfaces.forEach((group, index) => {{
+            const logo = central(group);
+            const initials = group.querySelector('.mini-initial,.planet-initials');
+            check.equal(Boolean(logo), agent === verified, 'central logo on surface ' + index);
+            check.equal(Boolean(initials), agent !== verified, 'initials on surface ' + index);
+            if (logo) {{
+              check.equal(logo.querySelector('image').getAttribute('href'), 'cockpit-assets/openai.svg');
+              check.equal(logo.getAttribute('pointer-events'), 'none');
+              if (index < 4) {{
+                group.dispatchEvent({{ type: 'click' }});
+                group.dispatchEvent({{ type: 'keydown', key: 'Enter', preventDefault() {{}} }});
+                check.equal(clicks.at(-2), verified);
+                check.equal(clicks.at(-1), verified);
+              }}
+            }}
+            if (index < 4) check.ok(group.querySelector('.mini-provider-badge'));
+          }});
+        }}
+        const kept = graph(generic, false);
+        check.equal(mergeTelemetryNodeGroup(kept, graph(verified, true)), kept);
+        check.ok(central(kept));
+        check.equal(mergeTelemetryNodeGroup(kept, graph(generic, false)), kept);
+        check.equal(central(kept), null);
+        check.equal(kept.querySelector('.mini-initial').textContent, 'CG');
 
         console.log(JSON.stringify({{ hierarchy, focus, telemetry, telemetryAfterColor, telemetrySingle }}));
         """

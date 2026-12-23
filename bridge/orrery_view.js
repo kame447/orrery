@@ -949,6 +949,18 @@ function drawSpawnEdges(target,layout){
   return layer;
 }
 
+function hasChatGPTPortrait(agent){
+  return agent?.node_kind==='external_mcp'&&agent.provider==='openai';
+}
+function drawChatGPTPortrait(target,x,y,r,before=null){
+  const logo=svgEl('g',{class:'chatgpt-mcp-portrait','aria-hidden':'true','pointer-events':'none'});
+  logo.appendChild(svgEl('circle',{cx:x,cy:y,r,fill:'#1b1d20'}));
+  const h=r*1.38,w=h*256/260;
+  logo.appendChild(svgEl('image',{href:OC.providerLogoSrc('openai'),
+    x:x-w/2,y:y-h/2,width:w,height:h,preserveAspectRatio:'xMidYMid meet'}));
+  insertTelemetryChildBefore(target,logo,before);
+}
+
 // Keep provider choice and unknown labels identical across portrait views.
 // Compact fallback text is shared with the roster; hover keeps it whole.
 function drawProviderBadge(group,agent,x,y,portraitRadius,size=14){
@@ -1049,17 +1061,21 @@ function drawMiniAgent(target,defs,position,index,dimensions){
     class:'mini-initial',x,y:y+2.7,'text-anchor':'middle',
   });
   fallback.textContent=initialLetter(agent.name);
-  face.appendChild(fallback);
-  const image=svgEl('image',{
-    class:'mini-portrait',
-    x:x-portraitRadius,y:y-portraitRadius,
-    width:portraitRadius*2,height:portraitRadius*2,
-    'clip-path':`url(#${clipId})`,
-    preserveAspectRatio:'xMidYMid slice',
-    'aria-hidden':'true',
-  });
-  bindSvgPortrait(image,'/telemetry/portrait?v=4&style=pixel&name='+encodeURIComponent(agent.name));
-  face.appendChild(image);
+  if(hasChatGPTPortrait(agent)){
+    drawChatGPTPortrait(face,x,y,portraitRadius);
+  }else{
+    face.appendChild(fallback);
+    const image=svgEl('image',{
+      class:'mini-portrait',
+      x:x-portraitRadius,y:y-portraitRadius,
+      width:portraitRadius*2,height:portraitRadius*2,
+      'clip-path':`url(#${clipId})`,
+      preserveAspectRatio:'xMidYMid slice',
+      'aria-hidden':'true',
+    });
+    bindSvgPortrait(image,'/telemetry/portrait?v=4&style=pixel&name='+encodeURIComponent(agent.name));
+    face.appendChild(image);
+  }
   // Neutral ring in the compact rail (2026-07-30 product decision): spawn edges already
   // tie families together at this scale — lineage hue stays in the dense
   // fullscreen views (planetarium / NETWORK) only.
@@ -1105,20 +1121,24 @@ function drawPlanetAgent(target,defs,position,index,idPrefix,dimensions){
     class:'planet-initials',x,y:y+6,'text-anchor':'middle',
   });
   fallback.textContent=initials(agent.name);
-  group.appendChild(fallback);
-  // Line art, not the photographs: at medallion size the greyscale portraits
-  // read as smudges against the dark ground, and the whole point of the
-  // disc is telling one agent from another at a glance (2026-08-25 maintainer).
-  const image=svgEl('image',{
-    class:'planet-portrait',
-    x:x-portraitRadius,y:y-portraitRadius,
-    width:portraitRadius*2,height:portraitRadius*2,
-    'clip-path':`url(#${clipId})`,
-    preserveAspectRatio:'xMidYMid slice',
-    'aria-hidden':'true',
-  });
-  bindSvgPortrait(image,'/telemetry/portrait?v=4&style=pixel&name='+encodeURIComponent(agent.name));
-  group.appendChild(image);
+  if(hasChatGPTPortrait(agent)){
+    drawChatGPTPortrait(group,x,y,portraitRadius);
+  }else{
+    group.appendChild(fallback);
+    // Line art, not the photographs: at medallion size the greyscale portraits
+    // read as smudges against the dark ground, and the whole point of the
+    // disc is telling one agent from another at a glance (2026-08-25 maintainer).
+    const image=svgEl('image',{
+      class:'planet-portrait',
+      x:x-portraitRadius,y:y-portraitRadius,
+      width:portraitRadius*2,height:portraitRadius*2,
+      'clip-path':`url(#${clipId})`,
+      preserveAspectRatio:'xMidYMid slice',
+      'aria-hidden':'true',
+    });
+    bindSvgPortrait(image,'/telemetry/portrait?v=4&style=pixel&name='+encodeURIComponent(agent.name));
+    group.appendChild(image);
+  }
   group.appendChild(svgEl('circle',{
     class:'planet-lineage-ring',cx:x,cy:y,r:radius,
   }));
@@ -2824,9 +2844,11 @@ function drawPeerMiniAgent(target,defs,node,dimensions,prefs,allAgents,colliding
     x,y:y+(large?6:2.7),'text-anchor':'middle',
   });
   initial.textContent=large?initials(agent.name):initialLetter(agent.name);
-  face.appendChild(initial);
+  const chatGPTPortrait=hasChatGPTPortrait(agent);
+  if(chatGPTPortrait)drawChatGPTPortrait(face,x,y,portraitRadius);
+  else face.appendChild(initial);
 
-  if(isLiveAgent&&defs){
+  if(!chatGPTPortrait&&isLiveAgent&&defs){
     const portraitHref=resolveAgentPortraitUrl(agent,machine,{v:4,style:'pixel'});
     const fallbackHref=resolveAgentPortraitFallbackUrl(agent,machine,{v:4,style:'pixel'});
     if(portraitHref||fallbackHref){
@@ -3605,7 +3627,8 @@ function ensureTelemetryDefs(){
 }
 function findTelemetryPortraitImage(root){
   for(const ch of root.children||[]){
-    if(ch.classList?.contains('provider-badge')||ch.classList?.contains('provider-logo'))continue;
+    if(ch.classList?.contains('provider-badge')||ch.classList?.contains('provider-logo')||
+       ch.classList?.contains('chatgpt-mcp-portrait'))continue;
     if(String(ch.tagName||'').toLowerCase()==='image')return ch;
     const nested=findTelemetryPortraitImage(ch);
     if(nested)return nested;
@@ -3668,7 +3691,8 @@ function ensureTelemetryPortrait(grp,g,name){
   const dotEl=grp.querySelector('.dot');
   const ringEl=grp.querySelector('.ring');
   const existingImg=findTelemetryPortraitImage(grp);
-  if(existingImg){
+  const chatGPTPortrait=hasChatGPTPortrait(g._agent||g);
+  if(existingImg&&!chatGPTPortrait){
     const curHref=existingImg.getAttribute('href')||existingImg.getAttribute('xlink:href')||'';
     const curPrimary=existingImg.getAttribute('data-portrait-primary')||existingImg.dataset?.portraitPrimary||'';
     if(!curHref.startsWith('data:')){
@@ -3708,6 +3732,12 @@ function ensureTelemetryPortrait(grp,g,name){
     ||grp.querySelector('.ring,.prole,.motion-ring')
     ||[...(parent.children||[])].find(el=>String(el.tagName||'').toLowerCase()==='text')
     ||null;
+  if(chatGPTPortrait){
+    drawChatGPTPortrait(parent,cx,cy,pr,ref);
+    existingImg?.remove();
+    grp.querySelectorAll('.portrait-shade,.prole').forEach(el=>el.remove());
+    return;
+  }
   if(!anchor){
     insertTelemetryChildBefore(parent,svgEl('circle',{
       class:'mini-portrait-fallback',cx,cy,r:pr,
@@ -5289,6 +5319,7 @@ function lineageAgentDisplay(agent,multi){
   const display=[
     agent.name,agent.running,agent.presence_observed,stateOf(agent),stateGlyph(agent),roleOf(agent),
     agent.provider,agent.locality,agent.program,agent.cmd,agent.model,agent.model_raw,
+    hasChatGPTPortrait(agent),
     agent.isLocal===false?'':OC.pendingAgentAction(agent.name),
     working?OC.decodeRingValues(agent.decode_tps):null,
   ];
@@ -5888,6 +5919,7 @@ function syncMailHistory(){
         const mailNodeTarget={name:row.name,node_kind:row.node_kind,
           mail_instance_id:row.mail_instance_id,mail_agent_id:row.mail_agent_id};
         mailNodes.set(name,{name,mailNodeTarget,node_kind:row.node_kind,running:false,parent_state:'top',
+          ...(row.provider==='openai'?{provider:'openai'}:{}),
           ambiguousMailName:nameCounts.get(row.name)!==1});
       }
       const nodes=[...mailNodes.values()];
@@ -6315,7 +6347,7 @@ function telemetryNodeSignature(name,g,activeName){
     g.retired===true,g.present===false,roleOf(agent),
     g.mail_status||'',g.mail_message||'',g.mail_reason||'',
     g.provider_stall?JSON.stringify(g.provider_stall):'',
-    g.provider||'',g.model||'',g.model_raw||'',g.requested_name||'',g.deg??'',
+    g.provider||'',g.model||'',g.model_raw||'',g.requested_name||'',g.deg??'',hasChatGPTPortrait(agent),
     window.AGENTSTACK_DSH_ENABLED,
     g.avatar||'',telemetryNodePortraitUrl(g,name)||'',
     Number.isFinite(Number(g.ctxUsed))?Math.round(Number(g.ctxUsed)):'',
