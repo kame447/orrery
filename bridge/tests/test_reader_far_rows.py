@@ -67,9 +67,9 @@ def test_far_rows_are_measured_again_after_the_width_or_text_size_changes(cockpi
         js("drawAll.remove()")
 
 
-def test_rows_in_a_selection_are_drawn_so_that_copying_keeps_their_text(cockpit):
-    """WebKit leaves the text of a skipped row out of a copy. Chrome does not, so this checks
-    what WebKit needs: no row that a selection touches is skipped."""
+def test_nothing_is_skipped_while_text_is_selected(cockpit):
+    """WebKit leaves the text of a skipped row out of a copy. Chrome does not, so this checks what
+    WebKit needs: no row is skipped while the conversation holds a selection."""
     js, wait = open_agents_fixture(cockpit, {"Example": "codex"})
     events = [dict(id=str(i), kind="text", role="user" if i % 2 else "assistant", ts="2026-01-01T10:42:00Z",
                    text=f"Message {i}\nsecond line\nthird line")
@@ -80,29 +80,39 @@ def test_rows_in_a_selection_are_drawn_so_that_copying_keeps_their_text(cockpit)
     js("""OrreryConversationSource.Source.prototype.read=async(_name,opt={})=>
         opt.after?{...farPage,events:[],unchanged:true}:farPage;
         openFixtureAgent('Example');finishAgentAttach('Example',1);conversationView.open()""")
-    skipped = "document.querySelectorAll('.conversation-events>.conversation-far').length"
+    skipped = """[...document.querySelectorAll('.conversation-events>*')]
+        .filter(row=>getComputedStyle(row).contentVisibility==='auto').length"""
     wait(skipped + ">40")
-    js("""window.list=document.querySelector('.conversation-events');window.scroller=list.closest('.conversation-scroll');
-        window.skippedSelected=()=>{const r=getSelection().getRangeAt(0);
-          return [...list.children].filter(row=>row.classList.contains('conversation-far')&&r.intersectsNode(row)).length};""")
+    js("window.list=document.querySelector('.conversation-events');window.scroller=list.closest('.conversation-scroll')")
     settle = "new Promise(done=>setTimeout(done,300))"
+    place = "[scroller.scrollTop,scroller.scrollHeight]"
     for select in (
             "getSelection().selectAllChildren(list)",
             "getSelection().selectAllChildren(document.body)",
             "getSelection().setBaseAndExtent(list.children[2],0,list.children[120],1)",
     ):
+        before = js(place)
         js(select)
         js(settle)
-        assert js("skippedSelected()") == 0, select
-        # Scrolling far away must not skip them again.
+        assert js(skipped) == 0, select
+        # Neither starting nor ending a selection moves what is being read.
+        assert js(place) == before, select
         for top in ("0", "scroller.scrollHeight", "scroller.scrollHeight/2"):
             js("scroller.dispatchEvent(new WheelEvent('wheel'));scroller.scrollTop=" + top)
             js(settle)
-            assert js("skippedSelected()") == 0, (select, top)
+            assert js(skipped) == 0, (select, top)
+        # An update that replaces a selected row, and one that adds a row, with no new selection made.
+        js("list.children[60].replaceWith(list.children[60].cloneNode(true));list.append(list.children[61].cloneNode(true))")
+        js(settle)
+        assert js(skipped) == 0, (select, "replaced row")
+        js("list.lastElementChild.remove()")
+        js(settle)
+        before = js(place)
         js("getSelection().removeAllRanges()")
         wait(skipped + ">40")
+        assert js(place) == before, (select, "cleared")
     # A copy made in the same task as the selection.
     assert js("""(()=>{getSelection().selectAllChildren(list);
-        document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true}));return skippedSelected()})()""") == 0
+        document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true}));return """ + skipped + """})()""") == 0
     js("getSelection().removeAllRanges()")
     wait(skipped + ">40")

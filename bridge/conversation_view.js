@@ -126,45 +126,24 @@
     const sizes=new ResizeObserver(entries=>{
       for(const {target,contentRect:{height}} of entries){
         sizes.unobserve(target);
-        if(!height||held.has(target))continue;
+        if(!height)continue;
         target.style.containIntrinsicBlockSize=height+'px';target.classList.add('conversation-far');
       }
     });
     const near=new IntersectionObserver(entries=>{
       for(const {target,isIntersecting,boundingClientRect:{height}} of entries){
-        if(isIntersecting||!height||held.has(target)){sizes.unobserve(target);target.classList.remove('conversation-far');}
+        if(isIntersecting||!height){sizes.unobserve(target);target.classList.remove('conversation-far');}
         else if(!target.classList.contains('conversation-far'))sizes.observe(target);
       }
     },{root:scroll,rootMargin:'200% 0px'});
-    // Copying a selection leaves out the text of skipped rows (WebKit), so every row that a
-    // selection touches is drawn and stays drawn until the selection leaves it.
-    let held=new Set();
-    const watch=row=>{if(!held.has(row))near.observe(row);};
-    const rowOf=node=>{while(node&&node.parentNode!==list)node=node.parentNode;return node;};
-    const hold=()=>{
-      const selection=document.getSelection(),next=new Set();
-      for(let i=0;selection&&!selection.isCollapsed&&i<selection.rangeCount;i++){
-        const range=selection.getRangeAt(i);
-        if(!range.intersectsNode(list))continue;
-        // An end outside the list reaches to that end of the list.
-        const last=rowOf(range.endContainer)||list.lastElementChild;
-        for(let row=rowOf(range.startContainer)||list.firstElementChild;row;row=row===last?null:row.nextElementSibling)next.add(row);
-      }
-      const released=[...held].filter(row=>!next.has(row)&&row.parentNode===list);
-      for(const row of next)if(!held.has(row)){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
-      held=next;released.forEach(watch);
-    };
-    document.addEventListener('selectionchange',hold);
-    // selectionchange is delivered later; a copy right after selecting must not be early.
-    document.addEventListener('copy',hold,true);
     // A skipped row cannot tell that its size is now different: draw it and measure again.
-    const remeasure=row=>{row.classList.remove('conversation-far');near.unobserve(row);watch(row);};
+    const remeasure=row=>{row.classList.remove('conversation-far');near.unobserve(row);near.observe(row);};
     const changes=new MutationObserver(records=>{
       const stale=new Set();
       for(const {type,target,addedNodes,removedNodes,attributeName,oldValue} of records){
         if(type==='childList'&&target===list){
           for(const row of removedNodes)if(row.nodeType===1&&row.parentNode!==list){near.unobserve(row);sizes.unobserve(row);}
-          for(const row of addedNodes)if(row.nodeType===1&&row.parentNode===list)watch(row);
+          for(const row of addedNodes)if(row.nodeType===1&&row.parentNode===list)near.observe(row);
           continue;
         }
         let row=target;while(row&&row.parentNode!==list)row=row.parentNode;
@@ -195,11 +174,22 @@
       if(first)return;
       for(const row of list.children){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
       clearTimeout(settled);
-      settled=setTimeout(()=>{for(const row of list.children)watch(row);},1000);
+      settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
     });
     reshaped.observe(list);
-    for(const row of list.children)watch(row);
-    return ()=>{document.removeEventListener('selectionchange',hold);document.removeEventListener('copy',hold,true);
+    // Copying a selection leaves out the text of skipped rows (WebKit), so nothing is skipped while
+    // text of the conversation is selected. The mark is on the list: rows that are replaced or
+    // added under a selection are covered without being tracked.
+    const selecting=()=>{
+      const selection=document.getSelection();let on=false;
+      for(let i=0;selection&&!selection.isCollapsed&&i<selection.rangeCount;i++)on=on||selection.getRangeAt(i).intersectsNode(list);
+      list.classList.toggle('conversation-selecting',on);
+    };
+    document.addEventListener('selectionchange',selecting);
+    // selectionchange is delivered later; a copy right after selecting must not be early.
+    document.addEventListener('copy',selecting,true);
+    for(const row of list.children)near.observe(row);
+    return ()=>{document.removeEventListener('selectionchange',selecting);document.removeEventListener('copy',selecting,true);
       clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
       LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
   }
