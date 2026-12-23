@@ -242,14 +242,16 @@ Click the microphone in the composer to **talk directly with any agent—Claude 
 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
-- **100% on-device speech pipeline (auto JA/EN)**: Speech recognition (Whisper) and local text-to-speech (Japanese chibi-tts / English Phonon with distinct agent speaker voices) run entirely on your machine with **Auto** language detection—no cloud speech API fees or audio uploads.
+- **Japanese and English speech** runs locally by default with Whisper for recognition, chibi-tts for Japanese playback and Phonon for English. Selecting another Voice machine sends microphone audio and original reply text to that computer.
+- **Voice chat from Reader on a phone or iPad**: With recognition and playback set up in cockpit, the same Dictation and Converse work from Reader on a phone or iPad.
+- **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
 - **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.
 
 **Examples in practice:**
 - **Fast spoken brainstorming and steering**: Think out loud with an orchestrator, interrupt mid-explanation with "let's go with option B instead," and turn the decision straight into delegated work.
 - **Private offline voice chat with a local LLM**: Discuss sensitive notes or local datasets hands-free with a local LLM while keeping both inference and speech 100% on-device.
 
-See [Voice conversation (Live dock)](docs/en/voice.md) for setup, model downloads, and controls.
+See [Dictate a draft or talk to an agent](docs/en/voice.md) for setup, model downloads, and controls.
 
 </details>
 
