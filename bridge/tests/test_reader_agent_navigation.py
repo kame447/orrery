@@ -1,7 +1,5 @@
 """Desktop Reader navigation keeps person controls separate from message actions."""
 import json
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -80,8 +78,7 @@ def test_center_mail_people_and_parent_byline_open_their_reader(cockpit, selecto
     js, wait, client = prepare(cockpit)
     js("document.querySelector('.conversation-mail-subject').click()")
     assert js("document.querySelector('[data-event-id=received] details').open")
-    # An agent that is not running opens its Mail instead of a Reader.
-    assert js("document.querySelector('[data-event-id=sent] [data-peer-name=UnknownFixture]').ariaLabel") == 'UnknownFixture · Not running · Open Mail'
+    assert js("document.querySelector('[data-event-id=sent] [data-peer-name=UnknownFixture]').disabled")
     activate(js, client, selector, action)
     assert js("document.querySelector('[data-event-id=received] details').open")
     assert not js("document.querySelector('[data-event-id=sent] details').open")
@@ -174,22 +171,3 @@ def test_pending_tab_never_displays_another_agents_pane_or_reader(cockpit, actio
     else:
         js("finishAgentExits([['ReviewFixture',pendingAgentExits.get('ReviewFixture')]])")
         assert js("!sessionGroups.has('ReviewFixture')&&activeSession()==='AuditFixture'")
-
-
-def test_a_mail_button_opens_the_reader_again_when_its_agent_is_back():
-    html = (Path(__file__).parents[1] / 'cockpit.html').read_text()
-    body = html[html.index('function configureReaderAgentButton('):html.index('function paintSplitRoles(')]
-    subprocess.run(['node', '-e', body + """
-        const assert=require('node:assert/strict');
-        const opened=[],mail=[],localStorage={getItem:()=>null},soloSession=null,peerAgentForDisplayName=()=>null;
-        const agentHasNoTerminal=()=>false,activeSession=()=>'LiveLocal',selectAgent=()=>{},
-          jumpToSessionTarget=name=>opened.push(name),document={dispatchEvent:event=>mail.push(event.detail.agent)};
-        global.CustomEvent=class{constructor(type,init){this.detail=init.detail;}};
-        let present=false;
-        const currentAgentNamed=()=>present?{running:true,name:'EndedLocal'}:null;
-        const button={type:'button',classList:{contains:()=>true},dataset:{}},click=()=>button.onclick({stopPropagation(){}});
-        configureReaderAgentButton(button,'EndedLocal');click();
-        present=true;configureReaderAgentButton(button,'EndedLocal');click();
-        present=false;configureReaderAgentButton(button,'EndedLocal');click();
-        assert.deepEqual([mail,opened],[['EndedLocal','EndedLocal'],['EndedLocal']]);
-    """], check=True, timeout=10)

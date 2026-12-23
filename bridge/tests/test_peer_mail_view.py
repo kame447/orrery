@@ -1166,32 +1166,22 @@ def test_reader_and_mail_recipients_keep_their_labels_and_targets(cockpit):
       jumpToSessionTarget=(name,options)=>calls.push([options.reader?'reader':'terminal',name]);
       openRemoteAgentTab=agent=>{calls.push(['pane',agent.party_key]);return paneAvailable;};
       openPeerMailForParty=party=>calls.push(['mail',party.party_key]);
-      const inspect=(button,click=true)=>{
+      const inspect=button=>{
         const info={title:button.title,aria:button.getAttribute('aria-label'),disabled:button.disabled};
-        if(click)button.click();
+        button.click();
         return info;
       };
-      const filtered=[];
-      document.addEventListener('oc:filter-agent',e=>{if(e.detail?.openMail)filtered.push(e.detail.agent);});
       const readerRecipients=[...reader.querySelectorAll('.conversation-mail-recipients button')];
-      const buttons=[
-        inspect(readerRecipients[0]),
-        inspect(readerRecipients[1],false),
-        inspect(readerRecipients[2]),
-        inspect(localMail()),
-        inspect(remoteMail()),
-      ];
+      const buttons=[...readerRecipients,localMail(),remoteMail()].map(inspect);
       paneAvailable=false;
       remoteMail().click();
-      readerRecipients[1].click();
-      return {buttons,calls,filtered,redundantWrites};
+      return {buttons,calls,redundantWrites};
     })()""")
     assert result["redundantWrites"] == 0
-    assert result["filtered"] == ["Unknown"]
     remote_key = "v1:inst-workstation-02:201"
     assert result["buttons"] == [
         {"title": "Open Atlas Reader · CC", "aria": "Open Atlas Reader", "disabled": False},
-        {"title": "Unknown · Not running · Open Mail · CC", "aria": "Unknown · Not running · Open Mail", "disabled": False},
+        {"title": "Unknown · CC", "aria": None, "disabled": True},
         {"title": "Atlas@workstation · Open pane · CC", "aria": "Atlas@workstation · Open pane", "disabled": False},
         {"title": "Atlas on This machine, this machine. Open the reader · CC",
          "aria": "Atlas on This machine, this machine. Open the reader", "disabled": False},
