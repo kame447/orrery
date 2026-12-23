@@ -266,6 +266,23 @@ jobs:
           export PATH="$HOME/tmux-pinned/bin:$PATH"
           test "$(tmux -V)" = "tmux $TMUX_VERSION"
           python ../scripts/ci_submission_guards.py "$RUNNER_TEMP/submission-guards.xml"
+      - name: Run the Hermes approval browser tests
+        working-directory: bridge
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tmux-pinned/bin:$PATH"
+          test "$(tmux -V)" = "tmux $TMUX_VERSION"
+          ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
+          export ORRERY_TEST_BROWSER_BIN
+          trap '../scripts/test-browser.sh stop' EXIT
+          browser=$(../scripts/test-browser.sh start)
+          export "$browser"
+          export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
+          python ../scripts/ci_hermes_approval.py "$RUNNER_TEMP/hermes-approval.xml"
 
   # Screen tests that need assets and commands the contract pin does not have.
   # The contract jobs keep their own checkout; this ref is .github/telemetry-screen-ref.
