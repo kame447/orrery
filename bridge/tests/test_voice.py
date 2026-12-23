@@ -1,4 +1,5 @@
 """Isolated voice protocol tests. No model, microphone or agent required."""
+import ast
 import asyncio
 from datetime import datetime, timezone
 import hashlib
@@ -4411,3 +4412,47 @@ def test_voice_capture_saves_private_wav_json_and_prunes(fake_mlx_recognizer, mo
         assert keep_wav.read_bytes() == b"user"
     finally:
         os.umask(old_umask)
+
+
+def _hold_fixture():
+    """The Converse fixture above, stopped where a follow-up is held unsent."""
+    source = next(node for node in ast.parse(Path(__file__).read_text(encoding='utf-8')).body
+                  if getattr(node, 'name', None) == 'test_converse_guidance_and_continuation')
+    prefix = ast.literal_eval(source.body[0].value).split('// 0) Refused send')[0]
+    prefix = prefix.replace('global.sameSteerTarget=()=>true;',
+        'global.sameSteerTarget=(a,b)=>!!(a&&b&&a.session===b.session&&a.incarnation===b.incarnation);')
+    return prefix + r"""
+        const scenario=process.argv[3],speech='Please include the comparison chart';
+        const pause=ms=>new Promise(r=>setTimeout(r,ms));
+        const speak=text=>emit({generation:gen,text});
+        if(scenario==='history-lost'||scenario==='history-lost-with-draft'){speak('First question');await tick();}
+        agent.act_state='work';outcome='refused';
+        speak(speech);await tick(12);
+        if(scenario==='history-lost-with-draft')promptInput.value='typed draft';
+        if(scenario.startsWith('history-lost'))pages.push({throwOmitted:true});
+        else if(scenario==='question'){
+          global.readerApproval={question:()=>({kind:'permission'})};agent.act_state='ask';
+          speak('And please check the date');
+        }else if(remote){tab.agent={...agent,agent_id:22};}
+        else global.captureComposerTarget=()=>({session:'Other',incarnation:'different'});
+        await pause(820);
+        assert.equal(get('voiceDict')['aria-pressed'],'true','Converse stayed on');
+        const kept=[promptInput.value,...recovered].filter(value=>value.includes(speech));
+        if(scenario==='other-recipient')assert.deepEqual(kept,[]);
+        else assert.equal(kept.length,1,JSON.stringify({input:promptInput.value,recovered}));
+        if(scenario==='history-lost-with-draft'){
+          assert.equal(promptInput.value,'typed draft');
+          assert.deepEqual(recovered,[speech]);
+        }
+        click('Close');
+        process.exit(0);
+      }catch(e){console.error(e);process.exit(1);}
+    });
+"""
+
+
+@pytest.mark.parametrize('remote', [False, True])
+@pytest.mark.parametrize('scenario', ['history-lost', 'history-lost-with-draft', 'question', 'other-recipient'])
+def test_converse_keeps_held_words_when_it_returns_to_dictation_by_itself(scenario, remote):
+    subprocess.run(['node', '-e', _hold_fixture(), 'codex', str(int(remote)), scenario],
+                   cwd=Path(__file__).parents[1], check=True, timeout=20)

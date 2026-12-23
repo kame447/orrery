@@ -508,6 +508,11 @@
   }
 
   function fallback(session,note='Check Reader · Dictation'){
+    // Leaving Converse by itself must not lose words still waiting to be sent.
+    // Words held for a recipient that has since changed are dropped as before.
+    const current=session.outbox&&session.target&&selected(true);
+    if(current&&session.revision===promptRecipientRevision&&session.recipient===recipient(current)&&
+       (session.target.remote||sameSteerTarget(session.target,current)))recoverSpeech(session,session.outbox);
     mode(session);
     display('Listening',note);
   }
