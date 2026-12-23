@@ -696,7 +696,7 @@
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace||session?.heardAt;
+    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace;
     if(opts.fromEnter&&place&&place.revision===promptRecipientRevision&&place.session!==activeSession()){
       showToast('Not sent · Recipient changed',true);
       return true;
@@ -1643,6 +1643,10 @@
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
       promptInput.value=draft+(space?' ':'')+text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+      // The words Enter waited for were said at another pane, right after a key.
+      const {held,heardAt}=session;
+      if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
+        dropHeld(session,'Recipient changed');
       // Text that Enter already waits for needs no second Enter.
       if(session.held)session.held.wordless=false;
       if(sendNow){

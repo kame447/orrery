@@ -478,8 +478,13 @@ def test_following_is_a_setting(saved, follows):
     """ % follows, saved)
 
 
-@pytest.mark.parametrize('enter_before_text', [False, True])
-def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monkeypatch, enter_before_text):
+@pytest.mark.parametrize('then, left', [
+    ("emit(words);key('Enter');", [[], 'Check the build']),
+    ("sendPrompt({fromEnter:true});emit(words);", [[], 'Check the build']),
+    # Only the keys were heard: a draft goes to the pane it is sent at.
+    ("promptInput.value='Fix it';sendPrompt({fromEnter:true});", [[['SunnyEuler', 'Fix it']], '']),
+])
+def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monkeypatch, then, left):
     harness = HARNESS.replace('global.addEventListener=()=>{};', """let keyHandler;
         global.addEventListener=(type,cb)=>{if(type==='keydown')keyHandler=cb;};""")
     monkeypatch.setattr(sys.modules[__name__], 'HARNESS', harness)
@@ -495,10 +500,8 @@ def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monke
         say(20);
         front='SunnyEuler';
         quiet(80);
-        if(BEFORE)sendPrompt({fromEnter:true});
-        emit({generation:generation(),text:"Check the build"});
-        if(!BEFORE)key('Enter');
+        const words={generation:generation(),text:"Check the build"};
+        """ + then + """
         emit({generation:generation(),finished:true});await settle();
-        assert.deepEqual(submitted,[]);
-        assert.equal(promptInput.value,'Check the build');
-    """.replace('BEFORE', str(enter_before_text).lower()))
+        assert.deepEqual([submitted,promptInput.value],""" + json.dumps(left) + """);
+    """)
