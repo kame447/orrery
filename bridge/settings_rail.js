@@ -19,7 +19,7 @@ var ORDER_KEY='oc-settings-order';
 // Draw order for a sheet with no saved order. A block missing from a saved
 // order (an older cockpit, or one whose script mounts late) is appended after
 // the saved ones rather than dropped.
-var BLOCKS=Object.freeze(['text-size','getting-started','appearance','browser','phone','power','usage','protected-folders','connections','terminal','orrery','experimental']);
+var BLOCKS=Object.freeze(['text-size','getting-started','appearance','browser','phone','power','usage','protected-folders','connections','terminal','voice','orrery','experimental']);
 var LABELS=Object.freeze({
   'text-size':'Text size',
   'getting-started':'Getting started',
@@ -31,6 +31,7 @@ var LABELS=Object.freeze({
   'protected-folders':'Protected folders',
   'connections':'Connections',
   'terminal':'Terminal',
+  'voice':'Voice',
   'orrery':'Orrery',
   'experimental':'Experimental',
 });
