@@ -315,6 +315,9 @@ const fetch=async (url,options)=>{
 const setTimeout=()=>1;
 const svgEl=(tag,attrs)=>({tag,attrs,children:[],appendChild(child){this.children.push(child);},addEventListener(){}});
 const OC={providerPresentation,providerLogoSrc};
+const planetariumServiceScopeEpoch=0,planetariumServices=false;
+function updatePlanetariumServiceProof(){return false;}
+function invalidatePlanetariumServiceProof(){}
 function renderPlanetarium(){}
 function renderMini(){
   badges=graphAgents(live).map(agent=>{
