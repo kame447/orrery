@@ -314,7 +314,8 @@ def test_desktop_launcher_removes_session_environment_on_both_paths():
     assert allowed and '"TMUX_TMPDIR"' in allowed.group(1)
 
     plan = startup_function_body("startup_plan")
-    sidecar = startup_function_body("spawn_backend_sidecar")
+    # Every launch, with or without the reading channel, goes through this one.
+    sidecar = startup_function_body("spawn_backend_sidecar_with_input")
     assert "clean_inherited_env(&mut command)" in plan
     assert "clean_inherited_env(&mut command)" in sidecar
     # The saved plan is applied after the inherited values are gone, so a

@@ -18,14 +18,26 @@ def read(path):
     ("not(windows)", "BASE_COMMANDS"),
 ])
 def test_invoke_commands_have_manifest_and_window_permissions(cfg, manifest):
+    # The macOS-only commands share the not(windows) handler, one attribute each.
     source = read("src/lib.rs")
+    start = source.index("tauri::generate_handler![")
+    tail = source[start:]
+    marked = set(re.findall(r'#\[cfg\(target_os = "macos"\)\]\s*paper_speech::(\w+),', tail))
+    source = source[:start] + re.sub(r'#\[cfg\(target_os = "macos"\)\]\s*(?=paper_speech::)', "", tail)
     handlers = re.findall(
         r"#\[cfg\((.*?)\)\]\s*let builder = builder\.invoke_handler\("
         r"tauri::generate_handler!\[([^\]]+)\]", source)
     assert len(handlers) == source.count(".invoke_handler(") == 2
     commands = {item.strip().split("::")[-1] for item in dict(handlers)[cfg].split(",") if item.strip()}
-    block = read("build.rs").split(f"const {manifest}:", 1)[1].split("= &[", 1)[1].split("];", 1)[0]
-    assert commands == set(re.findall(r'^\s*"(\w+)",', block, re.M))
+    def declared(name):
+        block = read("build.rs").split(f"const {name}:", 1)[1].split("= &[", 1)[1].split("];", 1)[0]
+        return set(re.findall(r'^\s*"(\w+)",', block, re.M))
+
+    if cfg == "windows":
+        assert commands == declared(manifest)
+    else:
+        assert marked == declared("MACOS_COMMANDS")
+        assert commands == declared(manifest) | marked
 
     caps = [json.loads(path.read_text(encoding="utf-8"))
             for path in (TAURI / "capabilities").glob("*.json")]
@@ -51,6 +63,8 @@ def test_invoke_commands_have_manifest_and_window_permissions(cfg, manifest):
                 assert cap["remote"]["urls"]
                 if cfg != "windows":
                     assert cap["platforms"] == ["macOS"]
+            elif command in marked:
+                assert cap["windows"] == ["main"] and cap["platforms"] == ["macOS"]
             else:
                 assert "main" in cap["windows"]
             grants.add(command)
