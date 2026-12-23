@@ -98,8 +98,11 @@ def key(client, name):
 
 
 def view(js):
-    """Scale and top-left of the lightbox image, plus its stage box."""
-    return js("""(()=>{const img=document.querySelector('.conversation-lightbox-image'),m=new DOMMatrix(getComputedStyle(img).transform),
+    """Scale and top-left of the settled lightbox image, plus its stage box."""
+    return js("""(async()=>{const img=document.querySelector('.conversation-lightbox-image');
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      await Promise.all(img.getAnimations().map(a=>a.finished.catch(()=>{})));
+      const m=new DOMMatrix(getComputedStyle(img).transform),
       s=document.querySelector('.conversation-lightbox-stage').getBoundingClientRect();
       return {s:m.a,x:m.e,y:m.f,w:img.offsetWidth,h:img.offsetHeight,left:s.left,top:s.top,width:s.width,height:s.height,
         zoom:document.querySelector('.conversation-lightbox-zoom')?.textContent}})()""")
@@ -109,7 +112,13 @@ def fit_scale(v):
     return min(1, v['width'] / v['w'], v['height'] / v['h'])
 
 
+# The closed mention list is inert on its own; closing the layer must leave only that.
+INERT = "[...document.body.children].filter(n=>n.inert).map(n=>n.id)"
+INERT_AT_REST = ['promptMentions']
+
+
 def open_lightbox(js, wait, client, id_index=0):
+    assert js(INERT) == INERT_AT_REST
     open_preview(js, wait, id_index)
     x, y = center(js, '.conversation-preview-fullscreen')
     click(client, x, y)
@@ -136,7 +145,7 @@ def test_bar_buttons_are_icons_only_with_names_in_aria_label_and_title(cockpit):
     bar = js("""[...document.querySelectorAll('.conversation-lightbox-bar button')].map(b=>({text:b.textContent.trim(),label:b.getAttribute('aria-label'),
       title:b.title,svg:b.querySelectorAll('svg').length,w:Math.round(b.getBoundingClientRect().width),h:Math.round(b.getBoundingClientRect().height)}))""")
     assert [b['label'] for b in bar] == ['Fit to window (0)', 'Actual size (1)', 'Close (Esc)']
-    assert all(b['text'] == '' and b['svg'] == 1 and b['title'] == b['label'] and (b['w'], b['h']) == (30, 30) for b in bar)
+    assert all(b['text'] == '' and b['svg'] == 1 and b['title'] == b['label'] and (b['w'], b['h']) == (24, 24) for b in bar)
     assert js("document.querySelector('.conversation-lightbox-help')") is None
     assert 'Wheel zoom' in js("document.querySelector('.conversation-lightbox-stage').title")
     # the information stays as text: the name, the position and the magnification
@@ -235,7 +244,7 @@ def test_plus_minus_zero_one_and_escape_restore_focus_to_the_button(cockpit):
     key(client, 'Escape')
     wait("document.querySelector('.conversation-lightbox')===null")
     assert js("document.activeElement===document.querySelector('.conversation-preview-fullscreen')")
-    assert js("[...document.body.children].every(n=>!n.inert)")
+    assert js(INERT) == INERT_AT_REST
 
 
 def test_clicking_the_preview_image_opens_it_and_escape_returns_to_the_image(cockpit):
@@ -262,7 +271,7 @@ def test_closing_the_preview_while_the_layer_is_open_removes_the_layer(cockpit):
     open_lightbox(js, wait, client)
     js("conversationView.close()")
     wait("document.querySelector('.conversation-lightbox')===null")
-    assert js("[...document.body.children].every(n=>!n.inert)")
+    assert js(INERT) == INERT_AT_REST
 
 
 @pytest.mark.skipif(not os.environ.get('ORRERY_LIGHTBOX_SHOTS'), reason='set ORRERY_LIGHTBOX_SHOTS=<dir> to write screenshots')

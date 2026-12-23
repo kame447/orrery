@@ -183,7 +183,7 @@ def test_clicking_an_image_step_opens_the_existing_reader_preview(cockpit, provi
 @pytest.mark.parametrize('cockpit', [False, True], indirect=True, ids=['desktop', 'phone'])
 def test_files_from_separate_steps_pack_and_wrap_below_the_heading(cockpit):
     rows = events('codex')
-    labels = ['reader-before.png', 'reader-after.png', 'reader-before-and-after-measurements.txt']
+    labels = ['reader-before.png', 'reader-after.png', 'reader-before-and-after-measurements'+'-again'*12+'.txt']  # long enough to wrap on desktop too
     for index, label in enumerate(labels):
         row = project(native('McpToolCall', ident='show-'+str(index), server='orrery-mail',
                              tool='show_files', status='completed'), 11+index)
@@ -214,8 +214,10 @@ def test_files_from_separate_steps_pack_and_wrap_below_the_heading(cockpit):
 def test_append_keeps_existing_row_selection_and_earlier_pair_fills_without_duplicate(cockpit):
     rows=events('claude')
     js,wait,client=prepare(cockpit,'claude',rows=rows)
+    # Text inside the section reads as empty until its opening animation has given it a height.
     js("""document.querySelector('.conversation-steps-toggle').click();
-      window.firstStep=document.querySelector('.conversation-step');
+      Promise.all(document.querySelector('.conversation-steps-expansion').getAnimations().map(a=>a.finished))""")
+    js("""window.firstStep=document.querySelector('.conversation-step');
       window.selectedText=firstStep.querySelector('.conversation-step-target').firstChild;
       const range=document.createRange();range.selectNodeContents(selectedText);
       getSelection().removeAllRanges();getSelection().addRange(range);""")
@@ -377,19 +379,29 @@ def test_generic_active_tool_fold_has_one_owner(cockpit,provider,mode):
        ';conversationView.open()')
     wait("Boolean(document.querySelector('[data-event-id=prompt]'))")
     js('stepsPage.events.push('+json.dumps(call)+');conversationView.refresh()')
-    wait("document.querySelector('.conversation-steps:not([hidden]) .conversation-steps-count')?.textContent==='1 step'")
-    assert js("document.querySelectorAll('.conversation-tool-group').length")==1  # Earlier history.
-    js("window.activeToolCard=document.querySelector('.conversation-steps:not([hidden])');")
+    # Codex keeps earlier history in a tool group; the other readers record steps for it too.
+    earlier = 1 if provider == 'codex' else 0
+    counts = "Array.from(document.querySelectorAll('.conversation-steps:not([hidden]) .conversation-steps-count')).map(n=>n.textContent)"
+    same = lambda texts: 'JSON.stringify('+counts+')==='+json.dumps(json.dumps(texts,separators=(',',':')))
+    working = ['1 step'] if earlier else ['1 tool call','1 step']
+    wait(same(working))
+    assert js("document.querySelectorAll('.conversation-tool-group').length")==earlier
+    js("window.activeToolCard=[...document.querySelectorAll('.conversation-steps:not([hidden])')].pop();")
     if result:
         js('stepsPage.events.push('+json.dumps(result)+');conversationView.refresh()')
         wait("Boolean(document.querySelector('[data-event-id=result]'))")
-        assert js("activeToolCard===document.querySelector('.conversation-steps:not([hidden])')")
-        assert js("activeToolCard.querySelector('.conversation-steps-count').textContent")=='1 step'
-        assert js("document.querySelectorAll('.conversation-tool-group').length")==1
+        assert js("activeToolCard===[...document.querySelectorAll('.conversation-steps:not([hidden])')].pop()")
+        assert js(counts)==working
+        assert js("document.querySelectorAll('.conversation-tool-group').length")==earlier
     js("currentAgents[0].act_state='wait';document.dispatchEvent(new CustomEvent('oc:agents'))")
-    wait("document.querySelectorAll('.conversation-tool-group').length===2")
-    assert js("!activeToolCard.isConnected")
-    assert js("Array.from(document.querySelectorAll('.conversation-tool-count')).map(n=>n.textContent)")==['1 tool call','1 tool call']
+    if earlier:
+        wait("document.querySelectorAll('.conversation-tool-group').length===2")
+        assert js("!activeToolCard.isConnected")
+        assert js("Array.from(document.querySelectorAll('.conversation-tool-count')).map(n=>n.textContent)")==['1 tool call','1 tool call']
+    else:
+        wait(same(['1 tool call','1 tool call']))
+        assert js("activeToolCard.isConnected")
+        assert js("document.querySelectorAll('.conversation-tool-group').length")==0
 
 
 @pytest.mark.parametrize('theme',['light','dark'])
