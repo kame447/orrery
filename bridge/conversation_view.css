@@ -540,7 +540,6 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
 .conversation-pdf-fullscreen .conversation-markdown-pdf{flex:1;min-height:0}
 .conversation-markdown-remote-image{cursor:pointer}
 .conversation-selection-reply{position:absolute;z-index:12;box-shadow:0 4px 18px rgb(0 0 0 / .25)}
-.conversation-preview-content.has-document-quote{padding-inline-end:max(120px,10vw)}
 .document-quote-button,.document-note-button{position:fixed;z-index:12}
 .document-quote-button[hidden],.document-note-button[hidden]{display:none}
 .conversation-process{display:flex;align-items:center;gap:8px;flex:none;padding:11px 14px;
