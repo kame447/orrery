@@ -4599,10 +4599,6 @@ async def proxy_mail_node_history(request: web.Request) -> web.Response:
             if response.status == 200 and response.content_type == "application/json":
                 return web.Response(body=await response.read(), content_type="application/json",
                                     headers={"Cache-Control": "no-store"})
-            if response.status == 409:
-                failure = await response.json()
-                if isinstance(failure, dict) and failure.get("error_code") == "ACTOR_RETIRED":
-                    return mail_node_error(403, "mail_reader_forbidden")
             if response.status in {400, 401, 403, 404, 410}:
                 code = "mail_reader_forbidden" if response.status in {401, 403} else "mail_node_history_unavailable"
                 return mail_node_error(response.status, code)

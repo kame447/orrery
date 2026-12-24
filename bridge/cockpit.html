@@ -525,8 +525,6 @@ addEventListener('error',function(event){
   .agent:not(:hover):not(:focus-within) .crow1:not(:has(.roster-fold:not([data-off]))) .name-copy{
     width:0;min-width:0;overflow:hidden;
   }
-  .agent.unobserved .agent-status{border-style:dashed;background:transparent}
-  .roster-observation{font-size:10px;color:var(--ink-dim);white-space:nowrap}
   .roster-fold{
     display:inline-flex;align-items:center;justify-content:center;flex:none;
     min-width:18px;min-height:24px;padding:0 2px;border:0;border-radius:4px;
@@ -3221,15 +3219,6 @@ function rosterNameMatches(name,query,a){
   return Boolean(a&&[a.model,a.model_id,a.model_raw,a.provider,a.program]
     .some(value=>normalizeSearchText(value).includes(needle)));
 }
-// A validated unended native launch is presence, not OS liveness.
-function isUnobservedNativeAgent(agent){
-  return agent?.native_launch_unended===true&&agent.running===null&&
-    agent.category==='unknown'&&agent.retired!==true;
-}
-function isVisibleRosterAgent(a){
-  return Boolean(a&&a.node_kind!=='external_mcp'&&((a.running||a.category==='agent')&&a.category!=='warmup'||
-    isUnobservedNativeAgent(a)));
-}
 function isBulkExitEligibleAgent(agent){
   if(!agent||typeof agent.name!=='string'||!agent.name)return false;
   const state=normalizeSearchText(agent.state);
@@ -3257,7 +3246,7 @@ function paletteCatalog(agentRecords,sessionRecords,readyNames=[],requestingName
   const ready=new Set(readyNames),requesting=new Set(requestingNames);
   const agents=(Array.isArray(agentRecords)?agentRecords:[]).filter(a=>a&&a.name).map(a=>({
     id:`agent:${a.name}`,kind:'agent',name:a.name,
-    state:isUnobservedNativeAgent(a)?'unobserved':a.running?(a.act_state||'live'):'idle',
+    state:a.running?(a.act_state||'live'):'idle',
     ctx:typeof a.ctx_used==='number'?a.ctx_used:null,
     searchText:`${a.name} agent ${a.act_state||''} ${a.task||''}`,
   }));
@@ -6172,9 +6161,6 @@ function pruneSplitSessions(availableNames){
   return true;
 }
 function toggleSplitSession(session,{forceFocus=false}={}){
-  if(!splitSessions.includes(session)&&isUnobservedNativeAgent(currentAgentNamed(session))){
-    showToast('Agent status unobserved · retry when live',true);return false;
-  }
   if(paneWindows.has(session)){
     focusPaneWindow(session);showToast(`IN ITS OWN WINDOW · ${session}`,true);return false;
   }
@@ -6718,9 +6704,6 @@ function detachSession(session,remember=false,{keepTab=false,preserveAction=fals
   if(restart)maybeFinishPermissionRestart(session,restart);
 }
 function requestAttach(session,priority=false,reference={}, {retrySnapshot=false}={}){
-  // A session list can outlive the roster observation. Never initiate an
-  // attachment (or evict an existing pane) from an unobserved receipt.
-  if(isUnobservedNativeAgent(currentAgentNamed(session)))return false;
   if(sessionGroups.get(session)?.snapshotPaused&&!retrySnapshot)return false;
   if(!paneSessionAllowed(session))return false;
   if(pendingAgentExits.has(session))return false;
@@ -7034,9 +7017,6 @@ async function openStickerReader(target){
   if(stickerDestinationAvailable(name))jumpToSessionTarget(name,{reader:target});
 }
 function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
-  if(isUnobservedNativeAgent(currentAgentNamed(name))){
-    showToast('Agent status unobserved · retry when live',true);return;
-  }
   activeRemoteSession=null;
   if(scrMachine)scrMachine.hidden=true;
   if(paneWindows.has(name)){
@@ -7110,10 +7090,6 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
   else if(decision.kind==='attach')requestAttach(name,true,{}, {retrySnapshot:true});
 }
 function jumpToAgent(name,event=null){
-  // Don't attach/focus a terminal on the strength of a saved launch receipt.
-  if(isUnobservedNativeAgent(currentAgentNamed(name))){
-    showToast('Agent status unobserved · retry when live',true);return;
-  }
   selectAgent(name);
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'choose',name}}));
   if(isSplitToggle(event)){
@@ -9193,37 +9169,23 @@ function paintRosterProvider(el,agent){
 const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9c",
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
-let communicationEdges=[],graphTopologyKey="",graphTopologyRetryAt=0;
+let communicationEdges=[],graphTopologyKey="";
 let mailNodeReader=null,mailNodeHistoryEnabled=false,mailNodeRuntimeMode=null;
 const mailNodeScope={};
-const MAIL_NODE_REVOCATIONS=new Set([
-  'ACTOR_RETIRED','CREDENTIAL_BURNED','CREDENTIAL_GENERATION_MISMATCH','OWNER_CREDENTIAL_MISMATCH',
-  'INSTANCE_MISMATCH','FRESH_CLIENT_CONTEXT_CHANGED','FRESH_CLIENT_CONTEXT_INVALID',
-  'FRESH_CLIENT_CONFIG_MISMATCH','FRESH_BINDING_CHANGED','FRESH_BINDING_INVALID','FRESH_ENDPOINT_INVALID',
-]);
 function clearMailNodeScope(){
   mailNodeReader?.clear();
   document.dispatchEvent(new Event('oc:mail-node-scope'));
 }
-async function observeMailNodeFailure(response,payload){
-  if(response.status===409&&payload===undefined)payload=await response.json().catch(()=>null);
-  if(response.status!==401&&response.status!==403&&
-      !(response.status===409&&MAIL_NODE_REVOCATIONS.has(payload?.error_code)))return;
-  mailNodeScope.mail_reader_scope=null;
-  clearMailNodeScope();
+function observeMailNodeFailure(response){
+  if(response.status===401||response.status===403)clearMailNodeScope();
 }
-function observeMailNodeScope(data,{roster=false}={}){
+function observeMailNodeScope(data){
   let changed=false;
   for(const key of ['project_key','scope_mode','mail_instance_id']){
     if(!data||!Object.hasOwn(data,key))continue;
     const value=typeof data[key]==='string'?data[key]:null;
     if(mailNodeScope[key]!==undefined&&mailNodeScope[key]!==value)changed=true;
     mailNodeScope[key]=value;
-  }
-  if(typeof data?.mail_reader_scope==='string'||(roster&&mailNodeRuntimeMode==='fresh')){
-    const scope=typeof data.mail_reader_scope==='string'&&data.mail_reader_scope||null;
-    if(mailNodeScope.mail_reader_scope!==undefined&&mailNodeScope.mail_reader_scope!==scope)changed=true;
-    mailNodeScope.mail_reader_scope=scope;
   }
   if(changed)clearMailNodeScope();
 }
@@ -9233,13 +9195,10 @@ async function mailNodeVersion(signal){
   if(signal?.aborted)return false;
   // Use the Reader's offline path when the bridge cannot reach Telemetry.
   if(response.status>=500)throw new TypeError('Telemetry unavailable');
-  if(!response.ok)await observeMailNodeFailure(response);
+  if(!response.ok)observeMailNodeFailure(response);
   if(version){
     const mode=version.runtime_mode||'legacy';
-    if(mailNodeRuntimeMode!==null&&mailNodeRuntimeMode!==mode){
-      mailNodeScope.mail_reader_scope=null;
-      clearMailNodeScope();
-    }
+    if(mailNodeRuntimeMode!==null&&mailNodeRuntimeMode!==mode)clearMailNodeScope();
     mailNodeRuntimeMode=mode;
   }
   observeMailNodeScope(version);
@@ -9259,7 +9218,7 @@ function openExternalMailNode(row,trigger){
   }
   mailNodeReader??=component.create({
     async request(target,cursor,signal){
-      if(!await mailNodeVersion(signal)||(mailNodeRuntimeMode==='fresh'&&!mailNodeScope.mail_reader_scope)){
+      if(!await mailNodeVersion(signal)){
         throw Object.assign(new Error('Mail history unavailable'),{status:403});
       }
       return component.fetchJSON('/telemetry/mail/node-history?'+component.query(target,cursor),signal);
@@ -9439,7 +9398,7 @@ function isBulkSelectableKind(agent){
 function isBulkSelectableAgent(agent){
   // Select shows a row kept from an earlier pass, but greyed out: a bulk Exit
   // or Reboot acts on what the roster observes now (#478).
-  return isBulkSelectableKind(agent)&&!agent.rosterUnobserved&&!isUnobservedNativeAgent(agent);
+  return isBulkSelectableKind(agent)&&!agent.rosterUnobserved;
 }
 function isBulkAgentRunning(agent){
   if(!agent)return false;
@@ -11569,7 +11528,6 @@ function tileFor(a){
         <div class="crow1"><span class="cname"></span><button class="oc-btn oc-btn--quiet oc-btn--s roster-fold" type="button" aria-label="Expand agent" title="Expand agent" hidden>${window.OrreryIcons?.markup('chevron-right')||''}<span class="roster-fold-count" aria-hidden="true"></span></button><button class="oc-btn oc-btn--quiet oc-btn--s name-copy" type="button" aria-label="Copy name" title="Copy name">${window.OrreryIcons?.markup('copy')||''}</button><button class="oc-btn oc-btn--quiet oc-btn--s pin-toggle" type="button" aria-pressed="false" aria-label="Pin agent" title="Pin agent">${window.OrreryIcons?.markup('pin')||''}</button></div>
         <span class="roster-role" hidden></span>
         <span class="roster-stall" hidden>STALLED</span>
-        <span class="roster-observation" hidden>Status unobserved</span>
         <span class="roster-runtime" hidden><span class="roster-model" hidden></span>
           <span class="roster-context" role="meter" aria-label="Context usage" aria-valuemin="0" aria-valuemax="100" hidden>
             <span class="agent-detail-meter" aria-hidden="true"><i></i></span><span aria-hidden="true"></span>
@@ -11610,14 +11568,10 @@ function paintTile(el,a){
   el.classList.toggle('stalled',a.running&&a.act_state==='stalled');
   el.classList.toggle('sel',a.name===selectedAgent);
   const label=action?`${action} ${OrreryDemo.mask(a.name)}…`:'';
-  const unobserved=isUnobservedNativeAgent(a);
-  el.classList.toggle('unobserved',unobserved);
-  const status=label||starting||(unobserved?'Status unobserved':a.running===null?'Status unknown':!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
+  const status=label||starting||(a.running===null?'Status unknown':!a.running?'Offline':agentNeedsYou(a)?'Needs your input':a.act_state==='work'?'Working':a.act_state==='stalled'?('Stalled · '+(a.stall_reason||'the last turn did not finish')):'Waiting');
   const stall=el.querySelector('.roster-stall');
   setHidden(stall,!(a.running&&a.act_state==='stalled'));
   setTitle(stall,a.stall_reason||'Stalled');
-  const observationLabel=el.querySelector('.roster-observation');
-  setHidden(observationLabel,!unobserved);
   const dot=el.statusDot;
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
@@ -12373,11 +12327,11 @@ async function loadPastAgents(period){
   try{
     const response=await fetch(url,{cache:'no-store',signal:controller.signal});
     if(controller.signal.aborted)return;
-    if(!response.ok){await observeMailNodeFailure(response);throw new Error(`HTTP ${response.status}`);}
+    if(!response.ok){observeMailNodeFailure(response);throw new Error(`HTTP ${response.status}`);}
     const data=await response.json();
     if(controller.signal.aborted)return;
     if(!Array.isArray(data?.agents))throw new Error('Unexpected roster answer');
-    observeMailNodeScope(data,{roster:true});
+    observeMailNodeScope(data);
     pastAgents=data.agents.map(prepareRosterRow);
     pastStatus='';
   }catch(error){
@@ -12680,9 +12634,6 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
     if(agent.running===null&&agent.terminal!==false&&!retired){
       // A window opened during a switch has not seen the agent before.
       if(previous||agent.switching)next.push(carry(previous||agent));
-      // A validated unended native launch has no earlier observation to keep;
-      // show it as "Status unobserved" instead of dropping it.
-      else if(isUnobservedNativeAgent(agent))next.push(agent);
       continue;
     }
     next.push(agent);
@@ -12725,7 +12676,7 @@ async function pollAgents(){
       lastAgentsRawText='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
-      await observeMailNodeFailure(response,why);
+      observeMailNodeFailure(response);
       if(why&&(why.error==='dashboard slow'||why.error==='busy')){
         rosterTag.hidden=false;rosterTag.textContent='dashboard slow';return false;}
       throw new Error(String(response.status));
@@ -12755,7 +12706,7 @@ async function pollAgents(){
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
-    observeMailNodeScope(d,{roster:true});
+    observeMailNodeScope(d);
     // Older dashboards predate scope_mode and always use project scope.
     rosterMailScope=d.scope_mode??'project';
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
@@ -12770,7 +12721,8 @@ async function pollAgents(){
       // from that answer on, the list is the authority on who is still here.
       pendingLaunch:spawnLaunching&&!(spawnLaunchName&&
         d.agents.some(agent=>agent&&agent.name===spawnLaunchName))});
-    liveRosterAgents=rosterRows.filter(isVisibleRosterAgent).map(prepareRosterRow);
+    liveRosterAgents=rosterRows.filter(a=>a.node_kind!=='external_mcp'&&
+      (a.running||a.category==='agent')&&a.category!=='warmup').map(prepareRosterRow);
     const liveByName=new Map(liveRosterAgents.map(agent=>[agent.name,agent]));
     observeSharedSessionActions(d.session_actions,liveByName);
     const finishedNames=new Set(finishedExits.size
@@ -12856,18 +12808,8 @@ async function pollGraph(){
   if(graphTopologyKey&&
      (document.hidden||networkOverlay.classList.contains('on')))return;
   try{
-    const projection=Date.now()>=graphTopologyRetryAt;
-    let response=await fetch(projection?'/telemetry/graph?all=1&topology_only=1':
-      '/telemetry/graph?all=1',{cache:'no-store'});
-    if(projection&&response.status===400){
-      const failure=await response.json();
-      if(!failure||failure.error!=='invalid_mail_query')return false;
-      // Older fresh dashboards reject the projection. Retry it after an upgrade,
-      // without sending the same rejected request on every six-second poll.
-      graphTopologyRetryAt=Date.now()+60000;
-      response=await fetch('/telemetry/graph?all=1',{cache:'no-store'});
-    }
-    if(!response.ok){await observeMailNodeFailure(response);return false;}
+    const response=await fetch('/telemetry/graph?all=1&topology_only=1',{cache:'no-store'});
+    if(!response.ok){observeMailNodeFailure(response);return false;}
     const g=await response.json();
     if(!g||g.error||!Array.isArray(g.spawn)||!Array.isArray(g.edges))return false;
     if(g.degraded){
@@ -12877,7 +12819,7 @@ async function pollGraph(){
       if(g.degraded!==true||g.topology_only!==true||!Number.isSafeInteger(count)||count<=0||
          fields?.['messages.created_ts']!==count||Object.keys(fields).length!==1)return false;
     }
-    if(!g.degraded)observeMailNodeScope(g,{roster:true});
+    if(!g.degraded)observeMailNodeScope(g);
     const valid=edge=>edge&&typeof edge.source==='string'&&edge.source.trim()&&
       typeof edge.target==='string'&&edge.target.trim();
     if(!g.spawn.every(valid)||!g.edges.every(valid))return false;
@@ -12896,7 +12838,7 @@ async function pollGraph(){
     const edges=[...pairs.values()].sort((a,b)=>
       a.source.localeCompare(b.source)||a.target.localeCompare(b.target));
     const key=JSON.stringify([[...parent].sort(([a],[b])=>a.localeCompare(b)),edges]);
-    pollGraph.phaseEligible=projection&&g.topology_only===true&&!g.degraded&&Date.now()>=graphTopologyRetryAt;
+    pollGraph.phaseEligible=g.topology_only===true&&!g.degraded;
     if(key===graphTopologyKey)return;
     // A legacy roster row may get its parent from the graph even when the
     // roster body is unchanged and the number of parent links stays the same.
