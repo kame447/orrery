@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import orrery_backend as ob  # noqa: E402
+import question_probe  # noqa: E402
 from runtime_target import LegacyTargetBoundary  # noqa: E402
 from test_runtime_target import deploy, endpoint  # noqa: E402,F401  (fixture)
 
@@ -82,6 +83,6 @@ def test_the_capture_reads_the_exact_session_pane(endpoint, monkeypatch, helper)
 @pytest.fixture(autouse=True)
 def _fresh_probe_state():
     for name in ("_question_probe_cache", "_question_proofs", "_question_refusals"):
-        cache = getattr(ob, name, None)
+        cache = getattr(question_probe, name, None)
         if cache is not None:
             cache.clear()

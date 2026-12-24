@@ -36,6 +36,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import orrery_backend as ob  # noqa: E402
+import question_probe  # noqa: E402
 from runtime_target import LegacyTargetBoundary, TargetRefused, require_target  # noqa: E402
 from test_runtime_target import deploy, endpoint  # noqa: E402,F401  (fixture)
 
@@ -95,16 +96,16 @@ class Probe:
 
     def run(self, session: str) -> bool:
         """One probe as a new roster poll would make it: the short cache expired."""
-        ob._question_probe_cache.pop(session, None)
+        question_probe._question_probe_cache.pop(session, None)
         return ob.pane_has_pending_user_question(session, self.boundary)
 
 
 @pytest.fixture
 def probe(endpoint, monkeypatch):  # noqa: F811
     p = Probe(endpoint)
-    for cache in (ob._question_probe_cache, ob._question_proofs, ob._question_refusals):
+    for cache in (question_probe._question_probe_cache, question_probe._question_proofs, question_probe._question_refusals):
         cache.clear()
-    real_run, real_require = ob.subprocess.run, ob.require_target
+    real_run, real_require = ob.subprocess.run, question_probe.require_target
 
     def spy_run(argv, *a, **k):
         if "list-panes" in argv and "-a" in argv:
@@ -137,7 +138,7 @@ def probe(endpoint, monkeypatch):  # noqa: F811
         return real_fallback()
 
     monkeypatch.setattr(ob.subprocess, "run", spy_run)
-    monkeypatch.setattr(ob, "require_target", spy_require)
+    monkeypatch.setattr(question_probe, "require_target", spy_require)
     monkeypatch.setattr(p.boundary, "_helper_failure", spy_failure)
     monkeypatch.setattr(p.boundary, "_fallback_admit", spy_fallback)
     assert p.boundary.shared is not None
@@ -167,8 +168,8 @@ def test_question_is_seen_and_read_by_pane_id(probe):
     assert probe.run("Asker") is True
     assert probe.captures[-1][-4:-2] == ["-t", pane]
     assert probe.admissions == [{"session": None, "pane": pane}]  # the pane alone, once
-    assert ob._question_proofs["Asker"]["pane_id"] == pane
-    assert "Asker" not in ob._question_refusals
+    assert question_probe._question_proofs["Asker"]["pane_id"] == pane
+    assert "Asker" not in question_probe._question_refusals
     assert_no_fallback(probe)
 
 
@@ -198,7 +199,7 @@ def test_a_question_written_in_the_second_of_the_read_is_not_missed(probe):
     next_second(0.02)
     assert probe.run("SameSecond") is False
     probe.ask(pane)                                 # same second, then silence
-    started = ob._question_proofs["SameSecond"]["read_started"]
+    started = question_probe._question_proofs["SameSecond"]["read_started"]
     activity = int(probe.tmux("display-message", "-p", "-t", pane, "#{window_activity}"))
     assert int(started) == activity, "the timeline must keep the read and the question in one second"
     assert probe.run("SameSecond") is True          # not reused: re-read, question found
@@ -232,8 +233,8 @@ def test_detection_delay_matches_the_old_read_on_a_poll_timeline(probe):
         return ob.pane_has_pending_user_question("Timeline", probe.boundary)
 
     def advance():
-        for key, (at, value) in list(ob._question_probe_cache.items()):
-            ob._question_probe_cache[key] = (at - POLL, value)
+        for key, (at, value) in list(question_probe._question_probe_cache.items()):
+            question_probe._question_probe_cache[key] = (at - POLL, value)
 
     shown = []
     for index in range(6):
@@ -263,8 +264,8 @@ def test_b_active_during_the_capture_never_becomes_a(probe, asking):
     assert probe.captures[-1][-4:-2] == ["-t", a]
     assert probe.admissions[-1] == {"session": None, "pane": a}
     assert pending is (asking == "A")
-    assert ob._question_proofs["Split"]["pane_id"] == a
-    assert ob._question_proofs["Split"]["pending"] is (asking == "A")
+    assert question_probe._question_proofs["Split"]["pane_id"] == a
+    assert question_probe._question_proofs["Split"]["pending"] is (asking == "A")
     assert_no_fallback(probe)
 
 
@@ -315,13 +316,13 @@ def test_a_pane_moved_to_another_session_ends_the_probe_and_the_next_poll_recove
     probe.new_session("Elsewhere")
     probe.before_admission = once(probe, lambda: probe.tmux("move-pane", "-d", "-s", a, "-t", "=Elsewhere:"))
     assert probe.run("Mover") is False
-    assert ob._question_refusals["Mover"] == "PANE_NOT_IN_SESSION"
+    assert question_probe._question_refusals["Mover"] == "PANE_NOT_IN_SESSION"
     assert probe.admissions == [{"session": None, "pane": a}]  # no retry under the session
-    assert probe.captures == [] and "Mover" not in ob._question_proofs
+    assert probe.captures == [] and "Mover" not in question_probe._question_proofs
     # the next poll lists Mover's remaining pane and reads it
     assert probe.run("Mover") is True
     assert probe.captures[-1][-4:-2] == ["-t", rest]
-    assert "Mover" not in ob._question_refusals
+    assert "Mover" not in question_probe._question_refusals
     assert_no_fallback(probe)
 
 
@@ -332,9 +333,9 @@ def test_a_pane_gone_before_admission_is_refused_with_its_reason(probe):
     probe.ask(rest)
     probe.before_admission = once(probe, lambda: probe.tmux("kill-pane", "-t", a))
     assert probe.run("Vanish") is False
-    assert ob._question_refusals["Vanish"] == "TMUX_TARGET_UNAVAILABLE"
+    assert question_probe._question_refusals["Vanish"] == "TMUX_TARGET_UNAVAILABLE"
     assert probe.admissions == [{"session": None, "pane": a}]
-    assert probe.captures == [] and "Vanish" not in ob._question_proofs
+    assert probe.captures == [] and "Vanish" not in question_probe._question_proofs
     assert probe.run("Vanish") is True              # next poll: the remaining pane
     assert probe.captures[-1][-4:-2] == ["-t", rest]
 
@@ -351,19 +352,19 @@ def test_the_shared_admission_refuses_session_and_pane_together(probe):
 def test_a_failed_listing_reads_the_session_as_before(probe, monkeypatch):
     pane = probe.new_session("NoList")
     probe.ask(pane)
-    real = ob.tmux_argv
-    monkeypatch.setattr(ob, "tmux_argv",
+    real = question_probe.tmux_argv
+    monkeypatch.setattr(question_probe, "tmux_argv",
                         lambda b, *a: [*real(b), "no-such-command"] if a and a[0] == "list-panes" else real(b, *a))
     assert probe.run("NoList") is True
     assert probe.captures[-1][-4:-2] == ["-t", "=NoList:"]
     assert probe.admissions == [{"session": "NoList", "pane": None}]
-    assert "NoList" not in ob._question_proofs
+    assert "NoList" not in question_probe._question_proofs
 
 
 def test_pure_legacy_admission_keeps_the_old_read(endpoint, monkeypatch):  # noqa: F811
     p = Probe(endpoint, helper=False)
     assert p.boundary.shared is None
-    for cache in (ob._question_probe_cache, ob._question_proofs, ob._question_refusals):
+    for cache in (question_probe._question_probe_cache, question_probe._question_proofs, question_probe._question_refusals):
         cache.clear()
     pane = p.new_session("Legacy")
     p.ask(pane)
@@ -378,7 +379,7 @@ def test_pure_legacy_admission_keeps_the_old_read(endpoint, monkeypatch):  # noq
     monkeypatch.setattr(ob.subprocess, "run", spy)
     assert p.run("Legacy") is True
     assert captured[-1][-4:-2] == ["-t", "=Legacy:"]
-    assert "Legacy" not in ob._question_proofs
+    assert "Legacy" not in question_probe._question_proofs
 
 
 # ------------------------------------------------- time a probe adds over P0
@@ -395,15 +396,15 @@ def test_a_slow_listing_adds_at_most_its_timeout_over_the_old_read(probe, monkey
     measured against P0's own read of the same pane at the same time."""
     pane = probe.new_session("SlowList")
     probe.ask(pane)
-    real = ob.tmux_argv
-    monkeypatch.setattr(ob, "tmux_argv",
+    real = question_probe.tmux_argv
+    monkeypatch.setattr(question_probe, "tmux_argv",
                         lambda b, *a: ["/bin/sh", "-c", "sleep 5"] if a and a[0] == "list-panes" else real(b, *a))
-    p0 = min(_timed(lambda: ob._read_session_as_before("SlowList", probe.boundary)) for _ in range(3))
+    p0 = min(_timed(lambda: question_probe._read_session_as_before("SlowList", probe.boundary)) for _ in range(3))
     results = []
     took = min(_timed(lambda: results.append(probe.run("SlowList"))) for _ in range(3))
     assert results == [True, True, True]             # still read, as before
     assert probe.captures[-1][-4:-2] == ["-t", "=SlowList:"]  # the path: P0's session read
-    assert took - p0 <= ob._QUESTION_LISTING_TIMEOUT + 0.5, (took, p0)
+    assert took - p0 <= question_probe._QUESTION_LISTING_TIMEOUT + 0.5, (took, p0)
 
 
 def test_a_normal_probe_takes_about_what_the_old_read_takes(probe):
@@ -412,10 +413,10 @@ def test_a_normal_probe_takes_about_what_the_old_read_takes(probe):
     pane = probe.new_session("Normal")
     probe.answer_shown(pane)
     next_second()
-    p0 = sorted(_timed(lambda: ob._read_session_as_before("Normal", probe.boundary)) for _ in range(5))[2]
+    p0 = sorted(_timed(lambda: question_probe._read_session_as_before("Normal", probe.boundary)) for _ in range(5))[2]
     reads = []
     for _ in range(5):
-        ob._question_proofs.pop("Normal", None)      # force a read each time
+        question_probe._question_proofs.pop("Normal", None)      # force a read each time
         before = len(probe.captures)
         reads.append(_timed(lambda: probe.run("Normal")))
         assert probe.captures[before:] == [probe.captures[-1]] and probe.captures[-1][-4:-2] == ["-t", pane]
@@ -424,7 +425,7 @@ def test_a_normal_probe_takes_about_what_the_old_read_takes(probe):
     reuses = [_timed(lambda: probe.run("Normal")) for _ in range(5)]
     assert probe.captures == [] and probe.admissions == []   # the reuse path: one listing, nothing else
     read, reuse = sorted(reads)[2], sorted(reuses)[2]
-    assert read - p0 <= ob._QUESTION_LISTING_TIMEOUT + 0.5, (read, p0)
+    assert read - p0 <= question_probe._QUESTION_LISTING_TIMEOUT + 0.5, (read, p0)
     assert reuse <= p0 + 0.5, (reuse, p0)
 
 
@@ -438,7 +439,7 @@ def _roster(names) -> bytes:
 
 
 def _answer_time(probe, payload) -> float:
-    ob._question_probe_cache.clear()                  # every agent is due, as in a poll after the TTL
+    question_probe._question_probe_cache.clear()                  # every agent is due, as in a poll after the TTL
     return _timed(lambda: ob.prepare_agents_payload(payload, {}, probe.boundary))
 
 
@@ -453,15 +454,15 @@ def _waiting_roster(probe, asking=()):
 def test_a_roster_reads_or_reuses_by_pane_with_room_in_the_budget(probe, monkeypatch):
     """Which path each probe took, with a listing budget large enough that a
     loaded machine cannot spend it: everyone read by id, then everyone reused."""
-    monkeypatch.setattr(ob, "_QUESTION_LISTING_TIMEOUT", 5.0)
+    monkeypatch.setattr(question_probe, "_QUESTION_LISTING_TIMEOUT", 5.0)
     payload = _waiting_roster(probe, asking={"Wait03"})
-    ob._question_probe_cache.clear()
+    question_probe._question_probe_cache.clear()
     first = json.loads(ob.prepare_agents_payload(payload, {}, probe.boundary))
     assert [a["name"] for a in first["agents"] if a["act_state"] == "question"] == ["Wait03"]
     assert len(probe.captures) == len(WAITING) and all(c[-4:-2][1].startswith("%") for c in probe.captures)
     probe.captures.clear()
     probe.listings = 0
-    ob._question_probe_cache.clear()
+    question_probe._question_probe_cache.clear()
     second = json.loads(ob.prepare_agents_payload(payload, {}, probe.boundary))
     assert second == first
     assert probe.captures == [] and probe.listings == len(WAITING)
@@ -474,13 +475,13 @@ def test_a_roster_of_thirteen_waiting_agents_costs_no_more_than_p0(probe, monkey
     succeed well under the per-listing limit (0.1 s each, plus process start). The margins leave room for a
     loaded machine; which path ran is checked by what was called."""
     payload = _waiting_roster(probe)
-    real_target, real_argv, real_run = ob._question_target, ob.tmux_argv, ob.subprocess.run
+    real_target, real_argv, real_run = question_probe._question_target, question_probe.tmux_argv, ob.subprocess.run
 
-    monkeypatch.setattr(ob, "_question_target", lambda *a, **k: None)
+    monkeypatch.setattr(question_probe, "_question_target", lambda *a, **k: None)
     p0 = min(_answer_time(probe, payload) for _ in range(2))      # P0: session admission + capture each
-    monkeypatch.setattr(ob, "_question_target", real_target)
+    monkeypatch.setattr(question_probe, "_question_target", real_target)
 
-    ob._question_proofs.clear()
+    question_probe._question_proofs.clear()
     read_all = _answer_time(probe, payload)
     reuse_all = _answer_time(probe, payload)
 
@@ -492,21 +493,21 @@ def test_a_roster_of_thirteen_waiting_agents_costs_no_more_than_p0(probe, monkey
         return real_run(argv, *a, **k)
 
     monkeypatch.setattr(ob.subprocess, "run", run)
-    monkeypatch.setattr(ob, "tmux_argv",
+    monkeypatch.setattr(question_probe, "tmux_argv",
                         lambda b, *a: ["/bin/sh", "-c", "sleep 5"] if a and a[0] == "list-panes" else real_argv(b, *a))
-    ob._question_proofs.clear()
+    question_probe._question_proofs.clear()
     hung = _answer_time(probe, payload)
     assert len(shell) == 1                                        # one listing; the rest read as P0
 
     shell.clear()
-    monkeypatch.setattr(ob, "tmux_argv",
+    monkeypatch.setattr(question_probe, "tmux_argv",
                         lambda b, *a: ["/bin/sh", "-c", 'sleep 0.1; exec "$@"', "sh", *real_argv(b, *a)]
                         if a and a[0] == "list-panes" else real_argv(b, *a))
-    ob._question_proofs.clear()
+    question_probe._question_proofs.clear()
     slow_success = _answer_time(probe, payload)
     assert 1 <= len(shell) <= 3                                   # the budget, not one limit per listing
 
-    budget = ob._QUESTION_LISTING_TIMEOUT
+    budget = question_probe._QUESTION_LISTING_TIMEOUT
     assert reuse_all <= p0 + 0.5, (reuse_all, p0)
     assert read_all <= p0 + budget + 1.0, (read_all, p0)
     assert hung <= p0 + budget + 1.0, (hung, p0)
@@ -520,20 +521,20 @@ def test_a_timed_out_listing_does_not_carry_into_the_next_answer(probe, monkeypa
     for name in names:
         probe.ask(probe.new_session(name))
     payload = _roster(names)
-    real_argv = ob.tmux_argv
+    real_argv = question_probe.tmux_argv
     slow = {"on": True}
-    monkeypatch.setattr(ob, "tmux_argv",
+    monkeypatch.setattr(question_probe, "tmux_argv",
                         lambda b, *a: ["/bin/sh", "-c", "sleep 5"] if slow["on"] and a and a[0] == "list-panes"
                         else real_argv(b, *a))
-    ob._question_probe_cache.clear()
+    question_probe._question_probe_cache.clear()
     first = json.loads(ob.prepare_agents_payload(payload, {}, probe.boundary))
     assert [a["act_state"] for a in first["agents"]] == ["question"] * 3
     assert all(c[-4:-2][1].startswith("=") for c in probe.captures)   # all read as P0
     slow["on"] = False
-    monkeypatch.setattr(ob, "_QUESTION_LISTING_TIMEOUT", 5.0)  # room on a loaded machine: check the path
+    monkeypatch.setattr(question_probe, "_QUESTION_LISTING_TIMEOUT", 5.0)  # room on a loaded machine: check the path
     probe.captures.clear()
     probe.listings = 0
-    ob._question_probe_cache.clear()
+    question_probe._question_probe_cache.clear()
     second = json.loads(ob.prepare_agents_payload(payload, {}, probe.boundary))
     assert [a["act_state"] for a in second["agents"]] == ["question"] * 3
     assert probe.listings == 3                                          # listed again, per probe
