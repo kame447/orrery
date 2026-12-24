@@ -423,7 +423,7 @@ def test_pending_effort_survives_stale_roster_for_same_launch():
 def test_pending_effort_accepts_confirmation_other_changes_and_new_launch():
     result = run_effort_card("""
   await choose('high');
-  const confirmed=roster({effort:'high'}).value;
+  const confirmed=roster({effort:'high'}).saved;
   const reverted=roster().requested;
   await choose('high');
   const other=roster({effort:'low'}).requested;
@@ -752,18 +752,20 @@ def test_native_approval_uses_launch_labels_and_requires_verified_live_controls(
 
 
 def test_effort_stale_refresh_and_rate_limit():
-    script = COMMIT_HELPER.split("async function postBulkAgentAction")[0] + """
+    # Telemetry accepts an effort change only for a launch it can name.
+    helper = COMMIT_HELPER.split("async function postBulkAgentAction")[0]
+    script = helper.replace("effort_live:true}", "effort_live:true,session_action_revision:'first'}") + """
 const OrreryDemo={mask:x=>x};
 const messages=[];
 function showToast(msg){messages.push(msg);}
 function syncEffortViews(){}
 let now=10000;
 const performance={now:()=>now};
-let limited=false;
+let limited=false,retryAfter='5';
 async function fetch(url,options){
   const value=JSON.parse(options.body).value;
   calls.push(value);
-  return {ok:!limited,status:limited?429:200,headers:{get:()=> '5'},
+  return {ok:!limited,status:limited?429:200,headers:{get:()=>retryAfter},
     json:async()=>limited?{error:'Too Many Requests'}:{ok:true,pending:true,value}};
 }
 """
@@ -776,19 +778,19 @@ async function fetch(url,options){
   const unknown={...row,effort:null,effort_source:'unknown'};
   const initial=effortController(unknown);
   limited=true;
-  initial.unobserved=false;
+  initial.value=null;
   await commitEffort('A',null);
-  const refused=initial.unobserved;
-  initial.unobserved=false;
+  const refused=initial.value===undefined;
+  initial.value=null;
   await commitEffort('A',null);
-  const throttled=initial.unobserved;
+  const throttled=initial.value===undefined;
   now+=5100;
   limited=false;
   await commitEffort('A',null);
   now+=17000;
   effortController(unknown);
   await commitEffort('A',null);
-  const reset={refused,throttled,calls,unobserved:initial.unobserved};
+  const reset={refused,throttled,calls,unobserved:initial.value===undefined};
   calls=[];
   effortController({...unknown,effort_source:'default'});
   const state=effortController(row);
@@ -811,7 +813,13 @@ async function fetch(url,options){
   const expired=effortController({...row,effort:'low'}).requested;
   await commitEffort('A','high');
   const relaunched=effortController({...row,effort:'low',session_action_revision:'next'}).requested;
-  console.log(JSON.stringify({reset,afterRefresh,rollback,afterRetry,calls,messages,expired,relaunched}));
+  const sent=calls.slice();
+  limited=true;retryAfter='invalid';
+  await commitEffort('A','high');
+  const unreadable=messages.at(-1);
+  await commitEffort('A','high');
+  const resent=calls.length-sent.length;
+  console.log(JSON.stringify({reset,afterRefresh,rollback,afterRetry,calls:sent,messages,expired,relaunched,unreadable,resent}));
 })();
 """
     result = json.loads(subprocess.run(["node","-e",script],check=True,capture_output=True,
@@ -822,7 +830,8 @@ async function fetch(url,options){
     assert result["afterRetry"] == 2
     assert result["calls"] == ["high","low","low","medium","high"]
     assert result["expired"] == result["relaunched"] == "low"
-    assert any("429" in msg and "5s" in msg for msg in result["messages"])
+    assert any("Too Many Requests" in msg and "5s" in msg for msg in result["messages"])
+    assert (result["unreadable"], result["resent"]) == ("Too Many Requests", 2)
 
 
 def test_effort_card_distinguishes_unobserved_from_an_explicit_default():
@@ -847,7 +856,7 @@ function label(source, effort, useCard = true, live = true) {
   const data = {efforts:['low','high'], effort, effort_source:source, effort_default:'low', effort_live:live};
   const options = useCard ? effortInfoOf(data) : {levels:data.efforts, value:effort, fallback:'low'};
   const events=[];
-  EffortSlider.mount(host, {...options, compact:true, disabled:!live,
+  EffortSlider.mount(host, {...options, unobserved:options.value===undefined, compact:true, disabled:!live,
     onChange:value=>events.push(['change',value]),onCommit:value=>events.push(['commit',value])});
   const control = descendants(host).find(x=>x.tag==='input');
   const word = descendants(host).find(x=>x.className==='effort-compact-word');
@@ -881,7 +890,7 @@ def test_effort_unknown_reset_requires_confirmation_but_dedupes_known_or_queued_
     script = r"""
 const effortControllers=new Map(),effortBusy=new Set();
 const currentAgentNamed=name=>({name});
-const effortInfoOf=a=>({value:null,unobserved:a.unknown,live:true,source:a.unknown?'unknown':'default'});
+const effortInfoOf=a=>({value:a.unknown?undefined:null,live:true,source:a.unknown?'unknown':'default'});
 const Ore={mask:x=>x},OrreryDemo=Ore, syncEffortViews=()=>{},showToast=()=>{};
 const permissionApi=99,effortChangeAvailable=async()=>true,effortExpected=()=>({});
 let calls=0,mode='ok';
@@ -898,13 +907,13 @@ async function postBulkAgentAction(_path, request){
       ['queued',true,'pending'],['rejected',true,'reject']]){
     mode=result; calls=0;
     const state=effortController({name,unknown});
-    state.unobserved=false;
+    state.value=null;
     await commitEffort(name,null);
-    const first=[calls,state.unobserved];
+    const first=[calls,state.value===undefined];
     if(result==='reject') mode='ok';
-    state.unobserved=false;
+    state.value=null;
     await commitEffort(name,null);
-    out.push([first,[calls,state.unobserved]]);
+    out.push([first,[calls,state.value===undefined]]);
   }
   process.stdout.write(JSON.stringify(out));
 })().catch(e=>{console.error(e);process.exit(1)});
