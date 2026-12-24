@@ -972,6 +972,7 @@ function drawProviderBadge(group,agent,x,y,portraitRadius,size=14){
   const presentation=OC.providerPresentation(agent);
   const {provider,text,compactText,local}=presentation;
   const label=local?text:(provider?provider.label:text);
+  if(hasChatGPTPortrait(agent))return label;
   const seat=svgEl('g',{class:'mini-provider-badge'+(size>14?' planet-provider-badge':'')+(local?' local-provider-badge':''),role:'img','aria-label':label,
     transform:`translate(${x+portraitRadius*.72} ${y+portraitRadius*.72})`});
   const title=svgEl('title');title.textContent=label;seat.appendChild(title);
@@ -3712,6 +3713,7 @@ function ensureTelemetryPortrait(grp,g,name){
   const ringEl=grp.querySelector('.ring');
   const existingImg=findTelemetryPortraitImage(grp);
   const chatGPTPortrait=hasChatGPTPortrait(g._agent||g);
+  grp.classList.toggle('is-chatgpt-mcp',chatGPTPortrait);
   if(existingImg&&!chatGPTPortrait){
     const curHref=existingImg.getAttribute('href')||existingImg.getAttribute('xlink:href')||'';
     const curPrimary=existingImg.getAttribute('data-portrait-primary')||existingImg.dataset?.portraitPrimary||'';
@@ -3754,6 +3756,8 @@ function ensureTelemetryPortrait(grp,g,name){
     ||null;
   if(chatGPTPortrait){
     drawChatGPTPortrait(parent,cx,cy,pr,ref);
+    grp.querySelector('.provider-badge')?.remove();
+    grp.querySelector('.chatgpt-mcp-seat')?.remove();
     existingImg?.remove();
     grp.querySelectorAll('.portrait-shade,.prole').forEach(el=>el.remove());
     return;
