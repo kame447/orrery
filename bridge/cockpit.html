@@ -9,10 +9,23 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
+<script>
+/* Telemetry can start after the app. A file it serves is asked for again, in the same place, until it arrives. */
+addEventListener('error',function(event){
+  var el=event.target,path=el&&el.nodeType===1&&(el.getAttribute('href')||el.getAttribute('src'));
+  if(!/^\/(telemetry\/static\/network_graph\.css|mail_node_reader\.(css|js))$/.test(path||''))return;
+  setTimeout(function(){
+    var next=document.createElement(el.localName);
+    for(var i=0;i<el.attributes.length;i++)next.setAttribute(el.attributes[i].name,el.attributes[i].value);
+    el.replaceWith(next);
+  },3000);
+},true);
+</script>
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
 <link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
+<link rel="stylesheet" href="mail_delivery.css">
 <link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
@@ -164,8 +177,10 @@
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  /* minmax(0,1fr), not 1fr: a 1fr row is first laid out as tall as its content, so in WebKit
+     every changed clock text repainted the whole page. */
   .app{position:relative;z-index:1;height:100vh;display:grid;
-    grid-template-rows:auto 1fr;}
+    grid-template-rows:auto minmax(0,1fr);}
   .app:has(> .backend-update:not([data-off])){grid-template-rows:auto auto minmax(0,1fr)}
   .backend-update{
     display:flex;align-items:center;gap:12px;min-width:0;min-height:28px;padding:0 20px;
@@ -800,6 +815,12 @@
   .agent-detail-value{min-width:0;overflow-wrap:anywhere}
   .agent-detail-model{font-weight:500}
   .agent-detail-directory{color:var(--ink-dim)}
+  .agent-detail-unpushed{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)}
+  .agent-detail-unpushed-head{color:var(--ink);font:500 11px var(--mono)}
+  .agent-detail-unpushed-place{display:flex;flex-wrap:wrap;gap:0 10px;overflow-wrap:anywhere}
+  .agent-detail-unpushed-place span,.agent-detail-unpushed small{color:var(--ink-dim)}
+  .agent-detail-unpushed-place .has-work{color:var(--amber)}
+  .agent-detail-unpushed small{flex-basis:100%;font:10px var(--mono)}
   .agent-detail-permissions{
     display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:9px;padding:6px 8px;
     border:1px solid rgb(var(--theme-accent-rgb) / .26);border-radius:7px;
@@ -1160,6 +1181,9 @@
   .ghostty-action:disabled{opacity:.45;cursor:wait}
   /* terminal stage: existing termhosts move between single view and split cells */
   .screen{--prompt-height:112px}
+  /* Nothing inside the reader uses this height. Stopping it there keeps a growing message box from
+     restyling every row of the conversation on each frame. */
+  .conversation-panel>*{--prompt-height:initial}
   #voiceSetup:not([hidden]){display:flex;align-items:center;gap:var(--oc-head-gap);min-width:0}
   #voiceSetup{flex-wrap:wrap;color:var(--ink);line-height:1.45}
   #voiceNote{flex:1 1 275px;overflow-wrap:anywhere}
@@ -1270,6 +1294,7 @@
   .prompt-ava-ini{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;flex:none;
     background:#24282f;color:var(--ink,#ece5d6);font-family:var(--serif);font-size:11px;font-weight:600;line-height:1;
     border:1px solid var(--hair)}
+  html[data-color-theme="light"] .prompt-ava-ini{background:var(--panel-2)}
   .prompt-ava-ini[hidden]{display:none}
   #promptInput{display:block;resize:none;flex:none;width:100%;height:32px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
@@ -1296,10 +1321,10 @@
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
   .prompt-footer:has(#voiceDock:not([data-off])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
-  /* The hidden actions also hold the expand button. Keep its room (button, margin
-     and gap) so Stop stays where it is. */
-  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
+    /* The hidden actions also hold the expand button. Keep its room (button, margin
+       and gap) so Stop stays where it is. In two rows Stop is on the other row. */
+    .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
     #voiceDock:not([hidden]):has(#voiceSession:not([data-off])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -2237,7 +2262,6 @@
 <link rel="stylesheet" href="button_language.css">
 <link rel="stylesheet" href="cockpit_tour.css">
 <link rel="stylesheet" href="machine_resources.css">
-<link rel="stylesheet" href="local_inference.css">
 </head>
 <body>
 <div class="app">
@@ -2268,9 +2292,6 @@
       <div class="topstat link" id="linkStat" title="connecting" hidden><span class="dot connecting" id="linkDot"></span><span id="linkText">connecting</span></div>
     </div>
     <div class="header-usage">
-      <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill local-inference-trigger" id="localInferenceBtn"
-              type="button" popovertarget="localInferencePopover" aria-haspopup="dialog" aria-expanded="false"
-              aria-label="GPU and local models" title="GPU and local models" hidden>GPU / Models</button>
       <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill machine-resources-trigger" id="machineResourcesBtn"
               type="button" popovertarget="machineResourcesPopover" aria-haspopup="dialog" aria-expanded="false"
               aria-label="Machine resources and agent browsers" title="Machine resources and agent browsers"
@@ -2631,6 +2652,18 @@
           </select>
         </label>
       </div>
+      <div class="settings-row" id="pdfEditChatSideRow" hidden>
+        <label class="settings-toggle-row" for="pdfEditChatSide">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Conversation side in PDF Edit</span>
+            <span class="settings-help">Wide PDF Edit layout only. The PDF keeps two-thirds of the space.</span>
+          </span>
+          <select class="settings-select" id="pdfEditChatSide">
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </label>
+      </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="colorThemePreference">
           <span class="settings-toggle-copy">
@@ -2717,29 +2750,6 @@
     <section data-settings-block="phone" data-settings-label="Phone" aria-labelledby="phoneSettingsTitle">
       <div class="settings-section-title" id="phoneSettingsTitle">Phone<span class="phone-badge" id="phoneBadge" hidden></span></div>
       <div id="phoneSettings"><div class="settings-help">Checking phone access…</div></div>
-    </section>
-    <section data-settings-block="power" data-settings-label="Power" aria-labelledby="powerSettingsTitle">
-      <div class="settings-section-title" id="powerSettingsTitle">Power</div>
-      <div class="settings-row">
-        <div class="settings-row-name">Keep awake</div>
-        <div id="travelModeState" class="settings-row-name" role="status">Checking Telemetry…</div>
-        <div id="travelModePower" class="settings-help"></div>
-        <div id="travelModeRemaining" class="settings-help"></div>
-        <div id="travelModeReason" class="settings-help" role="status"></div>
-      </div>
-      <div class="settings-row">
-        <label class="settings-row-name" for="travelModeMinutes">Duration (minutes)</label>
-        <input class="settings-select" id="travelModeMinutes" type="number" min="1" max="120" step="1" value="60" disabled>
-        <div class="settings-choice-row">
-          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStart" type="button" disabled>Prevent idle sleep</button>
-          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStop" type="button" disabled>Stop now</button>
-        </div>
-      </div>
-      <div class="settings-row">
-        <div class="settings-row-name">Closed-display on battery</div>
-        <div class="settings-help" id="travelModeClosedInfo">Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.</div>
-        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeClosed" type="button" hidden disabled>Start closed-display simulation</button>
-      </div>
     </section>
     <section data-settings-block="usage" data-settings-label="Usage" aria-labelledby="usageSettingsTitle">
       <div class="settings-section-title" id="usageSettingsTitle">Usage</div>
@@ -2912,47 +2922,6 @@
   <p class="machine-resources-note" id="machineResourcesStatus" role="status" hidden></p>
 </section>
 
-<section class="local-inference-popover" id="localInferencePopover" popover="auto"
-         role="dialog" aria-labelledby="localInferenceTitle" tabindex="-1">
-  <div class="local-inference-heading">
-    <h2 id="localInferenceTitle">GPU / Models</h2>
-    <button class="oc-btn oc-btn--quiet oc-btn--m" type="button" popovertarget="localInferencePopover"
-            popovertargetaction="hide" aria-label="Close GPU and models" title="Close" data-icon="close"></button>
-  </div>
-  <div class="local-inference-content">
-    <div class="local-inference-machine">
-      <label for="localInferenceMachine">Machine</label>
-      <select id="localInferenceMachine"></select>
-      <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceRefresh" type="button">Refresh</button>
-    </div>
-    <p id="localInferenceStatus" class="local-inference-note" role="status" aria-live="polite"></p>
-    <div id="localInferenceBody" hidden>
-      <div class="local-inference-vram">
-        <span>VRAM</span><span id="localInferenceVRAM">Not available</span>
-        <progress id="localInferenceVRAMMeter" aria-label="GPU memory in use" hidden></progress>
-      </div>
-      <p id="localInferenceState" class="local-inference-note"></p>
-      <fieldset class="local-inference-models">
-        <legend>Model</legend>
-        <div id="localInferenceModels"></div>
-      </fieldset>
-      <div class="local-inference-actions">
-        <button class="oc-btn oc-btn--standard oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceLoad" type="button" disabled>Load model</button>
-        <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceUnload" type="button" disabled>Unload / release VRAM</button>
-      </div>
-      <p id="localInferenceReason" class="local-inference-note"></p>
-      <form id="localInferenceIdleForm" class="local-inference-idle">
-        <label for="localInferenceIdle">Unload after idle</label>
-        <input id="localInferenceIdle" type="number" min="60" max="3600" step="1" inputmode="numeric" aria-describedby="localInferenceIdleHint" required>
-        <span>seconds</span>
-        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceSave" type="submit">Save</button>
-        <p class="local-inference-note" id="localInferenceIdleHint">60–3600 seconds. Active requests and sessions keep their model loaded.</p>
-      </form>
-    </div>
-    <p id="localInferenceUpdated" class="local-inference-updated"></p>
-  </div>
-</section>
-
 <div class="overlay" id="paletteOverlay" role="dialog" aria-modal="true"
      aria-label="Jump to agent or session" aria-hidden="true">
   <div class="palette">
@@ -3075,9 +3044,9 @@
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortRow" hidden><div id="effortChoices"></div></div>
-        <div id="spawnSpeedField" hidden>
-          <select class="spawn-helper" id="spawnSpeed" aria-label="Speed" title="Speed. Faster tiers can use more of your usage limit."></select>
+        <div id="effortLine" hidden>
+          <div id="effortRow" hidden><div id="effortChoices"></div></div>
+          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
         </div>
       </div>
     </section>
@@ -8720,6 +8689,13 @@ function renderUsagePopover(opening=false){
   }
   body.replaceChildren(...rows);}
 
+// Keep a named account's last reading as previous; a window past its reset is unknown.
+function usageKeepNamedCodex(p){
+  if(p.status==='unavailable')return p;
+  const now=Date.now()/1000;
+  return {...p,status:'stale',reason:'telemetry_unavailable',windows:p.windows.map(w=>
+    Number.isFinite(w.resets_at)&&w.resets_at<=now?{...w,remaining_percent:null,value_status:'unknown'}:w)};
+}
 async function pollUsage(force){
   const generation=++usagePollGeneration;
   const previous=usageData;
@@ -8733,7 +8709,7 @@ async function pollUsage(force){
   }catch(e){
     if(generation!==usagePollGeneration)return;
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?{...p,status:'unavailable',windows:[],observed_at:null,reason:'telemetry_unavailable'}:p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?usageKeepNamedCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }
@@ -10533,6 +10509,58 @@ async function startDesktopNotify(){
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
 }
+// Unpushed work is read once each time a card opens, never on a timer.
+const UNPUSHED_OPEN_DELAY_MS=300;
+const unpushedWork=new Map();
+let unpushedTimer=0;
+function loadUnpushedWork(el,name){
+  clearTimeout(unpushedTimer);
+  // Passing over the roster opens cards too; only a card that stays asks Git.
+  const opening=unpushedTimer=setTimeout(async()=>{
+    if(detailAnchor!==el)return;
+    let value;
+    try{
+      const response=await fetch('/api/unpushed-work?name='+encodeURIComponent(name),{cache:'no-store'});
+      // 404 is an older Telemetry or an agent it does not know. 403 is a page on
+      // another device, which is always refused. Show nothing for either.
+      value=response.status===404||response.status===403?null:response.ok?await response.json():{failed:true};
+    }catch(_){value={failed:true};}
+    // Opening a card again asks again: a late answer must not replace the newer one.
+    if(opening!==unpushedTimer)return;
+    unpushedWork.set(name,value);
+    if(detailAnchor===el)showAgentDetail(el);
+  },UNPUSHED_OPEN_DELAY_MS);
+}
+function unpushedPlaceText(place){
+  const fixed={missing:'Folder missing',not_git:'Not a Git folder',unavailable:'Could not check'}[place.state];
+  if(fixed)return fixed;
+  const parts=[place.state==='no_remote'?'No remote':place.unpushed===0?'Nothing unpushed'
+    :place.unpushed+(place.unpushed===1?' commit':' commits')];
+  if(place.uncommitted!==false)parts.push(place.uncommitted?'uncommitted changes':'uncommitted unknown');
+  if(place.detached)parts.push('detached');
+  else if(place.state==='git'&&!place.upstream)parts.push('no upstream');
+  return parts.join(' · ');
+}
+function agentDetailUnpushed(work){
+  if(!work||globalThis.OrreryDemo?.on)return '';
+  let body;
+  if(work.failed||!Array.isArray(work.places))body='<span>Could not check</span>';
+  else if(!work.known)body='<span>Unknown</span><small>No file reservations to find the folder from</small>';
+  else{
+    body=work.places.map(place=>{
+      const left=place.unpushed>0||place.uncommitted===true;
+      const shared=place.shared_with.join(', ')+(place.shared_more?` and ${place.shared_more} more`:'');
+      return `<div class="agent-detail-unpushed-place"><strong>${esc(place.folder)
+        +(place.repository?' ('+esc(place.repository)+')':'')}</strong><span${left?' class="has-work"':''}>${
+        unpushedPlaceText(place)}</span>${shared?`<small>Also used by ${esc(shared)}</small>`:''}</div>`;
+    }).join('');
+    if(work.more)body+=`<small>${work.more} more ${work.more===1?'folder':'folders'} not checked</small>`;
+    const checked=new Date(work.checked_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    body+=`<small>From file reservations · as of last fetch · checked ${esc(checked)}</small>`;
+  }
+  return `<div class="agent-detail-unpushed" role="group" aria-label="Unpushed work">
+    <div class="agent-detail-unpushed-head">Unpushed work</div>${body}</div>`;
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -10564,7 +10592,7 @@ function agentDetailHTML(detail,mini=false){
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10593,7 +10621,7 @@ function agentDetailHTML(detail,mini=false){
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
   const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
-  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
+  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
@@ -10677,12 +10705,17 @@ function showAgentDetail(el){
   if((!peerDetail||!mini)&&(rosterEditor.isEditing(peerDetail?el.dataset.peerPartyKey:a.name)||
       el.matches('.filtered-out,.folded-out'))){hideAgentDetail(el);return;}
   if(detailAnchor!==el)clearTimeout(detailHideTimer);
-  if(detailAnchor!==el)approvalReview=null;
+  if(detailAnchor!==el){
+    approvalReview=null;
+    clearTimeout(unpushedTimer);
+    if(a)loadUnpushedWork(el,a.name);
+  }
   detailAnchor=el;
   const row=peerDetail?null:rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
   const detailModel=peerDetail||agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
     bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  if(a)detailModel.unpushed=unpushedWork.get(a.name);
   const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
   const effortFocus=focused?.closest('.agent-detail-effort')
@@ -14987,11 +15020,12 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
+const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
-const spawnSpeed=document.getElementById('spawnSpeed'),spawnSpeedField=document.getElementById('spawnSpeedField');
+const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -15144,8 +15178,8 @@ function chooseSpawnMachine(slug){
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
-    modelChoices.replaceChildren();effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+    modelChoices.replaceChildren();effortLine.hidden=effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15235,10 +15269,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortRow.hidden=!efforts.length;
+  effortLine.hidden=effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -16339,13 +16373,21 @@ function renderHarnesses(){
 function renderSpawnSpeed(provider){
   const tiers=provider?.model_service_tiers?.[selModel]||[];
   const key=JSON.stringify([selProvider,selModel]);
-  const previous=spawnSpeed.dataset.model===key?spawnSpeed.value:'';
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
   spawnSpeed.dataset.model=key;
-  spawnSpeed.replaceChildren(...[{id:'',name:'default'},...tiers].map(tier=>{
-    const option=document.createElement('option');option.value=tier.id;option.textContent='Speed: '+tier.name;return option;
+  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
+  spawnSpeed.replaceChildren(...tiers.map(tier=>{
+    const button=document.createElement('button');button.type='button';
+    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
+    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
+    button.addEventListener('click',()=>{
+      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
+      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
+    });
+    return button;
   }));
-  if(tiers.some(tier=>tier.id===previous))spawnSpeed.value=previous;
-  spawnSpeedField.hidden=!tiers.length;
+  spawnSpeed.hidden=!tiers.length;effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -17139,7 +17181,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
-    service_tier:spawnSpeedField.hidden?null:spawnSpeed.value,
+    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
     dir,
   });
 }
@@ -18768,7 +18810,10 @@ function stickerSync(action,sync,operation_id){
       stickerChecks.delete(ticket);
       const result=target===socket?status:'unknown';
       if(result==='pending')watchSticker(sync);
-      else if(result==='closed'&&action!=='check')unwatchSticker(sync);
+      else if(result==='closed'&&action!=='check'){
+        unwatchSticker(sync);
+        stickerRetryDelay=STICKER_RETRY_MS;
+      }else if(result==='unknown'&&action!=='check')retryStickerReceipts();
       resolve(result);
     };
     const timer=setTimeout(()=>done('unknown'),9500);
@@ -18776,6 +18821,30 @@ function stickerSync(action,sync,operation_id){
     try{target.send(JSON.stringify({type:'sticker-sync',ticket,action,sync,operation_id}));}
     catch{done('unknown');}
   });
+}
+// The app keeps a reply or × until its Mail records it. When that report fails,
+// ask the app to send it again, ever more rarely while the machine is away. A
+// report holds no reply text and keeps its operation ID, so nothing arrives twice.
+// A new connection sends all of them anyway (reconcileStickers).
+const STICKER_RETRY_MS=30000;
+let stickerRetryTimer=null,stickerRetryDelay=STICKER_RETRY_MS;
+function retryStickerReceipts(){
+  if(stickerRetryTimer!==null)return;
+  stickerRetryTimer=setTimeout(async()=>{
+    stickerRetryTimer=null;
+    const target=socket,invoke=appInvoke();
+    if(!invoke||!target||target.readyState!==WebSocket.OPEN)return;
+    try{await invoke('sticker_sync',{action:'receipts',key:null});}
+    catch{
+      // On a Mac the sticker list holds them, and a scan makes it send them.
+      try{await invoke('sticker_sync',{action:'scan',key:null});}catch{}
+      return;
+    }
+    attemptedStickerReceipts.delete(target);
+    await flushStickerReceipts();
+  },stickerRetryDelay);
+  stickerRetryTimer?.unref?.();
+  stickerRetryDelay=Math.min(stickerRetryDelay*2,30*60*1000);
 }
 // One backend log line per desktop close step; never card text.
 function stickerTrace(stage,key,result,ms){
@@ -20135,17 +20204,20 @@ function slashQuery(){
   return {start:match[1].length,end:start+tail.length,prefix:match[2],word:match[3].toLowerCase()};
 }
 function closeSlashMenu(){if(!slashMenu.hidden)slashMenu.hidden=true;if(slashItems.length)slashItems=[];slashIndex=0;}
-function updateSlashMenu(request=true){
+function updateSlashMenu(request=true,typing=false){
   const q=slashQuery(),context=composerVocabulary();
   if(!q||!q.word&&document.activeElement!==promptInput){closeSlashMenu();return;}
   if(request)loadSkills(context);
   const skillsList=catalogFor(context).items.filter(item=>q.prefix!=='$'||item.kind!=='builtin');
   const lower=q.word;
-  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower));
+  // What was typed in full comes first: `/log` must not preselect /logout.
+  const typed=promptInput.value.slice(q.start,q.end);
+  const rank=s=>insertionToken(s,context)===typed?2:s.name.toLowerCase()===lower?1:0;
+  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower)).sort((a,b)=>rank(b)-rank(a));
   const contains=skillsList.filter(s=>!s.name.toLowerCase().startsWith(lower)&&s.name.toLowerCase().includes(lower));
   slashItems=[...starts,...contains].slice(0,8);
   if(!slashItems.length){closeSlashMenu();return;}
-  slashIndex=Math.min(slashIndex,slashItems.length-1);
+  slashIndex=typing&&rank(slashItems[0])?0:Math.min(slashIndex,slashItems.length-1);
   slashMenu.innerHTML='';
   slashItems.forEach((s,i)=>{
     const it=document.createElement('div');
@@ -20160,6 +20232,11 @@ function updateSlashMenu(request=true){
     slashMenu.appendChild(it);
   });
   slashMenu.hidden=false;
+}
+/* The selected row is already typed in full, so there is nothing to complete. */
+function slashAlreadyTyped(){
+  const item=slashItems[slashIndex],q=slashQuery();
+  return Boolean(item&&q&&promptInput.value.slice(q.start,q.end)===insertionToken(item,composerVocabulary()));
 }
 function applySlash(i){
   const item=slashItems[i];
@@ -20176,7 +20253,7 @@ promptInput.addEventListener('input',()=>{
   promptDraftRevision++;
   markPageTyping();
   histIndex=-1;hideSendGuard();saveDraft();
-  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu();
+  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu(true,true);
 });
 promptInput.addEventListener('focus',()=>{loadSkills();updateSlashMenu(false);});
 promptInput.addEventListener('blur',closeSlashMenu);
@@ -20214,7 +20291,8 @@ promptInput.addEventListener('keydown',e=>{
     updateSlashMenu();return;
   }
   if(menuOpen&&(e.key==='Tab'||e.key==='Enter')&&!imeActive){
-    e.preventDefault();applySlash(slashIndex);return;
+    if(!sendKey||!slashAlreadyTyped()){e.preventDefault();applySlash(slashIndex);return;}
+    closeSlashMenu();
   }
   if(e.key==='ArrowUp'&&!imeActive){
     // recall history only from the first line (multiline cursor moves stay native)
@@ -20497,6 +20575,7 @@ const openMailFilePreview=(()=>{
 <script src="lineage_view.js"></script>
 <script src="orrery_view.js"></script>
 <script src="far_rows.js"></script>
+<script src="mail_delivery.js"></script>
 <script src="mail_view.js"></script>
 <script src="peer_agents.js"></script>
 <script src="goo_menu.js"></script>
@@ -20507,9 +20586,7 @@ const openMailFilePreview=(()=>{
 <script src="tooltip.js"></script>
 <script src="settings_rail.js"></script>
 <script src="context_rotation.js"></script>
-<script src="travel_mode.js"></script>
 <script src="machine_resources.js"></script>
-<script src="local_inference.js"></script>
 <script>
 window.AGENTSTACK_DSH_ENABLED=false;
 async function loadLocalDeepSeekLogo(){
@@ -20526,6 +20603,7 @@ void loadLocalDeepSeekLogo();
 const conversationView=(()=>{
   const key='oc-term-conversation-enabled',setting=document.getElementById('conversationEnabled');
   const defaultViewKey='oc-term-default-view',defaultViewSetting=document.getElementById('agentDefaultView');
+  const pdfEditChatSideKey='oc-term-pdf-edit-chat-side',pdfEditChatSideSetting=document.getElementById('pdfEditChatSide');
   let instance=null,loading=null;
   // On by default: a browser that never chose keeps the panel; an explicit
   // "0" (also synced through prefs) stays off.
@@ -20541,6 +20619,10 @@ const conversationView=(()=>{
   }
   function syncReaderAppearance(){
     defaultViewSetting.value=defaultView();
+    let side='right';
+    try{if(localStorage.getItem(pdfEditChatSideKey)==='left')side='left';}catch(_){}
+    pdfEditChatSideSetting.value=side;
+    document.documentElement.toggleAttribute('data-pdf-edit-chat-left',side==='left');
   }
   async function ensure(){
     if(instance)return instance;
@@ -20845,13 +20927,19 @@ const conversationView=(()=>{
     try{localStorage.setItem(key,setting.checked?'1':'0');}catch(_){}
     if(setting.checked)ensure();
   });
+  document.getElementById('pdfEditChatSideRow').hidden=!PDF_REGION_DELIVERY_ENABLED;
   syncReaderAppearance();
   defaultViewSetting.addEventListener('change',()=>{
     try{localStorage.setItem(defaultViewKey,defaultViewSetting.value);}catch(_){syncReaderAppearance();}
   });
+  pdfEditChatSideSetting.addEventListener('change',()=>{
+    const side=pdfEditChatSideSetting.value;
+    if(side==='left'||side==='right')try{localStorage.setItem(pdfEditChatSideKey,side);}catch(_){}
+    syncReaderAppearance();
+  });
   document.addEventListener('oc:prefs-changed',()=>{syncReaderAppearance();if(enabled())ensure();});
   window.addEventListener('storage',event=>{
-    if(event.key===defaultViewKey||event.key===null)syncReaderAppearance();
+    if(event.key===defaultViewKey||event.key===pdfEditChatSideKey||event.key===null)syncReaderAppearance();
     if(event.key===key&&enabled())ensure();
   });
   if(enabled())ensure();

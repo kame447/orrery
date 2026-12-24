@@ -210,3 +210,26 @@ def test_matching_first_receipt_keeps_focus_in_the_surviving_bubble(cockpit,spli
         client.call('Input.dispatchKeyEvent',type=kind,key='q',code='KeyQ',windowsVirtualKeyCode=81,**({'text':'q'} if kind=='keyDown' else {}))
     assert js('document.activeElement===keptBubbleControl')
     assert js("packets.filter(p=>['input','codex-page'].includes(p.type))") == []
+
+
+def test_sent_text_and_images_start_on_the_left_like_the_composer(cockpit):
+    js,wait,client=prepare(cockpit)
+    text='Generated first line, longer than the two lines below it.\n1. Short\n- Shorter'
+    quoted='Reference: ReviewFixture · assistant\nRecorded message: old\n> Generated quote\n\n'+text
+    js("window.texts="+json.dumps([quoted,text])+""";OrreryConversationSource.Source.prototype.read=async()=>({events:[
+      {id:'quoted',role:'user',kind:'text',text:texts[0]},
+      {id:'image',role:'user',kind:'text',text:texts[1],input_images:true,references:[{id:'c'.repeat(32),label:'input.png',kind:'image',input_image:true}]}],after:'next'});
+      conversationView.refresh()""")
+    wait("['quoted','image'].every(id=>reader.querySelector('[data-event-id='+id+'] :is(.conversation-reference-body,.conversation-inline-image)'))")
+    send(js,wait,text)
+    wait("reader.querySelector('.conversation-submission').getAnimations().every(animation=>animation.playState==='finished')")
+    rows=js("""['[data-event-id=quoted] .conversation-reference-body','[data-event-id=image]','.conversation-submission'].map(selector=>{
+      const band=reader.querySelector(selector),box=band.querySelector('.conversation-text'),range=document.createRange();range.selectNodeContents(box);
+      const left=box.getBoundingClientRect().left,lines=[...range.getClientRects()].filter(line=>line.width>1);
+      return {lines:[...new Set(lines.map(line=>Math.round(line.top)))].length,
+        starts:[...lines,...[...band.querySelectorAll('.conversation-inline-image')].map(image=>image.getBoundingClientRect())].map(part=>Math.round(part.left-left)),
+        right:Math.round(band.getBoundingClientRect().right)};})""")
+    assert [row['lines'] for row in rows]==[3,3,3]
+    assert all(start==0 for row in rows for start in row['starts']),rows
+    # The band itself stays on the right.
+    assert len({row['right'] for row in rows})==1

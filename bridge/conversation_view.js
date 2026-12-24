@@ -181,7 +181,7 @@
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
-      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light is-dim" aria-hidden="true"><span data-text="Working"></span></span><span class="working-light is-bright" aria-hidden="true"><span data-text="Working"></span></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
+      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light" aria-hidden="true"><span class="working-band"><span data-text="Working"></span></span></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
       '<div class="conversation-bottom" hidden><button class="oc-btn oc-btn--standard oc-btn--m conversation-latest" type="button" title="Latest" aria-label="Latest">'+(root.OrreryIcons?.markup('latest')||latestIcon)+'</button></div></div>'+
       '<aside class="conversation-preview" aria-label="Selected file preview" hidden></aside></div>';
     screen.appendChild(panel);
@@ -368,6 +368,11 @@
       if(opened&&presented&&container?.contains(document.activeElement))scroll.focus({preventScroll:true});
     }
     const activityEl=el('.conversation-activity'),activityLabel=el('.conversation-activity-label .working-text'),activityTime=el('.conversation-activity-time');
+    // The word often moves between a step heading and the row below. Every light runs on the page's
+    // clock, so it goes on from where it was instead of starting over at the W.
+    panel.addEventListener('animationstart',event=>{
+      if(event.animationName.startsWith('conversation-working'))for(const light of event.target.getAnimations())light.startTime=0;
+    });
     const workingByline=document.createElement('div'),workingSpeaker=document.createElement('span');
     workingByline.className='conversation-byline conversation-working-byline';workingByline.hidden=true;
     workingSpeaker.className='conversation-working-speaker';workingByline.append(workingSpeaker);activityEl.prepend(workingByline);
@@ -410,10 +415,18 @@
       if(!(opened&&presented))return;
       if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
       if(tailReleased)return;
-      const top=scroll.scrollTop;
+      // The room is taken away to measure. Keep the scroll range meanwhile: cut
+      // short it moves a reader near the end, and putting them back would undo
+      // what they have scrolled since.
+      const spare=tailRoom.hidden?0:tailRoom.offsetHeight+8;
+      if(spare)scroll.style.paddingBottom=parseFloat(getComputedStyle(scroll).paddingBottom)+spare+'px';
+      measureTail(current,spare);
+      if(spare)scroll.style.paddingBottom='';
+    }
+    function measureTail(current,spare){
       tailRoom.hidden=true;
       const row=current.running===true&&!paused?rawRows().findLast(child=>!child.hidden):null;
-      if(!row||scroll.scrollHeight<=scroll.clientHeight){heldTail=null;return;}
+      if(!row||scroll.scrollHeight-spare<=scroll.clientHeight){heldTail=null;return;}
       // The bottom padding grows while the Latest button shows; it is not content.
       const below=from=>scroll.scrollHeight-parseFloat(getComputedStyle(scroll).paddingBottom)-
         scroll.scrollTop+scroll.getBoundingClientRect().top-from.getBoundingClientRect().top;
@@ -430,7 +443,6 @@
         }
       }
       heldTail={row,height:below(row)};
-      scroll.scrollTop=top;
       if(tailRoom.hidden)stopTailRelease();else scheduleTailRelease(current);
     }
     function paintTail(current){
@@ -472,15 +484,24 @@
       activityTime.textContent=elapsed?'· '+elapsed:'';
       if(maintainPosition&&opened&&presented){
         reserveTail(current);
-        if(atBottom)scroll.scrollTop=scroll.scrollHeight;
+        if(atBottom)followEnd();
         position();if(atBottom)remember(true);
       }
     }
     function changeTail(change,follow=true){
       const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
-      if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
+      if(atBottom)followEnd();else restoreAnchor(saved,top);
       position();remember(true);
+    }
+    // A picture can arrive higher up in the same long reply: hold the text being
+    // read, not only the top of its row.
+    function changePictures(change){
+      const text=nearBottom(true)?null:textAtTop();
+      changeTail(change);
+      const now=text?.range.getBoundingClientRect();
+      const moved=now?.height?Math.round(now.top-scroll.getBoundingClientRect().top-text.top):0;
+      if(moved){scroll.scrollTop+=moved;position();remember(true);}
     }
     function paintLiveText(current=getContext()||{}){
       const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
@@ -638,7 +659,7 @@
       const flights=[];
       const paint=()=>{
         const existing=new Map([...pendingEl.children].map(row=>[row.dataset.receiptKey,row]));
-        const items=[...submissions,...sending.values()].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
+        const items=[...submissions,...[...sending.values()].filter(item=>!item.recorded)].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
         const receiptKey=item=>JSON.stringify([item.attemptId?'attempt':'sent',item.attemptId||item.id]);
         const retained=new Set(items.map(receiptKey));
         // Remove stale siblings before ordering rows that still own focus.
@@ -869,7 +890,27 @@
       }
       coalescingRecord={key:recordKey(event),body,ts,at:matched.at(-1).at};
     }
-    function reconcileSubmissions(incoming,direction,sequence,replayed=null){
+    // The record of a send can arrive before its receipt. It takes the place of
+    // the sending row at once; showing both would draw the prompt twice.
+    function landEarlyRecords(additions,origins){
+      const landings=[];
+      for(const event of sending.size?additions:[]){
+        if(event.role!=='user'||event.kind!=='text'||event.truncated)continue;
+        const key=recordKey(event),text=normalizePrompt(event.text),ts=Date.parse(event.ts);
+        // Some records carry whole seconds; a peer's clock is not comparable.
+        const sameTime=item=>!Number.isFinite(ts)||getContext()?.isRemote===true||ts>=Math.floor(item.at/1000)*1000&&(ts>=item.at||ts%1000===0);
+        const item=[...sending.values()].find(item=>item.matchable&&!item.recorded&&!item.known.has(key)&&sameTime(item)&&
+          ([text,imagePromptText(event)].includes(normalizePrompt(item.raw))||root.OrreryConversationReply?.matches?.(item.raw,event.text)));
+        const record=item&&rawRows().find(row=>row.dataset.eventId===event.id);
+        if(!record)continue;
+        item.recorded=key;
+        const row=[...pendingEl.children].find(row=>row.dataset.submissionId===item.id);
+        landings.push([record,origins.get(row)]);
+      }
+      if(landings.length)renderSubmissions({preserve:false});
+      return landings;
+    }
+    function reconcileSubmissions(incoming,direction,sequence,replayed=null,origins=null){
       const landings=[];
       for(const [k,h] of queueHolds)if(Date.now()>h.expires)queueHolds.delete(k);
       if(coalescingRecord&&Date.now()-coalescingRecord.at>COALESCING_MS)coalescingRecord=null;
@@ -1056,7 +1097,7 @@
           }
           rememberCoalescingRecord(event,body,ts,matched,appended.length,isRecent(receipt));
           const pending=[...pendingEl.children].find(row=>row.dataset.submissionId===receipt.id);
-          const flight=pending&&motion?.promptPosition(pending);
+          const flight=pending&&(origins?origins.get(pending):motion?.promptPosition(pending));
           if(record&&flight)landings.push([record,flight]);
           if(receipt.broadcastCount>1){
             broadcasted.set(key,receipt.broadcastCount);
@@ -1085,7 +1126,9 @@
             Boolean(body)&&Number.isFinite(ts)?[...sending.values()].filter(item=>
               item.matchable&&item.raw&&!item.attachments?.length&&!item.withdrawn&&!item.known.has(key)&&
               (ts>=item.at||coarseSameSecond(item))&&normalizePrompt(item.raw)===text):[];
-          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:null;
+          // A record already standing in for a newer send belongs to that send.
+          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:
+            [...sending.values()].find(item=>item.recorded===key);
           if(owner){
             // A same-second send that began during the read is still a possible
             // competitor. Only a unique send with a fresh read may reserve the
@@ -1133,7 +1176,7 @@
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
-    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changePictures,
       capturePdfEditOwner,conversationKey:()=>contextKey,
       canStagePdfRegions:()=>canStagePdfRegions(agent),quoteFile:quotes.showFile,
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
@@ -1410,15 +1453,24 @@
       return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
         (!userScrolling||performance.now()-lastUserScrollAt>=300);
     }
-    function nearBottom(keepFollow=false){return (keepFollow&&followingTail())||scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    // The space under the last row: with no more than this below the view, that row is still whole.
+    const END_SPACE=18;
+    let leftEnd=false,movedUpAt=-Infinity,restGap=0;
+    const endGap=()=>Math.max(0,scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop);
+    // Scrolling up leaves the end, even when the reader stops close to it.
+    function nearBottom(keepFollow=false){
+      if(keepFollow&&followingTail())return true;
+      const gap=endGap();restGap=Math.min(restGap,gap);
+      return gap<=1||gap<45&&!leftEnd&&performance.now()-movedUpAt>=300;
+    }
+    // Follow what is added at the end; do not move a reader who rests a few pixels above it.
+    function followEnd(){if(endGap()>restGap+1)scroll.scrollTop=scroll.scrollHeight;}
     function pinFollowingTail(){
-      if(!opened||!presented||!followingTail())return;
-      const height=scroll.scrollHeight;
-      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
-      scroll.scrollTop=height;position();
+      if(!opened||!presented||!followingTail()||endGap()<=restGap+1)return;
+      followEnd();position();
     }
     function position(){
-      const atBottom=nearBottom()||motion?.followingReply();
+      const atBottom=endGap()<45||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
@@ -1636,6 +1688,12 @@
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
+      const text=textAtTop(recordedOnly);if(!text)return;
+      return lastPosition={id:rowKey(text.article),offset:text.offset,atTextEnd:text.atTextEnd,top:text.top,bottom:false,
+        eventId:text.article.dataset.eventId};
+    }
+    // The first character in view, and how far below the top of the view it is.
+    function textAtTop(recordedOnly=false){
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
       const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
@@ -1655,9 +1713,7 @@
       }
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
-      const r=range.getBoundingClientRect();
-      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
-        eventId:article.dataset.eventId};
+      return {article,offset,atTextEnd:local===node.length,range,top:range.getBoundingClientRect().top-top};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
@@ -1698,7 +1754,7 @@
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(!initial&&nearBottom()){followEnd();remember(true);return;}
       if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
@@ -1920,6 +1976,7 @@
       if(event.step_turn){article.hidden=true;return article;}
       if(event.kind==='system'){
         const toggle=document.createElement('button');toggle.type='button';toggle.className='conversation-system-toggle';toggle.setAttribute('aria-expanded','false');
+        if(event.task_failed===true)toggle.classList.add('is-failed');
         const arrow=document.createElement('span');arrow.className='conversation-tool-arrow';arrow.innerHTML=root.OrreryIcons?.markup('chevron-right')||'▸';arrow.setAttribute('aria-hidden','true');
         const label=document.createElement('span');label.textContent=event.text;toggle.append(arrow,label);
         const detail=document.createElement('div');detail.className='conversation-system-detail';detail.hidden=true;
@@ -2363,6 +2420,8 @@
         const previousRecords=resynchronizing&&!resyncClaude?new Map(previousRows.map(event=>[recordKey(event),event])):events;
         const previousRecord=event=>resyncClaude?matchedPrior.get(event):previousRecords.get(resynchronizing?recordKey(event):event.id);
         const additions=incoming.filter(event=>!previousRecord(event));
+        // Where each sending row is painted now: a new record above it moves it.
+        const origins=new Map([...pendingEl.children].map(row=>[row,motion?.promptPosition(row)]));
         const prefix=resynchronizing?((resyncClaude&&nativeFileId(invalidCursor)!==nativeFileId(page.after))?[]:recoveryPrefix(previousRows,incoming)):[];
         const snapshot=resynchronizing?[...prefix,...incoming]:nativeSnapshot?incoming.slice(-200):null;
         if(!nativeSnapshot&&direction==='newer'&&!atBottom){
@@ -2529,14 +2588,17 @@
         updateReferenceCards();
         for(const key of tablePositions.keys())if(!events.has(JSON.parse(key)[0]))tablePositions.delete(key);
         if(!unchangedSnapshot)restoreTables();
-        const landings=reconcileSubmissions(records,direction,sequence,replayed);
-        for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key))motion?.prompt(article);
+        const early=direction==='newer'?landEarlyRecords(additions,origins):[];
+        const landings=[...early.filter(([,flight])=>flight),...reconcileSubmissions(records,direction,sequence,replayed,origins)];
+        for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key)&&!early.some(([row])=>row===article))motion?.prompt(article);
         for(const {article,prefix} of arrivingReplies)motion?.revealReply(article.querySelector('.conversation-text'),prefix);
         for(const article of arrivingMail)motion?.revealMail(article);
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
-          if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
+          if(!motion?.keepReplyInView(oldEventsHeight)){
+            if(direction==='initial')scroll.scrollTop=scroll.scrollHeight;else followEnd();
+          }
           if(savedPosition&&direction==='initial'){
             pendingPosition=null;storeReading(null);
             const target=findReadingEvent(incoming,savedPosition);
@@ -2549,7 +2611,6 @@
         }
         else if(direction==='older')restoreAnchor(saved,Math.max(0,oldTop+scroll.scrollHeight-oldHeight));
         else{restoreAnchor(saved,oldTop);newCount+=added;}
-        for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         modeMessage(mode==='snapshot'?page.notice||'Recent provider snapshot.':
           nativeSnapshot?(page.limited||trimmed?'Fresh · limited recent snapshot; earlier history and tools need telemetry support.':'Fresh · recent snapshot (up to 200 messages).'):
           page.notice||'');
@@ -2559,6 +2620,8 @@
           paused?'Updates paused':trimmed&&!nativeSnapshot?'Older released':page.skipped_large_record?'Record skipped':'');
         position();if(direction!=='older')remember(true);
         paintLiveText();
+        // Last: hiding the Latest button above also removes the padding under the rows.
+        for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         if(direction!=='older')last.rows=added;
         return true;
       }catch(error){
@@ -2656,7 +2719,9 @@
     listen(setting,'change',()=>{try{localStorage.setItem(KEY,setting.checked?'1':'0');}catch(_){}preference();});
     listen(document,'oc:prefs-changed',preference);
     listen(window,'storage',event=>{if(event.key===KEY)preference();});
-    if(bindToggle)listen(toggle,'click',()=>opened?close():open());
+    if(bindToggle)listen(toggle,'click',()=>{
+      if(opened){onActivate();close();}else open();
+    });
     listen(expandButton,'click',event=>{event.stopPropagation();onActivate();if(fullWidth)preview?.close();expand(!fullWidth);});
     for(const type of ['pointerdown','mousedown'])listen(expandButton,type,event=>event.stopPropagation());
     listen(expandButton,'keydown',event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();close();}});
@@ -2755,7 +2820,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(event){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();if(event?.deltaY<0)movedUpAt=lastUserScrollAt;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -2764,10 +2829,14 @@
       // Collapsing content can clamp the viewport to the end without the
       // reader moving downward. Keep that retained window paused.
       const movedDown=top>previousScrollTop&&height>=previousScrollHeight;
+      const movedUp=top<previousScrollTop&&height>=previousScrollHeight;
       previousScrollTop=top;previousScrollHeight=height;
       if(!presented)return;
       position();
       if(userScrolling){
+        const gap=restGap=endGap();
+        if(gap<=END_SPACE||gap>=45)leftEnd=false;
+        if(movedUp){movedUpAt=performance.now();leftEnd=gap>END_SPACE&&gap<45;}
         remember();
         if(opened&&enabled&&paused&&movedDown&&nearBottom())resumePaused();
       }

@@ -80,10 +80,9 @@
 .conversation-reference-target{animation:conversation-reference-flash 1.55s ease-out both}
 @keyframes conversation-reference-flash{from{background-color:rgb(var(--theme-accent-rgb) / .20)}to{background-color:transparent}}
 @media(prefers-reduced-motion:reduce){.conversation-reference-target{animation:none;background-color:rgb(var(--theme-accent-rgb) / .14)}}
-.conversation-human .conversation-text{text-align:right}
 .conversation-human :is(.conversation-text,.conversation-truncated,.conversation-submission-more,.conversation-submission-note,.conversation-byline){color:inherit}
 .conversation-human .conversation-text a{color:inherit}
-.conversation-input-images{justify-content:flex-end;gap:6px;padding:6px 0 0;border:0}
+.conversation-input-images{gap:6px;padding:6px 0 0;border:0}
 .conversation-input-images .conversation-inline-image{width:176px;border-color:var(--hair-2);background:transparent}
 .conversation-input-images :is(.conversation-inline-thumbnail,.conversation-inline-status){height:110px}
 .conversation-image-only:not(:has(> [data-input-image-marker]:not([data-off]))){display:none}
@@ -137,7 +136,7 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-preview-pdf .conversation-markdown-pdf{flex:1;min-height:0;height:auto}
 /* Edit PDF: every page in one scroll. The browser's PDF view stays loaded behind
    it, so leaving Edit returns to the same page and zoom. */
-.conversation-preview-pdf .conversation-preview-content:has(> .conversation-pdf-edit:not([data-off])){position:relative;overflow:hidden;padding:0;scrollbar-gutter:auto}
+.conversation-preview-pdf .conversation-preview-content:has(> .conversation-pdf-edit:not([data-off])){position:relative;overflow:hidden;padding:0}
 .conversation-preview-pdf .conversation-preview-content > .conversation-pdf-edit:not([hidden]) ~ iframe.conversation-markdown-pdf{
   position:absolute;inset:0;width:100%;height:100%;min-height:0;visibility:hidden}
 .conversation-pdf-edit:not([hidden]){flex:1;min-height:0;display:flex;flex-direction:column;padding:6px 8px}
@@ -182,6 +181,38 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-pdf-region-editor > .conversation-pdf-region-add{padding:0;background:var(--amber);color:var(--bg)}
 .conversation-pdf-region-editor > button svg{width:16px;height:16px}
 .conversation-pdf-region-editor > button[hidden]{display:none}
+/* Fixed PDF Edit is a layout of the current Reader, not another viewer. */
+html[data-pdf-edit-chat-left]{
+  --pdf-edit-columns:minmax(0,1fr) minmax(0,2fr);--pdf-edit-order:"chat pdf";
+  --pdf-edit-border-left:1px solid var(--hair);--pdf-edit-border-right:0
+}
+@media (min-width:901px){
+  /* WebKit does not recompute the columns of .grid itself here, so its child spans them. */
+  .grid:has(> .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .col.term{grid-column:1/-1}
+  .grid:has(> .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > :is(.col.roster,.col.mail,.roster-divider,.mail-divider){display:none}
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill){
+    display:grid;grid-template-columns:var(--pdf-edit-columns,minmax(0,2fr) minmax(0,1fr));
+    grid-template-areas:var(--pdf-edit-order,"pdf chat");grid-template-rows:minmax(0,1fr)
+  }
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .conversation-preview{grid-area:pdf;width:auto;border-left:var(--pdf-edit-border-left,0);border-right:var(--pdf-edit-border-right,1px solid var(--hair))}
+  .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
+    > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .conversation-thread{grid-area:chat}
+}
 .conversation-preview-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:12px var(--oc-pane-pad);border-bottom:1px solid var(--hair)}
 .conversation-preview-title{font:calc(var(--conversation-text-size) * 12 / 13)/1.5 var(--mono);margin:0;padding:6px 0;flex:1 1 0;min-width:0;overflow-wrap:anywhere}
 /* Heading buttons: icon only, one tray, always one row (the name wraps). */
@@ -364,26 +395,28 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-activity[data-state="work"] .conversation-activity-copy{margin-inline-start:0}
 .conversation-activity[data-state="work"] .conversation-activity-label{color:var(--ink-dim)}
 /* A band of light crosses the word every 1.4s. Moving a background repaints the text and makes
-   WebKit recalculate the page's layers on every frame, so two copies of the word, one dim and one
-   bright, show through opposite masks. The masks move across on the GPU and the copies move back by
-   the same amount, staying on the word. Added together they make one
-   gradient from dim to bright. Whole-pixel widths keep the moving copies sharp;
-   the plain width keeps the word visible where round() cannot mix units (Safari before 17.2). */
-.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;isolation:isolate;color:var(--ink-dim)}
+   WebKit recalculate the page's layers on every frame, so a bright copy of the word shows through
+   a mask shaped like the band. The mask moves across on the GPU and the copy moves back by the same
+   amount, staying on the word. The dim word stays in place below; the copy carries the panel's
+   colour, so it covers the dim word instead of thickening it. Whole-pixel widths keep the moving
+   copy sharp; the plain width keeps it visible where round() cannot mix units (Safari before 17.2).
+   WebKit starts the two movements a little apart. When a frame falls between their restarts, the
+   copy is outside its window for that frame, so a round ends while the band is off the word. */
+.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;color:var(--ink-dim)}
 .conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label{display:inline-block;overflow:visible}
-.working-light{display:none;position:absolute;inset:0 auto 0 0;width:400%;width:round(up,400%,8px);pointer-events:none;
+.working-light{display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.working-band{position:absolute;inset:0 auto 0 0;width:400%;width:round(up,400%,8px);
+  --working-mask:linear-gradient(90deg,rgb(0 0 0/.1667),transparent 5%,transparent 45%,#000 75%,rgb(0 0 0/.1667));
   -webkit-mask:var(--working-mask) 0 0/50% 100%;mask:var(--working-mask) 0 0/50% 100%;
   will-change:transform;animation:conversation-working-light 1.4s linear infinite}
-.working-light>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;will-change:transform;animation:conversation-working-word 1.4s linear infinite}
-.working-light>span::before{content:attr(data-text)}
-.working-light.is-dim{--working-mask:linear-gradient(90deg,#000 20%,transparent 50%,#000 80%);color:var(--ink-dim)}
-.working-light.is-bright{--working-mask:linear-gradient(90deg,transparent 20%,#000 50%,transparent 80%);color:var(--ink);mix-blend-mode:plus-lighter}
+.working-band>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;background:var(--panel);color:var(--ink);
+  will-change:transform;animation:conversation-working-word 1.4s linear infinite}
+.working-band>span::before{content:attr(data-text)}
 @keyframes conversation-working-light{from{transform:translateX(-50%)}to{transform:translateX(0)}}
 @keyframes conversation-working-word{from{transform:translateX(0)}to{transform:translateX(-200%)}}
-.conversation-activity.activity-paused .working-light,.conversation-activity.activity-paused .working-light>span{animation-play-state:paused}
+.conversation-activity.activity-paused .working-light span{animation-play-state:paused}
 @media(prefers-reduced-motion:no-preference){
   :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-light{display:block}
-  :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-text{color:transparent}
 }
 .conversation-broadcast{color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13) var(--rail-sans);white-space:nowrap;text-align:right}
 .conversation-submission{max-width:min(84%,70ch);margin:0 0 24px auto}
@@ -457,6 +490,8 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-reply-copy{position:absolute;top:100%;left:0;height:24px;opacity:0;user-select:none;-webkit-user-select:none}
 .conversation-event:hover>.conversation-reply-copy,.conversation-reply-copy:focus-within{opacity:1}
 @media(hover:none){.conversation-reply-copy{opacity:1}}
+/* Idle or Working follows the last reply closely and starts at the left. */
+.conversation-event:last-child>.conversation-reply-copy{left:auto;right:0}
 .conversation-output-toggle{margin-left:auto;flex:none;min-height:24px;height:auto;padding:3px 6px;font-size:calc(var(--conversation-text-size) * 10 / 13)}
 .conversation-code pre{margin:0;padding:10px 12px;max-width:100%;box-sizing:border-box;overflow-x:auto;white-space:pre;overflow-wrap:normal;font:calc(var(--conversation-text-size) * 12 / 13)/1.75 var(--mono);tab-size:2;overscroll-behavior-x:contain}
 .conversation-code pre code{padding:0;background:none;font:inherit}
@@ -468,6 +503,7 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-command-notice{font:calc(var(--conversation-text-size) * 10 / 13)/1.7 var(--mono);color:var(--ink-dim);white-space:pre-wrap}
 .conversation-event[data-kind="system"]{padding:0}
 .conversation-system-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:12px 0;border:0;background:transparent;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 10 / 13)/1.6 var(--mono);text-align:left;cursor:pointer}
+.conversation-system-toggle.is-failed{color:var(--theme-status-alert,#d2685e);font-weight:600}
 .conversation-system-toggle>span:last-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .conversation-system-toggle[aria-expanded="true"] .conversation-tool-arrow{transform:rotate(90deg)}
 .conversation-system-detail{padding:0 0 12px;font:calc(var(--conversation-text-size) * 11 / 13)/1.7 var(--mono);white-space:pre-wrap;color:var(--ink-dim)}

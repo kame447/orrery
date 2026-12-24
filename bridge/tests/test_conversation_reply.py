@@ -281,7 +281,8 @@ def settle(js):
 
 
 def two_agents(js):
-    js("""Object.assign(currentAgents[0],"""+IDENTITY+""");
+    # Until the 3s roster poll answers, an agent without `running` counts as stopped and gets no prompt.
+    js("""Object.assign(currentAgents[0],{running:true},"""+IDENTITY+""");
           currentAgents.push({name:'OtherFixture',running:true,program:'codex',created:1});
           createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
           window.answers={'%901':'unknown','%902':'unknown'};packets.length=0;window.closeFirst=false;

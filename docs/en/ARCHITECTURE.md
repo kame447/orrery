@@ -46,6 +46,7 @@ Pane attach is deferred until the browser selects a session. A recorder connecti
 | `GET /telemetry/usage?refresh=` | Claude / Codex account usage quota. Cached for 60 seconds per provider; on failure the previous value is kept and marked `stale`. `refresh=1` bypasses the cache |
 | `GET /telemetry/mail/recent?limit=&agent=` | Recent messages from the project-scoped SQLite. limit 1–100, default 40 |
 | `GET /telemetry/mail/message?id=` | Message detail / recipients |
+| `GET /telemetry/mail/delivery?of=` | `:8770/api/mail/terminal-delivery`. Whether a notice reached the terminal. `of` is `recipient:message id`, repeatable |
 | `GET /telemetry/mail/thread?thread_id=&limit=` | Thread. Default / maximum 50 / 100 |
 | `GET /telemetry/portrait?name=&hi=&style=pixel` | Local PNG or initials SVG |
 | `GET /telemetry/sessions` | tmux inventory and the interactive client flag |

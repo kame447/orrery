@@ -72,19 +72,24 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     wait("reader.querySelector('.conversation-submission')!==null")
     assert js("reader.querySelector('.conversation-pending').nextElementSibling===reader.querySelector('.conversation-activity')")
     assert js("reader.querySelector('.conversation-activity').getBoundingClientRect().right<=readerScroll.getBoundingClientRect().right")
-    motion=lambda key:js(f"(()=>{{const light=reader.querySelector('.conversation-activity-label .working-light');return [light,light.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
+    motion=lambda key:js(f"(()=>{{const band=reader.querySelector('.conversation-activity-label .working-band');return [band,band.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
     assert motion('animationName') == ['conversation-working-light','conversation-working-word']
     assert js("reader.querySelector('.conversation-activity-label').textContent") == 'Working'
     # Only transforms may run: anything else repaints the page on every frame.
     assert js("reader.getAnimations({subtree:true}).filter(a=>a.animationName?.startsWith('conversation-working')).flatMap(a=>a.effect.getKeyframes()).every(k=>Object.keys(k).every(p=>['offset','easing','composite','computedOffset','transform'].includes(p)))")
-    # Both copies stay exactly on the word while the masks cross it.
-    drift=js("""(()=>{const label=reader.querySelector('.conversation-activity-label'),copies=[...label.querySelectorAll('.working-light>span')];
-      const moves=copies.flatMap(e=>[e,e.parentNode]).flatMap(e=>e.getAnimations());moves.forEach(a=>a.pause());
-      const off=[0,.3,.6,.95].flatMap(share=>{moves.forEach(a=>a.currentTime=share*1400);
-        const word=label.getBoundingClientRect();
-        return copies.map(copy=>{const at=copy.getBoundingClientRect();return Math.max(Math.abs(word.left-at.left),Math.abs(word.top-at.top))})});
-      moves.forEach(a=>a.play());return off.length===8?Math.max(...off):null})()""")
-    assert drift is not None and drift < 0.5
+    # The bright copy stays exactly on the word while the band crosses it.
+    drift,apart,dim=js("""(()=>{const label=reader.querySelector('.conversation-activity-label'),copy=label.querySelector('.working-band>span');
+      const moves=[copy.parentNode,copy].flatMap(e=>e.getAnimations());moves.forEach(a=>a.pause());
+      const off=(...times)=>{moves.forEach((a,i)=>a.currentTime=times[i]);const word=label.getBoundingClientRect(),at=copy.getBoundingClientRect();
+        return [Math.max(Math.abs(word.left-at.left),Math.abs(word.top-at.top)),(at.left-word.left)/word.width]};
+      const drift=Math.max(...[0,420,840,1330].map(time=>off(time,time)[0]));
+      // The two movements never start over at exactly the same time.
+      const apart=[off(1400,1399.99)[1],off(1399.99,1400)[1]].map(Math.abs);
+      moves.forEach(a=>a.play());return [drift,Math.min(...apart),getComputedStyle(label.querySelector('.working-text')).color===getComputedStyle(label).color]})()""")
+    assert drift < 0.5
+    # In a frame between those two moments the copy is out of its window, and the dim word is still there.
+    assert apart >= 1 and dim
+    assert js("getComputedStyle(reader.querySelector('.conversation-activity-label .working-light')).overflow") == 'hidden'
     client.call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
     assert js("getComputedStyle(reader.querySelector('.conversation-activity-label .working-light')).display") == 'none'
     client.call('Emulation.setEmulatedMedia',features=[])
@@ -94,21 +99,29 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     assert js("reader.querySelector('.conversation-submission')===null")
 
 
-def test_working_stays_visible_without_round_and_plus_lighter(cockpit):
+def test_working_light_goes_on_from_where_it_was(cockpit):
+    js,wait,_=opened(cockpit,'dark','split-phone')
+    for state in ['work','wait','work']:
+        set_activity(js,state,'2m')
+        if state=='work':
+            # Started on the page's clock, like every other light, and not at the moment the word appeared.
+            wait("[...reader.querySelectorAll('.conversation-activity-label .working-light span')].flatMap(e=>e.getAnimations()).map(a=>a.startTime).join()==='0,0'")
+
+
+def test_working_copy_covers_the_word_without_round(cockpit):
     js,_,_=opened(cockpit,'dark','split-phone')
     set_activity(js,'work','2m')
     widths=js("""(async()=>{
       const link=[...document.querySelectorAll('link[rel=stylesheet]')].find(e=>e.href.includes('conversation_view.css'));
       const css=await (await fetch(link.href)).text(),old=document.createElement('style');
-      old.textContent=css.replaceAll('round(','unsupported(').replaceAll('plus-lighter','unsupported');
+      old.textContent=css.replaceAll('round(','unsupported(');
       link.after(old);link.disabled=true;
       const label=reader.querySelector('.conversation-activity-label');
-      const read=()=>[...label.querySelectorAll('.working-light>span')].map(copy=>copy.getBoundingClientRect().width);
-      const result={changed:old.textContent!==css,word:label.getBoundingClientRect().width,copies:read()};
+      const result={changed:old.textContent!==css,word:label.getBoundingClientRect().width,copy:label.querySelector('.working-band>span').getBoundingClientRect().width};
       link.disabled=false;old.remove();return result;
     })()""")
     assert widths['changed'] and widths['word']>20
-    assert len(widths['copies'])==2 and all(abs(width-widths['word'])<.5 for width in widths['copies']), widths
+    assert abs(widths['copy']-widths['word'])<.5, widths
 
 
 @pytest.mark.parametrize('theme',['dark','light'])

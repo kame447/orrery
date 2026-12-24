@@ -1332,7 +1332,8 @@ function paintRow(row,assignment){
   const title=action+'. '+state;
   if(row.request.title!==title)row.request.title=title;
   const parties=routePeople(request.sender,targets,true,request.senderParty);
-  const senderLine='<span class="mail-requester">'+parties+timeHtml(request.ts)+'</span>';
+  const word=OrreryMailDelivery.word(request,{to:targets.map(({name})=>name),replied:received,list:true});
+  const senderLine='<span class="mail-requester">'+parties+word+timeHtml(request.ts)+'</span>';
   const delivery=timeline?'<span class="mail-timeline-start">'+senderLine+
     (request.excerpt?'<span class="thread-excerpt">'+E(request.excerpt)+'</span>':'')+'</span>':senderLine;
   const status=peerDeliveryRow(peerStatusInfo(request),request);
@@ -1500,6 +1501,7 @@ function ingest(list,{live=false}={}){
     mergeMessage(next);
   }
   renderMail({animate:fresh.size>0,fresh});
+  OrreryMailDelivery.listed();
 }
 function rebuildPeerParties(snapshot){
   peerAgentsCache=Array.isArray(snapshot&&snapshot.agents)
@@ -1866,6 +1868,7 @@ function renderDrawer({initial=false}={}){
     (state.failed?'<p class="drawer-empty" role="status">Could not load the full message. Reopen it to retry.</p>':'');
   const previousBody=paintedBody;
   paintPeerMarkup(drawerBody,body);
+  OrreryMailDelivery.show(drawerBody,shown,{replied:!message&&assignment.replies.length>0,opened:initial});
   renderDrawerBody(shown);
   if(previousBody!==paintedBody)cancelPathPreview();
   drawerChain.hidden=Boolean(message||!entries.length);
@@ -2256,6 +2259,11 @@ window.OrreryMail=Object.freeze({
   toggleGraph,
 });
 paintGraph();
+OrreryMailDelivery.attach({messages:()=>byId.values(),repaint(keys){
+  for(const key of keys)if(byId.has(key))byId.set(key,{...byId.get(key)}); // a new object paints its row again
+  renderMail();
+  if(drawer)renderDrawer();
+}});
 ingest(OC.mailBacklog());
 syncPeerMail();
 fetchJson('/telemetry/mail/recent?limit=40').then(data=>{
