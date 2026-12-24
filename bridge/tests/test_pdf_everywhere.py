@@ -221,11 +221,14 @@ def test_a_pdf_from_a_note_is_read_aloud_and_the_way_back_stays(pdf_edit, late):
         waiting = "document.querySelector('.conversation-preview-pdf-speech-wait')"
         wait(f"{waiting}?.title.startsWith('Read aloud is ready.')")
         assert js(LABELS) == labels
-        # The PDF is opened again for this, and full screen goes on.
         js(FULL + '.click()')
+        js("document.querySelector('.conversation-pdf-region-float [aria-label=\"Page thumbnails\"]').click()")
+        wait("document.querySelectorAll('.conversation-pdf-region-thumb').length===3")
         press(js, client, waiting)
+        # The PDF is opened again for this: full screen and the thumbnails stay.
         wait("window.voice.audio&&!voice.audio.paused&&voice.audio.currentTime>0")
         assert js(f"{HOST}.matches(':popover-open')&&{HOST}.getBoundingClientRect().width===innerWidth")
+        assert not js("document.querySelector('.conversation-pdf-region-thumbs').hidden")
         js(SHUT + '.click()')
         wait(f"{MARKS}.length===1")
     else:

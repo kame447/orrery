@@ -304,9 +304,8 @@ def test_reading_turns_the_pages_to_the_end_and_follows_until_scrolled_by_hand(p
     wait('voice.nexts>=15')
     for _ in range(12):
         js(f"{KEY.format('Next sentence')}.click()")
-    wait(f"{MARKS}.length===1")
-    wait(visible)
-    assert js(f"{scroller}.scrollTop") > 0
+    # The mark of the sentence before stays until the next one plays.
+    wait(f"{scroller}.scrollTop>100&&{MARKS}.length===1&&{visible}")
     client.call('Input.dispatchMouseEvent', type='mouseWheel', deltaX=0, deltaY=-2000,
                 x=js(f"{scroller}.getBoundingClientRect().left+40"), y=js(f"{scroller}.getBoundingClientRect().top+40"))
     wait(f"!{follow}.hidden")
