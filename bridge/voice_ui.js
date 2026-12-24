@@ -407,7 +407,6 @@
   // Words said to different agents can meet in one editor. No pane is right for
   // all of them, so Enter waits until a click or an edit chooses one.
   function keepPlace(draft,place){
-    if(!sendNow)return;
     const now=promptRecipientRevision,prior=draft&&promptInput.spokenDraft;
     promptInput.spokenDraft=prior?.revision!==now?place:
       place.revision!==now||place.session===prior.session?prior:{session:undefined,revision:now};
@@ -725,7 +724,7 @@
     if(!text)return;
     const draft=promptInput.value;
     promptInput.value=draft+(draft&&!/\s$/.test(draft)?' ':'')+text;
-    keepPlace(draft,{session:at,revision:promptRecipientRevision});
+    if(sendNow)keepPlace(draft,{session:at,revision:promptRecipientRevision});
     promptInput.dispatchEvent(new Event('input',{bubbles:true}));
     showToast('Not sent'+(name?' to '+OrreryDemo.mask(name):'')+' · Kept in the editor',true);
   }
@@ -1291,7 +1290,7 @@
     }else{
       promptInput.value=text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-      keepPlace('',{session:session.target.session,revision:promptRecipientRevision});
+      if(sendNow)keepPlace('',{session:session.target.session,revision:promptRecipientRevision});
     }
   }
 
@@ -1308,7 +1307,7 @@
       const {held,heardAt}=session;
       const moved=held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session;
       if(moved)takeHeld(session);
-      keepPlace(draft,session.held?.recipient||session.speechPlace||session.heardAt||voicePlace());
+      if(sendNow)keepPlace(draft,session.held?.recipient||session.speechPlace||session.heardAt||voicePlace());
       session.speechPlace=session.heardAt=null;
       if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
