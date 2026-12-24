@@ -516,6 +516,54 @@ def test_named_codex_accounts_remain_separate_and_drop_old_values(monkeypatch):
     assert not result['codex:lab']['windows']
 
 
+@pytest.mark.parametrize('reason', ['provider_unreachable', 'observation_expired', None])
+def test_named_codex_account_keeps_its_last_value_when_a_read_does_not_get_through(monkeypatch, reason):
+    import orrery_backend as ob
+    monkeypatch.setattr(ob.time, 'time', lambda: 1792370000)
+    lab = dict(QUOTAS[1], provider='codex:lab', plan_type='pro')
+    dashboard = Dashboard({'providers': QUOTAS + [lab]})
+    request = request_for(dashboard)
+    good = {p['provider']: p for p in get_usage(request)}['codex:lab']
+    failed = dict(lab, status='unavailable', buckets=[], reason=reason, plan_type=None)
+    dashboard.payload = {'providers': QUOTAS + [failed]} if reason else None
+    request.query = {'refresh': '1'}
+    for _ in range(2):
+        kept = {p['provider']: p for p in get_usage(request)}['codex:lab']
+        assert kept['status'] == 'stale' and kept['reason'] == (reason or 'telemetry_unavailable')
+        assert kept['windows'] == good['windows'] and kept['observed_at'] == good['observed_at']
+        assert kept['plan_type'] == 'pro'
+    # A sign-in problem still clears it, and a later timeout does not bring it back.
+    for later in ('provider_read_failed', 'provider_unreachable'):
+        dashboard.payload = {'providers': QUOTAS + [dict(failed, reason=later)]}
+        gone = {p['provider']: p for p in get_usage(request)}['codex:lab']
+        assert gone['status'] == 'unavailable' and not gone['windows']
+
+
+def test_named_codex_window_is_unknown_after_its_reset_while_telemetry_is_silent(monkeypatch):
+    import orrery_backend as ob
+    clock = [1050]
+    monkeypatch.setattr(ob.time, 'time', lambda: clock[0])
+    five = dict(id='5h', label='5h', remaining_percent=60, window_seconds=18000, resets_at=1100,
+                value_status='current', observed_at=1000)
+    week = dict(five, id='7d', label='7d', remaining_percent=80, window_seconds=604800, resets_at=90000)
+    dashboard = Dashboard({'providers': QUOTAS + [
+        dict(provider='codex:lab', status='ok', observed_at=1000, buckets=[five, week])]})
+    request = request_for(dashboard)
+
+    def remaining():
+        lab = {p['provider']: p for p in get_usage(request)}['codex:lab']
+        return lab['status'], [w['remaining_percent'] for w in lab['windows']]
+
+    assert remaining() == ('ok', [60, 80])
+    dashboard.payload = None
+    request.query = {'refresh': '1'}
+    clock[0] = 1099
+    assert remaining() == ('stale', [60, 80])
+    request.query = {}
+    for clock[0] in (1101, 7200, 86400):
+        assert remaining() == ('stale', [None, 80])
+
+
 def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
@@ -596,6 +644,26 @@ def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
         gray:group.querySelector('.up-dial').classList.contains('up-previous'),title:group.querySelector('.up-dial').title.includes('includes previous values')};
     })()""")
     assert result == {'value':'50%','previous':True,'flag':'Prev','gray':True,'title':True}
+
+
+def test_failed_cockpit_poll_marks_the_codex_total_previous_until_the_reset(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(async()=>{
+      ++usagePollGeneration;
+      const now=Date.now()/1000;
+      const make=(provider,remaining_percent)=>({provider,status:'ok',observed_at:Math.floor(now)-60,windows:[
+        {id:'5h',label:'5h',remaining_percent,window_seconds:18000,resets_at:Math.floor(now)+3600,value_status:'current'}]});
+      usageData={providers:[make('codex',20),make('codex:lab',60)]};usageHidden=new Set();
+      const read=()=>{const h=document.querySelector('#usageBtn .up-codex-group');
+        return [h.querySelector('b').textContent,h.querySelector('.up-prev-label')?.textContent||''];};
+      const savedFetch=fetch,savedNow=Date.now;fetch=async()=>new Response('',{status:503});
+      try{
+        await pollUsage(false);const kept=read();
+        Date.now=()=>savedNow()+7200e3;
+        await pollUsage(false);return {kept,afterReset:read()};
+      }finally{fetch=savedFetch;Date.now=savedNow;}
+    })()""")
+    assert result == {'kept': ['40%', 'Prev'], 'afterReset': ['—', '']}
 
 
 def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):

@@ -50,7 +50,6 @@ INVENTORY = {
     "browser": ["My Browser", "ego lite profiles", "Public profile", "Login profiles",
                 "Add login profile", "Save profiles"],
     "phone": ["Phone access", "Send from phone", "Setup", "Status"],
-    "power": ["Keep awake", "Duration (minutes)", "Prevent idle sleep", "Stop now", "Closed-display on battery"],
     "usage": ["Usage providers"],
     "protected-folders": ["Protected folders", "Folder path", "Check a folder", "Add a folder"],
     "terminal": ["Selected pane actions", "Auto shrink in split", "Composer send options"],
@@ -58,7 +57,7 @@ INVENTORY = {
     "voice": ["Interruption sensitivity", "Voice machine", "Converse follows the pane", "Voice recognition model"],
     "experimental": ["Efficient file reads and edits"],
 }
-RAIL_READY = "document.querySelectorAll('.settings-rail-item').length===13"
+RAIL_READY = "document.querySelectorAll('.settings-rail-item').length===12"
 
 
 def node(script: str):
@@ -165,7 +164,7 @@ def test_the_sheet_has_the_blocks_in_a_rail_and_a_stage():
     assert 'class="settings-stage"' in markup
     assert 'id="settingsFindEmpty"' in markup
     assert "<script src=\"settings_rail.js\"></script>" in COCKPIT.read_text(encoding="utf-8")
-    assert list(static_blocks()) == ["text-size", "appearance", "browser", "phone", "power", "usage",
+    assert list(static_blocks()) == ["text-size", "appearance", "browser", "phone", "usage",
                                      "protected-folders", "obsidian", "terminal", "voice", "orrery", "connections", "experimental"]
     # Obsidian stays in a <template> until this computer is known to have it.
     assert re.search(r'<template id="obsidianSettings">\s*<section data-settings-block="obsidian"', markup)
@@ -199,7 +198,7 @@ def test_every_settings_item_is_still_here():
             source = blocks[block]
         for item in items:
             assert item in source, (block, item)
-    assert sum(len(items) for items in INVENTORY.values()) == 45
+    assert sum(len(items) for items in INVENTORY.values()) == 40
 
 
 
@@ -263,7 +262,7 @@ def test_mini_graph_mode_labels_keep_the_saved_orrery_value():
 def test_every_row_is_still_on_the_settings_stage():
     counts = {block: len(re.findall(r'class="settings-row"', part))
               for block, part in static_blocks().items()}
-    assert counts == {"text-size": 4, "appearance": 10, "browser": 2, "phone": 0, "power": 3, "usage": 0,
+    assert counts == {"text-size": 4, "appearance": 10, "browser": 2, "phone": 0, "usage": 0,
                       "protected-folders": 1, "obsidian": 1, "terminal": 3, "voice": 4, "orrery": 2, "connections": 0, "experimental": 1}
 
 
@@ -328,7 +327,7 @@ def test_the_rail_lists_all_blocks_and_switches_the_stage(cockpit):
     wait(RAIL_READY)
     js("document.getElementById('settingsPopover').showPopover()")
     assert js("[...document.querySelectorAll('.settings-rail-item')].map(b=>b.textContent.trim())") == [
-        "Text size", "Getting started", "Appearance", "Browser", "Phone", "Power", "Usage",
+        "Text size", "Getting started", "Appearance", "Browser", "Phone", "Usage",
         "Protected folders", "Connections", "Terminal", "Voice", "Orrery", "Experimental"]
     js("document.querySelector('.settings-rail-item[data-block=\"phone\"]').click()")
     assert js("[...document.querySelectorAll('#settingsBody > section')]"
@@ -458,7 +457,7 @@ def test_search_keeps_matching_rows_across_blocks(cockpit):
       .map(row=>row.querySelector('.settings-row-name').textContent)""") == [
         "Terminal font size", "Open agents in", "Selected pane actions", "Auto shrink in split",
         "Composer send options"]
-    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 10
+    assert js("document.querySelectorAll('.settings-rail-item.searching').length") == 9
 
     js("""(() => {const f=document.getElementById('settingsFind');
       f.value='zzzz';f.dispatchEvent(new Event('input',{bubbles:true}));})()""")
