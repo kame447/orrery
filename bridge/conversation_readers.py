@@ -217,6 +217,11 @@ def claude_queue_operation(item, sid):
     # opening tag is not a notification. Never match a notice to a typed send.
     body = raw.strip()
     origin = item.get('origin')
+    # Claude also queues a peer hand-back without the attachment's isMeta.
+    # Suppress both the transient enqueue and its synthetic user fallback.
+    if (body.endswith('</agent-message>') and
+            re.match(r'<agent-message from="[A-Za-z0-9_-]+">\s*\[Subagent hand-back\](?:\s|$)', body)):
+        return None
     marked = isinstance(origin, dict) and origin.get('kind') in ('task-notification', 'system')
     wrapped = any(body.startswith('<' + tag + '>') and body.endswith('</' + tag + '>')
                   for tag in ('task-notification', 'system-reminder'))

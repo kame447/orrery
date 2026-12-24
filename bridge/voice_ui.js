@@ -369,16 +369,49 @@
     if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
     if(live?.speechPlace)live.speechPlace=voicePlace();
     if(live?.heardAt)live.heardAt=voicePlace();
+    showRefusal(false);
+  }
+  // Where the words were said, when Enter would now take them somewhere else.
+  function strayPlace(){
+    const place=(promptInput.value&&promptInput.spokenDraft)||live?.speechPlace;
+    return place&&place.revision===promptRecipientRevision&&place.session!==activeSession()?place:null;
+  }
+  // Stays until the draft is sent, edited or clicked: a toast would be gone
+  // while Enter still refuses, with nothing left to say why.
+  const refusal=document.getElementById('promptVoiceRefusal');
+  let refused=false;
+  function showRefusal(on){
+    const place=on&&strayPlace();
+    refused=!!place;
+    if(!refusal)return;
+    if(place){
+      const chosen=promptRecipients.names,mask=name=>OrreryDemo.mask(name);
+      const from=place.session,to=chosen.length?chosen.map(mask).join(', '):activeSession()&&mask(activeSession());
+      const text=(from&&to&&!chosen.length?`Not sent. The recipient changed from ${mask(from)} to ${to}. `:
+        'Not sent. You switched agents after speaking. ')+
+        (to?`To send to ${to}, click the text box, then press Enter.`:'Open an agent, click the text box, then press Enter.');
+      const message=document.getElementById('promptVoiceRefusalMsg');
+      if(message.textContent!==text)message.textContent=text;
+    }
+    refusal.hidden=!refused;
+  }
+  // The composer calls this whenever its destination or draft changes.
+  if(typeof refreshVoiceRefusal!=='undefined')refreshVoiceRefusal=()=>{if(refused)showRefusal(true);};
+  function recipientMoved(){
+    showRefusal(true);
+    if(refused)return;
+    const to=promptRecipients.names.length?promptRecipients.names:[activeSession()].filter(Boolean);
+    showToast('Not sent. The recipient changed.'+(to.length?` Press Enter to send to ${to.map(name=>OrreryDemo.mask(name)).join(', ')}.`:''),true);
   }
   function holdPrompt(opts){
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace;
-    if(opts.fromEnter&&place&&place.revision===promptRecipientRevision&&place.session!==activeSession()){
-      showToast('Not sent · Recipient changed',true);
+    if(opts.fromEnter&&strayPlace()){
+      showRefusal(true);
       return true;
     }
+    showRefusal(false);
     if(!canHold(session))return false;
     session.held={opts,place:draftPlace(),recipient:voicePlace(),timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
     session.ws.send('finish');
@@ -405,7 +438,7 @@
     session.sounds=0;
     const held=takeHeld(session);
     if(!held)return;
-    if(held.place!==draftPlace())showToast('Not sent · Recipient changed',true);
+    if(held.place!==draftPlace())recipientMoved();
     else sendNow(held.opts);
   }
 
@@ -677,32 +710,34 @@
     showToast(OrreryDemo.mask(lane.name)+' · '+note,true);
   }
 
-  // Nothing said is lost. Unsent words wait in the editor for the person.
-  function keepDraft(name,text){
+  // Nothing said is lost. Unsent words wait in the editor for the person. Like
+  // dictated ones, they stay with the pane they were said at.
+  function keepDraft(name,text,at=name){
     if(!text)return;
     const draft=promptInput.value;
     promptInput.value=draft+(draft&&!/\s$/.test(draft)?' ':'')+text;
     promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+    if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||{session:at,revision:promptRecipientRevision};
     showToast('Not sent'+(name?' to '+OrreryDemo.mask(name):'')+' · Kept in the editor',true);
   }
 
   // Run before every microphone frame, so the gateway learns of a pane switch
   // ahead of the first sound that follows it.
   function syncLane(session){
-    const follow=session.follow,target=selected(true);
+    const follow=session.follow,target=selected(true),at=activeSession();
     const lane=target&&!target.remote&&recipient(target)?laneFor(session,target):null;
-    if(lane!==follow.current){
-      follow.current=lane;
-      follow.marks.set(++follow.mark,lane);
+    if(lane!==follow.current||at!==follow.at){
+      Object.assign(follow,{current:lane,at});
+      follow.marks.set(++follow.mark,{lane,at});
       if(follow.marks.size>200)follow.marks.delete(follow.marks.keys().next().value);
       session.ws.send('mark:'+follow.mark);
     }
   }
 
   function followText(session,event){
-    const lane=session.follow.marks.get(event.mark);
+    const {lane,at}=session.follow.marks.get(event.mark)??{};
     if(lane&&valid(lane))void deliver(lane,event.text);
-    else keepDraft(lane?.name,event.text);
+    else keepDraft(lane?.name,event.text,at);
   }
 
   // Delivery states of agents in other panes must not replace the current one.
@@ -1247,6 +1282,7 @@
     }else{
       promptInput.value=text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+      if(sendNow)promptInput.spokenDraft={session:session.target.session,revision:promptRecipientRevision};
     }
   }
 
@@ -1261,10 +1297,11 @@
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
       // The words Enter waited for were said at another pane, right after a key.
       const {held,heardAt}=session;
-      if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
-        dropHeld(session,'Recipient changed');
+      const moved=held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session;
+      if(moved)takeHeld(session);
       if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
       session.speechPlace=session.heardAt=null;
+      if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
     }

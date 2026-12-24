@@ -443,6 +443,13 @@ _CLAUDE_NO_FALLBACK_REASONS = _CLAUDE_HARD_IDENTITY_REASONS | {
 }
 
 
+# A named Codex account keeps its last windows only when the read did not get
+# through. Any other failure may be a sign-in problem.
+_NAMED_CODEX_FALLBACK_REASONS = frozenset({
+    "provider_unreachable", "observation_expired", "telemetry_unavailable",
+})
+
+
 @dataclass
 class UsageCache:
     """Per-provider memo with dated fallbacks when the dashboard is missed."""
@@ -512,7 +519,8 @@ class UsageCache:
                                      and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
                     and not claude_boundary
-                    and not is_named_codex_provider(snapshot.provider)
+                    and (not is_named_codex_provider(snapshot.provider)
+                         or snapshot.reason in _NAMED_CODEX_FALLBACK_REASONS)
                     and not authoritative_catalog
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
@@ -524,9 +532,13 @@ class UsageCache:
                         and (before.observed_at is None or observed > before.observed_at
                              or (has_window_status and observed == before.observed_at))):
                     snapshot = replace(snapshot, status="stale", observed_at=before.observed_at,
-                                       windows=before.windows)
+                                       windows=before.windows,
+                                       plan_type=snapshot.plan_type or before.plan_type)
             expires_at = now + self.ttl_seconds
-            normalized = _expire_windows(snapshot, now, from_telemetry=telemetry_checked_at is not None)
+            # A named account's kept window becomes unknown at its reset even
+            # while Telemetry does not answer.
+            normalized = _expire_windows(snapshot, now, from_telemetry=(
+                telemetry_checked_at is not None or is_named_codex_provider(snapshot.provider)))
             if telemetry_checked_at is not None and normalized is not snapshot:
                 # Telemetry reports its cache check in whole seconds. Wait
                 # through that second and bound retries if its answer stays old.

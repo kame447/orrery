@@ -346,7 +346,6 @@ PEER_RELAY_SPAWN_TIMEOUT_SECONDS = 100
 PEER_RELAY_GET_TAILS = frozenset({
     "api/edge-messages",
     "api/machine-resources",
-    "api/local-inference",
 
     "view/mail",
     "view/message",
@@ -368,7 +367,6 @@ PEER_RELAY_GET_TAILS = frozenset({
 PEER_RELAY_POST_TAILS = frozenset({
     "api/agent-role",
     "api/machine-resources/browsers/close",
-    "api/local-inference/action",
     "view/conversation/document",
     "view/terminal/capability",
     "view/terminal/targets",
@@ -392,7 +390,7 @@ PEER_RELAY_POST_TAILS = frozenset({
 
 def peer_relay_timeout(method: str, tail: str) -> int:
     """Keep resource reads within the cockpit's polling window."""
-    if method in {"GET", "HEAD"} and tail in {"api/machine-resources", "api/local-inference"}:
+    if method in {"GET", "HEAD"} and tail == "api/machine-resources":
         return 5
     return (
         PEER_RELAY_SPAWN_TIMEOUT_SECONDS
@@ -1376,9 +1374,6 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             if type(checked_at) is not int or not 0 <= checked_at <= received_at:
                 checked_at = requested_at
             snapshots.append(cache.put(snapshot, received_at, telemetry_checked_at=checked_at))
-            continue
-        if is_named_codex_provider(provider):
-            snapshots.append(cache.put(ProviderUsage(provider, "unavailable", None, reason=reason), received_at))
             continue
         last = cache.last(provider, reason=reason)
         snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
@@ -4530,44 +4525,6 @@ async def log_unrouted_prompt(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
-async def proxy_travel_mode(request: web.Request) -> web.Response:
-    """Forward the local cockpit's fixed power control to local Telemetry."""
-    def reply(payload, status):
-        return web.json_response(payload, status=status, headers={'Cache-Control': 'no-store'})
-
-    posting = request.method == 'POST'
-    if (not request.remote or not ip_address(request.remote).is_loopback
-            or not request_from_own_page(request, allow_navigation=False)
-            or posting and request.headers.get('Origin') != f'http://{request.host}'):
-        return reply({'ok': False, 'error': 'local_browser_required'}, 403)
-    if request.query_string:
-        return reply({'ok': False, 'error': 'invalid_request'}, 400)
-    unavailable = {'ok': False, 'error': 'telemetry_unavailable'}
-    # Match only local bases. Never send the write through a redirect or to a
-    # configured LAN/VPN dashboard.
-    if not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}', DASHBOARD_URL):
-        return reply(unavailable, 503)
-    options = {'headers': {'Origin': DASHBOARD_URL}}
-    if posting:
-        if (request.content_length is None or not 0 < request.content_length <= 128
-                or 'Transfer-Encoding' in request.headers):
-            return reply({'ok': False, 'error': 'invalid_request'}, 400)
-        options['data'] = await request.read()
-        options['headers']['Content-Type'] = 'application/json'
-    try:
-        async with request.app[HTTP_SESSION_KEY].request(
-                request.method, DASHBOARD_URL + '/api/travel-mode',
-                timeout=ClientTimeout(total=15 if posting else 6), allow_redirects=False,
-                **options) as response:
-            if response.status in {200, 400, 409}:
-                payload = await response.json()
-                if isinstance(payload, dict):
-                    return reply(payload, response.status)
-    except (ClientError, ValueError, asyncio.TimeoutError):
-        pass
-    return reply(unavailable, 503)
-
-
 def mail_node_local_page(request: web.Request) -> bool:
     refs = request.headers.getall("Referer", [])
     if (not request.remote or not ip_address(request.remote).is_loopback
@@ -4833,10 +4790,6 @@ def _validate_peer_relay_target(request: web.Request) -> tuple[str, str] | None:
         return None
     machine, tail = parts
     if not PEER_RELAY_MACHINE_RE.fullmatch(machine):
-        return None
-    if tail in {"api/local-inference", "api/local-inference/action"} and "?" in request.raw_path:
-        return None
-    if tail == "api/local-inference" and request.method != "GET":
         return None
     if request.method in {"GET", "HEAD"}:
         if tail not in PEER_RELAY_GET_TAILS:
@@ -7456,9 +7409,8 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "hidden_mirror.js", "screen_record.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
-    "protected_folders.js", "context_rotation.js", "travel_mode.js",
+    "protected_folders.js", "context_rotation.js",
     "machine_resources.js", "machine_resources.css",
-    "local_inference.js", "local_inference.css",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_delivery.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
@@ -7733,8 +7685,6 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
     app.router.add_get("/telemetry/connections", proxy_dashboard)
-    app.router.add_get("/telemetry/travel-mode", proxy_travel_mode, allow_head=False)
-    app.router.add_post("/telemetry/travel-mode", proxy_travel_mode)
     app.router.add_post("/telemetry/connection-efforts", connection_efforts)
     app.router.add_get("/telemetry/spawn-workspace", proxy_dashboard)
     app.router.add_get("/telemetry/suggest-name", proxy_dashboard)
