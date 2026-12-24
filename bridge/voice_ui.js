@@ -369,16 +369,49 @@
     if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
     if(live?.speechPlace)live.speechPlace=voicePlace();
     if(live?.heardAt)live.heardAt=voicePlace();
+    showRefusal(false);
+  }
+  // Where the words were said, when Enter would now take them somewhere else.
+  function strayPlace(){
+    const place=(promptInput.value&&promptInput.spokenDraft)||live?.speechPlace;
+    return place&&place.revision===promptRecipientRevision&&place.session!==activeSession()?place:null;
+  }
+  // Stays until the draft is sent, edited or clicked: a toast would be gone
+  // while Enter still refuses, with nothing left to say why.
+  const refusal=document.getElementById('promptVoiceRefusal');
+  let refused=false;
+  function showRefusal(on){
+    const place=on&&strayPlace();
+    refused=!!place;
+    if(!refusal)return;
+    if(place){
+      const chosen=promptRecipients.names,mask=name=>OrreryDemo.mask(name);
+      const from=place.session,to=chosen.length?chosen.map(mask).join(', '):activeSession()&&mask(activeSession());
+      const text=(from&&to&&!chosen.length?`Not sent. The recipient changed from ${mask(from)} to ${to}. `:
+        'Not sent. You switched agents after speaking. ')+
+        (to?`To send to ${to}, click the text box, then press Enter.`:'Open an agent, click the text box, then press Enter.');
+      const message=document.getElementById('promptVoiceRefusalMsg');
+      if(message.textContent!==text)message.textContent=text;
+    }
+    refusal.hidden=!refused;
+  }
+  // The composer calls this whenever its destination or draft changes.
+  if(typeof refreshVoiceRefusal!=='undefined')refreshVoiceRefusal=()=>{if(refused)showRefusal(true);};
+  function recipientMoved(){
+    showRefusal(true);
+    if(refused)return;
+    const to=promptRecipients.names.length?promptRecipients.names:[activeSession()].filter(Boolean);
+    showToast('Not sent. The recipient changed.'+(to.length?` Press Enter to send to ${to.map(name=>OrreryDemo.mask(name)).join(', ')}.`:''),true);
   }
   function holdPrompt(opts){
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace;
-    if(opts.fromEnter&&place&&place.revision===promptRecipientRevision&&place.session!==activeSession()){
-      showToast('Not sent · Recipient changed',true);
+    if(opts.fromEnter&&strayPlace()){
+      showRefusal(true);
       return true;
     }
+    showRefusal(false);
     if(!canHold(session))return false;
     session.held={opts,place:draftPlace(),recipient:voicePlace(),timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
     session.ws.send('finish');
@@ -405,7 +438,7 @@
     session.sounds=0;
     const held=takeHeld(session);
     if(!held)return;
-    if(held.place!==draftPlace())showToast('Not sent · Recipient changed',true);
+    if(held.place!==draftPlace())recipientMoved();
     else sendNow(held.opts);
   }
 
@@ -1261,10 +1294,11 @@
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
       // The words Enter waited for were said at another pane, right after a key.
       const {held,heardAt}=session;
-      if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
-        dropHeld(session,'Recipient changed');
+      const moved=held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session;
+      if(moved)takeHeld(session);
       if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
       session.speechPlace=session.heardAt=null;
+      if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
     }
