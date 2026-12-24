@@ -25,6 +25,10 @@ UNAVAILABLE_PAT=(r'\. Please call (?:fetch_inbox to read it'
 PREVIEW_TRAILER=re.compile(PREVIEW_PAT+r'\Z')
 UNAVAILABLE_MARKER=re.compile(UNAVAILABLE_PAT)
 NOTICE_END=re.compile(UNAVAILABLE_PAT+'|'+PREVIEW_PAT)
+# Telemetry ends the first notice after a resume with this sentence for the agent.
+# It is not part of the Mail. A notice is one line; spaces may pad it.
+RESUMED_LINE=re.compile(r'\A([^\r\n]*) \[ORRERY: you were closed and resumed\. Your file reservations have ended; '
+    r'reserve files again before you edit\.\](?=[^\S\r\n]*(?:[\r\n]|\Z))')
 REPLY_START=re.compile(r'Reference: [^\r\n·]+ · \S+(?: · '
     r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))?\r?\n'
     r'Recorded message: \S+\r?\n(?:> [^\r\n]*\r?\n)+\r?\n(?=[\s\S]*\S)')
@@ -43,7 +47,7 @@ def received(event):
         text=text[len('<system-reminder>\n'):-len('\n</system-reminder>')]
     match=HEADER.match(text)
     if not match:return event
-    rest=text[match.end():]
+    rest=RESUMED_LINE.sub(r'\1',text[match.end():])
     found=[(i,len(marker),coverage) for marker,coverage in
            (('. Body (complete; no inbox fetch needed): ','complete'),('. Body preview: ','preview'))
            if (i:=rest.find(marker))>=0]
@@ -79,6 +83,7 @@ def received_queued(event):
     header=QUEUED_HEADER.search(text)
     if header is None or QUEUED_HEADER.search(text,header.end()):
         return normal
+    text=text[:header.end()]+RESUMED_LINE.sub(r'\1',text[header.end():])
     if header.start():
         prefix=text[:header.start()]
         candidate=received(dict(event,text=text[header.start():]))
