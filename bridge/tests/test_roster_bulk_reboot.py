@@ -866,7 +866,8 @@ def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer():
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
-    html = (ROOT / "bridge" / "cockpit.html").read_text(encoding="utf-8")
+    html = "\n".join((ROOT / "bridge" / name).read_text(encoding="utf-8")
+                     for name in ("bulk_exit_results.js", "cockpit.html"))
 
     def section(start):
         index = html.index(start)
