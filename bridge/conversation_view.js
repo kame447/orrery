@@ -2093,7 +2093,8 @@
         copy.type='button';copy.className='cockpit-control';copy.textContent='Copy';copy.setAttribute('aria-label','Copy reply');
         holder.append(copy);article.append(holder);
       }
-      const target=content.querySelector('.conversation-text')||byline;
+      // Comments sent without a message have no text below them, so the last comment takes the press.
+      const target=!body&&[...article.querySelectorAll(':scope > .conversation-reference-note')].at(-1)||content.querySelector('.conversation-text')||byline;
       if(jumpToEvent){
         target.classList.add('conversation-jumpable');target.tabIndex=0;target.setAttribute('role','button');
         const jumpLabel='Show this message in its terminal';

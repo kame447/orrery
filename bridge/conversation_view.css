@@ -62,6 +62,8 @@
 .conversation-has-reference{max-width:84%;margin:0 0 26px auto;padding:0;border:0}
 :is(.conversation-reference-body,.conversation-reference-note){max-width:100%}
 .conversation-reference-body{margin-bottom:0}
+/* Without a message below the comments nothing shows, but a message still in flight lands on this box. */
+.conversation-reference-body:has(> .conversation-text:only-child:empty){width:100%;padding:0;background:none}
 .conversation-reference-link{
   display:flex;align-items:center;gap:6px;max-width:100%;min-height:26px;margin:0 0 2px auto;padding:2px 10px;
   border:0;background:transparent;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13)/1.45 var(--rail-sans);text-align:left;cursor:pointer;
@@ -441,7 +443,7 @@ html[data-pdf-edit-chat-left]{
 .conversation-mail .conversation-mail-text>:last-child{margin-bottom:0}
 @container split-pane (max-width:240px){.conversation-mail-head{column-gap:3px}.conversation-mail-sender{gap:3px}.conversation-mail[open].is-threaded .conversation-mail-route:not(.is-compact) .conversation-mail-sender{max-width:calc(100% + 23px)}}
 .conversation-jumpable{cursor:pointer;outline-offset:3px}
-.conversation-jumpable:hover{background:rgb(var(--theme-ink-rgb) / .035)}
+.conversation-jumpable:hover{background-color:rgb(var(--theme-ink-rgb) / .035)}
 
 /* Ephemeral composer receipts are separate from provider events and cursors. */
 .conversation-pending{max-width:960px;margin:0 auto}

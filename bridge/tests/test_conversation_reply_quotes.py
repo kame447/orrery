@@ -357,3 +357,14 @@ def test_the_record_shows_each_quote_with_its_comment(cockpit):
     assert gaps[0] > gaps[1] + 15
     js(f"{row}.querySelectorAll('.conversation-reference-link')[2].click()")
     wait("document.querySelector('[data-event-id=two]').classList.contains('conversation-reference-target')")
+
+
+def test_the_record_of_comments_without_a_message_ends_with_the_last_comment(cockpit):
+    js, wait, _ = prepare(cockpit, [message('one', FIRST + '\n\n' + SECOND), message('two', THIRD),
+                                    {**message('reply', NO_MESSAGE), 'role': 'user'}])
+    row = "document.querySelector('[data-event-id=reply]')"
+    assert js(f"[...{row}.children].filter(n=>n.getBoundingClientRect().height>0).at(-1).textContent") == 'Add this case.'
+    # The box below shows nothing and keeps its width: a message still in flight lands on it.
+    assert js(f"{row}.querySelector('.conversation-reference-body').getBoundingClientRect().width") > 0
+    # A press on the last comment finds the message in the terminal, as a press on a message does.
+    assert js(f"[...{row}.querySelectorAll('.conversation-jumpable')].map(n=>n.textContent)") == ['Add this case.']
