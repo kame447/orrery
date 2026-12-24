@@ -533,6 +533,15 @@
       if(atBottom)followEnd();else restoreAnchor(saved,top);
       position();remember(true);
     }
+    // A picture can arrive higher up in the same long reply: hold the text being
+    // read, not only the top of its row.
+    function changePictures(change){
+      const text=nearBottom(true)?null:textAtTop();
+      changeTail(change);
+      const now=text?.range.getBoundingClientRect();
+      const moved=now?.height?Math.round(now.top-scroll.getBoundingClientRect().top-text.top):0;
+      if(moved){scroll.scrollTop+=moved;position();remember(true);}
+    }
     function paintLiveText(current=getContext()||{}){
       const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
         fingerprint(current)===contextKey?current.reader_live_text:null;
@@ -1206,7 +1215,7 @@
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
-    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changePictures,
       capturePdfEditOwner,conversationKey:()=>contextKey,
       canStagePdfRegions:()=>canStagePdfRegions(agent),
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
@@ -1718,6 +1727,12 @@
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
+      const text=textAtTop(recordedOnly);if(!text)return;
+      return lastPosition={id:rowKey(text.article),offset:text.offset,atTextEnd:text.atTextEnd,top:text.top,bottom:false,
+        eventId:text.article.dataset.eventId};
+    }
+    // The first character in view, and how far below the top of the view it is.
+    function textAtTop(recordedOnly=false){
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
       const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
@@ -1737,9 +1752,7 @@
       }
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
-      const r=range.getBoundingClientRect();
-      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
-        eventId:article.dataset.eventId};
+      return {article,offset,atTextEnd:local===node.length,range,top:range.getBoundingClientRect().top-top};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
