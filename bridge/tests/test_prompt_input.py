@@ -494,6 +494,16 @@ def test_compact_hermes_slash_menu_does_not_need_a_lower_rule(candidates, select
     assert submission.ready(view, '/exit') is (selected == '/exit')
 
 
+def test_hermes_command_listed_without_a_highlight_is_ready():
+    view = native_frame({
+        'meta': ['2', '0', '9', '1', 'bash'],
+        'lines': [' ☤ fixture-model · 42s', '─' * 46, '❯ /status',
+                  *(f'\x1b[48;5;234m {name}  description…\x1b[0m' for name in ('/status', '/status-all')), ''],
+    })
+    assert view.editor == 'hermes' and view.selected_command is None
+    assert submission.ready(view, '/status')
+
+
 def test_each_native_slash_picker_has_notice_and_slash_fixtures():
     assert set(NATIVE_PROMPTS) == set(submission.SLASH_PICKERS)
     for fixture in NATIVE_PROMPTS.values():
