@@ -4,7 +4,7 @@ A session tab dragged out of the strip floats over the cockpit, or becomes
 its own window (a browser popup, or a Tauri window in ORRERY.app).  Both are
 the cockpit page in solo mode on the same backend, so they share the
 session's recorder instead of opening another tmux client.  The pure helpers
-run under node from the real cockpit.html; the wiring checks read the page
+run under node from the real pane_window_rules.js; the wiring checks read the page
 and the app sources, which have no browser here to run in.
 
 Run from bridge/: ``python -m pytest tests/test_pane_windows.py``.
@@ -22,9 +22,10 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = Path(os.environ.get("ORRERY_BRIDGE_SOURCES", ROOT))
 COCKPIT = SOURCES / "cockpit.html"
+RULES = SOURCES / "pane_window_rules.js"
 APP = ROOT.parent / "app" / "src-tauri"
 
-PURE_BLOCK = r"/\* ── pane windows: one session taken out of the cockpit.*?(?=/\* COCKPIT_PURE_LOGIC_END \*/)"
+PURE_BLOCK = r"/\* ── pane windows: one session taken out of the cockpit.*"
 
 
 def _html() -> str:
@@ -32,8 +33,8 @@ def _html() -> str:
 
 
 def _run(body: str):
-    match = re.search(PURE_BLOCK, _html(), re.DOTALL)
-    assert match, "pane-window helpers missing from cockpit.html"
+    match = re.search(PURE_BLOCK, RULES.read_text(encoding="utf-8"), re.DOTALL)
+    assert match, "pane-window helpers missing from pane_window_rules.js"
     script = f"{match.group(0)}\nconsole.log(JSON.stringify((()=>{{{body}}})()));"
     done = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
@@ -244,7 +245,7 @@ def test_channel_messages_only_act_on_the_window_they_belong_to():
 
 
 def _function_body(name: str) -> str:
-    html = _html()
+    html = _html() + RULES.read_text(encoding="utf-8")
     match = re.search(rf"function {name}\([^)]*\)\{{\n(.*?)\n\}}\n", html, re.DOTALL)
     assert match, f"{name} not found"
     return match.group(1)
