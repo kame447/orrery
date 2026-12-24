@@ -3932,6 +3932,7 @@ PDF_NOTE_MAX_INPUT = 16 * 1024 * 1024
 PDF_NOTE_MAX_OUTPUT = 8 * 1024 * 1024
 PDF_NOTE_MAX_PIXELS = 2_000_000
 PDF_NOTE_MAX_EDGE = 1600
+PDF_NOTE_MAX_LINKS = 500
 _PDF_NOTE_WORK = threading.Lock()
 
 
@@ -4003,30 +4004,53 @@ def _read_pdf_note_bytes(store, document, target, wiki, *, fixed=None):
     return raw, lambda: assert_current(signature), path
 
 
+def _pdf_note_links(value, count):
+    """The reader's links that stay in this document or lead to a web page."""
+    links = []
+    for link in value[:PDF_NOTE_MAX_LINKS] if type(value) is list else ():
+        try:
+            box = link["box"]
+            if (type(box) is not list or len(box) != 4 or any(type(n) is not int or not 0 <= n <= 10000 for n in box)
+                    or box[0] >= box[2] or box[1] >= box[3]):
+                continue
+            if set(link) == {"box", "url"}:
+                url = link["url"]
+                if (type(url) is not str or len(url) > 2048 or re.search(r"[\s\x00-\x1f\x7f]", url)
+                        or urlsplit(url).scheme.lower() not in ("http", "https") or not urlsplit(url).hostname):
+                    continue
+            elif (set(link) != {"box", "page", "y"} or type(link["page"]) is not int or not 1 <= link["page"] <= count
+                    or type(link["y"]) is not int or not 0 <= link["y"] <= 10000):
+                continue
+            links.append(link)
+        except (ValueError, KeyError, TypeError):
+            continue
+    return links
+
+
 def _pdf_note_lines(raw, page):
-    """Selectable text of one page, or no lines.
+    """Selectable text and links of one page, or none.
 
     Only the desktop app names its bundled reader. Without it, or for a scanned
     page, the picture still opens and area notes keep working.
     """
     reader = os.environ.get("ORRERY_PDF_PAGE_READER", "")
     if not os.path.isabs(reader):
-        return None, []
+        return None, [], []
     try:
         reply = json.loads(_run_pdf_note_renderer(raw, page, [reader, str(page), "lines"]))
         count, lines = reply["page_count"], reply["lines"]
         if reply["page"] != page or type(count) is not int or not page <= count <= 9999 or type(lines) is not list:
-            return None, []
+            return None, [], []
         for line in lines:
             box, edges = line["box"], line["x"]
             if (set(line) != {"text", "start", "box", "x"} or type(line["text"]) is not str
                     or type(line["start"]) is not int or line["start"] < 0 or len(box) != 4
                     or len(edges) != len(line["text"])
                     or any(type(n) is not int or not 0 <= n <= 10000 for n in (*box, *edges))):
-                return None, []
-        return count, lines
+                return None, [], []
+        return count, lines, _pdf_note_links(reply.get("links"), count)
     except (PreviewUnavailable, ValueError, KeyError, TypeError):
-        return None, []
+        return None, [], []
 
 
 def _run_pdf_note_renderer(raw, page, command=None):
@@ -4121,10 +4145,10 @@ def _pdf_note_result(store, document, target, wiki, *, page=None, version=None, 
         if not (0 < width <= PDF_NOTE_MAX_EDGE and 0 < height <= PDF_NOTE_MAX_EDGE
                 and width * height <= PDF_NOTE_MAX_PIXELS):
             raise PreviewUnavailable("pdf_render_failed")
-        pages, lines = _pdf_note_lines(raw, page)
+        pages, lines, links = _pdf_note_lines(raw, page)
         assert_current()
         return dict(kind="pdf-page", mime="image/png", data=base64.b64encode(png).decode("ascii"),
-                    page=page, width=width, height=height, pdf_version=digest, pages=pages, lines=lines,
+                    page=page, width=width, height=height, pdf_version=digest, pages=pages, lines=lines, links=links,
                     # A link is resolved again for every page; a fixed file cannot move.
                     **(location_of(path) if fixed is None else {}))
     finally:

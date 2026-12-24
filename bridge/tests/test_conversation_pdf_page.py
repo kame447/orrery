@@ -91,7 +91,7 @@ def test_a_page_is_returned_with_the_version_that_a_later_check_compares(note_pd
             assert base64.b64decode(page.pop("data")) == png()
             version = hashlib.sha256(pdf.read_bytes()).hexdigest()
             assert page == {"ok": True, "kind": "pdf-page", "mime": "image/png", "page": 2, "width": 60, "height": 80,
-                            "pdf_version": version, "pages": None, "lines": [], **location_of(pdf)}
+                            "pdf_version": version, "pages": None, "lines": [], "links": [], **location_of(pdf)}
             assert await ask({**link, "pdf_version": version}) == (200, {"ok": True})
             pdf.write_bytes(b"%PDF-1.4\nB")
             assert await ask({**link, "pdf_version": version}) == (400, {"ok": False, "error": "preview_changed"})
@@ -182,7 +182,7 @@ def test_text_places_are_used_only_when_well_formed(monkeypatch, change, pages):
         commands.append(command)
         return json.dumps({"page": 1, "page_count": 3, "lines": [LINE], **change}).encode()
     monkeypatch.setattr(backend, "_run_pdf_note_renderer", run)
-    assert backend._pdf_note_lines(b"%PDF-1.4", 1) == (pages, [LINE] if pages else [])
+    assert backend._pdf_note_lines(b"%PDF-1.4", 1) == (pages, [LINE] if pages else [], [])
     assert commands == [["/fixture/reader", "1", "lines"]]
 
 

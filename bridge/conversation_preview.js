@@ -9,7 +9,7 @@
       media.url===recordedPdfUrl(token);
   }
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
-    onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn(),capturePdfEditOwner=null,pdfSpeech=null,
+    onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn(),capturePdfEditOwner=null,pdfSpeech=null,openPdfUrl=null,
     conversationKey=null,
     quoteFile=()=>{},
     canStagePdfRegions=()=>false}){
@@ -548,7 +548,7 @@
         if(canStagePdfRegions()!==true||typeof region?.mount!=='function'||!regionCurrent()){form.replaceChildren(unavailable);return;}
         form.replaceChildren();
         controller=pdfRegionPicker=region.mount({form,source,note:{media:fixed.media},pager,draftKey,
-          referenceLabel:fixed.label,getPage:wanted,fill:true,
+          referenceLabel:fixed.label,getPage:wanted,fill:true,openUrl:openPdfUrl,
           onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
           onPages:number=>{count.textContent='/ '+number;},
           isCurrent:regionCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
