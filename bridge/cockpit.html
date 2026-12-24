@@ -9,6 +9,18 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
+<script>
+/* Telemetry can start after the app. A file it serves is asked for again, in the same place, until it arrives. */
+addEventListener('error',function(event){
+  var el=event.target,path=el&&el.nodeType===1&&(el.getAttribute('href')||el.getAttribute('src'));
+  if(!/^\/(telemetry\/static\/network_graph\.css|mail_node_reader\.(css|js))$/.test(path||''))return;
+  setTimeout(function(){
+    var next=document.createElement(el.localName);
+    for(var i=0;i<el.attributes.length;i++)next.setAttribute(el.attributes[i].name,el.attributes[i].value);
+    el.replaceWith(next);
+  },3000);
+},true);
+</script>
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
 <link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
@@ -17941,7 +17953,7 @@ function refreshPromptSendOptions(pending){
   for(const [button,selected] of [[promptSendQueue,!selectedSteerTarget],[promptSendCurrent,Boolean(selectedSteerTarget)]]){
     if(toggle||selectedSteerTarget||!promptInput.value.trim())button.setAttribute('aria-pressed',String(selected));else button.removeAttribute('aria-pressed');
   }
-  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length||documentNotesReady(readerReply?.document));
+  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length||documentNotesReady(readerReply?.document)||commentsOnly());
   const sendTitle=promptSteerPending?'Sending to current turn':steerBlocked?reason:selectedSteerTarget?'Send to current turn':null;
   return {sendTitle,steerBlocked};
 }
@@ -18056,10 +18068,18 @@ function watchLateDelivery(attempt,draft,entries,sentOnly){
     else clearSentDraft(draft);
   };
 }
+// Comments on quoted passages can go out without a message.
+function commentsOnly(){
+  return !promptInput.value.trim()&&!promptFiles.entries.length&&readerReply?.hasComment===true;
+}
+// A reference written by compose('') goes before the text. With no text it ends at the last comment.
+function withReference(prefix,text){
+  return text.trim()?prefix+text:(prefix+text).replace(/\n\nMessage:\s*$/,'');
+}
 function clearDeliveredDraft(name,text,ownsDraft){
   const held=promptInput.value.trim();
   const notesOnly=!held&&documentNotesReady(readerReply?.document);
-  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly)return false;
+  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly&&!readerReply?.hasComment)return false;
   reportPromptOutcome(name,'delivered-not-cleared');
   hideUnconfirmedSend();
   if(!notesOnly)pushPromptHistory(promptInput.value);
@@ -18311,7 +18331,7 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
 function clearSentDraft(text,{recordHistory=true}={}){
   addressedSend=null;
   if(composerSendMode==='one-shot')selectedSteerTarget=null;
-  if(recordHistory)pushPromptHistory(text);
+  if(recordHistory&&(text.trim()||!readerReply?.hasComment))pushPromptHistory(text);
   else{histIndex=-1;histDraft='';}
   promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
 }
@@ -18420,6 +18440,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(options.voice||options.sticker){problem='Use Reader for approvals';continue;}
           if(options.pendingPrompt){problem='Terminal changed';continue;}
           if(documentQuote){problem='Remove the document quote before answering this question';continue;}
+          if(!record.draft.trim()&&!entries.length){problem='Type an answer to this question before sending the comments';continue;}
           if(records.length===1&&!entries.length)status=await readerApproval.answerDraft(target,record.draft);
           else{
             logUnroutedPrompt(record.name,'question-with-other-recipients');
@@ -18437,7 +18458,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           // A generated packet is not a user attachment. Keep the original draft
           // snapshot and write only after the same local reader/pane rechecks.
           if(!documentNotes||!options.fromDocumentNoteButton||records.length!==1||entries.length||steerTarget||
-            !documentNotesReady(documentQuote)||!valid()||!largeNoteTargetReady()){
+            !documentNotesSendable(documentQuote,record.draft)||!valid()||!largeNoteTargetReady()){
             problem='Large document notes need their original idle local terminal. Draft kept.';continue;
           }
           if(typeof desktopPlan.text!=='string'||desktopPlan.count!==documentQuote.quotes.length||
@@ -19380,8 +19401,8 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],wantsS
     const rawBody=[wantsSteer?draft.trim():draft,references].filter(Boolean).join('\n\n');
     const formatted=documentQuote?OrreryConversationDocument.formatQuote(documentQuote,rawBody):null;
     if(documentQuote&&!formatted)throw new Error('The quote and input do not fit');
-    const bodyText=formatted?formatted.prefix+rawBody:(referencePrefix+rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
-    const displayText=formatted?formatted.prefix+draft:referencePrefix+draft;
+    const bodyText=formatted?formatted.prefix+rawBody:withReference(referencePrefix,rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
+    const displayText=formatted?formatted.prefix+draft:withReference(referencePrefix,draft);
     if(validateLines){
       const refusal=remoteTextRefusal(bodyText);
       if(refusal)throw Object.assign(new Error(refusal),{code:'input_text_invalid'});
@@ -19648,7 +19669,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     const references=entries.map(()=>'./.orrery-input-files/0.txt').join('\n');
     const plannedFor=tab=>{
       const raw=[draftForTab(tab),references].filter(Boolean).join('\n\n');
-      if(!documentQuote)return referencePrefix+raw;
+      if(!documentQuote)return withReference(referencePrefix,raw);
       const formatted=OrreryConversationDocument.formatQuote(documentQuote,raw);
       return formatted?formatted.prefix+raw:null;
     };
@@ -19697,7 +19718,8 @@ function desktopNotePlan(documentQuote,draft,version=readerReply?.version??-1){
   const expanded=enabled?formatter(documentQuote,draft):null;
   const ready=documentNotesReady(documentQuote);
   const plan=expanded?.inline?(ready?{mode:'inline',inline:expanded.inline,expanded:!legacy||legacy.shortened}:
-    legacy&&!legacy.shortened?{mode:'inline'}:null):expanded?
+    legacy&&!legacy.shortened?{mode:'inline'}:
+    draft.trim()?{mode:'inline',inline:expanded.inline,expanded:true}:null):expanded?
     {mode:'attachment',expanded:true,text:expanded.text,bytes:expanded.bytes,count:expanded.count}:
     !enabled&&legacy?{mode:'inline'}:null;
   desktopNotePlanCache={reader,version,draft,agent,path,count,plan};return plan;
@@ -19705,6 +19727,10 @@ function desktopNotePlan(documentQuote,draft,version=readerReply?.version??-1){
 function documentNotesReady(documentQuote){
   return Array.isArray(documentQuote?.quotes)&&documentQuote.quotes.length>0&&
     documentQuote.quotes.every(note=>typeof note?.comment==='string'&&note.comment.trim());
+}
+// Passages without a comment can go with a message.
+function documentNotesSendable(documentQuote,draft){
+  return documentNotesReady(documentQuote)||Array.isArray(documentQuote?.quotes)&&Boolean(draft.trim());
 }
 // Notes on PDF pages: this one switch turns the whole feature off.
 const PDF_REGION_DELIVERY_ENABLED=true;
@@ -19736,12 +19762,16 @@ function sendPrompt(opts={}){
   const instant=opts.fromEnter&&!heldPrompt&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
-  if(!draft.trim()&&!entries.length){
+  const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
+  if(!draft.trim()&&!entries.length&&!bare){
     if(!documentNotes)return;
     if(!opts.fromSendButton||!documentNotesReady(documentQuote)){
       showToast('Add an instruction to every note and choose Send, or type a message.',true);return;
     }
   }
+  const recipientPrefix=(...args)=>{
+    const lead=OrreryPromptRecipients.recipientPrefix(...args);return bare?lead.trimEnd():lead;
+  };
   const parties=promptRecipients&&typeof promptRecipients.selectedParties==='function'
     ?promptRecipients.selectedParties():[];
   const remoteParties=parties.filter(party=>party&&party.isLocal===false);
@@ -19793,7 +19823,7 @@ function sendPrompt(opts={}){
       for(const party of remoteParties){
         const address=remoteTabKeyOf(party);
         if(!address)continue;
-        const prefix=OrreryPromptRecipients.recipientPrefix(mode,everyone,address,draft,addressedMixed);
+        const prefix=recipientPrefix(mode,everyone,address,draft,addressedMixed);
         if(prefix)remoteDrafts.set(address,prefix+draft);
       }
     }
@@ -19831,10 +19861,9 @@ function sendPrompt(opts={}){
   if(documentQuote&&!(documentNotes?desktopDocumentPlan:OrreryConversationDocument.formatQuote(documentQuote,draft))){
     showToast('The quote and input do not fit. Draft kept.',true);return;
   }
-  if(desktopDocumentPlan?.expanded&&
-     (!opts.fromSendButton||wantsSteer||opts.delivery||!documentNotesReady(documentQuote))){
-    showToast(desktopDocumentPlan.mode==='attachment'?'Add an instruction to every note, then choose Send to share one text file.':
-      'Add an instruction to every note, then choose Send.',true);return;
+  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton||wantsSteer||opts.delivery)){
+    showToast(desktopDocumentPlan.mode==='attachment'?'Choose Send to share these notes as one text file.':
+      'Choose Send for these notes.',true);return;
   }
   const records=(names.length?names:[target.session]).map(name=>({
     ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,
@@ -19861,8 +19890,8 @@ function sendPrompt(opts={}){
     const makeCompose=labels=>{
       let recipients=mode==='visible'&&(names.length>1||labels.length)?localRecipients.concat(labels):[];
       if(mode==='visible'&&retried)recipients=addressedLocal.map(party=>party.name).concat(addressedRemote);
-      return (value,record)=>plain+OrreryPromptRecipients.recipientPrefix(mode,recipients,record.name,draft,
-        mixed||addressedMixed)+value;
+      return (value,record)=>withReference(plain,recipientPrefix(mode,recipients,record.name,draft,
+        mixed||addressedMixed)+value);
     };
     const sendLocal=options=>sendPreparedPrompt(records,draft,makeCompose([]),stillValid,entries,Boolean(names.length),
       documentQuote,steerTarget,{...options,desktopDocumentPlan,pdfRegionPreflight,fromDocumentNoteButton:opts.fromSendButton===true});
@@ -19872,7 +19901,7 @@ function sendPrompt(opts={}){
         for(const party of remoteParties){
           const address=remoteTabKeyOf(party);
           if(!address)continue;
-          const prefix=OrreryPromptRecipients.recipientPrefix(mode,everyone,address,draft,mixed);
+          const prefix=recipientPrefix(mode,everyone,address,draft,mixed);
           if(prefix)remoteDrafts.set(address,prefix+(records[0]?.draft??draft));
         }
       }
@@ -20010,14 +20039,14 @@ const promptCard=OrreryPromptComposer.mount({
     refreshVoiceFold?.();
     refreshVoiceRefusal?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
-    const notesInFile=documentNotesReady(quote)&&canAddDocumentNotes(quote.agent)&&
+    const notesInFile=documentNotesSendable(quote,promptInput.value)&&canAddDocumentNotes(quote.agent)&&
       (!names.length?pane?.session===quote.agent:names.length===1&&names[0]===quote.agent)&&
       desktopNotePlan(quote,promptInput.value)?.mode==='attachment';
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
       sendTitle:notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':
         notesInFile?'Send document notes as one text file':sendTitle,
-      hasFiles:promptFiles.entries.length>0,hasDocumentNotes,
+      hasFiles:promptFiles.entries.length>0,hasDocumentNotes:hasDocumentNotes||commentsOnly(),
       working:agent?.running===true&&agent.act_state==='work'};
   },
   submit:()=>sendPrompt({fromSendButton:true}),interrupt:sendInterrupt,onHeightSettled:scheduleFit,
@@ -20379,7 +20408,10 @@ promptInput.addEventListener('keydown',e=>{
   if(imeActive){
     e.preventDefault();return;  // this Enter only confirmed the conversion
   }
-  e.preventDefault();sendPrompt({fromEnter:true});
+  e.preventDefault();
+  // The Enter that added a comment, still held down, does not send it.
+  if(e.repeat&&commentsOnly())return;
+  sendPrompt({fromEnter:true});
 });
 
 function restorePeerDraftIfEmpty(){
@@ -20700,6 +20732,7 @@ const conversationView=(()=>{
       await asset('script','src','conversation_speaker.js');
       await asset('script','src','conversation_terminal.js');
       await asset('script','src','conversation_motion.js');
+      await asset('script','src','conversation_quote_box.js');
       await asset('script','src','conversation_view.js');
       await asset('script','src','conversation_reply.js');
       await asset('script','src','reader_activity.js');
@@ -20889,7 +20922,7 @@ const conversationView=(()=>{
           typeof selected?.session==='string'&&canAddDocumentNotes(selected.session),
         getDocumentNoteDelivery:(quote,draft,version)=>{
           const names=promptRecipients.names;
-          if(!documentNotesReady(quote)||!canAddDocumentNotes(quote.agent)||
+          if(!documentNotesSendable(quote,draft)||!canAddDocumentNotes(quote.agent)||
              (names.length?names.length!==1||names[0]!==quote.agent:activeSession()!==quote.agent))return null;
           return desktopNotePlan(quote,draft,version)?.mode??null;
         },
@@ -20963,7 +20996,14 @@ const conversationView=(()=>{
         configureAgentButton:configureReaderAgentButton,
         onReference:(value,beforeFocus,options)=>{
           if(options?.append&&!canAddDocumentNotes(value.agent))return false;
-          promptRecipients?.clearPendingConfirm?.();return readerReply.add(value,beforeFocus,options);
+          promptRecipients?.clearPendingConfirm?.();
+          const added=readerReply.add(value,beforeFocus,options);
+          // A quote from another machine's file has no comment of its own: what was written goes in the message.
+          if(added&&value.kind==='document'&&!options?.append&&value.comment?.trim()){
+            promptInput.value=[promptInput.value.trimEnd(),value.comment.trim()].filter(Boolean).join('\n');
+            promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          return added;
         },
       });
       const screenEl=document.querySelector('.screen');

@@ -74,3 +74,35 @@ def test_long_message_line_through_image_preview_and_collapse(cockpit):
     print('same character Paragraph 0120:',before,'=>',after)
     assert js('longPanel.isConnected&&!longPanel.hidden')
     assert abs(after['lineTop']-before['lineTop'])<30,(before,after)
+
+
+def test_pictures_arriving_above_do_not_move_the_text_being_read(cockpit,tmp_path,monkeypatch):
+    """The reader stops in the middle of one long reply, then its earlier pictures arrive."""
+    from PIL import Image
+    from test_markdown_local_images import prepare as prepare_pictures, reply
+    monkeypatch.setenv('HOME',str(tmp_path))
+    pictures,parts={},[]
+    for index in range(6):
+        path=str(tmp_path/f'chart-{index}.png')
+        # Unequal shapes: the heights they are shown at are not whole pixels.
+        Image.new('RGB',(1000,190+index*7),(30*index,120,160)).save(path)
+        pictures[path]=reply(path)
+        parts.append(f'![Chart {index}]({path})')
+        if index%2:parts.append(f'Line {index}. '+'More text of the same reply. '*150)
+    js,wait,_=prepare_pictures(cockpit,'\n\n'.join(parts),pictures)
+    wait_reading_layout(js)
+    # The pictures are held back until the reader has stopped.
+    js("""window.readScroll=document.querySelector('.conversation-scroll');window.arrive=[];
+      const load=OrreryConversationSource.Source.prototype.pathPreview;
+      OrreryConversationSource.Source.prototype.pathPreview=function(...args){
+        return new Promise(resolve=>arrive.push(resolve)).then(()=>load.apply(this,args));};
+      window.line=[...document.querySelectorAll('.conversation-text p')].find(p=>p.textContent.startsWith('Line 1.'));0""")
+    js("""readScroll.dispatchEvent(new WheelEvent('wheel'));
+      readScroll.scrollTop+=line.getBoundingClientRect().top-readScroll.getBoundingClientRect().top+30;0""")
+    wait("arrive.length>1")
+    result=js("""(async()=>{const top=()=>line.getBoundingClientRect().top,start=top(),height=readScroll.scrollHeight,end=performance.now()+900;
+      readScroll.dispatchEvent(new WheelEvent('wheel'));let most=0;
+      while(performance.now()<end){arrive.splice(0).forEach(run=>run());await new Promise(requestAnimationFrame);most=Math.max(most,Math.abs(top()-start));}
+      return {most,grown:readScroll.scrollHeight-height};})()""")
+    assert result['grown']>100,result
+    assert result['most']<1,result
