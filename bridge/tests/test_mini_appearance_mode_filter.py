@@ -427,7 +427,7 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
             "Mini view", "Network depth", "Always show services", "Mail links", "roleSize", "showRoles", "Graph physics",
         ]
         assert res["telemetrySnap"]["hidden"] == ["haloWidth", "haloOpacity", "coreWidth", "opacityFloor", "nodeSize", "nameSize", "ringGap"]
-        assert res["telemetrySnap"]["visiblePhysicsKeys"] == [*res["realCoreKeys"], "SIM", "SIM_SHOW"]
+        assert res["telemetrySnap"]["visiblePhysicsKeys"] == res["realCoreKeys"]
         assert res["telemetrySnap"]["nodeSizeLabelCount"] == 1
         assert res["telemetrySnap"]["overflowY"] == "auto"
         assert res["telemetrySnap"]["withinViewport"] is True
