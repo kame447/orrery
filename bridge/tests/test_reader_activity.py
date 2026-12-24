@@ -72,43 +72,23 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     wait("reader.querySelector('.conversation-submission')!==null")
     assert js("reader.querySelector('.conversation-pending').nextElementSibling===reader.querySelector('.conversation-activity')")
     assert js("reader.querySelector('.conversation-activity').getBoundingClientRect().right<=readerScroll.getBoundingClientRect().right")
-    motion=lambda key:js(f"(()=>{{const light=reader.querySelector('.conversation-activity-label .working-light');return [light,light.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
-    assert motion('animationName') == ['conversation-working-light','conversation-working-word']
+    motion=lambda key:js(f"getComputedStyle(reader.querySelector('.conversation-activity-label .working-light')).{key}")
+    assert motion('animationName') == 'conversation-working-light'
     assert js("reader.querySelector('.conversation-activity-label').textContent") == 'Working'
-    # Only transforms may run: anything else repaints the page on every frame.
-    assert js("reader.getAnimations({subtree:true}).filter(a=>a.animationName?.startsWith('conversation-working')).flatMap(a=>a.effect.getKeyframes()).every(k=>Object.keys(k).every(p=>['offset','easing','composite','computedOffset','transform'].includes(p)))")
-    # Both copies stay exactly on the word while the masks cross it.
-    drift=js("""(()=>{const label=reader.querySelector('.conversation-activity-label'),copies=[...label.querySelectorAll('.working-light>span')];
-      const moves=copies.flatMap(e=>[e,e.parentNode]).flatMap(e=>e.getAnimations());moves.forEach(a=>a.pause());
-      const off=[0,.3,.6,.95].flatMap(share=>{moves.forEach(a=>a.currentTime=share*1400);
-        const word=label.getBoundingClientRect();
-        return copies.map(copy=>{const at=copy.getBoundingClientRect();return Math.max(Math.abs(word.left-at.left),Math.abs(word.top-at.top))})});
-      moves.forEach(a=>a.play());return off.length===8?Math.max(...off):null})()""")
-    assert drift is not None and drift < 0.5
+    # Only opacity may run: parts that move against each other restart at slightly different times, and the word vanishes in between.
+    assert js("reader.getAnimations({subtree:true}).filter(a=>a.animationName?.startsWith('conversation-working')).flatMap(a=>a.effect.getKeyframes()).flatMap(k=>Object.keys(k)).filter(p=>!['offset','easing','composite','computedOffset'].includes(p))") == ['opacity','opacity']
+    # The bright copy lies exactly on the word.
+    drift=js("""(()=>{const label=reader.querySelector('.conversation-activity-label'),word=document.createRange(),light=label.querySelector('.working-light').getBoundingClientRect();
+      word.selectNodeContents(label.querySelector('.working-text'));const at=word.getBoundingClientRect();
+      return Math.max(Math.abs(at.left-light.left),Math.abs(at.width-light.width))})()""")
+    assert drift < 0.5
     client.call('Emulation.setEmulatedMedia',features=[dict(name='prefers-reduced-motion',value='reduce')])
     assert js("getComputedStyle(reader.querySelector('.conversation-activity-label .working-light')).display") == 'none'
     client.call('Emulation.setEmulatedMedia',features=[])
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
-    assert motion('animationPlayState') == ['paused','paused']
+    assert motion('animationPlayState') == 'paused'
     js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));currentAgents[0].history_session_id='new-activity-binding';document.dispatchEvent(new Event('oc:agents'))")
     assert js("reader.querySelector('.conversation-submission')===null")
-
-
-def test_working_stays_visible_without_round_and_plus_lighter(cockpit):
-    js,_,_=opened(cockpit,'dark','split-phone')
-    set_activity(js,'work','2m')
-    widths=js("""(async()=>{
-      const link=[...document.querySelectorAll('link[rel=stylesheet]')].find(e=>e.href.includes('conversation_view.css'));
-      const css=await (await fetch(link.href)).text(),old=document.createElement('style');
-      old.textContent=css.replaceAll('round(','unsupported(').replaceAll('plus-lighter','unsupported');
-      link.after(old);link.disabled=true;
-      const label=reader.querySelector('.conversation-activity-label');
-      const read=()=>[...label.querySelectorAll('.working-light>span')].map(copy=>copy.getBoundingClientRect().width);
-      const result={changed:old.textContent!==css,word:label.getBoundingClientRect().width,copies:read()};
-      link.disabled=false;old.remove();return result;
-    })()""")
-    assert widths['changed'] and widths['word']>20
-    assert len(widths['copies'])==2 and all(abs(width-widths['word'])<.5 for width in widths['copies']), widths
 
 
 @pytest.mark.parametrize('theme',['dark','light'])
