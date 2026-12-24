@@ -505,7 +505,7 @@ html[data-pdf-edit-chat-left]{
 .conversation-system-toggle[aria-expanded="true"] .conversation-tool-arrow{transform:rotate(90deg)}
 .conversation-system-detail{padding:0 0 12px;font:calc(var(--conversation-text-size) * 11 / 13)/1.7 var(--mono);white-space:pre-wrap;color:var(--ink-dim)}
 /* A .md preview drawn as a document (conversation_markdown.js renderDocument). */
-.conversation-preview-document .conversation-preview-content{padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
+.conversation-preview-document .conversation-preview-content{overflow-anchor:none;padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
 .conversation-preview-document :is(.conversation-preview-markdown,.conversation-preview-text){margin-inline:auto;max-width:96ch}
 .conversation-preview-markdown{color:var(--ink);font-family:var(--rail-sans);line-height:1.75}
 .conversation-preview-markdown .conversation-table table{font:inherit}
@@ -573,7 +573,6 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
 .conversation-pdf-fullscreen .conversation-markdown-pdf{flex:1;min-height:0}
 .conversation-markdown-remote-image{cursor:pointer}
 .conversation-selection-reply{position:absolute;z-index:12;box-shadow:0 4px 18px rgb(0 0 0 / .25)}
-.conversation-preview-content.has-document-quote{padding-inline-end:max(120px,10vw)}
 .document-quote-button,.document-note-button{position:fixed;z-index:12}
 .document-quote-button[hidden],.document-note-button[hidden]{display:none}
 .conversation-process{display:flex;align-items:center;gap:8px;flex:none;padding:11px 14px;
