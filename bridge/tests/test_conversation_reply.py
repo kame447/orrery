@@ -722,9 +722,22 @@ def test_a_half_written_comment_waits_for_its_file(cockpit):
     client.call('Input.insertText',text='Which fi')
     js("document.querySelector('.conversation-preview-close').click()")
     wait('!'+BOX)
-    js("document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));document.querySelector('.conversation-text a[data-local-path]').click()")
+    outside="document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));"
+    # Another file, where a passage is selected and left without a word.
+    first=js('fixtures['+json.dumps(DOCUMENT_PATH)+']')
+    show=lambda file: js('fixtures['+json.dumps(DOCUMENT_PATH)+']='+json.dumps(file))
+    show({**first,'text':'# Other\n\nOther words.','document_path':'/workspace/docs/other.md'})
+    select_document(js,wait)
+    assert js(BOX+".querySelector('textarea').value")==''
+    js(outside);wait('!'+BOX)
+    js("document.querySelector('.conversation-preview-close').click()")
+    show(first)
+    js(outside+"document.querySelector('.conversation-text a[data-local-path]').click()")
     wait('Boolean('+BOX+')')
     assert js(BOX+".querySelector('textarea').value")=='Which fi'
+    js(BOX+".querySelector('.conversation-pdf-region-add').click()")
+    assert js("[...document.querySelectorAll('.conversation-reply-note')].length")==1
+    assert js("readerReply.document.quotes.map(note=>[note.path,note.text,note.comment])")==[[DOCUMENT_PATH,PASSAGE,'Which fi']]
 
 
 @pytest.mark.parametrize('cockpit',['disabled'],indirect=True)

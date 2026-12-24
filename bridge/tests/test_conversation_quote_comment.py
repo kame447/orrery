@@ -370,3 +370,24 @@ def test_a_passage_quoted_before_opens_without_moving_the_messages(reader):
     before = js(SCROLL + '.scrollTop')
     select(FIRST)
     assert js(INPUT + '.value') == 'Per file?' and js(SCROLL + '.scrollTop') == before and inside(js)
+
+
+def test_a_half_written_comment_waits_for_its_conversation(reader):
+    js, wait, client, select, write, key = reader
+    leave = "document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));"
+    select(FIRST)
+    write('Per fi')
+    # Another conversation in the same Reader: the same agent name with another recording.
+    switch = """(()=>{for(const list of [liveRosterAgents,currentAgents])list[0]={...list[0],transcript_path:'%s'};
+      rosterAnnotationEpoch++;renderRoster();conversationView.close();conversationView.open()})()"""
+    first = js("currentAgents[0].transcript_path||''")
+    js(switch % '/fixture/other.jsonl')
+    wait(f"!({OPEN})&&document.querySelector('[data-event-id=one] .conversation-text')!==null")
+    # A passage selected there and left without a word takes nothing away.
+    select(SECOND)
+    assert js(INPUT + '.value') == ''
+    js(leave + SETTLE)
+    assert not js(OPEN)
+    js(switch % first)
+    wait(OPEN)
+    assert js(INPUT + '.value') == 'Per fi' and js(MARKS + '.length') == 1

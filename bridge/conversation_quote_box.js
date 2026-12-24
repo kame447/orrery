@@ -48,6 +48,21 @@
     const quoteStaged=mark=>quoted.findIndex(note=>note.mark===mark);
     const quoteWritten=()=>Boolean(quoteDraft)&&quoteComment.value!==quoteDraft.written;
     const quotePending=()=>quoteWritten()&&quoteDraft.mark.key===key();
+    // A written comment waits, by its conversation and file, while another one is shown.
+    const waiting=new Map();
+    function nameDraft(){
+      quoteComment.setAttribute('aria-label','Comment on quote '+((quoteDraft.saved?quoteStaged(quoteDraft.mark):quoted.length)+1));
+      const label=quoteDraft.saved?'Save comment':'Add quote';quoteAdd.title=label;quoteAdd.setAttribute('aria-label',label);
+    }
+    function turnDraft(){
+      const now=key();
+      if(quoteDraft&&quoteDraft.mark.key!==now){
+        if(quoteWritten())waiting.set(quoteDraft.mark.key,{draft:quoteDraft,text:quoteComment.value});
+        quoteDraft=null;
+      }
+      const kept=!quoteDraft&&waiting.get(now);if(!kept)return;
+      waiting.delete(now);quoteDraft=kept.draft;quoteComment.value=kept.text;nameDraft();
+    }
     // Rows are drawn again as the record grows, so a passage is kept as its message and its place in the text.
     function quotePassage(range,text,source){
       const before=document.createRange();before.selectNodeContents(text);before.setEnd(range.startContainer,range.startOffset);
@@ -96,7 +111,7 @@
       return best;
     }
     function paintQuotes(){
-      quoteFrame=0;
+      quoteFrame=0;turnDraft();
       const shown=!panel.hidden&&view(),scroll=scrollNow();
       const mine=shown?quoted.map((note,index)=>({mark:note.mark,number:index+1})).filter(({mark})=>mark?.key===key()):[];
       const draft=shown&&quoteDraft?.mark.key===key()?quoteDraft:null;
@@ -148,11 +163,9 @@
       const below=draft.at.bottom+(draft.finger?28:6);
       quoteBox.style.top=within(above>=clip.top&&!draft.finger?above:below,clip.top,clip.bottom-height)+'px';
     }
-    const planQuotes=()=>{if(!quoteFrame&&(quoteDraft||quoted.length||quoteMarks.firstChild||!quoteBox.hidden))quoteFrame=requestAnimationFrame(paintQuotes);};
+    const planQuotes=()=>{if(!quoteFrame&&(quoteDraft||waiting.size||quoted.length||quoteMarks.firstChild||!quoteBox.hidden))quoteFrame=requestAnimationFrame(paintQuotes);};
     function editQuote(draft,comment){
-      quoteDraft=draft;quoteComment.value=draft.written=comment;
-      quoteComment.setAttribute('aria-label','Comment on quote '+((draft.saved?quoteStaged(draft.mark):quoted.length)+1));
-      const label=draft.saved?'Save comment':'Add quote';quoteAdd.title=label;quoteAdd.setAttribute('aria-label',label);
+      quoteDraft=draft;quoteComment.value=draft.written=comment;nameDraft();
       cancelAnimationFrame(quoteFrame);paintQuotes();if(!draft.finger)quoteComment.focus({preventScroll:true});
     }
     function closeQuoteBox(){quoteDraft=null;cancelAnimationFrame(quoteFrame);paintQuotes();}
@@ -161,6 +174,7 @@
       root.showToast?.('Add or cancel this comment before making another.',true);quoteComment.focus({preventScroll:true});return true;
     }
     function openQuoteBox(mark,how){
+      turnDraft();
       const index=quoteStaged(mark),scroll=view();
       if(index<0||!scroll||!ready()||mark.key!==key()||getComputedStyle(scroll).visibility!=='visible')return false;
       const rects=quoteRects(mark);if(!rects.length||!scroll.getClientRects().length)return false;
@@ -175,6 +189,7 @@
     }
     // The caret goes to the box, except under a finger: that would take the selection's handles away.
     function startQuote({source,text,range,holder},finger){
+      turnDraft();
       if(quotePending())return; // A written comment stays, and so does the selection.
       const mark=quotePassage(range,holder,source),how={selected:true,finger};
       const known=quoted.find(note=>note.mark?.key===mark.key&&note.text===text&&same(note.mark,mark));
@@ -194,6 +209,7 @@
     }
     function saveQuote(){
       const draft=quoteDraft,comment=quoteComment.value;if(!draft||draft.mark.key!==key())return;
+      if(draft.saved&&quoteStaged(draft.mark)<0)draft.saved=false; // Its quote was sent or removed while it waited.
       if(draft.saved){
         if(comment===draft.written||setQuoteComment(draft.mark,comment)===true){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
         return;
@@ -201,6 +217,7 @@
       if(save(draft,comment))closeQuoteBox();
     }
     function syncQuoteBox(){
+      turnDraft();
       const draft=quoteDraft;
       if(draft?.saved&&quoteStaged(draft.mark)<0){
         // Sent or removed while it was being edited: only a newer text stays, as a new quote.
