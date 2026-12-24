@@ -417,12 +417,13 @@ def test_picker_opens_on_every_providers_tab_dot_and_choice(page):
         provider:'local',locality:'local',program:'dsh',model_id:'local-dsh-model'});
       openModelSwitch(activeSession(),document.querySelector('.scr-head .pane-heading'));0""")
     wait("!spawnModelSheet.hidden&&document.querySelector('#providerTabs button[aria-pressed=\"true\"]')?.dataset.family==='local'&&selModel==='local-dsh-model'")
+    js("document.querySelector('#modelChoices input[value=local-hermes-model]').click();0")
     js("document.getElementById('spawnSwitchUse').click();0")
     wait("S.length===1")
-    assert js("S[0].provider==='epyc'&&S[0].model==='local-dsh-model'") is True
+    assert js("S[0].provider==='epyc'&&S[0].model==='local-hermes-model'") is True
     js("type('go');sendPrompt();0")
     wait("S.length===2")
-    assert js("S[1].provider==='epyc'&&S[1].model==='local-dsh-model'") is True
+    assert js("S[1].provider==='epyc'&&S[1].model==='local-hermes-model'") is True
 
 
 @pytest.mark.parametrize("now, shown", [("low", "low"), ("default", None), ("ultra", None), (None, None)])
@@ -545,9 +546,9 @@ def test_missing_provider_waits_unselected_until_it_arrives_and_respects_user_ta
     before = js("""({tab:document.querySelector('#providerTabs button[aria-pressed="true"]')?.dataset.family||null,
       selFamily,selModel,choice:switchChoice(),useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
     assert before == {"tab": "local", "selFamily": "local", "selModel": None, "choice": None, "useDisabled": True}, before
-    # When Local arrives, it selects Local and enables Use for Local.
+    # When Local arrives, it selects Local.
     js("window.__replies.shift()(window.__withLocal);0")
-    wait("selModel==='local-dsh-model'&&!document.getElementById('spawnSwitchUse').disabled")
+    wait("selModel==='local-dsh-model'")
     after = js("""({tab:document.querySelector('#providerTabs button[aria-pressed="true"]')?.dataset.family||null,
       checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       provider:switchChoice()?.value?.provider||null,model:switchChoice()?.value?.model||null})""")
@@ -591,7 +592,7 @@ def test_saved_local_search_does_not_hide_switch_choice_and_filtered_out_disable
       checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       provider:switchChoice()?.value?.provider||null,model:switchChoice()?.value?.model||null,
       useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
-    assert opened == {"search": "", "checked": "local-dsh-model", "provider": "epyc", "model": "local-dsh-model", "useDisabled": False}, opened
+    assert opened == {"search": "", "checked": "local-dsh-model", "provider": "epyc", "model": "local-dsh-model", "useDisabled": True}, opened
 
     # Typing a query that hides the selected row disables Use (never sends a hidden model) and keeps New agent's saved search.
     js("spawnModelSearch.value='hermes';spawnModelSearch.dispatchEvent(new Event('input',{bubbles:true}));0")
@@ -638,7 +639,7 @@ def test_remote_search_hiding_selected_model_disables_use(page):
     wait("!spawnModelSheet.hidden&&spawnRemoteCatalog!==null&&!spawnModelSearchField.hidden")
     initial = js("""({checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       model:switchChoice()?.value?.model||null,useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
-    assert initial == {"checked": "0", "model": "local-a", "useDisabled": False}, initial
+    assert initial == {"checked": "0", "model": "local-a", "useDisabled": True}, initial
 
     # Filtering to B hides A's row: Use must disable instead of sending hidden A.
     js("spawnModelSearch.value='local-b';spawnModelSearch.dispatchEvent(new Event('input',{bubbles:true}));0")

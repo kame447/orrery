@@ -17371,7 +17371,14 @@ function paintSwitchChoice(){
   const usage=usageData?.providers.find(p=>p.provider==={gemini:'antigravity',deepseek:'dsh'}[selFamily]||p.provider===selFamily);
   const left=!spawnRemoteMode()&&usage&&usageBinding(usage),foot=document.getElementById('spawnSwitchFoot');
   foot.firstElementChild.textContent=left?Math.round(left.remaining_percent)+'% left':'';
-  foot.lastElementChild.disabled=!switchChoice();
+  const own=ownModelChosen();
+  spawnOverlay.classList.toggle('spawn-own-model',own);
+  foot.lastElementChild.disabled=own||!switchChoice();
+}
+/* The agent's own model has nothing to switch: an effort alone is not changed here. */
+function ownModelChosen(){
+  const remote=spawnRemoteMode(),model=remote?remoteSpawnModel()?.model:selModel,harness=remote?remoteSpawnRoute()?.id:selHarness;
+  return Boolean(model)&&model===spawnSwitch.model&&harness===spawnSwitch.ownHarness;
 }
 function switchAgentFamily(agent){
   if(rosterIsLocal(agent))return 'local';
@@ -17386,7 +17393,8 @@ function openModelSwitch(session,chip){
   if(!agent||spawnOverlay.classList.contains('on'))return;
   if(modelSwitch.busy(session)){showToast('Take back the waiting message, or let the switch finish, before choosing again',true);return;}
   const remote=remoteTabs.get(session);
-  spawnSwitch={session,remote:Boolean(remote),model:agent.model_id,effort:agent.effort,harness:SpawnPicker.harnessKey(agent.harness_kind||agent.program),family:remote?'':switchAgentFamily(agent)};
+  const harness=SpawnPicker.harnessKey(agent.harness_kind||agent.program);
+  spawnSwitch={session,remote:Boolean(remote),model:agent.model_id,effort:agent.effort,harness,ownHarness:harness,family:remote?'':switchAgentFamily(agent)};
   openSpawnModal({restoreFocus:promptInput});
   spawnOverlay.classList.add('spawn-switching');spawnOverlay.setAttribute('aria-label','Switch model');
   document.getElementById('spawnSwitchFoot').hidden=false;
@@ -17396,12 +17404,12 @@ function openModelSwitch(session,chip){
 }
 document.getElementById('spawnSwitchUse').addEventListener('click',()=>{
   const choice=switchChoice(),{session}=spawnSwitch;
-  if(!choice)return;
+  if(!choice||ownModelChosen())return;
   closeSpawnModal();void modelSwitch.choose(session,choice);
 });
 function closeSpawnModal(){
   if(spawnSwitch){
-    spawnSwitch=null;spawnOverlay.classList.remove('spawn-switching');spawnOverlay.setAttribute('aria-label','New agent');
+    spawnSwitch=null;spawnOverlay.classList.remove('spawn-switching','spawn-own-model');spawnOverlay.setAttribute('aria-label','New agent');
     document.getElementById('spawnSwitchFoot').hidden=true;
   }
   resetSpawnWorkspaceCheck();

@@ -14,7 +14,7 @@ Move a running agent to another model or provider (Claude Code, Codex, Antigravi
    - The model name in the conversation header (`Switch model`)
    - The model name in an **Agents** list or **Mini Graph** detail card
    - **`Switch model`** next to `Usage limit reached` above the composer when quota runs out
-2. The New agent model picker opens on the current provider, model, and effort. Pick a target and click **`Use`**.
+2. The New agent model picker opens on the current provider and model. Pick another model and click **`Use`**. The effort of the current model alone cannot be changed here.
 3. A **`Next`** preview row appears above the composer showing how many messages will carry over (`All N messages go to …` or `Last N of M messages go to …`) and any changes to approvals, sandbox, or tools. Click the undo button (`Keep <current model>`) to cancel.
 4. Send your next message to switch (send empty to continue from where the agent stopped). While switching, the row shows `Switching to <model>, 0:00`. When the agent is idle, expect the reply about 10 to 30 seconds after you send, depending on the computer and the model.
 
