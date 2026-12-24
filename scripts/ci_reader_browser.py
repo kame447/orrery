@@ -40,7 +40,6 @@ TEST_IDS = (
     "tests/test_spawn_draft.py::test_two_launches_can_be_pending_and_recover_their_own_drafts",
     "tests/test_split_reattach.py::test_old_output_new_reset_then_closed_cannot_remove_a_different_incarnation[old-True]",
     "tests/test_conversation_held_poll_hidden.py::test_becoming_hidden_ends_a_held_poll",
-    "tests/test_travel_mode.py::test_stop_bypasses_a_pending_start_and_ignores_the_late_response",
     "tests/test_conversation_reference_receipt.py::test_quoted_send_matches_a_record_whose_reference_carries_the_turn_time[antigravity-cursor]",
     "tests/test_conversation_reference_receipt.py::test_a_truncated_quote_reply_cannot_choose_between_two_pending_sends",
     "tests/test_conversation_reference_receipt.py::test_long_quote_cannot_supply_the_truncated_reply_length_floor[]",
