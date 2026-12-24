@@ -24,7 +24,16 @@
   // The reply box's note with this number, if it is still there.
   const proofOf=number=>staged.find(note=>proofs.get(note.pdfRegionProof)?.number===number)?.pdfRegionProof;
   const keepList=(key,list)=>{if(list.length)drafts.set(key,list);else drafts.delete(key);};
-  const openNote=proof=>[...views].some(view=>view.open(proof));
+  // How to show the pages of the PDF on screen while they are closed, by its file.
+  const closed=new Map();
+  function showsPages(key,show){closed.set(key,show);return ()=>{if(closed.get(key)===show)closed.delete(key);};}
+  // True once the note is open at its place; a promise of that when its pages have to open first.
+  function openNote(proof){
+    const open=()=>[...views].some(view=>view.open(proof));
+    if(open())return true;
+    const show=closed.get(proofs.get(proof)?.key);
+    return show?Promise.resolve(show()).then(open):false;
+  }
   const pageOk=value=>Number.isInteger(value)&&value>=1&&value<=9999;
   const TOKEN=/^[A-Za-z0-9_-]{32}$/u;
   const rectOf=el=>{const {left,top,width,height}=el.getBoundingClientRect();return {left,top,width,height};};
@@ -969,5 +978,5 @@
   const hasDraft=key=>drafts.has(key);
   // The file of a note that was put away unfinished, if there is one.
   const draftName=()=>[...drafts.values()].at(-1)?.[0].name;
-  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,draftName,documentToken,openFor,verifyForSend,syncNotes,openNote,point,area,textPosition,joinText,findText,speech});
+  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,draftName,documentToken,openFor,verifyForSend,syncNotes,openNote,showsPages,point,area,textPosition,joinText,findText,speech});
 })(typeof window==='undefined'?globalThis:window);

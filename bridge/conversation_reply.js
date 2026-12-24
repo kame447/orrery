@@ -135,9 +135,9 @@
           const chip=document.createElement('button');chip.type='button';chip.className='conversation-reply-chip';
           chip.textContent=(index+1)+' · '+(note.heading?.startsWith('PDF area')?note.heading.split(' · ').slice(0,2).join(' · '):note.text);
           chip.title=note.text+'\n'+(note.comment||'');chip.setAttribute('aria-label','Open document note '+(index+1));
-          chip.onclick=()=>{
-            // Without its page in view, the note opens in place.
-            if(!root.OrreryPdfRegionNote?.openNote?.(note.pdfRegionProof)){row.classList.toggle('conversation-reply-note-chip');size();}
+          chip.onclick=async()=>{
+            // Without its PDF in view, the note opens in place.
+            if(!await root.OrreryPdfRegionNote?.openNote?.(note.pdfRegionProof)){row.classList.toggle('conversation-reply-note-chip');size();}
           };
           row.classList.add('conversation-reply-note-chip');row.prepend(chip);
         }
