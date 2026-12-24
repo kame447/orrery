@@ -116,3 +116,39 @@ def test_nothing_is_skipped_while_text_is_selected(cockpit):
         document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true}));return """ + skipped + """})()""") == 0
     js("getSelection().removeAllRanges()")
     wait(skipped + ">40")
+
+
+def test_an_update_leaves_step_cards_far_from_the_view_skipped(cockpit):
+    """A new step changes its own card only. Drawing and measuring all the others again made every
+    update of a long conversation cost several times as much."""
+    js, wait = open_agents_fixture(cockpit, {"Example": "claude-code"})
+    ts = "2026-01-01T10:42:00Z"
+
+    def turn(i):
+        step = dict(id=f"{i:032x}")
+        return [dict(id=f"{i}-text", kind="text", role="assistant", ts=ts, text=f"Message {i}", step_boundary=True),
+                dict(id=f"{i}-call", kind="tool", role="assistant", ts=ts, text="Read",
+                     step=dict(step, phase="call", tool="Read", started=ts)),
+                dict(id=f"{i}-result", kind="tool_result", role="assistant", ts=ts, text="Tool result · completed",
+                     step=dict(step, phase="result", ended=ts, status="done"))]
+
+    page = dict(ok=True, provider="claude", mode="cursor", before="f:0", after="f:120", has_older=False,
+                has_newer=False, events=[event for i in range(60) for event in turn(i)])
+    js("window.farPage=" + json.dumps(page))
+    js("""OrreryConversationSource.Source.prototype.read=async()=>farPage;
+        openFixtureAgent('Example');finishAgentAttach('Example',1);conversationView.open()""")
+    cards = "document.querySelectorAll('.conversation-events>.conversation-steps"
+    wait(cards + ".conversation-far').length>20")
+    wait_reading_layout(js, timeout=5)
+    js("""window.drawn=0;new MutationObserver(changes=>{
+          drawn+=changes.filter(change=>/conversation-far/.test(change.oldValue)).length;
+        }).observe(document.querySelector('.conversation-events'),{subtree:true,attributeFilter:['class'],attributeOldValue:true})""")
+    js("farPage.events.push(..." + json.dumps(turn(60)) + ");conversationView.refresh()")
+    wait(cards + "').length===61")
+    js("new Promise(done=>setTimeout(done,600))")
+    assert js("drawn") == 0
+    height = "document.querySelector('.conversation-scroll').scrollHeight"
+    skipping = js(height)
+    js("""window.drawAll=document.createElement('style');
+        drawAll.textContent='.conversation-events>*{content-visibility:visible!important}';document.head.append(drawAll)""")
+    assert js(height) == skipping
