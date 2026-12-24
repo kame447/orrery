@@ -432,3 +432,51 @@ def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monke
         emit({generation:generation(),finished:true});await settle();
         assert.deepEqual([submitted,promptInput.value],""" + json.dumps(left) + """);
     """)
+
+
+@pytest.mark.parametrize('busy', ['promptBusy', 'promptFiles.pending'])
+def test_words_said_while_a_prompt_is_on_its_way_stay_with_their_agent(busy):
+    run("busy", f"""
+      click('Dict');{busy}=true;say(20);{busy}=false;front='SunnyEuler';
+      emit({{generation:generation(),text:'Keep this'}});enter();emit({{generation:generation(),finished:true}});
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
+    """)
+
+
+# Words for two agents in one editor. "Here" is SunnyEuler, where Enter is pressed.
+HERE = "front='SunnyEuler';"
+THERE = "front='QuietCurie';"
+DICTATE = "click('Dict');%s say(10);emit({generation:generation(),text:'%s'});emit({generation:generation(),finished:true});"
+CONVERSE = "click('Talk');emit({tts:'ready',epoch:generation()});"
+RETURNED = """%s say();quiet();events=recognize('%s');quiet(5);
+      agents[front].running=false;events.forEach(emit);await settle();agents[front].running=true;"""
+
+
+@pytest.mark.parametrize('words, sent', [
+    (DICTATE % (HERE, 'Mine.') + CONVERSE + RETURNED % (THERE, 'Yours.'), False),
+    (DICTATE % (THERE, 'Yours.') + CONVERSE + RETURNED % (HERE, 'Mine.'), False),
+    (RETURNED % (THERE, 'Yours.') + RETURNED % (HERE, 'Mine.'), False),
+    (DICTATE % (THERE, 'Yours.') + DICTATE % (HERE, 'Mine.'), False),
+    (DICTATE % (HERE, 'Mine.') + THERE + "say(10);" + HERE + """enter();
+      emit({generation:generation(),text:'Yours.'});emit({generation:generation(),finished:true});""", False),
+    # Said to one agent only, however often it comes back.
+    (RETURNED % (HERE, 'Mine.') + RETURNED % (HERE, 'More.'), True),
+    (DICTATE % (HERE, 'Mine.') + CONVERSE + RETURNED % (HERE, 'More.'), True),
+], ids=['returned over dictated', 'returned over dictated there', 'returned from both', 'dictated at both',
+        'still recognized at Enter', 'returned twice', 'returned over dictated, same agent'])
+def test_words_for_two_agents_wait_for_a_choice(monkeypatch, words, sent):
+    monkeypatch.setattr(sys.modules[__name__], 'HARNESS', HARNESS.replace(
+        'global.addEventListener=()=>{};', 'const on={};global.addEventListener=(type,cb)=>{on[type]=cb};'))
+    run("mixed", "let events;" + words + HERE + """
+      const both=promptInput.value;
+      assert.equal(both.split('.').length,3,both);
+      enter();enter();
+      if(""" + json.dumps(not sent) + """){
+        assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],both,false]);
+        assert.equal(get('promptVoiceRefusalMsg').textContent,'Not sent. You switched agents after speaking. To send to SunnyEuler, click the text box, then press Enter.');
+        // At the other agent too, until the person chooses.
+        front='QuietCurie';enter();assert.deepEqual(submitted,[]);
+        front='SunnyEuler';on.pointerdown({target:promptInput});enter();
+      }
+      assert.deepEqual([submitted[0],get('promptVoiceRefusal').hidden],[['SunnyEuler',both],true]);
+    """)

@@ -120,7 +120,7 @@ const context = vm.createContext({
   readerId: 'fixture', agent: 'Fixture', pollMs: 4000, liveKey: 'live',
   preview: null, renderEvent: null,
   endOp: noop, opsActive: () => false, paintStatus: noop, getContext: noop,
-  nearBottom: () => true, anchor: () => null, restoreAnchor: noop,
+  nearBottom: () => true, followEnd: noop, anchor: () => null, restoreAnchor: noop,
   readingPosition: () => null, storedReading: () => null,
   assistantText: event => event.role === 'assistant',
   saveTables: noop, restoreTables: noop, trim: () => false, regroupTools: noop,

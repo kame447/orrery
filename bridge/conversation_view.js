@@ -238,64 +238,20 @@
         }
       },
     });
-    const replyButton=document.createElement('button');replyButton.type='button';
-    replyButton.className='oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text conversation-selection-reply';
-    replyButton.innerHTML=(root.OrreryIcons?.markup('reply')||'')+'<span>Reply with reference</span>';replyButton.hidden=true;panel.append(replyButton);
-    let selectedPassage=null,selectionFrame=0;
-    function hideSelection(){replyButton.hidden=true;selectedPassage=null;}
-    function reference(event,text,kind,beforeFocus){
+    function reference(event,text,kind,beforeFocus,extra={}){
       const key=contextKey,signature=JSON.stringify(event),owner=agent;
-      const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,
+      const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,...extra,
         sourceName:kind==='text'?referenceSourceName(owner):owner,
         isCurrent:()=>fingerprint(getContext()||{})===key&&(!events.has(event.id)||JSON.stringify(events.get(event.id))===signature)};
       return onReference?.(value,()=>{
-        hideSelection();onActivate();beforeFocus();
+        onActivate();beforeFocus();
       })===true;
     }
-    function selection(){
-      selectionFrame=0;
-      if(!onReference||!opened||!presented||document.hidden)return hideSelection();
-      const selected=root.getSelection();
-      if(!selected||selected.isCollapsed||selected.rangeCount!==1)return hideSelection();
-      const range=selected.getRangeAt(0),element=node=>node.nodeType===1?node:node.parentElement;
-      const start=element(range.startContainer),end=element(range.endContainer);
-      const article=start?.closest('.conversation-event'),text=start?.closest('.conversation-text');
-      if(!article||!eventsEl.contains(article)||!text?.contains(range.endContainer)||end?.closest('.conversation-event')!==article)return hideSelection();
-      const event=events.get(article.dataset.eventId),value=selected.toString().trim();
-      if(!event||!value||value.length>8192)return hideSelection();
-      const bounds=range.getBoundingClientRect(),viewport=scroll.getBoundingClientRect(),box=panel.getBoundingClientRect();
-      if(bounds.bottom<viewport.top||bounds.top>viewport.bottom)return hideSelection();
-      selectedPassage={event,text:value};replyButton.hidden=false;
-      const width=replyButton.offsetWidth,height=replyButton.offsetHeight;
-      replyButton.style.left=Math.max(8,Math.min(bounds.left-box.left,box.width-width-8))+'px';
-      const below=bounds.bottom-box.top+6;
-      replyButton.style.top=Math.max(8,Math.min(below,viewport.bottom-box.top-height-6))+'px';
-    }
-    let selectionTop=0;
-    function planSelection(event){
-      if(!onReference||!opened||!presented)return;
-      cancelAnimationFrame(selectionFrame);
-      // The composer caret fires selectionchange too.
-      if(event.type==='selectionchange'&&document.activeElement?.id==='promptInput'){
-        selectionFrame=0;
-        if(!replyButton.hidden)hideSelection();
-        return;
-      }
-      selectionFrame=requestAnimationFrame(()=>{selectionTop=scroll.scrollTop;selection();});
-    }
-    listen(document,'selectionchange',planSelection);listen(panel,'pointerup',planSelection);listen(panel,'keyup',planSelection);
-    // Restoring the reading position may move by a fraction of a pixel; that must not take the
-    // selection keys away. A scroll by the reader moves further and still does.
-    listen(scroll,'scroll',()=>{if(Math.abs(scroll.scrollTop-selectionTop)>1)hideSelection();},{passive:true});
-    listen(replyButton,'pointerdown',event=>{event.preventDefault();event.stopPropagation();});
-    listen(replyButton,'click',event=>{
-      event.stopPropagation();clearTimeout(jumpTimer);
-      // On a slow page the press can come before the frame that reads the end of the selection.
-      // A press that cleared the selection still quotes the passage read before it.
-      if(selectionFrame&&root.getSelection()?.isCollapsed===false){cancelAnimationFrame(selectionFrame);selection();}
-      const selected=selectedPassage;
-      if(selected)reference(selected.event,selected.text,'text',()=>root.getSelection()?.removeAllRanges());
-    });
+    const quotes=root.OrreryQuoteBox.mount({panel,scroll,key:()=>contextKey,
+      ready:()=>Boolean(onReference)&&opened&&presented&&!document.hidden&&fingerprint(getContext()||{})===contextKey,
+      message:id=>events.get(id),row:id=>referenceRow(id),quote:(event,text,extra)=>reference(event,text,'text',()=>{},extra),
+      reveal(move){userScroll();userScrolling=false;move();position();remember(true);}});
+    listeners.push(quotes.dispose);
     // Whole-reply Copy: a row only holds a plain button. One set of listeners serves every row, and
     // the button gets the code Copy's face when it is first pointed at or focused.
     const replyCopy=event=>event.target.closest?.('.conversation-reply-copy');
@@ -463,10 +419,18 @@
       if(!(opened&&presented))return;
       if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
       if(tailReleased)return;
-      const top=scroll.scrollTop;
+      // The room is taken away to measure. Keep the scroll range meanwhile: cut
+      // short it moves a reader near the end, and putting them back would undo
+      // what they have scrolled since.
+      const spare=tailRoom.hidden?0:tailRoom.offsetHeight+8;
+      if(spare)scroll.style.paddingBottom=parseFloat(getComputedStyle(scroll).paddingBottom)+spare+'px';
+      measureTail(current,spare);
+      if(spare)scroll.style.paddingBottom='';
+    }
+    function measureTail(current,spare){
       tailRoom.hidden=true;
       const row=current.running===true&&!paused?rawRows().findLast(child=>!child.hidden):null;
-      if(!row||scroll.scrollHeight<=scroll.clientHeight){heldTail=null;return;}
+      if(!row||scroll.scrollHeight-spare<=scroll.clientHeight){heldTail=null;return;}
       // The bottom padding grows while the Latest button shows; it is not content.
       const below=from=>scroll.scrollHeight-parseFloat(getComputedStyle(scroll).paddingBottom)-
         scroll.scrollTop+scroll.getBoundingClientRect().top-from.getBoundingClientRect().top;
@@ -483,7 +447,6 @@
         }
       }
       heldTail={row,height:below(row)};
-      scroll.scrollTop=top;
       if(tailRoom.hidden)stopTailRelease();else scheduleTailRelease(current);
     }
     function paintTail(current){
@@ -525,15 +488,24 @@
       activityTime.textContent=elapsed?'· '+elapsed:'';
       if(maintainPosition&&opened&&presented){
         reserveTail(current);
-        if(atBottom)scroll.scrollTop=scroll.scrollHeight;
+        if(atBottom)followEnd();
         position();if(atBottom)remember(true);
       }
     }
     function changeTail(change,follow=true){
       const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
-      if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
+      if(atBottom)followEnd();else restoreAnchor(saved,top);
       position();remember(true);
+    }
+    // A picture can arrive higher up in the same long reply: hold the text being
+    // read, not only the top of its row.
+    function changePictures(change){
+      const text=nearBottom(true)?null:textAtTop();
+      changeTail(change);
+      const now=text?.range.getBoundingClientRect();
+      const moved=now?.height?Math.round(now.top-scroll.getBoundingClientRect().top-text.top):0;
+      if(moved){scroll.scrollTop+=moved;position();remember(true);}
     }
     function paintLiveText(current=getContext()||{}){
       const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
@@ -1209,9 +1181,9 @@
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
-    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changePictures,
       capturePdfEditOwner,pdfSpeech,openPdfUrl:openExternalUrl,conversationKey:()=>contextKey,
-      canStagePdfRegions:()=>canStagePdfRegions(agent),
+      canStagePdfRegions:()=>canStagePdfRegions(agent),quoteFile:quotes.showFile,
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
       onDocumentReference:onReference?(value,clearSelection,options)=>{
         const owner=agent,key=contextKey,pdfViewIsCurrent=options?.pdfViewIsCurrent;
@@ -1508,15 +1480,24 @@
       return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
         (!userScrolling||performance.now()-lastUserScrollAt>=300);
     }
-    function nearBottom(keepFollow=false){return (keepFollow&&followingTail())||scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    // The space under the last row: with no more than this below the view, that row is still whole.
+    const END_SPACE=18;
+    let leftEnd=false,movedUpAt=-Infinity,restGap=0;
+    const endGap=()=>Math.max(0,scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop);
+    // Scrolling up leaves the end, even when the reader stops close to it.
+    function nearBottom(keepFollow=false){
+      if(keepFollow&&followingTail())return true;
+      const gap=endGap();restGap=Math.min(restGap,gap);
+      return gap<=1||gap<45&&!leftEnd&&performance.now()-movedUpAt>=300;
+    }
+    // Follow what is added at the end; do not move a reader who rests a few pixels above it.
+    function followEnd(){if(endGap()>restGap+1)scroll.scrollTop=scroll.scrollHeight;}
     function pinFollowingTail(){
-      if(!opened||!presented||!followingTail())return;
-      const height=scroll.scrollHeight;
-      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
-      scroll.scrollTop=height;position();
+      if(!opened||!presented||!followingTail()||endGap()<=restGap+1)return;
+      followEnd();position();
     }
     function position(){
-      const atBottom=nearBottom()||motion?.followingReply();
+      const atBottom=endGap()<45||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
@@ -1578,7 +1559,7 @@
     function clear({keepSubmissions=false,keepReading=true}={}){
       pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
       stopTailRelease();
-      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -1734,6 +1715,12 @@
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
+      const text=textAtTop(recordedOnly);if(!text)return;
+      return lastPosition={id:rowKey(text.article),offset:text.offset,atTextEnd:text.atTextEnd,top:text.top,bottom:false,
+        eventId:text.article.dataset.eventId};
+    }
+    // The first character in view, and how far below the top of the view it is.
+    function textAtTop(recordedOnly=false){
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
       const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
@@ -1753,9 +1740,7 @@
       }
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
-      const r=range.getBoundingClientRect();
-      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
-        eventId:article.dataset.eventId};
+      return {article,offset,atTextEnd:local===node.length,range,top:range.getBoundingClientRect().top-top};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
@@ -1796,7 +1781,7 @@
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(!initial&&nearBottom()){followEnd();remember(true);return;}
       if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
@@ -2113,15 +2098,16 @@
         const jumpLabel='Show this message in its terminal';
         target.setAttribute('aria-label',human?'You · '+jumpLabel:jumpLabel);
         target.title=human?'You · '+jumpLabel:'Click to find this message in the terminal';
+        const selected=e=>!root.getSelection()?.isCollapsed||root.OrreryQuoteBox.holds(document,e);
         let press=null;
-        target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:!root.getSelection()?.isCollapsed};});
+        target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:selected(e)};});
         target.addEventListener('click',e=>{
           clearTimeout(jumpTimer);
-          if(e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||!root.getSelection()?.isCollapsed)return;
+          if(e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||selected())return;
           if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>5)return;
           const token=generation;
           // Give double click and drag selection their native copy behaviour.
-          jumpTimer=setTimeout(()=>{if(token===generation&&opened&&root.getSelection()?.isCollapsed)jump(event);},600);
+          jumpTimer=setTimeout(()=>{if(token===generation&&opened&&!selected())jump(event);},600);
         });
         target.addEventListener('keydown',e=>{if(e.target.closest('button,a')){clearTimeout(jumpTimer);return;}if(!['Enter',' '].includes(e.key)||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;e.preventDefault();e.stopPropagation();clearTimeout(jumpTimer);if(root.getSelection()?.isCollapsed)jump(event);});
       }
@@ -2502,7 +2488,7 @@
         const tail=fresh?snapshot.findLastIndex(event=>previousRecord(event)):-1;
         const selected=root.getSelection();
         const followReplies=replySince!==null&&direction==='newer'&&atBottom&&mode===previousMode&&
-          (!fresh||tail>=0||!events.size)&&!(selected&&!selected.isCollapsed&&eventsEl.contains(selected.anchorNode));
+          (!fresh||tail>=0||!events.size)&&!(selected&&!selected.isCollapsed&&eventsEl.contains(selected.anchorNode))&&!root.OrreryQuoteBox?.holds(eventsEl);
         const arrivals=followReplies?new Set((fresh?snapshot.slice(tail+1):additions)
           .filter(event=>Date.parse(event.ts)>=replySince)):null;
         const arrivingIds=direction==='newer'&&atBottom?new Set(additions.map(event=>event.id)):null;
@@ -2647,7 +2633,9 @@
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
-          if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
+          if(!motion?.keepReplyInView(oldEventsHeight)){
+            if(direction==='initial')scroll.scrollTop=scroll.scrollHeight;else followEnd();
+          }
           if(savedPosition&&direction==='initial'){
             pendingPosition=null;storeReading(null);
             const target=findReadingEvent(incoming,savedPosition);
@@ -2725,7 +2713,7 @@
     }
     function readContext(current,op=null){
       const key=fingerprint(current),sameBinding=key===contextKey,name=String(current.name||''),sameAgent=name===agent;
-      stop();last={...initialPoll};agent=name;contextKey=key;
+      stop();last={...initialPoll};quotes.drop();agent=name;contextKey=key;
       clear({keepSubmissions:sameBinding,keepReading:sameAgent});boundContext={...current};
       pinRequest=null;void refreshPdfPin(true);
       paintActivity(current);
@@ -2742,8 +2730,7 @@
     function close({focus=true}={}){
       if(!opened)return;
       if(presented)onTerminalReveal?.(getContext(),panel);
-      hideSelection();
-      stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
+      quotes.drop();stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
       screen.style.removeProperty('--conversation-viewport-height');screen.style.removeProperty('--conversation-viewport-top');
       toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true,keepReading:false});onState();onCoverageChange?.();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
       if(focus&&target&&!target.hidden&&target.getClientRects().length)target.focus();
@@ -2870,7 +2857,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(event){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();if(event?.deltaY<0)movedUpAt=lastUserScrollAt;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -2879,10 +2866,14 @@
       // Collapsing content can clamp the viewport to the end without the
       // reader moving downward. Keep that retained window paused.
       const movedDown=top>previousScrollTop&&height>=previousScrollHeight;
+      const movedUp=top<previousScrollTop&&height>=previousScrollHeight;
       previousScrollTop=top;previousScrollHeight=height;
       if(!presented)return;
       position();
       if(userScrolling){
+        const gap=restGap=endGap();
+        if(gap<=END_SPACE||gap>=45)leftEnd=false;
+        if(movedUp){movedUpAt=performance.now();leftEnd=gap>END_SPACE&&gap<45;}
         remember();
         if(opened&&enabled&&paused&&movedDown&&nearBottom())resumePaused();
       }
@@ -2910,7 +2901,7 @@
     preference();paintControls();
     return Object.freeze({open,close,relocate,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
-      dispose(){releaseFarRows();cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
+      dispose(){releaseFarRows();stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
   function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',initialOpen=()=>undefined,...options}){
     const screen=document.querySelector('.screen'),toggle=document.getElementById('conversationToggle');
