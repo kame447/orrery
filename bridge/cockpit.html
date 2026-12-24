@@ -18068,9 +18068,9 @@ function watchLateDelivery(attempt,draft,entries,sentOnly){
     else clearSentDraft(draft);
   };
 }
-// Comments on quoted passages can go out without a message.
+// Comments on quoted passages and files can go out without a message.
 function commentsOnly(){
-  return !promptInput.value.trim()&&!promptFiles.entries.length&&readerReply?.hasComment===true;
+  return !promptInput.value.trim()&&!promptFiles.entries.length&&(readerReply?.hasComment===true||documentNotesReady(readerReply?.document));
 }
 // A reference written by compose('') goes before the text. With no text it ends at the last comment.
 function withReference(prefix,text){
@@ -19769,7 +19769,7 @@ function sendPrompt(opts={}){
   const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
   if(!draft.trim()&&!entries.length&&!bare){
     if(!documentNotes)return;
-    if(!opts.fromSendButton||!documentNotesReady(documentQuote)){
+    if(!opts.fromSendButton&&!opts.fromEnter||!documentNotesReady(documentQuote)){
       showToast('Add an instruction to every note and choose Send, or type a message.',true);return;
     }
   }
@@ -19865,7 +19865,7 @@ function sendPrompt(opts={}){
   if(documentQuote&&!(documentNotes?desktopDocumentPlan:OrreryConversationDocument.formatQuote(documentQuote,draft))){
     showToast('The quote and input do not fit. Draft kept.',true);return;
   }
-  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton||wantsSteer||opts.delivery)){
+  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton&&!opts.fromEnter||wantsSteer||opts.delivery)){
     showToast(desktopDocumentPlan.mode==='attachment'?'Choose Send to share these notes as one text file.':
       'Choose Send for these notes.',true);return;
   }
@@ -19898,7 +19898,9 @@ function sendPrompt(opts={}){
         mixed||addressedMixed)+value);
     };
     const sendLocal=options=>sendPreparedPrompt(records,draft,makeCompose([]),stillValid,entries,Boolean(names.length),
-      documentQuote,steerTarget,{...options,desktopDocumentPlan,pdfRegionPreflight,fromDocumentNoteButton:opts.fromSendButton===true});
+      documentQuote,steerTarget,{...options,desktopDocumentPlan,pdfRegionPreflight,
+        // Enter counts as the button, except for the notes of a PDF.
+        fromDocumentNoteButton:opts.fromSendButton===true||!pdfRegionPreflight&&opts.fromEnter===true});
     if(mixed){
       const remoteDrafts=new Map();
       if(mode==='visible'){

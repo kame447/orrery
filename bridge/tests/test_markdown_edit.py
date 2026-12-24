@@ -1,4 +1,5 @@
 """Edit on a Markdown file: beside the conversation like a PDF, comments on passages, one send."""
+import base64
 import json
 
 import pytest
@@ -97,29 +98,76 @@ def test_comments_are_sent_together_and_the_file_stays_open(note):
     assert beside(js) and js(f"{VIEW}.scrollTop") == top
 
 
+def test_enter_sends_comments_without_a_message(note):
+    js, wait, client = note
+    js(f"{EDIT}.click()")
+    select(js, WORDS[3])
+    wait("Boolean(document.activeElement?.closest('.conversation-pdf-region-editor'))")
+    client.call('Input.insertText', text='shorter')
+    def enter(repeat=False):
+        client.call('Input.dispatchKeyEvent', type='rawKeyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13, autoRepeat=repeat)
+    # The Enter that adds the comment, still held down, does not send it.
+    enter()
+    wait('document.activeElement===promptInput')
+    enter(repeat=True)
+    js('new Promise(done=>setTimeout(done,200))')
+    assert js('edit.sends') == 0 and js("readerReply.document.quotes.length") == 1
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', windowsVirtualKeyCode=13)
+    enter()
+    wait('edit.sends===1&&!promptBusy')
+    sent = js("packets.filter(p=>p.type==='submit-prompt').at(-1).data")
+    assert WORDS[3] in sent and 'shorter' in sent and beside(js)
+
+
+def add_many(js):
+    """120 comments on 60 paragraphs, each written in the box that a selection opens."""
+    js("""(async()=>{
+      const frames=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const lines=[...document.querySelectorAll('.conversation-preview-markdown p')].slice(0,60);
+      for(let n=0;n<120;n++){
+        const text=lines[n%60].firstChild,range=document.createRange();
+        document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+        range.setStart(text,n<60?0:20);range.setEnd(text,n<60?19:60);getSelection().removeAllRanges();getSelection().addRange(range);
+        document.body.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));
+        await frames();
+        const box=document.querySelector('.conversation-pdf-region-editor');
+        box.querySelector('textarea').value='comment '+n;box.querySelector('.conversation-pdf-region-add').click();
+      }
+    })()""")
+    assert js("readerReply.document.quotes.length") == 120
+
+
+def all_arrived(js, sent):
+    assert [comment for _, _, comment in sent] == [f'comment {n}' for n in range(120)]
+    assert sent[5][1] == WORDS[5][:19].strip() and sent[65][1] == WORDS[5][20:60].strip()
+    # Nothing of this send is left to dismiss.
+    assert js("promptUnconfirmed.hidden&&document.querySelector('.conversation-submission[data-state=unconfirmed]')===null") and beside(js)
+
+
 def test_more_than_a_hundred_comments_go_in_one_send(note):
     js, wait, client = note
     js(f"{EDIT}.click()")
     for turn in (1, 2):
-        js("""(async()=>{
-          const frames=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-          const lines=[...document.querySelectorAll('.conversation-preview-markdown p')].slice(0,60);
-          for(let n=0;n<120;n++){
-            const text=lines[n%60].firstChild,range=document.createRange();
-            document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
-            range.setStart(text,n<60?0:20);range.setEnd(text,n<60?19:60);getSelection().removeAllRanges();getSelection().addRange(range);
-            document.body.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));
-            await frames();
-            const box=document.querySelector('.conversation-pdf-region-editor');
-            box.querySelector('textarea').value='comment '+n;box.querySelector('.conversation-pdf-region-add').click();
-          }
-        })()""")
-        assert js("readerReply.document.quotes.length") == 120
-        sent = notes_in(send(js, wait, turn))
-        assert [comment for _, _, comment in sent] == [f'comment {n}' for n in range(120)]
-        assert sent[5][1] == WORDS[5][:19].strip() and sent[65][1] == WORDS[5][20:60].strip()
-        # Nothing of this send is left to dismiss.
-        assert js("promptUnconfirmed.hidden&&document.querySelector('.conversation-submission[data-state=unconfirmed]')===null") and beside(js)
+        add_many(js)
+        all_arrived(js, notes_in(send(js, wait, turn)))
+
+
+@pytest.mark.parametrize('message', ['', 'Please do these.'], ids=['comments-only', 'with-a-message'])
+def test_enter_sends_more_than_a_hundred_comments_once(note, message):
+    js, wait, client = note
+    js(f"{EDIT}.click()")
+    add_many(js)
+    js(f"promptInput.focus();promptInput.value={json.dumps(message)};promptInput.dispatchEvent(new Event('input',{{bubbles:true}}))")
+    wait('!promptSendBtn.disabled')
+    for repeat in (False, True, True):   # Enter, held down.
+        client.call('Input.dispatchKeyEvent', type='rawKeyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13, autoRepeat=repeat)
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', windowsVirtualKeyCode=13)
+    wait('edit.sends===1&&!promptBusy')
+    js('new Promise(done=>setTimeout(done,300))')
+    assert js("[edit.sends,edit.uploads.length,packets.filter(p=>p.type==='submit-prompt').length]") == [1, 1, 1]
+    text = base64.b64decode(js('edit.uploads.at(-1).data')).decode()
+    all_arrived(js, notes_in(text.split('\n')))
+    assert message in text and js("promptInput.value===''&&!readerReply.hasReference")
 
 
 def test_without_edit_a_send_closes_the_file_as_before(note):

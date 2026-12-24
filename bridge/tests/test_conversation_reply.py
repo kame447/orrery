@@ -763,10 +763,10 @@ def test_long_notes_without_comments_leave_as_one_file_with_a_message(cockpit):
             assert js("document.querySelector('.conversation-note-delivery').textContent")=='Quote shortened'
     js("promptInput.value='Check these';promptInput.dispatchEvent(new Event('input'))")
     assert 'one text file' in js("document.querySelector('.conversation-note-delivery').textContent")
-    js('sendPrompt({fromEnter:true})')
-    assert 'Choose Send' in js('toastEl.textContent') and not js("packets.some(p=>p.type==='submit-prompt')")
-    js('promptSendBtn.click()')
+    # Enter sends them as the button does, once.
+    js('sendPrompt({fromEnter:true});sendPrompt({fromEnter:true})')
     wait("!promptBusy && packets.filter(p=>p.type==='submit-prompt').length===1")
+    assert js('documentUploads.length')==1
     notes=base64.b64decode(js('documentUploads[0].data')).decode()
     assert notes.count(words)==2 and 'Instruction' not in notes and notes.endswith('Reply: "Check these"\n')
 
