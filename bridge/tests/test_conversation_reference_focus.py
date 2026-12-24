@@ -96,6 +96,9 @@ def test_reference_moves_caret_to_end_of_the_correct_composer(cockpit, entry):
 
 def test_stale_reference_keeps_focus_and_selection(cockpit):
     js, wait, client = prepare(cockpit, [message('source', 'Use the exact number.')])
+    # The agent list is read again every 3 s. Once it names the new file, the conversation starts over
+    # and the selection goes with it: hold the list while this looks at the time before that.
+    js("window.fetch=(url,...args)=>String(url).startsWith('/telemetry/agents')?new Promise(()=>{}):originalFetch(url,...args)")
     js("document.querySelector('.conversation-scroll').focus()")
     js("window.beforeFocus=document.activeElement;currentAgents[0].transcript_path='/fixture/replaced.jsonl'")
     select_passage(js, wait, '[data-event-id=source] .conversation-text', opens=False)
