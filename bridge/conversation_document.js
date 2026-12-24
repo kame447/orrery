@@ -151,7 +151,7 @@
     note.title='Add document note';note.setAttribute('aria-label',note.title);note.textContent='Add note';
     host.append(button,note);button.hidden=note.hidden=true;
     let selected=null,frame=0;
-    function hide(){selected=null;button.hidden=note.hidden=true;view.classList.remove('has-document-quote');}
+    function hide(){selected=null;button.hidden=note.hidden=true;}
     function inspect(){
       frame=0;
       const selection=root.getSelection();
@@ -165,7 +165,7 @@
         if(!item.contains(range.startContainer)&&!(item.compareDocumentPosition(range.startContainer)&Node.DOCUMENT_POSITION_FOLLOWING))break;
         heading=item.textContent.trim();
       }
-      selected={path,heading,text};button.hidden=false;note.hidden=!canNote();view.classList.add('has-document-quote');
+      selected={path,heading,text};button.hidden=false;note.hidden=!canNote();
       const line=[...range.getClientRects()].find(rect=>rect.height&&rect.bottom>area.top)||bounds;
       const controlHeight=button.offsetHeight+(note.hidden?0:4+note.offsetHeight);
       const top=Math.max(area.top,Math.min(line.top-4,area.bottom-controlHeight));
@@ -183,8 +183,8 @@
           }
         }
       }else nextTo=gutter;
-      // Keep the control alongside the selected line. The reserved gutter
-      // keeps it clear when the line has no room after the text.
+      // Keep the control alongside the selected line, or at the right edge
+      // when the line has no room after the text. The text does not move.
       button.style.left=note.style.left=Math.round(Math.min(gutter,nextTo))+'px';button.style.top=Math.round(top)+'px';
       note.style.top=Math.round(top+button.offsetHeight+4)+'px';
     }
@@ -202,7 +202,7 @@
     root.addEventListener('resize',plan,{signal});
     root.visualViewport?.addEventListener('resize',plan,{signal});
     signal.addEventListener('abort',()=>{
-      root.cancelAnimationFrame(frame);button.remove();note.remove();view.classList.remove('has-document-quote');
+      root.cancelAnimationFrame(frame);button.remove();note.remove();
     },{once:true});
   }
 
