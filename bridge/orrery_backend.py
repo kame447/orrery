@@ -334,6 +334,7 @@ PROXY_ROUTES = {
     "/telemetry/suggest-name": ("/api/suggest-name", ("scientist", "choices")),
     "/telemetry/spawn-status": ("/api/spawn-status", ("name", "attempt_id", "mail_instance_id", "mail_agent_id")),
     "/telemetry/peer-snapshot": ("/api/peer-snapshot", ()),
+    "/telemetry/mail/delivery": ("/api/mail/terminal-delivery", ("of",)),
 }
 PEER_RELAY_PREFIX = "/telemetry/peer-relay/"
 PEER_RELAY_MACHINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
@@ -2889,6 +2890,8 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
         for key in allowed
         if key in request.query and request.query[key]
     }
+    if "of" in kept:  # one "recipient:message id" per Mail
+        kept["of"] = request.query.getall("of")
     live_roster = request.path == "/telemetry/agents" and kept.get("scope") == "live"
     action_check = live_roster and request.headers.get("X-Orrery-Action-Check") == "1"
     conditional = (live_roster and not action_check
@@ -2904,7 +2907,7 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
 
     url = DASHBOARD_URL + dash_path
     if kept:
-        url += "?" + urlencode(kept)
+        url += "?" + urlencode(kept, doseq=True)
 
     http_session = request.app[HTTP_SESSION_KEY]
     headers = {"Cache-Control": "no-store"}
@@ -7215,7 +7218,7 @@ async def json_writes_only(request: web.Request, handler):
 PUBLIC_FILES = {"/" + name: name for name in (
     "voice_ui.js", "voice_worklet.js",
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
-    "planetarium_replay.js", "planetarium_replay.css", "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
+    "planetarium_replay.js", "planetarium_replay.css", "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "mail_delivery.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
     "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
@@ -7224,7 +7227,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "machine_resources.js", "machine_resources.css",
     "local_inference.js", "local_inference.css",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
-    "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
+    "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_delivery.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
@@ -7476,6 +7479,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_post("/telemetry/browser-prefs", proxy_browser_prefs)
     app.router.add_get("/telemetry/mail/recent", serve_mail_recent)
     app.router.add_get("/telemetry/mail/message", serve_mail_message)
+    app.router.add_get("/telemetry/mail/delivery", proxy_dashboard)
     app.router.add_get("/telemetry/mail/thread", serve_mail_thread)
     app.router.add_get("/telemetry/mail/node-history", proxy_mail_node_history, allow_head=False)
     app.router.add_get("/telemetry/portrait", serve_portrait)
