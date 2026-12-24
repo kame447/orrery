@@ -57,7 +57,7 @@ def pdf_edit(cockpit):
         act_state:'wait',history_binding:'bound',transcript_path:'/fixture/one.jsonl'};
       liveRosterAgents=[agent];currentAgents=[agent];
       sessionGroups.get('ReviewFixture').incarnation='b'.repeat(32);
-      window.edit={requests:[],uploads:[],sends:0};
+      window.edit={requests:[],uploads:[],sends:0,agent};
       const prior=window.fetch;
       window.fetch=(input,options)=>{
         const url=new URL(typeof input==='string'?input:input.url,location.href);
