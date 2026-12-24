@@ -229,8 +229,9 @@
     const top=above>=clip.top?above:below+height<=clip.bottom?below:Math.max(clip.top,clip.bottom-height);
     return {left,top};
   }
-  /* `fill` shows every page in the Edit view; otherwise the button opens the pages below the form. */
-  function mount({form,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,readerMissing=()=>false,fill=false,draftKey=null,location=null,openUrl=null}={}){
+  /* `fill` shows every page in the Edit view; otherwise the button opens the pages below the form.
+     With it, `beside` holds the views of the PDF, and `move` turns the browser's own view to a page. */
+  function mount({form,beside=null,move=null,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,readerMissing=()=>false,fill=false,draftKey=null,location=null,openUrl=null}={}){
     if(regionSendReady!==true||!form?.ownerDocument||typeof source?.pathRequest!=='function'||
        typeof getPage!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
     const grant=grantOf(note);
@@ -272,7 +273,7 @@
     scroller.append(sheet);
     const frame=el('div','conversation-pdf-region-body'),thumbs=el('div','conversation-pdf-region-thumbs');
     thumbs.setAttribute('role','group');thumbs.setAttribute('aria-label','Page thumbnails');thumbs.hidden=true;
-    frame.append(thumbs,scroller);section.append(status,frame,popup);
+    frame.append(scroller);section.append(status,frame,popup);
     const list=icon('conversation-pdf-region-key','rows','Page thumbnails'),search=icon('conversation-pdf-region-key','search','Find in PDF');
     const finder=el('div','conversation-pdf-region-find'),query=el('input','conversation-reply-edit'),found=el('span','conversation-pdf-region-found-count');
     const previous=icon('conversation-pdf-region-key','chevron-up','Previous match'),next=icon('conversation-pdf-region-key','chevron-down','Next match');
@@ -280,14 +281,16 @@
     list.setAttribute('aria-pressed','false');finder.hidden=true;finder.setAttribute('role','search');
     query.type='text';query.placeholder='Find in PDF';query.maxLength=200;query.setAttribute('aria-label','Find in PDF');found.setAttribute('role','status');
     finder.append(query,found,previous,next,unfind);
-    // Edit has no tool row: the page number and the scale float over the page.
-    let float=null;
+    // Edit has no tool row: the page number and the scale float over the page. The
+    // thumbnails and their key stand beside every view of the PDF, the browser's own too.
+    const float=el('div','conversation-pdf-region-float');
     if(fill){
-      float=el('div','conversation-pdf-region-float');tools.classList.add('conversation-pdf-region-scale');
-      tools.append(smaller,fit,larger);if(pager)float.append(pager);float.append(tools);
-      float.hidden=true;section.append(float);
-      const more=el('div','conversation-pdf-region-tools');more.append(list,search);float.prepend(more);
-      section.append(finder);
+      tools.classList.add('conversation-pdf-region-scale');tools.append(smaller,fit,larger);
+      const more=el('div','conversation-pdf-region-tools');more.append(list,search);
+      float.append(more);if(pager)float.append(pager);float.append(tools);
+      section.append(finder);beside.prepend(thumbs);beside.append(float);
+      for(const node of [thumbs,float])for(const type of ['pointerdown','mousedown','keydown','keyup'])
+        node.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
     }else{tools.append(smaller,larger,fit,exit);form.append(select);section.prepend(tools);}
     form.append(section);
     const layout=new root.AbortController();
@@ -475,13 +478,18 @@
       }
       loadNear();
     },{root:scroller,rootMargin:'100% 0px'}):null;
-    let showing=null;
+    let showing=null,going=0,settled=false;
+    // Search, page number and scale belong to these pages and show with them.
+    function paintKeys(){
+      if(!fill)return;
+      search.hidden=tools.hidden=section.hidden||!pageViews.length;if(pager)pager.hidden=tools.hidden;
+    }
     function clear(){
       // The next show() reads again instead of repeating this answer.
-      keepDraft();serial++;request?.abort();request=showing=null;saving=false;
-      resetSelection();scroller.hidden=true;if(float)float.hidden=true;observer?.disconnect();near.clear();loading.clear();
+      keepDraft();serial++;request?.abort();request=showing=null;saving=settled=false;
+      resetSelection();scroller.hidden=true;observer?.disconnect();near.clear();loading.clear();
       for(const view of pageViews)if(view.url)root.URL.revokeObjectURL(view.url);
-      pageViews=[];sheet.replaceChildren();
+      pageViews=[];sheet.replaceChildren();paintKeys();
       texts.clear();hits=[];hit=null;looking++;found.textContent='';
       thumbWatch?.disconnect();thumbNear.clear();thumbs.replaceChildren();
     }
@@ -534,39 +542,60 @@
       }finally{view.loading=false;}
       if(turn===serial)loadNear();
     }
+    // The same pages serve the page view and the thumbnails; either can be open alone.
+    const inUse=()=>!section.hidden||!thumbs.hidden,underWay=()=>showing&&!pageViews.length&&inUse();
     function show(){
-      if(showing&&!pageViews.length&&!section.hidden)return showing;
-      return showing=open();
+      const same=underWay();
+      if(scope.current())section.hidden=false;
+      return same?showing:showing=load();
     }
-    async function open(){
-      if(!scope.current())return false;
-      if(pageViews.length){section.hidden=false;scroller.hidden=false;loadNear();return true;}
-      clear();section.hidden=false;if(!fill)select.setAttribute('aria-expanded','true');
+    async function load(){
+      if(!scope.current())return unavailable();
+      if(pageViews.length){settle();return true;}
+      clear();views.add(shared);if(!fill)select.setAttribute('aria-expanded','true');
       const turn=serial,wanted=getPage()??drafts.get(draftKey)?.at(-1)?.place.boxes[0].page??(fill?1:null);
       if(!pageOk(wanted)){status.textContent='Enter the PDF page number first.';return false;}
       status.textContent='Loading the current saved page…';
       request=new root.AbortController();
+      const wantedStill=()=>turn===serial&&inUse()&&scope.current();
       try{
         const page=await fetchPage(wanted,request.signal);
-        if(!active(turn))return false;
+        if(!wantedStill())return false;
         scope.version=page.version;
         if(page.pages)onPages?.(page.pages);
         const total=page.pages&&observer?page.pages:null;
         if(total)for(let n=1;n<=total;n++)addView(n,page);else addView(wanted,page);
-        const view=pageViews.find(item=>item.number===wanted);
-        showPage(view,page);
-        scroller.hidden=false;if(float)float.hidden=false;setZoom(zoom);adoptNotes();paintNotes();
-        scroller.scrollTop=view.node.offsetTop;shown=wanted;
+        showPage(pageViews.find(item=>item.number===wanted),page);
+        adoptNotes();paintNotes();shown=going=wanted;
         for(const item of pageViews)observer?.observe(item.node);
         status.textContent=hintText();
-        restoreDraft();
+        settle();
         if(!thumbs.hidden)fillThumbs();
         if(!finder.hidden)void lookFor();
         return true;
       }catch(_){
-        if(active(turn)){clear();status.textContent='PDF pages are unavailable here. Reopen the PDF and try again.';}
+        if(wantedStill()){clear();unavailable();}
         return false;
       }
+    }
+    function unavailable(){
+      status.textContent='PDF pages are unavailable here. Reopen the PDF and try again.';
+      if(section.hidden)thumbs.textContent=status.textContent;
+      return false;
+    }
+    // The pages take their place when they are first seen, and again after a page
+    // was chosen among the thumbnails while the browser's own view was open.
+    function settle(){
+      if(section.hidden)return;
+      scroller.hidden=false;paintKeys();
+      if(!settled)setZoom(zoom);
+      const view=going&&pageViews.find(item=>item.number===going);going=0;
+      if(view){
+        scroller.scrollTop=view.node.offsetTop;
+        if(shown!==view.number){shown=view.number;onPage?.(shown);}
+      }
+      if(!settled){settled=true;restoreDraft();}
+      markThumb();loadNear();
     }
     function setZoom(value){
       const top=scroller.scrollHeight?scroller.scrollTop/scroller.scrollHeight:0;
@@ -895,28 +924,35 @@
     }
     function markThumb(){
       if(thumbs.hidden)return;
-      for(const button of thumbs.children)button.toggleAttribute('aria-current',Number(button.dataset.page)===shown);
+      // The browser's own view does not tell which page it is showing.
+      for(const button of thumbs.children)button.toggleAttribute('aria-current',!section.hidden&&Number(button.dataset.page)===shown);
       const button=thumbs.querySelector('[aria-current]');if(!button)return;
       const top=button.offsetTop-thumbs.offsetTop,bottom=top+button.offsetHeight;
       if(top<thumbs.scrollTop)thumbs.scrollTop=top-8;
       else if(bottom>thumbs.scrollTop+thumbs.clientHeight)thumbs.scrollTop=bottom-thumbs.clientHeight+8;
     }
     function fillThumbs(){
+      if(!thumbs.children.length)thumbs.replaceChildren();
       if(!thumbs.children.length)for(const view of pageViews){
         const button=el('button','conversation-pdf-region-thumb'),canvas=el('canvas',''),name=el('span','');
         button.type='button';button.dataset.page=String(view.number);button.setAttribute('aria-label','Go to page '+view.number);
         canvas.style.aspectRatio=view.node.style.aspectRatio;name.textContent=String(view.number);
         button.append(canvas,name);thumbs.append(button);
-        button.onclick=()=>{reader?.scrolled?.();goTo(view.number);};
+        button.onclick=()=>{
+          if(section.hidden){going=view.number;move?.(view.number);return;}
+          reader?.scrolled?.();goTo(view.number);
+        };
         thumbWatch?.observe(button);
       }
       markThumb();void loadThumbs();
     }
-    list.onclick=()=>{
-      thumbs.hidden=!thumbs.hidden;list.setAttribute('aria-pressed',String(!thumbs.hidden));
-      if(!thumbs.hidden)fillThumbs();
+    function showThumbs(open){
+      const same=underWay();
+      thumbs.hidden=!open;beside.toggleAttribute('data-pdf-thumbs',open);list.setAttribute('aria-pressed',String(open));
+      if(open&&pageViews.length)fillThumbs();else if(open&&!same)showing=load();
       planPopup();
-    };
+    }
+    list.onclick=()=>showThumbs(thumbs.hidden);
     exit.onclick=()=>{dismiss();select.focus({preventScroll:true});};
     scroller.tabIndex=0;scroller.setAttribute('aria-label','PDF pages');
     // ---- reading aloud ----------------------------------------------------
@@ -975,11 +1011,19 @@
     }
     // A hidden window stops loading but keeps the page, the zoom and an unfinished note.
     function pause(){if(!drag)return;const {lost}=drag;resetSelection();if(lost)reopen(lost);}
-    function resume(){if(!section.hidden&&pageViews.length){loadNear();void loadThumbs();planPopup();}}
-    const shared={sync,open:openMine,key:draftKey,current:()=>scope.current()};views.add(shared);
-    return Object.freeze({dismiss,show,hide(){section.hidden=true;},pause,resume,goTo,keepPlace,getPdfSpeechSelectionState,
+    function resume(){
+      if(!pageViews.length)return;
+      if(!section.hidden){loadNear();planPopup();}
+      void loadThumbs();
+    }
+    // An Edit view counts as open for its file once its pages were asked for.
+    const shared={sync,open:openMine,key:draftKey,current:()=>scope.current()};if(!fill)views.add(shared);
+    paintKeys();
+    return Object.freeze({dismiss,show,hide(){section.hidden=true;paintKeys();markThumb();},pause,resume,goTo,keepPlace,getPdfSpeechSelectionState,
+      showThumbs,thumbsOpen:()=>!thumbs.hidden,
       lines,mark,setReader,pageCount:()=>pageViews.length,dispose(){
-      disposed=true;views.delete(shared);layout.abort();if(placement)root.cancelAnimationFrame(placement);dismiss();section.remove();select.remove();tools.remove();
+      disposed=true;views.delete(shared);layout.abort();if(placement)root.cancelAnimationFrame(placement);dismiss();
+      for(const node of [section,select,tools,thumbs,float])node.remove();
     }});
   }
   const hasDraft=key=>drafts.has(key);

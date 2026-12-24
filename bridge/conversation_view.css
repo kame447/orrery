@@ -136,7 +136,7 @@
 .conversation-diff-hunk,.conversation-diff-file{color:var(--amber)}
 html[data-color-theme="light"] .conversation-diff-add{color:#17633b}
 html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
-.conversation-preview{display:flex;flex-direction:column;min-width:0;width:48%;border-left:1px solid var(--hair);background:var(--panel-2)}
+.conversation-preview{display:flex;flex-direction:column;min-width:0;min-height:0;width:48%;border-left:1px solid var(--hair);background:var(--panel-2)}
 .conversation-panel.mail-file-panel{position:absolute;inset:40px 0 0;width:auto;height:auto;z-index:8;border:0}
 .mail-file-panel .conversation-preview{width:100%;border:0}
 /* Keep the thread's layout and scroll position behind the document preview. */
@@ -156,8 +156,27 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .screen:has(.conversation-pdf-edit:not([data-off])) .conversation-reply-reference.has-document-notes{max-height:min(22vh,180px);overflow:auto}
 .conversation-pdf-region{min-width:0}
 .conversation-pdf-region-fill:not([hidden]){position:relative;flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
-.conversation-pdf-region-float{position:absolute;right:18px;bottom:12px;max-width:calc(100% - 24px);z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;font-variant-numeric:tabular-nums}
-.conversation-pdf-region-float[hidden]{display:none}
+/* The thumbnails stand beside whichever view of the PDF is open, with their key over it. The
+   browser's own view keeps the scale it was opened with and would be cut off in less room, so
+   it keeps its width: the preview grows, its margins give way, or full screen has room left. */
+.conversation-preview-pdf .conversation-pdf-beside{position:relative;flex-direction:row}
+.conversation-pdf-beside > iframe.conversation-markdown-pdf{width:auto;min-width:0}
+.conversation-pdf-beside > .conversation-pdf-edit{min-width:0}
+.conversation-preview:not([data-pdf-pages],.conversation-pdf-full) .conversation-pdf-region-thumbs{width:88px}
+.conversation-preview:not([data-pdf-pages]):has(> [data-pdf-thumbs]){min-width:calc(48% + 76px)}
+.conversation-preview:not([data-pdf-pages]) > [data-pdf-thumbs]{padding-left:0}
+.conversation-preview-document > .conversation-pdf-beside[data-pdf-thumbs]{padding-right:0}
+@container conversation-reader (max-width:600px){
+  .conversation-preview:not([data-pdf-pages],.conversation-pdf-full) .conversation-pdf-region-thumbs{width:62px}
+  .conversation-preview:not([data-pdf-pages]) > [data-pdf-thumbs]{padding-right:0}
+}
+.conversation-pdf-beside > .conversation-pdf-copy{border-inline:58px solid #fff}
+[data-pdf-thumbs] > .conversation-pdf-copy{border-inline:0}
+.conversation-preview[data-pdf-pages] .conversation-pdf-region-thumbs{margin:6px 0 6px 8px}
+.conversation-pdf-region-thumbs:not([hidden]) + .conversation-pdf-edit{padding-left:0}
+.conversation-pdf-region-float{position:absolute;right:26px;bottom:18px;max-width:calc(100% - 40px);z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;font-variant-numeric:tabular-nums}
+.conversation-preview-document:not(.conversation-pdf-full) .conversation-pdf-region-float{--pdf-edge:clamp(16px,3vw,36px);right:calc(var(--pdf-edge) + 14px);bottom:calc(var(--pdf-edge) + 6px)}
+.conversation-pdf-region-float [hidden]{display:none}
 .conversation-pdf-region-float > div{display:flex;flex-wrap:nowrap;align-items:center;gap:2px;height:32px;padding:0 4px;border:1px solid var(--hair);
   border-radius:16px;background:var(--panel);color:var(--ink);box-shadow:0 3px 12px #0004}
 .conversation-pdf-region-float > .conversation-pdf-region-pageno{gap:6px;padding:0 12px 0 6px;white-space:nowrap}

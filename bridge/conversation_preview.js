@@ -221,7 +221,9 @@
       if(!pdfFull)style.width=style.height='';
       else if(!pdfFull.copy){
         const copy=pdfFull.copy=documentView.mediaElement('pdf',viewer.title);
-        copy.classList.add('conversation-pdf-copy');copy.src=viewer.src;viewer.after(copy);
+        copy.classList.add('conversation-pdf-copy');viewer.after(copy);
+        // At the page that was last chosen; the view does not tell where it was scrolled by hand.
+        copy.src=viewer.src.split('#',1)[0]+(viewer.contentWindow.location.hash||new URL(viewer.src).hash);
       }
     }
     function leavePdfFullscreen(){
@@ -582,29 +584,31 @@
         viewer.getAttribute('src')?.split('#',1)[0]===fixed.url&&!host.hidden&&visible&&canAddDocumentNotes();
       const form=create('section','conversation-preview-notice conversation-pdf-edit');form.hidden=true;
       form.setAttribute('aria-label','Edit this PDF');form.tabIndex=-1;
-      const region=root.OrreryPdfRegionNote;let ownerCurrent=null;
-      const regionCurrent=()=>typeof ownerCurrent==='function'&&ownerCurrent()===true&&current();
+      const region=root.OrreryPdfRegionNote;let ownerCurrent=null,moves=0;
+      // Whose PDF this is, taken when its pages are first asked for.
+      const regionCurrent=()=>{ownerCurrent??=capturePdfEditOwner?.()??null;return ownerCurrent?.()===true&&current();};
       const page=create('input','conversation-reply-edit');
       page.type='number';page.min='1';page.max='9999';page.step='1';page.value=String(fixed.page);
       page.setAttribute('aria-label','PDF page');page.title='Go to page';
       const count=create('span','conversation-pdf-page-count',''),pager=create('div','conversation-pdf-region-pageno');
       pager.append(page,count);
       const wanted=()=>/^[1-9]\d{0,3}$/u.test(page.value)?Number(page.value):null;
-      let controller=null;
       const unavailable=create('p','','PDF notes are not available right now. Close Edit PDF and open it again.');
-      // Pages load on the first Edit; opening a PDF only shows it.
-      function prepare(){
-        ownerCurrent=capturePdfEditOwner?.();
-        if(canStagePdfRegions()!==true||typeof region?.mount!=='function'||!regionCurrent()){form.replaceChildren(unavailable);return;}
-        form.replaceChildren();
-        controller=pdfRegionPicker=region.mount({form,source,note:fixed.note,pager,draftKey,location:fixed.location,
-          referenceLabel:fixed.label,getPage:wanted,fill:true,openUrl:openPdfUrl,
-          onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
-          onPages:number=>{count.textContent='/ '+number;},
-          isCurrent:regionCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
-          stage:value=>onDocumentReference({...value,path:fixed.path,documentToken},()=>{},
-            {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):regionCurrent})});
-      }
+      body.insertBefore(form,viewer);
+      // Pages load on the first Edit or with the thumbnails; opening a PDF only shows it.
+      const controller=pdfRegionPicker=region?.mount?.({form,beside:body,source,note:fixed.note,pager,draftKey,location:fixed.location,
+        referenceLabel:fixed.label,getPage:wanted,fill:true,openUrl:openPdfUrl,
+        // The browser's PDF view turns to a page only when its address changes.
+        move(number){
+          moves++;
+          for(const frame of body.querySelectorAll(':scope > iframe'))frame.contentWindow.location.replace(fixed.url+'#page='+number+'&go='+moves);
+        },
+        onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
+        onPages:number=>{count.textContent='/ '+number;},
+        isCurrent:regionCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
+        stage:value=>onDocumentReference({...value,path:fixed.path,documentToken},()=>{},
+          {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):regionCurrent})})??null;
+      body.classList.toggle('conversation-pdf-beside',Boolean(controller));
       page.addEventListener('change',()=>controller?.goTo(wanted()));
       function toggle(open=form.hidden){
         if(!current())return null;
@@ -615,8 +619,10 @@
         });
         edit.setAttribute('aria-pressed',String(!form.hidden&&!pdfReading));
         if(form.hidden){readingPages=false;controller?.hide();return null;}
-        if(!controller)prepare();
-        form.focus({preventScroll:true});void controller?.show();
+        const ready=controller&&canStagePdfRegions()===true&&regionCurrent();
+        if(ready)unavailable.remove();else{controller?.hide();form.append(unavailable);}
+        form.focus({preventScroll:true});if(!ready)return null;
+        void controller.show();
         return controller;
       }
       // Reading aloud uses the same page view. Pages it opened itself close with it,
@@ -637,7 +643,7 @@
         form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
       // A PDF opened from a note stays beside the conversation, as before.
       if(!fixed.note.document)host.classList.add('conversation-preview-document');
-      body.insertBefore(form,viewer);actions.insertBefore(edit,closeButton);
+      actions.insertBefore(edit,closeButton);
       // A note's chip above the reply box opens these pages.
       if(draftKey)releasePdfPages=region?.showsPages?.(draftKey,()=>current()?toggle(true)?.show():null)??null;
       // A note left unfinished on this PDF is shown again.
@@ -715,7 +721,8 @@
         if(!live()||opening.signal.aborted)return;
         const page=host.hasAttribute('data-pdf-pages')?Number(body.querySelector('.conversation-pdf-region-pageno input')?.value):0;
         pendingPdfSpeech=null; // Handed to the next view instead of ending with this one.
-        void open(ref,{follow:Boolean(ref.note),picture:pictureOpen,full:Boolean(pdfFull),record,speech:{opening,view:Promise.resolve(view),pages:host.hasAttribute('data-pdf-pages'),page:Number.isSafeInteger(page)&&page>0?page:1}});
+        void open(ref,{follow:Boolean(ref.note),picture:pictureOpen,full:Boolean(pdfFull),record,speech:{opening,view:Promise.resolve(view),pages:host.hasAttribute('data-pdf-pages'),
+          thumbs:pdfRegionPicker?.thumbsOpen?.()===true,page:Number.isSafeInteger(page)&&page>0?page:1}});
       }
       actions.insertBefore(button,closeButton);
       void settle(first);
@@ -1193,7 +1200,10 @@
             // Unfinished notes belong to this conversation and this file.
             const draftKey=conversation&&typeof data.location==='string'&&data.location?
               JSON.stringify([conversation,data.location]):null;
-            if(fixed&&canStagePdfRegions()===true)attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
+            if(fixed&&canStagePdfRegions()===true){
+              attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
+              if(speech?.thumbs)pdfRegionPicker?.showThumbs(true);
+            }
             const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
             if(pin){
               const control=iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin.click);
