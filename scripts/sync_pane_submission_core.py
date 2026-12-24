@@ -12,7 +12,7 @@ import sys
 
 UPSTREAM_REPO = "kame447/orrery-telemetry"
 UPSTREAM_PATH = "bin/lib/pane_submission_core.py"
-PINNED_COMMIT = "6d995dd2d52bcf66f44616e0f100a02c4923aece"
+PINNED_COMMIT = "2ca34eb6b602b3e574d1b5249da64bff76cb56a2"
 # The fork's core differs from upstream 6dc231ae by one line: Codex's "persistent" effort.
 PINNED_SHA256 = "568b5739165ac82663f0523e3e9e2afdc066adab5db041f1d1157c58456e718d"
 
