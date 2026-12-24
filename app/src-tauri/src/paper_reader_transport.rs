@@ -313,6 +313,10 @@ class VerifiedFixture:
     reads = 0
     def current(self):
         return True
+    def matches_preview_media(self, token, grant):
+        return True
+    async def verify_owner(self):
+        pass
     async def read_saved_pdf(self):
         self.reads += 1
         if self.reads == 2:
@@ -332,6 +336,7 @@ async def main():
     source = VerifiedFixture()
     owner = object()
     ticket = control.publish(owner, source)
+    control.media_witness('media', None)()  # The frame showed the PDF.
     try:
         await control.register(object(), ticket)
     except private.PreviewUnavailable:

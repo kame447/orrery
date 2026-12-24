@@ -345,7 +345,6 @@ PEER_RELAY_SPAWN_TIMEOUT_SECONDS = 100
 PEER_RELAY_GET_TAILS = frozenset({
     "api/edge-messages",
     "api/machine-resources",
-    "api/local-inference",
 
     "view/mail",
     "view/message",
@@ -367,7 +366,6 @@ PEER_RELAY_GET_TAILS = frozenset({
 PEER_RELAY_POST_TAILS = frozenset({
     "api/agent-role",
     "api/machine-resources/browsers/close",
-    "api/local-inference/action",
     "view/conversation/document",
     "view/terminal/capability",
     "view/terminal/targets",
@@ -391,7 +389,7 @@ PEER_RELAY_POST_TAILS = frozenset({
 
 def peer_relay_timeout(method: str, tail: str) -> int:
     """Keep resource reads within the cockpit's polling window."""
-    if method in {"GET", "HEAD"} and tail in {"api/machine-resources", "api/local-inference"}:
+    if method in {"GET", "HEAD"} and tail == "api/machine-resources":
         return 5
     return (
         PEER_RELAY_SPAWN_TIMEOUT_SECONDS
@@ -1367,9 +1365,6 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
             if type(checked_at) is not int or not 0 <= checked_at <= received_at:
                 checked_at = requested_at
             snapshots.append(cache.put(snapshot, received_at, telemetry_checked_at=checked_at))
-            continue
-        if is_named_codex_provider(provider):
-            snapshots.append(cache.put(ProviderUsage(provider, "unavailable", None, reason=reason), received_at))
             continue
         last = cache.last(provider, reason=reason)
         snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
@@ -3675,6 +3670,19 @@ def local_recorded_pdf_request(request: web.Request) -> bool:
             and request_from_own_page(request,allow_navigation=False,strict_same_origin=True))
 
 
+async def _resolve_conversation_reference(request, ref, *, reveal=False, thumbnail=False, mobile=False, html=False):
+    if not isinstance(ref,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',ref):raise PreviewUnavailable('invalid_reference')
+    store=request.app[CONVERSATION_REFERENCES_KEY]
+    name=store.owner(ref)
+    row=await conversation_bound_row(request,name)
+    result=await asyncio.to_thread(store.read,ref,row,reveal=reveal,thumbnail=thumbnail,mobile=mobile,
+                                   local_recorded_pdf=local_recorded_pdf_request(request),
+                                   **({'html':True} if html else {}))
+    current=await conversation_bound_row(request,name)
+    if conversation_binding(row)!=conversation_binding(current):raise PreviewUnavailable('reference_expired')
+    return result
+
+
 async def conversation_reference(request: web.Request, *, reveal: bool = False) -> web.Response:
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
              'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
@@ -3697,15 +3705,8 @@ async def conversation_reference(request: web.Request, *, reveal: bool = False) 
             thumbnail=request.query.get('thumbnail')=='1'
             mobile=request.query.get('mobile')=='1'
             html=request.query.get('html')=='1'
-        if not isinstance(ref,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',ref):raise PreviewUnavailable('invalid_reference')
-        store=request.app[CONVERSATION_REFERENCES_KEY]
-        name=store.owner(ref)
-        row=await conversation_bound_row(request,name)
-        result=await asyncio.to_thread(store.read,ref,row,reveal=reveal,thumbnail=thumbnail,mobile=mobile,
-                                       local_recorded_pdf=local_recorded_pdf_request(request),
-                                       **({'html':True} if html else {}))
-        current=await conversation_bound_row(request,name)
-        if conversation_binding(row)!=conversation_binding(current):raise PreviewUnavailable('reference_expired')
+        result=await _resolve_conversation_reference(
+            request,ref,reveal=reveal,thumbnail=thumbnail,mobile=mobile,html=html)
         if reveal:
             if html:return web.json_response({'ok':True,'path':str(result)},headers=headers)
             # Same file-manager adapter as existing reveal-path, never serves
@@ -3835,7 +3836,7 @@ async def preview_mail_path(request: web.Request) -> web.Response:
         return web.json_response({'ok':False,'error':'preview_unavailable'},status=400,headers=headers)
 
 
-async def stream_markdown_media(request, path, headers, *, signature=None):
+async def stream_markdown_media(request, path, headers, *, signature=None, observed=None):
     suffix=path.suffix.lower()
     with open_file(path) as (fd,info):
         if signature is not None and media_signature(info)!=signature:
@@ -3872,7 +3873,25 @@ async def stream_markdown_media(request, path, headers, *, signature=None):
                     start+=len(chunk)
             except ConnectionResetError:
                 return response
+            if observed is not None and start==end and response.content_length>0:
+                try:
+                    observed()
+                except Exception:
+                    pass  # Optional speech evidence cannot break PDF delivery.
         return response
+
+
+def _paper_iframe_media_witness(request, token, grant):
+    # Supplemental navigation evidence, never authority on its own. The
+    # control additionally requires the fresh grant from its sole paired main.
+    if request.method!='GET' or any(request.headers.getall(key,[]) != [value] for key,value in (
+            ('Sec-Fetch-Dest','iframe'),('Sec-Fetch-Mode','navigate'),('Sec-Fetch-Site','same-origin'))):
+        return None
+    control=request.app.get(_PAPER_CONTROL_KEY)
+    try:
+        return control.media_witness(token,grant) if control is not None else None
+    except Exception:
+        return None  # The ordinary granted media response is independent.
 
 
 async def phone_document_row(request,name):
@@ -3893,15 +3912,17 @@ async def preview_markdown_media(request: web.Request) -> web.StreamResponse:
                 and re.fullmatch(r'[A-Za-z0-9_-]{32}',query['media'])):
             token=query['media']
             grant=store.media_context(token)
+            observed=None
             if isinstance(grant.origin,RecordedDesktopPdfOrigin):
                 if not local_recorded_pdf_request(request):raise PreviewUnavailable('reference_expired')
                 row=await conversation_bound_row(request,grant.origin.owner[0])
                 await asyncio.to_thread(grant.origin.verify,row)
                 if store.media_context(token) is not grant:raise PreviewUnavailable('reference_expired')
+                observed=_paper_iframe_media_witness(request,token,grant)
             elif grant.origin is not None:
                 row=await phone_document_row(request,grant.origin.owner[0])
                 grant=await asyncio.to_thread(store.open_phone_media,token,row)
-            return await stream_markdown_media(request,grant.path,headers,signature=grant.signature)
+            return await stream_markdown_media(request,grant.path,headers,signature=grant.signature,observed=observed)
         if (set(query)!={'document','target','wiki'} or any(len(query.getall(key))!=1 for key in query)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{32}',query['document']) or query['wiki'] not in {'0','1'}):
             raise PreviewUnavailable('invalid_query')
@@ -4479,44 +4500,6 @@ async def log_unrouted_prompt(request: web.Request) -> web.Response:
     return web.Response(status=204)
 
 
-async def proxy_travel_mode(request: web.Request) -> web.Response:
-    """Forward the local cockpit's fixed power control to local Telemetry."""
-    def reply(payload, status):
-        return web.json_response(payload, status=status, headers={'Cache-Control': 'no-store'})
-
-    posting = request.method == 'POST'
-    if (not request.remote or not ip_address(request.remote).is_loopback
-            or not request_from_own_page(request, allow_navigation=False)
-            or posting and request.headers.get('Origin') != f'http://{request.host}'):
-        return reply({'ok': False, 'error': 'local_browser_required'}, 403)
-    if request.query_string:
-        return reply({'ok': False, 'error': 'invalid_request'}, 400)
-    unavailable = {'ok': False, 'error': 'telemetry_unavailable'}
-    # Match only local bases. Never send the write through a redirect or to a
-    # configured LAN/VPN dashboard.
-    if not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]):[0-9]{1,5}', DASHBOARD_URL):
-        return reply(unavailable, 503)
-    options = {'headers': {'Origin': DASHBOARD_URL}}
-    if posting:
-        if (request.content_length is None or not 0 < request.content_length <= 128
-                or 'Transfer-Encoding' in request.headers):
-            return reply({'ok': False, 'error': 'invalid_request'}, 400)
-        options['data'] = await request.read()
-        options['headers']['Content-Type'] = 'application/json'
-    try:
-        async with request.app[HTTP_SESSION_KEY].request(
-                request.method, DASHBOARD_URL + '/api/travel-mode',
-                timeout=ClientTimeout(total=15 if posting else 6), allow_redirects=False,
-                **options) as response:
-            if response.status in {200, 400, 409}:
-                payload = await response.json()
-                if isinstance(payload, dict):
-                    return reply(payload, response.status)
-    except (ClientError, ValueError, asyncio.TimeoutError):
-        pass
-    return reply(unavailable, 503)
-
-
 def mail_node_local_page(request: web.Request) -> bool:
     refs = request.headers.getall("Referer", [])
     if (not request.remote or not ip_address(request.remote).is_loopback
@@ -4782,10 +4765,6 @@ def _validate_peer_relay_target(request: web.Request) -> tuple[str, str] | None:
         return None
     machine, tail = parts
     if not PEER_RELAY_MACHINE_RE.fullmatch(machine):
-        return None
-    if tail in {"api/local-inference", "api/local-inference/action"} and "?" in request.raw_path:
-        return None
-    if tail == "api/local-inference" and request.method != "GET":
         return None
     if request.method in {"GET", "HEAD"}:
         if tail not in PEER_RELAY_GET_TAILS:
@@ -6835,6 +6814,31 @@ class StickerBridge:
 STICKER_BRIDGE_KEY = web.AppKey("sticker_bridge", StickerBridge)
 
 
+async def _publish_main_reader_paper_view(request: web.Request, *, peer, mounted, publish, withdraw):
+    """Private call from the trusted main Reader mount, never a route."""
+    from paper_reader_source import _VerifiedMainPdfView, publish_recorded_paper_view
+
+    bridge = request.app.get(STICKER_BRIDGE_KEY)
+    if (type(mounted) is not _VerifiedMainPdfView or bridge is None
+            or not local_recorded_pdf_request(request)):
+        raise PreviewUnavailable('reference_expired')
+
+    def main_current():
+        # Reuse registration as main identity only, not PDF or owner authority.
+        return (request.app.get(STICKER_BRIDGE_KEY) is bridge and not bridge._closed
+                and bridge._mains == {peer} and mounted.main_current() is True)
+
+    view = _VerifiedMainPdfView(mounted.media, mounted.owner, main_current, mounted.view_current)
+
+    async def row_for(owner, *, not_before):
+        return await conversation_bound_row(request, owner, not_before=not_before)
+
+    return await publish_recorded_paper_view(
+        store=request.app[CONVERSATION_REFERENCES_KEY], view=view, bound_row=row_for,
+        publish=publish, withdraw=withdraw,
+    )
+
+
 async def sticker_main_token(request: web.Request) -> web.Response:
     bridge = request.app[STICKER_BRIDGE_KEY]
     if _sticker_browser_request(request) or not _sticker_loopback_peer(request):
@@ -7006,6 +7010,92 @@ async def serve_sticker_win(request: web.Request) -> web.FileResponse:
     return web.FileResponse(target)
 
 
+_PAPER_WS = frozenset(('paper-view-open', 'paper-view-close', 'paper-lease-register', 'paper-lease-revoke'))
+_PAPER_CONTROL_KEY = web.AppKey('private_paper_control')
+
+
+def _paper_view_request(payload):
+    return bool(set(payload) == {'type','requestId','ref'} and payload['type'] == 'paper-view-open'
+                and isinstance(payload['requestId'], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', payload['requestId'])
+                and isinstance(payload['ref'], str) and re.fullmatch(r'[A-Za-z0-9_-]{32}', payload['ref']))
+
+
+async def _paper_ws_action(request, peer, payload, scope, actions=None):
+    from conversation_preview import RecordedDesktopPdfOrigin
+    from paper_reader_source import _VerifiedMainPdfView
+
+    pid = payload.get('requestId')
+    if not isinstance(pid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', pid):
+        return
+    response = {'type': 'paper-reply', 'requestId': pid, 'kind': 'denied'}
+    bridge = request.app.get(STICKER_BRIDGE_KEY)
+    control = request.app.get(_PAPER_CONTROL_KEY)
+    def live():
+        return (control is not None and control.enabled and bridge is not None
+                and not bridge._closed and bridge._mains == {peer})
+    try:
+        kind = payload['type']
+        if not live() or not local_recorded_pdf_request(request):
+            pass
+        elif _paper_view_request(payload):
+            if scope['open_id'] != pid:
+                raise PreviewUnavailable('reference_expired')
+            # Opening the preview replaces the old slot, even if the new ref fails.
+            await control.close(peer)
+            if not live() or scope['open_id'] != pid:
+                raise PreviewUnavailable('reference_expired')
+            # Resolve the same recorded preview; no earlier media token can open a slot.
+            preview = await _resolve_conversation_reference(request,payload['ref'])
+            media = preview.get('media')
+            if (not live() or scope['open_id'] != pid or preview.get('kind') != 'pdf'
+                    or preview.get('mime') != 'application/pdf' or not isinstance(media, str)
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{32}', media)):
+                raise PreviewUnavailable('reference_expired')
+            store = request.app[CONVERSATION_REFERENCES_KEY]
+            grant = store.media_context(media)
+            if type(grant.origin) is not RecordedDesktopPdfOrigin:
+                raise PreviewUnavailable('reference_expired')
+            view = _VerifiedMainPdfView(media, grant.origin.owner, live, lambda: scope['open_id'] == pid)
+            ticket = await _publish_main_reader_paper_view(
+                request, peer=peer, mounted=view, publish=lambda source: control.publish(peer, source),
+                withdraw=lambda gone: asyncio.create_task(control.close(peer, gone)),
+            )
+            if not live() or scope['open_id'] != pid:
+                await control.close(peer, ticket)
+                raise PreviewUnavailable('reference_expired')
+            scope['ticket'] = ticket
+            response.update(kind='view', viewTicket=ticket, preview={
+                'kind':'pdf','mime':'application/pdf','media':media,'label':preview.get('label','PDF'),
+                **({'location':preview['location']} if 'location' in preview else {}),
+            })
+        elif kind == 'paper-lease-register' and set(payload) == {'type','requestId','viewTicket'}:
+            ticket = payload['viewTicket']
+            if not isinstance(ticket, str) or ticket != scope['ticket']:
+                raise PreviewUnavailable('reference_expired')
+            lease = await control.register(peer, ticket)
+            response.update(kind='registered', leaseId=lease)
+        elif kind == 'paper-view-close' and set(payload) == {'type','requestId','mountId'}:
+            if payload['mountId'] != scope['open_id']:
+                raise PreviewUnavailable('reference_expired')
+            scope['open_id'] = scope['ticket'] = None
+            await control.close(peer)
+            response['kind'] = 'closed'
+        elif kind == 'paper-lease-revoke' and set(payload) == {'type','requestId','leaseId'}:
+            lease = payload['leaseId']
+            if not isinstance(lease, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', lease):
+                raise PreviewUnavailable('reference_expired')
+            await control.revoke(peer, lease)
+            response['kind'] = 'closed'
+    except (PreviewUnavailable, HistoryUnavailable, ClientError, asyncio.TimeoutError,
+            OSError, ValueError, TypeError, sqlite3.Error):
+        pass
+    # Turning a page asks for the next lease as soon as this reply arrives, and a
+    # request made while another is listed is dropped. Free the place first.
+    if actions is not None:
+        actions.discard(asyncio.current_task())
+    await peer.send_json(response)
+
+
 async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     response = web.WebSocketResponse(heartbeat=30)
     activity = request.app.get(BACKEND_ACTIVITY_KEY) or BackendActivity()
@@ -7019,6 +7109,9 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
     if action_peers is not None:
         action_peers.add(peer)
     sticker = request.app.get(STICKER_BRIDGE_KEY)
+    paper = request.app.get(_PAPER_CONTROL_KEY)
+    paper_scope = {'open_id': None, 'ticket': None}
+    paper_actions = set()
     legacy = isinstance(manager, SessionBridgeManager) and isinstance(tmux_bin, LegacyTargetBoundary)
     refresher: asyncio.Task[None] | None = None
 
@@ -7052,6 +7145,33 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
                     kind = payload.get('type')
                     if kind in STICKER_WS_TYPES and sticker is not None:
                         await sticker.handle_ws(peer, payload)
+                        if (kind == 'sticker-register' and paper is not None and paper.enabled
+                                and not sticker._closed and sticker._mains == {peer}):
+                            await peer.send_json({'type':'paper-ready'})
+                    elif kind in _PAPER_WS:
+                        if paper is not None and paper.enabled and sticker is not None and not sticker._closed and sticker._mains == {peer}:
+                            if _paper_view_request(payload) and not paper_actions:
+                                paper_scope['open_id'] = payload['requestId']
+                                paper_scope['ticket'] = None
+                            if (kind == 'paper-view-close' and set(payload) == {'type','requestId','mountId'}
+                                    and isinstance(payload['requestId'], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', payload['requestId'])
+                                    and isinstance(payload['mountId'], str) and payload['mountId'] == paper_scope['open_id']):
+                                # Invalidate before yielding; close must not be dropped at the task cap.
+                                paper_scope['open_id'] = paper_scope['ticket'] = None
+                                outstanding = tuple(paper_actions)
+                                async def close_paper_view(request_id=payload['requestId'], prior=outstanding):
+                                    await paper.close(peer)
+                                    if prior:
+                                        await asyncio.gather(*prior, return_exceptions=True)
+                                    paper_actions.discard(asyncio.current_task())
+                                    await peer.send_json({'type':'paper-reply','requestId':request_id,'kind':'closed'})
+                                task = asyncio.create_task(close_paper_view())
+                                paper_actions.add(task)
+                                task.add_done_callback(paper_actions.discard)
+                            elif len(paper_actions) < 2 and (not paper_actions or kind == 'paper-lease-revoke'):
+                                task = asyncio.create_task(_paper_ws_action(request,peer,payload,paper_scope,paper_actions))
+                                paper_actions.add(task)
+                                task.add_done_callback(paper_actions.discard)
                     elif kind in ('attach', 'detach', 'refresh', 'approval-inspect'):
                         if kind == 'approval-inspect':
                             await manager.handle_message(peer, attached, payload, approval_request=request)
@@ -7087,6 +7207,11 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
             }:
                 break
     finally:
+        paper_scope['open_id'] = paper_scope['ticket'] = None
+        for task in tuple(paper_actions):
+            task.cancel()
+        if paper is not None:
+            await paper.close(peer)
         if sticker is not None:
             sticker.disconnect(peer)
         if action_peers is not None:
@@ -7216,16 +7341,15 @@ async def json_writes_only(request: web.Request, handler):
 
 
 PUBLIC_FILES = {"/" + name: name for name in (
-    "voice_ui.js", "voice_worklet.js",
+    "voice_ui.js", "voice_worklet.js", "paper_speech.js",
     "cockpit.html", "tour.html", "orbit.svg", "orbit-light.svg",
     "planetarium_replay.js", "planetarium_replay.css", "orrery_view.css", "mail_graph_effects.css", "mail_view.css", "mail_delivery.css", "goo_menu.css", "spawn_picker.css", "theme_light.css", "fonts.css",
     "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
     "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "hidden_mirror.js", "screen_record.js", "prefs_sync.js", "phone_settings.js", "settings_rail.js",
-    "protected_folders.js", "context_rotation.js", "travel_mode.js",
+    "protected_folders.js", "context_rotation.js",
     "machine_resources.js", "machine_resources.css",
-    "local_inference.js", "local_inference.css",
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_delivery.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
@@ -7281,6 +7405,19 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app = web.Application(middlewares=[own_page_only, json_writes_only, revalidate_static, track_backend_writes])
     app.on_response_prepare.append(protect_page_frames)
     app[BACKEND_ACTIVITY_KEY] = BackendActivity()
+    if os.environ.get('ORRERY_PAPER_PRIVATE_STDIN') == '1':
+        from paper_private_control import PaperPrivateControl
+        control = app[_PAPER_CONTROL_KEY] = PaperPrivateControl()
+        async def attach_private_paper(_app):
+            await control.attach()
+            # A paired socket alone is not enough. A mixed or older control
+            # without the matching frame+fresh-owner contract stays off.
+            if getattr(control,'reader_frame_proof',None) != 'owned-recorded-frame-v1':
+                control.drop()
+        async def close_private_paper(_app):
+            control.drop()
+        app.on_startup.append(attach_private_paper)
+        app.on_shutdown.append(close_private_paper)
     app[SESSION_ACTION_PEERS_KEY] = set()
     app[STICKER_BRIDGE_KEY] = StickerBridge(
         port if port is not None else int(os.environ.get("PORT", DEFAULT_PORT)))
@@ -7486,8 +7623,6 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/telemetry/sessions", serve_sessions)
     app.router.add_get(SPAWN_CATALOG_ROUTE, proxy_dashboard)
     app.router.add_get("/telemetry/connections", proxy_dashboard)
-    app.router.add_get("/telemetry/travel-mode", proxy_travel_mode, allow_head=False)
-    app.router.add_post("/telemetry/travel-mode", proxy_travel_mode)
     app.router.add_post("/telemetry/connection-efforts", connection_efforts)
     app.router.add_get("/telemetry/spawn-workspace", proxy_dashboard)
     app.router.add_get("/telemetry/suggest-name", proxy_dashboard)
