@@ -80,10 +80,9 @@
 .conversation-reference-target{animation:conversation-reference-flash 1.55s ease-out both}
 @keyframes conversation-reference-flash{from{background-color:rgb(var(--theme-accent-rgb) / .20)}to{background-color:transparent}}
 @media(prefers-reduced-motion:reduce){.conversation-reference-target{animation:none;background-color:rgb(var(--theme-accent-rgb) / .14)}}
-.conversation-human .conversation-text{text-align:right}
 .conversation-human :is(.conversation-text,.conversation-truncated,.conversation-submission-more,.conversation-submission-note,.conversation-byline){color:inherit}
 .conversation-human .conversation-text a{color:inherit}
-.conversation-input-images{justify-content:flex-end;gap:6px;padding:6px 0 0;border:0}
+.conversation-input-images{gap:6px;padding:6px 0 0;border:0}
 .conversation-input-images .conversation-inline-image{width:176px;border-color:var(--hair-2);background:transparent}
 .conversation-input-images :is(.conversation-inline-thumbnail,.conversation-inline-status){height:110px}
 .conversation-image-only:not(:has(> [data-input-image-marker]:not([data-off]))){display:none}
@@ -188,12 +187,12 @@ html[data-pdf-edit-chat-left]{
   --pdf-edit-border-left:1px solid var(--hair);--pdf-edit-border-right:0
 }
 @media (min-width:901px){
+  /* WebKit does not recompute the columns of .grid itself here, so its child spans them. */
   .grid:has(> .col.term > .screen
     .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
     > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill){
-    grid-template-columns:minmax(0,1fr)
-  }
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > .col.term{grid-column:1/-1}
   .grid:has(> .col.term > .screen
     .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
     > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
@@ -489,6 +488,8 @@ html[data-pdf-edit-chat-left]{
 .conversation-reply-copy{position:absolute;top:100%;left:0;height:24px;opacity:0;user-select:none;-webkit-user-select:none}
 .conversation-event:hover>.conversation-reply-copy,.conversation-reply-copy:focus-within{opacity:1}
 @media(hover:none){.conversation-reply-copy{opacity:1}}
+/* Idle or Working follows the last reply closely and starts at the left. */
+.conversation-event:last-child>.conversation-reply-copy{left:auto;right:0}
 .conversation-output-toggle{margin-left:auto;flex:none;min-height:24px;height:auto;padding:3px 6px;font-size:calc(var(--conversation-text-size) * 10 / 13)}
 .conversation-code pre{margin:0;padding:10px 12px;max-width:100%;box-sizing:border-box;overflow-x:auto;white-space:pre;overflow-wrap:normal;font:calc(var(--conversation-text-size) * 12 / 13)/1.75 var(--mono);tab-size:2;overscroll-behavior-x:contain}
 .conversation-code pre code{padding:0;background:none;font:inherit}
@@ -500,11 +501,12 @@ html[data-pdf-edit-chat-left]{
 .conversation-command-notice{font:calc(var(--conversation-text-size) * 10 / 13)/1.7 var(--mono);color:var(--ink-dim);white-space:pre-wrap}
 .conversation-event[data-kind="system"]{padding:0}
 .conversation-system-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:12px 0;border:0;background:transparent;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 10 / 13)/1.6 var(--mono);text-align:left;cursor:pointer}
+.conversation-system-toggle.is-failed{color:var(--theme-status-alert,#d2685e);font-weight:600}
 .conversation-system-toggle>span:last-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .conversation-system-toggle[aria-expanded="true"] .conversation-tool-arrow{transform:rotate(90deg)}
 .conversation-system-detail{padding:0 0 12px;font:calc(var(--conversation-text-size) * 11 / 13)/1.7 var(--mono);white-space:pre-wrap;color:var(--ink-dim)}
 /* A .md preview drawn as a document (conversation_markdown.js renderDocument). */
-.conversation-preview-document .conversation-preview-content{padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
+.conversation-preview-document .conversation-preview-content{overflow-anchor:none;padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
 .conversation-preview-document :is(.conversation-preview-markdown,.conversation-preview-text){margin-inline:auto;max-width:96ch}
 .conversation-preview-markdown{color:var(--ink);font-family:var(--rail-sans);line-height:1.75}
 .conversation-preview-markdown .conversation-table table{font:inherit}
@@ -572,7 +574,6 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
 .conversation-pdf-fullscreen .conversation-markdown-pdf{flex:1;min-height:0}
 .conversation-markdown-remote-image{cursor:pointer}
 .conversation-selection-reply{position:absolute;z-index:12;box-shadow:0 4px 18px rgb(0 0 0 / .25)}
-.conversation-preview-content.has-document-quote{padding-inline-end:max(120px,10vw)}
 .document-quote-button,.document-note-button{position:fixed;z-index:12}
 .document-quote-button[hidden],.document-note-button[hidden]{display:none}
 .conversation-process{display:flex;align-items:center;gap:8px;flex:none;padding:11px 14px;

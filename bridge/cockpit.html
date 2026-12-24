@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
+<link rel="stylesheet" href="mail_delivery.css">
 <link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
@@ -164,11 +165,13 @@
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  /* minmax(0,1fr), not 1fr: a 1fr row is first laid out as tall as its content, so in WebKit
+     every changed clock text repainted the whole page. */
   .app{position:relative;z-index:1;height:100vh;display:grid;
-    grid-template-rows:auto 1fr;}
+    grid-template-rows:auto minmax(0,1fr);}
   .app:has(> .backend-update:not([data-off])){grid-template-rows:auto auto minmax(0,1fr)}
   .backend-update{
-    display:flex;align-items:center;gap:12px;min-height:28px;padding:0 20px;
+    display:flex;align-items:center;gap:12px;min-width:0;min-height:28px;padding:0 20px;
     background:var(--panel);border-bottom:1px solid var(--hair);
     color:var(--amber);font:500 12px var(--rail-sans);
   }
@@ -800,6 +803,12 @@
   .agent-detail-value{min-width:0;overflow-wrap:anywhere}
   .agent-detail-model{font-weight:500}
   .agent-detail-directory{color:var(--ink-dim)}
+  .agent-detail-unpushed{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)}
+  .agent-detail-unpushed-head{color:var(--ink);font:500 11px var(--mono)}
+  .agent-detail-unpushed-place{display:flex;flex-wrap:wrap;gap:0 10px;overflow-wrap:anywhere}
+  .agent-detail-unpushed-place span,.agent-detail-unpushed small{color:var(--ink-dim)}
+  .agent-detail-unpushed-place .has-work{color:var(--amber)}
+  .agent-detail-unpushed small{flex-basis:100%;font:10px var(--mono)}
   .agent-detail-permissions{
     display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:9px;padding:6px 8px;
     border:1px solid rgb(var(--theme-accent-rgb) / .26);border-radius:7px;
@@ -1270,6 +1279,7 @@
   .prompt-ava-ini{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;flex:none;
     background:#24282f;color:var(--ink,#ece5d6);font-family:var(--serif);font-size:11px;font-weight:600;line-height:1;
     border:1px solid var(--hair)}
+  html[data-color-theme="light"] .prompt-ava-ini{background:var(--panel-2)}
   .prompt-ava-ini[hidden]{display:none}
   #promptInput{display:block;resize:none;flex:none;width:100%;height:32px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
@@ -1296,10 +1306,10 @@
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
   .prompt-footer:has(#voiceDock:not([data-off])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
-  /* The hidden actions also hold the expand button. Keep its room (button, margin
-     and gap) so Stop stays where it is. */
-  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
+    /* The hidden actions also hold the expand button. Keep its room (button, margin
+       and gap) so Stop stays where it is. In two rows Stop is on the other row. */
+    .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
     #voiceDock:not([hidden]):has(#voiceSession:not([data-off])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -3087,9 +3097,9 @@
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortRow" hidden><div id="effortChoices"></div></div>
-        <div id="spawnSpeedField" hidden>
-          <select class="spawn-helper" id="spawnSpeed" aria-label="Speed" title="Speed. Faster tiers can use more of your usage limit."></select>
+        <div id="effortLine" hidden>
+          <div id="effortRow" hidden><div id="effortChoices"></div></div>
+          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
         </div>
       </div>
     </section>
@@ -4658,7 +4668,9 @@ terminalAutoShrinkToggle.addEventListener('change',()=>{
 /* The backend stamps every response with its boot id. When it changes, the
    page this window is running was served by a previous backend: reload so the
    app window and a fresh browser tab always show the same cockpit. The
-   composer draft survives in localStorage; open tabs are restored once. */
+   composer draft survives in localStorage; open tabs are restored once.
+   Attachments and a Reader quote live only in this page, so the reload waits
+   for them: every roster poll sees the new boot id and asks again. */
 let backendBoot=null;
 let backendRestarting=false;
 const backendTabStateKey='oc-backend-tabs-v1';
@@ -4716,14 +4728,28 @@ function restoreBackendTabs(firstList){
   }
 }
 function reloadCockpit(){
+  const files=typeof promptFiles!=='undefined'&&(promptFiles.entries.length||promptFiles.pending);
+  const quote=typeof readerReply!=='undefined'&&readerReply?.hasReference;
+  const note=unfinishedPdfNote();
+  if(files||quote||note){
+    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':quote?'quote':note}`);
+    return false;
+  }
   saveBackendTabs();
   document.dispatchEvent(new Event('oc:backend-reload'));
   location.reload();
+  return true;
+}
+// Text typed for a PDF note is only in this page until it is added to the reply:
+// in its box or, once the PDF is closed, put away until that PDF opens again.
+function unfinishedPdfNote(){
+  if([...document.querySelectorAll('.conversation-preview textarea.conversation-reply-edit')].some(input=>input.value))return 'PDF note';
+  const name=globalThis.OrreryPdfRegionNote?.draftName();
+  return name&&`PDF note in ${name}`;
 }
 function noteBackendBoot(id){
   if(!id)return;
-  if(backendBoot===null){backendBoot=id;return;}
-  if(id!==backendBoot){backendBoot=id;if(!backendRestarting)reloadCockpit();}
+  if(backendBoot===null||id!==backendBoot&&!backendRestarting&&reloadCockpit())backendBoot=id;
 }
 /* a preference changed in another window (prefs_sync.js): apply it here too */
 document.addEventListener('oc:prefs-changed',event=>{
@@ -10529,6 +10555,58 @@ async function startDesktopNotify(){
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
 }
+// Unpushed work is read once each time a card opens, never on a timer.
+const UNPUSHED_OPEN_DELAY_MS=300;
+const unpushedWork=new Map();
+let unpushedTimer=0;
+function loadUnpushedWork(el,name){
+  clearTimeout(unpushedTimer);
+  // Passing over the roster opens cards too; only a card that stays asks Git.
+  const opening=unpushedTimer=setTimeout(async()=>{
+    if(detailAnchor!==el)return;
+    let value;
+    try{
+      const response=await fetch('/api/unpushed-work?name='+encodeURIComponent(name),{cache:'no-store'});
+      // 404 is an older Telemetry or an agent it does not know. 403 is a page on
+      // another device, which is always refused. Show nothing for either.
+      value=response.status===404||response.status===403?null:response.ok?await response.json():{failed:true};
+    }catch(_){value={failed:true};}
+    // Opening a card again asks again: a late answer must not replace the newer one.
+    if(opening!==unpushedTimer)return;
+    unpushedWork.set(name,value);
+    if(detailAnchor===el)showAgentDetail(el);
+  },UNPUSHED_OPEN_DELAY_MS);
+}
+function unpushedPlaceText(place){
+  const fixed={missing:'Folder missing',not_git:'Not a Git folder',unavailable:'Could not check'}[place.state];
+  if(fixed)return fixed;
+  const parts=[place.state==='no_remote'?'No remote':place.unpushed===0?'Nothing unpushed'
+    :place.unpushed+(place.unpushed===1?' commit':' commits')];
+  if(place.uncommitted!==false)parts.push(place.uncommitted?'uncommitted changes':'uncommitted unknown');
+  if(place.detached)parts.push('detached');
+  else if(place.state==='git'&&!place.upstream)parts.push('no upstream');
+  return parts.join(' · ');
+}
+function agentDetailUnpushed(work){
+  if(!work||globalThis.OrreryDemo?.on)return '';
+  let body;
+  if(work.failed||!Array.isArray(work.places))body='<span>Could not check</span>';
+  else if(!work.known)body='<span>Unknown</span><small>No file reservations to find the folder from</small>';
+  else{
+    body=work.places.map(place=>{
+      const left=place.unpushed>0||place.uncommitted===true;
+      const shared=place.shared_with.join(', ')+(place.shared_more?` and ${place.shared_more} more`:'');
+      return `<div class="agent-detail-unpushed-place"><strong>${esc(place.folder)
+        +(place.repository?' ('+esc(place.repository)+')':'')}</strong><span${left?' class="has-work"':''}>${
+        unpushedPlaceText(place)}</span>${shared?`<small>Also used by ${esc(shared)}</small>`:''}</div>`;
+    }).join('');
+    if(work.more)body+=`<small>${work.more} more ${work.more===1?'folder':'folders'} not checked</small>`;
+    const checked=new Date(work.checked_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    body+=`<small>From file reservations · as of last fetch · checked ${esc(checked)}</small>`;
+  }
+  return `<div class="agent-detail-unpushed" role="group" aria-label="Unpushed work">
+    <div class="agent-detail-unpushed-head">Unpushed work</div>${body}</div>`;
+}
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
   const text=(icon,label,value,caption='')=>{
@@ -10560,7 +10638,7 @@ function agentDetailHTML(detail,mini=false){
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10589,7 +10667,7 @@ function agentDetailHTML(detail,mini=false){
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
   const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
-  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
+  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
@@ -10673,12 +10751,17 @@ function showAgentDetail(el){
   if((!peerDetail||!mini)&&(rosterEditor.isEditing(peerDetail?el.dataset.peerPartyKey:a.name)||
       el.matches('.filtered-out,.folded-out'))){hideAgentDetail(el);return;}
   if(detailAnchor!==el)clearTimeout(detailHideTimer);
-  if(detailAnchor!==el)approvalReview=null;
+  if(detailAnchor!==el){
+    approvalReview=null;
+    clearTimeout(unpushedTimer);
+    if(a)loadUnpushedWork(el,a.name);
+  }
   detailAnchor=el;
   const row=peerDetail?null:rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
   const detailModel=peerDetail||agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
     bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  if(a)detailModel.unpushed=unpushedWork.get(a.name);
   const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
   const effortFocus=focused?.closest('.agent-detail-effort')
@@ -14983,11 +15066,12 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
+const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
-const spawnSpeed=document.getElementById('spawnSpeed'),spawnSpeedField=document.getElementById('spawnSpeedField');
+const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -15140,8 +15224,8 @@ function chooseSpawnMachine(slug){
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
-    modelChoices.replaceChildren();effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+    modelChoices.replaceChildren();effortLine.hidden=effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15231,10 +15315,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortRow.hidden=!efforts.length;
+  effortLine.hidden=effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -16335,13 +16419,21 @@ function renderHarnesses(){
 function renderSpawnSpeed(provider){
   const tiers=provider?.model_service_tiers?.[selModel]||[];
   const key=JSON.stringify([selProvider,selModel]);
-  const previous=spawnSpeed.dataset.model===key?spawnSpeed.value:'';
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
   spawnSpeed.dataset.model=key;
-  spawnSpeed.replaceChildren(...[{id:'',name:'default'},...tiers].map(tier=>{
-    const option=document.createElement('option');option.value=tier.id;option.textContent='Speed: '+tier.name;return option;
+  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
+  spawnSpeed.replaceChildren(...tiers.map(tier=>{
+    const button=document.createElement('button');button.type='button';
+    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
+    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
+    button.addEventListener('click',()=>{
+      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
+      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
+    });
+    return button;
   }));
-  if(tiers.some(tier=>tier.id===previous))spawnSpeed.value=previous;
-  spawnSpeedField.hidden=!tiers.length;
+  spawnSpeed.hidden=!tiers.length;effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -17135,7 +17227,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
-    service_tier:spawnSpeedField.hidden?null:spawnSpeed.value,
+    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
     dir,
   });
 }
@@ -18755,7 +18847,10 @@ function stickerSync(action,sync,operation_id){
       stickerChecks.delete(ticket);
       const result=target===socket?status:'unknown';
       if(result==='pending')watchSticker(sync);
-      else if(result==='closed'&&action!=='check')unwatchSticker(sync);
+      else if(result==='closed'&&action!=='check'){
+        unwatchSticker(sync);
+        stickerRetryDelay=STICKER_RETRY_MS;
+      }else if(result==='unknown'&&action!=='check')retryStickerReceipts();
       resolve(result);
     };
     const timer=setTimeout(()=>done('unknown'),9500);
@@ -18763,6 +18858,30 @@ function stickerSync(action,sync,operation_id){
     try{target.send(JSON.stringify({type:'sticker-sync',ticket,action,sync,operation_id}));}
     catch{done('unknown');}
   });
+}
+// The app keeps a reply or × until its Mail records it. When that report fails,
+// ask the app to send it again, ever more rarely while the machine is away. A
+// report holds no reply text and keeps its operation ID, so nothing arrives twice.
+// A new connection sends all of them anyway (reconcileStickers).
+const STICKER_RETRY_MS=30000;
+let stickerRetryTimer=null,stickerRetryDelay=STICKER_RETRY_MS;
+function retryStickerReceipts(){
+  if(stickerRetryTimer!==null)return;
+  stickerRetryTimer=setTimeout(async()=>{
+    stickerRetryTimer=null;
+    const target=socket,invoke=appInvoke();
+    if(!invoke||!target||target.readyState!==WebSocket.OPEN)return;
+    try{await invoke('sticker_sync',{action:'receipts',key:null});}
+    catch{
+      // On a Mac the sticker list holds them, and a scan makes it send them.
+      try{await invoke('sticker_sync',{action:'scan',key:null});}catch{}
+      return;
+    }
+    attemptedStickerReceipts.delete(target);
+    await flushStickerReceipts();
+  },stickerRetryDelay);
+  stickerRetryTimer?.unref?.();
+  stickerRetryDelay=Math.min(stickerRetryDelay*2,30*60*1000);
 }
 // One backend log line per desktop close step; never card text.
 function stickerTrace(stage,key,result,ms){
@@ -20114,17 +20233,20 @@ function slashQuery(){
   return {start:match[1].length,end:start+tail.length,prefix:match[2],word:match[3].toLowerCase()};
 }
 function closeSlashMenu(){if(!slashMenu.hidden)slashMenu.hidden=true;if(slashItems.length)slashItems=[];slashIndex=0;}
-function updateSlashMenu(request=true){
+function updateSlashMenu(request=true,typing=false){
   const q=slashQuery(),context=composerVocabulary();
   if(!q||!q.word&&document.activeElement!==promptInput){closeSlashMenu();return;}
   if(request)loadSkills(context);
   const skillsList=catalogFor(context).items.filter(item=>q.prefix!=='$'||item.kind!=='builtin');
   const lower=q.word;
-  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower));
+  // What was typed in full comes first: `/log` must not preselect /logout.
+  const typed=promptInput.value.slice(q.start,q.end);
+  const rank=s=>insertionToken(s,context)===typed?2:s.name.toLowerCase()===lower?1:0;
+  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower)).sort((a,b)=>rank(b)-rank(a));
   const contains=skillsList.filter(s=>!s.name.toLowerCase().startsWith(lower)&&s.name.toLowerCase().includes(lower));
   slashItems=[...starts,...contains].slice(0,8);
   if(!slashItems.length){closeSlashMenu();return;}
-  slashIndex=Math.min(slashIndex,slashItems.length-1);
+  slashIndex=typing&&rank(slashItems[0])?0:Math.min(slashIndex,slashItems.length-1);
   slashMenu.innerHTML='';
   slashItems.forEach((s,i)=>{
     const it=document.createElement('div');
@@ -20139,6 +20261,11 @@ function updateSlashMenu(request=true){
     slashMenu.appendChild(it);
   });
   slashMenu.hidden=false;
+}
+/* The selected row is already typed in full, so there is nothing to complete. */
+function slashAlreadyTyped(){
+  const item=slashItems[slashIndex],q=slashQuery();
+  return Boolean(item&&q&&promptInput.value.slice(q.start,q.end)===insertionToken(item,composerVocabulary()));
 }
 function applySlash(i){
   const item=slashItems[i];
@@ -20155,7 +20282,7 @@ promptInput.addEventListener('input',()=>{
   promptDraftRevision++;
   markPageTyping();
   histIndex=-1;hideSendGuard();saveDraft();
-  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu();
+  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu(true,true);
 });
 promptInput.addEventListener('focus',()=>{loadSkills();updateSlashMenu(false);});
 promptInput.addEventListener('blur',closeSlashMenu);
@@ -20193,7 +20320,8 @@ promptInput.addEventListener('keydown',e=>{
     updateSlashMenu();return;
   }
   if(menuOpen&&(e.key==='Tab'||e.key==='Enter')&&!imeActive){
-    e.preventDefault();applySlash(slashIndex);return;
+    if(!sendKey||!slashAlreadyTyped()){e.preventDefault();applySlash(slashIndex);return;}
+    closeSlashMenu();
   }
   if(e.key==='ArrowUp'&&!imeActive){
     // recall history only from the first line (multiline cursor moves stay native)
@@ -20473,6 +20601,7 @@ const openMailFilePreview=(()=>{
 <script src="lineage_view.js"></script>
 <script src="orrery_view.js"></script>
 <script src="far_rows.js"></script>
+<script src="mail_delivery.js"></script>
 <script src="mail_view.js"></script>
 <script src="peer_agents.js"></script>
 <script src="goo_menu.js"></script>

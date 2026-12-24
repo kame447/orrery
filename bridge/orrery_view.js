@@ -1942,12 +1942,17 @@ function installMiniZoom(){
   miniViewport.addEventListener('gesturestart',event=>{
     if(miniAppearancePanel?.contains(event.target))return;
     event.preventDefault();
-    gestureZoom=miniZoom;
+    gestureZoom=miniMode==='telemetry'&&telemetrySim.mounted?telemetrySim.view.k:miniZoom;
   },{passive:false});
   miniViewport.addEventListener('gesturechange',event=>{
     if(miniAppearancePanel?.contains(event.target))return;
     event.preventDefault();
-    if(gestureZoom!==null&&Number.isFinite(event.scale))setMiniZoom(gestureZoom*event.scale,event.clientX,event.clientY);
+    if(gestureZoom===null||!Number.isFinite(event.scale))return;
+    const next=gestureZoom*event.scale;
+    // Planetarium has its own camera. A resized SVG is undone by the next redraw.
+    if(miniMode==='telemetry'&&telemetrySim.mounted)
+      zoomTelemetryView(next/telemetrySim.view.k,event.clientX,event.clientY);
+    else setMiniZoom(next,event.clientX,event.clientY);
   },{passive:false});
   miniViewport.addEventListener('gestureend',()=>{gestureZoom=null;});
 }
@@ -3187,6 +3192,7 @@ const telemetrySim={
   view:{k:1,vx:0,vy:0},
   fitK:1,
   userAdjusted:false,
+  arranged:false,
   sizeFrame:null,
   simDims:{w:480,h:340},
   nsize:13,
@@ -4287,6 +4293,11 @@ function syncWorkingRingLayer(surface=miniMotion){
   for(const badge of badges)placeBouncingBadge(surface,badge);
 }
 
+// The camera follows the layout until the person moves the camera or an agent.
+// A size frame sets its own camera, which only has to reach the page.
+function telemetryViewFollows(){
+  return !telemetrySim.userAdjusted&&(!telemetrySim.arranged||Boolean(telemetrySim.sizeFrame));
+}
 function applyTelemetryViewBox(refit=false,moving=telemetrySim.rafId!==null,previousK=telemetrySim.view.k){
   const core=window.OrreryNetworkCore;
   if(refit&&!telemetrySim.sizeFrame&&core&&typeof core.fit==='function'&&telemetrySim.gmap.size){
@@ -4328,7 +4339,8 @@ function zoomTelemetryView(factor,clientX,clientY){
   const py=Number.isFinite(clientY)?clientY-bounds.top:bounds.height/2;
   const oldK=telemetrySim.view.k;
   const minK=Math.max(0.18,(telemetrySim.fitK||1)*0.6);
-  const maxK=Math.max(2.5,(telemetrySim.fitK||1)*MINI_MAX_ZOOM);
+  // applyTelemetryViewBox draws at most 4. A larger scale here would move the place under the pointer.
+  const maxK=Math.min(4,Math.max(2.5,(telemetrySim.fitK||1)*MINI_MAX_ZOOM));
   const nextK=Math.max(minK,Math.min(maxK,oldK*factor));
   if(Math.abs(nextK-oldK)<1e-4)return;
   const wx=telemetrySim.view.vx+px/oldK;
@@ -4408,7 +4420,6 @@ function bindTelemetryInteractions(){
       };
       return;
     }
-    if(event.target.closest?.('.edge-hit'))return;
     telemetrySim.pan={
       id:event.pointerId,
       startX:event.clientX,startY:event.clientY,
@@ -4424,6 +4435,7 @@ function bindTelemetryInteractions(){
       if(!d.moved){
         d.moved=true;
         d.g.fixed=true;
+        telemetrySim.arranged=true;
         syncTelemetryDragFocus(d.name);
         telemetrySim.suppressClick=true;
         // Capture only once this is a drag: capturing on pointerdown retargets
@@ -4449,6 +4461,7 @@ function bindTelemetryInteractions(){
         p.moved=true;
         telemetrySim.sizeFrame=null;
         telemetrySim.userAdjusted=true;
+        telemetrySim.suppressClick=true;
         miniSvg.classList.add('is-panning');
         try{miniSvg.setPointerCapture?.(event.pointerId);}catch(_){}
       }
@@ -4486,7 +4499,7 @@ function bindTelemetryInteractions(){
     if(miniMode!=='telemetry'||!telemetrySim.mounted)return;
     if(event.target.closest?.('.node,.edge-hit'))return;
     telemetrySim.sizeFrame=null;
-    telemetrySim.userAdjusted=false;
+    telemetrySim.userAdjusted=telemetrySim.arranged=false;
     applyTelemetryViewBox(true);
   });
 }
@@ -4535,8 +4548,10 @@ function runTelemetryPhysicsStep(){
   const core=window.OrreryNetworkCore;
   if(!core||!telemetrySim.gEls)return 0;
   if(!telemetrySim.params)telemetrySim.params=resolveTelemetryNetParams(core);
-  const hovered=telemetrySim.hoveredNodeName?telemetrySim.gmap.get(telemetrySim.hoveredNodeName):null;
-  const hx=hovered?hovered.x:0,hy=hovered?hovered.y:0;
+  // A quick drag leaves the agent for a moment, which ends its hover freeze.
+  const held=telemetrySim.drag?.moved?telemetrySim.drag.g
+    :telemetrySim.hoveredNodeName?telemetrySim.gmap.get(telemetrySim.hoveredNodeName):null;
+  const hx=held?held.x:0,hy=held?held.y:0;
   const roleScale=miniAppearance.showRoles?miniAppearance.roleSize/100:1;
   const nodeScale=telemetrySim.nsize/(core.defaults?.NSIZE||13);
   let spacing=Math.max(36,telemetrySim.nsize*3.1);
@@ -4561,8 +4576,8 @@ function runTelemetryPhysicsStep(){
   const sep=typeof core.separateNodes==='function'
     ?core.separateNodes(telemetrySim.gmap,spacing):0;
   if(frame)containPlanetariumNodes(telemetrySim,nodeScale);
-  if(hovered){
-    hovered.x=hx;hovered.y=hy;hovered.vx=0;hovered.vy=0;
+  if(held){
+    held.x=hx;held.y=hy;held.vx=0;held.vy=0;
   }
   const delta=Math.max(Number(move)||0,Number(sep)||0);
   if(!telemetrySim.drag){
@@ -4605,7 +4620,7 @@ function tickTelemetrySim(){
   const core=window.OrreryNetworkCore;
   const delta=runTelemetryPhysicsStep();
   core.paint(telemetrySim.gmap,telemetrySim.gEls,telemetrySim.nsize,true);
-  if(!telemetrySim.userAdjusted&&!telemetrySim.drag)applyTelemetryViewBox(true,true);
+  if(telemetryViewFollows()&&!telemetrySim.drag)applyTelemetryViewBox(true,true);
   else{
     scheduleArrivalPositions(miniMotion);
     positionTelemetryWorkingRings();
@@ -4757,7 +4772,7 @@ function renderTelemetryMini({recenter=false}={}){
   const resized=width!==miniWidth||height!==miniHeight;
   miniWidth=width;miniHeight=height;
   if(recenter||resized||!telemetrySim.mounted){
-    telemetrySim.userAdjusted=false;
+    telemetrySim.userAdjusted=telemetrySim.arranged=false;
     telemetrySim.sizeFrame=null;
   }
 
@@ -5002,6 +5017,7 @@ function renderTelemetryMini({recenter=false}={}){
     widthMultiplier:telemetrySim.lwMul,
     render:renderTelemetryNode,
     onEdgeClick:ev=>{
+      if(telemetrySim.suppressClick){telemetrySim.suppressClick=false;return;}
       const s=ev.currentTarget?.dataset?.s,t=ev.currentTarget?.dataset?.t;
       if(!s||!t)return;
       const fromG=telemetrySim.gmap.get(s),toG=telemetrySim.gmap.get(t);
@@ -5099,6 +5115,8 @@ function renderTelemetryMini({recenter=false}={}){
   if(topologyChanged){
     telemetrySim.simCool=1;
     telemetrySim.settledFrames=0;
+    // A new layout is followed again, once the person has let go.
+    telemetrySim.arranged=Boolean(telemetrySim.drag?.moved);
   }
   resizeTelemetryRolePills();
   const warmSteps=motionIsReduced()?80:(topologyChanged?18:0);
@@ -5108,7 +5126,7 @@ function renderTelemetryMini({recenter=false}={}){
   }
   const moving=!motionIsReduced()&&(telemetrySim.rafId!==null||topologyChanged||telemetrySim.simCool>0.13);
   core.paint(telemetrySim.gmap,telemetrySim.gEls,telemetrySim.nsize,moving);
-  applyTelemetryViewBox(!telemetrySim.userAdjusted,moving);
+  applyTelemetryViewBox(telemetryViewFollows(),moving);
   syncWorkingRingLayer();
   if(motionIsReduced()){
     stopTelemetrySim();

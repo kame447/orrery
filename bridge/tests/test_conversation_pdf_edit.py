@@ -152,6 +152,20 @@ def view_state(js):
     })()""")
 
 
+def test_the_pencil_hides_the_agent_list_and_the_diagram_and_gives_them_back(pdf_edit):
+    js, wait, client, drag, at = pdf_edit
+    widths = ("['.col.roster','.col.term','.col.mail'].map(at=>"
+              "Math.round(document.querySelector('.grid '+at).getBoundingClientRect().width))")
+    pencil = "document.querySelector('.conversation-preview-add-pdf-note').click()"
+    client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    notes = js(widths)
+    assert notes[0] == notes[2] == 0 and notes[1] > 0
+    js(pencil)
+    assert min(js(widths)) > 0
+    js(pencil)
+    assert js(widths) == notes
+
+
 def test_select_text_comment_above_it_and_send_twice_without_losing_the_page(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     layout = js("""(() => {

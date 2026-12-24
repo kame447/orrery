@@ -15,6 +15,8 @@
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
     let noticeTimer=0;
     let linkRequest=null,nativePreview=null,quoteRequest=null,pdfRegionPicker=null;
+    // notePlace: the open note and where it is scrolled. A picture opened from it closes back to it.
+    let notePlace=null,pictureOpen=false;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
     const fileLabel=(tag,cls,text)=>{const el=create(tag,cls,text);el.dataset.demoPath='';return el;};
@@ -75,7 +77,7 @@
       entry.request?.abort();entry.request=null;
       if(entry.url)URL.revokeObjectURL(entry.url);entry.url=null;
       if(entry.image.hasAttribute('src')){
-        if(entry.embed&&!entry.failed&&entry.button.isConnected)
+        if(!entry.record&&!entry.failed&&entry.button.isConnected)
           entry.button.style.minHeight=entry.button.offsetHeight+'px';
         entry.image.removeAttribute('src');
         if(entry.embed?.kind==='video')entry.image.load();
@@ -128,6 +130,16 @@
       }).filter(([marker,hide])=>marker.hidden!==hide);
       if(changes.length)mutate(()=>{for(const [marker,hide] of changes)marker.hidden=hide;});
     }
+    function showInline(entry){
+      const show=()=>{entry.button.style.minHeight='';entry.image.hidden=false;entry.status.hidden=true;};
+      if(entry.record)return show();
+      if(entry.observer===observer)return mutate(show);
+      // WebKit does not hold the text being read when a picture above it grows.
+      const view=entry.button.closest('.conversation-preview-content'),height=view.scrollHeight;
+      const above=entry.button.getBoundingClientRect().top<view.getBoundingClientRect().top;
+      show();
+      if(above)view.scrollTop+=view.scrollHeight-height;
+    }
     async function loadInline(entry){
       const request=new AbortController();entry.request=request;loading++;
       try{
@@ -146,13 +158,13 @@
           entry.url=pngUrl(data.data);
           entry.image.src=entry.url;
         }
-        if(entry.record?.input){
-          await entry.image.decode();
+        if(!metadata){
+          // Until it is decoded the picture has no height to show.
+          await entry.image.decode().catch(()=>{throw new Error('Preview unavailable');});
           if(entry.request!==request||!visible||!entry.button.isConnected)return;
-          entry.confirmed=true;
+          if(entry.record?.input)entry.confirmed=true;
         }
-        if(entry.embed)entry.button.style.minHeight='';
-        entry.image.hidden=false;entry.status.hidden=true;
+        showInline(entry);
         if(entry.record)syncInputMarkers(entry.record);
       }catch(error){if(entry.request===request&&error.name!=='AbortError'){
         entry.failed=true;
@@ -206,7 +218,7 @@
         entry.expand.hidden=true;node.append(entry.expand);
       }else if(embed.kind==='image'){
         media.tabIndex=0;media.setAttribute('role','button');media.title='Open image preview';
-        const activate=()=>open({label:embed.alt,media:ref});
+        const activate=()=>open({label:embed.alt,media:ref},{picture:notePlace?.()||false});
         media.addEventListener('click',activate);
         media.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();activate();}});
       }
@@ -292,7 +304,7 @@
       markSelected();schedule();
     }
     function cancel(){
-      generation++;closePdfFullscreen();request?.abort();request=null;
+      generation++;notePlace=null;closePdfFullscreen();request?.abort();request=null;
       pdfRegionPicker?.dispose();pdfRegionPicker=null;
       host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
       linkRequest?.abort();linkRequest=null;
@@ -455,7 +467,7 @@
       const lb=lightbox;if(!lb)return;
       const list=imageRefs(),index=list.findIndex(ref=>ref===selected||(ref.id&&ref.id===selected?.id)),ref=list[index+delta];
       if(!ref)return;
-      lbMessage('Loading…');open(ref);
+      lbMessage('Loading…');open(ref,{picture:pictureOpen});
     }
     function closeLightbox(restoreFocus){
       const lb=lightbox;if(!lb)return;
@@ -476,7 +488,10 @@
     function closeAfterReply(){
       if(!host.classList.contains('conversation-preview-pdf'))close();
     }
+    function rememberNote(place){noteHistory.push(place);if(noteHistory.length>32)noteHistory.shift();}
+    function previousNote(){const entry=noteHistory.pop();if(entry)open(entry.ref,{saved:entry});}
     function dismiss(){
+      if(noteHistory.length&&(pictureOpen||current)){closeLightbox(false);return previousNote();}
       close();(returnFocus?.()||scroll)?.focus({preventScroll:true});
     }
     function parsePdfQuotePaste(value,target,parse,maxLength){
@@ -609,14 +624,15 @@
       if(pdfRegionPicker&&region.hasDraft(draftKey)){show.click();void pdfRegionPicker.show();}
     }
 
-    async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null}={}){
+    async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null,picture=false}={}){
       // Reader path clicks must use a recorded grant for video playback.
       if(ref.path&&/\.(mp4|mov|webm)$/i.test(ref.path)){
         const recorded=ref.origin?.references?.find(item=>item.target===ref.path);
         if(recorded)ref=recorded;
       }
       if((ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path))&&await source.openHtml?.(ref))return;
-      if(!follow&&!saved)noteHistory.length=0;
+      if(picture?.ref)rememberNote(picture);else if(!follow&&!saved&&!picture)noteHistory.length=0;
+      pictureOpen=Boolean(picture);
       onBeforeOpen(ref);cancel();current=null;selected=ref;markSelected();const token=generation;
       // Whose PDF this is, taken before another conversation can take the view.
       const conversation=conversationKey?.()||null;
@@ -629,11 +645,8 @@
       const actions=create('div','oc-tray oc-tray--m');actions.dataset.traySelect='independent';
       const closeButton=iconButton('conversation-preview-close','close','Close preview',dismiss);
       head.append(title,actions);actions.append(closeButton);
-      if(noteHistory.length){
-        const back=iconButton('conversation-preview-back','back','Back to previous note',()=>{
-          const entry=noteHistory.pop();if(!entry)return;
-          sourceView=false;open(entry.ref,{saved:entry});
-        });
+      if(noteHistory.length&&!pictureOpen){
+        const back=iconButton('conversation-preview-back','back','Back to previous note',()=>{sourceView=false;previousNote();});
         actions.prepend(back);
       }
       if(onReference&&(ref.path?ref.origin:ref.id)){
@@ -687,10 +700,10 @@
             // Drawn as a document by default; Source shows the file's own text.
             // Attachments resolve only through the open document's scope.
             let doc=null;
+            notePlace=()=>({ref,data,...documentView.captureLayout(doc,body)});
             const followLink=link=>{
               if(token!==generation)return;
-              const old={ref,data,...documentView.captureLayout(doc,body)};
-              noteHistory.push(old);if(noteHistory.length>32)noteHistory.shift();
+              rememberNote(notePlace());
               const options={follow:true,heading:link.heading,wiki:link.wiki};
               if(link.target)open({label:link.target,note:{document:data.document,target:link.target,wiki:link.wiki}},options);
               else open(ref,{...options,saved:{data}});
@@ -716,7 +729,7 @@
                   quoteRequest=new AbortController();
                   documentView.quoteSelection({doc,view:body,host,path:data.document_path,signal:quoteRequest.signal,
                     canReply:()=>token===generation,canNote:canAddDocumentNotes,reply:(value,clear,options)=>
-                      onDocumentReference({...value,documentToken:data.document},clear,options)});
+                      onDocumentReference({...value,documentToken:data.document_path},clear,options)});
                 }
               }
               if(toggle.disabled)return;

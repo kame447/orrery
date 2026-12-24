@@ -239,6 +239,20 @@ def test_selection_stages_without_sending_and_reply_uses_original_target(cockpit
     assert js("document.querySelector('.conversation-reply-reference').hidden")
 
 
+def test_a_press_before_the_next_frame_quotes_the_whole_selection(cockpit):
+    # A slow page delivers the end of a drag and the press together, with no frame in between.
+    js,wait,client=ready(cockpit)
+    select(js,client)
+    js("getSelection().extend(selectedReplyRange.startContainer,selectedReplyRange.startOffset+8)")
+    js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    assert js('getSelection().toString()')==PASSAGE[:8]
+    assert js("!document.querySelector('.conversation-selection-reply').hidden")
+    js("""getSelection().extend(selectedReplyRange.endContainer,selectedReplyRange.endOffset);
+      document.querySelector('[data-event-id=quote] .conversation-text').dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+      document.querySelector('.conversation-selection-reply').click()""")
+    assert js("document.querySelector('.conversation-reply-quote').textContent")==PASSAGE
+
+
 @pytest.mark.parametrize('explicit', [False, True], ids=['switch-pane', 'address'])
 @pytest.mark.parametrize('program',['claude','codex','dsh','hermes','antigravity'])
 def test_message_quote_follows_the_destination(cockpit,explicit,program):
@@ -287,7 +301,8 @@ def settle(js):
 
 
 def two_agents(js):
-    js("""Object.assign(currentAgents[0],"""+IDENTITY+""");
+    # Until the 3s roster poll answers, an agent without `running` counts as stopped and gets no prompt.
+    js("""Object.assign(currentAgents[0],{running:true},"""+IDENTITY+""");
           currentAgents.push({name:'OtherFixture',running:true,program:'codex',created:1});
           createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
           window.answers={'%901':'unknown','%902':'unknown'};packets.length=0;window.closeFirst=false;
@@ -652,15 +667,24 @@ def test_recorded_reference_uses_older_pages_in_same_conversation(cockpit, avail
         assert js('quoteReads.filter(([,cursor])=>cursor).length') == 1
 
 
-def test_document_preview_reserves_the_quote_gutter_only_for_a_live_selection(cockpit):
-    js, wait, client = ready_document(cockpit)
+def test_selecting_text_does_not_move_the_document(cockpit):
+    js,wait,client=ready_document(cockpit)
     js("document.querySelector('.conversation-text a[data-local-path]').click()")
     wait("Boolean(document.querySelector('.conversation-preview-markdown p'))")
-    metrics = """(()=>{const c=document.querySelector('.conversation-preview-content'),s=getComputedStyle(c);
-      return {quote:c.classList.contains('has-document-quote'),left:parseFloat(s.paddingLeft),right:parseFloat(s.paddingRight)};})()"""
-    assert js(metrics) == {'quote': False, 'left': 36.0, 'right': 36.0}
-    select_document(js, wait)
-    assert js(metrics)['quote'] is True
-    js('getSelection().removeAllRanges()')
-    wait("!document.querySelector('.conversation-preview-content').classList.contains('has-document-quote')")
-    assert js(metrics) == {'quote': False, 'left': 36.0, 'right': 36.0}
+    place="""(()=>{const r=document.querySelector('.conversation-preview-markdown').getBoundingClientRect();return [r.left,r.width,r.height];})()"""
+    before=js(place)
+    select_document(js,wait)
+    assert js(place)==before
+    assert js("""(()=>{const b=document.querySelector('.document-quote-button').getBoundingClientRect(),
+      v=document.querySelector('.conversation-preview-content').getBoundingClientRect();return b.left>=v.left&&b.right<=v.right;})()""")
+
+
+@pytest.mark.parametrize('cockpit',['disabled'],indirect=True)
+def test_notes_continue_after_the_same_file_is_opened_again(cockpit):
+    js,wait,_=ready_document(cockpit)
+    for count,token in enumerate(['D'*32,'E'*32],1):
+        js('fixtures['+json.dumps(DOCUMENT_PATH)+'].document='+json.dumps(token))
+        select_document(js,wait)
+        js("document.querySelector('.document-note-button').click()")
+        assert js("document.querySelectorAll('.conversation-reply-note').length || Number(!document.querySelector('.conversation-reply-reference').hidden)")==count
+        js("document.querySelector('.conversation-preview-close').click()")
