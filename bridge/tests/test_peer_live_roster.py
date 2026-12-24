@@ -576,6 +576,7 @@ def test_mini_graph_hierarchy_and_focus_keep_the_local_cloud_without_remote_agen
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -889,6 +890,7 @@ def test_remote_minigraph_nodes_machine_ring_attributes_and_css(tmp_path):
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -1363,6 +1365,7 @@ def test_hierarchy_active_pane_white_dot_local_and_remote():
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / "lineage_view.js"))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;
@@ -1566,6 +1569,7 @@ def test_cloud_pill_monochrome_emoji_uses_machine_color(tmp_path):
         vm.createContext(sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS))}, 'utf8'), sandbox);
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY))}, 'utf8'), sandbox);
 
         const PF = sandbox.window.OrreryPeerFixture;

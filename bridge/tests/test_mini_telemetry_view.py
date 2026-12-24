@@ -642,6 +642,7 @@ def test_telemetry_mode_filters_depth_before_physics_and_falls_back_gracefully()
         }};
 
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW))}, 'utf8'), sandbox);
 
         // 1) Multi-machine peer graph: 1-hop vs 2-hop filtering BEFORE OrreryNetworkCore.
@@ -1225,6 +1226,7 @@ def test_telemetry_hover_card_local_remote_settings_and_flicker_guard():
         }};
 
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW))}, 'utf8'), sandbox);
 
         const F = sandbox.window.OrreryPeerFixture;
@@ -1559,6 +1561,7 @@ def test_provider_badge_icon_centered_across_focus_hierarchy_and_telemetry(tmp_p
         vm.runInContext(fs.readFileSync({json.dumps(str(FIXTURE_JS))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(EFFECTS_JS))}, 'utf8'), sandbox);
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW))}, 'utf8'), sandbox);
 
         const inspectBadges = svg => svg.querySelectorAll('.mini-provider-badge').map(badge => {{
