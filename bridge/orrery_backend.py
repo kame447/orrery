@@ -1368,9 +1368,6 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
                 checked_at = requested_at
             snapshots.append(cache.put(snapshot, received_at, telemetry_checked_at=checked_at))
             continue
-        if is_named_codex_provider(provider):
-            snapshots.append(cache.put(ProviderUsage(provider, "unavailable", None, reason=reason), received_at))
-            continue
         last = cache.last(provider, reason=reason)
         snapshot = last if last is not None else ProviderUsage(provider, "unavailable", None, reason=reason)
         # Replace old observations so an ordinary request cannot revive them
