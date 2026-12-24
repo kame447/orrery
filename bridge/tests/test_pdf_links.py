@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -40,7 +41,7 @@ def linked_pdf():
     return data + b'trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF' % table
 
 
-@pytest.mark.skipif(shutil.which('swiftc') is None, reason='the Swift compiler is required')
+@pytest.mark.skipif(sys.platform != 'darwin' or shutil.which('swiftc') is None, reason='PDFKit and the Swift compiler are required')
 def test_the_reader_gives_only_web_links_and_places_in_the_document(tmp_path):
     reader = tmp_path / 'reader'
     subprocess.run(['swiftc', str(BRIDGE.parent / 'app/src-tauri/helpers/pdf-page-reader.swift'), '-o', str(reader)],
