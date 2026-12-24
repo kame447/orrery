@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: gyroid-eth/orrery-telemetry
-          ref: c4d1985c2a0c9587ce412da10f53d8085606912c
+          ref: bc3a222ca1df1869c8fef076c3276279667ff1f5
           fetch-depth: 0
           path: .telemetry-contract
       - name: Place contract fixtures outside the cockpit checkout
@@ -335,6 +335,35 @@ jobs:
           export ORRERY_CHROME
           python ../scripts/ci_telemetry_screens.py "$RUNNER_TEMP/telemetry-screens.xml"
 
+  upstream-pane-core:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            bridge/pane_submission_core.py
+            scripts/sync_pane_submission_core.py
+            .github/workflows/tests.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check out the latest Telemetry pane submission core
+        uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: master
+          sparse-checkout: bin/lib/pane_submission_core.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: .telemetry-pane-core-master
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check for upstream pane submission changes
+        run: |
+          mv .telemetry-pane-core-master "$RUNNER_TEMP/telemetry-pane-core-master"
+          python scripts/sync_pane_submission_core.py --check-upstream "$RUNNER_TEMP/telemetry-pane-core-master"
   supplemental:
     needs: plan
     if: ${{ !cancelled() }}
@@ -395,7 +424,7 @@ jobs:
         if: steps.scope.outputs.mode != 'selected'
         with:
           repository: gyroid-eth/orrery-telemetry
-          ref: c4d1985c2a0c9587ce412da10f53d8085606912c
+          ref: bc3a222ca1df1869c8fef076c3276279667ff1f5
           fetch-depth: 0
           path: .telemetry-contract
       - name: Place contract fixtures outside the cockpit checkout
@@ -404,6 +433,24 @@ jobs:
         run: |
           mv .telemetry-contract "$RUNNER_TEMP/telemetry-contract"
           echo "ORRERY_TEST_TELEMETRY_ROOT=$RUNNER_TEMP/telemetry-contract" >> "$GITHUB_ENV"
+
+      # This pin is independent of the target contract fixtures above.
+      # Update it with scripts/sync_pane_submission_core.py --sync.
+      - name: Check out the pinned Telemetry pane submission core
+        if: needs.scope.outputs.scope != 'docs'
+        uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: 6d995dd2d52bcf66f44616e0f100a02c4923aece
+          sparse-checkout: bin/lib/pane_submission_core.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: .telemetry-pane-core
+      - name: Provide the pinned core to the parity test
+        if: needs.scope.outputs.scope != 'docs'
+        run: |
+          mv .telemetry-pane-core "$RUNNER_TEMP/telemetry-pane-core"
+          echo "ORRERY_PANE_SUBMISSION_CORE_ROOT=$RUNNER_TEMP/telemetry-pane-core" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         id: python
