@@ -19755,6 +19755,10 @@ function sendPrompt(opts={}){
      opts.delivery||selectedSteerTarget||!documentNotesReady(documentQuote))){
     showToast('Choose Send in the original local Reader after adding each instruction. Draft kept.',true);return;
   }
+  const lostQuotes=readerReply?.lostQuotes;
+  if(lostQuotes?.length){
+    showToast('The file changed. Select the place again for quote '+lostQuotes.join(', ')+'. Draft kept.',true);return;
+  }
   if(documentNotes&&unconfirmedSend?.documentNotes){
     promptUnconfirmed.hidden=false;
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
@@ -20732,6 +20736,7 @@ const conversationView=(()=>{
       await asset('script','src','conversation_speaker.js');
       await asset('script','src','conversation_terminal.js');
       await asset('script','src','conversation_motion.js');
+      await asset('script','src','conversation_document_changes.js');
       await asset('script','src','conversation_quote_box.js');
       await asset('script','src','conversation_view.js');
       await asset('script','src','conversation_reply.js');

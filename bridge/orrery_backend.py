@@ -7445,6 +7445,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "tooltip.js", "vault_notes.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_motion.js", "conversation_pdf_region.js", "conversation_quote_box.js",
+    "conversation_document_changes.js",
     "conversation_steps.js", "conversation_steps.css",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
     "conversation_document_quote.js",

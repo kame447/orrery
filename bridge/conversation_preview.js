@@ -24,7 +24,8 @@
     let openPdf=null;
     // Edit of a Markdown file: it stands beside the conversation as a PDF does in Edit. Links, pictures and
     // Back stay in it; a file opened from the conversation starts without it.
-    let markdownEdit=false;
+    // openMarkdown: keeps the file in Edit the same as its saved file.
+    let markdownEdit=false,openMarkdown=null;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
     const fileLabel=(tag,cls,text)=>{const el=create(tag,cls,text);el.dataset.demoPath='';return el;};
@@ -134,7 +135,7 @@
         if(value)observeEntry(entry);else if(entry.request||entry.embed)release(entry);
       }
       if(!value){closePdfFullscreen();pdfRegionPicker?.pause();}
-      else{pdfRegionPicker?.resume();openPdf?.free();}
+      else{pdfRegionPicker?.resume();openPdf?.free();openMarkdown?.free();}
       schedule();
     }
     function pngUrl(data){
@@ -379,7 +380,7 @@
     }
     function cancel(){
       generation++;notePlace=null;closePdfFullscreen();closePdfSpeech();request?.abort();request=null;
-      openPdf?.stop();openPdf=null;
+      openPdf?.stop();openPdf=null;openMarkdown?.stop();openMarkdown=null;
       pdfRegionPicker?.dispose();pdfRegionPicker=null;releasePdfPages?.();releasePdfPages=null;
       host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');host.removeAttribute('data-markdown-edit');
       linkRequest?.abort();linkRequest=null;quoteFile(null);
@@ -571,6 +572,19 @@
       change();
       const now=box(block);view.scrollTop+=(part?now.top+part*now.height:now.top-start+top)-box(view).top;
     }
+    /* The same while parts of a drawn file are replaced. Returns what to do afterwards: the first block in view, or
+       else the nearest one that stayed, goes back to where it was. */
+    function holdBlocks(view,doc){
+      if(!view.scrollTop)return ()=>{};
+      const top=view.getBoundingClientRect().top,blocks=[...doc.children],boxes=blocks.map(node=>node.getBoundingClientRect());
+      const first=boxes.findIndex(box=>box.bottom>top),order=[...blocks.keys()];
+      order.sort((a,b)=>(a>first)-(b>first)||Math.abs(a-first)-Math.abs(b-first));
+      return ()=>{
+        const kept=order.find(index=>blocks[index].isConnected);if(kept===undefined||first<0)return;
+        const edge=kept<first?'bottom':'top';
+        view.scrollTop+=blocks[kept].getBoundingClientRect()[edge]-boxes[kept][edge];
+      };
+    }
     function rememberNote(place){noteHistory.push(place);if(noteHistory.length>32)noteHistory.shift();}
     function previousNote(){const entry=noteHistory.pop();if(entry)open(entry.ref,{saved:entry,record:entry.record});}
     function dismiss(){
@@ -743,11 +757,31 @@
         }});
     }
 
+    /* A Markdown file in Edit follows its saved file, at the same times as a PDF. It waits while a comment
+       box is open on it, while words are being selected and while this Reader is not on screen. */
+    function followMarkdown({name,read,live,busy,renewed}){
+      const scope=new AbortController();let due=false,running=null,timer=0;
+      const selecting=()=>{const selection=root.getSelection();return Boolean(selection)&&!selection.isCollapsed&&host.contains(selection.anchorNode);};
+      const waits=()=>!visible||!markdownEdit||busy()||selecting();
+      const run=()=>running??=(async()=>{
+        while(due&&live()&&!scope.signal.aborted){
+          if(waits()){if(selecting()){clearTimeout(timer);timer=setTimeout(run,1000);}return;}
+          due=false;
+          let data;
+          try{data=await read(scope.signal);}catch(_){return;} // Not readable yet: what is shown stays until the next look.
+          if(scope.signal.aborted||!live())return;
+          if(waits())due=true;else renewed(data);
+        }
+      })().finally(()=>{running=null;});
+      return Object.freeze({name,look(){due=true;void run();},free(){if(due)setTimeout(run,0);},
+        stop(){scope.abort();clearTimeout(timer);}});
+    }
+
     let agentWorks=false;
     function agentState(state){
       const ended=agentWorks&&state!=='work';
       agentWorks=state==='work';
-      if(ended)openPdf?.look();else openPdf?.remember();
+      if(ended){openPdf?.look();openMarkdown?.look();}else openPdf?.remember();
     }
 
     // The adapter is intentionally absent by default. leaseForView is a pure
@@ -1198,15 +1232,14 @@
       const speechOwner=(pdfSpeech?.ready===true||pdfSpeech?.missing===true)&&!saved?.data&&!ref.media&&!ref.path&&
         (ref.note?ref.note.document&&/\.pdf$/i.test(ref.note.target||''):typeof ref.id==='string'&&/\.pdf$/i.test(ref.label||''))?capturePdfEditOwner?.({covered:true}):null;
       try{
-        const options={signal:openingRequest.signal};
-        const fetchPreview=()=>ref.note?source.documentNote(ref.note,options):
+        const fetchPreview=(options={signal:openingRequest.signal})=>ref.note?source.documentNote(ref.note,options):
           ref.media?source.documentMedia(ref.media,options):
           ref.path?source.pathPreview(ref.path,options):source.reference(ref.id,options);
         if(visible&&speechOwner?.()===true){
           if(speech&&!speech.opening.signal.aborted){preparation=speech;pendingPdfSpeech=speech.opening;}
           else{speech=null;preparation=preparePdfSpeech(ref,speechOwner);}
         }
-        const data=saved?.data||await pdfPreview(preparation,fetchPreview,isOpening);
+        let data=saved?.data||await pdfPreview(preparation,fetchPreview,isOpening);
         if(!isOpening())return;
         if(ref.note){
           if(data.label)title.textContent=data.label;
@@ -1216,14 +1249,37 @@
         host.classList.toggle('conversation-preview-pdf',data.kind==='pdf');
         body.toggleAttribute('data-scoped-document',isMarkdown);
         body.replaceChildren();
-        if(data.kind==='text'&&typeof data.text==='string'&&data.text.length<=MAX_TEXT*2&&
-           (data.text.length<=MAX_TEXT||[...data.text].length<=MAX_TEXT)){
+        const fits=text=>typeof text==='string'&&text.length<=MAX_TEXT*2&&(text.length<=MAX_TEXT||[...text].length<=MAX_TEXT);
+        if(data.kind==='text'&&fits(data.text)){
           const raw=create('pre','conversation-preview-text',data.text),markdown=root.OrreryConversationMarkdown;
           if(markdown){raw.textContent='';markdown.renderText(data.text,raw);}
           if(isMarkdown&&typeof markdown?.renderDocument==='function'){
             // Drawn as a document by default; Source shows the file's own text.
             // Attachments resolve only through the open document's scope.
-            let doc=null;
+            const changes=root.OrreryDocumentChanges,render=text=>markdown.renderDocument(text,create('div','conversation-preview-markdown'),{
+              media:spec=>documentView.embed(data.document,spec),wikiLink:documentView.wikiLink,
+              relativeLink:documentView.relativeLink,obsidian:true
+            });
+            // drawn: the text in doc. seen: the text at the last click on the file, once a newer one is drawn.
+            let doc=null,drawn=data.text,seen=null,quotes=null,usual=null;
+            // The file was saved again: only what changed is drawn anew, and what is being read stays where it is.
+            function redraw(){
+              let fresh,before;
+              try{fresh=render(data.text);before=render(seen??drawn);}catch(_){return;}
+              void resolveWikiLinks(fresh,data.document,followLink);
+              const was=quotes?.read(),hold=holdBlocks(body,doc);
+              seen??=drawn;drawn=data.text;
+              changes.renew(doc,fresh);documentView.showRemoteImages(doc);changes.mark(doc,before);
+              quotes?.renewed(was);hold();
+            }
+            function tellLost(numbers){
+              const top=body.getBoundingClientRect().top;
+              if(numbers.length){
+                usual??=[notice.textContent,notice.className];
+                notice.className='conversation-preview-notice';notice.textContent='The file changed. Select the place again for quote '+numbers.join(', ')+'.';
+              }else if(usual){[notice.textContent,notice.className]=usual;usual=null;}
+              if(body.scrollTop)body.scrollTop+=body.getBoundingClientRect().top-top;
+            }
             notePlace=()=>({ref,data,record,...documentView.captureLayout(doc,body)});
             const followLink=link=>{
               if(token!==generation)return;
@@ -1236,10 +1292,7 @@
             const show=()=>{
               if(!sourceView&&!doc){
                 // A drawing failure shows the file's own text, never an error in its place.
-                try{doc=markdown.renderDocument(data.text,create('div','conversation-preview-markdown'),{
-                  media:spec=>documentView.embed(data.document,spec),wikiLink:documentView.wikiLink,
-                  relativeLink:documentView.relativeLink,obsidian:true
-                });
+                try{doc=render(data.text);changes?.remember(doc);drawn=data.text;
                   documentView.restoreLayout(doc,saved);
                   resolveWikiLinks(doc,data.document,followLink);
                 }
@@ -1249,9 +1302,10 @@
               if(!sourceView&&doc!==raw){
                 documentView.showRemoteImages(doc);
                 const path=data.document_path;
-                if(onDocumentReference&&typeof path==='string')quoteFile({doc,view:body,path,
+                if(onDocumentReference&&typeof path==='string')quotes=quoteFile({doc,view:body,path,free:()=>openMarkdown?.free(),lost:tellLost,
                   add:value=>onDocumentReference({...value,path,documentToken:path},()=>{},{append:canAddDocumentNotes()})});
               }
+              if(!sourceView&&doc!==raw&&drawn!==data.text)redraw();
               if(toggle.disabled)return;
               toggle.setAttribute('aria-pressed',String(sourceView));
               toggle.title=sourceView?'Show as Markdown':'Show the original text';
@@ -1263,11 +1317,27 @@
                 if(markdownEdit&&sourceView&&!toggle.disabled){sourceView=false;show();}
                 holdPlace(body,()=>host.toggleAttribute('data-markdown-edit',markdownEdit));
                 edit.setAttribute('aria-pressed',String(markdownEdit));
+                if(markdownEdit)openMarkdown.look();
               });
               edit.setAttribute('aria-pressed',String(markdownEdit));
               actions.insertBefore(edit,actions.querySelector(':scope > .conversation-reveal')||closeButton);
             }
+            // What changed stays yellow until the file is clicked. A drag selects and is no click.
+            let pressed=null;
+            body.addEventListener('pointerdown',event=>{pressed=event;},true);
+            body.addEventListener('click',event=>{
+              if(!pressed||Math.hypot(event.clientX-pressed.clientX,event.clientY-pressed.clientY)>=4||seen===null||!doc?.isConnected)return;
+              pressed=seen=null;changes.clear(doc);
+            },true);
+            openMarkdown=followMarkdown({name:data.document_path?.split('/').at(-1),live:()=>token===generation&&host.contains(body),
+              busy:()=>!sourceView&&quotes?.busy()===true,read:signal=>fetchPreview({signal}),
+              renewed(next){
+                if(next.kind!=='text'||!fits(next.text)||next.text===data.text)return;
+                data=next;raw.textContent='';markdown.renderText(data.text,raw);
+                if(!sourceView&&doc&&doc!==raw)redraw();
+              }});
             show();actions.insertBefore(toggle,closeButton);
+            if(markdownEdit&&saved)openMarkdown.look(); // What Back shows is as it was read before.
             if(saved?.scrollTop)body.scrollTop=saved.scrollTop;
             if(heading&&doc&&doc!==raw){
               if(!documentView.jump(doc,heading,body,wiki)){notice.textContent='Heading not found';notice.classList.remove('conversation-preview-current-file');}
@@ -1350,6 +1420,7 @@
           if(event.input_images===true&&ref.input_image===true&&article.classList.contains('conversation-human'))continue;
           remember(ref);
           if(ref.pdf_location&&ref.pdf_location===openPdf?.location)openPdf.look();
+          if(openMarkdown&&ref.label.split('/').at(-1)===openMarkdown.name)openMarkdown.look();
           const chip=button('conversation-file',ref.kind==='image'?'▧ ':'▤ ',()=>open(ref,{record:event}));
           chip.appendChild(fileLabel('span','',ref.label));
           chip.title=source.openHtml&&ref.format==='html'?'Open in browser':'Preview current '+(ref.kind==='image'?'image':'file');chip.dataset.refId=ref.id;chips.appendChild(chip);

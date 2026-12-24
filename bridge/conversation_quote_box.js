@@ -4,8 +4,8 @@
 (function(root){
   'use strict';
   // Every open Reader shows the quotes made in its conversation.
-  const quoteViews=new Set();let quoted=[],setQuoteComment=()=>false;
-  function sync(quotes,setComment){quoted=quotes;setQuoteComment=setComment;for(const view of quoteViews)view.sync();}
+  const quoteViews=new Set();let quoted=[],setQuoteComment=()=>false,changeQuote=()=>false;
+  function sync(quotes,setComment,change){quoted=quotes;setQuoteComment=setComment;changeQuote=change;for(const view of quoteViews)view.sync();}
   const open=mark=>Boolean(mark)&&[...quoteViews].some(view=>view.open(mark));
   // An open box counts as text selected within node, and so does the one that this press takes away.
   const holds=(node,press)=>Boolean(press)&&press===leaving||[...quoteViews].some(view=>view.within(node));
@@ -28,7 +28,7 @@
   });
 
   // view() scrolls the passages of place(). row(mark) holds one of them, and its text is in texts(mark).
-  function passageBox({panel,home,signal,ready,key,view,place,row,texts,same,save,reveal=()=>{}}){
+  function passageBox({panel,home,signal,ready,key,view,place,row,texts,same,save,reveal=()=>{},onFree=()=>{},onLost=()=>{}}){
     const listen=(target,type,handler,options)=>target?.addEventListener(type,handler,{signal,...options});
     const scrollNow=()=>view()||home;
     const quoteMarks=document.createElement('div');quoteMarks.className='conversation-pdf-region-marks conversation-quote-marks';
@@ -172,7 +172,7 @@
       quoteDraft=draft;quoteComment.value=draft.written=comment;nameDraft();
       cancelAnimationFrame(quoteFrame);paintQuotes();if(!draft.finger)quoteComment.focus({preventScroll:true});
     }
-    function closeQuoteBox(){quoteDraft=null;cancelAnimationFrame(quoteFrame);paintQuotes();}
+    function closeQuoteBox(){quoteDraft=null;cancelAnimationFrame(quoteFrame);paintQuotes();onFree();}
     function busyQuoteBox(){
       if(!quotePending())return false;
       root.showToast?.('Add or cancel this comment before making another.',true);quoteComment.focus({preventScroll:true});return true;
@@ -181,6 +181,14 @@
       turnDraft();
       const index=quoteStaged(mark),scroll=view();
       if(index<0||!scroll||!ready()||mark.key!==key()||getComputedStyle(scroll).visibility!=='visible')return false;
+      if(mark.lost&&scroll.getClientRects().length){
+        // Its words are not in the file now: the comment waits in the box until another passage is selected.
+        if(quoteDraft?.mark===mark){quoteComment.focus({preventScroll:true});return true;}
+        if(busyQuoteBox())return true;
+        const {left,top}=scroll.getBoundingClientRect();
+        editQuote({mark,text:quoted[index].text,saved:true,at:{left:left+16,top:top+16,bottom:top+16}},quoted[index].comment||'');
+        return true;
+      }
       const rects=quoteRects(mark);if(!rects.length||!scroll.getClientRects().length)return false;
       if(quoteDraft?.mark===mark){quoteComment.focus({preventScroll:true});return true;}
       if(busyQuoteBox())return true;
@@ -194,6 +202,12 @@
     // The caret goes to the box, except under a finger: that would take the selection's handles away.
     function startQuote({source,text,range,holder},finger){
       turnDraft();
+      if(quoteDraft?.mark.lost){
+        const comment=quoteComment.value,{left,top,bottom}=range.getBoundingClientRect(),mark=quotePassage(range,holder,source);
+        if(!finger)root.getSelection()?.removeAllRanges();
+        editQuote({mark,text,replaces:quoteDraft.mark,at:{left,top,bottom},selected:true,finger},comment);
+        quoteDraft.written='';return;
+      }
       if(quotePending())return; // A written comment stays, and so does the selection.
       const mark=quotePassage(range,holder,source),how={selected:true,finger};
       const known=quoted.find(note=>note.mark?.key===mark.key&&note.text===text&&same(note.mark,mark));
@@ -205,7 +219,7 @@
     // A press outside takes the box away if nothing was written. The right button on the passage, and a press
     // with Shift, get the selection back first.
     function leaveQuoteBox(event){
-      if(!quoteDraft||quoteWritten()||event&&(quoteBox.contains(event.target)||quoteMarks.contains(event.target)))return;
+      if(!quoteDraft||quoteDraft.mark.lost||quoteWritten()||event&&(quoteBox.contains(event.target)||quoteMarks.contains(event.target)))return;
       const {mark,selected}=quoteDraft,menu=event&&(event.button!==0||event.ctrlKey);
       const again=selected&&(event?.shiftKey||menu&&quoteRects(mark).some(rect=>
         event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<=rect.bottom));
@@ -218,14 +232,18 @@
         if(comment===draft.written||setQuoteComment(draft.mark,comment)===true){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
         return;
       }
+      if(draft.replaces&&quoteStaged(draft.replaces)>=0){
+        if(changeQuote(draft.replaces,{mark:draft.mark,text:draft.text,heading:draft.mark.source.heading,comment})){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
+        return;
+      }
       if(save(draft,comment))closeQuoteBox();
     }
     function syncQuoteBox(){
-      turnDraft();
+      turnDraft();tellLost();
       const draft=quoteDraft;
       if(draft?.saved&&quoteStaged(draft.mark)<0){
         // Sent or removed while it was being edited: only a newer text stays, as a new quote.
-        if(quotePending())draft.saved=false;else quoteDraft=null;
+        if(quotePending())draft.saved=false;else{quoteDraft=null;onFree();}
       }
       planQuotes();
     }
@@ -258,7 +276,26 @@
       if(event.key==='Enter'&&event.target===quoteComment&&!event.shiftKey){event.preventDefault();saveQuote();}
       if(event.key==='Escape'){event.preventDefault();quoteCancel.click();}
     });
-    return {start:startQuote,plan:planQuotes,marks:()=>quoted.map(note=>note.mark).concat(quoteDraft?.mark||[]).filter(mark=>mark?.key===key()),
+    // Tells the numbers of the quotes of this file whose place is not certain any more.
+    let told='';
+    function tellLost(anew){
+      const lost=quoted.flatMap(({mark},index)=>mark?.lost&&mark.key===key()?[index+1]:[]);
+      if(anew)told='';
+      if(String(lost)!==told){told=String(lost);onLost(lost);}
+    }
+    // The file was saved again and is drawn anew; `was` is what it had before.
+    function renewQuotes(was,heading){
+      const changes=root.OrreryDocumentChanges,now=changes.print(place());
+      for(const {mark,heading:before} of [...quoted]){
+        if(mark?.key!==key()||mark.lost)continue;
+        const found=changes.placeAgain(mark,was,now);
+        Object.assign(mark,found||{lost:true,raw:''});
+        const title=found&&heading(quoteParts(mark)[0]?.startContainer);
+        if(found&&title!==before)changeQuote(mark,{heading:title});
+      }
+      tellLost();quotePainted='';planQuotes();
+    }
+    return {start:startQuote,plan:planQuotes,renew:renewQuotes,tell:()=>tellLost(true),busy:()=>{turnDraft();return Boolean(quoteDraft);},marks:()=>quoted.map(note=>note.mark).concat(quoteDraft?.mark||[]).filter(mark=>mark?.key===key()),
       // The messages or the file are about to change: only a written comment waits for them to come back.
       drop(){if(!quoteWritten())quoteDraft=null;quotePainted='';planQuotes();}};
   }
@@ -272,11 +309,13 @@
     // file: {doc, view, path, add} of the Markdown file drawn in the preview.
     let file=null;
     const files=passageBox({...shared,key:()=>file&&JSON.stringify([key(),file.path]),view:()=>file?.view,place:()=>file?.doc,
-      row:()=>file.doc,texts:()=>[file.doc],same:(a,b)=>a.start===b.start,
+      row:()=>file.doc,texts:()=>[file.doc],same:(a,b)=>a.start===b.start,onFree:()=>file?.free?.(),onLost:numbers=>file?.lost?.(numbers),
       save(draft,comment){
         if(!file.add({heading:draft.mark.source.heading,text:draft.text,comment,mark:draft.mark}))return false;
         document.getElementById('promptInput')?.focus({preventScroll:true});return true;
       }});
+    const headingAt=(doc,start)=>start&&[...doc.querySelectorAll('.markdown-heading')].filter(item=>
+      item.contains(start)||item.compareDocumentPosition(start)&Node.DOCUMENT_POSITION_FOLLOWING).at(-1)?.textContent.trim()||'';
     function pick(finger){
       const selected=root.getSelection();
       if(!selected||selected.isCollapsed||selected.rangeCount!==1||!ready())return;
@@ -290,9 +329,7 @@
         range.setEnd(holder,holder.childNodes.length);
       }
       if(holder===file?.doc){
-        const headings=[...holder.querySelectorAll('.markdown-heading')].filter(item=>
-          item.contains(start)||item.compareDocumentPosition(start)&Node.DOCUMENT_POSITION_FOLLOWING);
-        files.start({source:{heading:headings.at(-1)?.textContent.trim()||''},text,range,holder},finger);return;
+        files.start({source:{heading:headingAt(holder,start)},text,range,holder},finger);return;
       }
       const source=message(element.closest('.conversation-event')?.dataset.eventId);
       if(source&&text.length<=8192)messages.start({source,text,range,holder},finger);
@@ -308,8 +345,14 @@
     }),quoteSize=new ResizeObserver(()=>{messages.plan();files.plan();});
     quoteRows.observe(eventsEl,{childList:true,subtree:true});quoteSize.observe(eventsEl);quoteSize.observe(scroll);
     return Object.freeze({drop:messages.drop,
-      // The preview tells which Markdown file it draws; null for none.
-      showFile(next){files.drop();if(file)quoteSize.unobserve(file.doc);file=next;if(file)quoteSize.observe(file.doc);},
+      // The preview tells which Markdown file it draws; null for none. The file can be drawn anew: free() then
+      // tells that no comment box is open on it.
+      showFile(next){
+        files.drop();if(file)quoteSize.unobserve(file.doc);file=next;if(file)quoteSize.observe(file.doc);
+        if(!next)return null;
+        files.tell();
+        return {busy:files.busy,read:()=>root.OrreryDocumentChanges.print(next.doc),renewed:was=>files.renew(was,start=>headingAt(next.doc,start))};
+      },
       dispose(){closing.abort();readers.delete(pick);quoteRows.disconnect();quoteSize.disconnect();}});
   }
   root.OrreryQuoteBox=Object.freeze({mount,sync,open,holds});
