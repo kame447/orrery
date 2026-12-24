@@ -5,7 +5,7 @@
 (function(){
 const TARGETS=`
  .oc-btn,.conversation-step-diff,.conversation-bottom,[data-input-image-marker],
- .conversation-preview,.conversation-preview-pdf,.conversation-preview-notice,.conversation-pdf-region,.conversation-pdf-edit,
+ .conversation-preview,.conversation-preview-pdf,.conversation-preview-notice,.conversation-pdf-region,.conversation-pdf-region-fill,.conversation-pdf-edit,
  .conversation-preview-pdf-speech,.conversation-panel,.conversation-notices,.conversation-toolbar,
  iframe,.miniorrery,#orrery,#spawnDiscardDraft,.spawn-name-copy,.backend-update,.roster-fold,.up-p,
  #voiceDock,#voiceSession,.prompt-visibility`;
