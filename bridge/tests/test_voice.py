@@ -562,7 +562,8 @@ def test_direct_toggles_and_startup_cleanup(stall):
         for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
           ['function validMailInstanceId','async function peerStickerPin'],
           ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
-          ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
+          ['function withReference','function clearDeliveredDraft'],
+      ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
           (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
         }
         const party=route==='party'||route==='replaced';
@@ -2158,6 +2159,7 @@ def test_converse_guidance_and_continuation(program, remote):
     for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
       ['function validMailInstanceId','async function peerStickerPin'],
       ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
+      ['function withReference','function clearDeliveredDraft'],
       ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
       (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
     }
@@ -2682,6 +2684,7 @@ def test_converse_round1_boundary_guards():
     for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
       ['function validMailInstanceId','async function peerStickerPin'],
       ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
+      ['function withReference','function clearDeliveredDraft'],
       ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
       (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
     }
