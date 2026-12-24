@@ -161,10 +161,11 @@
       if(!remaining.length){clear();return;}
       reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();showMarks();onChange();
     }
-    function setComment(index,value){
-      const prior=reference.quotes[index],updated={...prior,comment:value};
+    const setComment=(index,value)=>change(index,{comment:value});
+    function change(index,fields){
+      const prior=reference.quotes[index],updated={...prior,...fields};
       if(bundleBytes!==null){
-        const size=bundleBytes-textBytes(prior.comment)+textBytes(updated.comment);
+        const size=bundleBytes-noteBytes(prior)+noteBytes(updated);
         if(size>BUNDLE_DRAFT_BYTES){
           onError('Document note draft exceeds 2 MiB. The previous instruction was kept.');return false;
         }
@@ -185,6 +186,15 @@
       root.OrreryPdfRegionNote?.syncNotes?.(reference?.quotes||[],{
         setComment(proof,value){const index=at(proof);if(index<0||!setComment(index,value))return false;repaint();size();return true;},
         remove(proof){const index=at(proof);if(index>=0)removeNote(index);},
+        // The note's words are somewhere else now that the PDF was saved again.
+        move(proof,{heading,text}){
+          const index=at(proof),note=reference?.quotes?.[index];
+          if(!note)return false;
+          if(note.heading===heading&&note.text===text)return true;
+          if(!change(index,{heading,text}))return false;
+          if(!card.contains(document.activeElement)){repaint();size();}
+          return true;
+        },
       });
     }
     function clear(){

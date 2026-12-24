@@ -20,6 +20,8 @@
     let pendingPdfSpeech=null;
     // notePlace: the open note and where it is scrolled. A picture, or a PDF in full screen, opened inside it closes back to it.
     let notePlace=null,pictureOpen=false;
+    // openPdf: keeps the PDF that is open the same as its saved file.
+    let openPdf=null;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
     const fileLabel=(tag,cls,text)=>{const el=create(tag,cls,text);el.dataset.demoPath='';return el;};
@@ -129,7 +131,7 @@
         if(value)observeEntry(entry);else if(entry.request||entry.embed)release(entry);
       }
       if(!value){closePdfFullscreen();pdfRegionPicker?.pause();}
-      else pdfRegionPicker?.resume();
+      else{pdfRegionPicker?.resume();openPdf?.free();}
       schedule();
     }
     function pngUrl(data){
@@ -221,10 +223,11 @@
       if(host.hasAttribute('data-pdf-pages'))return;
       if(!pdfFull)style.width=style.height='';
       else if(!pdfFull.copy){
+        // A file saved again is seen here at once, also while the view behind stays as it is.
         const copy=pdfFull.copy=documentView.mediaElement('pdf',viewer.title);
         copy.classList.add('conversation-pdf-copy');viewer.after(copy);
         // At the page that was last chosen; the view does not tell where it was scrolled by hand.
-        copy.src=viewer.src.split('#',1)[0]+(viewer.contentWindow.location.hash||new URL(viewer.src).hash);
+        copy.src=nativePreview.src.split('#',1)[0]+(viewer.contentWindow.location.hash||new URL(viewer.src).hash);
       }
     }
     function leavePdfFullscreen(){
@@ -237,7 +240,7 @@
     function togglePdfFullscreen(viewer,name,actions,closeButton){
       if(leavePdfFullscreen())return;
       if(!actions.querySelector(':scope > :is(.conversation-preview-add-pdf-note,.conversation-preview-pdf-speech,.conversation-preview-pdf-speech-wait)')||
-         typeof host.showPopover!=='function'){openPdfFullscreen(viewer,name);return;}
+         typeof host.showPopover!=='function'){openPdfFullscreen(nativePreview,name);return;}
       const key=actions.querySelector(':scope > .conversation-preview-fullscreen'),inerted=[];
       changePdfView(viewer,()=>{
         resizePdf(()=>{host.classList.add('conversation-pdf-full');host.setAttribute('popover','auto');host.showPopover();});
@@ -373,6 +376,7 @@
     }
     function cancel(){
       generation++;notePlace=null;closePdfFullscreen();closePdfSpeech();request?.abort();request=null;
+      openPdf?.stop();openPdf=null;
       pdfRegionPicker?.dispose();pdfRegionPicker=null;releasePdfPages?.();releasePdfPages=null;
       host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
       linkRequest?.abort();linkRequest=null;quoteFile(null);
@@ -580,8 +584,8 @@
     function attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton){
       if(!onDocumentReference||!canAddDocumentNotes())return;
       const documentToken=draftKey&&root.OrreryPdfRegionNote?.documentToken?.(draftKey)||Symbol('recorded-pdf-view');
-      const current=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
-        viewer.getAttribute('src')?.split('#',1)[0]===fixed.url&&!host.hidden&&visible&&canAddDocumentNotes();
+      const current=()=>token===generation&&nativePreview?.isConnected&&
+        nativePreview.getAttribute('src')?.split('#',1)[0]===fixed.url&&!host.hidden&&visible&&canAddDocumentNotes();
       const form=create('section','conversation-preview-notice conversation-pdf-edit');form.hidden=true;
       form.setAttribute('aria-label','Edit this PDF');form.tabIndex=-1;
       const region=root.OrreryPdfRegionNote;let ownerCurrent=null,moves=0;
@@ -600,29 +604,31 @@
         referenceLabel:fixed.label,getPage:wanted,fill:true,openUrl:openPdfUrl,
         // The browser's PDF view turns to a page only when its address changes.
         move(number){
-          moves++;
+          moves++;openPdf?.cover();
           for(const frame of body.querySelectorAll(':scope > iframe'))frame.contentWindow.location.replace(fixed.url+'#page='+number+'&go='+moves);
         },
         onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
         onPages:number=>{count.textContent='/ '+number;},
         isCurrent:regionCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
+        onFree:()=>openPdf?.free(),onStale:()=>openPdf?.now(),
         stage:value=>onDocumentReference({...value,path:fixed.path,documentToken},()=>{},
           {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):regionCurrent})})??null;
       body.classList.toggle('conversation-pdf-beside',Boolean(controller));
       page.addEventListener('change',()=>controller?.goTo(wanted()));
       function toggle(open=form.hidden){
         if(!current())return null;
-        changePdfView(viewer,()=>{
+        changePdfView(nativePreview,()=>{
           form.hidden=!open;
           host.toggleAttribute('data-pdf-pages',open);
           host.classList.toggle('conversation-preview-document',form.hidden&&!fixed.note.document);
         });
         edit.setAttribute('aria-pressed',String(!form.hidden&&!pdfReading));
-        if(form.hidden){readingPages=false;controller?.hide();return null;}
+        if(form.hidden){openPdf?.uncover();readingPages=false;controller?.hide();return null;}
+        openPdf?.cover();
         const ready=controller&&canStagePdfRegions()===true&&regionCurrent();
         if(ready)unavailable.remove();else{controller?.hide();form.append(unavailable);}
         form.focus({preventScroll:true});if(!ready)return null;
-        void controller.show();
+        void controller.show().then(()=>openPdf?.remember());
         return controller;
       }
       // Reading aloud uses the same page view. Pages it opened itself close with it,
@@ -648,6 +654,88 @@
       if(draftKey)releasePdfPages=region?.showsPages?.(draftKey,()=>current()?toggle(true)?.show():null)??null;
       // A note left unfinished on this PDF is shown again.
       if(region?.hasDraft?.(draftKey))toggle(true);
+      return value=>{fixed=value;};
+    }
+
+    /* An open PDF follows its file. It looks only when a card of the same file arrives or
+       the agent's work ends, and waits while a comment is being written on it, while it is
+       read aloud and while this Reader is not on screen. */
+    function followPdf({ref,record,token,body,actions,closeButton,notice,own,location,media,setFixed}){
+      const BEHIND='conversation-pdf-behind',scope=new AbortController(),signal=scope.signal;
+      let due=false,running=null,unseen=false;
+      const live=()=>token===generation&&!signal.aborted&&Boolean(nativePreview?.isConnected);
+      const waits=()=>!visible||Boolean(pdfReading)||pdfRegionPicker?.busy()===true;
+      const run=()=>running??=Promise.resolve().then(async()=>{
+        while(due&&live()&&!waits()){due=false;if(await renew()===null)due=true;}
+      }).finally(()=>{running=null;});
+      // null: something came between, so look again once it is over.
+      async function renew(adding=false){
+        // The server refuses a grant once its file has been saved again. A note's PDF can be
+        // open without one: then its pages tell, and before any was read it is opened again.
+        if(await(media?source.documentMedia({media},{signal,metadata:true}).then(()=>true,()=>false):pdfRegionPicker?.same())||!live())return;
+        const held=pendingPdfSpeech,preparation=own?.()===true?preparePdfSpeech(ref,own):null;
+        pendingPdfSpeech=held;
+        let used=false;
+        try{
+          const data=await pdfPreview(preparation,()=>ref.note?source.documentNote(ref.note,{signal}):source.reference(ref.id,{signal}),live);
+          // The link must still lead to the same file.
+          if(!data||ref.note&&(data.kind!=='pdf'||data.location!==location))return;
+          const file=await source.documentMedia(data.media?{media:data.media}:{...ref.note,wiki:ref.note.wiki!==false},{signal,metadata:true});
+          const fixed=file.mime==='application/pdf'&&(recordedFixedPdf(ref,data,data.media,file)||linkedPdf(ref,data,file,''));
+          if(!fixed||!live())return;
+          if(!adding&&waits())return null;
+          const drawn=pdfRegionPicker?await pdfRegionPicker.renew(fixed.note,adding):true;
+          if(!drawn||!live())return drawn;
+          const frame=documentView.mediaElement('pdf',fixed.label),page=pdfRegionPicker?.page();
+          frame.src=fixed.url+(page?'#page='+page:'');
+          media=data.media;setFixed(fixed);place(frame);
+          closePdfSpeech();actions.querySelector(':scope > .conversation-preview-pdf-speech-wait')?.remove();
+          if(own){
+            used=true;pendingPdfSpeech=preparation?.opening??null;
+            mountPdfSpeech(ref,record,token,frame,body,actions,closeButton,notice,media,own,preparation);
+          }
+          remember();
+          return true;
+        }catch(_){} // Not readable yet: what is shown stays until the next look.
+        finally{if(!used)preparation?.opening.abort();}
+      }
+      // The browser's own PDF view cannot say where it is. On screen it stays as it is, with
+      // the new one behind it until the pages for notes or reading cover it.
+      function place(frame){
+        const old=nativePreview,{offsetWidth,offsetHeight}=body.querySelector(':scope > iframe');
+        Object.assign(frame.style,{width:offsetWidth+'px',height:offsetHeight+'px'});
+        nativePreview=frame;unseen=true;
+        if(host.hasAttribute('data-pdf-pages')){old.replaceWith(frame);freshFull();return;}
+        frame.classList.add(BEHIND);
+        if(old.classList.contains(BEHIND))old.replaceWith(frame);else old.after(frame);
+      }
+      // The next look at the plain view in full screen opens its copy again, from the new file.
+      function freshFull(){if(pdfFull){pdfFull.copy?.remove();pdfFull.copy=null;pdfFull.viewer=nativePreview;}}
+      // While the agent works, the words of this file are read, so that its changes can be shown.
+      function remember(){if(agentWorks)void pdfRegionPicker?.readAll();}
+      return Object.freeze({location,remember,stop:()=>scope.abort(),
+        look(){due=true;void run();},
+        // A comment is added on a file that was saved again: this one is not waited for.
+        async now(){await running;return visible&&!pdfReading&&live()&&await renew(true)===true;},
+        free(){if(due)setTimeout(run,0);},
+        cover(){
+          if(!nativePreview?.classList.contains(BEHIND))return;
+          for(const frame of body.querySelectorAll(':scope > iframe'))if(frame!==nativePreview)frame.remove();
+          nativePreview.classList.remove(BEHIND);
+          freshFull();changePdfView(nativePreview,()=>{});
+        },
+        // A new one is first seen at the page that was open for notes.
+        uncover(){
+          const page=unseen&&pdfRegionPicker?.page();unseen=false;
+          if(page)for(const frame of [nativePreview,pdfFull?.copy])if(frame)frame.src=frame.getAttribute('src').split('#',1)[0]+'#page='+page;
+        }});
+    }
+
+    let agentWorks=false;
+    function agentState(state){
+      const ended=agentWorks&&state!=='work';
+      agentWorks=state==='work';
+      if(ended)openPdf?.look();else openPdf?.remember();
     }
 
     // The adapter is intentionally absent by default. leaseForView is a pure
@@ -732,6 +820,19 @@
       const view=(async()=>ref.note?pdfSpeech.prepareLinked(ref.note,opening.signal,own):pdfSpeech.prepareRecorded(ref.id,opening.signal,own))().catch(()=>null)
         .then(value=>opening.signal.aborted||own()!==true?null:value??null);
       return {opening,view};
+    }
+    // The grant that can be read aloud, unless the plain one comes first.
+    async function pdfPreview(preparation,plainPreview,live){
+      if(preparation){
+        let timer;
+        const view=await Promise.race([preparation.view,new Promise(resolve=>{timer=setTimeout(resolve,1200);})]);
+        clearTimeout(timer);
+        if(!live())return null;
+        if(view?.preview)return view.preview;
+        const plain=plainPreview();
+        return Promise.race([plain,preparation.view.then(value=>value?value.preview:plain)]);
+      }
+      return plainPreview();
     }
     async function attachPdfSpeech(token,viewer,body,actions,closeButton,mediaUrl,issuedView,own,release,page=1){
       if(pdfSpeech?.ready!==true||typeof pdfSpeech.leaseForView!=='function'||typeof own!=='function'){
@@ -1008,7 +1109,7 @@
         const own=session;if(!own)return;
         session=null;own.abort?.abort();own.player.stop();picker()?.setReader(null);
         bar.hidden=true;made.replaceChildren();range.value='0';say('');
-        pdfReading=null;
+        pdfReading=null;openPdf?.free();
         const notes=actions.querySelector(':scope > .conversation-preview-add-pdf-note');
         if(notes)notes.setAttribute('aria-pressed',String(Boolean(body.querySelector(':scope > .conversation-pdf-edit:not([hidden])'))));
         play.setAttribute('aria-pressed','false');play.title='Read aloud';
@@ -1077,7 +1178,7 @@
       }
       if(ref.path)addReveal();
       const openingRequest=request=new AbortController();
-      let preparation=null,mounted=false;
+      let preparation=null,mounted=false,setFixed=null;
       const isOpening=()=>request===openingRequest&&token===generation&&!openingRequest.signal.aborted;
       // Whose PDF this is, taken at the click.
       const speechOwner=(pdfSpeech?.ready===true||pdfSpeech?.missing===true)&&!saved?.data&&!ref.media&&!ref.path&&
@@ -1091,20 +1192,7 @@
           if(speech&&!speech.opening.signal.aborted){preparation=speech;pendingPdfSpeech=speech.opening;}
           else{speech=null;preparation=preparePdfSpeech(ref,speechOwner);}
         }
-        let data=saved?.data;
-        if(preparation){
-          // Show the grant that can be read aloud, unless the plain one comes first.
-          let timer;
-          const view=await Promise.race([preparation.view,new Promise(resolve=>{timer=setTimeout(resolve,1200);})]);
-          clearTimeout(timer);
-          if(!isOpening())return;
-          data=view?.preview;
-          if(!data){
-            const plain=fetchPreview();
-            data=await Promise.race([plain,preparation.view.then(value=>value?value.preview:plain)]);
-          }
-        }
-        data||=await fetchPreview();
+        const data=saved?.data||await pdfPreview(preparation,fetchPreview,isOpening);
         if(!isOpening())return;
         if(ref.note){
           if(data.label)title.textContent=data.label;
@@ -1188,14 +1276,14 @@
           });
           nativePreview=viewer;viewer.src=media.url+page;body.appendChild(viewer);
           if(pdf)actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen PDF',
-            ()=>togglePdfFullscreen(viewer,name,actions,closeButton)),closeButton);
+            ()=>togglePdfFullscreen(body.querySelector(':scope > iframe'),name,actions,closeButton)),closeButton);
           if(pdf&&media.mime==='application/pdf'){
             const fixed=recordedFixedPdf(ref,data,mediaToken,media)||linkedPdf(ref,data,media,heading);
             // Unfinished notes belong to this conversation and this file.
             const draftKey=conversation&&typeof data.location==='string'&&data.location?
               JSON.stringify([conversation,data.location]):null;
             if(fixed&&canStagePdfRegions()===true){
-              attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
+              setFixed=attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
               if(speech?.thumbs)pdfRegionPicker?.showThumbs(true);
             }
             const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
@@ -1211,6 +1299,8 @@
           mounted=true;
           mountPdfSpeech(ref,record,token,nativePreview,body,actions,closeButton,notice,data.media,speechOwner,preparation,speech);
         }
+        if(setFixed)openPdf=followPdf({ref,record,token,body,actions,closeButton,notice,own:speechOwner,
+          location:data.location,media:data.media,setFixed});
         if(full&&visible)actions.querySelector(':scope > .conversation-preview-fullscreen')?.click();
         return Boolean(record&&data.kind==='pdf'&&data.mime==='application/pdf');
       }catch(error){
@@ -1234,6 +1324,7 @@
           if(!ref||!/^[A-Za-z0-9_-]{32}$/.test(ref.id)||typeof ref.label!=='string')continue;
           if(event.input_images===true&&ref.input_image===true&&article.classList.contains('conversation-human'))continue;
           remember(ref);
+          if(ref.pdf_location&&ref.pdf_location===openPdf?.location)openPdf.look();
           const chip=button('conversation-file',ref.kind==='image'?'▧ ':'▤ ',()=>open(ref,{record:event}));
           chip.appendChild(fileLabel('span','',ref.label));
           chip.title=source.openHtml&&ref.format==='html'?'Open in browser':'Preview current '+(ref.kind==='image'?'image':'file');chip.dataset.refId=ref.id;chips.appendChild(chip);
@@ -1259,7 +1350,7 @@
       }
       return article;
     }
-    return Object.freeze({render,open,close,closeAfterReply,dismiss,syncInline,setVisible,resetInline,
+    return Object.freeze({render,open,close,closeAfterReply,dismiss,syncInline,setVisible,resetInline,agentState,
       dispose(){markdownObserver.disconnect();resetInline();scroll.removeEventListener('scroll',schedule);close();},get selected(){return selected;}});
   }
   root.OrreryConversationPreview=Object.freeze({mount});

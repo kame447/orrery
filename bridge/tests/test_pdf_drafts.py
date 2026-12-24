@@ -38,7 +38,7 @@ def test_after_the_pdf_changed_the_text_comes_back_to_be_placed_again(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     write_note(js, wait, drag, '位置を直す')
     js(CLOSE)
-    js("editPages.forEach(page=>page.pdf_version='d'.repeat(64));"
+    js("editPages.forEach(page=>{page.pdf_version='d'.repeat(64);page.lines.splice(1,1);});"
        "OrreryConversationSource.Source.prototype.pathRequest=async(path,body)=>"
        "body.pdf_version?{ok:true}:editPages[body.pdf_page-1]")
     js(REOPEN)
