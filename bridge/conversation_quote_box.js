@@ -91,15 +91,19 @@
       selection.removeAllRanges();selection.addRange(range);return range;
     }
     // The number stands clear of the words: after the passage's first line, else above it, else in the margin nearby.
-    function quoteTagPlace({mark,rects},taken){
+    // printed: where the words of each row are, looked up once for all of its marks.
+    function quoteTagPlace({mark,rects},taken,printed){
       const first=rects[0],line=rects.filter(rect=>rect.top<first.bottom&&rect.bottom>first.top);
-      const right=Math.max(...line.map(rect=>rect.right)),scroll=scrollNow(),words=[...taken];
-      const walk=document.createTreeWalker(row(mark),NodeFilter.SHOW_TEXT),range=document.createRange();
-      for(let node;(node=walk.nextNode());){
-        if(!node.data.trim())continue;
-        range.selectNodeContents(node);
-        for(const rect of range.getClientRects())if(rect.width&&rect.bottom>first.top-70&&rect.top<first.bottom+70)words.push(rect);
+      const right=Math.max(...line.map(rect=>rect.right)),scroll=scrollNow(),holder=row(mark);
+      if(!printed.has(holder)){
+        const walk=document.createTreeWalker(holder,NodeFilter.SHOW_TEXT),range=document.createRange(),found=[];
+        for(let node;(node=walk.nextNode());){
+          if(!node.data.trim())continue;
+          range.selectNodeContents(node);for(const rect of range.getClientRects())if(rect.width)found.push(rect);
+        }
+        printed.set(holder,found);
       }
+      const words=[...taken,...printed.get(holder)].filter(rect=>rect.bottom>first.top-70&&rect.top<first.bottom+70);
       const size=22,middle=(first.top+first.bottom-size)/2,view=scroll.getBoundingClientRect(),edge=view.left+scroll.clientLeft+scroll.clientWidth-size-2;
       const margin=texts(mark)[0].getBoundingClientRect().right+2;
       let best=null;
@@ -123,7 +127,7 @@
       if(drawn!==quotePainted){
         quotePainted=drawn;
         const focused=quoteMarks.contains(document.activeElement)?document.activeElement.textContent:'';
-        const tags=[];
+        const tags=[],printed=new Map();
         quoteMarks.replaceChildren(...places.flatMap(({mark,number,draft,rects})=>{
           if(!rects.length)return [];
           const parts=rects.map(rect=>{
@@ -131,7 +135,7 @@
             Object.assign(part.style,{left:rect.left+x+'px',top:rect.top+y+'px',width:rect.width+'px',height:rect.height+'px'});
             return part;
           });
-          const at=quoteTagPlace({mark,rects},tags),tag=document.createElement(draft?'span':'button');tags.push(at);
+          const at=quoteTagPlace({mark,rects},tags,printed),tag=document.createElement(draft?'span':'button');tags.push(at);
           tag.className='conversation-pdf-region-tag';tag.textContent=String(number);
           Object.assign(tag.style,{left:at.left+x+'px',top:at.bottom+y+'px'}); // Its class lifts it by its height.
           if(!draft){tag.type='button';tag.setAttribute('aria-label','Open quote '+number);tag.onclick=()=>openQuoteBox(mark);}

@@ -22,6 +22,9 @@
     let notePlace=null,pictureOpen=false;
     // openPdf: keeps the PDF that is open the same as its saved file.
     let openPdf=null;
+    // Edit of a Markdown file: it stands beside the conversation as a PDF does in Edit. Links, pictures and
+    // Back stay in it; a file opened from the conversation starts without it.
+    let markdownEdit=false;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
     const fileLabel=(tag,cls,text)=>{const el=create(tag,cls,text);el.dataset.demoPath='';return el;};
@@ -378,7 +381,7 @@
       generation++;notePlace=null;closePdfFullscreen();closePdfSpeech();request?.abort();request=null;
       openPdf?.stop();openPdf=null;
       pdfRegionPicker?.dispose();pdfRegionPicker=null;releasePdfPages?.();releasePdfPages=null;
-      host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
+      host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');host.removeAttribute('data-markdown-edit');
       linkRequest?.abort();linkRequest=null;quoteFile(null);
       if(nativePreview){
         nativePreview.removeAttribute('src');
@@ -557,7 +560,16 @@
       host.parentElement.classList.remove('conversation-has-preview');onClose();
     }
     function closeAfterReply(){
-      if(!host.classList.contains('conversation-preview-pdf'))close();
+      if(!host.classList.contains('conversation-preview-pdf')&&!host.hasAttribute('data-markdown-edit'))close();
+    }
+    // The words at the top of a file stay there while its lines are broken anew for another width.
+    function holdPlace(view,change){
+      const box=node=>node.getBoundingClientRect(),top=box(view).top,shown=view.firstElementChild;
+      const block=[...shown?.children??[]].find(node=>box(node).bottom>top)||shown;
+      if(!block||!view.scrollTop){change();return;}
+      const {top:start,height}=box(block),part=start<top&&height?(top-start)/height:0;
+      change();
+      const now=box(block);view.scrollTop+=(part?now.top+part*now.height:now.top-start+top)-box(view).top;
     }
     function rememberNote(place){noteHistory.push(place);if(noteHistory.length>32)noteHistory.shift();}
     function previousNote(){const entry=noteHistory.pop();if(entry)open(entry.ref,{saved:entry,record:entry.record});}
@@ -1128,7 +1140,7 @@
       }
       if((ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path))&&await source.openHtml?.(ref))return;
       if(picture?.ref)rememberNote(picture);else if(!follow&&!saved&&!picture)noteHistory.length=0;
-      pictureOpen=Boolean(picture);
+      pictureOpen=Boolean(picture);if(!follow&&!saved&&!picture)markdownEdit=false;
       onBeforeOpen(ref);cancel();pdfEditView=pdfReading=null;current=null;selected=ref;markSelected();const token=generation;
       // Whose PDF this is, taken before another conversation can take the view.
       const conversation=conversationKey?.()||null;
@@ -1136,6 +1148,7 @@
       let isMarkdown=!openingPdf&&(Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label)));
       host.classList.toggle('conversation-preview-pdf',openingPdf);
       host.classList.toggle('conversation-preview-document',isMarkdown);
+      host.toggleAttribute('data-markdown-edit',markdownEdit&&!openingPdf);
       host.hidden=false;host.parentElement.classList.add('conversation-has-preview');onActivate(ref);
       const head=create('div','conversation-preview-head'),title=fileLabel('h3','conversation-preview-title',ref.label);
       const actions=create('div','oc-tray oc-tray--m');actions.dataset.traySelect='independent';
@@ -1157,6 +1170,7 @@
         'Current saved PDF · may differ from when it was shown.':
         ref.path||ref.media||ref.note?'':ref.input_image?'Recorded input image':'Current file · may differ from the recorded edit');
       if(currentPdfNotice){notice.title='This preview opens the saved PDF, not a historical snapshot.';notice.classList.add('conversation-preview-current-pdf');}
+      else if(notice.textContent)notice.classList.add('conversation-preview-current-file');
       const body=create('div','conversation-preview-content','Loading preview…');body.tabIndex=0;
       host.replaceChildren(head,notice,body);closeButton.focus();
       function addReveal(){
@@ -1166,7 +1180,7 @@
             if(ref.path)await source.revealPath(ref.path);
             else await source.reference(ref.id||{...ref.note,wiki:ref.note.wiki!==false},{reveal:true});
             if(token===generation){
-              notice.textContent='Selected in file manager';notice.classList.remove('conversation-preview-current-pdf');
+              notice.textContent='Selected in file manager';notice.classList.remove('conversation-preview-current-pdf','conversation-preview-current-file');
               clearTimeout(noticeTimer);
               noticeTimer=setTimeout(()=>{if(notice.textContent==='Selected in file manager')notice.textContent='';},4000);
             }
@@ -1242,10 +1256,21 @@
               toggle.setAttribute('aria-pressed',String(sourceView));
               toggle.title=sourceView?'Show as Markdown':'Show the original text';
             };
+            if(onDocumentReference&&typeof data.document_path==='string'){
+              const edit=iconButton('conversation-preview-edit-markdown','edit','Add notes',()=>{
+                markdownEdit=!markdownEdit;
+                // Comments are written on the drawn file.
+                if(markdownEdit&&sourceView&&!toggle.disabled){sourceView=false;show();}
+                holdPlace(body,()=>host.toggleAttribute('data-markdown-edit',markdownEdit));
+                edit.setAttribute('aria-pressed',String(markdownEdit));
+              });
+              edit.setAttribute('aria-pressed',String(markdownEdit));
+              actions.insertBefore(edit,actions.querySelector(':scope > .conversation-reveal')||closeButton);
+            }
             show();actions.insertBefore(toggle,closeButton);
             if(saved?.scrollTop)body.scrollTop=saved.scrollTop;
             if(heading&&doc&&doc!==raw){
-              if(!documentView.jump(doc,heading,body,wiki))notice.textContent='Heading not found';
+              if(!documentView.jump(doc,heading,body,wiki)){notice.textContent='Heading not found';notice.classList.remove('conversation-preview-current-file');}
             }
           }else body.appendChild(raw);
         }else if(data.kind==='image'&&data.mime==='image/png'&&typeof data.data==='string'&&data.data.length<12*1024*1024){
