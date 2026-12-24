@@ -30,8 +30,14 @@ npm run build -- --bundles app --config read-aloud/bundle.json
 ```
 
 This puts both helpers in `Contents/MacOS/` and their notices in `Contents/Resources/read-aloud/`. The app uses them only
-when it starts with `ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE=1`, and the cockpit has no control for reading aloud yet. An app
+when it starts with `ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE=1`; otherwise the cockpit shows nothing about reading aloud. An app
 without the helpers answers that reading aloud is unavailable.
+
+With the switch on, a PDF recorded in a conversation has a book button, "Read aloud", in its heading. It opens the pages
+with a playback bar below them and marks the sentence being read. Click a sentence, or select text and press
+"Read from here", to read from there. Only Japanese text is read. In a wide window the PDF takes two-thirds of the space
+while it is read; Settings → Appearance chooses the side of the conversation. If the app did not start the backend itself,
+the button stays and says why reading is not available.
 
 Adding the helpers has been checked only on a Mac with Apple silicon. With developer tools that lack the libraries for
 Intel, the build of the desktop sticker helper stops.

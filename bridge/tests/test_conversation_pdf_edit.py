@@ -354,3 +354,49 @@ def test_a_typed_page_shows_when_the_page_count_is_unknown(pdf_edit):
     js("editPages=pages;document.querySelector('.conversation-preview-add-pdf-note').click();"
        "document.querySelector('.conversation-preview-add-pdf-note').click()")
     wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"1\"] img')?.naturalWidth>0")
+
+
+def test_reading_goes_on_behind_another_window_and_ends_with_the_reader(pdf_edit):
+    """The voice is a stand-in; the app test covers the native one."""
+    js, wait, client, drag, at = pdf_edit
+    js("""(() => {
+      edit.reads=[];
+      const lease={current:()=>true,createPlayer:rate=>({newRun(){},listen(){},release(){},resume(){},stop(){},
+          complete(){edit.completed=true;},
+          state:()=>({clip:null,time:0,paused:false,waiting:true,rate,ended:false,made:true,complete:false,
+            first:null,last:null,buffered:[]})}),
+        readDocument:options=>new Promise(resolve=>{
+          edit.reads.push(options.start);edit.signal=options.signal;options.onPreparing({page:options.start.page,pageCount:3});
+          options.signal.addEventListener('abort',()=>resolve({status:'stopped'}));})};
+      Object.defineProperty(paperReaderSpeech,'ready',{configurable:true,value:true});
+      paperReaderSpeech.prepareRecorded=async()=>({preview:{ok:true,kind:'pdf',mime:'application/pdf',media:'m'.repeat(32),label:'paper.pdf'}});
+      paperReaderSpeech.openView=async()=>true;paperReaderSpeech.leaseForView=()=>lease;
+      document.querySelector('.conversation-preview-close').click();
+      document.querySelector('.conversation-files .conversation-file').click();
+    })()""")
+    read = "document.querySelector('.conversation-preview-pdf-speech')"
+    # The state is told in the playback bar, not above the preview.
+    status = "document.querySelector('[aria-label=\"PDF reading\"] [role=status]').textContent"
+    wait(f"{read}!==null")
+    js(f"{read}.click()")
+    wait("edit.reads.length===1")
+    assert js("edit.reads[0]") == dict(page=1) and js(status) == 'Preparing page 1…'
+    js("""window.cover=value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});
+      document.dispatchEvent(new Event('visibilitychange'));};cover(true)""")
+    assert js("edit.signal.aborted") is False
+    js("cover(false)")
+    # The same key closes the reading and the pages it opened. With the pages open for
+    # notes, a selection says where to start again.
+    js(f"{read}.click()")
+    assert js("edit.signal.aborted&&document.querySelector('.conversation-pdf-edit').hidden") is True
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth>0")
+    drag(1, (5200, 900), (9400, 900))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{read}.click()")
+    wait("edit.reads.length===2")
+    first_right = page_text(1)[20]
+    assert js("edit.reads[1]") == dict(page=1, at=first_right['start'], text=first_right['text'])
+    js("conversationView.close()")
+    assert js("edit.signal.aborted") is True

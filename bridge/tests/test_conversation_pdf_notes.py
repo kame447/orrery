@@ -80,7 +80,7 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   const {preview,reply}=vm.runInContext('(()=>{'+
     'const root=window,agent="Fixture",contextKey=binding,source=db,el=()=>host;'+
     'const layoutChanged=()=>{},expand=()=>{},onActivate=()=>{},changePictures=fn=>fn();'+
-    'const pinRequest=null,pdfPinAction=()=>null,capturePdfEditOwner=()=>null,quotes={showFile(){}},canStagePdfRegions=()=>false;'+
+    'const pinRequest=null,pdfPinAction=()=>null,capturePdfEditOwner=()=>null,pdfSpeech=null,quotes={showFile(){}},canStagePdfRegions=()=>false;'+
     'const getContext=()=>binding,fingerprint=value=>value,canAddDocumentNotes=()=>local;'+
     'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane,canStageNoteBundle:()=>canBundle});'+
     'const onReference=(value,focus,options)=>reply.add(value,focus,options);'+

@@ -16,24 +16,35 @@ BOUND = """(() => {
       references:[{id:'a'.repeat(32),label:'paper.pdf',kind:'file',pdf_pin_key:'c'.repeat(64)}]}]});
   conversationView.close();conversationView.open();
 })()"""
+VOICE = """(() => {
+  const lease={current:()=>true,createPlayer:()=>({}),readDocument:async()=>({status:'stopped'})};
+  Object.defineProperty(paperReaderSpeech,'ready',{configurable:true,value:true});
+  paperReaderSpeech.prepareRecorded=async()=>({preview:{ok:true,kind:'pdf',mime:'application/pdf',media:'m'.repeat(32),label:'paper.pdf'}});
+  paperReaderSpeech.openView=async()=>true;paperReaderSpeech.leaseForView=()=>lease;
+})()"""
 CHIP = "document.querySelector('.conversation-files .conversation-file')"
 ACTIONS = ['Reply with reference', 'Full screen PDF', 'Add notes', 'Pin PDF to this conversation', 'Reveal in file manager']
 
 
-def open_heading(pdf_edit, width):
+def open_heading(pdf_edit, width, voice):
     js, wait, client, _, _ = pdf_edit
     client.call('Emulation.setDeviceMetricsOverride', width=width, height=900, deviceScaleFactor=1, mobile=False)
     js(BOUND)
+    if voice:
+        js(VOICE)
     wait(CHIP + '!==null')
     js(CHIP + '.click()')
     wait("document.querySelector('.conversation-pdf-pin-action')!==null&&document.querySelector('.conversation-reveal')!==null")
+    if voice:
+        wait("document.querySelector('.conversation-preview-pdf-speech')!==null")
     wait("new Promise(r=>setTimeout(()=>r(true),300))")
     return js
 
 
+@pytest.mark.parametrize('voice', [True, False], ids=['read-aloud', 'no-voice'])
 @pytest.mark.parametrize('width', [1440, 900, 700])
-def test_every_action_is_a_separate_icon_that_nothing_covers(pdf_edit, width):
-    js = open_heading(pdf_edit, width)
+def test_every_action_is_a_separate_icon_that_nothing_covers(pdf_edit, width, voice):
+    js = open_heading(pdf_edit, width, voice)
     state = js("""(() => {
       const box=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];};
       const head=document.querySelector('.conversation-preview-head:not(.conversation-pdf-pin)');
@@ -41,7 +52,7 @@ def test_every_action_is_a_separate_icon_that_nothing_covers(pdf_edit, width):
         buttons:[...head.querySelectorAll('.oc-tray > button')].map(b=>({label:b.getAttribute('aria-label'),
           text:b.textContent.trim(),box:box(b)}))};
     })()""")
-    assert [b['label'] for b in state['buttons']] == ACTIONS + ['Close preview']
+    assert [b['label'] for b in state['buttons']] == ACTIONS + ['Read aloud'] * voice + ['Close preview']
     assert all(b['text'] == '' for b in state['buttons'])
     left, top, right, bottom = state['head']
     boxes = [b['box'] for b in state['buttons']]

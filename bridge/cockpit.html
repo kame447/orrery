@@ -7951,6 +7951,47 @@ function loadHostPlatform(){
 }
 const hostPlatformReady=loadHostPlatform();
 
+// Only an app started with reading aloud switched on says so. A browser has no
+// app to ask and an older app does not know the question: nothing is shown.
+let paperReaderOn=false;
+const paperReaderSwitch=(async()=>{
+  try{paperReaderOn=await appInvoke()?.('paper_speech_enabled')===true;}catch(_){}
+  return paperReaderOn;
+})();
+let paperReaderSocket=null,paperReaderClient=null,paperReaderAsset=null;
+const paperReaderSpeech={
+  get ready(){return paperReaderClient?.ready===true&&paperReaderSocket===socket;},
+  // The app reads aloud, but a backend it did not start itself has no channel for it.
+  get missing(){return paperReaderOn&&!this.ready;},
+  prepareRecorded(...args){return this.ready?paperReaderClient.prepareRecorded(...args):null;},
+  openView(...args){return paperReaderClient?.openView(...args);},
+  leaseForView(...args){return paperReaderClient?.leaseForView(...args);},
+};
+function enablePaperReader(){
+  const peer=socket,invoke=appInvoke();
+  if(!paperReaderOn||!invoke||!peer||peer.readyState!==WebSocket.OPEN||location.href!=='http://127.0.0.1:8791/cockpit.html')return;
+  paperReaderSocket=peer;
+  const connectPaper=()=>{
+    if(paperReaderSocket!==peer||socket!==peer||peer.readyState!==WebSocket.OPEN||!window.OrreryPaperSpeech)return;
+    paperReaderClient=window.OrreryPaperSpeech.mount({
+      enabled:true,send:packet=>{
+        if(socket!==peer||peer.readyState!==WebSocket.OPEN)return false;
+        peer.send(JSON.stringify(packet));return true;
+      },invoke:(command,args)=>invoke(command,args),randomId:()=>crypto.randomUUID(),
+      AudioContext:window.AudioContext||window.webkitAudioContext,makeAdapter:window.OrreryPaperSpeech.adapter,
+    });
+  };
+  if(window.OrreryPaperSpeech){connectPaper();return;}
+  if(!paperReaderAsset){
+    const script=document.createElement('script');script.src='/paper_speech.js';
+    paperReaderAsset=new Promise(resolve=>{
+      script.onload=resolve;script.onerror=()=>{paperReaderAsset=null;resolve();};
+      document.head.append(script);
+    });
+  }
+  paperReaderAsset.then(connectPaper);
+}
+
 function handle(msg){
   if(!msg||typeof msg.type!=='string')return;
   if(msg.type==='reset'||msg.type==='add'||msg.type==='update'){
@@ -7967,6 +8008,8 @@ function handle(msg){
     case 'sticker-register-rejected':retryStickerMain(socket);break;
     case 'sticker-display':receiveStickerDisplay(msg);break;
     case 'sticker-registered':reconcileStickers(socket);break;
+    case 'paper-ready':void paperReaderSwitch.then(enablePaperReader);break;
+    case 'paper-reply':paperReaderClient?.reply(msg);break;
     case 'sticker-sync-result':stickerChecks.get(msg.ticket)?.(msg.status);break;
     case 'sticker-sync-close':stickerTrace('hint-received',msg.key);closeSyncedSticker(msg.key);break;
     case 'input-ack':receiveComposerAck(msg);break;
@@ -8079,6 +8122,7 @@ function connect(){
   nextSocket.addEventListener('close',event=>{
     if(socket!==nextSocket)return;
     noteStartupSocketState(false);
+    paperReaderSocket=null;paperReaderClient=null;
     cancelComposerAcks();
     document.dispatchEvent(new Event('oc:reader-connection'));
     readerApproval?.disconnected();
@@ -20919,6 +20963,7 @@ const conversationView=(()=>{
         frame?.addEventListener('load',wrapFrame);wrapFrame();
       }
       instance=OrreryConversation.mountWorkspace({
+        pdfSpeech:paperReaderSpeech,
         source:remoteSource,referenceSourceName,canAddDocumentNotes,canStagePdfRegions,
         defaultView,
         initialOpen:name=>{
