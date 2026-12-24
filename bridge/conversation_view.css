@@ -170,7 +170,26 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-pdf-region-status:empty{display:none}
 .conversation-pdf-region-actions{display:flex;flex-wrap:wrap;gap:6px}
 .conversation-pdf-region-scroll{overflow:auto;max-height:45vh;overscroll-behavior:contain}
-.conversation-pdf-region-fill > .conversation-pdf-region-scroll{flex:1;min-height:0;max-height:none}
+.conversation-pdf-region-fill > .conversation-pdf-region-body{flex:1;min-height:0;display:flex}
+.conversation-pdf-region-fill > .conversation-pdf-region-body > .conversation-pdf-region-scroll{flex:1;min-width:0;max-height:none}
+.conversation-pdf-region-thumbs{flex:none;box-sizing:border-box;width:116px;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding:4px 8px 60px 4px}
+.conversation-pdf-region-thumbs[hidden]{display:none}
+.conversation-pdf-region-thumb{flex:none;padding:3px;border:2px solid transparent;border-radius:4px;background:transparent;color:var(--ink-dim);font:11px/1.5 var(--mono);cursor:pointer}
+.conversation-pdf-region-thumb > canvas{display:block;width:100%;background:#fff}
+.conversation-pdf-region-thumb[aria-current]{border-color:var(--amber);color:var(--ink)}
+.conversation-pdf-region-thumb:focus-visible{outline:2px solid var(--amber);outline-offset:1px}
+.conversation-pdf-region-key{min-width:26px;min-height:0;height:24px;padding:0 5px;border:0;border-radius:12px;background:transparent}
+.conversation-pdf-region-key svg{width:15px;height:15px}
+.conversation-pdf-region-key[aria-pressed="true"]{color:var(--amber)}
+.conversation-pdf-region-key:disabled{opacity:.35}
+.conversation-pdf-region-find{position:absolute;top:8px;right:18px;z-index:4;max-width:calc(100% - 36px);box-sizing:border-box;display:flex;align-items:center;gap:2px;height:36px;padding:0 6px 0 12px;
+  border:1px solid var(--hair);border-radius:18px;background:var(--panel);color:var(--ink);box-shadow:0 3px 12px #0004;font:12px/1.5 var(--mono)}
+.conversation-pdf-region-find[hidden]{display:none}
+.conversation-pdf-region-find > .conversation-reply-edit{flex:0 1 190px;min-width:60px;border:0;padding:4px 0;outline:0}
+.conversation-pdf-region-found-count{flex:none;min-width:56px;text-align:right;white-space:nowrap;color:var(--ink-dim);font-variant-numeric:tabular-nums}
+.conversation-pdf-region-hits{mix-blend-mode:multiply}
+.conversation-pdf-region-hits > .conversation-pdf-region-hit{background:#9fd0ff;border-radius:2px}
+.conversation-pdf-region-hits > .conversation-pdf-region-hit[data-current]{background:#ff9a3c}
 .conversation-pdf-region-pages{display:flex;flex-direction:column;gap:8px;margin:0 auto;cursor:text;user-select:none;-webkit-user-select:none}
 .conversation-pdf-region-pages.conversation-pdf-region-drawing{cursor:crosshair;touch-action:none}
 .conversation-pdf-region-surface{position:relative;flex:none;background:#fff;border:1px solid var(--hair)}
@@ -695,7 +714,7 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
 .conversation-pdf-player-status{flex:1 0 100%;min-width:0}
 .conversation-pdf-player-status:empty{display:none}
 .conversation-pdf-player > button[hidden]{display:none}
-.conversation-preview:has(.conversation-pdf-player){container-type:inline-size}
+.conversation-preview-pdf{container-type:inline-size}
 /* .oc-btn is named so that the light theme's own key colour does not win over the mark. */
 .conversation-pdf-player > .conversation-pdf-player-toggle.oc-btn{background:var(--amber);border-color:transparent;color:var(--bg)}
 .conversation-pdf-player > .conversation-pdf-player-toggle.oc-btn:hover{color:var(--bg);filter:brightness(1.1)}
@@ -704,5 +723,7 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
   .conversation-pdf-player{gap:4px 2px;padding:6px}
   .conversation-pdf-player > .conversation-pdf-player-key{width:30px;min-width:30px;padding:0}
   .conversation-pdf-player > .conversation-pdf-player-close{margin-left:auto}
+  /* The page keeps most of a narrow pane. */
+  .conversation-pdf-region-thumbs{width:62px;gap:4px;padding:4px 4px 60px 0}
 }
 .conversation-events:not(.conversation-selecting)>.conversation-far{content-visibility:auto}
