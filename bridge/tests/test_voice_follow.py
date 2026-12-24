@@ -135,6 +135,7 @@ const recognize=(...texts)=>{
 const spoken=()=>ws.sent.filter(s=>typeof s==='string'&&s.startsWith('tts:say:')).map(s=>s.slice(s.indexOf(':',8)+1));
 const tick=()=>{now+=2000;ticks.forEach(f=>f())};
 const finish=()=>{emit({tts:'end',generation:generation()});};
+const enter=()=>sendPrompt({fromEnter:true});
 (async()=>{
   get('voiceSetup').hidden=true;
   click('Start');
@@ -218,12 +219,17 @@ SCENARIOS = {
       front='nobody';say();quiet();
       recognize('Keep this').forEach(emit);await settle();
       assert.deepEqual(who(),[]);assert.equal(promptInput.value,'Keep this');
+      front='SunnyEuler';enter();
+      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
     """,
     "agent gone": """
       say();quiet();const events=recognize('Keep this');
       front='SunnyEuler';agents.QuietCurie.running=false;
       events.forEach(emit);await settle();
       assert.deepEqual(who(),[]);assert.equal(promptInput.value,'Keep this');
+      // Tab reaches the editor without a click or an edit.
+      enter();
+      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
       say();quiet();recognize('Still here').forEach(emit);await settle();
       assert.deepEqual(who(),[['SunnyEuler','Still here']]);
     """,
@@ -290,6 +296,17 @@ def test_turned_off_keeps_one_agent():
       assert.ok(!ws.sent.some(s=>typeof s==='string'&&s.startsWith('mark:')));
       front='SunnyEuler';say(1);
       assert.equal(get('voiceDict')['aria-pressed'],'true');
+    """, '{"oc-voice-follow-pane":"0"}')
+
+
+def test_words_one_agent_refused_do_not_go_to_the_next():
+    run("off", """
+      outcome='refused';say();quiet();recognize('Keep this').forEach(emit);await settle(80);
+      assert.equal(promptInput.value,'Keep this');
+      front='SunnyEuler';enter();
+      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
+      front='QuietCurie';enter();
+      assert.deepEqual(submitted,[['QuietCurie','Keep this']]);
     """, '{"oc-voice-follow-pane":"0"}')
 
 

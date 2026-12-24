@@ -677,32 +677,34 @@
     showToast(OrreryDemo.mask(lane.name)+' · '+note,true);
   }
 
-  // Nothing said is lost. Unsent words wait in the editor for the person.
-  function keepDraft(name,text){
+  // Nothing said is lost. Unsent words wait in the editor for the person. Like
+  // dictated ones, they stay with the pane they were said at.
+  function keepDraft(name,text,at=name){
     if(!text)return;
     const draft=promptInput.value;
     promptInput.value=draft+(draft&&!/\s$/.test(draft)?' ':'')+text;
     promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+    if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||{session:at,revision:promptRecipientRevision};
     showToast('Not sent'+(name?' to '+OrreryDemo.mask(name):'')+' · Kept in the editor',true);
   }
 
   // Run before every microphone frame, so the gateway learns of a pane switch
   // ahead of the first sound that follows it.
   function syncLane(session){
-    const follow=session.follow,target=selected(true);
+    const follow=session.follow,target=selected(true),at=activeSession();
     const lane=target&&!target.remote&&recipient(target)?laneFor(session,target):null;
-    if(lane!==follow.current){
-      follow.current=lane;
-      follow.marks.set(++follow.mark,lane);
+    if(lane!==follow.current||at!==follow.at){
+      Object.assign(follow,{current:lane,at});
+      follow.marks.set(++follow.mark,{lane,at});
       if(follow.marks.size>200)follow.marks.delete(follow.marks.keys().next().value);
       session.ws.send('mark:'+follow.mark);
     }
   }
 
   function followText(session,event){
-    const lane=session.follow.marks.get(event.mark);
+    const {lane,at}=session.follow.marks.get(event.mark)??{};
     if(lane&&valid(lane))void deliver(lane,event.text);
-    else keepDraft(lane?.name,event.text);
+    else keepDraft(lane?.name,event.text,at);
   }
 
   // Delivery states of agents in other panes must not replace the current one.
@@ -1240,6 +1242,7 @@
     }else{
       promptInput.value=text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+      if(sendNow)promptInput.spokenDraft={session:session.target.session,revision:promptRecipientRevision};
     }
   }
 
