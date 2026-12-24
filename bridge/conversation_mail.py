@@ -27,8 +27,9 @@ UNAVAILABLE_MARKER=re.compile(UNAVAILABLE_PAT)
 NOTICE_END=re.compile(UNAVAILABLE_PAT+'|'+PREVIEW_PAT)
 # Telemetry ends the first notice after a resume with this sentence for the agent.
 # It is not part of the Mail. A notice is one line; spaces may pad it.
-RESUMED_LINE=re.compile(r'\A([^\r\n]*) \[ORRERY: you were closed and resumed\. Your file reservations have ended; '
-    r'reserve files again before you edit\.\](?=[^\S\r\n]*(?:[\r\n]|\Z))')
+RESUMED=(' [ORRERY: you were closed and resumed. Your file reservations have ended; '
+         'reserve files again before you edit.]')
+RESUMED_LINE=re.compile(r'\A([^\r\n]*)'+re.escape(RESUMED)+r'(?=[^\S\r\n]*(?:[\r\n]|\Z))')
 REPLY_START=re.compile(r'Reference: [^\r\n·]+ · \S+(?: · '
     r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))?\r?\n'
     r'Recorded message: \S+\r?\n(?:> [^\r\n]*\r?\n)+\r?\n(?=[\s\S]*\S)')
@@ -83,7 +84,6 @@ def received_queued(event):
     header=QUEUED_HEADER.search(text)
     if header is None or QUEUED_HEADER.search(text,header.end()):
         return normal
-    text=text[:header.end()]+RESUMED_LINE.sub(r'\1',text[header.end():])
     if header.start():
         prefix=text[:header.start()]
         candidate=received(dict(event,text=text[header.start():]))
@@ -98,7 +98,7 @@ def received_queued(event):
     if reference:
         ends.append((reference.start(),'complete'))
     for at,coverage in sorted(ends):
-        notice,reply=text[:at].rstrip(),text[at:].strip('\r\n')
+        notice,reply=text[:at].rstrip(),text[at:].removeprefix(RESUMED).strip('\r\n')
         if not reply.strip() or '\n' in notice or '\r' in notice:
             continue
         candidate=received(dict(event,text=notice))
