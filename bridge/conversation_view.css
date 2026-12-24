@@ -140,9 +140,9 @@ html[data-color-theme="light"] .conversation-diff-remove{color:#9b2d2d}
 .conversation-panel.mail-file-panel{position:absolute;inset:40px 0 0;width:auto;height:auto;z-index:8;border:0}
 .mail-file-panel .conversation-preview{width:100%;border:0}
 /* Keep the thread's layout and scroll position behind the document preview. */
-.conversation-body:has(>.conversation-preview-document){position:relative}
-.conversation-body:has(>.conversation-preview-document)>.conversation-thread{display:flex;visibility:hidden}
-.conversation-preview.conversation-preview-document{position:absolute;inset:0;width:auto;border:0}
+.conversation-body:has(>.conversation-preview-document:not([data-markdown-edit])){position:relative}
+.conversation-body:has(>.conversation-preview-document:not([data-markdown-edit]))>.conversation-thread{display:flex;visibility:hidden}
+.conversation-preview.conversation-preview-document:not([data-markdown-edit]){position:absolute;inset:0;width:auto;border:0}
 .conversation-preview-pdf .conversation-preview-content{display:flex;flex-direction:column}
 .conversation-preview-pdf .conversation-markdown-pdf{flex:1;min-height:0;height:auto}
 /* Edit PDF: every page in one scroll. The browser's PDF view stays loaded behind
@@ -231,7 +231,7 @@ button.conversation-pdf-region-tag:focus-visible{outline:2px solid var(--bg);out
 .conversation-pdf-region-editor > .conversation-pdf-region-add{padding:0;background:var(--amber);color:var(--bg)}
 .conversation-pdf-region-editor > button svg{width:16px;height:16px}
 .conversation-pdf-region-editor > button[hidden]{display:none}
-/* Fixed PDF Edit is a layout of the current Reader, not another viewer. */
+/* Edit of a PDF or a Markdown file is a layout of the current Reader, not another viewer. */
 html[data-pdf-edit-chat-left]{
   --pdf-edit-columns:minmax(0,1fr) minmax(0,2fr);--pdf-edit-order:"chat pdf";
   --pdf-edit-border-left:1px solid var(--hair);--pdf-edit-border-right:0
@@ -241,26 +241,35 @@ html[data-pdf-edit-chat-left]{
   .grid:has(> .col.term > .screen
     .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
     > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill,
+    > .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview[data-markdown-edit]:not([data-off]))
     > .col.term{grid-column:1/-1}
   .grid:has(> .col.term > .screen
     .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
     > .conversation-body > .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill,
+    > .col.term > .screen
+    .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([data-off])
+    > .conversation-body > .conversation-preview[data-markdown-edit]:not([data-off]))
     > :is(.col.roster,.col.mail,.roster-divider,.mail-divider){display:none}
   .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
     > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill){
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill,
+    > .conversation-preview[data-markdown-edit]:not([data-off])){
     display:grid;grid-template-columns:var(--pdf-edit-columns,minmax(0,2fr) minmax(0,1fr));
     grid-template-areas:var(--pdf-edit-order,"pdf chat");grid-template-rows:minmax(0,1fr)
   }
   .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
     > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill,
+    > .conversation-preview[data-markdown-edit]:not([data-off]))
     > .conversation-preview{grid-area:pdf;width:auto;border-left:var(--pdf-edit-border-left,0);border-right:var(--pdf-edit-border-right,1px solid var(--hair))}
   .conversation-panel:is(.screen > .conversation-panel,.termstage.split-count-1 > .split-cell.focused > .conversation-panel):not([hidden])
     > .conversation-body:has(> .conversation-preview-pdf:not([data-off]) > .conversation-preview-content
-    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill)
+    > section.conversation-preview-notice:not([data-off]) > .conversation-pdf-region-fill,
+    > .conversation-preview[data-markdown-edit]:not([data-off]))
     > .conversation-thread{grid-area:chat}
 }
 .conversation-preview-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:12px var(--oc-pane-pad);border-bottom:1px solid var(--hair)}
@@ -284,7 +293,8 @@ html[data-pdf-edit-chat-left]{
 .conversation-pdf-pin-choices{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%;min-width:0}
 .conversation-preview-notice{font:calc(var(--conversation-text-size) * 10 / 13)/1.6 var(--mono);padding:10px 12px;color:var(--ink-dim)}
 .conversation-preview-notice:empty{display:none}
-.conversation-preview[data-pdf-pages] > .conversation-preview-current-pdf{display:none}
+.conversation-preview[data-pdf-pages] > .conversation-preview-current-pdf,
+.conversation-preview[data-markdown-edit] > .conversation-preview-current-file{display:none}
 .conversation-preview-content{flex:1;min-height:0;overflow:auto;padding:12px;font:calc(var(--conversation-text-size) * 12 / 13)/1.7 var(--mono);overflow-wrap:anywhere;overscroll-behavior:contain}
 .conversation-preview-text{margin:0;white-space:pre-wrap;font:inherit;tab-size:2}
 .conversation-preview-image{display:block;max-width:100%;height:auto;margin:auto;background:repeating-conic-gradient(#8882 0% 25%,transparent 0% 50%) 50% / 16px 16px}
@@ -316,9 +326,9 @@ html[data-pdf-edit-chat-left]{
   .screen:has(.split-cell.conversation-open) .promptbar{position:absolute;left:0;right:0;top:auto;bottom:0;width:auto;z-index:6}
   .conversation-has-preview .conversation-thread{display:none}
   .conversation-preview{width:100%;border:0}
-  .conversation-body:has(>.conversation-preview-pdf){flex-direction:column}
-  .conversation-body:has(>.conversation-preview-pdf)>.conversation-thread{display:flex}
-  .conversation-preview-pdf{flex:0 0 48%;border-top:1px solid var(--hair)}
+  .conversation-body:has(>:is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit])){flex-direction:column}
+  .conversation-body:has(>:is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit]))>.conversation-thread{display:flex}
+  :is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit]){flex:0 0 48%;border-top:1px solid var(--hair)}
   :is(.conversation-panel,.conversation-notices,.reader-approval){--conversation-text-size:calc(var(--reader-text-size,12px) - .5px)}
   .conversation-scroll{padding-left:14px;padding-right:12px}
   .conversation-status-label,.conversation-retry span{display:none}
@@ -344,9 +354,9 @@ html[data-pdf-edit-chat-left]{
 @container conversation-reader (max-width:600px){
   .conversation-has-preview .conversation-thread{display:none}
   .conversation-preview{width:100%;border:0}
-  .conversation-body:has(>.conversation-preview-pdf){flex-direction:column}
-  .conversation-body:has(>.conversation-preview-pdf)>.conversation-thread{display:flex}
-  .conversation-preview-pdf{flex:0 0 48%;border-top:1px solid var(--hair)}
+  .conversation-body:has(>:is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit])){flex-direction:column}
+  .conversation-body:has(>:is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit]))>.conversation-thread{display:flex}
+  :is(.conversation-preview-pdf,.conversation-preview[data-markdown-edit]){flex:0 0 48%;border-top:1px solid var(--hair)}
   .conversation-scroll{padding-left:12px;padding-right:10px}
 }
 @container split-pane (max-width:600px){
@@ -582,6 +592,9 @@ html[data-pdf-edit-chat-left]{
 .conversation-preview-markdown :is(ul,ol){padding-left:22px}
 .conversation-preview-markdown li>:is(ul,ol,p,blockquote,pre){margin:2px 0 4px}
 .conversation-preview-markdown .markdown-task{list-style:none;margin-left:-16px}
+/* What changed since the last click on the file, in the yellow that a PDF page shows it with. */
+span.conversation-changed[data-changed-words]{border-radius:2px;background:#fff34d;color:#1a1a1a}
+.conversation-changed:not([data-changed-words]){outline:3px solid #ffee00;outline-offset:2px}
 .conversation-preview-markdown .markdown-task-box{color:var(--ink-dim)}
 .conversation-preview-markdown blockquote{padding:2px 0 2px 12px;border-left:2px solid var(--hair-2);color:var(--ink-dim)}
 .conversation-preview-markdown .markdown-callout{

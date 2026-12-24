@@ -182,6 +182,12 @@
         const index=reference?.quotes?.findIndex(note=>note.mark===mark)??-1;
         if(index<0||!setComment(index,value))return false;
         repaint();size();input.focus({preventScroll:true});return true;
+      },(mark,fields)=>{
+        // The file was saved again, and the passage has another place in it.
+        const index=reference?.quotes?.findIndex(note=>note.mark===mark)??-1;
+        if(index<0||!change(index,fields))return false;
+        if(!card.contains(document.activeElement)){repaint();size();}
+        return true;
       });
       root.OrreryPdfRegionNote?.syncNotes?.(reference?.quotes||[],{
         setComment(proof,value){const index=at(proof);if(index<0||!setComment(index,value))return false;repaint();size();return true;},
@@ -366,6 +372,8 @@
     return Object.freeze({add,guard,compose,clear,capturePdfRegionPreflight,get version(){return version;},
       get document(){return publicDocument();},
       get hasReference(){return Boolean(reference);},
+      // The numbers of the quotes whose place in their file is not certain since it was saved again.
+      get lostQuotes(){return (reference?.quotes||[]).flatMap((note,index)=>note.mark?.lost?[index+1]:[]);},
       get hasComment(){return reference?.kind==='text'&&Boolean(reference.quotes?.some(note=>note.comment?.trim()));},
       dispose(){
         input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
