@@ -12,9 +12,13 @@
 1. Open cockpit in the desktop app or a browser. Click the **microphone** in the composer. Allow microphone access if your browser or operating system asks.
 2. If a download estimate appears, click **Install & Start**. Allow about 800 MB for CPU-Light (+350 MB with Kanaria for JA), 2.5 GB for MLX or 4 GB for CUDA. This step disappears once recognition is installed.
 3. When the composer shows **Listening**, say “Summarize today’s changes in three points” and pause for about a second. The text appears at the end of your draft. Speak again to add more.
-4. Click **■** on the far right to stop listening. Your draft and recipients stay in place. Check both and press **Enter** to send, or delete the draft if you were just testing.
+4. Click **■** in the composer to stop listening. Hovering over it shows **Stop listening**. Your draft and recipients stay in place. Check both and press **Enter** to send, or delete the draft if you were just testing.
+
+**The button at the far right does not stop voice.** It sends your message. While the agent works and your draft is empty, it turns into a square (■, **Stop agent**) and stops the agent's work.
 
 If recognition picks the wrong language, change **Auto** (automatic detection) in the composer to **JA** (Japanese) or **EN** (English). Changes while speaking apply to the next utterance. The selection is synced with cockpit preferences and also used as the default for phone dictation when no language is specified (**Auto** if unset).
+
+When **Auto** is unsure about a reply with under a second of speech, it also tries the language of your last longer utterance in the same voice session and keeps the better fit. If your first utterance is short, there is no earlier language to compare, so it may still pick the wrong one.
 
 ## Hear replies aloud
 
@@ -25,9 +29,18 @@ If recognition picks the wrong language, change **Auto** (automatic detection) i
 1. Select one running agent. If voice is closed, click the microphone. Click the **speech bubble** in the composer.
 2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Idle** or **Loading models**.
 3. At **Listening**, ask a question and pause. After sending, **Thinking** means you’re waiting for a reply and **Speaking** means it’s playing. Read the full text in Reader.
-4. You can keep talking during **Thinking**. To go back to drafts, click the **pen**. This stops playback and pending reads and turns off both Auto-send and the speaker.
+4. You can keep talking during **Thinking** and during playback. To go back to drafts, click the **pen**. This stops playback and pending reads and turns off both Auto-send and the speaker.
 
-While the agent works, Converse tries [Current turn](steer.md). If steering is unavailable or refused, Converse combines follow-ups while the agent is working. It finishes playing the earlier reply before sending normally. The two-minute hold limit pauses during playback. After ten minutes in total, Converse stops playback, ends the hold and resumes listening. When it expires, you’ll see **Not sent · Check terminal**. On expiry or refusal, Reader restores unsent speech to the input field. If you already have a draft or attachment, press ↑ in the field to recall the speech from input history. If delivery is uncertain, Converse checks history without automatically resending. You can keep talking during that check. Closing voice or changing modes or recipients discards unsent speech.
+**Converse follows the center pane.** After you switch panes, your next words go to the agent now in the center, and replies from agents in other panes are still read in order. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane** (on by default). With it off, or when the agent or the speech processing is on another computer, Converse does not follow: switching panes returns you to Dictation.
+
+While the agent works, Converse tries [Current turn](steer.md). If the agent cannot take your words yet, Converse that follows the pane retries about every two seconds, without waiting for playback or for the work to end. Words that cannot be sent for ten minutes, or that are still unsent when you close voice, stay in the editor.
+
+<details>
+<summary>How Converse sends when it does not follow the pane</summary>
+
+If [Current turn](steer.md) is unavailable or refused, Converse combines follow-ups while the agent is working. It finishes playing the earlier reply before sending normally. The two-minute hold limit pauses during playback. After ten minutes in total, Converse stops playback, ends the hold and resumes listening. When it expires, you’ll see **Not sent · Check terminal**. On expiry or refusal, Reader restores unsent speech to the input field. If you already have a draft or attachment, press ↑ in the field to recall the speech from input history. If delivery is uncertain, Converse checks history without automatically resending. You can keep talking during that check. Closing voice or changing modes or recipients discards unsent speech.
+
+</details>
 
 Converse folds the empty editor. Click the **keyboard** (Type a message) to type. The editor stays open while you have a draft or attachment.
 
@@ -39,7 +52,7 @@ Turn on the **speaker** to hear Auto-send replies. The speaker alone leaves draf
 
 ## Interrupt a reply or close voice
 
-On desktop, use the **square (■) at the far right** of the composer.
+On desktop, use the **■** toward the right of the composer. Hovering shows **Stop listening**, **Stop voice** or **Interrupt reply**. A button that says **Stop agent** stops the agent's work instead.
 
 | Status | What clicking ■ does |
 | --- | --- |
@@ -47,7 +60,7 @@ On desktop, use the **square (■) at the far right** of the composer.
 | Thinking | Stops waiting and closes voice. It cannot cancel a request already sent. |
 | Speaking | Stops only the reply and returns to Listening. **Click again to close voice.** |
 
-During playback you can also click the waveform or press **Esc** to interrupt. You can speak over the reply if your browser confirms echo cancellation is active. To make sure your next question is heard, interrupt manually and wait for Listening before speaking.
+During playback you can also click the waveform or press **Esc** to interrupt. In Converse, Esc goes to the agent while the cursor is in the editor, so use ■ then. You can speak over the reply if your browser confirms echo cancellation is active. To make sure your next question is heard, interrupt manually and wait for Listening before speaking.
 
 To adjust how loudly you need to speak to interrupt a reply, open **Settings → Voice → Interruption sensitivity**. The default is **Standard**. Choose **High** to interrupt with a softer voice or **Low** if playback pauses when you’re silent. Each browser remembers its own setting. Changes during playback take effect on the next audio clip.
 
@@ -67,8 +80,9 @@ Switching computers ends the current voice session. Each browser remembers its s
 
 1. Set up recognition and playback in cockpit first, then close desktop voice. [Connect your phone over HTTPS](mobile.md) and open the conversation in Reader.
 2. Tap the **microphone** and grant access. When **Starting** changes to **Ready**, speak. You start in Dictation, which adds text to your draft.
-3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×. If the browser confirms echo cancellation is active, you can also adjust **Voice details → Interruption sensitivity**.
-4. Keep talking during **Thinking**. If a send fails, you can speak again at **Ready**. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. Hiding the page also ends the session.
+3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×. **Voice details** also has the recognition language.
+4. Keep talking during **Thinking**. If a send fails, you can speak again at **Ready**. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. A reply that arrives in several parts is read in full, in order.
+5. Converse keeps the screen on. If you switch apps, turn the screen off or lose the connection, it shows **Paused** and goes on from the unfinished reply when you return. After more than two minutes away, you see **Tap the mic to continue.** Nothing listens or plays until you tap the **microphone**. Dictation ends when you leave the page.
 
 ## Troubleshooting
 
@@ -93,11 +107,15 @@ This machine processes speech on the cockpit host. Like typed drafts, dictated d
 
 Only the chosen peer receives microphone audio (16 kHz mono PCM16 with a speech flag), language, original reply text for playback, speaker selection and control signals for playback, interruptions and waiting for replies. The connection uses mutual TLS with Peer Mail certificates. Transcripts, WAV audio and status come back. Demo still uses original text. The speaking computer keeps recipient selection, consent, reply matching and interruption decisions. Delivery to agents is unchanged.
 
+Whisper can invent sentences from noise. Text with very low recognition confidence, or far too much text for the length of the sound, is dropped without a notice and listening continues. No recognition model receives clicks, key presses, and other sounds that never last 0.1 seconds, or quiet sounds shorter than half a second, so a soft, short reply can be lost on a microphone with low sensitivity. If something you said is missing, repeat it a little louder.
+
+When a transcript slightly misspells the name of a running agent, the name is corrected before the text is used (for example, "ask Sunny Euler" becomes "ask SunnyEuler"). This applies to dictation and Converse with every recognition model. It covers names in the form ORRERY generates, and names that join a common word and a model name, such as `MiniOpus`, when at most one letter differs. A long name written in katakana, such as `SunnyLeeuwenhoek`, may differ in two or three letters if it sounds alike and no other agent has a similar name. A name stays as heard when two agents fit, when it is an ordinary English word, or when a model name is written with a space, as in "Mini Opus". The names come from the agents running on the machine that receives the audio and are read in the background. Until they have been read, the transcript is used unchanged, without waiting.
+
 A pause of about 1.0 seconds ends an utterance. For unfinished Japanese phrases such as “あとね、この”, recognition waits up to 1.5 seconds of total silence and joins any continuation.
 
 In desktop Converse, each transcript includes a short spoken-reply request and a turn identifier. The first turn adds guidance for plain spoken replies and pre-tool filler phrases, and the turn after an interrupted reply notes that unplayed parts were not heard (Reader folds these tags under the microphone marker). If a pre-tool remark is followed by later assistant replies in the same turn, Converse continues reading them in order.
 
-Claude, Codex, dsh, Hermes and Antigravity share the composer route. Remote Converse sends only after the live roster and a fresh-capable terminal uniquely identify the same recipient and preparation succeeds. Older peers and incomplete history return you to Dictation. Auto-send and Converse require access to Reader history. The composer matches the user record against the transcript and reads assistant text from the matching turn, up to 1,800 characters per part. Converse continues across intermediate tool calls in the same turn until the turn finishes, is interrupted, receives new human input, or times out. Converse skips Mail notices and unrelated prompts before the turn identifier. A new prompt after the match cancels only that reply and returns Converse to Listening. Auto-send excludes multiple recipients, remote agents and approvals.
+Claude, Codex, dsh, Hermes and Antigravity share the composer route. Remote Converse sends only after the live roster and a fresh-capable terminal uniquely identify the same recipient and preparation succeeds. Older peers and incomplete history return you to Dictation. Auto-send and Converse require access to Reader history. The composer matches the user record against the transcript and reads assistant text from the matching turn, up to 1,800 characters per part. Converse continues across intermediate tool calls in the same turn until the turn finishes, is interrupted, receives new human input, or times out. Converse skips Mail notices and unrelated prompts before the turn identifier. A sticker answer or typed text that joins the same turn does not stop playback. A new question cancels only that reply and returns Converse to Listening. On a phone, Converse splits replies over 1,800 characters at sentence ends and reads them in full. Auto-send excludes multiple recipients, remote agents and approvals.
 
 Converse stays in Listening after a temporary refusal or an unconfirmed submission unless a safety issue such as a target change requires leaving Converse. It never retries an unconfirmed delivery (`unknown`) automatically. Only an explicit local refusal of `pane-not-attached` or `terminal-unavailable` allows one retry after reacquiring the same target.
 
@@ -123,7 +141,7 @@ The Dictation speaker, Converse and mobile Reader share one installation. Choose
 
 Node.js uses MIT and the licenses bundled with the distribution. Both languages together occupy about 300–400 MB on WSL2 x64, including the private English environment and excluding speech recognition. The total depends on the Python distribution and environment installer.
 
-The longest matching scientist surname at the end of the recipient name selects the voice, ignoring any @ suffix. Edwin, Preston and Easton map to **yamato** in Japanese. Hadley and Harper map to **mio**. Unknown names and Demo use yamato and Preston. The gateway skips code blocks, passes each sentence through standard input and prepares one sentence ahead during playback. Sentences containing Japanese use 24 kHz mono audio.
+The longest matching scientist surname at the end of the recipient name selects the voice, ignoring any @ suffix. Edwin, Preston and Easton map to **yamato** in Japanese. Hadley and Harper map to **mio**. Unknown names use yamato and Preston. Demo keeps the same voices, except that an agent whose name it hides uses yamato and Preston. The gateway skips code blocks, passes each sentence through standard input and prepares one sentence ahead during playback. Sentences containing Japanese use 24 kHz mono audio.
 
 Close voice before removing folders under `~/.cache/orrery/voice/`.
 
@@ -144,9 +162,23 @@ On This machine, click ⓘ before installation or during use to check locations 
 | CPU-Light | `Systran/faster-whisper-small` · `536b0662742c02347bc0e980a01041f333bce120` | 0.486 GB | MIT | `faster-whisper==1.2.1`, `numpy==2.2.6` |
 | Kanaria (JA) | `Parakeet-Inc/kanaria` · `3aa46a13011f357e7acb029e1ab0b4fa0986036a` | 0.287 GB | Apache-2.0 (ModernBERT-Ja-70M: MIT) | `sherpa-onnx==2.0.4`, `numpy==2.2.6` |
 
-On all profiles (MLX, CUDA and CPU-Light), the default (`Auto`) model uses Kanaria (q8, `sherpa-onnx`) in a private `venv-Kanaria-*` environment (about 350 MB) whenever the recognition language is **JA**. English acronyms are written in katakana and numbers in kanji numerals. **EN** and **Auto** continue to use each profile’s Whisper model, and switching applies from the next utterance (a 1.5 s continuation keeps the original language). Without Kanaria, opening voice with **JA** selected offers an optional install (about 350 MB; **Skip & use Whisper** declines and remembers the choice). If Kanaria is missing, invalid or fails, recognition falls back immediately to the profile’s Whisper model without downloading. Switching to **JA** while voice is open does not ask; it stays on Whisper until you open voice again.
+On all profiles (MLX, CUDA and CPU-Light), the default (`Auto`) model uses Kanaria (q8, `sherpa-onnx`) in a private `venv-Kanaria-*` environment (about 350 MB) whenever the recognition language is **JA**. Most English acronyms are written in katakana and numbers in kanji numerals. **EN** and **Auto** continue to use each profile’s Whisper model, and switching applies from the next utterance (a 1.5 s continuation keeps the original language). Without Kanaria, opening voice with **JA** selected offers an optional install (about 350 MB; **Skip & use Whisper** declines and remembers the choice). If Kanaria is missing, invalid or fails, recognition falls back immediately to the profile’s Whisper model without downloading. Switching to **JA** while voice is open does not ask; it stays on Whisper until you open voice again.
 
 In **Settings → Voice → Voice recognition model**, choose `Auto` (default), `Whisper` or `Kanaria (JA)` (saved per browser, This machine only; disabled on remote peers, which use Auto). Choose `Whisper` to keep using Whisper for **JA** as well.
+
+Acronyms spelled in katakana, such as ユーアイ, are written as "UI". This covers UI, LLM, WSL, GPU, CPU, URL, API, CLI, MCP, CSS, TTS, PDF and SNS.
+
+A number that Kanaria writes as 三千九十 becomes 3090. This covers only numbers with thousands and something below them. Round numbers such as 三千, and numbers with 万 or above, stay as they are.
+
+Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. Your words are sent even while a reply is being read. If there is no agent or a send fails, your words stay in the editor. They still belong to the pane where you said them, so **Enter** does not send them as they are from another pane. The same holds when words said to different agents meet in the editor, until you click it or change the text. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
+
+If you press **Enter** right after speaking in Dictation, the prompt waits for your last words and is then sent once. `Finishing` appears meanwhile. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. Without new speech, Enter sends at once. If you move to another pane after speaking, Enter in the editor shows `Not sent · Recipient changed` and keeps the draft. To send it to the agent now in front, click the editor or change the text, then press **Enter**.
+
+Kanaria can mistake an acronym for an ordinary Japanese word, such as 友愛 or 祝い for "UI". On MLX and CUDA, only sentences with such a word go to Whisper for a second listen. If Whisper hears the acronym, that word alone is corrected. Kanaria's text stays when Whisper hears the same word, when the two sentences differ a lot, or when Whisper fails. In tests on Apple Silicon, a second listen added 0.6 to 2 seconds.
+
+Characters that only sound like コサイ, directly before 類似度 (similarity), become コサイン (cosine). Garbled forms such as プロムタボックス become プロンプトボックス (prompt box), and ディキテーション becomes ディクテーション (dictation). ホレリー, オレリー and similar forms become ORRERY. A two-digit number directly after a model name is written as its version: オーパス四十八 becomes オーパス4.8.
+
+To add words, write the correct form and what was heard in `~/.orrery/voice_terms.json` on the machine that recognizes speech, for example `{"CI": ["試合"], "ノード": ["濃度"]}`. The correct form may be an acronym, or a Japanese word of two characters or more. It applies from the next utterance. Adding a common word triggers a second listen every time you say it. The file must be your own, and others must not be able to write to it.
 
 Python 3.14 and later use `numpy==2.3.5`. Apple Silicon selects MLX. Linux or WSL2 with an NVIDIA GPU of at least 4 GB selects CUDA. Other systems use CPU-Light. On WSL2 grant microphone access to the Windows browser. CUDA library paths apply only to the voice process.
 

@@ -10,9 +10,11 @@ Use **Mini graph view** in **...** (Graph and mail tools) in the **ORRERY Mail**
 
 ![Switching the Mini graph from Planetarium to Lineage and Focus, then back to Planetarium](../images/guides/mini-graph-views.gif)
 
+## Lineage in full screen
+
 With **Lineage** selected, **Full screen** in the **...** menu opens the family tree with parents above their children, including children started on another machine. Node ring and background colors identify each machine. Mail travels as comets. Select the envelope button at the top right to show Mail lines.
 
-In **Mini graph → Appearance**, Lineage supports the original curve, right-angle or rounded-corner parent links. The standard line widths remain unchanged unless a fixed screen width is selected. Background strength adjusts the machine glow from 0% (hidden) to 100% (the original intensity). These preferences are shared by the mini and full-screen trees and reset to the original appearance.
+In **Graph settings**, Lineage supports the original curve, right-angle or rounded-corner parent links. The standard line widths remain unchanged unless a fixed screen width is selected. Background strength adjusts the machine glow from 0% (hidden) to 100% (the original intensity). These preferences are shared by the mini and full-screen trees and reset to the original appearance.
 
 ## While an agent restarts
 

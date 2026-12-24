@@ -139,13 +139,16 @@ window.WebSocket=class extends NativeSocket{
 """
 
 
-def start_voice(cockpit):
+def start_voice(cockpit, *, focus_start=False):
     js, wait, _, _, _ = cockpit
     open_agents_fixture(cockpit, {"Example": "codex"}, reader_enabled=False)
     js("openFixtureAgent('Example');finishAgentAttach('Example',1)")
     js(VOICE_STUBS + """captureComposerTarget=()=>({session:'Example',incarnation:'fixture'});
 currentAgentNamed=()=>({name:'Example',program:'codex',provider:'local',running:true});
-document.getElementById('voiceStart').click();""")
+""")
+    if focus_start:
+        js("voiceStart.focus()")
+    js("voiceStart.click()")
     wait("typeof finishStartup==='function'")
 
 
@@ -200,6 +203,8 @@ def test_fold_controls(cockpit):
 
 def test_voice_footer(cockpit):
     js, wait, client, _, _ = cockpit
+    # The fixture has no gateway to say which speech a transcript belongs to.
+    js("localStorage.setItem('oc-voice-follow-pane','0')")
     start_voice(cockpit)
     js("loadCockpitAsset('script','src','conversation_source.js')")
     js("""sameSteerTarget=()=>true;
@@ -288,6 +293,20 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     assert js("voiceDock.hidden&&voiceStart.offsetWidth>0")
     assert js("promptInput.offsetWidth") == width
     assert js("bar.offsetHeight") == height
+
+
+@pytest.mark.parametrize("key,code", [("Enter", 13), (" ", 32)])
+def test_start_does_not_arm_stop_before_first_words(cockpit, key, code):
+    js, wait, client, _, _ = cockpit
+    start_voice(cockpit, focus_start=True)
+    js("finishStartup()")
+    wait("voiceStatus.textContent==='Listening'")
+    for event in ("keyDown", "keyUp"):
+        client.call("Input.dispatchKeyEvent", type=event, key=key, windowsVirtualKeyCode=code,
+                    text=("\r" if code == 13 else " ") if event == "keyDown" else "")
+    assert js("!voiceDock.hidden")
+    js("emit({generation:window.generation??0,text:'First words'})")
+    wait("promptInput.value==='First words'")
 
 
 def test_the_keyboard_key_stays_beside_the_clip_in_two_rows(cockpit):

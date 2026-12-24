@@ -22,6 +22,7 @@ fn main() {
         "tour_window_exists",
         "sticker_registration_token",
         "sticker_sync",
+        "sticker_answer",
         "sticker_show",
     ];
     // Added to BASE_COMMANDS on macOS.

@@ -9,7 +9,9 @@
 Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・Local LLM を普段の CLI のまま 1 画面にまとめ、コンピューターをまたいでも中継サーバーを通さず ORRERY Mail で直接連携・操作できます。<br>
 Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない統括として起動でき、[子のエージェントに仕事を任せられます](docs/delegation.md#親無しの統括から子を起こす)。
 
-[English](README.en.md) · [90 秒紹介動画](https://youtu.be/hqcrfper85Y) · [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
+[English](README.en.md) · [90 秒紹介動画](https://youtu.be/hqcrfper85Y)
+· [動画ギャラリー](https://gyroid-eth.github.io/orrery/?lang=ja)
+· [ギャラリー](#ひと目でわかる-orrery) · [機能の詳細](#機能の詳細) · [対応環境](#対応エージェント環境) · [1 行で始める](#始める) · [ドキュメント](docs/README.md#目的から選ぶ)
 
 </div>
 
@@ -27,6 +29,8 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
   <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="紹介動画「Orrery」（YouTube）"></a><br>
   <em>90 秒紹介動画（日本語）：エージェント同士が直接話すと開発の流れがどう変わるか、離れた PC・スマホ、その場でも席を外したあとでも返せる付箋とあわせて図でまとめています。</em>
 </p>
+
+<p align="center">紹介動画は<a href="https://gyroid-eth.github.io/orrery/?lang=ja">動画ギャラリー</a>で見られます。</p>
 
 ---
 
@@ -243,6 +247,7 @@ Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM の�
 - **どのモデル・別マシンのエージェントとも音声会話**: 特定のチャットサービスに限らず、手元や別コンピューターで動く Local LLM を含む全 5 ハーネスのエージェントと、自然な会話テンポでそのままやり取りできます。
 - **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では波形クリック・`Esc` で即時停止）。
 - **日英の音声認識と読み上げ**：既定では手元で動きます。聞き取りは日本語が Kanaria（認識言語を JA にして音声を開いたときに約 350 MB の導入を 1 回だけ確認。開いている途中で JA に替えた場合は、次に開くまで Whisper）、英語が Whisper です。読み上げは日本語が chibi-tts、英語が Phonon です。Settings → Voice で日本語の聞き取りを Whisper に戻せます。Voice machine で別の機械を選ぶと、マイク音声と読み上げる返信の原文をその機械に送ります。
+- **見ているペインの相手と話す**: Converse の相手は中央のペインに付いて替わり、ほかのペインの返事も、名前を付けて順に読み上げます。
 - **スマホ・iPad の Reader でも同じ音声会話**: cockpit で認識と読み上げを導入しておけば、スマホや iPad の Reader から同じ Dictation と Converse で話せます。
 - **GPU のある別 PC で CPU だけでも会話**: Voice machine で GPU のある別の PC を選べば、GPU を持たない CPU だけのノート PC などでも、その PC の GPU で文字起こしと読み上げをして会話できます。音声は既存の Peer Mail の認証で中継され、追加のポートは要りません。
 - **会話の邪魔にならない UI（02 Fold）**: Converse 中は入力欄をスリムに畳み、キーボードを打ち始めたりファイルを添付したりした瞬間だけ展開します。Reader 側も内部タグを隠し、吹き出し右端の小さなマイク印だけで音声発話を見分けられます。

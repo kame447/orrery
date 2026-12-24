@@ -265,7 +265,7 @@ Reader always confirms the agent's record binding with the telemetry dashboard b
 
 Assistant messages render Markdown headings, bold text, lists, quotes and inline code. Code blocks scroll horizontally; **Copy** copies their contents, including whitespace and newlines. Raw HTML stays text and Markdown images are never fetched. Human prose stays literal text. Tables also scroll horizontally; **Copy Markdown** copies the original table.
 
-Claude’s `!` records appear under **SHELL**, with adjacent command and output records grouped together. Long output is shortened; **Show all** expands it. Slash-command records also appear as command and output blocks. Character references are decoded only inside recognized records, and commands can be copied. System notices, such as background tasks, appear as a short line distinct from human messages; select one to expand or collapse its recorded details. Claude and Codex compaction records also appear as **Context compacted**; expand one to read its summary when the provider recorded readable text. A session change clears the previous display, briefly shows **New session**, and reloads automatically. Repeated changes return to the normal polling interval without requiring Retry.
+Claude’s `!` records appear under **SHELL**, with adjacent command and output records grouped together. Long output is shortened; **Show all** expands it. Slash-command records also appear as command and output blocks. Character references are decoded only inside recognized records, and commands can be copied. System notices, such as background tasks, appear as a short line distinct from human messages; select one to expand or collapse its recorded details. Failures stand out in color and bold. Claude and Codex compaction records also appear as **Context compacted**; expand one to read its summary when the provider recorded readable text. A session change clears the previous display, briefly shows **New session**, and reloads automatically. Repeated changes return to the normal polling interval without requiring Retry.
 
 When records contain file references or edit-request diffs, the reader shows file chips and diffs. Files delivered with Claude’s SendUserFile, and files or images an agent shows with ORRERY Mail’s `show_files` (Claude, Codex, dsh or Hermes), also have chips for preview. Select a chip to preview the current text or image. A `.md` file opens drawn as a document (headings, tables, lists, code and more); **Source** switches to its original text. Raw HTML stays text, images are never fetched, and only http(s) and mailto links open, in a new tab. A recorded diff and the current file are distinct. **Reveal in file manager** selects the file in Finder or Explorer when pressed.
 
@@ -604,7 +604,7 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | Line and node appearance, such as **Maximum halo width**, **Node size** and **Name text size** | Focus | Halo width and opacity, line width and minimum opacity, node and name size, ring spacing |
 | **Show role** | All | Whether roles appear under nodes |
 | **Role text size** | All | Size of the role text (70–160%, 90% by default) |
-| Network layout | Planetarium | The layout settings of the ORRERY Telemetry network |
+| **Graph physics** | Planetarium | The layout settings of the ORRERY Telemetry network |
 
 ### Reading colors, rings and marks
 
