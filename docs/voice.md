@@ -162,6 +162,8 @@ This machine では導入前や利用中に ⓘ で保存先と固定版を確�
 | CPU-Light | `Systran/faster-whisper-small` · `536b0662742c02347bc0e980a01041f333bce120` | 0.486 GB | MIT | `faster-whisper==1.2.1`, `numpy==2.2.6` |
 | Kanaria (JA) | `Parakeet-Inc/kanaria` · `3aa46a13011f357e7acb029e1ab0b4fa0986036a` | 0.287 GB | Apache-2.0 (ModernBERT-Ja-70M: MIT) | `sherpa-onnx==2.0.4`, `numpy==2.2.6` |
 
+**この fork は Whisper だけを使います。** Kanaria は、確認も取得もせず、Settings にも出しません。このページの Kanaria の説明は本家のものです。
+
 全プロファイル（MLX・CUDA・CPU-Light）で、既定（`Auto`）のまま言語を **JA** にすると Kanaria（q8・`sherpa-onnx`）を専用環境 `venv-Kanaria-*`（約 350 MB）で動かします。英語の略語の多くはカタカナ、数字は漢数字になります。**EN** と **Auto** は各プロファイルの Whisper のままで、切替は次の独立発話から反映されます（未完文の 1.5 秒結合中は元の言語を維持）。Kanaria が未導入なら、**JA** を選んで音声を開いたときに導入確認（約 350 MB、`Skip & use Whisper` で辞退可・記録して再通知を抑止）が出て、欠損・不正・失敗した場合は取得を試みず各プロファイルの Whisper に自動で戻ります。音声を開いたまま **JA** に替えた場合は確認が出ず、次に開くまで Whisper のままです。
 
 **Settings → Voice → Voice recognition model** で `Auto`（既定）／`Whisper`／`Kanaria (JA)` を選べます（ブラウザに保存、This machine のみ有効。別機械では無効化され Auto）。Whisper に戻したい場合は `Whisper` を選びます。

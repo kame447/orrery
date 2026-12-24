@@ -30,6 +30,8 @@ KANARIA = "Kanaria"
 KANARIA_LICENSE = "Apache-2.0 (ModernBERT-Ja-70M: MIT)"
 PROFILES = ("MLX", "CPU-Light", "CUDA")
 MODEL_CHOICES = ("auto", "whisper", "kanaria")
+# This fork listens with Whisper only. Kanaria is never offered, downloaded or run.
+KANARIA_OFFERED = False
 WARM_COMMANDS = {b"warm\n": "auto", **{f"warm {name}\n".encode(): name for name in MODEL_CHOICES[1:]}}
 MANIFEST = {
     "MLX": ("mlx-community/whisper-large-v3-turbo", "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb", {
@@ -399,7 +401,7 @@ def confidence(segments):
 
 
 def use_kanaria(profile, model_choice, language):
-    return language == "ja" and model_choice != "whisper"
+    return KANARIA_OFFERED and language == "ja" and model_choice != "whisper"
 
 
 def validated_kanaria():
@@ -684,9 +686,9 @@ class InstallTimeout(TimeoutError):
 
 def provision(profile, interactive, model_choice="auto", *, remote=False, language="auto"):
     folder = setup.environment(ROOT, profile)
-    want_ja_env = model_choice == "kanaria" or (
+    want_ja_env = KANARIA_OFFERED and (model_choice == "kanaria" or (
         model_choice == "auto" and (language == "ja" or not interactive)
-    )
+    ))
     ja_folder = setup.environment(ROOT, KANARIA) if want_ja_env else None
     declined = ROOT / ".kanaria-declined"
 
