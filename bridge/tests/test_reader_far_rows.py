@@ -1,6 +1,7 @@
 """Rows far from the view are not drawn (conversation_view.js skipFarRows): nothing may move for it."""
 import json
 
+from selecting import BOX, PRESS, RELEASE
 from test_conversation_review_regressions import open_agents_fixture, wait_reading_layout
 from test_voice_fold import cockpit
 
@@ -30,13 +31,12 @@ def test_skipping_far_rows_keeps_heights_and_selection_keys(cockpit):
         getSelection().removeAllRanges();getSelection().addRange(r);
         setTimeout(()=>done([Math.abs(s.scrollTop-top),s.scrollHeight]),600)})""")
     assert moved == [0, skipping]
-    # The reply key for a passage in one message stays.
-    js("""(()=>{const t=[...document.querySelectorAll('.conversation-event .conversation-text')].at(-1);
-        getSelection().removeAllRanges();const r=document.createRange();r.selectNodeContents(t);getSelection().addRange(r);
-        t.dispatchEvent(new Event('pointerup',{bubbles:true}))})()""")
-    wait("document.querySelector('.conversation-selection-reply')?.hidden===false")
+    # The comment box for a passage in one message stays.
+    js(PRESS + """(()=>{const t=[...document.querySelectorAll('.conversation-event .conversation-text')].at(-1);
+        getSelection().removeAllRanges();const r=document.createRange();r.selectNodeContents(t);getSelection().addRange(r)})();""" + RELEASE)
+    wait(f'Boolean({BOX})')
     js("new Promise(done=>setTimeout(done,600))")
-    assert js("document.querySelector('.conversation-selection-reply').hidden===false")
+    assert js(f'Boolean({BOX})')
 
 
 def test_far_rows_are_measured_again_after_the_width_or_text_size_changes(cockpit):

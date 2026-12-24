@@ -51,7 +51,7 @@ Click a file chip attached to a Reader reply (notes an agent edited, referenced,
 ### Embeds and quoting back to the agent
 
 - **Media and PDF embeds**: `![[image.png]]`, `![[image.png|400]]`, `![[image.png|400x300]]`, `![[clip.mp4]]`, `![[paper.pdf#page=2]]`, and `![](...)` embed local images (PNG / JPEG / GIF / WebP), videos (MP4 / MOV / WebM), and PDFs from your vault inline. Reader also honors `attachmentFolderPath` from `.obsidian/app.json`, and loads remote `http(s)` images
-- **Quote selection into a reply**: Select any passage in an open note to show `Quote` (Reply with quote) and send that excerpt—with its file path and nearest heading—directly in your reply to the agent
+- **Quote selection into a reply**: Finish selecting any passage in an open note and a one-line comment box opens just above it. The excerpt goes into your reply to the agent with its file path and nearest heading (the phone Reader shows a `Quote` button instead)
 
 ### Same experience in Phone Reader
 

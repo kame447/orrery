@@ -10,11 +10,12 @@
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
     onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn(),capturePdfEditOwner=null,
     conversationKey=null,
+    quoteFile=()=>{},
     canStagePdfRegions=()=>false}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
     let noticeTimer=0;
-    let linkRequest=null,nativePreview=null,quoteRequest=null,pdfRegionPicker=null;
+    let linkRequest=null,nativePreview=null,pdfRegionPicker=null;
     // notePlace: the open note and where it is scrolled. A picture opened from it closes back to it.
     let notePlace=null,pictureOpen=false;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
@@ -307,8 +308,7 @@
       generation++;notePlace=null;closePdfFullscreen();request?.abort();request=null;
       pdfRegionPicker?.dispose();pdfRegionPicker=null;
       host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
-      linkRequest?.abort();linkRequest=null;
-      quoteRequest?.abort();quoteRequest=null;
+      linkRequest?.abort();linkRequest=null;quoteFile(null);
       if(nativePreview){
         nativePreview.removeAttribute('src');
         if(nativePreview.tagName==='VIDEO')nativePreview.load();
@@ -720,16 +720,12 @@
                 }
                 catch(_){doc=raw;toggle.disabled=true;toggle.title='Markdown view unavailable for this file';}
               }
-              body.replaceChildren(sourceView?raw:doc);body.scrollTop=0;
-              quoteRequest?.abort();quoteRequest=null;
+              quoteFile(null);body.replaceChildren(sourceView?raw:doc);body.scrollTop=0;
               if(!sourceView&&doc!==raw){
                 documentView.showRemoteImages(doc);
-                if(onDocumentReference&&typeof data.document_path==='string'){
-                  quoteRequest=new AbortController();
-                  documentView.quoteSelection({doc,view:body,host,path:data.document_path,signal:quoteRequest.signal,
-                    canReply:()=>token===generation,canNote:canAddDocumentNotes,reply:(value,clear,options)=>
-                      onDocumentReference({...value,documentToken:data.document_path},clear,options)});
-                }
+                const path=data.document_path;
+                if(onDocumentReference&&typeof path==='string')quoteFile({doc,view:body,path,
+                  add:value=>onDocumentReference({...value,path,documentToken:path},()=>{},{append:canAddDocumentNotes()})});
               }
               if(toggle.disabled)return;
               toggle.setAttribute('aria-pressed',String(sourceView));
