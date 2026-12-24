@@ -26,6 +26,8 @@ from reader_scene import save_reader
 from scenes import (
     save_cockpit, save_dashboard, save_machine_planetarium, save_phone,
 )
+from switch_scene import save_switch, save_switch_phone
+from voice_scene import save_similarity, save_voice, save_voice_stills
 
 
 def snapshot(source, destination, commit=None):
@@ -66,7 +68,7 @@ def build_dashboard_bundle(root):
 
 @contextlib.contextmanager
 def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme_phone=False, machines=None,
-             permission_any_harness=False):
+             permission_any_harness=False, switch=None):
     command = [sys.executable, str(Path(__file__).with_name("fixture.py")), root]
     if guide_board is not None:
         command.extend(["--guide-board", guide_board])
@@ -78,6 +80,8 @@ def fixtures(root, *, guide_board=None, team_hero=None, reader_demo=None, readme
         command.append("--readme-phone")
     if machines:
         command.extend(["--machines", machines])
+    if switch:
+        command.extend(["--switch", switch])
     if permission_any_harness:
         command.append("--permission-any-harness")
     with subprocess.Popen(
@@ -138,13 +142,13 @@ def main():
         "--cdp", default=os.environ.get("ORRERY_CDP_URL", "http://127.0.0.1:9250")
     )
     parser.add_argument(
-        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "permissions-any-harness", "readme-phone", "machines"), default="all"
+        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "permissions-any-harness", "readme-phone", "machines", "voice", "switch"), default="all"
     )
     parser.add_argument(
         "--contact-sheet", type=Path, help="Optional contact sheet PNG path for --group permissions-any-harness"
     )
     parser.add_argument(
-        "--guide-board", type=Path, help="Tracked task note from the public demo vault (required for guides, hero, reader and permissions)"
+        "--guide-board", type=Path, help="Tracked task note from the public demo vault (required for guides, hero, reader, permissions, machines and voice)"
     )
     parser.add_argument(
         "--scene",
@@ -153,13 +157,25 @@ def main():
         help="Capture one multi-machine scene (--group machines)",
     )
     parser.add_argument(
+        "--voice-scene",
+        choices=("all", "converse", "stills", "similarity"),
+        default="all",
+        help="Capture one voice or work-similarity scene (--group voice)",
+    )
+    parser.add_argument(
+        "--switch-scene",
+        choices=("all", "cockpit", "phone"),
+        default="all",
+        help="Capture the model switch on one surface (--group switch)",
+    )
+    parser.add_argument(
         "--guide-scene",
         choices=("all", "map", "start", "usage", "resources", "settings", "select", "multi-send", "read-mail", "need-you", "mini-details", "steer"),
         default="all",
         help="Capture one guide clip in isolation (--group guides)",
     )
     args = parser.parse_args()
-    if args.group in {"guides", "hero", "reader", "permissions", "machines"} and args.guide_board is None:
+    if args.group in {"guides", "hero", "reader", "permissions", "machines", "voice"} and args.guide_board is None:
         parser.error(f"--group {args.group} requires --guide-board")
     if urllib.parse.urlsplit(args.cdp).hostname not in {
         "127.0.0.1",
@@ -210,6 +226,24 @@ def main():
                 with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
                     with camera(args.cdp, (1280, 720)) as browser:
                         save_machine_planetarium(browser, args.output / "cockpit", cockpit)
+            return
+        if args.group == "voice":
+            for scene, save_scene in (("converse", save_voice), ("stills", save_voice_stills),
+                                      ("similarity", save_similarity)):
+                if args.voice_scene in {"all", scene}:
+                    with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
+                        with camera(args.cdp, (1280, 760)) as browser:
+                            save_scene(browser, Gallery(args.output / "cockpit", GuideFrames(browser)), cockpit)
+            return
+        if args.group == "switch":
+            for language in ("ja", "en"):
+                with fixtures(root, machines=language, switch=language) as (cockpit, phone):
+                    if args.switch_scene != "phone":
+                        with camera(args.cdp, (1280, 800)) as browser:
+                            save_switch(browser, args.output / "cockpit", cockpit, language)
+                    if args.switch_scene != "cockpit":
+                        with camera(args.cdp, (390, 844), phone=True) as browser:
+                            save_switch_phone(browser, args.output / "cockpit", phone, language)
             return
         if args.group == "permissions":
             with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):

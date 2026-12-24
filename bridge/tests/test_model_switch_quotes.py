@@ -1,0 +1,41 @@
+"""Quotes with comments go with the message that changes the model. Notes on a file wait for later."""
+import json
+
+import pytest
+
+from test_conversation_submissions import cockpit  # noqa: F401
+from test_model_switch_browser import page  # noqa: F401
+
+QUOTE = """readerReply.add({agent:activeSession(),kind:'text',eventId:'old',role:'user',ts:'',text:'The cache grows.',
+  comment:%s,isCurrent:()=>true})"""
+NOTE = """readerReply.add({agent:activeSession(),kind:'document',path:'/fixture/paper.md',heading:'Methods',text:'A narrow quote',
+  comment:'Clarify the argument',documentToken:'fixture-document-token',isCurrent:()=>true},undefined,{append:true})"""
+
+
+@pytest.mark.parametrize("comment,typed", [("Per file?", ""), ("Per file?", "Next step"), ("", "Next step")])
+def test_quotes_and_comments_go_with_the_switch(page, comment, typed):  # noqa: F811
+    js, wait = page
+    js("pick()")
+    wait("said().startsWith('Next gpt-6.2-sol Last 32')")
+    assert js(QUOTE % json.dumps(comment))
+    js("type(%s);sendPrompt({fromSendButton:true});0" % json.dumps(typed))
+    wait("S.length===2")
+    message = js("S[1].message")
+    assert "> The cache grows." in message
+    assert message.count("Comment on quote 1:\nPer file?") == bool(comment)
+    assert message.endswith(typed or "Per file?")
+    assert js("promptInput.value===''&&!readerReply.hasReference")
+    # A switch that fails gives all of it back, as text.
+    js("finish({ok:false,error:'It is back on its earlier conversation'})")
+    wait("said()==='It is back on its earlier conversation'")
+    assert js("promptInput.value") == message
+
+
+def test_notes_on_a_file_stay_until_after_the_switch(page):  # noqa: F811
+    js, wait = page
+    js("pick()")
+    wait("said().startsWith('Next gpt-6.2-sol Last 32')")
+    assert js(NOTE)
+    js("type('Next step');sendPrompt({fromSendButton:true});0")
+    assert js("toastEl.textContent") == "Document notes cannot go with a model switch. Send them after it."
+    assert js("S.length===1&&promptInput.value==='Next step'&&readerReply.document.quotes.length===1")

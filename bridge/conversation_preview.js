@@ -1200,9 +1200,9 @@
         actions.insertBefore(reply,closeButton);
       }
       const currentPdfNotice=openingPdf&&!ref.path&&!ref.media&&!ref.note&&!ref.input_image;
-      const notice=create('div','conversation-preview-notice',currentPdfNotice?
+      const notice=create('div','conversation-preview-notice',ref.sticker??(currentPdfNotice?
         'Current saved PDF · may differ from when it was shown.':
-        ref.path||ref.media||ref.note?'':ref.input_image?'Recorded input image':'Current file · may differ from the recorded edit');
+        ref.path||ref.media||ref.note?'':ref.input_image?'Recorded input image':'Current file · may differ from the recorded edit'));
       if(currentPdfNotice){notice.title='This preview opens the saved PDF, not a historical snapshot.';notice.classList.add('conversation-preview-current-pdf');}
       else if(notice.textContent)notice.classList.add('conversation-preview-current-file');
       const body=create('div','conversation-preview-content','Loading preview…');body.tabIndex=0;

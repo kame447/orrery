@@ -340,7 +340,7 @@ def test_legacy_my_browser_notice_follows_the_selected_browser_mode():
       const spawnTask={value:'Test task'},spawnStatus={},spawnSubmit={},spawnDiscardDraft={},spawnEgoNotice={};
       const spawnCatalog={},spawnChooseAgain=false,spawnProblem='',spawnFormIsBusy=()=>false;
       const syncSpawnCodexAccount=()=>false;
-      const spawnBrowserAuth='public',spawnBrowserProfile='fixture',spawnAttempt=null,spawnShownDraft=null,selScientist='';
+      const spawnBrowserAuth='public',spawnBrowserProfile='fixture',spawnAttempt=null,spawnShownDraft=null,selScientist='',spawnSwitch=null;
       const defaultMode=defaultSpawnBrowserMode(modes,personal);
       let spawnBrowserMode;
       const selections=Object.fromEntries(modes.map(mode=>{

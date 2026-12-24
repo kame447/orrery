@@ -25,8 +25,9 @@ from terminal_display import clean_terminal_text, mask_terminal_text, terminal_d
 CONTRACT='orrery-mobile-pane-v1'
 RECEIPT_HEADER='X-ORRERY-Mobile-Receipt'
 RECEIPT_OPERATIONS=frozenset({'commit','cancel','status'})
-# A relay that validates queue replies exactly only accepts `error` if it asks.
-QUEUE_REASON_HEADER='X-ORRERY-Mobile-Queue-Reason'
+QUEUE_REFUSALS=frozenset({'editor-not-empty','editor-not-ready','editor-changed','editor-shell-mode',
+    'input-not-found','input_target_changed','input_busy','input_unavailable','pane-locked','pane-changed',
+    'antigravity-mcp-preparing','paste-unavailable','terminal-unavailable','terminal-timed-out'})
 # Leave half a second for the response on the relay's seven-second connection.
 COMMIT_TIMEOUT=6.5
 APPROVAL_KINDS = ('permission', 'command', 'mcp')
@@ -529,7 +530,7 @@ class InputCoordinator:
     async def request(self,operation,payload, *, expanded_preview=False, preview_lines=None, preview_bytes=None,
                       attachment_label=None, session_capability=False, session_resume_capability=False,
                       managed_send=False, permission_batch=False, steer_capability=False,
-                      viewport_capability=False, instance_identity_capability=False, queue_reason=False):
+                      viewport_capability=False, instance_identity_capability=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
                 'image':{'choice','revision','image'},'file':{'choice','revision','file'},
@@ -752,12 +753,11 @@ class InputCoordinator:
                                deadline=time.monotonic()+min(5,max(0,row['expires']-self.clock())))
                 if operation == 'queue':
                     diagnostics = {}
-                    outcome = await row['bridge'].send_confirmed_input(
-                        row['pane_id'], payload['text'], mode=action, diagnostics=diagnostics, **options)
-                    # Name the refusal only when no paste was attempted.
-                    reason = diagnostics.get('reason')
-                    if queue_reason and outcome == 'refused' and reason and not diagnostics.get('paste_attempted'):
-                        return self._reply(state=outcome, error=reason)
+                    outcome = await row['bridge'].send_confirmed_input(row['pane_id'], payload['text'], mode=action,
+                                                                      diagnostics=diagnostics, **options)
+                    if action == 'queue' and outcome == 'refused':
+                        reason = diagnostics.get('reason')
+                        return self._reply(state=outcome, error=reason if reason in QUEUE_REFUSALS else 'input_unavailable')
                     return self._reply(state=outcome)
                 outcome=await row['bridge'].send_confirmed_interrupt(row['pane_id'], **options)
             finally:self.busy.discard(busy)
@@ -776,10 +776,10 @@ class InputCoordinator:
                 deadline=time.monotonic()+3
                 proof=await self._read(row,deadline)
                 previous=row['proof']
-                if sized and previous is not None:
-                    # A viewer that sends its size changes the grid itself;
-                    # the pane, its process and the session must still match.
-                    previous=dict(previous,height=proof['height'],width=proof['width'])
+                if previous is not None:
+                    # A resize alone does not retire the choice. The pane, its
+                    # process and the session must still match.
+                    previous=dict(previous,**{k:proof[k] for k in ('height','width') if k in proof})
                 if (not self.enabled or self.clock()>=row['expires'] or self.choices.get(key) is not row
                         or previous is not None and previous!=proof):raise InputRefused('input_target_changed')
                 target=dict(row['target'],revision=revision(proof))
@@ -809,7 +809,7 @@ class InputCoordinator:
                         if want_history:fields_['history']=bool((history_size or 0)>0)
                         if sized:fields_['alternate']=bool(alternate)
                         value=self._reply(**fields_)
-                        row['question']=None
+                        shown,row['question']=row.get('question'),None
                         if self.approval_for and (question_candidate(text) or dsh_approval_candidate(text)):
                             owner=row.setdefault('question_owner',object())
                             refreshed = row['question_refresh'] = asyncio.Event()
@@ -818,6 +818,9 @@ class InputCoordinator:
                             finally:
                                 row.pop('question_refresh', None)
                                 refreshed.set()
+                            if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
+                                    and shown and shown['kind']=='question' and not shown.get('half')):
+                                question=dict(shown,half=True)  # Half drawn: keep it once. Sending reads the live screen.
                             if question.get('state')=='ready' and question.get('kind')=='question':
                                 row['question']=question
                                 value['question']={k:question[k] for k in
@@ -922,7 +925,8 @@ class InputCoordinator:
                     row['proof']=proof;row['expires']=self.clock()+30
                     return value
                 finally:self.previews.discard(preview_key)
-            validate_text(payload['text'], allow_newline=not steer and 'question' not in payload)
+            validate_text(payload['text'], allow_newline=not steer and (
+                'question' not in payload or (row.get('question') or {}).get('harness') == 'claude'))
             answer=None
             if steer and (row.get('question') is not None or row.get('question_refresh') is not None):
                 raise InputRefused('input_target_changed')
@@ -1061,6 +1065,8 @@ class InputCoordinator:
             if outcome not in {'accepted','refused','drafted','unknown'}:
                 outcome='unknown'
             reason=None if outcome=='accepted' else diagnostics.get('reason') or 'terminal-unavailable'
+            if mode=='steer' and outcome=='refused' and reason=='steer-unavailable' and diagnostics.get('detail')=='turn-ended':
+                reason='steer-turn-ended'
         except InputRefused as error:
             outcome='unknown' if claimed else 'refused'
             reason=str(error)
@@ -1158,12 +1164,13 @@ def install_routes(app,coordinator):
             if permission_batch:options['permission_batch']=True
             if session_resume:options['session_resume_capability']=True
             if managed_send:options['managed_send']=True
-            if operation=='queue' and request.headers.getall(QUEUE_REASON_HEADER, [])==['1']:
-                options['queue_reason']=True
             if steer_capability:options['steer_capability']=True
             if viewport_capability:options['viewport_capability']=True
             if instance_identity_capability:options['instance_identity_capability']=True
             value=await coordinator.request(operation,payload,**options)
+            # Older relays require exactly contract, epoch and state for queue.
+            if operation=='queue' and request.headers.getall('X-ORRERY-Mobile-Queue-Reason',[])!=['1']:
+                value.pop('error',None)
             if operation in RECEIPT_OPERATIONS and not receipt:
                 # Older relays validate an exact response schema. Preserve
                 # their safe unknown state for a verified, unsubmitted draft.

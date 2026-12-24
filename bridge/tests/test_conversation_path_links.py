@@ -398,7 +398,6 @@ def test_body_path_reply_cites_the_clicked_message(cockpit, filename):
 
 def test_path_in_preview_without_origin_has_no_reply_button(cockpit):
     event = shown()
-    # A Markdown preview is a scoped document and does not link bare paths.
     event['references'][1]['label'] = 'report.txt'
     js, wait, _ = prepare(cockpit, [event])
     payload = json.dumps(dict(kind='text', text='See /fixture/plot.png'))
@@ -427,15 +426,13 @@ def test_browser_preview_prose_paths_and_screenshots(cockpit,tmp_path):
         time.sleep(.2)
         (output/(theme+'-preview.png')).write_bytes(base64.b64decode(client.call('Page.captureScreenshot',format='png')['data']))
         js('document.querySelector(".conversation-preview-close").click()')
-    js('OrreryConversationSource.Source.prototype.reference=async()=>({kind:"text",text:"Image: '+text+'。\\n[home]('+home+')"});pathReader.panel.querySelector(".conversation-events").replaceChildren();pathEvents=[{id:"recorded",kind:"tool",role:"assistant",text:"read",references:[{id:"A".repeat(32),label:"preview.md",kind:"file"}]}];pathReader.refresh()')
-    wait('document.querySelector(".conversation-events .conversation-file")!==null')
-    js('document.querySelector(".conversation-events .conversation-file").click()')
-    # A .md preview is a scoped document: its bare path stays text and a link
-    # that leaves the document's scope is disabled.
-    wait('document.querySelector(".conversation-preview-markdown a[aria-disabled=true]")!==null')
-    assert js('document.querySelector(".conversation-preview-markdown a[aria-disabled=true]").textContent')=='home'
-    assert not js('!!document.querySelector(".conversation-preview-markdown a[data-local-path]")')
-    assert text in js('document.querySelector(".conversation-preview-markdown").textContent')
+    js('OrreryConversationSource.Source.prototype.reference=async()=>({kind:"text",text:"Image: '+text+'。\\n[home]('+home+')"});pathReader.panel.querySelector(".conversation-events").replaceChildren();pathEvents=[{id:"recorded",kind:"tool",role:"assistant",text:"read",references:[{id:"A".repeat(32),label:"preview.md",kind:"file"}]}];pathProbes.length=0;pathReader.refresh()')
+    wait('document.querySelector(".conversation-file")!==null')
+    js('document.querySelector(".conversation-file").click()')
+    wait('document.querySelector(".conversation-preview-markdown")!==null')
+    assert js('document.querySelector(".conversation-preview-content").hasAttribute("data-scoped-document")')
+    assert js('document.querySelectorAll(".conversation-preview-markdown a[data-local-path]").length')==0
+    assert js('pathProbes.flat()')==[]
     assert js('document.querySelector(".conversation-preview-notice").textContent')=='Current file · may differ from the recorded edit'
     print('Path link screenshots:',output)
 

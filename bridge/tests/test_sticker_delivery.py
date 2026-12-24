@@ -121,7 +121,13 @@ def test_registration_descriptor_and_http_auth(monkeypatch, tmp_path, peer_id):
             # Browser-origin and wrong-key requests never reach the display path.
             body = signed_body(descriptor)
             del body["mac"]
-            body = sign(descriptor, dict(body, created=1797809100))
+            # A path the app would refuse the whole sticker for, or one from another computer.
+            peer_sender = {"name": "Example", "id": 12, "instance": "", "peer_label": "lab"}
+            for wrong in ({"file": "plan.md"}, {"file": "/work/../plan.md"}, {"file": "/net/plan.md"}, {"file": "//lab/plan.md"},
+                          {"file": "/" + "図" * 400}, {"file": "/a\u0085"}, {"file": "/work/plan.md", "sender": peer_sender, "nonce": "e" * 32}):
+                async with client.post("/telemetry/sticker/display", json=sign(descriptor, dict(body, **wrong))) as resp:
+                    assert (await resp.json()) == {"status": "invalid"}, wrong
+            body = sign(descriptor, dict(body, created=1797809100, file="/work/図 1/plan.md"))
             async with client.post("/telemetry/sticker/display", json=body,
                                    headers={"Origin": "http://127.0.0.1:8791"}) as resp:
                 assert resp.status == 403
@@ -141,7 +147,7 @@ def test_registration_descriptor_and_http_auth(monkeypatch, tmp_path, peer_id):
                     if event:
                         break
                 assert event["request"] == "req-1"
-                assert event["created"] == 1797809100
+                assert event["created"] == 1797809100 and event["file"] == "/work/図 1/plan.md"
                 assert event["sender"] == {"name": "Example", "id": 12, "instance": "instance-1"}
                 assert not {"seconds", "expiresAt"} & set(event)
                 await app[ob.STICKER_BRIDGE_KEY].handle_ws(peer, {
@@ -454,7 +460,7 @@ const lastShow=()=>invokes.filter(([name])=>name==='sticker_show').at(-1)[1].req
   assert.equal(sent.at(-1).type,'sticker-show-failed');
   // Normal display captures the pin at presentation and acks with the Mail id.
   await receiveStickerDisplay({request:'r1',nonce:nonce('b'),
-    sender:{name:'Example',id:12,instance:'instance-a'},question:'Question?',detail:'Detail',created:1797809100,seconds:600});
+    sender:{name:'Example',id:12,instance:'instance-a'},question:'Question?',detail:'Detail',created:1797809100,file:'/work/plan.md',seconds:600});
   assert.equal(replyCalls[0].session,'Example');
   assert.equal(replyCalls[0].pin,undefined);
   const show=lastShow();
@@ -466,7 +472,7 @@ const lastShow=()=>invokes.filter(([name])=>name==='sticker_show').at(-1)[1].req
   assert.equal(show.face,'face-Example');
   const eventTime=show.items[0].eventTime;
   assert.equal(new Date(eventTime).toISOString(),eventTime);
-  assert.deepEqual(show.items,[{id:iid('b'),text:'Question?',detail:'Detail',created:1797809100,eventID:'sticker:moment:v1',eventTime}]);
+  assert.deepEqual(show.items,[{id:iid('b'),text:'Question?',detail:'Detail',created:1797809100,file:'/work/plan.md',eventID:'sticker:moment:v1',eventTime}]);
   assert.deepEqual(sent.at(-1),{type:'sticker-shown',request:'r1',nonce:nonce('b')});
   // Reply uses the display-scoped id and the pinned destination; attachments
   // are refused and keep the draft.
@@ -540,6 +546,16 @@ const lastShow=()=>invokes.filter(([name])=>name==='sticker_show').at(-1)[1].req
     assert.ok(!JSON.stringify([wide.title,wide.items]).includes(instance));
     assert.equal(replyCalls.length,beforeWide);
     receiveStickerClosed({requestId:iid('d'),id:iid('d'),reason:'dismissed'});
+    // The file is not shown. The card says so when the words leave room for it.
+    for(const [words,shown] of [['Pick one: A | B','This sticker cannot open its file. Pick one: A | B'],
+        [null,'This sticker cannot open its file.'],['Pick one: '+'a'.repeat(196)+' | B',null]]){
+      await receiveStickerDisplay({request:'wide',nonce:nonce('d'),sync:'{"key":'+key+',"revision":1}',syncKey:key,
+        sender:{name:'Example',id,instance},question:'Review?',detail:words,file:'/work/plan.md'});
+      const item=lastShow().items[0];
+      assert.equal('file' in item,false);
+      assert.equal(item.detail,shown??words);
+      receiveStickerClosed({requestId:iid('d'),id:iid('d'),reason:'dismissed'});
+    }
   }
   OrreryDemo.on=true;
   // If the identity cannot be loaded, Demo falls back to pre-masked text.
@@ -907,7 +923,8 @@ const instance='""" + instance + r"""';
 const machine={peer_id:'Lab',id:'peer-Lab',mail_instance_id:instance,slug:'lab',isLocal:false,
   connection:{state:'connected',directory_stale:false}};
 const agent={name:'Example',peer_id:'Lab',machine_id:machine.id,mail_instance_id:instance,isLocal:false,agent_id:'3',running:true};
-const soloSession=false,peerSnapshotPending=false,peerSnapshotCurrent=true,remoteTabs=new Map();
+const soloSession=false,remoteTabs=new Map();
+let peerSnapshotPending=0,peerSnapshotCurrent=true,peerSnapshotSettled=false;
 const peerLatestSnapshot={configured:true,machines:[machine],agents:[agent]};
 const window={OrreryPeerFixture:{isEnabled:()=>true}};
 const remoteTabKeyOf=()=> 'Example@lab',remoteMachineRecordFor=()=>({offline:false});
@@ -993,8 +1010,21 @@ async function fetch(url,opts){
   assert.equal(await submit(),'unavailable');
   disconnect=false;
   machine.connection.state='connected';
+  // During a poll the page still holds the old roster. A sender that restarted
+  // under the same name is refused by what its own computer reports.
+  peerSnapshotPending=1;peerSnapshotCurrent=false;peerSnapshotSettled=true;
+  targetId=4;
+  assert.equal(await submit(),'unavailable');
+  targetId=3;
+  revision='replacement';
+  assert.equal(await submit(),'changed');
+  revision='first';
+  drift='prepare';
+  assert.equal(await submit(),'refused');
+  drift='';
   assert.equal(commits,0);
   assert.equal(await submit(),'accepted');
+  peerSnapshotPending=0;peerSnapshotCurrent=true;
   assert.equal(prepared,'[Sticker] Original?\n\nOne\nTwo');
   assert.equal(await submit(),'unavailable');
   assert.equal(commits,1);
@@ -1039,6 +1069,77 @@ async function fetch(url,opts){
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-e", script], check=True, timeout=10)
+
+
+def test_peer_sticker_pin_survives_a_roster_poll_and_a_slow_relay():
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    html = (BRIDGE / "cockpit.html").read_text(encoding="utf-8")
+
+    def part(start, end):
+        pos = html.index(start)
+        return html[pos:html.index(end, pos)]
+
+    code = (part("function peerStickerTarget(", "async function openPeerStickerReader(")
+            + part("function peerStickerRoute(", "const stickerMaskOff="))
+    subprocess.run(["node", "-e", r"""
+const assert=require('node:assert/strict');
+const instance='a'.repeat(32);
+const machine={peer_id:'Lab',id:'peer-Lab',mail_instance_id:instance,slug:'lab',isLocal:false,
+  connection:{state:'connected',directory_stale:false}};
+const agent={name:'Example',peer_id:'Lab',machine_id:machine.id,mail_instance_id:instance,isLocal:false,agent_id:3,running:true};
+const soloSession=false,remoteTabs=new Map(),toasts=[];
+let peerSnapshotPending=1,peerSnapshotCurrent=false,peerSnapshotSettled=true;
+const peerLatestSnapshot={configured:true,machines:[machine],agents:[agent]};
+const window={OrreryPeerFixture:{isEnabled:()=>true}};
+const remoteTabKeyOf=()=>'Example@lab',remoteMachineRecordFor=()=>({offline:false}),programForRecord=()=>'codex';
+const showToast=text=>toasts.push(text);
+let now=0,tries=0,failures=0,code='';
+Date.now=()=>now;
+globalThis.setTimeout=(fn,ms)=>{now+=ms;queueMicrotask(fn);};
+const limit={aborted:false};
+AbortSignal.timeout=ms=>{assert.ok(ms<30000);return limit;};
+async function acquireRemoteTerminalSession(tab,steer,signal,options){
+  tries++;assert.equal(signal,limit);assert.equal(options.signedAgentId,3);
+  if(failures-->0)throw Object.assign(Error('relay'),{code});
+  return {mode:'mobile_input',epoch:'epoch',revision:'first'};
+}
+""" + code + r"""
+const record={requestId:'r',peerSender:'Example@Lab',question:'Q?',verifiedPeer:true,senderId:3,syncOrigin:instance};
+stickerRecords.set('r',record);
+const pin=()=>{now=tries=0;return awaitPeerStickerPin(record);};
+(async()=>{
+  // A roster poll in flight neither hides the editor nor weakens Reader's check.
+  assert.ok((await pin()).pin);assert.equal(tries,1);
+  assert.match(peerStickerTarget({peerSender:'Example@Lab'}).error,/updating/);
+  // A roster that was not current before the poll is still refused.
+  peerSnapshotSettled=false;assert.equal(peerStickerRoute('Example@Lab',3),null);peerSnapshotSettled=true;
+  // A slow relay is asked again.
+  failures=3;assert.ok((await pin()).pin);assert.equal(tries,4);
+  assert.deepEqual(toasts,[]);
+  // Another agent or another Mail instance never gets a pin, and it ends in time.
+  agent.agent_id=4;assert.equal(await pin(),null);assert.equal(tries,0);assert.ok(now<=25500);agent.agent_id=3;
+  agent.mail_instance_id=machine.mail_instance_id='b'.repeat(32);
+  assert.equal(await pin(),null);assert.equal(tries,0);
+  agent.mail_instance_id=machine.mail_instance_id=instance;
+  assert.match(toasts.at(-1),/could not be verified.*phone stickers/);
+  // A computer that forbids input is not asked repeatedly.
+  failures=1;code='input_disabled';assert.equal(await pin(),null);assert.equal(tries,1);
+  assert.match(toasts.at(-1),/input is off/);
+  assert.equal(toasts.length,3);
+  // A computer without Phone access is retried, then named as the cause.
+  failures=99;code='mobile_relay_unavailable';assert.equal(await pin(),null);assert.ok(tries>1);
+  assert.equal(toasts.pop(),'Replies need Phone access on the sending computer. Answer in Reader.');
+  // Only once per computer.
+  failures=99;assert.equal(await pin(),null);assert.equal(toasts.length,3);
+  // A closed card stops the retries without a message.
+  stickerRecords.clear();failures=9;code='';assert.equal(await pin(),null);assert.equal(tries,1);
+  assert.equal(toasts.length,3);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""], check=True, timeout=10)
 
 
 def test_a_refused_registration_is_tried_once_more_with_a_fresh_token(cockpit):

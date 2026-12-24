@@ -7,6 +7,11 @@ from test_conversation_review_regressions import cockpit, stable_roster, wait_re
 from test_split_pane_headers import setup
 
 
+def open_remote_in_the_shipped_view(js):
+    """Nobody has chosen a view: a remote agent opens in the full width Reader by itself."""
+    js("localStorage.removeItem('oc-term-default-view')")
+
+
 def opened(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
@@ -30,9 +35,26 @@ def test_reader_header_icons_toggle_and_full_width(cockpit, theme):
     assert js('document.querySelector(".screen").classList.contains("conversation-full")')
     assert js('document.querySelector(".scr-head .conversation-expand").getAttribute("aria-pressed")') == 'true'
     assert js('document.querySelector(".scr-head .conversation-expand").getAttribute("aria-label")') == 'Restore side panel'
-    js('document.querySelector(".scr-head .conversation-expand").focus()')
-    # The shared button language draws the focus ring with a shadow.
-    assert js('getComputedStyle(document.activeElement).boxShadow') != 'none'
+    focus = js("""(async()=>{
+      const el=document.querySelector('.scr-head .conversation-expand');
+      const snap=()=>{const s=getComputedStyle(el);return {outlineStyle:s.outlineStyle,outlineWidth:parseFloat(s.outlineWidth),outlineColor:s.outlineColor,boxShadow:s.boxShadow};};
+      const settle=()=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));
+      el.blur();await settle();const before=snap();
+      el.focus();await settle();const after=snap();
+      return {active:document.activeElement===el,before,after};
+    })()""")
+    before, after = focus['before'], focus['after']
+    outline_changed = (
+        after['outlineStyle'] != 'none'
+        and after['outlineWidth'] >= 1
+        and (
+            after['outlineStyle'] != before['outlineStyle']
+            or after['outlineWidth'] != before['outlineWidth']
+            or after['outlineColor'] != before['outlineColor']
+        )
+    )
+    shadow_changed = after['boxShadow'] != before['boxShadow'] and after['boxShadow'] != 'none'
+    assert focus['active'] and (outline_changed or shadow_changed), focus
     js('queueStageFit(activeId)')
     time.sleep(.2)
     assert js('document.activeElement.classList.contains("conversation-expand")')
@@ -89,6 +111,7 @@ def test_status_and_retry_stay_available(cockpit, code):
 def test_remote_reader_uses_local_binding_guidance(cockpit, code, relay_reason, roster_binding,
                                                   roster_reason, expected_reason):
     js, wait, _ = opened(cockpit)
+    open_remote_in_the_shipped_view(js)
     payload = json.dumps(dict(ok=False, error=code, reason_code=relay_reason))
     agent = json.dumps(dict(name='RemoteFixture', program='codex', history_binding=roster_binding,
                             history_binding_reason_code=roster_reason))
@@ -113,6 +136,7 @@ def test_remote_reader_uses_local_binding_guidance(cockpit, code, relay_reason, 
 @pytest.mark.parametrize('act_state', ['wait', 'work'])
 def test_unread_failure_hides_activity_and_keeps_error_during_retry(cockpit, act_state):
     js, wait, _ = opened(cockpit)
+    open_remote_in_the_shipped_view(js)
     payload = json.dumps(dict(ok=False, error='history_unconfirmed', reason_code='hook_not_observed'))
     agent = json.dumps(dict(name='RemoteFixture', program='codex', running=True, act_state=act_state,
                             history_binding='unconfirmed', history_binding_reason_code='hook_not_observed'))

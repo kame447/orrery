@@ -17,6 +17,7 @@ import pytest
 
 ROOT = Path(os.environ.get("ORRERY_CONVERSATION_TEST_ROOT", Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(ROOT))
+from page_reload import reload_page
 from tools.theme_axis_browser_test import _WebSocket
 
 CDP = os.environ.get("ORRERY_CDP_URL")
@@ -109,6 +110,10 @@ def cockpit(request):
     mobile = preference is True
     client.call("Emulation.setDeviceMetricsOverride", width=390 if mobile else 1600, height=844 if mobile else 1000, deviceScaleFactor=1, mobile=mobile)
     bootstrap = "localStorage.clear();localStorage.setItem('oc-first-flight-v1',JSON.stringify({seen:true,open:false}));"
+    # A Reader test opens the Reader itself, so an agent starts on its terminal here.
+    # 'shipped-default' leaves the setting alone and shows what a new user sees.
+    if preference != 'shipped-default':
+        bootstrap += "localStorage.setItem('oc-term-default-view','terminal');"
     if preference == 'disabled':
         bootstrap += "localStorage.setItem('oc-term-conversation-enabled','0');"
     if preference == 'reply-demo':
@@ -309,10 +314,9 @@ def test_legacy_limit_pauses_updates_while_reading_and_latest_reloads(cockpit):
     for n in range(2, 5):
         js("document.querySelector('.conversation-scroll').scrollTop=1e9;conversationView.refresh()")
         wait("document.querySelectorAll('.conversation-event').length===" + str(n * 200))
-    # The reading position is saved only for a user's scroll. Without the wheel,
-    # the relayout that the pause causes returns the Reader to the tail.
+    # A person scrolls up: the wheel ends the restore that is still pending.
     js("""(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));
-      s.scrollTop=110;s.dispatchEvent(new Event('scroll'));conversationView.refresh();})()""")
+      s.scrollTop=110;s.dispatchEvent(new Event('scroll'));conversationView.refresh()})()""")
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
     wait_reading_layout(js)
     assert js("document.querySelectorAll('.conversation-event').length") == 800
@@ -320,6 +324,24 @@ def test_legacy_limit_pauses_updates_while_reading_and_latest_reloads(cockpit):
     js("document.querySelector('.conversation-latest').click()")
     wait("document.querySelectorAll('.conversation-event').length===200")
     assert not js("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
+
+
+@pytest.mark.parametrize('gap', [0, 20, 45])
+def test_following_the_newest_reply_survives_growth_while_a_layout_is_pending(cockpit, gap):
+    # Growth after the Reader pinned the tail must not be read as a person's new position.
+    js, wait, client, requests, enable = cockpit
+    enable(mode='cursor', count=80, text_size=400)
+    js("""window.followed=document.querySelector('.conversation-scroll');followed.scrollTop=1e9;
+      followed.dispatchEvent(new Event('scroll'))""")
+    time.sleep(.4)
+    left = js("""(async()=>{const row=[...followed.querySelectorAll('.conversation-event')].at(-1);
+      const grow=height=>{const part=document.createElement('div');part.style.height=height+'px';row.append(part);};
+      const sleep=ms=>new Promise(done=>setTimeout(done,ms)),frame=()=>new Promise(requestAnimationFrame);
+      for(let i=0;i<6;i++){grow(120);await frame();followed.scrollTop=followed.scrollHeight;grow(400);await sleep(""" + str(gap) + """);}
+      await sleep(500);return followed.scrollHeight-followed.clientHeight-followed.scrollTop})()""")
+    assert left < 45, left
+
+
 def test_auto_reload_after_history_change_resets_retention_accounting(cockpit):
  js,wait,client,requests,enable=cockpit
  enable(mode='cursor',count=80,text_size=40000)
@@ -743,24 +765,23 @@ def open_agents_fixture(cockpit, programs, *, reader_enabled=True, unavailable=F
     return js, wait
 
 
-@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+@pytest.mark.parametrize('cockpit,view', [
+    ('shipped-default', 'terminal'), ('shipped-default', 'reader'), ('shipped-default', 'reader-full'),
+], ids=['terminal', 'reader', 'reader-full'], indirect=['cockpit'])
 def test_default_view_setting_is_saved_and_restored(cockpit, view):
     js, wait, client, _, _ = cockpit
-    # A window without a saved choice defaults to full-width Reader.
     assert js("localStorage.getItem('oc-term-default-view')") is None
     assert js("agentDefaultView.value") == 'reader-full'
     assert js("OrreryPrefs.synced('oc-term-default-view')")
-    if view == 'terminal':
+    if view == 'reader-full':
+        # Already selected, so move away first: the change below must be what saves it.
         js("localStorage.setItem('oc-term-default-view','reader');document.dispatchEvent(new Event('oc:prefs-changed'))")
         assert js('agentDefaultView.value') == 'reader'
     select_default_view(js, view)
     assert js("localStorage.getItem('oc-term-default-view')") == view
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
-    js('window.beforeDefaultViewReload=true')
-    client.call('Page.reload', ignoreCache=True)
-    # "terminal" is also the first option, so wait for the scripts that listen for prefs changes.
-    wait("!window.beforeDefaultViewReload&&document.readyState==='complete'&&"
-         "document.getElementById('agentDefaultView')?.value===" + json.dumps(view))
+    # The bare <select> already says 'terminal', so wait for the whole page.
+    reload_page(client, "agentDefaultView.value===" + json.dumps(view))
     js("localStorage.setItem('oc-term-default-view','unknown');document.dispatchEvent(new Event('oc:prefs-changed'))")
     assert js('agentDefaultView.value') == 'reader-full'
 
@@ -769,10 +790,20 @@ def select_default_view(js, view):
     js('agentDefaultView.value=' + json.dumps(view) + ";agentDefaultView.dispatchEvent(new Event('change'))")
 
 
-@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+# Nobody has chosen a view: the shipped default must behave as full width does.
+DEFAULT_VIEWS = pytest.mark.parametrize('cockpit,view', [
+    (False, 'terminal'), (False, 'reader'), (False, 'reader-full'), ('shipped-default', None),
+], ids=['terminal', 'reader', 'reader-full', 'never-chosen'], indirect=['cockpit'])
+
+
+@DEFAULT_VIEWS
 def test_default_view_applies_to_single_agent_and_keeps_manual_toggle(cockpit, view):
     js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex'})
-    select_default_view(js, view)
+    if view is None:
+        assert js("localStorage.getItem('oc-term-default-view')") is None
+        view = 'reader-full'
+    else:
+        select_default_view(js, view)
     js("openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901)")
     panel = 'document.querySelector(".screen > .conversation-panel")'
     wait(f'!!{panel}')
@@ -797,10 +828,14 @@ def test_default_view_applies_to_single_agent_and_keeps_manual_toggle(cockpit, v
     assert js(panel + '.hidden')
 
 
-@pytest.mark.parametrize('view', ['terminal', 'reader', 'reader-full'])
+@DEFAULT_VIEWS
 def test_default_view_opens_split_cells_without_moving_the_focus(cockpit, view):
     js, wait = open_agents_fixture(cockpit, {'FirstFixture': 'codex', 'SecondFixture': 'claude-code'})
-    select_default_view(js, view)
+    if view is None:
+        assert js("localStorage.getItem('oc-term-default-view')") is None
+        view = 'reader-full'
+    else:
+        select_default_view(js, view)
     js("""openFixtureAgent('FirstFixture',true);openFixtureAgent('SecondFixture',true);
       finishAgentAttach('SecondFixture',902);promptInput.focus();finishAgentAttach('FirstFixture',901);""")
     wait('document.querySelectorAll(".split-cell > .conversation-panel").length===2')

@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 from pane_submission import HERMES_TOOL_PROGRESS, SHELLS
-from question_screen import (NUMBERED_HINT, NUMBERED_ROW, ask_user_frame_candidate, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, RULE, SGR, agy_approval_candidate, command_matches,
+from question_screen import (NUMBERED_HINT, NUMBERED_ROW, ask_user_frame_candidate, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, RULE, SGR, agy_approval_candidate,
+                             claude_written_answer, command_matches,
                              dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
                              join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
@@ -497,12 +498,13 @@ def parse_screen(text, command, harness=None):
         return None
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
-    if ask_user_frame_candidate(text):
-        if harness != 'claude' or not command_matches(command, harness):
-            return None
-        numbered = parse_ask_user_question(text, harness)
-        if not numbered:
-            return _cancel_only(text, harness, command)
+    framed = ask_user_frame_candidate(text)
+    if framed and (harness != 'claude' or not command_matches(command, harness)):
+        return None
+    numbered = parse_ask_user_question(text, harness)
+    if framed and not numbered:
+        return _cancel_only(text, harness, command)
+    if numbered:
         numbered.update(default=numbered['selected'], summary=numbered['body'])
         return numbered
     numbered = parse_numbered_choice(text, harness)
@@ -631,7 +633,8 @@ class ApprovalCoordinator:
             snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
         else:
             snapshot = await self.bridge.approval_capture_locked(pane)
-            if harness in ('codex', 'dsh', 'claude') and panel_candidate(snapshot['text']):
+            if (harness in ('codex', 'dsh', 'claude') and panel_candidate(snapshot['text'])
+                    or harness == 'claude' and claude_written_answer(snapshot['text'])):
                 snapshot = await self.bridge.approval_capture_locked(pane, styled=True)
         if (harness == 'claude' and snapshot['command'] in SHELLS
                 and parse_permission_screen(snapshot['text'], harness, harness)):
@@ -656,7 +659,7 @@ class ApprovalCoordinator:
     @staticmethod
     def _ready(token, parsed):
         result = dict(state='ready', token=token, **{k: v for k, v in parsed.items()
-                                                   if k not in {'draft', '_record_current'}})
+                                                   if k not in {'draft', '_record_current', '_submit'}})
         if parsed['kind'] == 'question':
             result['draft_empty'] = not parsed['draft']
         return result
@@ -714,6 +717,7 @@ class ApprovalCoordinator:
         if parsed is None:
             parsed, failed = await self._permission(pane, snapshot)
         digest = self._digest(snapshot, parsed)
+        shown = row
         if row is None or row['digest'] != digest:
             row = dict(digest=digest, snapshot=snapshot, used=False, result=None)
             self.screens[pane] = row
@@ -734,6 +738,10 @@ class ApprovalCoordinator:
             candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', text)
             candidate = candidate or question_candidate(text)
             if candidate:
+                # A half-drawn screen neither closes nor replaces the question.
+                # Its token stays; every answer reads the live screen again.
+                if shown and not shown['used'] and shown.get('parsed', {}).get('kind') == 'question':
+                    self.screens[pane] = shown
                 command = snapshot['command']
                 harness = snapshot.get('harness') or command
                 return dict(state='terminal', message='Approval needs terminal review',
@@ -804,7 +812,7 @@ class ApprovalCoordinator:
                 return [str(option['id']) for option in question['choices']
                         if option['checked'] != (option['id'] in wanted)]
             return [str(choice)]
-        if question['harness'] in ('dsh', 'agy'):
+        if question['harness'] in ('dsh', 'agy') or question['harness'] == 'claude' and question['multiple']:
             if question['multiple']:
                 keys = []
                 focus = question['selected']
@@ -813,24 +821,32 @@ class ApprovalCoordinator:
                     if not option.get('other') and option['checked'] != (option_id in choice):
                         keys.extend(cls._move(focus, option_id) + ['Space'])
                         focus = option_id
+                # Enter on a Claude option toggles it. Move to Next/Submit
+                # and verify the cursor there before committing below.
+                if question['harness'] == 'claude':
+                    keys.extend(cls._move(focus, len(question['choices']) + (raw is None)))
                 return keys
             if raw is not None and question['harness'] == 'dsh':
                 return ['Tab']
             return cls._move(question['selected'], choice) + ['Enter']
         keys = cls._move(question['selected'], choice)
+        if question['harness'] == 'claude' and raw is not None:
+            return keys
         return keys + (['Tab'] if raw is not None else ['Enter'])
 
     async def _question_keys(self, pane, snapshot, question, choice, keys, raw, valid, *, check=None):
         """Validate the active question again after entering an answer editor."""
         async def observe():
+            nonlocal screen
             if valid is not None and not valid():
                 raise RuntimeError('question answer expired')
             current = await self.bridge.approval_capture_locked(pane, styled=True)
             if current['identity'] != snapshot['identity']:
                 raise RuntimeError('question pane changed')
-            return parse_screen(current['text'], current['command'], question['harness'])
+            screen = current['text']
+            return parse_screen(screen, current['command'], question['harness'])
 
-        reverify = False
+        screen, reverify = '', False
 
         async def wait_for(test):
             nonlocal reverify
@@ -853,12 +869,58 @@ class ApprovalCoordinator:
 
         wrote = False
         try:
+            if question.get('_submit'):
+                # Move first, then verify the entire summary and focused row
+                # before committing either Submit answers or Cancel.
+                if keys[:-1]:
+                    await write(keys[:-1])
+                    await wait_for(lambda view: view['selected'] == choice)
+                    if check is not None and not await check():
+                        raise RuntimeError('question target changed')
+                if await observe() != dict(question, selected=choice, default=choice):
+                    raise RuntimeError('answers changed before confirmation')
+                await self.bridge.approval_keys_locked(pane, ['Enter'])
+                return
             if keys:
                 await write(keys)
+            if question['harness'] == 'claude' and raw is not None:
+                marks = [option['id'] for option in question['choices'] if not option.get('other')
+                         and (option.get('checked') if question['mode'] == 'other' else
+                              question['multiple'] and option['id'] in choice)]
+                answered, wanted = None, ''.join(raw.decode('utf-8').split())
+
+                async def written(editing):
+                    """Wait until the panel shows this answer; one taller than the screen shows its end."""
+                    nonlocal answered
+                    while True:
+                        view, before = await observe(), answered
+                        answered = claude_written_answer(screen)
+                        if view is not None and (not same_question(question, view) or marks != [
+                                option['id'] for option in view['choices']
+                                if option.get('checked') and not option.get('other')]):
+                            raise RuntimeError('question changed during input')
+                        if answered and answered == before and answered['editing'] == editing:
+                            draft = ''.join(answered['draft'].split())
+                            if (view is not None or answered['cut']) and (draft == wanted or not answered['whole']
+                                                                          and draft and wanted.endswith(draft)):
+                                return
+                        await asyncio.sleep(.06)
+
+                current = await wait_for(lambda view: view['mode'] == 'other')
+                if current['draft'] or marks != [option['id'] for option in current['choices'] if option.get('checked')]:
+                    raise RuntimeError('answer editor changed or is occupied')
+                await write(['-H', *(f'{byte:02x}' for byte in b'\x1b[200~' + raw + b'\x1b[201~')])
+                await written(True)
+                if question['multiple']:
+                    await write(['Down'])
+                    await written(False)
+                await write(['Enter'])
+                return
             if question['multiple'] and question['mode'] == 'choice':
                 wanted = {option['id'] for option in question['choices']
                           if option['id'] in choice and (question['harness'] == 'hermes' or not option.get('other'))}
                 current = await wait_for(lambda view: view['mode'] == 'choice' and view['multiple'] and
+                                         (view['harness'] != 'claude' or view['selected'] == len(view['choices']) + 1) and
                                          {option['id'] for option in view['choices'] if option['checked']} == wanted)
                 commit = ['Enter']
                 if raw is not None:
@@ -947,6 +1009,10 @@ class ApprovalCoordinator:
                         return dict(state='unavailable', message='Pane unavailable')
                     snapshot = await self._capture(pane)
                     parsed = self._parse(snapshot)
+                    if parsed is None and original['kind'] == 'question':
+                        await asyncio.sleep(.1)  # Perhaps half drawn: read once more.
+                        snapshot = await self._capture(pane)
+                        parsed = self._parse(snapshot)
                     if parsed is None:
                         parsed, _ = await self._permission(pane, snapshot)
                     if self._digest(snapshot, parsed) != row['digest']:
@@ -974,7 +1040,7 @@ class ApprovalCoordinator:
                         if freeform or any(option.get('other') for option in options):
                             from mobile_input import InputRefused, validate_text
                             try:
-                                raw = validate_text(text)
+                                raw = validate_text(text, allow_newline=parsed['harness'] == 'claude')
                             except InputRefused:
                                 return dict(state='refused', message='Enter an answer for Other', retryable=True)
                         elif text is not None:

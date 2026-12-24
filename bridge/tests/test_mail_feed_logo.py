@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from cdp_client import reload_page
+from page_reload import reload_page
 from test_conversation_review_regressions import cockpit, stable_roster
 
 
@@ -158,8 +158,7 @@ def test_saved_recipient_mode_is_respected_and_mail_uses_compact_type(cockpit):
       .every(el=>Number.parseFloat(getComputedStyle(el).fontSize)<=12)""")
     assert js("getComputedStyle(document.querySelector('.mail-head')).fontSize") == '13px'
     client.call('Page.addScriptToEvaluateOnNewDocument', source="localStorage.setItem('oc-mail-view','recipient');")
-    reload_page(client, ignoreCache=True)
-    wait("Boolean(document.getElementById('gooAnchor')?.querySelector('svg'))")
+    reload_page(client, "window.OrreryMail&&document.getElementById('gooAnchor')?.querySelector('svg')")
     assert js("OrreryMail.state().timeline") is False
 
 

@@ -79,6 +79,11 @@ PANE_STATE_FORMAT = "\t".join(
     ["#{cursor_x}", "#{cursor_y}"] + [f"#{{{flag}}}" for flag in PANE_MODE_SEQUENCES]
 )
 CONTROL_REPLY_GRACE = 0.75
+# Share one wall-clock retry budget across all panes in a snapshot so brief
+# redraws/resizes recover without blowing up failure latency under heavy load
+# or adding waits per pane.
+CAPTURE_RETRY_BUDGET = 0.7
+CAPTURE_RETRY_DELAYS = (0.02, 0.05, 0.1, 0.2, 0.3)
 
 
 if sys.platform == "darwin":
@@ -122,7 +127,7 @@ class CommandResult:
 @dataclass
 class SnapshotOutput:
     existing_view: bool
-    captured_panes: set[str] = field(default_factory=set)
+    captured_panes: dict[str, PaneInfo] = field(default_factory=dict)
     publishing: bool = False
     pending: deque[tuple[str, str]] = field(default_factory=deque)
     buffered_bytes: int = 0
@@ -1334,11 +1339,22 @@ class TmuxControlBridge:
                             }
                         )
 
-    async def capture_pane(self, pane_id: str, *, snapshot: SnapshotOutput | None = None) -> str | None:
+    async def capture_pane(
+        self,
+        pane_id: str,
+        *,
+        snapshot: SnapshotOutput | None = None,
+        deadline: float | None = None,
+    ) -> str | None:
         """Read cursor/modes and screen from the same observed pane revision."""
         pane = self.panes.get(pane_id)
         history: list[str] = []
-        for _ in range(3):
+        if deadline is None:
+            deadline = time.monotonic() + CAPTURE_RETRY_BUDGET
+        attempt = 0
+        while True:
+            if self._closed or (snapshot is not None and snapshot.overflow):
+                return None
             state = (await self.send_command(
                 ["display-message", "-p", "-t", pane_id, PANE_STATE_FORMAT],
                 observe_pane=pane_id,
@@ -1362,8 +1378,8 @@ class TmuxControlBridge:
                     recorder = self._pane_recorders.get(pane_id)
                     live_history = recorder.history_lines() if recorder is not None else []
                     history = (self._restored_history.get(pane_id, []) + live_history)[-SNAPSHOT_HISTORY_LINES:]
-                if snapshot is not None:
-                    snapshot.captured_panes.add(pane_id)
+                if snapshot is not None and pane is not None:
+                    snapshot.captured_panes[pane_id] = pane
 
             result = await self.send_command(
                 ["capture-pane", "-p", "-t", pane_id], observe_pane=pane_id, on_ack=checkpoint,
@@ -1372,8 +1388,14 @@ class TmuxControlBridge:
                 return None
             if revision is None or revision == result.revision:
                 break
-        else:
-            return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._closed or (snapshot is not None and snapshot.overflow):
+                return None
+            delay = CAPTURE_RETRY_DELAYS[min(attempt, len(CAPTURE_RETRY_DELAYS) - 1)]
+            await asyncio.sleep(min(delay, remaining))
+            if snapshot is not None:
+                pane = self.panes.get(pane_id, pane)
+            attempt += 1
         if pane is None:
             text = "\r\n".join(result.lines).rstrip()
             return f"{text}\r\n" if text else ""
@@ -1417,18 +1439,40 @@ class TmuxControlBridge:
             raise RuntimeError("terminal snapshot already in progress")
         snapshot = SnapshotOutput(websocket in self._snapshot_delivered)
         self._snapshot_output[websocket] = snapshot
+        deadline = time.monotonic() + CAPTURE_RETRY_BUDGET
         captures = []
         try:
-            panes = sorted(self.panes.values(), key=pane_key)
-            for pane in panes:
-                capture = await self.capture_pane(pane.pane_id, snapshot=snapshot)
-                if capture is None:
-                    raise RuntimeError("terminal screen capture failed")
-                captures.append((pane, capture))
-            if snapshot.overflow:
-                raise SnapshotOutputOverflow()
-            if self._closed or panes != sorted(self.panes.values(), key=pane_key):
-                raise RuntimeError("terminal view changed during capture")
+            while True:
+                panes = sorted(self.panes.values(), key=pane_key)
+                captures = []
+                for pane in panes:
+                    capture = await self.capture_pane(pane.pane_id, snapshot=snapshot, deadline=deadline)
+                    if capture is None:
+                        if snapshot.overflow:
+                            raise SnapshotOutputOverflow()
+                        raise RuntimeError("terminal screen capture failed")
+                    captures.append((pane, capture))
+                if snapshot.overflow:
+                    raise SnapshotOutputOverflow()
+                if self._closed:
+                    raise RuntimeError("terminal view changed during capture")
+                current_panes = sorted(self.panes.values(), key=pane_key)
+                if [(p.pane_id, p.window_id, p.session_id) for p in panes] != [
+                    (p.pane_id, p.window_id, p.session_id) for p in current_panes
+                ]:
+                    raise RuntimeError("terminal view changed during capture")
+                # Compare the layout used by each successful attempt, since
+                # a resize during backoff is already reflected in its replay.
+                if [snapshot.captured_panes.get(p.pane_id, p) for p in panes] != current_panes:
+                    if time.monotonic() < deadline:
+                        # Nothing has been published yet; drop partial capture
+                        # bookkeeping so the next pass reads the updated panes.
+                        snapshot.captured_panes.clear()
+                        snapshot.pending.clear()
+                        snapshot.buffered_bytes = 0
+                        continue
+                    raise RuntimeError("terminal view changed during capture")
+                break
             # Keep existing viewers live while gathering. From reset onward
             # the peer receives only the snapshot and its ordered continuation.
             snapshot.publishing = True
@@ -1439,7 +1483,7 @@ class TmuxControlBridge:
                     "session": self.config.session,
                     "incarnation": self._incarnation,
                     **({"sessionCreated": self._session_created} if self._session_created is not None else {}),
-                    "panes": [pane.to_json() for pane in panes],
+                    "panes": [pane.to_json() for pane in current_panes],
                 },
             )
             for pane, capture in captures:
@@ -1927,6 +1971,12 @@ class TmuxControlBridge:
         native = mode in submission.QUEUE_MODES
         if mode is not None and (not (steer or native) or not submission.plain_steer_text(text)):
             return outcome('refused', 'invalid-steer-input')
+        one_line = submission.plain_steer_text(text)
+        # A last word such as @name or :smile can open a completion that takes
+        # Enter and rewrites the prompt. A space ends it.
+        if (text and mode in (None, 'queue') and not text.lstrip().startswith(('/', '$', '!'))
+                and set('@$:\\') & set(re.split(r'\s', text)[-1])):
+            text += ' '
         target = self.config.tmux_bin
         ordinary_deadline = deadline is None
         if ordinary_deadline:
@@ -1949,7 +1999,7 @@ class TmuxControlBridge:
         class ScreenChangedBeforeKey(KeyNotSent):
             pass
 
-        class RepaintedBeforeKey(ScreenChangedBeforeKey):
+        class RedrawBeforeWrite(ScreenChangedBeforeKey):
             pass
 
         def check_stream():
@@ -2046,7 +2096,9 @@ class TmuxControlBridge:
 
         def agy_spinner_retry(view):
             return (not steer and bool(text) and view is not None
-                    and view.editor == 'agy' and view.running and view.has_output_generation)
+                    and view.editor == 'agy' and view.has_output_generation
+                    and (view.running or (view.agy_queued_spinner and mobile_admission is None
+                                          and mode is None and one_line)))
 
         async def capture_with_metadata(*, preserve_spaces=False, agy_page=False):
             nonlocal last_view, last_input_state
@@ -2237,7 +2289,7 @@ class TmuxControlBridge:
                 except TargetRefused:
                     raise KeyNotSent('pane-changed') from None
                 if self._buffer or generation != self._approval_generation(pane_id):
-                    raise ScreenChangedBeforeKey('screen-changed-before-key')
+                    raise RedrawBeforeWrite('screen-changed-before-key')
                 if key == 'C-m' or mode == 'queue' and key == 'Tab':
                     if receipt:
                         receipt.last = None
@@ -2358,20 +2410,6 @@ class TmuxControlBridge:
             return 'C-m'
 
         async def retry_key(view, key, screen_lines, observation):
-            # A spinner can repaint again between this proof and the key. While
-            # no key has gone out, Antigravity proves the same screen again
-            # until the deadline. A changed screen still stops at once.
-            while True:
-                try:
-                    return await retry_key_once(view, key, screen_lines, observation)
-                except RepaintedBeforeKey:
-                    # Don't start a proof that may not finish: the deadline would
-                    # report it as an unavailable terminal.
-                    if view.editor != 'agy' or time.monotonic() + submission.REDRAW_GRACE >= deadline:
-                        raise
-                    await asyncio.sleep(submission.POLL)
-
-        async def retry_key_once(view, key, screen_lines, observation):
             fd, incarnation, generation = observation
             retry_generation = self._approval_generation(pane_id)
             if screen_lines is None or generation[1] != retry_generation[1]:
@@ -2390,15 +2428,18 @@ class TmuxControlBridge:
                 current_lines = await capture_retry_screen(retry_metadata, retry_generation)
             if current_lines != screen_lines:
                 raise ScreenChangedBeforeKey('screen-changed-before-key')
-            try:
-                await begin_observed_key(current, key, (fd, incarnation, retry_generation))
-            except ScreenChangedBeforeKey:
-                raise RepaintedBeforeKey('screen-changed-before-key') from None
+            await begin_observed_key(current, key, (fd, incarnation, retry_generation))
             return current
 
         def redraw_may_retry(view):
             # No key went out, and plain text opens no picker: the next loop
             # turn reads the draft again before another guarded Enter.
+            # An idle Antigravity repaints the same screen every two seconds.
+            # A picker we moved through keeps its single attempt, and the last
+            # second is left for reporting why nothing was sent.
+            if view.editor == 'agy':
+                return (navigated is None and view.has_output_generation and time.monotonic() < deadline - 1
+                        and not (view.running or view.agy_queued_spinner))
             return (view.editor in ('claude', 'codex') and not view.selected
                     and not text.lstrip().startswith(('/', '$')))
 
@@ -2414,15 +2455,43 @@ class TmuxControlBridge:
                 screen_lines = await capture_retry_screen(metadata, observation[2])
             try:
                 await begin_observed_key(view, submit_key(view), observation)
-            except ScreenChangedBeforeKey:
+            except RedrawBeforeWrite:
                 if strict_mobile:
                     raise KeyNotSent('screen-changed-before-key') from None
+                if retry_agy and repeated_redraws(screen_lines):
+                    return view, screen_lines
                 # No key was sent. Require a fresh, matching screen and keep
                 # both the local revision check and tmux's server-side guard.
-                # tmux may still refuse that key, so keep agy's screen proof.
-                retried = await retry_key(view, submit_key(view), screen_lines, observation)
-                return retried, screen_lines if retry_agy else None
+                return await retry_key(view, submit_key(view), screen_lines, observation), None
             return view, screen_lines if retry_agy else None
+
+        def repeated_redraws(lines):
+            # Unlike upstream, also for a slash command and a prompt of several lines.
+            return mobile_admission is None and mode is None and submission.AGY_SPINNER_NORMALIZED in lines
+
+        async def finish_submit_key(view, lines, observation):
+            nonlocal enter_attempted
+            result = await complete_command() if pending is not None else None
+            if lines is None:
+                return view, result
+            # Only unsent keys can retry: no bytes written locally, or tmux
+            # explicitly ran its refusal branch. Never retry an uncertain ACK.
+            retries = 4 if repeated_redraws(lines) else 1
+            for attempt in range(retries):
+                if result is not None:
+                    if not result.ok or result.overflow or result.lines != [submission.KEY_REFUSED]:
+                        break
+                    enter_attempted = False
+                try:
+                    async with authorized():
+                        view = await retry_key(view, submit_key(view), lines, observation)
+                except RedrawBeforeWrite:
+                    if attempt + 1 == retries:
+                        raise
+                    result = None
+                    continue
+                result = await complete_command()
+            return view, result
 
         @contextlib.asynccontextmanager
         async def authorized():
@@ -2810,6 +2879,7 @@ class TmuxControlBridge:
                 # observations. Some editors still treat a near-paste Enter as a newline.
                 draft_settle = time.monotonic() + submission.REDRAW_GRACE
                 previous = None
+                unsent = None
                 navigated = None
                 menu_wait = submission.SlashMenuWait(text, operator=True)
                 while time.monotonic() < deadline:
@@ -2889,6 +2959,9 @@ class TmuxControlBridge:
                             return outcome('unknown', 'pane-changed')
                         if is_ready or problem == 'completion-mismatch' or observed_key:
                             choice = (view.editor, view.draft, view.selected_command)
+                        if unsent is not None and before.editor == 'agy' and choice not in (None, unsent):
+                            # Someone else changed the draft or the selection.
+                            return outcome('unknown', 'screen-changed-before-key')
                         if choice is not None and choice == previous:
                             if is_ready and renew_deadline is not None:
                                 deadline = renew_deadline(draft_matched=True)
@@ -2930,6 +3003,7 @@ class TmuxControlBridge:
                                         except ScreenChangedBeforeKey:
                                             if not redraw_may_retry(view):
                                                 raise
+                                            unsent = choice
                                     elif observed_key or submission.mismatched_command(view, text, operator=True):
                                         selection_key = submission.picker_key(
                                             view, text, operator=True, navigating=navigated is not None)
@@ -2976,23 +3050,14 @@ class TmuxControlBridge:
                                 previous = None
                                 continue
                             if entered_from is not None:
-                                result = await complete_command()
-                                if result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]:
-                                    enter_attempted = False
-                                while (result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]
-                                        and retry_screen is not None):
-                                    # The conditional ran its refusal branch, so no Enter was sent.
-                                    async with authorized():
-                                        entered_from = await retry_key(entered_from, submit_key(entered_from), retry_screen, observation)
-                                    result = await complete_command()
-                                    if (entered_from.editor != 'agy' or strict_mobile
-                                            or time.monotonic() + submission.REDRAW_GRACE >= deadline):
-                                        break
+                                entered_from, result = await finish_submit_key(
+                                    entered_from, retry_screen, observation)
                                 if not result.ok or result.overflow:
                                     return outcome('unknown', 'enter-unconfirmed')
                                 if result.lines == [submission.KEY_REFUSED]:
                                     enter_attempted = False
                                     if redraw_may_retry(entered_from):
+                                        unsent = choice
                                         await asyncio.sleep(submission.POLL)
                                         continue
                                     if mobile_admission is not None:

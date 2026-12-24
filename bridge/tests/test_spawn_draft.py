@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from cdp_client import reload_page
+from page_reload import reload_page
 from test_cockpit_tour import tour_browser
 
 

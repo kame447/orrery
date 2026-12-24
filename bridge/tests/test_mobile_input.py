@@ -127,7 +127,7 @@ def test_preview_change_discards_body_and_prepared_send_is_once(tmp_path):
 
 
 
-@pytest.mark.parametrize('other',[False,True,'multiple'])
+@pytest.mark.parametrize('other',[False,True,'multiple','lines'])
 def test_mobile_question_uses_verified_preview_and_confirmed_answer(tmp_path,other):
     import mobile_input as mobile
     from test_reader_approval import hermes_question
@@ -172,12 +172,17 @@ def test_mobile_question_uses_verified_preview_and_confirmed_answer(tmp_path,oth
                   text='Summary · Detailed' if other=='multiple' else 'Custom answer' if other else 'Summary')
         with pytest.raises(mobile.InputRefused):
             await coordinator.request('prepare',args)
+        if other=='lines':
+            args['text']='first\nsecond'
+            with pytest.raises(mobile.InputRefused,match='input_text_invalid'):
+                await coordinator.request('prepare',dict(args,question={'token':token,'choice':2}))
+            question['harness']='claude'
         selected=[1,2] if other=='multiple' else 2 if other else 1
         prepared=await coordinator.request('prepare',dict(args,question={'token':token,'choice':selected}))
         commit=dict(scope,intent=prepared['intent'],confirmation=prepared['confirmation'])
         assert (await coordinator.request('commit',commit))['state']=='accepted'
         assert (await coordinator.request('commit',commit))['state']=='accepted'
-        assert calls[1:]==[(selected,'Custom answer' if other is True else None)]
+        assert calls[1:]==[(selected,'first\nsecond' if other=='lines' else 'Custom answer' if other is True else None)]
         coordinator.close()
     asyncio.run(scenario())
 
@@ -1407,6 +1412,61 @@ def test_mobile_approval_requires_complete_body_and_reason(tmp_path, harness, bo
 
 
 
+@pytest.mark.parametrize('feature', [None, '1'])
+@pytest.mark.parametrize('state,reason', [
+    ('refused', 'editor-not-empty'), ('refused', 'unlisted-diagnostic'),
+    ('accepted', None), ('drafted', 'screen-changed-before-key'), ('unknown', 'editor-not-empty'),
+])
+def test_queue_reasons_only_for_negotiated_refusals(tmp_path, feature, state, reason):
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    import mobile_input as mobile
+
+    async def scenario():
+        bridge = bridge_fixture(tmp_path)
+        calls = []
+
+        class Resolver:
+            def read(self, *_):
+                return dict(session=bridge.config.session, pane_id='%3', incarnation=bridge._incarnation,
+                            width=80, height=24)
+
+        async def get_bridge(name):
+            return bridge
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=['Fixture editor'])
+
+        async def send(pane, text, *, diagnostics, mode, **kwargs):
+            calls.append((mode, text))
+            diagnostics.update(reason=reason, input_state='private')
+            return state
+
+        bridge.capture_mobile_preview = capture
+        bridge.send_confirmed_input = send
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True)
+        app = web.Application()
+        mobile.install_routes(app, coordinator)
+        scope = dict(contract=mobile.CONTRACT, epoch=coordinator.epoch, owner='fixture@example.invalid',
+                     reader_epoch='b' * 32)
+        targets = await coordinator.request('targets', dict(scope, name=bridge.config.session))
+        choice = targets['targets'][0]['choice']
+        preview = await coordinator.request('preview', dict(scope, choice=choice))
+        payload = dict(scope, action='queue', choice=choice, revision=preview['target']['revision'], text='Example')
+        async with TestClient(TestServer(app, host='127.0.0.1')) as client:
+            headers = {'Origin': f'http://127.0.0.1:{client.server.port}', 'X-ORRERY-Mobile-Contract': mobile.CONTRACT}
+            if feature:
+                headers['X-ORRERY-Mobile-Queue-Reason'] = feature
+            async with client.post('/_mobile/terminal/queue', json=payload, headers=headers) as response:
+                expected = dict(contract=mobile.CONTRACT, epoch=coordinator.epoch, state=state)
+                if feature and state == 'refused':
+                    expected['error'] = 'editor-not-empty' if reason == 'editor-not-empty' else 'input_unavailable'
+                assert await response.json() == expected
+        assert calls == [('queue', 'Example')]
+
+    asyncio.run(scenario())
+
+
 def test_steer_mobile_http_capability_pins_review_mode_and_commits_once(tmp_path):
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
@@ -1923,8 +1983,6 @@ def test_legacy_instance_identity_end_to_end_and_fail_closed(tmp_path, monkeypat
     'keys-pre-effect-reregistered',
     'interrupt-pre-effect-reregistered',
     'queue-post-paste-pre-submit-scope-drift',
-    'queue-draft-present',
-    'queue-draft-present-old-relay',
 ])
 def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_path, monkeypatch, case):
     import orrery_backend as ob
@@ -1943,7 +2001,7 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
 
     async def scenario():
         bridge = bridge_fixture(tmp_path, name='FixtureAgent')
-        if case.startswith('queue-'):
+        if case == 'queue-post-paste-pre-submit-scope-drift':
             from control_server import CommandResult
             draft_state = {'draft': '', 'staged': ''}
             monkeypatch.setattr(submission, 'try_lock', lambda view: os.open(os.devnull, os.O_RDONLY))
@@ -2089,7 +2147,7 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
             async with ClientSession() as client:
                 scope = {'contract': mobile.CONTRACT, 'owner': 'fixture@example.invalid', 'reader_epoch': 'b' * 32}
 
-                async def post(op, fields=None, *, receipt=False, queue_reason=False):
+                async def post(op, fields=None, *, receipt=False):
                     hdrs = {
                         'Origin': f'http://127.0.0.1:{port}',
                         'Content-Type': 'application/json',
@@ -2098,8 +2156,6 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
                     }
                     if receipt:
                         hdrs[mobile.RECEIPT_HEADER] = '1'
-                    if queue_reason:
-                        hdrs[mobile.QUEUE_REASON_HEADER] = '1'
                     async with client.post(
                         f'http://127.0.0.1:{port}/_mobile/terminal/{op}',
                         data=json.dumps(dict(scope, **(fields or {}))),
@@ -2133,20 +2189,8 @@ def test_legacy_instance_mid_effect_drift_uses_async_recheck_before_proof(tmp_pa
                     assert not any(w.startswith(b'send-keys') for w in writes)
                     return
 
-                if case.startswith('queue-draft-present'):
-                    draft_state['draft'] = 'unsent words'
-                    asks = not case.endswith('old-relay')
-                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'},
-                                            queue_reason=asks)
-                    assert st == 200 and result['state'] == 'refused'
-                    assert result.get('error') == ('editor-not-empty' if asks else None)
-                    assert not any(w.startswith((b'paste-buffer', b'send-keys')) for w in writes)
-                    return
-
                 if case == 'queue-post-paste-pre-submit-scope-drift':
-                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'},
-                                            queue_reason=True)
-                    assert 'error' not in result  # pasted: stays unconfirmed, with no reason
+                    st, result = await post('queue', {'action': 'queue', 'choice': choice, 'revision': rev, 'text': 'hello'})
                     assert st == 200 and result['state'] == 'unknown'
                     assert events[-1] == 'agents'
                     assert any(w.startswith(b'paste-buffer') for w in writes)

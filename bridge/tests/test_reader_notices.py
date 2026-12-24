@@ -39,10 +39,9 @@ def test_sparse_reader_keeps_mode_notice_and_first_rows_separate(cockpit, theme,
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight===s.clientHeight})()")
     assert all(first_row_hits(js).values()), first_row_hits(js)
     assert js("!document.querySelector('.conversation-panel .conversation-top,.conversation-panel .conversation-toolbar')")
-    # Tool rows are one step group (7af46cfa); it has its own 10px top margin.
-    top = '35' if mode == 'dsh' else '25'
     first = '.conversation-steps-toggle' if mode == 'dsh' else '.conversation-byline'
-    assert js('document.querySelector('+json.dumps(first)+').getBoundingClientRect().top-document.querySelector(".conversation-scroll").getBoundingClientRect().top<'+top)
+    limit = 34 if mode == 'dsh' else 25
+    assert js('document.querySelector('+json.dumps(first)+').getBoundingClientRect().top-document.querySelector(".conversation-scroll").getBoundingClientRect().top<'+str(limit))
     assert js("document.querySelector('.conversation-toolbar').hidden")
     info = js("document.querySelector('.conversation-mode').title")
     assert info == '' if mode == 'legacy' else ('Fresh' in info if mode == 'fresh' else 'snapshot' in info if mode == 'hermes' else 'Recorded append timeline' in info)

@@ -533,6 +533,7 @@ def test_direct_toggles_and_startup_cleanup(stall):
         const [_,program,route]=mode.split('-'),peer=route!=='local'&&route!=='localpane';
         global.crypto??=require('node:crypto').webcrypto;
         global.promptBusy=false;
+        global.promptFiles={entries:[],pending:false};
         global.pendingAgentAction=global.inspectPrompt=()=>false;
         global.readerApproval=global.readerReply=null;
         global.composerVocabulary=global.remoteVocabulary=()=>({program});
@@ -875,6 +876,7 @@ def test_direct_toggles_and_startup_cleanup(stall):
         dictate('stale');
         assert.equal(inputs,5);
         global.promptBusy=false;
+        global.promptFiles={entries:[],pending:false};
         global.readerApproval=null;
         global.pendingAgentAction=global.inspectPrompt=()=>false;
         global.composerVocabulary=()=>({program:'codex'});
@@ -1507,8 +1509,10 @@ def auto_language(request, monkeypatch, tmp_path):
     def decode(samples, language=None, **kwargs):
         calls.append((language, kwargs.get("temperature")))
         used = language or turn["detected"]
-        text, logprob = turn["decodes"][used]
+        text, logprob, *ratio = turn["decodes"][used]
         segment = dict(text=text, no_speech_prob=0.0, avg_logprob=logprob)
+        if ratio:
+            segment["compression_ratio"] = ratio[0]
         if profile == "MLX":
             return {"segments": [segment], "language": used}
         return iter([SimpleNamespace(**segment)]), SimpleNamespace(
@@ -2204,7 +2208,7 @@ def test_converse_guidance_and_continuation(program, remote):
       if(outcome==='draft')await holdDraft();
       if(outcome==='draft')return [{status:'refused',reason:'editor-not-empty'}];
       if(outcome==='clash'&&++clashes<3)return [{status:'refused',reason:'editor-not-empty'}];
-      if(steer&&outcome==='refused')return [{status:'refused',reason:'steer-unavailable'}];
+      if(steer&&outcome==='refused')return [{status:'refused',reason:'steer-state-changed'}];
       if(text.startsWith('Refused'))return [{status:'refused',reason:'editor-not-empty'}];
       if(pages[0]?.[0]?.role==='user'&&pages[0][0].text==='')pages[0][0].text=text;
       readyToServePages=true;
@@ -2229,7 +2233,7 @@ def test_converse_guidance_and_continuation(program, remote):
         if(outcome==='draft')await holdDraft();
         if(outcome==='draft')return response({state:'refused',error:'editor-not-empty',ok:false});
         if(outcome==='clash'&&++clashes<3)return response({state:'refused',error:'editor-not-empty',ok:false});
-        if(preparedMode&&outcome==='refused')return response({state:'refused',error:'steer-unavailable',ok:false});
+        if(preparedMode&&outcome==='refused')return response({state:'refused',error:'steer-state-changed',ok:false});
         if(failFirstRemote&&preparedText.startsWith('Refused')){
           failFirstRemote=false;
           return response({state:'refused',error:'input_busy',ok:false});
@@ -2579,6 +2583,42 @@ def test_converse_guidance_and_continuation(program, remote):
           outcome='accepted';
         }
 
+        // A message sent by hand is answered aloud too, and images go with the words.
+        const heard=text=>assert.equal(ws.sent.at(-1),'tts:say:Preston:'+text);
+        const done=async()=>{await audio(nextGen());source.onended();emit({tts:'end',generation:gen});nextGen();await tick();};
+        global.trackPrompt=(target,text,shown,entries,single,readReply)=>{
+          const read=readReply?.(text);
+          return {publish(){read?.(true)},cancel(){read?.(false)}};
+        };
+        global.uploadRemoteAttachments=async(tab,entries)=>entries.map(entry=>'./'+entry.name);
+        const local=global.sendPreparedPrompt;
+        global.sendPreparedPrompt=async([record],draft,compose,valid,entries,...rest)=>local([record],
+          compose([draft,...entries.map(entry=>'./'+entry.name)].join('\\n\\n'),record),compose,valid,entries,...rest);
+        readyToServePages=false;
+        pages=[[{id:'uhand',kind:'text',role:'user',text:'Look at this'},{id:'ahand',kind:'text',role:'assistant',text:'A cat.'}]];
+        if(remote){
+          const result=await relayRemotePrompt(tab,{draft:'Look at this',vocabulary:{program}});
+          assert.ok(result.ok,result.message);result.receipt.publish(1);
+        }else{
+          const read=await OrreryVoices.typed('Fixture');read('Look at this')(true);readyToServePages=true;
+        }
+        await tick();heard('A cat.');await done();
+        promptFiles.entries=[{name:'a.png',kind:'image'}];promptFiles.drop=sent=>{promptFiles.entries=promptFiles.entries.filter(entry=>!sent.includes(entry))};
+        // A file that is added while the others are on their way stays.
+        const late={name:'late.png',kind:'image'},deliver=global.fetch;
+        if(remote)global.fetch=(url,opts)=>{if(url.endsWith('/commit'))promptFiles.entries=[...promptFiles.entries,late];return deliver(url,opts)};
+        const words=text=>[{id:'uimage',kind:'text',role:'user',text:text+'\\n[image attachment]'},{id:'aimage',kind:'text',role:'assistant',text:'It is black.'}];
+        readyToServePages=false;pages=[];
+        emit({generation:gen,text:'Which colour?'});
+        await tick(80);
+        assert.match(sentTexts.at(-1),/^Which colour\\? \\[Voice [^\\n]+\\]\\n\\n@?\\.\\/a\\.png ?$/);
+        assert.deepEqual(promptFiles.entries,remote?[late]:[]);
+        global.fetch=deliver;promptFiles.entries=[];
+        pages=[words(sentTexts.at(-1).trim())];
+        await new Promise(r=>setTimeout(r,350));await tick();
+        heard('It is black.');await done();
+        global.sendPreparedPrompt=local;
+
         // Omitted history during followUp falls back safely to Dictation.
         readyToServePages=false;
         pages=[
@@ -2657,6 +2697,7 @@ def test_converse_round1_boundary_guards():
     global.promptRecipients={names:[],hasRemote:()=>false};
     global.promptRecipientRevision=0;
     global.promptBusy=false;
+    global.promptFiles={entries:[],pending:false};
     global.pendingAgentAction=global.inspectPrompt=()=>false;
     global.readerApproval=global.readerReply=null;
     const myInstance='a'.repeat(32), otherInstance='b'.repeat(32);
@@ -3049,6 +3090,7 @@ def test_converse_claude_atomic_rewrite_resyncs_and_fails_closed_on_bounds():
     global.promptRecipients={names:[],hasRemote:()=>false};
     global.promptRecipientRevision=0;
     global.promptBusy=false;
+    global.promptFiles={entries:[],pending:false};
     global.pendingAgentAction=global.inspectPrompt=()=>false;
     global.readerApproval=global.readerReply=null;
     let currentProgram='claude-code';

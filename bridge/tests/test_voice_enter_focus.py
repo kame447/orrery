@@ -65,6 +65,10 @@ def speak(js, sound=1, frames=4):
       capture.onmessage({{data:{{generation:window.generation??0,pcm:new Uint8Array([{sound},0]).buffer,level:.1}}}})}})()""")
 
 
+def finish(js):
+    js("try{emit({generation:window.generation??0,finished:true})}catch(error){if(error!=='recorded')throw error}")
+
+
 @pytest.mark.parametrize("pending", [False, True])
 @pytest.mark.parametrize("focus", ["terminal", "row", "page"])
 def test_enter_outside_the_editor_does_not_send_dictated_text(cockpit, monkeypatch, focus, pending):
@@ -108,6 +112,25 @@ def test_enter_after_recipient_switch(cockpit, monkeypatch, terminal, pending):
     js("openFixtureAgent('Example');finishAgentAttach('Example',1)")
     wait("activeSession()==='Example'")
     assert js("promptInput.value") == "Run the tests"
+
+
+def test_words_said_at_two_agents_wait_for_a_click(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    say()
+    js("openFixtureAgent('Other');finishAgentAttach('Other',2)")
+    wait("activeSession()==='Other'")
+    speak(js)
+    say("and the docs")
+    for name, pane in (("Other", 2), ("Example", 1)):
+        js(f"openFixtureAgent('{name}');finishAgentAttach('{name}',{pane})")
+        wait(f"activeSession()==='{name}'")
+        js("promptInput.focus()")
+        press(client)
+        finish(js)
+        assert js("[sent,promptInput.value]") == [[], "Run the tests and the docs"]
+    click(client, js, "promptInput")
+    press(client)
+    assert js("sent") == ["Run the tests and the docs"]
 
 
 @pytest.mark.parametrize("intent", ["click", "edit", "recipient", "close-click", "reconnect"])

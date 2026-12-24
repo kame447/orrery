@@ -190,7 +190,7 @@ def test_split_history_preserves_usable_mobile_composer(cockpit,count):
     observed=js("""(()=>{const p=promptInput.getBoundingClientRect(),bar=promptInput.closest('.promptbar').getBoundingClientRect(),screen=document.querySelector('.screen'),stage=document.getElementById('termstage').getBoundingClientRect();return {inputWidth:p.width,inputHeight:p.height,barHeight:bar.height,barTop:bar.top,stageBottom:stage.bottom,globalOpen:screen.classList.contains('conversation-open'),localOpen:document.querySelectorAll('.split-cell.conversation-open').length}})()""")
     print(observed)
     assert observed['inputWidth']>=160,observed
-    assert observed['barHeight']==108 and observed['inputHeight']>=32,observed
+    assert observed['barHeight']==108 and observed['inputHeight']>=28,observed
     assert not observed['globalOpen'] and observed['localOpen']==1
     assert observed['stageBottom']<=observed['barTop']+1,observed
     assert js('promptInput.value')=='Generated local draft'

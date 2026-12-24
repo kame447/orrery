@@ -3,6 +3,7 @@ import time
 
 import pytest
 
+from page_reload import reload_page
 from test_cockpit_tour import tour_browser
 
 
@@ -377,12 +378,8 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
 def test_saved_hidden_graph_starts_hidden_and_can_be_shown(tour_browser):
     client, evaluate = tour_browser
     client.call('Page.addScriptToEvaluateOnNewDocument',
-                source="window.__gooTestReload=true;localStorage.setItem('oc-mini-mail-graph','0')")
-    client.call('Page.reload', ignoreCache=True)
-    # The old document can still have both globals before the new DOM mounts.
-    assert wait(evaluate, "document.readyState==='complete'&&Boolean("
-                          "window.__gooTestReload&&window.OrreryGoo&&window.OrreryMail"
-                          "&&document.getElementById('orrery'))")
+                source="localStorage.setItem('oc-mini-mail-graph','0')")
+    reload_page(client, 'window.OrreryGoo&&window.OrreryMail')
     assert wait(evaluate, "document.getElementById('orrery').hasAttribute('hidden')")
     open_goo(evaluate)
     assert evaluate("""[...document.querySelectorAll('.goo-bubble:not([hidden])')]

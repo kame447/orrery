@@ -45,7 +45,8 @@ global.window=global;
 Object.defineProperty(performance,'now',{value:()=>now});
 global.document={hidden:true,documentElement:{dataset:{}},getElementById:get,createElement:()=>({style:{},append(){}}),createTextNode:t=>t};
 global.location={host:'fixture'};
-global.addEventListener=()=>{};
+const on={};
+global.addEventListener=(type,run)=>{on[type]=run};
 global.matchMedia=()=>({matches:true});
 global.getComputedStyle=()=>({color:'white'});
 const ticks=[],realInterval=setInterval;
@@ -221,6 +222,12 @@ SCENARIOS = {
       assert.deepEqual(who(),[]);assert.equal(promptInput.value,'Keep this');
       front='SunnyEuler';enter();
       assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
+      front='nobody';enter();
+      assert.deepEqual(submitted,[['nobody','Keep this']]);
+      // The next pane has no agent either, and keeps its own words.
+      front='another';say();quiet();
+      recognize('And this').forEach(emit);await settle();enter();
+      assert.deepEqual(submitted.at(-1),['another','And this']);
     """,
     "agent gone": """
       say();quiet();const events=recognize('Keep this');
@@ -300,15 +307,16 @@ def test_turned_off_keeps_one_agent():
     """, '{"oc-voice-follow-pane":"0"}')
 
 
-def test_words_one_agent_refused_do_not_go_to_the_next():
-    run("off", """
+@pytest.mark.parametrize("follows", ["1", "0"])
+def test_words_one_agent_refused_are_not_sent_to_another(follows):
+    run("refused", """
       outcome='refused';say();quiet();recognize('Keep this').forEach(emit);await settle(80);
       assert.equal(promptInput.value,'Keep this');
       front='SunnyEuler';enter();
       assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
       front='QuietCurie';enter();
-      assert.deepEqual([submitted,get('promptVoiceRefusal').hidden],[[['QuietCurie','Keep this']],true]);
-    """, '{"oc-voice-follow-pane":"0"}')
+      assert.deepEqual(submitted,[['QuietCurie','Keep this']]);
+    """, '{"oc-voice-follow-pane":"%s"}' % follows)
 
 
 def test_each_agent_gets_the_guidance_once():
@@ -335,6 +343,13 @@ def test_an_agent_on_another_machine_is_not_followed():
       // It keeps this agent, so another pane ends the conversation.
       global.activeRemoteTab=()=>null;front='SunnyEuler';say(1);
       assert.equal(get('voiceDict')['aria-pressed'],'true');
+      // Picked as the recipient, it needs no pane of its own to get the words that came back.
+      Object.assign(promptRecipients,{hasRemote:()=>true,selectedParties:()=>[{isLocal:false}]});
+      global.remoteTabForParty=()=>tab;
+      click('Talk');emit({tts:'ready',epoch:generation(),marks:true});await settle();
+      promptFiles.choosing=true;emit({generation:generation(),text:'Keep this'});
+      assert.equal(promptInput.value,'Keep this');enter();
+      assert.deepEqual(submitted,[['SunnyEuler','Keep this']]);
     """, "{}")
 
 
@@ -417,13 +432,10 @@ def test_following_is_a_setting(saved, follows):
     # Only the keys were heard: a draft goes to the pane it is sent at.
     ("promptInput.value='Fix it';sendPrompt({fromEnter:true});", [[['SunnyEuler', 'Fix it']], '']),
 ])
-def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(monkeypatch, then, left):
-    harness = HARNESS.replace('global.addEventListener=()=>{};', """let keyHandler;
-        global.addEventListener=(type,cb)=>{if(type==='keydown')keyHandler=cb;};""")
-    monkeypatch.setattr(sys.modules[__name__], 'HARNESS', harness)
+def test_a_short_word_right_after_a_key_stays_with_the_pane_it_was_said_at(then, left):
     run('place', """
         click('Dict');
-        keyHandler({key:'ArrowDown'});
+        on.keydown({key:'ArrowDown'});
         say(20);
         front='SunnyEuler';
         quiet(80);
@@ -443,40 +455,75 @@ def test_words_said_while_a_prompt_is_on_its_way_stay_with_their_agent(busy):
     """)
 
 
-# Words for two agents in one editor. "Here" is SunnyEuler, where Enter is pressed.
-HERE = "front='SunnyEuler';"
-THERE = "front='QuietCurie';"
-DICTATE = "click('Dict');%s say(10);emit({generation:generation(),text:'%s'});emit({generation:generation(),finished:true});"
-CONVERSE = "click('Talk');emit({tts:'ready',epoch:generation()});"
-RETURNED = """%s say();quiet();events=recognize('%s');quiet(5);
+# Words said at one or both of two agents, kept in one editor.
+HERE, THERE = "front='SunnyEuler';", "front='QuietCurie';"
+TEXT = "emit({generation:generation(),text:'%s'});"
+DICTATED = "%s say(10);" + TEXT
+RETURNED = """click('Talk');emit({tts:'ready',epoch:generation()});%s say();quiet();events=recognize('%s');quiet(5);
       agents[front].running=false;events.forEach(emit);await settle();agents[front].running=true;"""
+DICTATION = """
+      let events;
+      const settled=()=>emit({generation:generation(),finished:true}),press=()=>{enter();settled()};
+      const choose=(...names)=>{promptRecipients.names=names;promptRecipientRevision++};
+      click('Dict');
+"""
+# A noise beside earlier words, then speech at the other agent.
+NOISE = DICTATED % (HERE, "Mine.") + "say(5);" + THERE + "quiet(80);say(10);" + HERE
+# The recipient chosen for the first words is removed again.
+REMOVED = "choose('SunnyEuler');" + DICTATED % (HERE, "Mine.") + "choose();" + DICTATED % (THERE, "Yours.")
 
 
-@pytest.mark.parametrize('words, sent', [
-    (DICTATE % (HERE, 'Mine.') + CONVERSE + RETURNED % (THERE, 'Yours.'), False),
-    (DICTATE % (THERE, 'Yours.') + CONVERSE + RETURNED % (HERE, 'Mine.'), False),
-    (RETURNED % (THERE, 'Yours.') + RETURNED % (HERE, 'Mine.'), False),
-    (DICTATE % (THERE, 'Yours.') + DICTATE % (HERE, 'Mine.'), False),
-    (DICTATE % (HERE, 'Mine.') + THERE + "say(10);" + HERE + """enter();
-      emit({generation:generation(),text:'Yours.'});emit({generation:generation(),finished:true});""", False),
-    # Said to one agent only, however often it comes back.
-    (RETURNED % (HERE, 'Mine.') + RETURNED % (HERE, 'More.'), True),
-    (DICTATE % (HERE, 'Mine.') + CONVERSE + RETURNED % (HERE, 'More.'), True),
-], ids=['returned over dictated', 'returned over dictated there', 'returned from both', 'dictated at both',
-        'still recognized at Enter', 'returned twice', 'returned over dictated, same agent'])
-def test_words_for_two_agents_wait_for_a_choice(monkeypatch, words, sent):
-    monkeypatch.setattr(sys.modules[__name__], 'HARNESS', HARNESS.replace(
-        'global.addEventListener=()=>{};', 'const on={};global.addEventListener=(type,cb)=>{on[type]=cb};'))
-    run("mixed", "let events;" + words + HERE + """
+@pytest.mark.parametrize("words", [
+    DICTATED % (THERE, "Yours.") + DICTATED % (HERE, "Mine."),
+    DICTATED % (HERE, "Mine.") + THERE + "say(10);" + HERE + TEXT % "Yours.",
+    DICTATED % (HERE, "Mine.") + THERE + "say(10);" + HERE + "enter();" + TEXT % "Yours." + "settled();",
+    DICTATED % (HERE, "Mine.") + THERE + "say(10);" + HERE + "sendPrompt();" + TEXT % "Yours." + "settled();",
+    RETURNED % (THERE, "Yours.") + RETURNED % (HERE, "Mine."),
+    DICTATED % (THERE, "Yours.") + RETURNED % (HERE, "Mine."),
+    NOISE + TEXT % "Yours.",
+    NOISE + "enter();" + TEXT % "Yours." + "settled();",
+    REMOVED,
+    REMOVED + DICTATED % ("front='BoldBohr';", "Theirs."),
+], ids=["dictated at both", "back before the words arrived", "arrived after Enter", "arrived after the send button",
+        "returned from both", "returned after dictation", "after a noise", "after a noise and Enter",
+        "after a removed recipient", "after a removed recipient, three agents"])
+def test_words_for_two_agents_wait_for_a_choice(words):
+    run("two agents", DICTATION + words + HERE + """
+      assert.deepEqual(submitted,[]);
       const both=promptInput.value;
-      assert.equal(both.split('.').length,3,both);
-      enter();enter();
-      if(""" + json.dumps(not sent) + """){
-        assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],both,false]);
-        assert.equal(get('promptVoiceRefusalMsg').textContent,'Not sent. You switched agents after speaking. To send to SunnyEuler, click the text box, then press Enter.');
-        // At the other agent too, until the person chooses.
-        front='QuietCurie';enter();assert.deepEqual(submitted,[]);
-        front='SunnyEuler';on.pointerdown({target:promptInput});enter();
-      }
-      assert.deepEqual([submitted[0],get('promptVoiceRefusal').hidden],[['SunnyEuler',both],true]);
+      assert.ok(both.includes('Yours.')&&both.includes('Mine.'),both);
+      press();
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],both,false]);
+      assert.equal(get('promptVoiceRefusalMsg').textContent,'Not sent. You switched agents after speaking. To send to SunnyEuler, click the text box, then press Enter.');
+      // The other agent does not get them all either.
+      front='QuietCurie';press();assert.deepEqual(submitted,[]);
+      // A click in the editor chooses the agent in front.
+      front='SunnyEuler';on.pointerdown({target:promptInput});press();
+      assert.deepEqual([submitted,get('promptVoiceRefusal').hidden],[[['SunnyEuler',both]],true]);
+    """)
+
+
+@pytest.mark.parametrize("words", [
+    DICTATED % (HERE, "Mine.") + RETURNED % (HERE, "More."),
+    RETURNED % (HERE, "Mine.") + RETURNED % (HERE, "More."),
+    # A noise at the other agent brings no words.
+    DICTATED % (HERE, "Mine.") + THERE + "say(10);",
+    DICTATED % (HERE, "Mine.") + THERE + "say(10);quiet(400);" + DICTATED % (HERE, "More."),
+    # A chosen recipient gets them all.
+    "choose('SunnyEuler');" + DICTATED % (HERE, "Mine.") + DICTATED % (THERE, "More."),
+    "choose('SunnyEuler');" + DICTATED % (HERE, "Mine.") + "choose();" + DICTATED % (HERE, "More."),
+], ids=["dictated and returned", "returned twice", "noise at the other agent", "more after a noise", "chosen recipient",
+        "removed recipient"])
+def test_words_for_one_agent_are_sent_at_once(words):
+    run("one agent", DICTATION + words + HERE + """
+      const draft=promptInput.value;press();
+      assert.deepEqual(submitted,[['SunnyEuler',draft]]);
+    """)
+
+
+def test_words_after_a_sent_draft_stay_with_their_agent():
+    run("after a sent draft", DICTATION + DICTATED % (HERE, "Mine.") + "sendPrompt();settled();"
+        + THERE + "say(10);" + HERE + TEXT % "Yours." + """press();
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],
+        [[['SunnyEuler','Mine.']],'Yours.',false]);
     """)
