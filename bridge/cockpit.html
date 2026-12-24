@@ -2520,6 +2520,12 @@ addEventListener('error',function(event){
             <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text modal-btn" id="promptUnconfirmedDismiss" type="button"
                     title="Dismiss: the prompt did not arrive" aria-label="Dismiss: the prompt did not arrive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
           </div>
+          <!-- Enter keeps words that were spoken to another agent. Say why, and
+               how to send them, for as long as Enter would refuse. -->
+          <div class="unconfirmed" id="promptVoiceRefusal" hidden>
+            <svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5v.01"/></svg>
+            <span class="sg-msg" id="promptVoiceRefusalMsg" role="status"></span>
+          </div>
           <!-- A current-turn send that the host refused keeps its draft. Name
                the condition here and make the normal send one click away. -->
           <div class="steer-fallback" id="promptSteerFallback" hidden>
@@ -2777,6 +2783,23 @@ addEventListener('error',function(event){
         <div class="settings-help" id="protectedFoldersResult" role="status" hidden></div>
       </div>
     </section>
+    <template id="obsidianSettings">
+      <section data-settings-block="obsidian" data-settings-label="Obsidian" aria-labelledby="obsidianSettingsTitle">
+        <div class="settings-section-title" id="obsidianSettingsTitle">Obsidian</div>
+        <div class="settings-row">
+          <label class="settings-toggle-row" for="obsidianButton">
+            <span class="settings-toggle-copy">
+              <span class="settings-row-name">Obsidian button on file chips</span>
+              <span class="settings-help">A click on the chip still opens the preview.</span>
+            </span>
+            <select class="settings-select" id="obsidianButton">
+              <option value="on">Vault notes</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+        </div>
+      </section>
+    </template>
     <section data-settings-block="terminal" data-settings-label="Terminal" aria-labelledby="terminalSettingsTitle">
       <div class="settings-block-head">
         <div class="settings-section-title" id="terminalSettingsTitle">Terminal</div>
@@ -7941,6 +7964,7 @@ function handle(msg){
   }
   switch(msg.type){
     case 'sticker-probe':receiveStickerProbe(msg);break;
+    case 'sticker-register-rejected':retryStickerMain(socket);break;
     case 'sticker-display':receiveStickerDisplay(msg);break;
     case 'sticker-registered':reconcileStickers(socket);break;
     case 'sticker-sync-result':stickerChecks.get(msg.ticket)?.(msg.status);break;
@@ -10131,7 +10155,7 @@ function nativeApprovalHTML(detail){
       '<button type="button" data-cancel-access>Cancel</button> <button type="button" data-confirm-access>Confirm</button>':'')+'</div>';
 }
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
-const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Browser'],['ego','ego lite']]);
+const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary'],['personal','My Browser'],['ego','ego lite']]);
 const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
 /* A refused permission change stays on the card until the next attempt. A
    working agent turns the restart down, and the toast alone disappears before
@@ -12541,7 +12565,6 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
   return next;
 }
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
-let lastAgentsETag='';
 let rosterMailScope=null;
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
@@ -12555,25 +12578,15 @@ async function pollAgents(){
   try{
     // only the live rows and the retired names: the full 30-day roster is
     // ~30x larger, but a finished shell is already missing from the live list.
-    const liveOnly=finishedExits.size===0;
-    const validator=liveOnly&&lastAgentsRawText&&lastAgentsETag;
-    const headers={'X-Orrery-Live-ETag':'1'};
-    if(validator)headers['If-None-Match']=validator;
-    const response=await (liveOnly
-      ?fetch('/telemetry/agents?scope=live',{cache:'no-store',headers})
-      :fetch('/telemetry/agents',{cache:'no-store'}));
+    const response=await (finishedExits.size
+      ?fetch('/telemetry/agents',{cache:'no-store'})
+      :fetch('/telemetry/agents?scope=live',{cache:'no-store'}));
     noteBackendBoot(response.headers.get('X-Orrery-Boot'));
-    const unchanged=response.status===304;
-    const responseTag=liveOnly?(response.headers.get('ETag')||''):'';
-    if(unchanged){
-      if(!validator||validator!==lastAgentsETag)return false;
-      if(responseTag!==validator){lastAgentsETag='';return false;}
-    }
     // a 502/503 is no roster: keep the tiles. Slow is not offline: the backend
     // gave up after 6 s ("dashboard slow"), or the dashboard itself said it is
     // busy (503 {"error":"busy"}); either way the next tick asks again
-    if(!response.ok&&!unchanged){
-      lastAgentsRawText=lastAgentsETag='';
+    if(!response.ok){
+      lastAgentsRawText='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
       await observeMailNodeFailure(response,why);
@@ -12590,12 +12603,10 @@ async function pollAgents(){
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',
     ].join('|');
     let d,rawText='';
-    if(unchanged||typeof response.text==='function'){
-      // Keep the last successful live body in this tab for local UI changes.
-      rawText=unchanged?lastAgentsRawText:await response.text();
+    if(typeof response.text==='function'){
+      rawText=await response.text();
       if(annotationEpoch!==rosterAnnotationEpoch)return false;
       if(rawText&&rawText===lastAgentsRawText&&stateSig===lastAgentsStateSig&&currentAgents.length>0){
-        lastAgentsETag=responseTag;
         if(!rosterTag.hidden)rosterTag.hidden=true;
         if(rosterTag.textContent!=='')rosterTag.textContent='';
         if(agentDot.className!=='dot open')agentDot.className='dot open';
@@ -12604,7 +12615,7 @@ async function pollAgents(){
       }
       d=JSON.parse(rawText);
     }else{
-      lastAgentsRawText=lastAgentsETag='';
+      lastAgentsRawText='';
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
@@ -12612,7 +12623,6 @@ async function pollAgents(){
     // Older dashboards predate scope_mode and always use project scope.
     rosterMailScope=d.scope_mode??'project';
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
-    lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
     liveRetiredNames=pruneRetiredPins(d);
     // warmup(warm-*/pending-*) はプール予熱でありエージェントではない。
@@ -12655,7 +12665,7 @@ async function pollAgents(){
     if(agentDot.className!=='dot open')agentDot.className='dot open';
     noteStartupAgentsReady();
   }catch(e){
-    lastAgentsRawText=lastAgentsETag='';
+    lastAgentsRawText='';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
     rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;
   }
@@ -14919,7 +14929,10 @@ function renderSpawnDirPath(){
   const label=document.getElementById('spawnDirSelected');
   const path=spawnDirPath.replace(/\/+$/,'')||(spawnDirPath?'/':'');
   const demo=globalThis.OrreryDemo?.on&&Boolean(path);
-  label.textContent=demo?'Workspace':path&&path===spawnDirHome?'~':path.split('/').at(-1)||path||'Folder';
+  // Another machine names its own home. Its path says nothing about this one's.
+  const remote=typeof spawnRemoteMode==='function'&&spawnRemoteMode();
+  const home=remote?remoteSpawnDirectory()?.label==='~':path===spawnDirHome;
+  label.textContent=demo?'Workspace':path&&home?'~':path.split('/').at(-1)||path||'Folder';
   spawnDirButton.title=demo?'Workspace':spawnDirPath||'Folder';
   spawnDirButton.setAttribute('aria-label',demo?'Workspace':spawnDirPath?'Folder: '+spawnDirPath:'Folder');
 }
@@ -15047,9 +15060,11 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels=Object.fromEntries(AGENT_DETAIL_BROWSER);
-// Telemetry names the fallback only when Temporary will open Brave; no field means Chrome.
-function spawnTemporaryLabel(catalog,route=null){return (route===null?catalog?.browser?.temporary_browser_name:route?.temporary_browser_name)==='Brave'?'Temporary Brave':spawnBrowserLabels.temporary;}
+const spawnBrowserLabels={...Object.fromEntries(AGENT_DETAIL_BROWSER),temporary:'Temporary Chrome'};
+function spawnTemporaryLabel(catalog,route){
+  const name=route?.temporary_browser_name??catalog?.browser?.temporary_browser_name;
+  return typeof name==='string'&&name.trim()?'Temporary '+name:spawnBrowserLabels.temporary;
+}
 const cockpitBrowserNames=Object.freeze({chrome:'Google Chrome',brave:'Brave Browser',edge:'Microsoft Edge'});
 function isCockpitBrowserId(id){
   return typeof id==='string'&&Object.hasOwn(cockpitBrowserNames,id);
@@ -16133,7 +16148,8 @@ function paintSpawnBrowser(modes){
     'My Browser is unavailable for this launch.';
   const managed=spawnManagedBrowser();
   const personalLabel=managed?'My Browser · '+cockpitBrowserNames[managed.id]:'My Browser';
-  const temporaryLabel=spawnTemporaryLabel(spawnCatalog,spawnToolsRemote()?(spawnChoiceRoute()||{}):null);
+  const temporaryLabel=spawnToolsRemote()?spawnTemporaryLabel(spawnRemoteCatalog,spawnChoiceRoute())
+    :spawnTemporaryLabel(spawnCatalog);
   const title=!modes.length?'Unavailable':spawnBrowserMode==='personal'?personalLabel:spawnBrowserMode==='temporary'?temporaryLabel:spawnBrowserLabels[spawnBrowserMode];
   const statusHint=spawnBrowserMode==='personal'?personalBrowserReason(status):'';
   spawnBrowserUse.title='Browser: '+title+(statusHint?'. '+statusHint:modes.length<spawnBrowserChoices.length?'. '+limited:'');
@@ -16764,7 +16780,8 @@ function renderEfforts(p){
   }});
 }
 function renderDirs(){
-  if(!spawnDirPath){
+  // A restored draft has a folder, but the page may not know the home folder yet.
+  if(!spawnDirPath||!spawnDirHome){
     const preset=(spawnCatalog.dirs||[]).find(dir=>dir.exists!==false);
     browseDir(preset?.path||'~',false,true);
   }
@@ -16792,7 +16809,8 @@ async function browseDir(path,confirm=false,initial=false){
   if(!stillCurrent())return;
   spawnDirHome=typeof payload.home==='string'?payload.home:(path==='~'?payload.path:spawnDirHome);
   if(initial){
-    if(!spawnDirPath){spawnDirPath=payload.path;renderSpawnDirPath();updateSpawnAvailability();}
+    if(!spawnDirPath){spawnDirPath=payload.path;updateSpawnAvailability();}
+    renderSpawnDirPath();
     return;
   }
   if(confirm){chooseSpawnDir(payload.path);return;}
@@ -17951,11 +17969,17 @@ function hideUnconfirmedSend(){
   unconfirmedSend=null;promptUnconfirmed.hidden=true;promptUnconfirmedAgain.hidden=false;
   promptUnconfirmed.title='';promptUnconfirmed.removeAttribute('aria-label');
 }
-function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,documentNotes=false){
+document.addEventListener('oc:prompt-recorded',({detail})=>{
+  const pending=unconfirmedSend;
+  if(!pending?.receipt?.matches(detail))return;
+  if(pending.held)clearHeldPrompt(pending.held,true);
+  else if(!clearDeliveredDraft(detail.name,pending.text,pending.ownsDraft))hideUnconfirmedSend();
+});
+function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
   if(!held)for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
   // A late answer may already have proven delivery and emptied the composer.
   if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,steerTarget,entries,held,documentNotes,names:records.map(record=>record.name)};
+  unconfirmedSend={text,steerTarget,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
   paintUnconfirmedSend();
 }
 function paintUnconfirmedSend(){
@@ -18250,6 +18274,7 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
   const onPresented=bar?()=>bar.classList.add('reader-send-pending'):null;
   notify('oc:prompt-sending',{text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width},onPresented});
   return {
+    matches:record=>record.name===target.session&&record.at>submittedAt&&record.text===text,
     cancel:()=>{release();notify('oc:prompt-send-cancelled');},
     publish:(count,queueAction=null)=>{
       release();
@@ -18309,7 +18334,7 @@ function holdPromptForSend(text,{session:name,paneId,tmuxSessionId,tmuxSessionCr
     }
     if(!restoreHeldPrompt(held))toastEl.textContent+=' · ↑ recalls it';
     if(result?.status==='refused')clearHeldPrompt(held);
-    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held);}
+    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held,result?.receipt);}
   });
   return true;
 }
@@ -18540,7 +18565,8 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const current=readerReply===deliveryReader?readerReply?.document:null;
         const protectNotes=Boolean((desktopPlan?.expanded||pdfRegionPreflight)&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
-        markUnconfirmedSend(draft,unknown,steerTarget,[],null,protectNotes);
+        markUnconfirmedSend(draft,unknown,steerTarget,[],null,
+          records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
         watchLateDelivery(attempt,draft,entries,sentOnly);
       }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
@@ -18908,6 +18934,14 @@ async function reconcileStickers(target){
       else if(status==='pending'&&!closedStickerKeys.has(key))await invoke('sticker_sync',{action:'restore',key});
     }
   }catch{stickerTrace('reconcile-error',undefined,'error');} // Older native shells lack this.
+}
+/* The app can hand over a token left from before a backend restart. The refusal
+   uses it up, so one more try gets a fresh one. Once per connection. */
+const stickerMainRetried=new WeakSet();
+function retryStickerMain(target){
+  if(!target||stickerMainRetried.has(target))return;
+  stickerMainRetried.add(target);
+  void registerStickerMain(target);
 }
 async function registerStickerMain(target){
   const invoke=appInvoke();
@@ -19706,7 +19740,7 @@ function sendPrompt(opts={}){
   const fixture=globalThis.OrreryPeerFixture;
   const synthetic=remoteParties.length>0&&!fixture?.isLiveMode?.();
   const mixed=remoteParties.length>0&&localParties.length>0;
-  if(heldPrompt&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
   if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()&&
     (draft.trim()||(entries.length===unconfirmedSend.entries?.length&&
       entries.every((entry,index)=>entry===unconfirmedSend.entries[index])))){
@@ -19940,7 +19974,7 @@ nativePromptWebview?.onDragDropEvent(({payload})=>{
   host.toggleAttribute('data-dragging',Boolean(over&&!promptBusy&&(payload.type==='enter'||payload.type==='over')));
   if(over&&payload.type==='drop')promptFiles.addPaths(payload.paths);
 }).catch(()=>{/* Browser drag events remain available. */});
-let refreshVoiceFold;
+let refreshVoiceFold,refreshVoiceRefusal=null;
 const promptCard=OrreryPromptComposer.mount({
   input:promptInput,button:promptSendBtn,
   expandButton:document.getElementById('promptExpand'),resizeHandle:document.getElementById('promptResizeHandle'),
@@ -19958,6 +19992,7 @@ const promptCard=OrreryPromptComposer.mount({
     // A cleared composer forgets dictation even when no input event fires.
     if(!promptInput.value)promptInput.spokenDraft=null;
     refreshVoiceFold?.();
+    refreshVoiceRefusal?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
     const notesInFile=documentNotesSendable(quote,promptInput.value)&&canAddDocumentNotes(quote.agent)&&
       (!names.length?pane?.session===quote.agent:names.length===1&&names[0]===quote.agent)&&
@@ -20584,6 +20619,7 @@ const openMailFilePreview=(()=>{
   };
 })();
 </script>
+<script src="vault_notes.js"></script>
 <script src="mail_graph_effects.js"></script>
 <script src="lineage_view.js"></script>
 <script src="orrery_view.js"></script>
@@ -20748,8 +20784,7 @@ const conversationView=(()=>{
           return payload;
         },
         async probePaths(texts,options){
-          if(activeRemoteSourceTab())return [];
-          return baseSource.probePaths(texts,options);
+          return baseSource.probePaths(texts,activeRemoteSourceTab()?{...options,vault:true}:options);
         },
         async pinnedPdf(ref,options){
           if(activeRemoteSourceTab())throw new Error('A pinned PDF is only available on local agents.');

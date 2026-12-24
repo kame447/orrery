@@ -107,7 +107,7 @@
       if(!response.ok||payload.ok!==true){const error=new Error(MESSAGES[payload.error]||payload.error||'Path is unavailable.');error.code=payload.error;throw error;}
       return payload;
     }
-    async probePaths(texts,options){return (await this.pathRequest('/telemetry/conversation/path-probe',{texts},options)).paths;}
+    async probePaths(texts,options){return (await this.pathRequest('/telemetry/conversation/path-probe',options?.vault?{texts,vault:true}:{texts},options)).paths;}
     pathPreview(path,options){return this.pathRequest('/telemetry/conversation/path-image',{path},options);}
     mailPathPreview(path,options){return this.pathRequest('/telemetry/conversation/mail-path',{path},options);}
     pinnedPdf(ref,options){return this.pathRequest('/telemetry/conversation/pinned-pdf',{ref},options);}

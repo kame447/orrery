@@ -8,6 +8,10 @@ from xml.etree import ElementTree
 
 
 TEST_IDS = (
+    "tests/test_spawn_model_first.py::test_browser_icon_selects_modes_without_adding_a_layout_control[chrome]",
+    "tests/test_spawn_model_first.py::test_browser_icon_selects_modes_without_adding_a_layout_control[brave]",
+    "tests/test_spawn_model_first.py::test_browser_icon_selects_modes_without_adding_a_layout_control[edge]",
+    "tests/test_spawn_model_first.py::test_browser_icon_selects_modes_without_adding_a_layout_control[empty]",
     "tests/test_reader_restore_bottom.py::test_bottom_wins_over_a_restore_scheduled_just_before_it",
     "tests/test_reader_restore_bottom.py::test_partial_move_during_the_same_window_is_reported",
     "tests/test_reader_restore_bottom.py::test_partial_move_after_old_wheel_survives_rescheduled_restore",
@@ -21,6 +25,7 @@ TEST_IDS = (
     "tests/test_prompt_composer.py::test_session_and_account_commands_require_confirmation",
     "tests/test_reader_approval_browser.py::test_numbered_choice_dialog_opens_with_buttons_and_answers",
     "tests/test_reader_approval_browser.py::test_stale_reader_command_cannot_confirm_the_replacement[codex]",
+    "tests/test_reader_approval_focus.py::test_a_redraw_keeps_the_picked_choice[after-click-without-focus]",
     "tests/test_roster_bulk_reboot.py::test_cancel_and_disabled_permissions_send_no_actions",
     "tests/test_roster_bulk_reboot.py::test_permission_restart_checks_current_conversation_before_exit",
     "tests/test_roster_bulk_reboot.py::test_permission_restarts_only_after_the_same_conversation_is_stopped",

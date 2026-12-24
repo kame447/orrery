@@ -220,7 +220,7 @@ SCENARIOS = {
       recognize('Keep this').forEach(emit);await settle();
       assert.deepEqual(who(),[]);assert.equal(promptInput.value,'Keep this');
       front='SunnyEuler';enter();
-      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
     """,
     "agent gone": """
       say();quiet();const events=recognize('Keep this');
@@ -229,7 +229,8 @@ SCENARIOS = {
       assert.deepEqual(who(),[]);assert.equal(promptInput.value,'Keep this');
       // Tab reaches the editor without a click or an edit.
       enter();
-      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
+      assert.equal(get('promptVoiceRefusalMsg').textContent,'Not sent. The recipient changed from QuietCurie to SunnyEuler. To send to SunnyEuler, click the text box, then press Enter.');
       say();quiet();recognize('Still here').forEach(emit);await settle();
       assert.deepEqual(who(),[['SunnyEuler','Still here']]);
     """,
@@ -304,9 +305,9 @@ def test_words_one_agent_refused_do_not_go_to_the_next():
       outcome='refused';say();quiet();recognize('Keep this').forEach(emit);await settle(80);
       assert.equal(promptInput.value,'Keep this');
       front='SunnyEuler';enter();
-      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
       front='QuietCurie';enter();
-      assert.deepEqual(submitted,[['QuietCurie','Keep this']]);
+      assert.deepEqual([submitted,get('promptVoiceRefusal').hidden],[[['QuietCurie','Keep this']],true]);
     """, '{"oc-voice-follow-pane":"0"}')
 
 
@@ -438,7 +439,7 @@ def test_words_said_while_a_prompt_is_on_its_way_stay_with_their_agent(busy):
     run("busy", f"""
       click('Dict');{busy}=true;say(20);{busy}=false;front='SunnyEuler';
       emit({{generation:generation(),text:'Keep this'}});enter();emit({{generation:generation(),finished:true}});
-      assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],'Keep this','Not sent · Recipient changed']);
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Keep this',false]);
     """)
 
 
@@ -471,10 +472,11 @@ def test_words_for_two_agents_wait_for_a_choice(monkeypatch, words, sent):
       assert.equal(both.split('.').length,3,both);
       enter();enter();
       if(""" + json.dumps(not sent) + """){
-        assert.deepEqual([submitted,promptInput.value,toasts.at(-1)],[[],both,'Not sent · Recipient changed']);
+        assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],both,false]);
+        assert.equal(get('promptVoiceRefusalMsg').textContent,'Not sent. You switched agents after speaking. To send to SunnyEuler, click the text box, then press Enter.');
         // At the other agent too, until the person chooses.
         front='QuietCurie';enter();assert.deepEqual(submitted,[]);
         front='SunnyEuler';on.pointerdown({target:promptInput});enter();
       }
-      assert.deepEqual(submitted[0],['SunnyEuler',both]);
+      assert.deepEqual([submitted[0],get('promptVoiceRefusal').hidden],[['SunnyEuler',both],true]);
     """)

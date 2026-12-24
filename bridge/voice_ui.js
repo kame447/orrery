@@ -370,6 +370,39 @@
     if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
     if(live?.speechPlace)live.speechPlace=voicePlace();
     if(live?.heardAt)live.heardAt=voicePlace();
+    showRefusal(false);
+  }
+  // Where the words were said, when Enter would now take them somewhere else.
+  function strayPlace(){
+    return [promptInput.value&&promptInput.spokenDraft,live?.speechPlace].find(place=>
+      place&&place.revision===promptRecipientRevision&&place.session!==activeSession());
+  }
+  // Stays until the draft is sent, edited or clicked: a toast would be gone
+  // while Enter still refuses, with nothing left to say why.
+  const refusal=document.getElementById('promptVoiceRefusal');
+  let refused=false;
+  function showRefusal(on){
+    const place=on&&strayPlace();
+    refused=!!place;
+    if(!refusal)return;
+    if(place){
+      const chosen=promptRecipients.names,mask=name=>OrreryDemo.mask(name);
+      const from=place.session,to=chosen.length?chosen.map(mask).join(', '):activeSession()&&mask(activeSession());
+      const text=(from&&to&&!chosen.length?`Not sent. The recipient changed from ${mask(from)} to ${to}. `:
+        'Not sent. You switched agents after speaking. ')+
+        (to?`To send to ${to}, click the text box, then press Enter.`:'Open an agent, click the text box, then press Enter.');
+      const message=document.getElementById('promptVoiceRefusalMsg');
+      if(message.textContent!==text)message.textContent=text;
+    }
+    refusal.hidden=!refused;
+  }
+  // The composer calls this whenever its destination or draft changes.
+  if(typeof refreshVoiceRefusal!=='undefined')refreshVoiceRefusal=()=>{if(refused)showRefusal(true);};
+  function recipientMoved(){
+    showRefusal(true);
+    if(refused)return;
+    const to=promptRecipients.names.length?promptRecipients.names:[activeSession()].filter(Boolean);
+    showToast('Not sent. The recipient changed.'+(to.length?` Press Enter to send to ${to.map(name=>OrreryDemo.mask(name)).join(', ')}.`:''),true);
   }
   // Words said to different agents can meet in one editor. No pane is right for
   // all of them, so Enter waits until a click or an edit chooses one.
@@ -382,11 +415,11 @@
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const elsewhere=place=>place&&place.revision===promptRecipientRevision&&place.session!==activeSession();
-    if(opts.fromEnter&&(elsewhere(promptInput.value&&promptInput.spokenDraft)||elsewhere(session?.speechPlace))){
-      showToast('Not sent · Recipient changed',true);
+    if(opts.fromEnter&&strayPlace()){
+      showRefusal(true);
       return true;
     }
+    showRefusal(false);
     if(!canHold(session))return false;
     session.held={opts,place:draftPlace(),recipient:voicePlace(),timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
     session.ws.send('finish');
@@ -413,7 +446,7 @@
     session.sounds=0;
     const held=takeHeld(session);
     if(!held)return;
-    if(held.place!==draftPlace())showToast('Not sent · Recipient changed',true);
+    if(held.place!==draftPlace())recipientMoved();
     else sendNow(held.opts);
   }
 
@@ -932,7 +965,7 @@
         throw Error('Ambiguous history');
       const cursor=after?ids.indexOf(after):-1;
       if(after&&cursor<0)throw Error('Lost history');
-      return {after:ids.at(-1)||null,events:events.slice(cursor+1)};
+      return {provider:page.provider,after:ids.at(-1)||null,events:events.slice(cursor+1)};
     }
     const page=await session.reader.read(session.target.session,{after,wait:12,signal});
     if(!page.after||page.reset||page.omitted||page.events?.some(e=>e.omitted||e.kind==='omitted'))
@@ -1072,9 +1105,13 @@
   // The person's words that an agent takes while it works do not end its turn:
   // the reply that follows still answers the speech. A sticker's answer never
   // starts another conversation. Only one more spoken question takes over.
+  // dsh, Hermes and Antigravity record neither a turn nor a mark on such words.
+  // There, words right after a tool, before the reply to it, came during work.
+  // The phone decides the same way (voiceReply in orrery-telemetry).
   function joinsTurn(event,state){
     if(/ \[Voice [a-f0-9]{8} · /.test(event.text))return false;
-    return event.text.startsWith('[Sticker] ')||!state.turnEnded&&Boolean(event.queue_delivery||event.queue_attachment||state.stepTurnOpen);
+    return event.text.startsWith('[Sticker] ')||!state.turnEnded&&Boolean(event.queue_delivery||event.queue_attachment||
+      event.joined||state.stepTurnOpen||state.afterTool&&['dsh','hermes','antigravity'].includes(state.provider));
   }
 
   function consumeTurnEvents(events,state){
@@ -1092,6 +1129,7 @@
       }
       if(event.kind==='mail'){
         if(!state.marker)throw Error('Turn changed');
+        if(event.role==='assistant')state.afterTool=true;
         continue;
       }
       if(state.turnEnded){
@@ -1127,6 +1165,8 @@
         }
       }
       if(state.matched&&(event.kind==='tool'||event.kind==='tool_result')){
+        // The relay shows a system notice as a tool with a boundary.
+        if(!event.step_boundary)state.afterTool=true;
         state.sawTool=true;progress=true;continue;
       }
       if(event.kind!=='text'||event.queued_notice)continue;
@@ -1139,14 +1179,14 @@
           if(!event.text.includes(state.marker))continue;
           if(event.text!==state.text){state.mismatch=true;return {answers,newHuman,progress};}
         }else if(state.matched||event.text.trim()!==state.text)throw Error('Turn changed');
-        state.matched=true;
+        state.matched=true;state.afterTool=false;
         state.turnId=state.activeTurnId;
         state.stepTurnOpen=state.activeTurnId!==null;
         progress=true;
       }else if(state.matched&&event.role==='assistant'&&event.variant!=='update'&&event.text.trim()){
         if(state.marker){
           answers.push(event.text.trim());
-          state.sawTool=false;
+          state.sawTool=state.afterTool=false;
           state.hasResponded=true;
         }else{
           answers[0]=event.text.trim();
@@ -1265,10 +1305,11 @@
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
       // The words Enter waited for were said at another pane, right after a key.
       const {held,heardAt}=session;
-      if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
-        dropHeld(session,'Recipient changed');
+      const moved=held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session;
+      if(moved)takeHeld(session);
       if(sendNow)keepPlace(draft,session.held?.recipient||session.speechPlace||session.heardAt||voicePlace());
       session.speechPlace=session.heardAt=null;
+      if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
     }

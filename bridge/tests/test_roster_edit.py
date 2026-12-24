@@ -314,16 +314,11 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
             method, event = message.get('method'), message.get('params', {})
             request_id = event.get('requestId')
             if method == 'Network.requestWillBeSent' and event['request']['url'] == roster_url:
-                observed.setdefault(request_id, {})['sent'] = event['wallTime']
-            elif method == 'Network.requestWillBeSentExtraInfo':
-                tag = header(event['headers'], 'if-none-match')
-                if tag:
-                    observed.setdefault(request_id, {})['sent_tag'] = tag
-            elif method == 'Network.responseReceivedExtraInfo':
-                reply = (event['statusCode'], header(event['headers'], 'etag'))
-                observed.setdefault(request_id, {}).update(reply=reply, finished=True)
-            elif method in ('Network.responseReceived', 'Network.loadingFailed'):
-                observed.setdefault(request_id, {})['finished'] = True
+                observed[request_id] = {'sent': event['wallTime']}
+            elif method == 'Network.responseReceived' and request_id in observed:
+                observed[request_id]['status'] = event['response']['status']
+            elif method == 'Network.loadingFailed' and request_id in observed:
+                observed[request_id].setdefault('status', None)
             return message
 
         def js(expression):
@@ -343,11 +338,8 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
         page.call('Page.navigate', url=origin + '/cockpit.html')
         return js, wait, observed
 
-    def header(headers, name):
-        return next((value for key, value in headers.items() if key.lower() == name), None)
-
     def wait_for(js, condition, seconds=2):
-        # A CDP extra-info event can arrive before or after the ordinary event.
+        # Each call reads the network events that have arrived so far.
         return wait_in_browser(lambda _: js('true') and condition(), 'true', seconds=seconds)
 
     role = "tiles.get('BuilderFixture')?.querySelector('.roster-role')?.textContent"
@@ -357,13 +349,11 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
             b_js, b_wait, b_observed = tab(b)
             try:
                 b.call('Page.bringToFront')
-                b_wait(f"{role}==='builder' && !!lastAgentsETag")
-                old_tag = b_js('lastAgentsETag')
+                b_wait(f"{role}==='builder'")
                 a.call('Page.bringToFront')
                 b_wait('document.hidden')
                 b.call('Page.setWebLifecycleState', state='frozen')
-                a_wait(f"{role}==='builder' && !!lastAgentsETag")
-                assert a_js('lastAgentsETag') == old_tag
+                a_wait(f"{role}==='builder'")
                 open_editor(a_js, a_wait)
 
                 armed = time.time()
@@ -372,12 +362,11 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
 
                 def pending_old():
                     return [event for event in a_observed.values()
-                            if event.get('sent', 0) >= armed and event.get('sent_tag') == old_tag
-                            and not event.get('finished')]
+                            if event['sent'] >= armed and 'status' not in event]
 
-                assert wait_for(a_js, pending_old), 'no held conditional poll from tab A'
+                assert wait_for(a_js, pending_old), 'no held poll from tab A'
                 old_requests = pending_old()
-                assert len(old_requests) == 1, 'ambiguous held conditional poll in tab A'
+                assert len(old_requests) == 1, 'ambiguous held poll in tab A'
                 old_request = old_requests[0]
 
                 a_js("document.querySelector('.roster-edit-role').value='reviewer';"
@@ -388,14 +377,11 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
 
                 b.call('Page.setWebLifecycleState', state='active')
                 b.call('Page.bringToFront')  # the ordinary visibility event kicks the live poll
-                b_wait(f"{role}==='reviewer' && !!lastAgentsETag")
-                new_tag = b_js('lastAgentsETag')
-                assert new_tag != old_tag
+                b_wait(f"{role}==='reviewer'")
                 assert wait_for(b_js, lambda: any(
-                    event.get('sent', 0) >= saved and event.get('sent_tag') == old_tag
-                    and event.get('reply') == (200, new_tag)
+                    event['sent'] >= saved and event.get('status') == 200
                     for event in b_observed.values()
-                )), 'B did not receive a new wire response to its old validator'
+                )), 'B did not read the roster again after the save'
                 assert b_js("""(() => {
                     const label = tiles.get('BuilderFixture')?.querySelector('.roster-role');
                     const expected = 'reviewer';
@@ -419,41 +405,26 @@ def test_live_annotation_save_reaches_the_other_cockpit_tab(tmp_path, monkeypatc
                         attributeOldValue: true});
                     observer.observe(label.parentNode, {childList: true});
 
-                    const fetch = window.fetch, validator = lastAgentsETag;
-                    const watch = window.fixtureRoleWatch = {settled: 0, end() {
+                    window.endFixtureRoleWatch = () => {
                         inspect(observer.takeRecords());
                         observer.disconnect();
-                        window.fetch = fetch;
                         return stable;
-                    }};
-                    window.fetch = function (...args) {
-                        const sent = Date.now() / 1000;
-                        const reply = fetch.apply(this, args);
-                        if (args[0] === '/telemetry/agents?scope=live' &&
-                            args[1]?.headers?.['If-None-Match'] === validator) reply.then(response => {
-                            // The original unchanged poll handles this 304 synchronously after await.
-                            if (response.status === 304 && response.headers.get('ETag') === validator)
-                                queueMicrotask(() => {watch.settled = sent;});
-                        }, () => {});
-                        return reply;
                     };
                     return true;
                 })()"""), 'could not start watching the saved role on B'
                 a_js('true')
-                assert not old_request.get('finished'), 'old request finished before B rendered'
+                assert 'status' not in old_request, 'old request finished before B rendered'
             finally:
                 holder['loop'].call_soon_threadsafe(release.set)
 
-            assert wait_for(a_js, lambda: 'reply' in old_request), 'old request did not finish after release'
-            assert old_request['reply'][0] in (200, 304)
+            assert wait_for(a_js, lambda: 'status' in old_request), 'old request did not finish after release'
+            assert old_request['status'] == 200
             released = time.time()
-            assert wait_for(b_js, lambda: any(
-                event.get('sent', 0) >= released and event.get('sent_tag') == new_tag
-                and event.get('reply') == (304, new_tag)
-                for event in b_observed.values()
-            ), seconds=5), 'the next ordinary live poll did not retain the new ETag'
-            b_wait(f"window.fixtureRoleWatch.settled >= {released!r}")
-            assert b_js('window.fixtureRoleWatch.end()'), 'the saved role regressed after resolving the old poll'
+            # A tab asks again only after it has handled the answer before.
+            assert wait_for(b_js, lambda: sum(
+                event['sent'] >= released for event in b_observed.values()
+            ) > 1, seconds=10), 'B did not handle another ordinary live poll'
+            assert b_js('window.endFixtureRoleWatch()'), 'the saved role regressed after resolving the old poll'
             assert b_js(role) == 'reviewer'
     finally:
         _stop_cockpit_servers(thread, holder)

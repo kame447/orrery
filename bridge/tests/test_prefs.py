@@ -200,10 +200,10 @@ async def test_prefs_get_reads_once_and_uses_the_revision_of_the_open_file(tmp_p
     monkeypatch.setattr(Path, 'open', open_and_replace)
     request = SimpleNamespace(app={ob.PREFS_LOCK_KEY: asyncio.Lock()})
     first = await ob.serve_prefs(request)
-    assert json.loads(first.body) == {'rev': old_revision, 'prefs': before}
+    assert json.loads(first.body) == {'rev': old_revision, 'prefs': before, 'removed': []}
     assert first.headers['Cache-Control'] == 'no-store'
     assert reads == ['r']
-    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': new_revision, 'prefs': after}
+    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': new_revision, 'prefs': after, 'removed': []}
     assert reads == ['r', 'r']
 
 
@@ -232,8 +232,8 @@ async def test_prefs_migration_responds_with_the_revision_it_saved(tmp_path, mon
     request = SimpleNamespace(app={ob.PREFS_LOCK_KEY: asyncio.Lock()})
     response = json.loads((await ob.serve_prefs(request)).body)
     assert published_revisions and published_revisions[0] != later_revision
-    assert response == {'rev': published_revisions[0], 'prefs': migrated}
-    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': later_revision, 'prefs': later}
+    assert response == {'rev': published_revisions[0], 'prefs': migrated, 'removed': []}
+    assert json.loads((await ob.serve_prefs(request)).body) == {'rev': later_revision, 'prefs': later, 'removed': []}
 
 
 @pytest.mark.asyncio
@@ -270,7 +270,7 @@ async def test_prefs_get_waits_for_concurrent_put(tmp_path, monkeypatch):
     finally:
         allow_write.set()
     put_response, get_response = await asyncio.gather(put, pending_get)
-    expected = {'rev': ob.prefs_rev(path), 'prefs': {**before, 'oc-term-font': '16'}}
+    expected = {'rev': ob.prefs_rev(path), 'prefs': {**before, 'oc-term-font': '16'}, 'removed': []}
     assert json.loads(put_response.body) == json.loads(get_response.body) == expected
 
 

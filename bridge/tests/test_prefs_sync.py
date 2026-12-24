@@ -1,27 +1,36 @@
-"""Settings that could not be saved."""
+"""Settings that could not be saved, and settings put back to the default."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
 BRIDGE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BRIDGE))
+
+import orrery_backend as ob
+
 NODE = shutil.which('node')
+KEY = 'oc-term-font-size'
 HARNESS = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync(process.argv[1],'utf8');
 let up=true,hold=null,puts=0;
-let file={},rev=1;
+let file={},gone=[],rev=1;
+// The backend's answer: test_the_file_remembers_what_was_removed covers the real one.
 const server=body=>{
   if(body){
     rev++;Object.assign(file,body.set);
-    for(const k of body.remove||[])delete file[k];
+    for(const k of body.remove||[])if(k in file){delete file[k];gone.push(k);}
+    gone=gone.filter(k=>!(k in file));
   }
-  return {rev,prefs:{...file}};
+  return {rev,prefs:{...file},removed:[...gone]};
 };
 // One page load. The storage outlives it, as in a browser.
 function open(map){
-  const timers=[];let poll;
+  const timers=[];let poll;const events=[];
   function Storage(){}
   Storage.prototype.getItem=function(k){return map.has(k)?map.get(k):null;};
   Storage.prototype.setItem=function(k,v){map.set(k,String(v));};
@@ -34,15 +43,15 @@ function open(map){
     const answer=()=>{this.readyState=4;this.status=up?200:503;this.responseText=up?JSON.stringify(server(body?JSON.parse(body):null)):'';this.onreadystatechange();};
     if(this.m==='PUT'&&hold)hold.push(answer);else answer();
   };
-  const document={hidden:false,addEventListener(){},dispatchEvent(){}};
+  const document={hidden:false,addEventListener(){},dispatchEvent(e){events.push(...(e.detail.keys||[]));}};
   const window={localStorage:store};
-  const box={window,document,Storage,XMLHttpRequest:XHR,CustomEvent:function(){},console,
+  const box={window,document,Storage,XMLHttpRequest:XHR,CustomEvent:function(t,o){this.detail=o.detail;},console,
     setTimeout:f=>{timers.push(f);return timers.length;},clearTimeout(i){if(i)timers[i-1]=null;},setInterval(f){poll=f;}};
   vm.createContext(box);vm.runInContext(source,box);
   const settle=()=>new Promise(r=>setImmediate(r));
-  return {store,flush:window.OrreryPrefs.flush,async tick(){for(const f of timers.splice(0))f?.();await settle();poll();await settle();}};
+  return {store,events,flush:window.OrreryPrefs.flush,async tick(){for(const f of timers.splice(0))f?.();await settle();poll();await settle();}};
 }
-const K='oc-term-font-size',A=new Map();
+const K='oc-term-font-size',A=new Map(),B=new Map();
 (async()=>{
 __CASE__
 })().catch(e=>{console.error(e);process.exit(1);});
@@ -85,11 +94,39 @@ assert.ok((await both[0]).rev&&(await both[1]).rev);
 """)
 
 
+def test_back_to_the_default_reaches_other_windows():
+    run("""
+const a=open(A);let b=open(B);a.store.setItem(K,'16');await a.tick();await b.tick();
+assert.equal(b.store.getItem(K),'16');
+a.store.removeItem(K);await a.tick();await b.tick();
+assert.equal(b.store.getItem(K),null);assert.deepEqual(b.events.filter(k=>k===K),[K,K]);
+// A window that was closed meanwhile learns it when it opens.
+B.set(K,'16');b=open(B);assert.equal(b.store.getItem(K),null);
+// Chosen again, it is a normal setting again.
+b.store.setItem(K,'18');await b.tick();await a.tick();
+assert.equal(a.store.getItem(K),'18');assert.deepEqual(server().removed,[]);
+""")
+
+
 def test_a_lost_prefs_file_resets_no_window():
     run("""
 const a=open(A);a.store.setItem(K,'16');await a.tick();
-file={};rev++;await a.tick();
+file={};gone=[];rev++;await a.tick();
 assert.equal(open(A).store.getItem(K),'16');
 server({set:{'oc-mini-view':'network'}});await a.tick();
 assert.equal(open(A).store.getItem(K),'16');
 """)
+
+
+def test_the_file_remembers_what_was_removed(tmp_path):
+    path = tmp_path / 'prefs.json'
+    ob.write_prefs({KEY: '16', 'oc-mini-view': 'network'}, path)
+    ob.write_prefs({'oc-mini-view': 'network'}, path)
+    ob.write_prefs({'oc-mini-view': 'orrery'}, path)
+    assert json.loads(ob.prefs_response(path).text)['removed'] == [KEY]
+    ob.write_prefs({KEY: '18', 'oc-mini-view': 'orrery'}, path)
+    assert ob.read_removed_prefs(path) == []
+    # An unreadable file names nothing, so no window drops a setting.
+    path.write_text('{not json')
+    ob.write_prefs({'oc-mini-view': 'orrery'}, path)
+    assert ob.read_removed_prefs(path) == []

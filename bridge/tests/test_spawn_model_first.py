@@ -353,12 +353,14 @@ def test_submit_cloud_defaults_and_optional_local_parameters_without_real_spawn(
     assert result['recent'][0] == json.dumps(['local-fixture','local-one'],separators=(',',':'))
 
 
-def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser):
+@pytest.mark.parametrize('temporary_name', [None, 'Brave', 'Edge', ''], ids=['chrome', 'brave', 'edge', 'empty'])
+def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser, temporary_name):
     _, evaluate = tour_browser
+    temporary_label = 'Temporary ' + (temporary_name or 'Chrome')
     result = evaluate('''(()=>{
       const model={id:'fixture',default:true};
       openSpawnModal();
-      spawnCatalog={browser_modes:{'claude-code':['off','temporary','personal'],antigravity:[]},
+      spawnCatalog={browser: BROWSER_CATALOG, browser_modes:{'claude-code':['off','temporary','personal'],antigravity:[]},
         providers:[{id:'claude',program:'claude-code',models:[model]},
           {id:'gemini',program:'antigravity',models:[model]}]};
       selFamily=null;selProvider=null;selModel=null;selHarness=null;
@@ -376,14 +378,14 @@ def test_browser_icon_selects_modes_without_adding_a_layout_control(tour_browser
       spawnBrowserChoices[1][1].click();
       return {initial,choices,opened,chosen,caption,limited,reason,agyChoices,
         agyPayload:spawnToolOptions(),hasText:spawnBrowserUse.textContent.trim()!==''};
-    })()''')
+    })()'''.replace('BROWSER_CATALOG', json.dumps({'temporary_browser_name': temporary_name} if temporary_name is not None else {})))
     assert result['opened'] and not result['hasText']
-    assert result['choices'] == ['Off','Temporary Chrome','My Browser']
+    assert result['choices'] == ['Off', temporary_label, 'My Browser']
     assert result['initial']['tools']['browser_mode'] == 'personal'
     assert result['chosen']['tools']['browser_mode'] == 'temporary'
-    assert result['caption'].startswith('Browser: Temporary Chrome')
+    assert result['caption'].startswith('Browser: ' + temporary_label)
     assert result['limited'] == 'true' and 'Antigravity' in result['reason']
-    assert result['agyChoices'] == ['Off', 'Temporary Chrome']
+    assert result['agyChoices'] == ['Off', temporary_label]
     assert result['agyPayload'] == {'tools': {'browser_mode': 'temporary'}}
 
 
@@ -1255,6 +1257,35 @@ def test_folder_browser_reports_the_canonical_home(monkeypatch, tmp_path):
     result = json.loads(response.body)
     assert result['home'] == str(real_home.resolve())
     assert result['path'] == str(folder.resolve())
+
+
+def test_home_folder_of_a_draft_and_of_another_machine(tour_browser):
+    client,evaluate=tour_browser
+    result=evaluate('''(async()=>{
+      const home='/home/fixture',label=document.getElementById('spawnDirSelected'),asked=[];
+      const original=window.fetch;
+      window.fetch=async url=>({ok:true,json:async()=>{asked.push(url);return {path:home+'/work',home,dirs:[]};}});
+      const saved=[spawnCatalog,spawnMachineSlug,spawnRemoteCatalog,spawnRemoteDir];
+      const restore=async dir=>{
+        spawnDirHome='';spawnDirPath=dir;renderSpawnDirPath();renderDirs();
+        await new Promise(resolve=>setTimeout(resolve,50));
+        return [label.textContent,spawnDirPath];
+      };
+      try{
+        spawnCatalog={providers:[],dirs:[]};
+        const draftHome=await restore(home),draftWork=await restore(home+'/notes');
+        const before=asked.length;renderDirs();const again=asked.length-before;
+        // Its home differs from this one, and this one's path is an ordinary folder there.
+        spawnMachineSlug='beta';spawnRemoteCatalog={directories:[{path:'/Users/other',label:'~'},{path:home,label:'fixture'}]};
+        const remote=[0,1].map(index=>{spawnRemoteDir=index;
+          spawnDirPath=remoteSpawnDirectory().path;renderSpawnDirPath();return label.textContent;});
+        return {draftHome,draftWork,again,remote};
+      }finally{
+        window.fetch=original;[spawnCatalog,spawnMachineSlug,spawnRemoteCatalog,spawnRemoteDir]=saved;
+      }
+    })()''')
+    assert result == dict(draftHome=['~','/home/fixture'], draftWork=['notes','/home/fixture/notes'],
+                          again=0, remote=['~','fixture'])
 
 
 @pytest.mark.parametrize('width', [1600, 390])
