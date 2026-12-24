@@ -968,6 +968,7 @@ class ReferenceStore:
                     reference['pdf_folder']=hashlib.sha256(
                         f'{platform.node()}\0{path.parent}'.encode('utf-8','surrogateescape')).hexdigest()
                 if path.suffix.lower()=='.html':reference['format']='html'
+                if path.suffix.lower()=='.md':reference['file']=str(path)
                 if step_image:event['step']=dict(step,image=reference)
                 else:refs.append(reference)
             self.prune()

@@ -71,6 +71,12 @@
         if(typeof value!=='string')return;
         if(store.getItem(key)!==value){rawSet.call(store,key,value);changed.push(key);}
       });
+      /* Named by the backend, never guessed from a missing key: a lost prefs
+         file must not reset every window. */
+      (Array.isArray(data.removed)?data.removed:[]).forEach(function(key){
+        if(!synced(key)||waiting.indexOf(key)>=0||store.getItem(key)===null)return;
+        rawRemove.call(store,key);changed.push(key);
+      });
     }finally{applying=false;}
     rev=data.rev;
     if(announce&&changed.length){

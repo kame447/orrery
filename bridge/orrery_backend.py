@@ -83,6 +83,7 @@ from conversation_preview import (RecordedDesktopPdfOrigin, ReferenceStore, Prev
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
+import vault_notes
 from context_rotation import ContextRotation, EVIDENCE_HEADER, PREVIEW_PATH, ROTATION_KEY
 from folder_search import search_fs_dirs_async
 import mail_reader
@@ -1093,7 +1094,7 @@ def prefs_key_ok(key: object) -> bool:
     )
 
 
-def _read_prefs_file(path: Path | None = None, *, with_revision: bool = True) -> tuple[int, dict[str, str]]:
+def _read_prefs_file(path: Path | None = None, *, with_revision: bool = True) -> tuple[int, dict[str, str], list[str]]:
     path = PREFS_PATH if path is None else path
     revision = 0
     try:
@@ -1103,15 +1104,20 @@ def _read_prefs_file(path: Path | None = None, *, with_revision: bool = True) ->
                 revision = os.fstat(source.fileno()).st_mtime_ns
             raw = json.load(source)
     except (OSError, ValueError):
-        return revision, {}
-    prefs = raw.get("prefs") if isinstance(raw, dict) else None
-    if not isinstance(prefs, dict):
-        return revision, {}
-    return revision, {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)}
+        return revision, {}, []
+    prefs, removed = (raw.get("prefs"), raw.get("removed")) if isinstance(raw, dict) else (None, None)
+    return (revision,
+            {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)} if isinstance(prefs, dict) else {},
+            [key for key in removed if prefs_key_ok(key)] if isinstance(removed, list) else [])
 
 
 def read_prefs(path: Path | None = None) -> dict[str, str]:
     return _read_prefs_file(path, with_revision=False)[1]
+
+
+def read_removed_prefs(path: Path | None = None) -> list[str]:
+    """Keys someone set back to the default, so other windows drop theirs too."""
+    return _read_prefs_file(path, with_revision=False)[2]
 
 
 def merge_prefs(current: dict[str, str], body: object) -> dict[str, str]:
@@ -1140,7 +1146,9 @@ def write_prefs(prefs: dict[str, str], path: Path | None = None) -> int:
     path = PREFS_PATH if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({"version": 1, "prefs": prefs}, ensure_ascii=False, indent=2, sort_keys=True),
+    _, before, removed_before = _read_prefs_file(path, with_revision=False)
+    removed = sorted({*removed_before, *before} - set(prefs))[:PREFS_MAX_KEYS]
+    tmp.write_text(json.dumps({"version": 1, "prefs": prefs, "removed": removed}, ensure_ascii=False, indent=2, sort_keys=True),
                    encoding="utf-8")
     # Capture the staged file's revision before another writer can replace the destination.
     revision = prefs_rev(tmp)
@@ -1155,8 +1163,8 @@ def prefs_rev(path: Path = PREFS_PATH) -> int:
         return 0
 
 
-def _prefs_json(revision: int, prefs: dict[str, str]) -> web.Response:
-    return web.json_response({"rev": revision, "prefs": prefs},
+def _prefs_json(revision: int, prefs: dict[str, str], removed: list[str]) -> web.Response:
+    return web.json_response({"rev": revision, "prefs": prefs, "removed": removed},
                              headers={"Cache-Control": "no-store"})
 
 
@@ -1213,17 +1221,18 @@ def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
 
 async def serve_prefs(request: web.Request) -> web.Response:
     async with request.app[PREFS_LOCK_KEY]:
-        revision, current = _read_prefs_file()
+        revision, current, removed = _read_prefs_file()
         migrated = migrate_prefs(current)
         if migrated != current:
             try:
                 revision = await asyncio.to_thread(write_prefs, migrated)
             except OSError:
                 return web.json_response({"error": "write_failed"}, status=500)
+            removed = read_removed_prefs()
         rotation = request.app.get(ROTATION_KEY)
         if rotation is not None:
             rotation.configure(migrated)
-        return _prefs_json(revision, migrated)
+        return _prefs_json(revision, migrated, removed)
 
 
 async def fleet_role_setting(request: web.Request) -> web.Response:
@@ -4252,11 +4261,21 @@ async def probe_conversation_paths(request: web.Request) -> web.Response:
     try:
         payload=await request.json()
         texts=payload.get('texts') if isinstance(payload,dict) else None
-        if (request.query or not isinstance(payload,dict) or set(payload)!={'texts'}
+        if (request.query or not isinstance(payload,dict) or not {'texts'}<=set(payload)<={'texts','vault'}
                 or not isinstance(texts,list) or len(texts)>32
                 or any(not isinstance(text,str) or len(text)>2000 for text in texts)
                 or sum(map(len,texts))>32768):raise ValueError
-        results=await asyncio.to_thread(lambda:[probe_reader_path(text) for text in texts])
+        def probe():
+            # `vault`: the text came from another computer, so its paths only
+            # mean something here as notes of a vault with the same name.
+            results=[None if payload.get('vault') else probe_reader_path(text) for text in texts]
+            missing_note=any(found is None and '.md' in text.lower() for found,text in zip(results,texts))
+            known=vault_notes.vaults(host_kind()) if missing_note else []
+            for index,text in enumerate(texts):
+                if known and results[index] is None and (note:=vault_notes.note_in_text(text,known)):
+                    results[index]={'shown':note,'note':note}
+            return results
+        results=await asyncio.to_thread(probe)
         return web.json_response({'ok':True,'paths':results},headers={'Cache-Control':'no-store'})
     except (ValueError,TypeError):
         return web.json_response({'ok':False,'error':'invalid_query'},status=400)
@@ -5752,6 +5771,42 @@ async def reveal_path(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "kind": kind, "path": str(path)})
 
 
+async def obsidian(request: web.Request) -> web.Response:
+    """Say which notes a local Obsidian vault holds, or open one there."""
+    try:
+        payload = await request.json()
+        if not isinstance(payload, dict) or len(payload) != 1:
+            raise ValueError
+        paths, note = payload.get("paths"), payload.get("open")
+        if "paths" in payload and (not isinstance(paths, list) or len(paths) > 200):
+            raise ValueError
+        if not {"paths", "open"} & set(payload):
+            raise ValueError
+    except ValueError:
+        return web.json_response({"ok": False, "error": "invalid request"}, status=400)
+
+    kind = host_kind()
+    if "paths" in payload:
+        def look():
+            known = vault_notes.vaults(kind)
+            return bool(known), [vault_notes.find_note(path, known) is not None for path in paths]
+        available, notes = await asyncio.to_thread(look)
+        return web.json_response({"ok": True, "available": available, "notes": notes},
+                                 headers={"Cache-Control": "no-store"})
+
+    def open_note():
+        found = vault_notes.find_note(note, vault_notes.vaults(kind))
+        if found:
+            launch_url(vault_notes.note_url(found), use_wslview=False)
+        return found
+    try:
+        if not await asyncio.to_thread(open_note):
+            return web.json_response({"ok": False, "error": "This note is not in a vault on this computer"}, status=404)
+    except OSError as exc:
+        return web.json_response({"ok": False, "error": f"failed to open Obsidian: {exc}"}, status=500)
+    return web.json_response({"ok": True})
+
+
 async def open_ghostty(request: web.Request) -> web.Response:
     try:
         payload = await request.json()
@@ -7229,7 +7284,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_delivery.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
-    "tooltip.js",
+    "tooltip.js", "vault_notes.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_motion.js", "conversation_pdf_region.js",
     "conversation_steps.js", "conversation_steps.css",
@@ -7460,6 +7515,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_post("/telemetry/open-ghostty", open_ghostty)
     app.router.add_post("/telemetry/open-url", open_url)
     app.router.add_post("/telemetry/reveal-path", reveal_path)
+    app.router.add_post("/telemetry/obsidian", obsidian)
     app.router.add_post("/telemetry/path-probe", path_probe)
     app.router.add_get("/telemetry/health", serve_health)
     app.router.add_post(STICKER_MAIN_TOKEN_ROUTE, sticker_main_token)
