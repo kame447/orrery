@@ -843,7 +843,7 @@
       return pages.length===1?pages[0]:{text:pages.map(item=>item.text).join(''),at:pages.flatMap(item=>item.at)};
     }
     // The end of a sentence; the point in a number is none.
-    const stops=(text,k)=>/[。!?]/u.test(text[k])||text[k]==='.'&&!(/\p{N}/u.test(text[k-1]??'')&&/\p{N}/u.test(text[k+1]??''));
+    const stops=(text,k)=>/[\u3002!?]/u.test(text[k])||text[k]==='.'&&!(/\p{N}/u.test(text[k-1]??'')&&/\p{N}/u.test(text[k+1]??''));
     const REACH=12,BESIDE=20,ENOUGH=30;
     /* What tells a place again after the file was saved again: for words, themselves with what
        their sentence has beside them, in the text of their page; for an area, the lines right
