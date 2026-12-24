@@ -248,6 +248,38 @@ def test_numbered_notes_stay_on_the_page_and_open_to_edit_or_remove(pdf_edit):
     assert js(tags) == [] and js("document.querySelectorAll('.conversation-pdf-region-highlight').length") == 0
 
 
+@pytest.mark.parametrize('reopened', [False, True])
+def test_a_chip_opens_its_note_on_the_page_while_the_pages_are_closed(pdf_edit, reopened):
+    js, wait, client, drag, at = pdf_edit
+    pencil = "document.querySelector('.conversation-preview-add-pdf-note')"
+    chip = "document.querySelectorAll('.conversation-reply-chip')[1]"
+    short = "document.querySelectorAll('.conversation-reply-note-chip').length===2"
+    for i, page in enumerate((1, 2)):
+        js(f"document.querySelector('.conversation-pdf-region-scroll').scrollTop=document.querySelector('[data-page=\"{page}\"]').offsetTop")
+        wait(f"document.querySelector('[data-page=\"{page}\"] img').naturalWidth===" + str(WIDTH))
+        drag(page, (800, 1700), (4700, 1700))
+        wait(f"!{EDITOR}.hidden")
+        add_note(js, wait, f'指示{i + 1}', i + 1)
+    if reopened:   # The same PDF opened again, its pages not opened yet.
+        js("document.querySelector('.conversation-preview-close').click()")
+        # Without the PDF the note opens above the reply box, as before.
+        js(f"{chip}.click()")
+        wait(f"!({short})")
+        js(f"{chip}.click()")
+        wait(short)
+        js("document.querySelector('.conversation-files .conversation-file').click()")
+        wait(f"{pencil}!==null")
+    else:
+        js(f"{pencil}.click()")
+    assert js("document.querySelector('.conversation-pdf-edit').hidden") is True
+    js(f"{chip}.click()")
+    wait(f"{EDITOR}&&!{EDITOR}.hidden&&{EDITOR}.style.visibility==='visible'")
+    assert js(f"[{EDITOR}.querySelector('textarea').value,{short},{pencil}.getAttribute('aria-pressed')]") == ['指示2', True, 'true']
+    js(f"{EDITOR}.querySelector('textarea').value='直した指示'")
+    js(f"{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
+    assert [note[2] for note in notes_in(send(js, wait, 1))] == ['指示1', '直した指示']
+
+
 def test_a_selection_across_columns_is_quoted_and_read_in_reading_order(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     js("document.querySelector('[data-page=\"1\"]').parentElement.style.width='50%'")

@@ -14,7 +14,7 @@
     canStagePdfRegions=()=>false}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
-    let pdfEditView=null,pdfReading=null,noticeTimer=0;
+    let pdfEditView=null,pdfReading=null,releasePdfPages=null,noticeTimer=0;
     let linkRequest=null,nativePreview=null,quoteRequest=null,pdfRegionPicker=null,disposePdfSpeech=null;
     let pendingPdfSpeech=null;
     // notePlace: the open note and where it is scrolled. A picture opened from it closes back to it.
@@ -316,7 +316,7 @@
     }
     function cancel(){
       generation++;notePlace=null;closePdfFullscreen();closePdfSpeech();request?.abort();request=null;
-      pdfRegionPicker?.dispose();pdfRegionPicker=null;
+      pdfRegionPicker?.dispose();pdfRegionPicker=null;releasePdfPages?.();releasePdfPages=null;
       host.classList.remove('conversation-preview-pdf');host.removeAttribute('data-pdf-pages');
       linkRequest?.abort();linkRequest=null;
       quoteRequest?.abort();quoteRequest=null;
@@ -557,14 +557,15 @@
       }
       page.addEventListener('change',()=>controller?.goTo(wanted()));
       function toggle(open=form.hidden){
-        if(!current())return;
+        if(!current())return null;
         form.hidden=!open;
         host.toggleAttribute('data-pdf-pages',open);
         host.classList.toggle('conversation-preview-document',form.hidden);
         edit.setAttribute('aria-pressed',String(!form.hidden&&!pdfReading));
-        if(form.hidden){readingPages=false;controller?.hide();return;}
+        if(form.hidden){readingPages=false;controller?.hide();return null;}
         if(!controller)prepare();
         form.focus({preventScroll:true});void controller?.show();
+        return controller;
       }
       // Reading aloud uses the same page view. Pages it opened itself close with it,
       // unless a note is being written on them.
@@ -584,6 +585,8 @@
         form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
       host.classList.add('conversation-preview-document');
       body.insertBefore(form,viewer);actions.insertBefore(edit,closeButton);
+      // A note's chip above the reply box opens these pages.
+      if(draftKey)releasePdfPages=region?.showsPages?.(draftKey,()=>current()?toggle(true)?.show():null)??null;
       // A note left unfinished on this PDF is shown again.
       if(region?.hasDraft?.(draftKey))toggle(true);
     }
