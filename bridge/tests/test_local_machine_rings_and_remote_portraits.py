@@ -910,6 +910,7 @@ def test_orrery_view_three_modes_local_colors_and_remote_portraits():
           }},
         }};
 
+        vm.runInContext(fs.readFileSync({json.dumps(str(BRIDGE / 'peer_machine_cloud.js'))}, 'utf8'), sandbox);
         sandbox.OrreryLineage = require({json.dumps(str(BRIDGE / 'lineage_view.js'))});
         vm.runInContext(fs.readFileSync({json.dumps(str(ORRERY_VIEW_JS))}, 'utf8'), sandbox);
 
