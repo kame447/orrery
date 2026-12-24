@@ -7355,7 +7355,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "prompt_recipients.js", "prompt_attachments.js",
     "tooltip.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
-    "conversation_motion.js", "conversation_pdf_region.js",
+    "conversation_motion.js", "conversation_pdf_region.js", "conversation_quote_box.js",
     "conversation_steps.js", "conversation_steps.css",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
     "conversation_document_quote.js",
