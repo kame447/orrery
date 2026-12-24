@@ -228,7 +228,15 @@ html[data-color-theme="light"] .spawn-brand.mono {filter:invert(.82) sepia(.2)}
   min-width:0;width:100%;height:34px;padding:0 9px;border:1px solid var(--hair);
   border-radius:8px;background:var(--spawn-control-surface);color:var(--ink);font:inherit;
 }
-#effortRow {margin:8px 2px 0}
+#effortLine {display:flex;align-items:flex-end;gap:8px;margin:8px 2px 0}
+#effortRow {flex:1;min-width:0}
+#spawnSpeed {display:flex;gap:8px;flex:none;margin:0 0 2px auto} /* 2px: level with the slider */
+#spawnForm #spawnSpeed button {background:transparent}
+#spawnForm #spawnSpeed button:hover {border-color:var(--ink-dim);color:var(--ink)}
+#spawnForm #spawnSpeed button[aria-pressed="true"] {
+  color:var(--amber);border-color:color-mix(in srgb,var(--amber) 55%,transparent);
+  background:color-mix(in srgb,var(--amber) 9%,transparent);
+}
 .effort-control {display:flex;align-items:center;gap:8px;padding:6px 6px 0}
 .effort-compact {padding:0}
 .effort-orbit {position:relative;flex:1;height:28px;margin-inline:10px}
