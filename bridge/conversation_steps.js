@@ -345,7 +345,7 @@ SOFTWARE.
       const symbol=make('span','conversation-steps-symbol');symbol.setAttribute('aria-hidden','true');
       symbol.innerHTML='<svg viewBox="0 0 16 16"><path d="M5 4h8M5 8h8M5 12h8M2.5 4h.01m-.01 4h.01m-.01 4h.01"/></svg>';
       const heading=make('span','conversation-steps-heading');
-      heading.innerHTML='<span class="working-text"></span><span class="working-light" data-text="Working…" aria-hidden="true"></span>';
+      heading.innerHTML='<span class="working-text"></span><span class="working-light" aria-hidden="true"><span class="working-band"><span data-text="Working…"></span></span></span>';
       const summary=make('span','conversation-steps-summary'),count=make('span','conversation-steps-count'),clock=make('span','conversation-steps-time');
       summary.append(count,clock);
       const chevron=make('span','conversation-steps-chevron');chevron.setAttribute('aria-hidden','true');

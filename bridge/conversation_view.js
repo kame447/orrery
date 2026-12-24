@@ -181,7 +181,7 @@
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
-      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light" data-text="Working" aria-hidden="true"></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
+      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light" aria-hidden="true"><span class="working-band"><span data-text="Working"></span></span></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
       '<div class="conversation-bottom" hidden><button class="oc-btn oc-btn--standard oc-btn--m conversation-latest" type="button" title="Latest" aria-label="Latest">'+(root.OrreryIcons?.markup('latest')||latestIcon)+'</button></div></div>'+
       '<aside class="conversation-preview" aria-label="Selected file preview" hidden></aside></div>';
     screen.appendChild(panel);
@@ -412,6 +412,11 @@
       if(opened&&presented&&container?.contains(document.activeElement))scroll.focus({preventScroll:true});
     }
     const activityEl=el('.conversation-activity'),activityLabel=el('.conversation-activity-label .working-text'),activityTime=el('.conversation-activity-time');
+    // The word often moves between a step heading and the row below. Every light runs on the page's
+    // clock, so it goes on from where it was instead of starting over at the W.
+    panel.addEventListener('animationstart',event=>{
+      if(event.animationName.startsWith('conversation-working'))for(const light of event.target.getAnimations())light.startTime=0;
+    });
     const workingByline=document.createElement('div'),workingSpeaker=document.createElement('span');
     workingByline.className='conversation-byline conversation-working-byline';workingByline.hidden=true;
     workingSpeaker.className='conversation-working-speaker';workingByline.append(workingSpeaker);activityEl.prepend(workingByline);
