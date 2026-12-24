@@ -859,8 +859,11 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
             time.sleep(0.2)
             assert cdp.eval("agentDetail.hidden"), scope
             return None
+        # A local card adds "Unpushed work" a moment after it opens. Read it with
+        # that row in, so both openings are compared on the same content.
         return wait(f"""(() => {{
           if (agentDetail.hidden || agentDetail.querySelector('.agent-detail-name')?.textContent.trim() !== {json.dumps(name)}) return false;
+          if ({json.dumps(name != remote)} && !agentDetail.querySelector('.agent-detail-unpushed')) return false;
           const r = agentDetail.getBoundingClientRect();
           if (!agentDetail.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2))) return false;
           return agentDetail.innerText.trim();
