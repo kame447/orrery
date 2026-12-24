@@ -1242,48 +1242,6 @@
   @container(max-width:318px){
     #voiceLine{flex-wrap:wrap}
   }
-  /* Dictation keeps the same footer height. The picker opens over the card,
-     so opening it doesn't resize the terminal or move the send button. */
-  #voiceLanguage [data-icon],#voiceClose .voice-mic{display:none}
-  #voiceDock[data-dictation] #voiceLine{order:0;flex:1 1 0;margin:0;padding:0;border:0;flex-wrap:nowrap}
-  #voiceDock[data-dictation] #voiceState,#voiceDock[data-dictation] #voiceLanguage>:not([data-icon]),
-  #voiceDock[data-dictation] #voiceClose>svg:not(.voice-mic){display:none}
-  #voiceDock[data-dictation] #voiceClose{display:flex;gap:8px;min-width:0;width:auto;padding:0 10px;
-    border-color:transparent;color:var(--amber);font:13px var(--rail-sans);margin-right:auto}
-  #voiceDock[data-dictation] #voiceClose .voice-mic{display:block;flex:none;width:16px;height:16px;
-    fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7}
-  #voiceDock[data-dictation] #voiceStatus{width:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  #voiceDock[data-dictation] #voiceWave{min-width:0;width:68px;flex:0 10 68px}
-  #voiceDock[data-dictation] #voiceLine:has(#voiceStatus[data-long]) #voiceWave{display:none}
-  #voiceDock[data-dictation] #voiceStatus:not([data-long]){flex:none}
-  #voiceDock[data-dictation] #voiceLanguage{min-width:30px;padding:0;justify-content:center;
-    background:none;border-color:transparent;color:var(--ink-dim)}
-  #voiceDock[data-dictation] #voiceLanguage:is(:hover,[aria-expanded=true]){color:var(--amber);background:var(--prompt-soft)}
-  #voiceDock[data-dictation] #voiceLanguage [data-icon]{display:flex}
-  #voiceDock[data-dictation] #voiceLanguage svg{width:16px;height:16px}
-  #voiceDock[data-dictation] #voiceDetails:not([hidden]){
-    display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
-    position:absolute;z-index:6;right:0;bottom:calc(100% + 8px);width:min(264px,100%);
-    max-height:60vh;overflow:auto;
-    padding:10px;border-radius:12px;border:1px solid var(--prompt-strong);
-    background:var(--elev);color:var(--ink);box-shadow:0 8px 22px #0006}
-  #voiceDetails #voiceOptions{position:static;order:1;flex:1 0 100%;padding:0;
-    background:none;border:0;box-shadow:none;animation:none}
-  #voiceDetails #voiceInfo{width:30px;justify-content:center}
-  #voiceDetails #voiceProfile{display:none}
-  #voiceDetails #voiceFacts{order:2;flex:1 0 100%;min-width:0}
-  .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{flex:0 1 auto;max-width:32%}
-  @container(max-width:420px){
-    #voiceDock[data-dictation] #voiceClose{padding:0 5px;gap:4px;font-size:11px}
-    #voiceDock[data-dictation] #voiceWave{width:32px;flex-basis:32px}
-    #voiceDock[data-dictation] #voiceLanguage{min-width:24px}
-    #voiceDock[data-dictation] #voiceLine:has(>#voiceAuto) #voiceWave{display:none}
-  }
-  @container(max-width:340px){
-    .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{max-width:28%}
-    .prompt-footer:has(#voiceDock[data-dictation] #voiceLine>#voiceAuto) .prompt-ava{display:none}
-    #voiceDock[data-dictation] #voiceLine{gap:2px}
-  }
   #voiceStart svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   .termstage{position:absolute;left:0;right:0;top:40px;bottom:var(--prompt-height);z-index:1}
   /* Keep the browser draft separate from the shared terminal input. */
@@ -2474,7 +2432,7 @@
                     </div>
                     <div id="voicePicker">
                       <button id="voiceLanguage" type="button" aria-controls="voiceOptions" aria-expanded="false">
-                        <span data-icon="settings" aria-hidden="true"></span><span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+                        <span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
                       </button>
                       <div id="voiceOptions" hidden role="group" aria-label="Transcription language">
                         <button type="button" data-language="ja" title="Japanese" aria-label="Japanese">JA · Japanese</button>

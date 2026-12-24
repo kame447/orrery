@@ -145,8 +145,6 @@
     if(saved==='ja'||saved==='en')language=saved;
   }catch{}
 
-  const details=el('Details'),facts=el('Facts');
-  let dictating=false;
   function describe(button,label){
     button.title=label;
     button.setAttribute('aria-label',label);
@@ -156,61 +154,19 @@
   function toggleVoice(button,on){
     button.setAttribute('aria-pressed',String(on));
     describe(button,(button===play?'Read agent replies aloud: ':'Send dictated text automatically: ')+(on?'On':'Off'));
-    if(dictating&&button===auto){
-      if(on)picker.before(auto);
-      else infoButton.before(auto);
-    }
-  }
-  function labelPicker(){
-    describe(languageButton,dictating?'Voice options':'Dictation language: '+({ja:'Japanese',en:'English',auto:'Auto'})[language]);
   }
   function setMenu(visible,focus=false){
     options.hidden=!visible;
     languageButton.setAttribute('aria-expanded',String(visible));
-    if(dictating){
-      details.hidden=!visible;
-      facts.hidden=true;
-      infoButton.setAttribute('aria-expanded','false');
-    }
-    if(visible)(dictating?el('Dict'):options.querySelector('[aria-pressed=true]')).focus({preventScroll:true});
+    if(visible)options.querySelector('[aria-pressed=true]').focus({preventScroll:true});
     else if(focus)languageButton.focus({preventScroll:true});
-  }
-
-  // Move the existing controls, never clone their state or event handlers.
-  // Setup and Converse keep their original details and language pickers.
-  function dictationLayout(on){
-    if(!bar||on===dictating)return;
-    const focused=document.activeElement;
-    setMenu(false);
-    dictating=on;
-    dock.toggleAttribute('data-dictation',on);
-    const line=el('Line'),state=el('State'),modes=el('Modes'),playback=el('Playback'),status=el('Status');
-    details.hidden=true;
-    facts.hidden=on;
-    infoButton.setAttribute('aria-expanded','false');
-    infoButton.setAttribute('aria-controls',on?'voiceFacts':'voiceDetails');
-    languageButton.setAttribute('aria-controls',on?'voiceDetails':'voiceOptions');
-    labelPicker();
-    if(on){
-      stop.append(status,wave);
-      picker.before(stop);
-      details.prepend(modes,playback,auto,infoButton,options);
-    }else{
-      line.prepend(modes,wave);
-      state.append(status,infoButton);
-      picker.before(playback);
-      picker.append(options);
-      line.append(auto,stop);
-    }
-    if(focused===el('Talk')||focused===el('Dict'))(on?languageButton:el('Talk')).focus({preventScroll:true});
-    promptCard.refresh();
   }
 
   function selectLanguage(value){
     language=value;
     const code=value==='auto'?'Auto':value.toUpperCase();
     el('Code').textContent=code;
-    labelPicker();
+    describe(languageButton,'Dictation language: '+({ja:'Japanese',en:'English',auto:'Auto'})[value]);
     for(const button of options.children)button.setAttribute('aria-pressed',String(button.dataset.language===value));
     if(live?.ws?.readyState===WebSocket.OPEN)live.ws.send('language:'+value);
   }
@@ -236,22 +192,18 @@
       setMenu(false,true);
     }
   };
-  function outsideMenu(target){
-    return !picker.contains(target)&&!(dictating&&details.contains(target));
-  }
   window.addEventListener('pointerdown',event=>{
-    if(!options.hidden&&outsideMenu(event.target))setMenu(false);
+    if(!options.hidden&&!picker.contains(event.target))setMenu(false);
   },true);
-  dock.onfocusout=event=>{
-    if(!options.hidden&&event.relatedTarget&&outsideMenu(event.relatedTarget))setMenu(false);
-  };
+  picker.onfocusout=event=>{if(event.relatedTarget&&!picker.contains(event.relatedTarget))setMenu(false);};
   infoButton.onclick=()=>{
-    const panel=dictating?facts:details;
-    panel.hidden=!panel.hidden;
-    infoButton.setAttribute('aria-expanded',String(!panel.hidden));
+    const details=el('Details');
+    details.hidden=!details.hidden;
+    infoButton.setAttribute('aria-expanded',String(!details.hidden));
   };
 
   function showDetails(info){
+    const facts=el('Facts');
     facts.replaceChildren();
     const size=(info.size/1e9).toFixed(3);
     const sections=[
@@ -283,7 +235,6 @@
   }
 
   function showSetup(note){
-    dictationLayout(false);
     setMenu(false);
     el('Proceed').hidden=false;
     if(live)el('Note').after(infoButton);
@@ -302,7 +253,6 @@
     setup.hidden=true;
     el('Session').hidden=false;
     dock.hidden=!live;
-    dictationLayout(!!live&&!live.talk&&!live.startupTarget);
   }
 
   el('Cancel').onclick=()=>{
@@ -589,11 +539,6 @@
   }
 
   const fold=el('Fold'),bar=dock.closest?.('.promptbar');
-  if(bar){
-    const mic=start.querySelector('svg').cloneNode(true);
-    mic.classList.add('voice-mic');
-    stop.prepend(mic);
-  }
   let watchReference;
   function syncFold(){
     const empty=!promptInput.value&&!promptFiles.entries.length&&!promptFiles.pending&&
@@ -637,7 +582,6 @@
   function paintMode(session){
     const talk=!!(session?.talk||session?.startupTarget);
     dock.toggleAttribute('data-converse',talk);
-    dictationLayout(!!session&&!talk);
     setFoldMode(talk);
     el('Dict').setAttribute('aria-pressed',String(!talk));
     el('Talk').setAttribute('aria-pressed',String(talk));
@@ -1507,7 +1451,6 @@
     describe(start,'Close voice');
     wave.getContext('2d').clearRect(0,0,wave.width,wave.height);
     dock.hidden=false;
-    dictationLayout(true);
     el('Profile').textContent='';
     display('Starting');
     let stage='startup';
@@ -1710,7 +1653,6 @@
       cancelDelivery(session);
       session.target=null;
       toggleVoice(auto,false);
-      if(dictating)languageButton.focus({preventScroll:true});
       if(session.speech)interrupt(session);
       else{
         boundary(session,'barge_in');
@@ -1724,7 +1666,6 @@
     boundary(session,'barge_in');
     Object.assign(session,{target,recipient:recipient(target),revision:promptRecipientRevision});
     toggleVoice(auto,true);
-    if(dictating)setMenu(false,true);
   };
   stop.onclick=event=>{
     event.stopPropagation();
@@ -1738,7 +1679,6 @@
     if(event.target===promptInput)claimDraft();
   },true);
   window.addEventListener('keydown',event=>{
-    if(dictating&&event.key==='Enter'&&event.target?.closest?.('#voiceDetails,#voicePicker,#voiceAuto'))return;
     used=performance.now();
     if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true]'))return;
     if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||

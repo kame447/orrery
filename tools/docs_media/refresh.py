@@ -26,7 +26,6 @@ from reader_scene import save_reader
 from scenes import (
     save_cockpit, save_dashboard, save_machine_planetarium, save_phone,
 )
-from voice_scene import save_voice, save_voice_stills
 
 
 def snapshot(source, destination, commit=None):
@@ -139,13 +138,13 @@ def main():
         "--cdp", default=os.environ.get("ORRERY_CDP_URL", "http://127.0.0.1:9250")
     )
     parser.add_argument(
-        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "permissions-any-harness", "readme-phone", "machines", "voice"), default="all"
+        "--group", choices=("all", "cockpit", "dashboard", "phone", "guides", "hero", "reader", "permissions", "permissions-any-harness", "readme-phone", "machines"), default="all"
     )
     parser.add_argument(
         "--contact-sheet", type=Path, help="Optional contact sheet PNG path for --group permissions-any-harness"
     )
     parser.add_argument(
-        "--guide-board", type=Path, help="Tracked task note from the public demo vault (required for guides, hero, reader, permissions, machines and voice)"
+        "--guide-board", type=Path, help="Tracked task note from the public demo vault (required for guides, hero, reader and permissions)"
     )
     parser.add_argument(
         "--scene",
@@ -154,19 +153,13 @@ def main():
         help="Capture one multi-machine scene (--group machines)",
     )
     parser.add_argument(
-        "--voice-scene",
-        choices=("all", "converse", "stills"),
-        default="all",
-        help="Capture one voice scene (--group voice)",
-    )
-    parser.add_argument(
         "--guide-scene",
         choices=("all", "map", "start", "usage", "resources", "settings", "select", "multi-send", "read-mail", "need-you", "mini-details", "steer"),
         default="all",
         help="Capture one guide clip in isolation (--group guides)",
     )
     args = parser.parse_args()
-    if args.group in {"guides", "hero", "reader", "permissions", "machines", "voice"} and args.guide_board is None:
+    if args.group in {"guides", "hero", "reader", "permissions", "machines"} and args.guide_board is None:
         parser.error(f"--group {args.group} requires --guide-board")
     if urllib.parse.urlsplit(args.cdp).hostname not in {
         "127.0.0.1",
@@ -217,13 +210,6 @@ def main():
                 with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
                     with camera(args.cdp, (1280, 720)) as browser:
                         save_machine_planetarium(browser, args.output / "cockpit", cockpit)
-            return
-        if args.group == "voice":
-            for scene, save_scene in (("converse", save_voice), ("stills", save_voice_stills)):
-                if args.voice_scene in {"all", scene}:
-                    with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
-                        with camera(args.cdp, (1280, 760)) as browser:
-                            save_scene(browser, Gallery(args.output / "cockpit", GuideFrames(browser)), cockpit)
             return
         if args.group == "permissions":
             with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):

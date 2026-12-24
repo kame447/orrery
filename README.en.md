@@ -81,8 +81,8 @@ Click any image to open it full size.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start Dictation with the microphone, switch to Converse with the speech bubble in the gear menu and talk. Changing the center pane changes who hears you"></a><br>
-      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Start with the microphone, switch to Converse from the gear and talk fully locally with the agent in view. Interrupt mid-reply just by speaking.
+      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start the mic in Dictation, switch in one click to Converse with 02 Fold, talk with a local Qwen LLM and Claude Code, and interrupt mid-reply with voice barge-in"></a><br>
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking.
     </td>
     <td width="50%" valign="top"></td>
   </tr>
@@ -242,7 +242,7 @@ See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/m
 <details>
 <summary><strong>9. Talk naturally with any AI model or local LLM—with live barge-in (Dictation &amp; Converse)</strong></summary>
 
-**Talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Click the microphone in the composer to start **Dictation** (voice-to-draft, with optional Auto-send and read-aloud). The gear to its right switches to **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.gif)
+Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.gif)
 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).

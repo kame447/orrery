@@ -137,19 +137,3 @@ Telemetry phone page at 390 px with the isolated relay fixture, then checks
 the side-by-side tablet layout at 820 px. Review the roster selection, typed
 characters, confirmation, and send receipt. The fixture has no Tailscale
 service and uses no real browser profile, agent process, or Mail.
-
-## Voice
-
-Use `--group voice` with `--guide-board` for two files in
-`cockpit/docs/images/guides/`. Install `ffmpeg` and `gifsicle` first.
-`--voice-scene` captures one part.
-
-| `--voice-scene` | Files |
-| --- | --- |
-| `converse` | `voice-converse.gif` |
-| `stills` | `voice-options.png` |
-
-The page is the real cockpit. The microphone, the sound, the speech service and
-the conversations are made up in the browser, so no voice model runs and nothing
-is recorded. The headless browser has no pointer, so the script draws one into
-the clip. Keep the GIF within 2 MB.
