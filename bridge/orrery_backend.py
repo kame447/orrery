@@ -56,10 +56,9 @@ from control_server import (
     ControlConfig,
     SnapshotOutputOverflow,
     TmuxControlBridge,
-    history_directory,
-    prune_history_files,
     tmux_session_exists,
 )
+from pane_history import history_directory, prune_history_files
 from runtime_target import (LegacyTargetBoundary,
                             TargetRefused, require_target, tmux_argv, tmux_env, startup_environment,
                             installed_literal)
