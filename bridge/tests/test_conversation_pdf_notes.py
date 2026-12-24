@@ -80,7 +80,7 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   const {preview,reply}=vm.runInContext('(()=>{'+
     'const root=window,agent="Fixture",contextKey=binding,source=db,el=()=>host;'+
     'const layoutChanged=()=>{},expand=()=>{},onActivate=()=>{},changeTail=fn=>fn();'+
-    'const pinRequest=null,pdfPinAction=()=>null,capturePdfEditOwner=()=>null,canStagePdfRegions=()=>false;'+
+    'const pinRequest=null,pdfPinAction=()=>null,capturePdfEditOwner=()=>null,quotes={showFile(){}},canStagePdfRegions=()=>false;'+
     'const getContext=()=>binding,fingerprint=value=>value,canAddDocumentNotes=()=>local;'+
     'const reply=OrreryConversationReply.mount({host:composer,input,getTarget:()=>pane,canStageNoteBundle:()=>canBundle});'+
     'const onReference=(value,focus,options)=>reply.add(value,focus,options);'+
@@ -164,17 +164,19 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   assert.deepEqual(paste(copied+'\r\n'),{prevented:true,types:['text/plain']});
   assert.deepEqual([link.value,text.value],['3','対話のずれを確認する']);
   assert.equal(reply.document,null);
+  // One quote without an instruction is told as a plain reference.
+  const staged=()=>reply.document?.quotes??(reply.document?[reply.document]:[]);
   add.click();
-  assert.equal(reply.document.quotes[0].text,'対話のずれを確認する');
-  assert.match(reply.document.quotes[0].heading,/PDF page hint 3/);
+  assert.equal(staged()[0].text,'対話のずれを確認する');
+  assert.match(staged()[0].heading,/PDF page hint 3/);
   assert(!formatQuote(reply.document,'').prefix.includes('selection='));
   reply.clear();
   for(let i=1;i<=4;i++){
     const copiedNote=standard.replace('対話のずれを確認する','Quote '+i);
     assert.equal(paste(copiedNote).prevented,true);
-    assert.equal(reply.document?.quotes.length||0,i-1);
+    assert.equal(staged().length,i-1);
     add.click();
-    assert.equal(reply.document.quotes.length,i);
+    assert.equal(staged().length,i);
     const field=composer.children[0].children[i-1].children[2];
     field.value='Instruction '+i;field.oninput();
   }
@@ -236,7 +238,7 @@ function make(tag,cls=''){const node=new Element(tag);node.className=cls;return 
   };
   for(let i=1;i<=100;i++){
     stage(i);
-    assert.equal(reply.document?.quotes.length,i);
+    assert.equal(staged().length,i);
     const field=composer.children[0].children[i-1].children[2];
     field.value=row(i).comment;field.oninput();
   }
