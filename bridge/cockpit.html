@@ -9,6 +9,18 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
+<script>
+/* Telemetry can start after the app. A file it serves is asked for again, in the same place, until it arrives. */
+addEventListener('error',function(event){
+  var el=event.target,path=el&&el.nodeType===1&&(el.getAttribute('href')||el.getAttribute('src'));
+  if(!/^\/(telemetry\/static\/network_graph\.css|mail_node_reader\.(css|js))$/.test(path||''))return;
+  setTimeout(function(){
+    var next=document.createElement(el.localName);
+    for(var i=0;i<el.attributes.length;i++)next.setAttribute(el.attributes[i].name,el.attributes[i].value);
+    el.replaceWith(next);
+  },3000);
+},true);
+</script>
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
 <link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
