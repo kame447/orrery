@@ -288,3 +288,25 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     assert js("voiceDock.hidden&&voiceStart.offsetWidth>0")
     assert js("promptInput.offsetWidth") == width
     assert js("bar.offsetHeight") == height
+
+
+def test_the_keyboard_key_stays_beside_the_clip_in_two_rows(cockpit):
+    js, wait, _, _, _ = cockpit
+    start_voice(cockpit)
+    js("""finishStartup();window.bar=document.querySelector('.promptbar');
+      window.gap=()=>voiceFold.getBoundingClientRect().left-promptClip.getBoundingClientRect().right;
+      window.rows=()=>Math.abs(voiceFold.getBoundingClientRect().top-voiceClose.getBoundingClientRect().top)>20?2:1;
+      window.stopAt=()=>voiceClose.getBoundingClientRect().left""")
+    wait("voiceStatus.textContent==='Listening'")
+    for width, rows in ((900, 1), (600, 2), (390, 2)):
+        js(f"bar.style.width='{width}px'")
+        stop = js("stopAt()")
+        js("voiceTalk.click()")
+        wait("voiceDock.hasAttribute('data-folded')")
+        js("Promise.all(bar.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)")
+        assert js("rows()") == rows, width
+        assert js("stopAt()") == stop, width
+        if rows == 2:
+            assert js("gap()") == 6, width
+        js("voiceDict.click()")
+        wait("!voiceDock.hasAttribute('data-folded')")
