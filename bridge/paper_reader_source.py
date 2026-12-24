@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import asyncio
 import re
 
-from conversation_preview import RecordedDesktopPdfOrigin, PreviewUnavailable
+from conversation_preview import LinkedDesktopPdfOrigin, RecordedDesktopPdfOrigin, PreviewUnavailable
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,7 @@ class _VerifiedMainPdfView:
     from the authoritative Reader row which opened this view.
     """
     media: str
-    owner: tuple
+    owner: tuple | None  # None: opened from a note, which has no conversation behind it.
     main_current: object
     view_current: object
 
@@ -71,6 +71,20 @@ class _RecordedPaperSource:
         return data
 
 
+class _LinkedPaperSource(_RecordedPaperSource):
+    """A PDF opened from a note: the note, its link and the file stand in for the record."""
+
+    async def verify_owner(self):
+        if not self.current():
+            raise PreviewUnavailable('reference_expired')
+        try:
+            await asyncio.to_thread(self._store.verify_linked_pdf, self._grant)
+        except Exception:
+            raise PreviewUnavailable('reference_expired') from None
+        if not self.current():
+            raise PreviewUnavailable('reference_expired')
+
+
 async def publish_recorded_paper_view(*, store, view, bound_row, publish, withdraw):
     """Give the trusted native broker an owned source, never a raw path.
 
@@ -84,9 +98,12 @@ async def publish_recorded_paper_view(*, store, view, bound_row, publish, withdr
         raise PreviewUnavailable('reference_expired')
     grant = store.media_context(view.media)
     origin = grant.origin
-    if type(origin) is not RecordedDesktopPdfOrigin or origin.owner != view.owner:
+    if type(origin) is LinkedDesktopPdfOrigin and view.owner is None:
+        source = _LinkedPaperSource(store, view, grant, bound_row)
+    elif type(origin) is RecordedDesktopPdfOrigin and origin.owner == view.owner:
+        source = _RecordedPaperSource(store, view, grant, bound_row)
+    else:
         raise PreviewUnavailable('reference_expired')
-    source = _RecordedPaperSource(store, view, grant, bound_row)
     await source.verify_owner()
     ticket = publish(source)
     if not isinstance(ticket, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', ticket):

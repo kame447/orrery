@@ -453,8 +453,13 @@ function makeCockpitPaperSpeech({enabled=false,send,invoke,randomId,AudioContext
   };
   const adapter=makeAdapter(options);
   const prepared=new WeakMap();let closing=null;
-  async function prepareRecorded(ref,signal,current){
-    if(typeof ref!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(ref)||typeof current!=='function')return null;
+  const token=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{32}$/.test(x);
+  const prepareRecorded=(ref,signal,current)=>token(ref)?prepare({ref},signal,current):Promise.resolve(null);
+  // A PDF opened from a note: the server finds it again from the note and its link.
+  const prepareLinked=({document,target,wiki}={},signal,current)=>token(document)&&typeof target==='string'&&target?
+    prepare({note:{document,target,wiki:wiki!==false}},signal,current):Promise.resolve(null);
+  async function prepare(asked,signal,current){
+    if(typeof current!=='function')return null;
     const pendingClose=closing;
     if(pendingClose)await pendingClose;
     if(signal?.aborted!==false||current()!==true)return null;
@@ -466,7 +471,7 @@ function makeCockpitPaperSpeech({enabled=false,send,invoke,randomId,AudioContext
       void task.then(()=>{if(closing===task)closing=null;});
     };
     signal.addEventListener('abort',close,{once:true});
-    const r=await ask('paper-view-open',{ref},mountId,VIEW_LIMIT), data=r?.preview;
+    const r=await ask('paper-view-open',asked,mountId,VIEW_LIMIT), data=r?.preview;
     if(closed||signal.aborted||current()!==true||r?.kind!=='view'||!id(r.viewTicket)||data?.kind!=='pdf'||data.mime!=='application/pdf'||
        typeof data.media!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(data.media)){close();return null;}
     const proof=Object.freeze({preview:Object.freeze({...data})});
@@ -482,7 +487,7 @@ function makeCockpitPaperSpeech({enabled=false,send,invoke,randomId,AudioContext
     views.set(viewer,Object.freeze({...scope,owner:issued.owner,viewTicket:issued.ticket}));
     return true;
   }
-  return Object.freeze({ready:adapter.ready,prepareRecorded,openView,leaseForView:adapter.leaseForView,reply});
+  return Object.freeze({ready:adapter.ready,prepareRecorded,prepareLinked,openView,leaseForView:adapter.leaseForView,reply});
 }
 
 root.OrreryPaperSpeech=Object.freeze({mount:makeCockpitPaperSpeech,adapter:makePdfSpeechAdapter,

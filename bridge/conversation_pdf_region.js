@@ -575,6 +575,13 @@
       if(fill)fit.textContent=zoom*100+'%';else fit.setAttribute('aria-pressed',String(zoom===1));
       scroller.scrollTop=top*scroller.scrollHeight;planPopup();
     }
+    // Full screen changes the width of the pages; the text being read stays.
+    function keepPlace(change){
+      const top=scroller.scrollHeight?scroller.scrollTop/scroller.scrollHeight:null;
+      change();
+      if(top!==null)scroller.scrollTop=top*scroller.scrollHeight;
+      planPopup();
+    }
     smaller.onclick=()=>setZoom(ZOOMS.findLast(value=>value<zoom));
     larger.onclick=()=>setZoom(ZOOMS.find(value=>value>zoom));fit.onclick=()=>setZoom(1);
     scroller.addEventListener('scroll',()=>{
@@ -970,7 +977,7 @@
     function pause(){if(!drag)return;const {lost}=drag;resetSelection();if(lost)reopen(lost);}
     function resume(){if(!section.hidden&&pageViews.length){loadNear();void loadThumbs();planPopup();}}
     const shared={sync,open:openMine,key:draftKey,current:()=>scope.current()};views.add(shared);
-    return Object.freeze({dismiss,show,hide(){section.hidden=true;},pause,resume,goTo,getPdfSpeechSelectionState,
+    return Object.freeze({dismiss,show,hide(){section.hidden=true;},pause,resume,goTo,keepPlace,getPdfSpeechSelectionState,
       lines,mark,setReader,pageCount:()=>pageViews.length,dispose(){
       disposed=true;views.delete(shared);layout.abort();if(placement)root.cancelAnimationFrame(placement);dismiss();section.remove();select.remove();tools.remove();
     }});

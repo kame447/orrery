@@ -7952,6 +7952,7 @@ const paperReaderSpeech={
   // The app reads aloud, but a backend it did not start itself has no channel for it.
   get missing(){return paperReaderOn&&!this.ready;},
   prepareRecorded(...args){return this.ready?paperReaderClient.prepareRecorded(...args):null;},
+  prepareLinked(...args){return this.ready?paperReaderClient.prepareLinked(...args):null;},
   openView(...args){return paperReaderClient?.openView(...args);},
   leaseForView(...args){return paperReaderClient?.leaseForView(...args);},
 };

@@ -307,6 +307,49 @@ def test_one_hundred_and_twenty_text_notes_are_sent_together_and_leave_nothing_b
     assert js(NOTES) == 0
 
 
+def test_the_257th_note_is_refused_and_nothing_written_is_lost(pdf_edit):
+    js, wait, client, drag, at = pdf_edit
+    js("""(() => {const real=readerReply;
+      readerReply=Object.create(real,{add:{value:(value,...rest)=>{window.staged=value;return real.add(value,...rest);}}});})()""")
+    drag(1, (800, 900), (4700, 900))
+    wait(f"!{EDITOR}.hidden")
+    add_note(js, wait, '指示 1', 1)
+    # The next ones go straight to the reply box: selecting each on the page would take half a minute.
+    assert js("""(() => {for(let i=2;i<=256;i++)
+      if(readerReply.add({...staged,text:'引用 '+i,comment:'指示 '+i},()=>{},{append:true})!==true)return i;})()""") is None
+    draft = '[readerReply.version,JSON.stringify(readerReply.document)]'
+    before = js(draft)
+    drag(1, (800, 1300), (4700, 1300))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{EDITOR}.querySelector('textarea').value='指示 257';{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
+    wait("toastEl.textContent==='Select up to 256 document notes.'")
+    assert js(draft) == before and js(NOTES) == 256
+    assert js(f"!{EDITOR}.hidden&&{EDITOR}.querySelector('textarea').value") == '指示 257'
+
+
+@pytest.mark.parametrize('replaced', ['saved-file', 'open-pdf'])
+def test_a_note_is_not_sent_once_its_pdf_was_replaced(pdf_edit, replaced):
+    js, wait, client, drag, at = pdf_edit
+    drag(1, (800, 900), (4700, 900))
+    wait(f"!{EDITOR}.hidden")
+    add_note(js, wait, 'ここを直す', 1)
+    wait('!promptSendBtn.disabled && !document.hidden')
+    if replaced == 'saved-file':
+        js("""(() => {const s=OrreryConversationSource.Source.prototype,ask=s.pathRequest;window.putBack=()=>{s.pathRequest=ask;};
+          s.pathRequest=async(path,body)=>body.pdf_version?{ok:false}:ask(path,body);})()""")
+        told = 'The PDF version or original terminal could not be verified. Draft kept.'
+    else:
+        js("""(() => {const src=edit.frame.getAttribute('src');window.putBack=()=>{edit.frame.setAttribute('src',src);};
+          edit.frame.setAttribute('src',src.replace('m'.repeat(32),'x'.repeat(32)));})()""")
+        told = 'Reference belongs to ReviewFixture'
+    js('promptSendBtn.click()')
+    wait(f'!promptBusy&&toastEl.textContent.includes({json.dumps(told)})')
+    assert js("edit.sends===0&&!packets.some(packet=>packet.type==='submit-prompt')")
+    assert js('readerReply.document.quotes.map(note=>note.comment)') == ['ここを直す']
+    js('putBack()')
+    assert [comment for *_, comment in notes_in(send(js, wait, 1))] == ['ここを直す']
+
+
 def test_an_unfinished_comment_survives_a_hidden_window(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     drag(1, (800, 900), (4700, 900))

@@ -120,95 +120,14 @@ def test_pdf_and_conversation_stay_side_by_side_after_send(pdf_cockpit):
     wait("document.querySelector('.conversation-preview iframe')===null")
 
 
-def test_pdf_note_uses_the_existing_local_composer_and_rejects_a_replaced_resource(pdf_cockpit):
-    js, wait = pdf_cockpit
-    submits = "packets.filter(packet=>packet.type==='submit-prompt')"
-    note = "document.querySelector('.conversation-reply-note')"
-    form = "document.querySelector('[aria-label=\"Add a note to this PDF\"]')"
-    add = "document.querySelector('.conversation-preview-add-pdf-note-button')"
-    js("""(() => {
-      const frame=document.querySelector('.conversation-preview iframe');
-      Object.assign(pdfFixture,{frame,frameWindow:frame.contentWindow,src:frame.getAttribute('src')});
-      document.querySelector('.conversation-preview-add-pdf-note').click();
-    })()""")
-    assert js(f"!{form}.hidden && {form}.getClientRects().length>0")
-    js(f"""{form}.querySelector('[aria-label="PDF page number or Obsidian link"]').value=
-      '[[report.pdf#page=3&selection=1,2,3,4]]';
-      {form}.querySelector('[aria-label="PDF quote"]').value='A synthetic PDF quotation.';
-      {add}.click()""")
-    assert js(f"{form}.querySelector('[role=status]').textContent.includes('Selection offsets were not saved.')")
-    assert js("document.querySelectorAll('.conversation-reply-note').length") == 1
-    assert js(f"{note}.querySelector('blockquote').textContent") == 'A synthetic PDF quotation.'
-    assert js(f"{note}.textContent.includes('PDF page hint 3 · TeX location unverified')")
-    assert js(f"promptSendBtn.disabled && {submits}.length===0")
-    js(f"""(() => {{
-      const field={note}.querySelector('[aria-label="Instruction for document note 1"]');
-      field.value='Clarify the synthetic sentence.';
-      field.dispatchEvent(new Event('input',{{bubbles:true}}));
-    }})()""")
-    wait("!promptSendBtn.disabled")
-    js("promptSendBtn.click()")
-    try:
-        wait(f"!promptBusy && {submits}.length===1 && pdfFixture.sends===1")
-    except AssertionError as error:
-        state = js(f"""(() => {{
-          const frame=document.querySelector('.conversation-preview iframe');
-          return {{busy:promptBusy,disabled:promptSendBtn.disabled,submits:{submits}.length,
-            accepted:pdfFixture.sends,toast:toastEl.textContent,pane:captureComposerTarget()?.paneId,
-            active:activeSession(),sameFrame:frame===pdfFixture.frame,
-            sameSource:frame?.getAttribute('src')===pdfFixture.src,
-            notes:document.querySelectorAll('.conversation-reply-note').length}};
-        }})()""")
-        raise AssertionError(f"Normal PDF note not acknowledged: {state}") from error
-    assert js(f"{submits}.map(packet=>[packet.paneId,packet.data])") == [[
-        '%901',
-        'Document notes: "ReviewFixture" | File: "report.pdf"'
-        ' | Note 1: Heading: "PDF page hint 3 · TeX location unverified"'
-        ' | Quote: "A synthetic PDF quotation." | Instruction: "Clarify the synthetic sentence."',
-    ]]
-    assert js("document.querySelector('.conversation-reply-reference').hidden")
-    after_note = js("""(() => {
-      const frame=document.querySelector('.conversation-preview iframe');
-      return {frame:frame===pdfFixture.frame,window:!!frame&&frame.contentWindow===pdfFixture.frameWindow,
-        src:!!frame&&frame.getAttribute('src')===pdfFixture.src, reads:pdfFixture.reads,
-        attached:pdfFixture.frame.isConnected};
-    })()""")
-    assert after_note == {'frame':True,'window':True,'src':True,'reads':1,'attached':True}, after_note
+STAGE = """window.pdfNoteToken=Symbol('pdf');window.stagePdfNote=(page,text)=>{
+  const frame=document.querySelector('.conversation-preview iframe'),src=frame.src;
+  return readerReply.add({agent:'ReviewFixture',kind:'document',path:'report.pdf',text,documentToken:pdfNoteToken,
+    heading:'PDF text · page '+page+' · TeX location unverified',
+    isCurrent:()=>frame.isConnected&&frame.src===src},()=>{},{append:true});};"""
 
-    assert js(f"!{form}.hidden")
-    js(f"""{form}.querySelector('[aria-label="PDF page number or Obsidian link"]').value='2';
-      {form}.querySelector('[aria-label="PDF quote"]').value='A second synthetic quotation.';
-      {add}.click()""")
-    assert js(f"{note}.querySelector('blockquote').textContent") == 'A second synthetic quotation.'
-    js(f"""(() => {{
-      const field={note}.querySelector('[aria-label="Instruction for document note 1"]');
-      field.value='Keep this instruction in the draft.';
-      field.dispatchEvent(new Event('input',{{bubbles:true}}));
-    }})()""")
-    wait("!promptSendBtn.disabled")
-    js("""(() => {
-      pdfFixture.otherUrl=URL.createObjectURL(pdfFixture.pdf);
-      pdfFixture.frame.src=pdfFixture.otherUrl+'#page=3';
-    })()""")
-    try:
-        assert js("document.querySelector('.conversation-preview iframe')===pdfFixture.frame")
-        js(f"""{form}.querySelector('[aria-label="PDF page number or Obsidian link"]').value='3';
-          {form}.querySelector('[aria-label="PDF quote"]').value='Do not stage this replacement.';
-          {add}.click()""")
-        assert js(f"{form}.querySelector('[role=status]').textContent").startswith('The PDF or conversation changed.')
-        assert js(f"{note}.querySelector('blockquote').textContent") == 'A second synthetic quotation.'
-        assert js(f"{note}.querySelector('textarea').value") == 'Keep this instruction in the draft.'
-        assert js("document.querySelectorAll('.conversation-reply-note').length") == 1
-        assert js(f"!promptSendBtn.disabled && {submits}.length===1")
-        js("promptSendBtn.click()")
-        assert js("toastEl.textContent.includes('Reference belongs to ReviewFixture')")
-        assert js(f"!promptBusy && {submits}.length===1 && pdfFixture.sends===1")
-        assert js(f"{note}.querySelector('textarea').value") == 'Keep this instruction in the draft.'
-    finally:
-        js("URL.revokeObjectURL(pdfFixture.otherUrl)")
 
-# Local synthetic regression only, no actual clipboard use.
-def test_pdf_native_quote_paste_hundred_notes_one_attachment_and_ack(pdf_cockpit, cockpit):
+def test_hundred_pdf_notes_one_attachment_and_ack(pdf_cockpit, cockpit):
     import base64
     import json
 
@@ -226,24 +145,13 @@ def test_pdf_native_quote_paste_hundred_notes_one_attachment_and_ack(pdf_cockpit
           submitsBefore:packets.filter(p=>p.type==='submit-prompt').length});
         return Promise.resolve(Response.json({ok:true,path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'}));
       };
-      host.querySelector('.conversation-preview-add-pdf-note').click();
     })()""")
+    js(STAGE)
     assert js(r"""(() => {
-      const form=document.querySelector('[aria-label="Add a note to this PDF"]');
-      const link=form.querySelector('[aria-label="PDF page number or Obsidian link"]');
-      const quote=form.querySelector('[aria-label="PDF quote"]');
-      const add=form.querySelector('.conversation-preview-add-pdf-note-button');
       const rows=()=>[...document.querySelectorAll('.conversation-reply-note')];
-      if(form.hidden||document.activeElement!==link)return false;
       for(let i=1;i<=101;i++){
         const page=(i-1)%3+1, body='合成引用 '+i+'：図📄 の説明。';
-        const clipboardData=new DataTransfer();
-        clipboardData.setData('text/plain','> '+body+(i%2?'\n\n':'\r\n\r\n')+
-          '[[report.pdf#page='+page+'&selection=1,0,2,4|試験資料]]');
-        const e=new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData});
-        (i===1?link:quote).dispatchEvent(e);
-        if(!e.defaultPrevented||link.value!==String(page)||quote.value!==body||rows().length!==i-1)return false;
-        add.click();
+        stagePdfNote(page,body);
         if(rows().length!==i)return false;
         const instruction=rows()[i-1].querySelector('textarea');
         instruction.value='  指示 '+i+'：根拠を残す 📄 | 注\n二行目に補足。  ';
@@ -286,7 +194,7 @@ def test_pdf_native_quote_paste_hundred_notes_one_attachment_and_ack(pdf_cockpit
         blank, number, heading, quote, comment = lines[2+5*(i-1):2+5*i]
         assert (blank, number) == ('', f'Note {i}:')
         assert heading.startswith('Heading: ') and quote.startswith('Quote: ') and comment.startswith('Instruction: ')
-        assert json.loads(heading[len('Heading: '):]) == f'PDF page hint {(i-1)%3+1} · TeX location unverified'
+        assert json.loads(heading[len('Heading: '):]) == f'PDF text · page {(i-1)%3+1} · TeX location unverified'
         assert json.loads(quote[len('Quote: '):]) == f'合成引用 {i}：図📄 の説明。'
         assert json.loads(comment[len('Instruction: '):]) == f'  指示 {i}：根拠を残す 📄 | 注\n二行目に補足。  '
     sent = js("packets.filter(p=>['submit-prompt','steer-prompt','input','interrupt'].includes(p.type))")
@@ -310,6 +218,7 @@ def test_pdf_native_quote_paste_hundred_notes_one_attachment_and_ack(pdf_cockpit
 @pytest.mark.parametrize('phase,uploads', [('encode', 0), ('save', 1)])
 def test_large_pdf_notes_stop_when_the_agent_starts_working(pdf_cockpit, phase, uploads):
     js, wait = pdf_cockpit
+    js(STAGE)
     js(r"""(() => {
       const fetchBefore=window.fetch,encode=FileReader.prototype.readAsDataURL;
       const work={...currentAgentNamed('ReviewFixture'),act_state:'work'};
@@ -329,11 +238,7 @@ def test_large_pdf_notes_stop_when_the_agent_starts_working(pdf_cockpit, phase, 
         FileReader.prototype.readAsDataURL=encode;
         pdfFixture.startWork().then(()=>encode.call(this,file));
       };
-      document.querySelector('.conversation-preview-add-pdf-note').click();
-      const form=document.querySelector('[aria-label="Add a note to this PDF"]');
-      form.querySelector('[aria-label="PDF page number or Obsidian link"]').value='2';
-      form.querySelector('[aria-label="PDF quote"]').value='Quoted text';
-      form.querySelector('.conversation-preview-add-pdf-note-button').click();
+      stagePdfNote(2,'Quoted text');
       const note=document.querySelector('.conversation-reply-note textarea');
       note.value='x'.repeat(5000);note.dispatchEvent(new Event('input',{bubbles:true}));
     })()""".replace('PHASE', repr(phase)))
