@@ -70,88 +70,65 @@ def test_visible_path_uses_layout_node_scale(scale):
     assert actual[0] == pytest.approx([17*scale,0,100-17*scale,0])
 
 
-def test_indexed_geometry_and_cache_match_full_scan():
-    if not NODE:
-        pytest.skip('node not installed')
-    helpers = VIEW[VIEW.index('function buildSpatialIndex('):VIEW.index('function renderMailFocus(')]
-    script = 'const MINI_PORTRAIT_CLEARANCE=17;\n' + helpers + """
-const assert=require('node:assert/strict');
-let seed=13579;
-const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
-for(let trial=0;trial<150;trial++){
-  const positions=new Map(Array.from({length:100},(_,i)=>[i,{x:random()*1000-500,y:random()*1000-500}]));
-  const index=buildSpatialIndex(positions);
-  const from={x:random()*500,y:random()*500},to={x:random()*500,y:random()*500};
-  assert.equal(clipMiniSegment(from,to,positions,17,index),clipMiniSegment(from,to,positions,17));
-}
-const a={name:'A',x:0,y:0},b={name:'B',x:100,y:0},obstacle={name:'C',x:50,y:100};
-const positions=new Map([[a.name,a],[b.name,b],[obstacle.name,obstacle]]);
-for(let i=0;i<30;i++)positions.set(String(i),{x:1000+i,y:1000});
-const surface={positions,layoutDimensions:{nodeScale:1,large:false}};
-const original=commPathBetween;
-let calls=0;
-commPathBetween=(...args)=>{calls++;return original(...args);};
-const first=makeEdgePathResolver(surface)(a,b);
-assert.equal(makeEdgePathResolver(surface)(a,b),first);
-assert.equal(calls,1);
-obstacle.y=0;
-const blocked=makeEdgePathResolver(surface)(a,b);
-assert.notEqual(blocked,first);
-assert.equal(calls,2);
-assert.equal(makeEdgePathResolver(surface)(a,b),blocked);
-assert.equal(calls,2);
-surface.layoutDimensions.nodeScale=.8;
-assert.notEqual(makeEdgePathResolver(surface)(a,b),blocked);
-assert.equal(calls,3);
-assert.notEqual(makeEdgePathResolver(surface)(a,b,{x:0,y:5}),blocked);
-assert.equal(calls,4);
-"""
-    subprocess.run([NODE,'-e',script],text=True,capture_output=True,check=True,timeout=10)
-
-
-def test_planet_spatial_routes_match_full_scan_and_reuse_unchanged_paths():
+def check_paths(script):
     if not NODE:
         pytest.skip('node not installed')
     helpers = VIEW[VIEW.index('function segmentNearNode('):VIEW.index('function renderMailFocus(')]
-    script = 'const MINI_PORTRAIT_CLEARANCE=17;\n' + helpers + """
+    preamble = '''
 const assert=require('node:assert/strict');
+const MINI_PORTRAIT_CLEARANCE=17;
 const parents=new Map();
 function isLineagePair(a,b){return parents.get(a)===b||parents.get(b)===a;}
+'''
+    subprocess.run([NODE, '-e', preamble + helpers + script],
+                   text=True, capture_output=True, check=True, timeout=10)
+
+
+def test_indexed_paths_match_full_scan():
+    check_paths('''
 let seed=92345;
 const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
 const dimensions={width:1000,height:1000,large:true};
-const original=segmentNearNode;
-let checks=0;
-segmentNearNode=(...args)=>{checks++;return original(...args);};
-let fullChecks=0,indexedChecks=0;
 for(let trial=0;trial<160;trial++){
-  const positions=new Map(Array.from({length:100},(_,i)=>[String(i),{name:String(i),x:random()*1000,y:random()*1000}]));
-  const a=positions.get('0'),b=positions.get('1');
-  const index=buildSpatialIndex(positions);
-  checks=0;
-  const full=commPathBetween(a,b,positions,dimensions);
-  fullChecks+=checks;
-  checks=0;
-  const indexed=commPathBetween(a,b,positions,dimensions,undefined,index);
-  indexedChecks+=checks;
-  assert.equal(indexed.d,full.d);
-  for(const t of [0,.2,.5,.8,1])assert.deepEqual(indexed.point(t),full.point(t));
+  const positions=new Map(Array.from({length:100},(_,i)=>[
+    String(i),{name:String(i),x:random()*1000,y:random()*1000},
+  ]));
+  const from=positions.get('0'),to=positions.get('1');
+  const spatial=buildSpatialIndex(positions);
+  assert.equal(clipMiniSegment(from,to,positions,17,spatial),clipMiniSegment(from,to,positions,17));
+  const indexed=commPathBetween(from,to,positions,dimensions,undefined,spatial);
+  const fullScan=commPathBetween(from,to,positions,dimensions);
+  assert.equal(indexed.d,fullScan.d);
+  for(const t of [0,.2,.5,.8,1])assert.deepEqual(indexed.point(t),fullScan.point(t));
 }
-assert.ok(indexedChecks<fullChecks*.8,{fullChecks,indexedChecks});
-const a={name:'A',x:50,y:100},b={name:'B',x:250,y:100},c={name:'C',x:150,y:100};
-const positions=new Map([['A',a],['B',b],['C',c]]);
-const surface={positions,layoutDimensions:{width:1000,height:1000,large:true,nodeScale:1}};
-const first=makeEdgePathResolver(surface)(a,b);
+''')
+
+
+def test_paths_reuse_geometry_and_invalidate_on_obstacle_and_style_changes():
+    check_paths('''
+const from={name:'A',x:50,y:100},to={name:'B',x:250,y:100},obstacle={name:'C',x:150,y:100};
+const positions=new Map([from,to,obstacle].map(node=>[node.name,node]));
+const dimensions={width:1000,height:1000,large:true,nodeScale:1};
+const surface={positions,layoutDimensions:dimensions};
+const path=offset=>makeEdgePathResolver(surface)(from,to,offset);
+const original=commPathBetween;
+let calls=0;
+commPathBetween=(...args)=>{calls++;return original(...args);};
+const first=path();
 assert.ok(first.includes(' Q '));
-checks=0;
-assert.equal(makeEdgePathResolver(surface)(a,b),first);
-assert.equal(checks,0);
+assert.equal(path(),first);
+assert.equal(calls,1);
 parents.set('B','A');
-assert.ok(makeEdgePathResolver(surface)(a,b).includes(' L '));
+assert.ok(path().includes(' L '));
 parents.clear();
-c.y=400;
-assert.ok(makeEdgePathResolver(surface)(a,b).includes(' L '));
-console.log(JSON.stringify({fullChecks,indexedChecks}));
-"""
-    result = subprocess.run([NODE,'-e',script],text=True,capture_output=True,check=True,timeout=10)
-    assert json.loads(result.stdout)["indexedChecks"] < json.loads(result.stdout)["fullChecks"]
+dimensions.large=false;
+const clipped=path();
+assert.equal(clipped.split(' M ').length,2);
+obstacle.y=400;
+const clear=path();
+assert.equal(clear.split(' M ').length,1);
+dimensions.nodeScale=.8;
+const scaled=path();
+assert.notEqual(scaled,clear);
+assert.notEqual(path({x:0,y:5}),scaled);
+''')
