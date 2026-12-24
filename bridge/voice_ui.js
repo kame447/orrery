@@ -357,9 +357,10 @@
   const HOLD_MS=6000;
   const draftPlace=()=>JSON.stringify([activeSession(),promptRecipientRevision,promptRecipients.names,captureComposerTarget()?.incarnation]);
 
+  const dictates=session=>!!(session?.ready&&session.finish&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
+    !session.confirming&&!session.preparing&&session.ws.readyState===WebSocket.OPEN);
   // Without new speech, Enter sends as fast as it always did.
-  const canHold=session=>!!(session?.ready&&session.finish&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
-    !session.confirming&&!session.preparing&&!promptBusy&&!promptFiles.pending&&session.ws.readyState===WebSocket.OPEN);
+  const canHold=session=>dictates(session)&&!promptBusy&&!promptFiles.pending;
 
   // The composer is shared. Its Enter must respect the original destination.
   // A reconnect does not change the recipient. Keep the stricter draftPlace
@@ -370,12 +371,20 @@
     if(live?.speechPlace)live.speechPlace=voicePlace();
     if(live?.heardAt)live.heardAt=voicePlace();
   }
+  // Words said to different agents can meet in one editor. No pane is right for
+  // all of them, so Enter waits until a click or an edit chooses one.
+  function keepPlace(draft,place){
+    if(!sendNow)return;
+    const now=promptRecipientRevision,prior=draft&&promptInput.spokenDraft;
+    promptInput.spokenDraft=prior?.revision!==now?place:
+      place.revision!==now||place.session===prior.session?prior:{session:undefined,revision:now};
+  }
   function holdPrompt(opts){
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    const place=(promptInput.value&&promptInput.spokenDraft)||session?.speechPlace;
-    if(opts.fromEnter&&place&&place.revision===promptRecipientRevision&&place.session!==activeSession()){
+    const elsewhere=place=>place&&place.revision===promptRecipientRevision&&place.session!==activeSession();
+    if(opts.fromEnter&&(elsewhere(promptInput.value&&promptInput.spokenDraft)||elsewhere(session?.speechPlace))){
       showToast('Not sent · Recipient changed',true);
       return true;
     }
@@ -421,15 +430,15 @@
   }
 
   // Words belong to the pane they were said at. The sound of typing, or of a
-  // click, is not speech.
+  // click, is not speech. An earlier prompt may still be on its way meanwhile.
   let used=-Infinity,voiced=0;
   function speechHeard(session,sound){
     // Which pane was in view is remembered from the first sound, even one
     // discounted below as typing: a short word right after a key is speech too.
     session.run=sound?(session.run??0)+1:0;
-    if(session.run>=3&&canHold(session))session.heardAt??=voicePlace();
+    if(session.run>=3&&dictates(session))session.heardAt??=voicePlace();
     voiced=sound&&performance.now()-used>1000?voiced+1:0;
-    if(voiced>=3&&!session.held&&canHold(session))session.speechPlace??=voicePlace();
+    if(voiced>=3&&!session.held&&dictates(session))session.speechPlace??=voicePlace();
   }
 
   function boundary(session,event,captured=false){
@@ -683,8 +692,8 @@
     if(!text)return;
     const draft=promptInput.value;
     promptInput.value=draft+(draft&&!/\s$/.test(draft)?' ':'')+text;
+    keepPlace(draft,{session:at,revision:promptRecipientRevision});
     promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-    if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||{session:at,revision:promptRecipientRevision};
     showToast('Not sent'+(name?' to '+OrreryDemo.mask(name):'')+' · Kept in the editor',true);
   }
 
@@ -1242,7 +1251,7 @@
     }else{
       promptInput.value=text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-      if(sendNow)promptInput.spokenDraft={session:session.target.session,revision:promptRecipientRevision};
+      keepPlace('',{session:session.target.session,revision:promptRecipientRevision});
     }
   }
 
@@ -1259,7 +1268,7 @@
       const {held,heardAt}=session;
       if(held&&heardAt&&!session.speechPlace&&heardAt.revision===held.recipient.revision&&heardAt.session!==held.recipient.session)
         dropHeld(session,'Recipient changed');
-      if(sendNow)promptInput.spokenDraft=(draft&&promptInput.spokenDraft)||session.held?.recipient||session.speechPlace||session.heardAt||voicePlace();
+      keepPlace(draft,session.held?.recipient||session.speechPlace||session.heardAt||voicePlace());
       session.speechPlace=session.heardAt=null;
       show(session,session.held?'Finishing':'Listening');
       return;
