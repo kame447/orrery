@@ -73,9 +73,9 @@
         heading.length+note.text.length+comment.length>desktopNoteBytesMax-bytes)return null;
       const h=heading?quoteField(heading):'',q=quoteField(note.text),c=quoteField(comment);
       const label='Note '+(index+1)+':';
-      if(!append('\n'+label+'\n'+(h?'Heading: '+h+'\n':'')+'Quote: '+q+'\nInstruction: '+c+'\n'))return null;
+      if(!append('\n'+label+'\n'+(h?'Heading: '+h+'\n':'')+'Quote: '+q+'\n'+(comment.trim()?'Instruction: '+c+'\n':'')))return null;
       if(inline!==null){
-        inline+=' | '+label+' '+(h?'Heading: '+h+' | ':'')+'Quote: '+q+' | Instruction: '+c;
+        inline+=' | '+label+' '+(h?'Heading: '+h+' | ':'')+'Quote: '+q+(comment.trim()?' | Instruction: '+c:'');
         if(size(inline)+replyBytes+(reply.length?replyMarker.length:0)>4096)inline=null;
       }
     }

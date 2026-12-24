@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from selecting import add_quote
 from test_conversation_inline_images import message, prepare
 from test_conversation_review_regressions import cockpit
 from test_voice_fold import VOICE_STUBS
@@ -50,6 +51,16 @@ def test_one_quote_with_a_pasted_reference_stays_one_quote():
     assert.equal(R.sections(block+block+'Pasted above'),null);
     assert.equal(R.sections(block+'Message:\nPlain reply'),null);
     assert.ok(R.matches(block+'Plain reply',block+'Plain reply'));
+    // A comment on a single quote is shown as its comment.
+    const noted=R.sections(block+'Comment on quote 1:\nWhy?\n\nMessage:\nGo ahead.');
+    assert.deepEqual([noted.quotes.map(q=>q.note),noted.message],[['Why?'],'Go ahead.']);
+    // Without a message the text ends at the last comment or quote.
+    const alone=block+'Comment on quote 1:\nWhy?',two=alone+'\n\n'+block.trimEnd();
+    for(const text of [alone,two]){
+      assert.deepEqual([R.sections(text).quotes[0].note,R.sections(text).message],['Why?','']);
+      assert.ok(R.matches(text,text+'\n'));assert.ok(!R.matches(text,text.replace('Why?','How?')));
+    }
+    assert.equal(R.sections(two).quotes.length,2);
     """)
 
 
@@ -57,7 +68,7 @@ def test_one_quote_with_a_pasted_reference_stays_one_quote():
 def reader(cockpit):
     js, wait, client = prepare(cockpit, [message('one', FIRST + '\n\n' + SECOND), message('two', THIRD)])
 
-    def quote(event, text):
+    def quote(event, text, note=''):
         # A real drag: the composer has the focus after the first quote.
         x, y, end_x, _ = js("""(()=>{const walk=document.createTreeWalker(
             document.querySelector('[data-event-id=%s] .conversation-text'),NodeFilter.SHOW_TEXT);
@@ -71,9 +82,7 @@ def reader(cockpit):
         for step in range(1, 9):
             mouse('mouseMoved', x + (end_x - x) * step / 8, 1)
         mouse('mouseReleased', end_x, 0)
-        wait("!document.querySelector('.conversation-selection-reply').hidden")
-        assert js('getSelection().toString()') == text
-        js("document.querySelector('.conversation-selection-reply').click()")
+        add_quote(js, wait, note)
 
     return js, wait, quote
 
@@ -87,13 +96,10 @@ def comment(js, index, text):
 
 
 def stage_three(js, wait, quote):
-    quote('one', FIRST)
-    assert js(NOTES + '.length') == 0   # one quote keeps today's card, without a comment box
+    quote('one', FIRST, 'How much per file?')
     quote('one', SECOND)
-    quote('two', THIRD)
+    quote('two', THIRD, 'Add this case.')
     assert js(NOTES + ".map(n=>n.querySelector('blockquote').textContent)") == [FIRST, SECOND, THIRD]
-    comment(js, 0, 'How much per file?')
-    comment(js, 2, 'Add this case.')
 
 
 def test_quotes_stack_and_leave_in_one_send(reader):
@@ -121,13 +127,70 @@ def test_a_refused_send_keeps_every_quote_and_comment(reader):
     assert js(NOTES + '.length') == 3
 
 
-def test_removing_quotes_returns_to_the_single_card_and_text(reader):
+NO_MESSAGE = SENT.removesuffix('\n\nMessage:\nGo ahead.')
+READY = "[promptSendBtn.disabled,promptSendBtn.hasAttribute('data-ready')]"
+SENDS = "packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)"
+
+
+@pytest.mark.parametrize('how', ['button', 'enter'])
+def test_comments_leave_without_a_message(reader, how):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js("packets.length=0;currentAgents[0].running=true;currentAgents[0].act_state='work';promptCard.refresh()")
+    # An agent at work gets the comments; the button does not turn into Stop.
+    assert js(READY) == [False, True] and js('promptSendBtn.title') != 'Stop agent (Esc)'
+    enter = "promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,repeat:%s}))"
+    if how == 'enter':
+        js(enter % 'true')   # still held from adding the last comment
+        assert js(SENDS) == [] and not js('promptBusy')
+    js('promptSendBtn.click()' if how == 'button' else enter % 'false')
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    assert js(SENDS) == [NO_MESSAGE]
+    wait('!readerReply.hasReference&&!promptBusy')
+    assert js(NOTES + '.length') == 0 and js("document.querySelectorAll('.conversation-quote-marks').length") == 0
+    # The bubble names each quote and its comment.
+    wait("document.querySelectorAll('.conversation-submission .conversation-reference-link').length===3")
+    assert js("[...document.querySelectorAll('.conversation-submission .conversation-reference-note')].map(n=>n.textContent)") == [
+        'How much per file?', 'Add this case.']
+
+
+def test_comments_refused_without_a_message_stay(reader):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js("""window.refusals=0;send=p=>{if(p.type==='submit-prompt')queueMicrotask(()=>{refusals++;
+      handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'refused'});});return true};promptSendBtn.click()""")
+    wait('refusals===1&&!promptBusy')
+    assert js(NOTES + ".map(n=>n.querySelector('textarea').value)") == ['How much per file?', '', 'Add this case.']
+    assert js(READY) == [False, True]
+
+
+def test_comments_alone_do_not_answer_a_question_in_the_terminal(reader):
+    js, wait, quote = reader
+    stage_three(js, wait, quote)
+    js("""packets.length=0;window.answers=[];readerApproval={...readerApproval,question:()=>({}),
+      answerDraft:(target,text)=>{answers.push(text);return Promise.resolve('accepted')}};promptSendBtn.click()""")
+    wait('!promptBusy')
+    assert js('answers') == [] and js(SENDS) == []
+    assert js(NOTES + ".map(n=>n.querySelector('textarea').value)") == ['How much per file?', '', 'Add this case.']
+
+
+@pytest.mark.parametrize('quotes', [0, 1, 2])
+def test_nothing_leaves_without_a_message_or_a_comment(reader, quotes):
+    js, wait, quote = reader
+    for event, text in [('one', FIRST), ('two', THIRD)][:quotes]:
+        quote(event, text)
+    js('packets.length=0')
+    assert js(READY) == [True, False]
+    js("sendPrompt({fromEnter:true});sendPrompt({fromSendButton:true})")
+    assert js(SENDS) == [] and not js('promptBusy') and js('readerReply.hasReference') == bool(quotes)
+
+
+def test_removing_quotes_returns_to_the_single_quote_text(reader):
     js, wait, quote = reader
     quote('one', FIRST)
     quote('two', THIRD)
     js(NOTES + "[0].querySelector('.conversation-reply-remove').click()")
-    assert js(NOTES + '.length') == 0
-    assert js("document.querySelector('.conversation-reply-quote').textContent") == THIRD
+    assert js(NOTES + ".map(n=>n.querySelector('.conversation-reply-chip').textContent)") == ['1 · ' + THIRD]
     assert js("readerReply.compose('Yes')") == (
         f'Reference: ReviewFixture · assistant · {AT}\nRecorded message: two\n> {THIRD}\n\nYes')
     # A comment already written is not thrown away with the other quote.
@@ -148,7 +211,7 @@ def test_limits_and_duplicates_keep_the_existing_quotes(reader):
     assert not js(add % ("'text'", "'x'.repeat(8192)"))
     # Nothing is cut silently: the person is told and the first quote is whole.
     assert 'exceed 8,192 characters' in js('toastEl.textContent')
-    assert js("document.querySelector('.conversation-reply-quote').textContent") == FIRST
+    assert js(NOTES + ".map(n=>n.querySelector('blockquote').textContent)") == [FIRST]
     for index in range(7):
         assert js(add % ("'text'", json.dumps(f'Passage {index}')))
     assert not js(add % ("'text'", "'One too many'"))
