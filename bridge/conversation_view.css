@@ -406,26 +406,28 @@ html[data-pdf-edit-chat-left]{
 .conversation-activity[data-state="work"] .conversation-activity-copy{margin-inline-start:0}
 .conversation-activity[data-state="work"] .conversation-activity-label{color:var(--ink-dim)}
 /* A band of light crosses the word every 1.4s. Moving a background repaints the text and makes
-   WebKit recalculate the page's layers on every frame, so two copies of the word, one dim and one
-   bright, show through opposite masks. The masks move across on the GPU and the copies move back by
-   the same amount, staying on the word. Added together they make one
-   gradient from dim to bright. Whole-pixel widths keep the moving copies sharp;
-   the plain width keeps the word visible where round() cannot mix units (Safari before 17.2). */
-.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;isolation:isolate;color:var(--ink-dim)}
+   WebKit recalculate the page's layers on every frame, so a bright copy of the word shows through
+   a mask shaped like the band. The mask moves across on the GPU and the copy moves back by the same
+   amount, staying on the word. The dim word stays in place below; the copy carries the panel's
+   colour, so it covers the dim word instead of thickening it. Whole-pixel widths keep the moving
+   copy sharp; the plain width keeps it visible where round() cannot mix units (Safari before 17.2).
+   WebKit starts the two movements a little apart. When a frame falls between their restarts, the
+   copy is outside its window for that frame, so a round ends while the band is off the word. */
+.conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label,.conversation-steps-heading.is-working{position:relative;color:var(--ink-dim)}
 .conversation-activity:not([hidden])[data-state="work"] .conversation-activity-label{display:inline-block;overflow:visible}
-.working-light{display:none;position:absolute;inset:0 auto 0 0;width:400%;width:round(up,400%,8px);pointer-events:none;
+.working-light{display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.working-band{position:absolute;inset:0 auto 0 0;width:400%;width:round(up,400%,8px);
+  --working-mask:linear-gradient(90deg,rgb(0 0 0/.1667),transparent 5%,transparent 45%,#000 75%,rgb(0 0 0/.1667));
   -webkit-mask:var(--working-mask) 0 0/50% 100%;mask:var(--working-mask) 0 0/50% 100%;
   will-change:transform;animation:conversation-working-light 1.4s linear infinite}
-.working-light>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;will-change:transform;animation:conversation-working-word 1.4s linear infinite}
-.working-light>span::before{content:attr(data-text)}
-.working-light.is-dim{--working-mask:linear-gradient(90deg,#000 20%,transparent 50%,#000 80%);color:var(--ink-dim)}
-.working-light.is-bright{--working-mask:linear-gradient(90deg,transparent 20%,#000 50%,transparent 80%);color:var(--ink);mix-blend-mode:plus-lighter}
+.working-band>span{position:absolute;inset:0 auto 0 50%;width:25%;overflow:hidden;text-overflow:ellipsis;background:var(--panel);color:var(--ink);
+  will-change:transform;animation:conversation-working-word 1.4s linear infinite}
+.working-band>span::before{content:attr(data-text)}
 @keyframes conversation-working-light{from{transform:translateX(-50%)}to{transform:translateX(0)}}
 @keyframes conversation-working-word{from{transform:translateX(0)}to{transform:translateX(-200%)}}
-.conversation-activity.activity-paused .working-light,.conversation-activity.activity-paused .working-light>span{animation-play-state:paused}
+.conversation-activity.activity-paused .working-light span{animation-play-state:paused}
 @media(prefers-reduced-motion:no-preference){
   :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-light{display:block}
-  :is(.conversation-activity:not([hidden])[data-state="work"],.conversation-steps-heading.is-working) .working-text{color:transparent}
 }
 .conversation-broadcast{color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13) var(--rail-sans);white-space:nowrap;text-align:right}
 .conversation-submission{max-width:min(84%,70ch);margin:0 0 24px auto}

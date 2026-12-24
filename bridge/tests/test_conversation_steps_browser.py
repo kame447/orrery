@@ -272,7 +272,7 @@ def test_codex_unmatched_tools_remain_in_existing_group(cockpit, unknown):
 def test_hidden_reader_pauses_working_shimmer_and_elapsed_timer(cockpit):
     rows=events('codex')+[project(native('ImageView',ident='image',path='/fixture/a.png'),11)]
     js,wait,client=prepare(cockpit,'codex',rows=rows)
-    motion=lambda key:js(f"(()=>{{const light=document.querySelector('.conversation-steps-heading .working-light');return [light,light.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
+    motion=lambda key:js(f"(()=>{{const band=document.querySelector('.conversation-steps-heading .working-band');return [band,band.firstElementChild].map(e=>getComputedStyle(e).{key})}})()")
     assert motion('animationName')==['conversation-working-light','conversation-working-word']
     js("""Object.defineProperty(document,'hidden',{configurable:true,value:true});
       document.dispatchEvent(new Event('visibilitychange'));""")
