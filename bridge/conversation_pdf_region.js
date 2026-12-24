@@ -63,8 +63,15 @@
          info.getUint32(16)!==value.width||info.getUint32(20)!==value.height)return null;
       const pages=Number.isInteger(value.pages)&&value.pages>=page&&value.pages<=9999?value.pages:null;
       return {blob:new root.Blob([bytes],{type:'image/png'}),page,width:value.width,height:value.height,version:value.pdf_version,
-        pages,lines:pages===null?[]:textLines(value.lines)};
+        pages,lines:pages===null?[]:textLines(value.lines),links:pages===null?[]:linksOf(value.links,pages)};
     }catch(_){return null;}
+  }
+  // Links lead to a web page or to a place in the same PDF; anything else is not one.
+  function linksOf(value,pages){
+    return (Array.isArray(value)?value:[]).slice(0,500).filter(link=>
+      Array.isArray(link?.box)&&link.box.length===4&&link.box.every(n=>Number.isInteger(n)&&n>=0&&n<=SCALE)&&
+      (typeof link.url==='string'?/^https?:\/\/[^\s]+$/iu.test(link.url)&&link.url.length<=2048:
+        Number.isInteger(link.page)&&link.page>=1&&link.page<=pages&&Number.isInteger(link.y)&&link.y>=0&&link.y<=SCALE));
   }
   const blank=char=>/[\s\p{Cc}]/u.test(char);
   const wide=char=>char>='\u2e80';
@@ -214,7 +221,7 @@
     return {left,top};
   }
   /* `fill` shows every page in the Edit view; otherwise the button opens the pages below the form. */
-  function mount({form,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,readerMissing=()=>false,fill=false,draftKey=null,location=null}={}){
+  function mount({form,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,readerMissing=()=>false,fill=false,draftKey=null,location=null,openUrl=null}={}){
     if(regionSendReady!==true||!form?.ownerDocument||typeof source?.pathRequest!=='function'||
        typeof getPage!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
     const grant=grantOf(note);
@@ -615,6 +622,7 @@
     }
     sheet.onpointerdown=event=>{
       if(saving||!scope.current()||drag||event.button!==0||event.isPrimary===false)return;
+      following++;
       const view=viewAt(event);
       if(!view?.page)return;
       if(pending()&&!selected.lost){event.preventDefault();status.textContent=pendingNoteNotice;return;}
@@ -649,8 +657,32 @@
       }
       drag.boxes=drag.value?.boxes||[];paint();
     }
+    // Links work while the pages are open for notes. While reading aloud, a click
+    // chooses the sentence to read from instead.
+    function linkAt(view,event){
+      if(!fill||reader||!view?.page)return null;
+      const at=point(rectOf(view.node),event.clientX,event.clientY);
+      return at&&view.page.links.find(({box})=>at[0]>=box[0]&&at[0]<=box[2]&&at[1]>=box[1]&&at[1]<=box[3])||null;
+    }
+    // The file may have been saved again since this page was drawn; its old links are
+    // not followed then. Any later press on the pages takes the place of this one.
+    let following=0;
+    async function openLink(link){
+      const turn=serial,own=++following,current=()=>active(turn)&&own===following&&!reader;
+      const ok=await verify(scope,scope.version,current,request?.signal);
+      if(!current())return;
+      if(!ok){status.textContent='The PDF version changed or could not be checked. Reopen it before following a link.';return;}
+      if(link.url){openUrl?.(link.url);return;}
+      const view=pageViews.find(item=>item.number===link.page);
+      if(view)scroller.scrollTop=view.node.offsetTop+view.node.offsetHeight*link.y/SCALE-12;else goTo(link.page);
+    }
     sheet.onpointermove=event=>{
-      if(fill&&!drag){const view=viewAt(event);sheet.style.cursor=view&&onText(view,event)?'text':'crosshair';}
+      if(fill&&!drag){
+        const view=viewAt(event),link=linkAt(view,event);
+        sheet.style.cursor=link?'pointer':view&&onText(view,event)?'text':'crosshair';
+        const title=link?link.url||'Go to page '+link.page:'';
+        if(sheet.title!==title)sheet.title=title;
+      }
       if(drag?.id!==event.pointerId)return;
       const r=scroller.getBoundingClientRect(),edge=28;
       if(event.clientY<r.top+edge)scroller.scrollTop-=14;else if(event.clientY>r.bottom-edge)scroller.scrollTop+=14;
@@ -663,7 +695,11 @@
       const click=Math.hypot(event.clientX-x,event.clientY-y)<4;
       drag=null;selected=click?null:value;paint();add.disabled=!selected;
       if(click&&reader&&!boxed&&!closing)clicked(view,event);
-      if(!selected){if(lost)reopen(lost);return;}
+      if(!selected){
+        const link=click&&!closing&&!lost&&linkAt(view,event);
+        if(lost)reopen(lost);else if(link)openLink(link);
+        return;
+      }
       if(lost)selected={...selected,replaces:lost.replaces};
       openPopup();
       if(lost){comment.value=lost.text;fitComment();status.textContent=hintText();}

@@ -1201,7 +1201,7 @@
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
     },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
-      capturePdfEditOwner,pdfSpeech,conversationKey:()=>contextKey,
+      capturePdfEditOwner,pdfSpeech,openPdfUrl:openExternalUrl,conversationKey:()=>contextKey,
       canStagePdfRegions:()=>canStagePdfRegions(agent),
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
       onDocumentReference:onReference?(value,clearSelection,options)=>{
