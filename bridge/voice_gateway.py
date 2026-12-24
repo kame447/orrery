@@ -546,7 +546,8 @@ class Gateway:
             elif relay_url:
                 await voice_peer.relay(ws, relay_url)
             else:
-                model_choice = request.query.get("model", "auto")
+                import voice_profiles
+                model_choice = request.query.get("model", "auto") if voice_profiles.KANARIA_OFFERED else "whisper"
                 explicit_lang = request.query.get("language")
                 lang_choice = explicit_lang if explicit_lang is not None else "auto"
                 kwargs = {}
