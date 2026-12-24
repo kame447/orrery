@@ -158,6 +158,8 @@ def test_the_pencil_and_reading_hide_the_list_and_the_diagram_until_closed(pdf_e
     js, wait, client, drag, at = pdf_edit
     client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
     voiced(js, wait)
+    # The diagram is drawn again a moment after the window changes size.
+    wait("Math.round(document.querySelector('#orrery').getBoundingClientRect().width)===document.querySelector('#miniGraphViewport').clientWidth")
     before = js(LAYOUT)
     assert before['roster'][1] > 0 and before['mail'][1] > 0
     js(f"{NOTES_KEY}.click()")

@@ -78,7 +78,7 @@ from usage_probe import (
 )
 from conversation_history import (HistoryUnavailable, UnchangedPolls, bound_agent, bound_signature, conversation_binding, open_reader)
 from conversation_mail import received as recorded_mail
-from conversation_preview import (RecordedDesktopPdfOrigin, ReferenceStore, PreviewUnavailable,
+from conversation_preview import (LinkedDesktopPdfOrigin, RecordedDesktopPdfOrigin, ReferenceStore, PreviewUnavailable,
                                   clicked_path, location_of, media_signature, open_file)
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
@@ -3682,6 +3682,14 @@ async def conversation_reference(request: web.Request, *, reveal: bool = False) 
         if reveal:
             if request.query:raise PreviewUnavailable('invalid_query')
             payload=await request.json()
+            if isinstance(payload,dict) and set(payload)=={'note'}:
+                note=payload['note']
+                if not _names_linked_pdf(note) or not local_recorded_pdf_request(request):
+                    raise PreviewUnavailable('invalid_query')
+                path=await asyncio.to_thread(request.app[CONVERSATION_REFERENCES_KEY].linked_pdf_path,
+                                             note['document'],note['target'],wiki=note['wiki'])
+                await asyncio.to_thread(reveal_in_finder,path)
+                return web.json_response({'ok':True},headers=headers)
             if (not isinstance(payload,dict) or set(payload) not in ({'ref'},{'ref','html'})
                     or payload.get('html',True) is not True):raise PreviewUnavailable('invalid_query')
             ref=payload['ref']
@@ -3908,6 +3916,11 @@ async def preview_markdown_media(request: web.Request) -> web.StreamResponse:
                 if not local_recorded_pdf_request(request):raise PreviewUnavailable('reference_expired')
                 row=await conversation_bound_row(request,grant.origin.owner[0])
                 await asyncio.to_thread(grant.origin.verify,row)
+                if store.media_context(token) is not grant:raise PreviewUnavailable('reference_expired')
+                observed=_paper_iframe_media_witness(request,token,grant)
+            elif isinstance(grant.origin,LinkedDesktopPdfOrigin):
+                if not local_recorded_pdf_request(request):raise PreviewUnavailable('reference_expired')
+                await asyncio.to_thread(store.verify_linked_pdf,grant,listed=False)
                 if store.media_context(token) is not grant:raise PreviewUnavailable('reference_expired')
                 observed=_paper_iframe_media_witness(request,token,grant)
             elif grant.origin is not None:
@@ -7075,14 +7088,25 @@ _PAPER_WS = frozenset(('paper-view-open', 'paper-view-close', 'paper-lease-regis
 _PAPER_CONTROL_KEY = web.AppKey('private_paper_control')
 
 
+def _names_linked_pdf(note):
+    """A link of a note that is open: the note's own token and the target as it is written there."""
+    return (isinstance(note, dict) and set(note) == {'document','target','wiki'} and type(note['wiki']) is bool
+            and isinstance(note['target'], str) and 0 < len(note['target']) <= 2000
+            and isinstance(note['document'], str) and bool(re.fullmatch(r'[A-Za-z0-9_-]{32}', note['document'])))
+
+
 def _paper_view_request(payload):
-    return bool(set(payload) == {'type','requestId','ref'} and payload['type'] == 'paper-view-open'
-                and isinstance(payload['requestId'], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', payload['requestId'])
-                and isinstance(payload['ref'], str) and re.fullmatch(r'[A-Za-z0-9_-]{32}', payload['ref']))
+    """A PDF of the conversation (`ref`), or one that an open note links to (`note`)."""
+    if (set(payload) not in ({'type','requestId','ref'}, {'type','requestId','note'})
+            or payload['type'] != 'paper-view-open' or not isinstance(payload['requestId'], str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', payload['requestId'])):
+        return False
+    if 'ref' in payload:
+        return isinstance(payload['ref'], str) and bool(re.fullmatch(r'[A-Za-z0-9_-]{32}', payload['ref']))
+    return _names_linked_pdf(payload['note'])
 
 
 async def _paper_ws_action(request, peer, payload, scope, actions=None):
-    from conversation_preview import RecordedDesktopPdfOrigin
     from paper_reader_source import _VerifiedMainPdfView
 
     pid = payload.get('requestId')
@@ -7105,18 +7129,22 @@ async def _paper_ws_action(request, peer, payload, scope, actions=None):
             await control.close(peer)
             if not live() or scope['open_id'] != pid:
                 raise PreviewUnavailable('reference_expired')
-            # Resolve the same recorded preview; no earlier media token can open a slot.
-            preview = await _resolve_conversation_reference(request,payload['ref'])
+            store = request.app[CONVERSATION_REFERENCES_KEY]
+            note = payload.get('note')
+            # Resolve the same preview again; no earlier media token can open a slot.
+            if note is None:
+                preview = await _resolve_conversation_reference(request,payload['ref'])
+            else:
+                preview = await asyncio.to_thread(store.grant_linked_pdf, note['document'], note['target'], wiki=note['wiki'])
             media = preview.get('media')
             if (not live() or scope['open_id'] != pid or preview.get('kind') != 'pdf'
                     or preview.get('mime') != 'application/pdf' or not isinstance(media, str)
                     or not re.fullmatch(r'[A-Za-z0-9_-]{32}', media)):
                 raise PreviewUnavailable('reference_expired')
-            store = request.app[CONVERSATION_REFERENCES_KEY]
             grant = store.media_context(media)
-            if type(grant.origin) is not RecordedDesktopPdfOrigin:
+            if type(grant.origin) is not (RecordedDesktopPdfOrigin if note is None else LinkedDesktopPdfOrigin):
                 raise PreviewUnavailable('reference_expired')
-            view = _VerifiedMainPdfView(media, grant.origin.owner, live, lambda: scope['open_id'] == pid)
+            view = _VerifiedMainPdfView(media, grant.origin.owner if note is None else None, live, lambda: scope['open_id'] == pid)
             ticket = await _publish_main_reader_paper_view(
                 request, peer=peer, mounted=view, publish=lambda source: control.publish(peer, source),
                 withdraw=lambda gone: asyncio.create_task(control.close(peer, gone)),

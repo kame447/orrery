@@ -14,11 +14,11 @@
     quoteFile=()=>{},
     canStagePdfRegions=()=>false}){
     // sourceView: this reader's last Markdown/Source choice for .md previews.
-    let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null;
+    let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null,pdfFull=null;
     let pdfEditView=null,pdfReading=null,releasePdfPages=null,noticeTimer=0;
     let linkRequest=null,nativePreview=null,pdfRegionPicker=null,disposePdfSpeech=null;
     let pendingPdfSpeech=null;
-    // notePlace: the open note and where it is scrolled. A picture opened from it closes back to it.
+    // notePlace: the open note and where it is scrolled. A picture, or a PDF in full screen, opened inside it closes back to it.
     let notePlace=null,pictureOpen=false;
     const noteHistory=[],documentView=root.OrreryConversationDocument;
     const create=(tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;};
@@ -63,8 +63,11 @@
     const panel=host.closest('.conversation-panel'),scroll=panel.querySelector('.conversation-scroll');
     host.addEventListener('keydown',event=>{
       if(event.key!=='Escape'||event.defaultPrevented||!selected)return;
-      event.preventDefault();event.stopPropagation();dismiss();
+      event.preventDefault();event.stopPropagation();closeView();
     });
+    // The browser itself can close full screen, as on Escape with nothing in it focused.
+    // This event comes a little later, when full screen may already be open again.
+    host.addEventListener('toggle',event=>{if(pdfFull&&event.newState==='closed'&&!host.matches(':popover-open'))closeView();});
     if(openExternalUrl){
       const activate=event=>{
         if(event.defaultPrevented||event.type==='auxclick'&&event.button!==1)return;
@@ -199,6 +202,49 @@
     function closePdfFullscreen(){
       const dialog=pdfDialog;
       if(dialog){pdfDialog=null;dialog.close();dialog.remove();}
+      const full=pdfFull;if(!full)return;
+      changePdfView(full.viewer,()=>{
+        pdfFull=null;full.copy?.remove();
+        resizePdf(()=>{host.classList.remove('conversation-pdf-full');host.removeAttribute('popover');});
+      });
+      for(const node of full.inerted)node.inert=false;
+      full.closeButton.title='Close preview';full.closeButton.setAttribute('aria-label','Close preview');
+      full.key.setAttribute('aria-pressed','false');
+    }
+    const resizePdf=change=>{if(pdfRegionPicker)pdfRegionPicker.keepPlace(change);else change();};
+    /* The browser's own PDF view keeps the scale it was opened with. Behind the pages and
+       full screen it therefore keeps its size, and full screen shows a copy opened at its own. */
+    function changePdfView(viewer,change){
+      const {style}=viewer;
+      if(!style.width&&viewer.offsetWidth){style.width=viewer.offsetWidth+'px';style.height=viewer.offsetHeight+'px';}
+      change();
+      if(host.hasAttribute('data-pdf-pages'))return;
+      if(!pdfFull)style.width=style.height='';
+      else if(!pdfFull.copy){
+        const copy=pdfFull.copy=documentView.mediaElement('pdf',viewer.title);
+        copy.classList.add('conversation-pdf-copy');copy.src=viewer.src;viewer.after(copy);
+      }
+    }
+    function leavePdfFullscreen(){
+      const key=pdfFull?.key;if(!key)return false;
+      closePdfFullscreen();key.focus({preventScroll:true});return true;
+    }
+    function closeView(){if(pictureOpen||!leavePdfFullscreen())dismiss();}
+    /* Notes and reading aloud keep working in full screen because it is this same
+       preview, lifted over the window; the PDF in it is not moved or loaded again. */
+    function togglePdfFullscreen(viewer,name,actions,closeButton){
+      if(leavePdfFullscreen())return;
+      if(!actions.querySelector(':scope > :is(.conversation-preview-add-pdf-note,.conversation-preview-pdf-speech,.conversation-preview-pdf-speech-wait)')||
+         typeof host.showPopover!=='function'){openPdfFullscreen(viewer,name);return;}
+      const key=actions.querySelector(':scope > .conversation-preview-fullscreen'),inerted=[];
+      changePdfView(viewer,()=>{
+        resizePdf(()=>{host.classList.add('conversation-pdf-full');host.setAttribute('popover','auto');host.showPopover();});
+        pdfFull={viewer,key,closeButton,inerted};
+      });
+      for(let node=host;node!==document.body&&node.parentElement;node=node.parentElement)
+        for(const other of node.parentElement.children)if(other!==node&&!other.inert){other.inert=true;inerted.push(other);}
+      closeButton.title='Close full screen';closeButton.setAttribute('aria-label','Close full screen');
+      key.setAttribute('aria-pressed','true');closeButton.focus({preventScroll:true});
     }
     function openPdfFullscreen(sourceFrame,name){
       if(pdfDialog||!sourceFrame.hasAttribute('src'))return;
@@ -213,6 +259,14 @@
       dialog.addEventListener('close',()=>{dialog.remove();if(pdfDialog===dialog)pdfDialog=null;},{once:true});
       dialog.showModal();
     }
+    // Full screen for a PDF inside a note is the PDF opened as from a link there, with the same keys.
+    function openEmbeddedPdf(frame,embed){
+      const place=notePlace?.();
+      // A path from the root is no link the server opens. Its PDF is only shown.
+      if(!place||canStagePdfRegions()!==true||!embed.wiki&&/^~?\//.test(embed.target)){openPdfFullscreen(frame,embed.alt);return;}
+      void open({label:embed.target,via:place.ref,from:place.data.document_path,note:{document:embed.document,target:embed.target,wiki:embed.wiki}},
+        {picture:place,full:true,record:place.record,heading:embed.page?'page='+embed.page:''});
+    }
     async function resolveWikiLinks(doc,documentId,follow){
       const controller=new AbortController();linkRequest=controller;
       try{
@@ -226,7 +280,7 @@
       const media=documentView.mediaElement(embed.kind,embed.alt);entry.image=media;
       if(embed.kind==='pdf'){
         node.classList.add('conversation-markdown-embed-pdf');
-        entry.expand=iconButton('conversation-markdown-expand','fullscreen','Full screen PDF',()=>openPdfFullscreen(entry.image,embed.alt));
+        entry.expand=iconButton('conversation-markdown-expand','fullscreen','Full screen PDF',()=>openEmbeddedPdf(entry.image,embed));
         entry.expand.hidden=true;node.append(entry.expand);
       }else if(embed.kind==='image'){
         media.tabIndex=0;media.setAttribute('role','button');media.title='Open image preview';
@@ -500,32 +554,28 @@
       if(!host.classList.contains('conversation-preview-pdf'))close();
     }
     function rememberNote(place){noteHistory.push(place);if(noteHistory.length>32)noteHistory.shift();}
-    function previousNote(){const entry=noteHistory.pop();if(entry)open(entry.ref,{saved:entry});}
+    function previousNote(){const entry=noteHistory.pop();if(entry)open(entry.ref,{saved:entry,record:entry.record});}
     function dismiss(){
       if(noteHistory.length&&(pictureOpen||current)){closeLightbox(false);return previousNote();}
       close();(returnFocus?.()||scroll)?.focus({preventScroll:true});
     }
-    function parsePdfQuotePaste(value,target,parse,maxLength){
-      if(typeof value!=='string'||!value.startsWith('> '))return null;
-      const line=value.replace(/\r\n/g,'\n').replace(/\n$/u,'');
-      const block=line.lastIndexOf('\n\n[[');
-      const split=block<0?line.lastIndexOf(' [['):block;
-      if(split<3||!line.endsWith(']]'))return null;
-      const text=line.slice(2,split),link=line.slice(split+(block<0?1:2));
-      if(/[\r\n\u2028\u2029]/u.test(text+link)||text.length>maxLength||!text.trim()||new TextEncoder().encode(text).length>maxLength)return null;
-      const anchor=parse(link,target);
-      return anchor?.selectionOmitted?{page:anchor.page,text}:null;
-    }
-
     function recordedFixedPdf(ref,data,mediaToken,media){
       if(ref.note||ref.media||ref.path||typeof ref.id!=='string'||!/^[A-Za-z0-9_-]{32}$/u.test(ref.id)||
          !fixedRecordedPdfMedia(mediaToken,media)||typeof data.label!=='string'||
          !/^[^/\\\x00-\x1f\x7f]{1,155}\.pdf$/iu.test(data.label))return null;
-      return Object.freeze({media:mediaToken,label:data.label,url:media.url});
+      return Object.freeze({note:{media:mediaToken},label:data.label,path:data.label,url:media.url,page:1,location:null});
+    }
+    // A PDF that the open note points to. Its pages are asked for by note and link,
+    // so every page is resolved and checked again as the viewer itself is.
+    function linkedPdf(ref,data,media,heading){
+      if(!ref.note?.document||typeof ref.note.target!=='string')return null;
+      const page=/^page=([1-9]\d{0,3})$/u.exec(heading)?.[1];
+      return Object.freeze({note:ref.note,label:data.label||ref.label,path:ref.note.target,url:media.url,
+        page:Number(page||1),location:data.location??null});
     }
     /* Edit shows the saved PDF's pages beside the conversation. Selecting text or
        drawing an area adds a quote with its comment to the existing reply box. */
-    function attachRecordedPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton){
+    function attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton){
       if(!onDocumentReference||!canAddDocumentNotes())return;
       const documentToken=draftKey&&root.OrreryPdfRegionNote?.documentToken?.(draftKey)||Symbol('recorded-pdf-view');
       const current=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
@@ -535,7 +585,7 @@
       const region=root.OrreryPdfRegionNote;let ownerCurrent=null;
       const regionCurrent=()=>typeof ownerCurrent==='function'&&ownerCurrent()===true&&current();
       const page=create('input','conversation-reply-edit');
-      page.type='number';page.min='1';page.max='9999';page.step='1';page.value='1';
+      page.type='number';page.min='1';page.max='9999';page.step='1';page.value=String(fixed.page);
       page.setAttribute('aria-label','PDF page');page.title='Go to page';
       const count=create('span','conversation-pdf-page-count',''),pager=create('div','conversation-pdf-region-pageno');
       pager.append(page,count);
@@ -547,20 +597,22 @@
         ownerCurrent=capturePdfEditOwner?.();
         if(canStagePdfRegions()!==true||typeof region?.mount!=='function'||!regionCurrent()){form.replaceChildren(unavailable);return;}
         form.replaceChildren();
-        controller=pdfRegionPicker=region.mount({form,source,note:{media:fixed.media},pager,draftKey,
+        controller=pdfRegionPicker=region.mount({form,source,note:fixed.note,pager,draftKey,location:fixed.location,
           referenceLabel:fixed.label,getPage:wanted,fill:true,openUrl:openPdfUrl,
           onPage:number=>{if(document.activeElement!==page)page.value=String(number);},
           onPages:number=>{count.textContent='/ '+number;},
           isCurrent:regionCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
-          stage:value=>onDocumentReference({...value,path:fixed.label,documentToken},()=>{},
+          stage:value=>onDocumentReference({...value,path:fixed.path,documentToken},()=>{},
             {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):regionCurrent})});
       }
       page.addEventListener('change',()=>controller?.goTo(wanted()));
       function toggle(open=form.hidden){
         if(!current())return null;
-        form.hidden=!open;
-        host.toggleAttribute('data-pdf-pages',open);
-        host.classList.toggle('conversation-preview-document',form.hidden);
+        changePdfView(viewer,()=>{
+          form.hidden=!open;
+          host.toggleAttribute('data-pdf-pages',open);
+          host.classList.toggle('conversation-preview-document',form.hidden&&!fixed.note.document);
+        });
         edit.setAttribute('aria-pressed',String(!form.hidden&&!pdfReading));
         if(form.hidden){readingPages=false;controller?.hide();return null;}
         if(!controller)prepare();
@@ -583,71 +635,13 @@
       edit.setAttribute('aria-pressed','false');
       for(const type of ['pointerdown','mousedown','keydown','keyup'])
         form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
-      host.classList.add('conversation-preview-document');
+      // A PDF opened from a note stays beside the conversation, as before.
+      if(!fixed.note.document)host.classList.add('conversation-preview-document');
       body.insertBefore(form,viewer);actions.insertBefore(edit,closeButton);
       // A note's chip above the reply box opens these pages.
       if(draftKey)releasePdfPages=region?.showsPages?.(draftKey,()=>current()?toggle(true)?.show():null)??null;
       // A note left unfinished on this PDF is shown again.
       if(region?.hasDraft?.(draftKey))toggle(true);
-    }
-
-    function attachPdfNote(ref,draftKey,location,token,viewer,body,actions,closeButton){
-      const target=ref.note?.target,parse=root.OrreryDocumentQuote?.parsePdfNoteAnchor;
-      if(!onDocumentReference||!canAddDocumentNotes()||!ref.note?.document||
-        ref.note.wiki===false||!parse?.('1',target))return;
-      const documentToken=draftKey&&root.OrreryPdfRegionNote?.documentToken?.(draftKey)||Symbol('pdf-note-view'),
-        resource=viewer.src.split('#',1)[0];
-      const viewerCurrent=()=>token===generation&&nativePreview===viewer&&viewer.isConnected&&
-        viewer.hasAttribute('src')&&viewer.src.split('#',1)[0]===resource&&
-        !host.hidden&&visible&&canAddDocumentNotes();
-      const form=create('section','conversation-preview-notice');
-      form.setAttribute('aria-label','Add a note to this PDF');form.hidden=true;
-      const link=create('textarea','conversation-reply-edit');
-      link.setAttribute('aria-label','PDF page number or Obsidian link');link.rows=1;link.maxLength=2048;
-      link.placeholder='Page number or Obsidian link';
-      const quote=create('textarea','conversation-reply-edit');
-      quote.setAttribute('aria-label','PDF quote');quote.rows=2;quote.maxLength=4096;
-      quote.placeholder='Paste the text to revise';
-      const pasteQuote=event=>{
-        if(event.defaultPrevented||!event.cancelable||form.hidden||!viewerCurrent()||link.value||quote.value)return;
-        const pasted=parsePdfQuotePaste(event.clipboardData?.getData('text/plain'),target,parse,quote.maxLength);
-        if(!pasted)return;
-        event.preventDefault();
-        link.value=String(pasted.page);quote.value=pasted.text;
-      };
-      link.addEventListener('paste',pasteQuote);quote.addEventListener('paste',pasteQuote);
-      const hint=create('p','', 'Paste an Obsidian quote, or enter a page and paste text. Add stages a note; it does not send it. The TeX location is not verified.');
-      const status=create('p','');status.setAttribute('role','status');
-      const show=iconButton('conversation-preview-add-pdf-note','reply','Add PDF note',()=>{
-        if(!viewerCurrent())return;
-        form.hidden=!form.hidden;show.setAttribute('aria-expanded',String(!form.hidden));
-        if(!form.hidden)link.focus({preventScroll:true});
-        else pdfRegionPicker?.dismiss();
-      });
-      show.setAttribute('aria-expanded','false');
-      for(const type of ['pointerdown','mousedown','keydown','keyup'])
-        form.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
-      const add=button('conversation-preview-add-pdf-note-button','Add to this PDF',()=>{
-        if(!viewerCurrent()){status.textContent='The PDF or conversation changed. Reopen the PDF and try again.';return;}
-        const anchor=parse(link.value,target);
-        const text=quote.value;
-        if(!anchor||!text.trim()){status.textContent='Enter a page or a link matching this PDF, and paste a quote.';return;}
-        const heading='PDF page hint '+anchor.page+' · TeX location unverified';
-        if(onDocumentReference({path:target,heading,text,documentToken},()=>{},
-          {append:true,pdfViewIsCurrent:viewerCurrent})!==true){status.textContent='';return;}
-        link.value=quote.value='';
-        status.textContent=(anchor.selectionOmitted?'Selection offsets were not saved. ':'Added. ')+
-          'Write the instruction in the document note next to the send box.';
-      });
-      form.append(link,quote,hint,add,status);
-      const region=root.OrreryPdfRegionNote;
-      if(canStagePdfRegions()===true&&typeof region?.mount==='function')
-        pdfRegionPicker=region.mount({form,source,note:ref.note,draftKey,location,getPage:()=>parse(link.value,target)?.page,
-          isCurrent:viewerCurrent,regionSendReady:true,readerMissing:()=>pdfSpeech?.missing===true,
-          stage:value=>onDocumentReference({...value,path:target,documentToken},()=>{},
-            {append:true,pdfViewIsCurrent:draftKey?()=>region.openFor(draftKey):viewerCurrent})});
-      body.insertBefore(form,viewer);actions.insertBefore(show,closeButton);
-      if(pdfRegionPicker&&region.hasDraft(draftKey)){show.click();void pdfRegionPicker.show();}
     }
 
     // The adapter is intentionally absent by default. leaseForView is a pure
@@ -676,8 +670,9 @@
         const {opening}=preparation;let attached=false;
         busy=true;tell('Read aloud is getting ready.');
         const view=await preparation.view;
-        if(view&&live()&&viewer.getAttribute('src').split('#',1)[0]===recordedPdfUrl(view.preview.media)){
-          attached=await attachPdfSpeech(token,viewer,body,actions,closeButton,recordedPdfUrl(media),view,own,()=>opening.abort(),resumed?.page)
+        const readable=view&&recordedPdfUrl(view.preview.media);
+        if(view&&live()&&viewer.getAttribute('src').split('#',1)[0]===readable){
+          attached=await attachPdfSpeech(token,viewer,body,actions,closeButton,readable,view,own,()=>opening.abort(),resumed?.page)
             .catch(()=>false);
           if(pendingPdfSpeech===opening)pendingPdfSpeech=null;
         }else if(view&&live()){
@@ -707,8 +702,9 @@
         const {opening,view}=late;
         busy=true;tell('Read aloud is getting ready.');
         // Each grant is refused once its file is saved again. Both still standing means
-        // one version; otherwise the shown PDF stays.
-        try{for(const grant of [media,view.preview.media])await source.documentMedia({media:grant},{signal:opening.signal,metadata:true});}
+        // one version; otherwise the shown PDF stays. A note's PDF was shown without a grant:
+        // the opened one shows the very version that is read.
+        try{for(const grant of [media,view.preview.media].filter(Boolean))await source.documentMedia({media:grant},{signal:opening.signal,metadata:true});}
         catch(_){
           busy=false;late=null;opening.abort();if(pendingPdfSpeech===opening)pendingPdfSpeech=null;
           if(live())tell('This PDF may have changed since it was shown. Open it again to read it aloud.');
@@ -717,7 +713,7 @@
         if(!live()||opening.signal.aborted)return;
         const page=host.hasAttribute('data-pdf-pages')?Number(body.querySelector('.conversation-pdf-region-pageno input')?.value):0;
         pendingPdfSpeech=null; // Handed to the next view instead of ending with this one.
-        void open(ref,{record,speech:{opening,view:Promise.resolve(view),pages:host.hasAttribute('data-pdf-pages'),page:Number.isSafeInteger(page)&&page>0?page:1}});
+        void open(ref,{follow:Boolean(ref.note),picture:pictureOpen,full:Boolean(pdfFull),record,speech:{opening,view:Promise.resolve(view),pages:host.hasAttribute('data-pdf-pages'),page:Number.isSafeInteger(page)&&page>0?page:1}});
       }
       actions.insertBefore(button,closeButton);
       void settle(first);
@@ -726,7 +722,7 @@
     function preparePdfSpeech(ref,own){
       if(pdfSpeech?.ready!==true)return null;
       const opening=pendingPdfSpeech=new AbortController();
-      const view=(async()=>pdfSpeech.prepareRecorded(ref.id,opening.signal,own))().catch(()=>null)
+      const view=(async()=>ref.note?pdfSpeech.prepareLinked(ref.note,opening.signal,own):pdfSpeech.prepareRecorded(ref.id,opening.signal,own))().catch(()=>null)
         .then(value=>opening.signal.aborted||own()!==true?null:value??null);
       return {opening,view};
     }
@@ -1016,7 +1012,7 @@
       disposePdfSpeech=()=>{stop();scope.abort();bar.remove();play.remove();};
     }
 
-    async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null,speech=null,picture=false}={}){
+    async function open(ref,{follow=false,saved=null,heading='',wiki=true,record=null,speech=null,picture=false,full=false}={}){
       // Reader path clicks must use a recorded grant for video playback.
       if(ref.path&&/\.(mp4|mov|webm)$/i.test(ref.path)){
         const recorded=ref.origin?.references?.find(item=>item.target===ref.path);
@@ -1035,14 +1031,16 @@
       host.hidden=false;host.parentElement.classList.add('conversation-has-preview');onActivate(ref);
       const head=create('div','conversation-preview-head'),title=fileLabel('h3','conversation-preview-title',ref.label);
       const actions=create('div','oc-tray oc-tray--m');actions.dataset.traySelect='independent';
-      const closeButton=iconButton('conversation-preview-close','close','Close preview',dismiss);
+      const closeButton=iconButton('conversation-preview-close','close','Close preview',closeView);
       head.append(title,actions);actions.append(closeButton);
       if(noteHistory.length&&!pictureOpen){
         const back=iconButton('conversation-preview-back','back','Back to previous note',()=>{sourceView=false;previousNote();});
         actions.prepend(back);
       }
-      if(onReference&&(ref.path?ref.origin:ref.id)){
-        const reply=iconButton('conversation-preview-reply','reply','Reply with reference',()=>onReference(ref));
+      // A PDF opened from a note belongs to the message that led to the note.
+      let shown=ref;if(openingPdf)while(shown.via)shown=shown.via;
+      if(onReference&&(shown.path?shown.origin:shown.id)){
+        const reply=iconButton('conversation-preview-reply','reply','Reply with reference',()=>onReference(shown,ref.path||ref.label,record));
         reply.addEventListener('pointerdown',event=>event.preventDefault());
         actions.insertBefore(reply,closeButton);
       }
@@ -1057,7 +1055,8 @@
         const reveal=iconButton('conversation-reveal','reveal','Reveal in file manager',async()=>{
           reveal.disabled=true;
           try{
-            if(ref.path)await source.revealPath(ref.path);else await source.reference(ref.id,{reveal:true});
+            if(ref.path)await source.revealPath(ref.path);
+            else await source.reference(ref.id||{...ref.note,wiki:ref.note.wiki!==false},{reveal:true});
             if(token===generation){
               notice.textContent='Selected in file manager';notice.classList.remove('conversation-preview-current-pdf');
               clearTimeout(noticeTimer);
@@ -1074,8 +1073,8 @@
       let preparation=null,mounted=false;
       const isOpening=()=>request===openingRequest&&token===generation&&!openingRequest.signal.aborted;
       // Whose PDF this is, taken at the click.
-      const speechOwner=(pdfSpeech?.ready===true||pdfSpeech?.missing===true)&&!saved?.data&&!ref.note&&!ref.media&&!ref.path&&
-        typeof ref.id==='string'&&/\.pdf$/i.test(ref.label||'')?capturePdfEditOwner?.({covered:true}):null;
+      const speechOwner=(pdfSpeech?.ready===true||pdfSpeech?.missing===true)&&!saved?.data&&!ref.media&&!ref.path&&
+        (ref.note?ref.note.document&&/\.pdf$/i.test(ref.note.target||''):typeof ref.id==='string'&&/\.pdf$/i.test(ref.label||''))?capturePdfEditOwner?.({covered:true}):null;
       try{
         const options={signal:openingRequest.signal};
         const fetchPreview=()=>ref.note?source.documentNote(ref.note,options):
@@ -1116,12 +1115,12 @@
             // Drawn as a document by default; Source shows the file's own text.
             // Attachments resolve only through the open document's scope.
             let doc=null;
-            notePlace=()=>({ref,data,...documentView.captureLayout(doc,body)});
+            notePlace=()=>({ref,data,record,...documentView.captureLayout(doc,body)});
             const followLink=link=>{
               if(token!==generation)return;
               rememberNote(notePlace());
-              const options={follow:true,heading:link.heading,wiki:link.wiki};
-              if(link.target)open({label:link.target,note:{document:data.document,target:link.target,wiki:link.wiki}},options);
+              const options={follow:true,heading:link.heading,wiki:link.wiki,record};
+              if(link.target)open({label:link.target,via:ref,from:data.document_path,note:{document:data.document,target:link.target,wiki:link.wiki}},options);
               else open(ref,{...options,saved:{data}});
             };
             const toggle=iconButton('conversation-preview-source','source','Source',()=>{sourceView=!sourceView;show();});
@@ -1182,15 +1181,13 @@
           });
           nativePreview=viewer;viewer.src=media.url+page;body.appendChild(viewer);
           if(pdf)actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen PDF',
-            ()=>openPdfFullscreen(viewer,name)),closeButton);
+            ()=>togglePdfFullscreen(viewer,name,actions,closeButton)),closeButton);
           if(pdf&&media.mime==='application/pdf'){
-            const fixed=recordedFixedPdf(ref,data,mediaToken,media);
+            const fixed=recordedFixedPdf(ref,data,mediaToken,media)||linkedPdf(ref,data,media,heading);
             // Unfinished notes belong to this conversation and this file.
             const draftKey=conversation&&typeof data.location==='string'&&data.location?
               JSON.stringify([conversation,data.location]):null;
-            if(fixed&&canStagePdfRegions()===true)
-              attachRecordedPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
-            else attachPdfNote(ref,draftKey,data.location,token,viewer,body,actions,closeButton);
+            if(fixed&&canStagePdfRegions()===true)attachPdfEdit(fixed,draftKey,token,viewer,body,actions,closeButton);
             const pin=record&&root.OrreryIcons?.markup('pin')&&onPdfPin?.(ref,record);
             if(pin){
               const control=iconButton('conversation-pdf-pin-action','pin','Pin PDF to this conversation',pin.click);
@@ -1198,12 +1195,13 @@
             }
           }
         }else throw new Error('Unsupported preview response.');
-        if(ref.id&&!ref.input_image&&!ref.target)addReveal();
+        if(ref.id?!ref.input_image&&!ref.target:ref.note&&data.kind==='pdf')addReveal();
         const shown=data.kind==='pdf'&&nativePreview?.getAttribute('src').split('#',1)[0];
-        if(speechOwner&&shown&&shown===recordedPdfUrl(data.media)){
+        if(speechOwner&&shown&&(ref.note||shown===recordedPdfUrl(data.media))){
           mounted=true;
           mountPdfSpeech(ref,record,token,nativePreview,body,actions,closeButton,notice,data.media,speechOwner,preparation,speech);
         }
+        if(full&&visible)actions.querySelector(':scope > .conversation-preview-fullscreen')?.click();
         return Boolean(record&&data.kind==='pdf'&&data.mime==='application/pdf');
       }catch(error){
         if(token!==generation||error.name==='AbortError')return;

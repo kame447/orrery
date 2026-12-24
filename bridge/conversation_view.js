@@ -131,11 +131,15 @@
     return !origin||origin.live||origin.truncated||origin.omitted||typeof origin.id!=='string'||!origin.id||
       origin.id.length>512?'':JSON.stringify([origin.id,origin.ts??null]);
   }
+  // A PDF opened from a note of the message has no key of its own: the note's file and its link stand for it.
   function pdfPinRef(origin,ref){
-    return pdfPinEvent(origin)&&ref?.kind==='file'&&typeof ref.pdf_pin_key==='string'&&pinDigest.test(ref.pdf_pin_key)&&
-      typeof ref.id==='string'&&/^[A-Za-z0-9_-]{32}$/.test(ref.id)&&Array.isArray(origin.references)&&
-      origin.references.slice(0,24).includes(ref)?ref.pdf_pin_key:'';
+    const shown=ref?.via||ref;
+    if(!pdfPinEvent(origin)||shown?.kind!=='file'||typeof shown.id!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(shown.id)||
+       !Array.isArray(origin.references)||!origin.references.slice(0,24).includes(shown))return '';
+    if(ref.via)return typeof ref.from==='string'?JSON.stringify([ref.from,ref.note.target,ref.note.wiki!==false]):'';
+    return typeof ref.pdf_pin_key==='string'&&pinDigest.test(ref.pdf_pin_key)?ref.pdf_pin_key:'';
   }
+  const pinFile=file=>pinDigest.test(file)?file:digestPdfPin(file);
   function pdfPinStorage(){try{return root.localStorage;}catch(_){return null;}}
   async function digestPdfPin(value){
     try{
@@ -1190,10 +1194,11 @@
           if(!options?.append){onActivate();preview.close();}
         },options);
       }:null,
-      onReference:onReference?ref=>{
-        const event=ref.path?ref.origin:[...events.values()].find(event=>
-          event.step?.image?.id===ref.id||event.references?.some(value=>value.id===ref.id));
-        if(event)reference(event,ref.path||ref.label,'file',()=>preview.closeAfterReply());
+      onReference:onReference?(ref,label,record)=>{
+        const holds=event=>event?.step?.image?.id===ref.id||event?.references?.some(value=>value.id===ref.id);
+        // A pin reads its message by itself: it may be outside the loaded part, or loaded with older links.
+        const event=ref.path?ref.origin:[...events.values()].find(holds)||holds(record)&&(events.get(record.id)||record);
+        if(event)reference(event,label,'file',()=>preview.closeAfterReply());
       }:null});
     const pinRow=el('.conversation-pdf-pin'),pinOpen=pinRow.querySelector('[data-pin-open]'),
       pinStatus=pinRow.querySelector('[role=status]');
@@ -1241,21 +1246,22 @@
       const current=()=>scope===currentPinScope()&&generation===token&&preview.selected===ref&&
         pinOriginHeld(origin)&&pdfPinRef(origin,ref)===file;
       const place=pinPlace(origin);
-      const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin))]);
+      const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin)),pinFile(file)])
+        .then(([key,item,name])=>[key,item&&name&&item+'.'+name+(place&&'.'+place)]);
       return {
         attach(control){
           const binding={control,scope,current,value:''};
           pinControl=binding;paintPdfPinControl();
-          void identity.then(([key,item])=>{
-            if(!key||!item||pinControl!==binding||!current())return;
-            binding.value=item+'.'+file+(place&&'.'+place);paintPdfPinControl();
+          void identity.then(([key,value])=>{
+            if(!key||!value||pinControl!==binding||!current())return;
+            binding.value=value;paintPdfPinControl();
           });
         },
         async click(event){
           const control=event.currentTarget,revision=++pinRevision;
-          const [key,item]=await identity;
-          if(!key||!item||revision!==pinRevision||!control.isConnected||!current())return;
-          const value=item+'.'+file+(place&&'.'+place),storage=pdfPinStorage();
+          const [key,value]=await identity;
+          if(!key||!value||revision!==pinRevision||!control.isConnected||!current())return;
+          const storage=pdfPinStorage();
           const saved=pdfPinRecords(storage).find(([stored])=>stored===key)?.[1]||'';
           const next=samePin(saved,value)?'':value;
           if(!savePdfPin(storage,key,next)){message('Could not save the PDF pin.');void refreshPdfPin(true);return;}
@@ -1289,6 +1295,24 @@
         return {origin,ref:matches.length===1?matches[0]:null};
       }
       return {};
+    }
+    // A PDF that was opened from a note: the message still has the note, and the note its link.
+    async function findLinkedPdf(origin,file,current){
+      const {embed,wikiLink,relativeLink}=root.OrreryConversationDocument;
+      for(const via of (origin.references||[]).slice(0,24)){
+        if(!/\.(?:md|markdown)$/i.test(via.label))continue;
+        const data=await source.reference(via.id).catch(()=>null);
+        if(!current())return null;
+        if(data?.kind!=='text'||!data.document)continue;
+        const doc=root.OrreryConversationMarkdown.renderDocument(data.text,document.createElement('div'),
+          {media:spec=>embed(data.document,spec),wikiLink,relativeLink,obsidian:true});
+        for(const node of doc.querySelectorAll('.markdown-wikilink,[data-document-embed]')){
+          const link=node.documentLink||node.documentMedia;if(!link)continue;
+          const ref={label:link.target,via,from:data.document_path,note:{document:data.document,target:link.target,wiki:link.wiki}};
+          if(/\.pdf$/i.test(link.target)&&await pinFile(pdfPinRef(origin,ref))===file)return current()?ref:null;
+        }
+      }
+      return null;
     }
     // The pinned file is gone. The server knows what it held when it was last open, and
     // looks in its folder; it names a PDF there only when that is the single one with
@@ -1364,16 +1388,18 @@
           if(!await loadEarlier())break;
         }
         if(!current())return;
+        if(found.origin&&!found.ref)found={...found,ref:await findLinkedPdf(found.origin,value.split('.')[1],current).catch(()=>null)};
+        if(!current())return;
         let problem=found.origin?missingPdf:'The message with this PDF could not be found or read.';
         if(found.ref){
           // Asked first, so that a missing file is told here and opens no empty preview.
-          try{await source.reference(found.ref.id);problem='';}
+          try{await(found.ref.note?source.documentNote(found.ref.note):source.reference(found.ref.id));problem='';}
           catch(error){
             if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))problem=error.message;
           }
           if(!current())return;
         }
-        if(problem===missingPdf&&found.ref&&!moved){
+        if(problem===missingPdf&&found.ref?.id&&!moved){
           const other=await findMovedPdf(found,value,current).catch(()=>null);
           if(!current())return;
           if(other?.match){
