@@ -650,8 +650,6 @@
       if(region?.hasDraft?.(draftKey))toggle(true);
     }
 
-    /* The form that takes a pasted quote. `edits` tells that this PDF has Edit too: then the
-       key stands where other PDFs have Reply, and the pages for an area are the ones of Edit. */
     // The adapter is intentionally absent by default. leaseForView is a pure
     // lookup of a previously authorised, immutable in-memory PDF, not a fetch.
     function closePdfSpeech(){
