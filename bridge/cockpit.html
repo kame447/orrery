@@ -8745,6 +8745,13 @@ function renderUsagePopover(opening=false){
   }
   body.replaceChildren(...rows);}
 
+// Keep a named account's last reading as previous; a window past its reset is unknown.
+function usageKeepNamedCodex(p){
+  if(p.status==='unavailable')return p;
+  const now=Date.now()/1000;
+  return {...p,status:'stale',reason:'telemetry_unavailable',windows:p.windows.map(w=>
+    Number.isFinite(w.resets_at)&&w.resets_at<=now?{...w,remaining_percent:null,value_status:'unknown'}:w)};
+}
 async function pollUsage(force){
   const generation=++usagePollGeneration;
   const previous=usageData;
@@ -8758,7 +8765,7 @@ async function pollUsage(force){
   }catch(e){
     if(generation!==usagePollGeneration)return;
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?{...p,status:'unavailable',windows:[],observed_at:null,reason:'telemetry_unavailable'}:p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?usageKeepNamedCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }
