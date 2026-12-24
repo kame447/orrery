@@ -28,18 +28,23 @@
   const MESSAGE_LINE='Message:';
   const block=/^(Reference: [^\n]+\nRecorded message: \S+\n(?:> [^\n]*\n)+)\n/;
   function sections(text){
-    let rest=String(text||'').replace(/\r\n?/g,'\n');const quotes=[];
+    let rest=String(text||'').replace(/\r\n?/g,'\n')+'\n\n';const quotes=[];
     for(let match;(match=block.exec(rest));){
       const found=parse(match[1]+'\nx');if(!found)return null;
       rest=rest.slice(match[0].length);
       const next=rest.search(/(?:^|\n\n)(?:Reference: [^\n]+\nRecorded message: \S+\n> |Message:(?:\n|$))/);
-      if(next<0)return null;
+      // Comments sent without a message end the text.
+      const last=next<0;
       const {agent,role,ts,id,quote}=found,label='Comment on quote '+(quotes.length+1)+':\n';
-      const note=rest.slice(0,next).trim();
-      quotes.push({agent,role,ts,id,quote,note:note.startsWith(label)?note.slice(label.length):note});
+      const note=(last?rest:rest.slice(0,next)).trim();
+      const labelled=note.startsWith(label);
+      if(last&&note&&!labelled)return null;
+      quotes.push({agent,role,ts,id,quote,note:labelled?note.slice(label.length):note,...(labelled?{labelled}:{})});
+      if(last)return quotes.some(item=>item.labelled)?{quotes,message:''}:null;
       rest=rest.slice(next).replace(/^\n+/,'');
     }
-    return quotes.length>1&&/^Message:(?:\n|$)/.test(rest)?{quotes,message:rest.slice(MESSAGE_LINE.length+1)}:null;
+    // One quote takes this form only with a comment.
+    return (quotes.length>1||quotes[0]?.labelled)&&/^Message:(?:\n|$)/.test(rest)?{quotes,message:rest.slice(MESSAGE_LINE.length+1,-2)}:null;
   }
   const normalize=value=>String(value||'').replace(/\s+/gu,' ').trim();
   function matches(sentText,recordText){
@@ -85,7 +90,9 @@
         try{mode=getDocumentNoteDelivery({kind:'document',agent:reference.agent,
           quotes:reference.quotes.map(publicNote)},input.value,version);}catch(_){}
       }
-      const text=mode==='attachment'?count+' document notes use one text file in the original agent’s workspace when sent.':'';
+      const plain=count===1&&publicDocument();
+      const text=mode==='attachment'?count+' document notes use one text file in the original agent’s workspace when sent.':
+        plain&&!plain.quotes&&documents().formatQuote(plain,input.value)?.shortened?'Quote shortened':'';
       if(!text){if(noteDelivery){noteDelivery.hidden=true;noteDelivery.textContent='';}return;}
       if(!noteDelivery){
         noteDelivery=document.createElement('div');
@@ -134,6 +141,17 @@
           };
           row.classList.add('conversation-reply-note-chip');row.prepend(chip);
         }
+        if(message||note.mark){
+          // The passage has its number and comment box in the conversation or the Markdown file.
+          const passage=document.createElement('button');passage.type='button';passage.className='conversation-reply-chip';
+          passage.textContent=(index+1)+' · '+note.text;passage.title=note.text+'\n'+(note.comment||'');
+          passage.setAttribute('aria-label',(message?'Open quote ':'Open document note ')+(index+1));
+          passage.addEventListener('click',()=>{
+            // Without its message or file in view, the quote opens in place.
+            if(!root.OrreryQuoteBox?.open(note.mark)){row.classList.toggle('conversation-reply-note-chip');size();}
+          });
+          row.classList.add('conversation-reply-note-chip');row.prepend(passage);
+        }
         return row;
       }));
     }
@@ -141,7 +159,6 @@
       const remaining=reference.quotes.filter((_,i)=>i!==index);
       if(bundleBytes!==null)bundleBytes-=noteBytes(reference.quotes[index]);
       if(!remaining.length){clear();return;}
-      if(reference.kind==='text'&&remaining.length===1&&!remaining[0].comment){showSingle(remaining[0]);return;}
       reference={...reference,quotes:remaining};version++;repaint();updateNoteDelivery();size();showMarks();onChange();
     }
     function setComment(index,value){
@@ -157,9 +174,14 @@
       version++;updateNoteDelivery();showMarks();onChange();
       return true;
     }
-    // The PDF pages show these notes where they belong and change them only through here.
+    // The PDF pages and the conversation show these notes where they belong and change them only through here.
     function showMarks(){
       const at=proof=>reference?.quotes?.findIndex(note=>note.pdfRegionProof===proof)??-1;
+      root.OrreryQuoteBox?.sync(reference?.quotes||[],(mark,value)=>{
+        const index=reference?.quotes?.findIndex(note=>note.mark===mark)??-1;
+        if(index<0||!setComment(index,value))return false;
+        repaint();size();input.focus({preventScroll:true});return true;
+      });
       root.OrreryPdfRegionNote?.syncNotes?.(reference?.quotes||[],{
         setComment(proof,value){const index=at(proof);if(index<0||!setComment(index,value))return false;repaint();size();return true;},
         remove(proof){const index=at(proof);if(index>=0)removeNote(index);},
@@ -180,14 +202,10 @@
       if(reference?.kind==='document'){reference={...reference,text:edit.value};version++;}
     };
     const clock=ts=>{const at=new Date(ts);return Number.isFinite(at.getTime())?at.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';};
-    function showSingle(value){
-      reference=value;target=value.target||target;version++;repaint();
-      label.textContent=[value.agent,'Message reference',clock(value.ts)].filter(Boolean).join(' · ');label.title=label.textContent;
-      quote.hidden=false;quote.textContent=quote.title=value.text;edit.hidden=true;edit.value='';card.hidden=false;
-      size();onChange();
-    }
+    // A single quote without a comment gives way to another reference, and the reverse.
+    const single=()=>!reference?.quotes||reference.quotes.length===1&&!reference.quotes[0].comment;
     function appendQuote(value,selected,beforeFocus){
-      const previous=reference.quotes||[{...reference,target}];
+      const previous=reference?.kind==='text'?reference.quotes:[];
       if(previous.some(item=>item.eventId===value.eventId&&item.agent===value.agent&&item.text===value.text)){
         onError('This passage is already quoted.');return false;
       }
@@ -197,15 +215,19 @@
         onError('The quotes together exceed 8,192 characters. Existing quotes were kept.');return false;
       }
       beforeFocus?.();
-      reference={kind:'text',agent:quotes[0].agent,quotes};version++;card.hidden=false;
-      host.classList.add('has-conversation-reference');repaint();size();card.scrollTop=card.scrollHeight;
-      input.focus({preventScroll:true});onChange();
+      reference={kind:'text',agent:quotes[0].agent,quotes};target=selected;bundleBytes=null;version++;card.hidden=false;
+      host.classList.add('has-conversation-reference');repaint();size();showMarks();card.scrollTop=card.scrollHeight;
+      input.focus({preventScroll:true});
+      if(!previous.length)input.setSelectionRange(input.value.length,input.value.length);
+      onChange();
       return true;
     }
     function appendNote(value,selected,beforeFocus){
-      const previous=reference?.quotes||(reference?.kind==='document'?[reference]:[]);
-      if(value.kind!=='document'||!value.documentToken||(reference&&!previous.length)||previous.some(note=>
-        note.agent!==value.agent||note.path!==value.path||note.documentToken!==value.documentToken)){
+      let previous=reference?.quotes||(reference?.kind==='document'?[reference]:[]);
+      const elsewhere=reference&&!previous.length||previous.some(note=>
+        note.agent!==value.agent||note.path!==value.path||note.documentToken!==value.documentToken);
+      if(elsewhere&&value.mark&&single())previous=[];
+      else if(value.kind!=='document'||!value.documentToken||elsewhere){
         onError('Document notes must use the same open document. Remove the previous reference first.');return false;
       }
       if(previous.some(note=>!check(note,target,selected)))return false;
@@ -222,7 +244,7 @@
         if(quotes.some(note=>note.shortened)){
           onError('Remove the shortened quote and select it again before adding document notes.');return false;
         }
-        bytes=(bundleBytes??previous.reduce((n,note)=>n+noteBytes(note),0))+noteBytes(value);
+        bytes=(previous.length&&bundleBytes||previous.reduce((n,note)=>n+noteBytes(note),0))+noteBytes(value);
         if(bytes>BUNDLE_DRAFT_BYTES){onError('Document note draft exceeds 2 MiB. Existing notes were kept.');return false;}
       }else{
         const formatted=documents().formatQuote(next,input.value);
@@ -246,12 +268,14 @@
         onError('Select up to 8,192 characters to reference.');return false;
       }
       if(append)return appendNote(value,selected,beforeFocus);
-      if(value.kind==='text'&&reference?.kind==='text')return appendQuote(value,selected,beforeFocus);
-      if(reference?.quotes){onError('Remove the '+(reference.kind==='text'?'quotes':'document notes')+' before using a single reference.');return false;}
+      if(value.kind==='text'&&(reference?.kind==='text'||single()))return appendQuote(value,selected,beforeFocus);
+      if(!single()){onError('Remove the '+(reference.kind==='text'?'quotes':'document notes')+' before using a single reference.');return false;}
       const quoted=value.kind==='document'?documents().formatQuote(value,input.value):null;
       if(value.kind==='document'&&!quoted){onError('The file path, heading or reply leaves no room for a quote.');return false;}
       beforeFocus?.();
-      reference=quoted?{...value,text:quoted.text,shortened:quoted.shortened}:value;target=selected;version++;
+      const replaced=reference?.quotes;
+      reference=quoted?{...value,text:quoted.text,shortened:quoted.shortened}:value;target=selected;bundleBytes=null;version++;
+      if(replaced){repaint();showMarks();}
       const time=clock(value.ts);
       label.textContent=[quoted?value.path:value.agent,quoted?(value.heading||'Document quote'):
         value.kind==='file'?'File reference':'Message reference',time].filter(Boolean).join(' · ');
@@ -296,12 +320,12 @@
     }
     function compose(text){
       if(!reference||reference.kind==='document')return text;
-      if(reference.quotes){
+      if(reference.quotes&&(reference.quotes.length>1||reference.quotes[0].comment?.trim())){
         const parts=reference.quotes.map((item,index)=>quoted(item)+
           (item.comment?.trim()?'\n\nComment on quote '+(index+1)+':\n'+item.comment.trim():''));
         return parts.join('\n\n')+'\n\n'+MESSAGE_LINE+'\n'+text;
       }
-      return quoted(reference)+'\n\n'+text;
+      return quoted(reference.quotes?.[0]||reference)+'\n\n'+text;
     }
     function quoted(reference){
       const title='Reference: '+(reference.sourceName||reference.agent)+' · '+reference.role+(reference.ts?' · '+reference.ts:'');
@@ -309,7 +333,14 @@
       const lines=reference.text.replace(/\r\n?/g,'\n').split('\n').map(line=>'> '+line).join('\n');
       return title+'\n'+provenance+'\n'+lines;
     }
-    const publicNote=({documentToken,pdfRegionProof,...value})=>value;
+    const publicNote=({documentToken,pdfRegionProof,mark,...value})=>value;
+    // One passage of a file without a comment leaves as a plain quote: also with attachments, and shortened if long.
+    function publicDocument(){
+      if(reference?.kind!=='document')return null;
+      const [note,...more]=reference.quotes||[reference];
+      return reference.quotes&&(more.length||note.comment?.trim()||note.pdfRegionProof)?
+        {...reference,quotes:reference.quotes.map(publicNote)}:publicNote(note);
+    }
     function capturePdfRegionPreflight(){
       const draft=reference,notes=draft?.quotes||(draft?.kind==='document'?[draft]:[]);
       if(!notes.some(note=>Object.hasOwn(note,'pdfRegionProof')))return null;
@@ -323,11 +354,10 @@
     }
     input.addEventListener?.('input',updateNoteDelivery);
     return Object.freeze({add,guard,compose,clear,capturePdfRegionPreflight,get version(){return version;},
-      get document(){
-        if(reference?.kind!=='document')return null;
-        return reference.quotes?{...reference,quotes:reference.quotes.map(publicNote)}:publicNote(reference);
-      },
-      get hasReference(){return Boolean(reference);},dispose(){
+      get document(){return publicDocument();},
+      get hasReference(){return Boolean(reference);},
+      get hasComment(){return reference?.kind==='text'&&Boolean(reference.quotes?.some(note=>note.comment?.trim()));},
+      dispose(){
         input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
       }});
   }

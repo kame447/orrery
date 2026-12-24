@@ -20,7 +20,7 @@
 .conversation-menu-retry{margin-top:8px}
 .conversation-older{margin:4px 0 2px}
 .conversation-scroll{
-  flex:1;min-height:0;overflow-y:scroll;overscroll-behavior:contain;
+  position:relative;flex:1;min-height:0;overflow-y:scroll;overscroll-behavior:contain;
   scrollbar-gutter:stable;scrollbar-width:auto;overflow-anchor:none;padding:22px 28px 18px;outline-offset:-3px}
 .conversation-scroll:has(+ .conversation-bottom:not([data-off])){padding-bottom:56px}
 /* scrollbar look comes from the global rule (same as the agent list) */
@@ -547,7 +547,7 @@ html[data-pdf-edit-chat-left]{
 .conversation-system-toggle[aria-expanded="true"] .conversation-tool-arrow{transform:rotate(90deg)}
 .conversation-system-detail{padding:0 0 12px;font:calc(var(--conversation-text-size) * 11 / 13)/1.7 var(--mono);white-space:pre-wrap;color:var(--ink-dim)}
 /* A .md preview drawn as a document (conversation_markdown.js renderDocument). */
-.conversation-preview-document .conversation-preview-content{overflow-anchor:none;padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
+.conversation-preview-document .conversation-preview-content{position:relative;overflow-anchor:none;padding:clamp(16px,3vw,36px);scrollbar-gutter:stable;scrollbar-gutter:stable both-edges;font-size:var(--conversation-text-size)}
 .conversation-preview-document :is(.conversation-preview-markdown,.conversation-preview-text){margin-inline:auto;max-width:96ch}
 .conversation-preview-markdown{color:var(--ink);font-family:var(--rail-sans);line-height:1.75}
 .conversation-preview-markdown .conversation-table table{font:inherit}
@@ -614,9 +614,6 @@ summary.markdown-callout-title::marker{color:var(--callout-color)}
   width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bg);color:var(--ink)}
 .conversation-pdf-fullscreen .conversation-markdown-pdf{flex:1;min-height:0}
 .conversation-markdown-remote-image{cursor:pointer}
-.conversation-selection-reply{position:absolute;z-index:12;box-shadow:0 4px 18px rgb(0 0 0 / .25)}
-.document-quote-button,.document-note-button{position:fixed;z-index:12}
-.document-quote-button[hidden],.document-note-button[hidden]{display:none}
 .conversation-process{display:flex;align-items:center;gap:8px;flex:none;padding:11px 14px;
   border-bottom:1px solid var(--hair);background:rgb(var(--theme-accent-rgb) / .08);color:var(--amber);font:calc(var(--conversation-text-size) * 11 / 13)/1.5 var(--mono)}
 .conversation-process-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
