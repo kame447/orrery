@@ -258,7 +258,8 @@ def test_message_quote_follows_the_destination(cockpit,explicit,program):
     ids=['changed', 'changed-last', 'unchanged', 'not-a-recipient'])
 def test_a_changed_conversation_stops_a_reference_to_several_agents(cockpit,recipients,changed,sent):
     js,wait,client=ready(cockpit)
-    js("""for(const [name,id] of [['OtherFixture','902'],['ThirdFixture','903']]){
+    js("""currentAgents[0].running=true;
+          for(const [name,id] of [['OtherFixture','902'],['ThirdFixture','903']]){
             currentAgents.push({name,running:true,program:'codex'});
             createPane(name,{paneId:'%'+id,windowId:'@'+id,width:80,height:20});}
           setActive('%901')""")

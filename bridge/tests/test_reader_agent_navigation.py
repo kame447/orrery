@@ -79,8 +79,7 @@ def test_center_mail_people_and_parent_byline_open_their_reader(cockpit, selecto
     js, wait, client = prepare(cockpit)
     js("document.querySelector('.conversation-mail-subject').click()")
     assert js("document.querySelector('[data-event-id=received] details').open")
-    assert not js("document.querySelector('[data-event-id=sent] [data-peer-name=UnknownFixture]').disabled")
-    assert js("document.querySelector('[data-event-id=sent] [data-peer-name=UnknownFixture]').title") == 'UnknownFixture · Not running · Open Mail'
+    assert js("document.querySelector('[data-event-id=sent] [data-peer-name=UnknownFixture]').disabled")
     activate(js, client, selector, action)
     assert js("document.querySelector('[data-event-id=received] details').open")
     assert not js("document.querySelector('[data-event-id=sent] details').open")

@@ -12733,7 +12733,7 @@ async function pollAgents(){
     const stateSig=[
       annotationEpoch,lineageRevision,availableSessions.size,
       pendingAgentExits.size,acceptedRestarts.length,finishedExits.size,
-      JSON.stringify(restarts.map(([name,restart])=>[name,restart.operation])),
+      JSON.stringify(restarts.filter(([,restart])=>restart.operation).map(([name,restart])=>[name,restart.operation])),
       spawnLaunching?1:0,rosterGrouping,needOnly?1:0,peerSnapshotRev,
       window.OrreryPeerFixture?.isEnabled?.()?1:0,pinnedAgents.size,
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',

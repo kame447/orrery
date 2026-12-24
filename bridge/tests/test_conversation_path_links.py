@@ -427,8 +427,8 @@ def test_browser_preview_prose_paths_and_screenshots(cockpit,tmp_path):
         (output/(theme+'-preview.png')).write_bytes(base64.b64decode(client.call('Page.captureScreenshot',format='png')['data']))
         js('document.querySelector(".conversation-preview-close").click()')
     js('OrreryConversationSource.Source.prototype.reference=async()=>({kind:"text",text:"Image: '+text+'。\\n[home]('+home+')"});pathReader.panel.querySelector(".conversation-events").replaceChildren();pathEvents=[{id:"recorded",kind:"tool",role:"assistant",text:"read",references:[{id:"A".repeat(32),label:"preview.md",kind:"file"}]}];pathProbes.length=0;pathReader.refresh()')
-    wait('document.querySelector(".conversation-file")!==null')
-    js('document.querySelector(".conversation-file").click()')
+    wait('document.querySelector(".conversation-events .conversation-file")!==null')
+    js('document.querySelector(".conversation-events .conversation-file").click()')
     wait('document.querySelector(".conversation-preview-markdown")!==null')
     assert js('document.querySelector(".conversation-preview-content").hasAttribute("data-scoped-document")')
     assert js('document.querySelectorAll(".conversation-preview-markdown a[data-local-path]").length')==0

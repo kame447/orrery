@@ -1,4 +1,4 @@
-from test_conversation_review_regressions import wait_reading_layout
+from test_conversation_review_regressions import wait_reading_layout, select_default_view
 """Exercise re-narrowing after the fixed collapse, and continuous resizing."""
 import sys,time,json
 from pathlib import Path
@@ -89,6 +89,8 @@ def test_pictures_arriving_above_do_not_move_the_text_being_read(cockpit,tmp_pat
         pictures[path]=reply(path)
         parts.append(f'![Chart {index}]({path})')
         if index%2:parts.append(f'Line {index}. '+'More text of the same reply. '*150)
+    # Wide enough that the pictures are clearly taller than the lines that stand in for them.
+    select_default_view(cockpit[0],'reader-full')
     js,wait,_=prepare_pictures(cockpit,'\n\n'.join(parts),pictures)
     wait_reading_layout(js)
     # The pictures are held back until the reader has stopped.

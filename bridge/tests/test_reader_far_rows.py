@@ -2,7 +2,7 @@
 import json
 
 from selecting import BOX, PRESS, RELEASE
-from test_conversation_review_regressions import open_agents_fixture, wait_reading_layout
+from test_conversation_review_regressions import open_agents_fixture, select_default_view, wait_reading_layout
 from test_voice_fold import cockpit
 
 
@@ -41,6 +41,7 @@ def test_skipping_far_rows_keeps_heights_and_selection_keys(cockpit):
 
 def test_far_rows_are_measured_again_after_the_width_or_text_size_changes(cockpit):
     js, wait = open_agents_fixture(cockpit, {"Example": "codex"})
+    select_default_view(js, 'reader-full')  # Wider than the 420px set below.
     events = [dict(id=str(i), kind="text", role="user" if i % 2 else "assistant", ts="2026-01-01T10:42:00Z",
                    text=f"Message {i} " + "words that wrap differently at another width " * (3 + i % 7))
               for i in range(120)]

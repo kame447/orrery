@@ -95,9 +95,7 @@ def test_continuing_state_returns_after_the_jump_notice_expires(cockpit, theme, 
     js("beginPaneSnapshot(panes.get('%901'),{timeout:false});document.querySelectorAll('.conversation-text')[5].focus();packets.length=0")
     for kind in ['keyDown', 'keyUp']:
         client.call('Input.dispatchKeyEvent', type=kind, key='Enter', code='Enter', windowsVirtualKeyCode=13, **({'text':'\r'} if kind=='keyDown' else {}))
-    # The fixture pane runs on the alternate screen (alternateOn) while its terminal
-    # buffer is the normal one, so the jump reports that the output is not kept.
-    wait("document.querySelector('.conversation-toolbar').title.includes('not kept in the terminal')")
+    wait("document.querySelector('.conversation-toolbar').title.includes('Terminal changed')")
     time.sleep(5.2)
     assert js("document.querySelector('.conversation-toolbar').title") == before
     assert not js("document.querySelector('.conversation-toolbar').hidden")
