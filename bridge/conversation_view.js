@@ -459,10 +459,18 @@
       if(!(opened&&presented))return;
       if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
       if(tailReleased)return;
-      const top=scroll.scrollTop;
+      // The room is taken away to measure. Keep the scroll range meanwhile: cut
+      // short it moves a reader near the end, and putting them back would undo
+      // what they have scrolled since.
+      const spare=tailRoom.hidden?0:tailRoom.offsetHeight+8;
+      if(spare)scroll.style.paddingBottom=parseFloat(getComputedStyle(scroll).paddingBottom)+spare+'px';
+      measureTail(current,spare);
+      if(spare)scroll.style.paddingBottom='';
+    }
+    function measureTail(current,spare){
       tailRoom.hidden=true;
       const row=current.running===true&&!paused?rawRows().findLast(child=>!child.hidden):null;
-      if(!row||scroll.scrollHeight<=scroll.clientHeight){heldTail=null;return;}
+      if(!row||scroll.scrollHeight-spare<=scroll.clientHeight){heldTail=null;return;}
       // The bottom padding grows while the Latest button shows; it is not content.
       const below=from=>scroll.scrollHeight-parseFloat(getComputedStyle(scroll).paddingBottom)-
         scroll.scrollTop+scroll.getBoundingClientRect().top-from.getBoundingClientRect().top;
@@ -479,7 +487,6 @@
         }
       }
       heldTail={row,height:below(row)};
-      scroll.scrollTop=top;
       if(tailRoom.hidden)stopTailRelease();else scheduleTailRelease(current);
     }
     function paintTail(current){
@@ -521,15 +528,24 @@
       activityTime.textContent=elapsed?'· '+elapsed:'';
       if(maintainPosition&&opened&&presented){
         reserveTail(current);
-        if(atBottom)scroll.scrollTop=scroll.scrollHeight;
+        if(atBottom)followEnd();
         position();if(atBottom)remember(true);
       }
     }
     function changeTail(change,follow=true){
       const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
-      if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
+      if(atBottom)followEnd();else restoreAnchor(saved,top);
       position();remember(true);
+    }
+    // A picture can arrive higher up in the same long reply: hold the text being
+    // read, not only the top of its row.
+    function changePictures(change){
+      const text=nearBottom(true)?null:textAtTop();
+      changeTail(change);
+      const now=text?.range.getBoundingClientRect();
+      const moved=now?.height?Math.round(now.top-scroll.getBoundingClientRect().top-text.top):0;
+      if(moved){scroll.scrollTop+=moved;position();remember(true);}
     }
     function paintLiveText(current=getContext()||{}){
       const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
@@ -1204,7 +1220,7 @@
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
-    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changePictures,
       capturePdfEditOwner,conversationKey:()=>contextKey,
       canStagePdfRegions:()=>canStagePdfRegions(agent),
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
@@ -1481,15 +1497,24 @@
       return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
         (!userScrolling||performance.now()-lastUserScrollAt>=300);
     }
-    function nearBottom(keepFollow=false){return (keepFollow&&followingTail())||scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    // The space under the last row: with no more than this below the view, that row is still whole.
+    const END_SPACE=18;
+    let leftEnd=false,movedUpAt=-Infinity,restGap=0;
+    const endGap=()=>Math.max(0,scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop);
+    // Scrolling up leaves the end, even when the reader stops close to it.
+    function nearBottom(keepFollow=false){
+      if(keepFollow&&followingTail())return true;
+      const gap=endGap();restGap=Math.min(restGap,gap);
+      return gap<=1||gap<45&&!leftEnd&&performance.now()-movedUpAt>=300;
+    }
+    // Follow what is added at the end; do not move a reader who rests a few pixels above it.
+    function followEnd(){if(endGap()>restGap+1)scroll.scrollTop=scroll.scrollHeight;}
     function pinFollowingTail(){
-      if(!opened||!presented||!followingTail())return;
-      const height=scroll.scrollHeight;
-      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
-      scroll.scrollTop=height;position();
+      if(!opened||!presented||!followingTail()||endGap()<=restGap+1)return;
+      followEnd();position();
     }
     function position(){
-      const atBottom=nearBottom()||motion?.followingReply();
+      const atBottom=endGap()<45||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
@@ -1707,6 +1732,12 @@
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
+      const text=textAtTop(recordedOnly);if(!text)return;
+      return lastPosition={id:rowKey(text.article),offset:text.offset,atTextEnd:text.atTextEnd,top:text.top,bottom:false,
+        eventId:text.article.dataset.eventId};
+    }
+    // The first character in view, and how far below the top of the view it is.
+    function textAtTop(recordedOnly=false){
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
       const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
@@ -1726,9 +1757,7 @@
       }
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
-      const r=range.getBoundingClientRect();
-      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
-        eventId:article.dataset.eventId};
+      return {article,offset,atTextEnd:local===node.length,range,top:range.getBoundingClientRect().top-top};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
@@ -1769,7 +1798,7 @@
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(!initial&&nearBottom()){followEnd();remember(true);return;}
       if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
@@ -2610,7 +2639,9 @@
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
-          if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
+          if(!motion?.keepReplyInView(oldEventsHeight)){
+            if(direction==='initial')scroll.scrollTop=scroll.scrollHeight;else followEnd();
+          }
           if(savedPosition&&direction==='initial'){
             pendingPosition=null;storeReading(null);
             const target=findReadingEvent(incoming,savedPosition);
@@ -2833,7 +2864,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(event){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();if(event?.deltaY<0)movedUpAt=lastUserScrollAt;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -2842,10 +2873,14 @@
       // Collapsing content can clamp the viewport to the end without the
       // reader moving downward. Keep that retained window paused.
       const movedDown=top>previousScrollTop&&height>=previousScrollHeight;
+      const movedUp=top<previousScrollTop&&height>=previousScrollHeight;
       previousScrollTop=top;previousScrollHeight=height;
       if(!presented)return;
       position();
       if(userScrolling){
+        const gap=restGap=endGap();
+        if(gap<=END_SPACE||gap>=45)leftEnd=false;
+        if(movedUp){movedUpAt=performance.now();leftEnd=gap>END_SPACE&&gap<45;}
         remember();
         if(opened&&enabled&&paused&&movedDown&&nearBottom())resumePaused();
       }
