@@ -335,10 +335,10 @@ def test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_la
         return noteTimeout(callback,delay,...rest);
       };
       window.send=packet=>{packets.push(packet);return true;};
-      window.stageNotePair=secondInstruction=>{
+      window.stageNotePair=(secondInstruction,more={})=>{
         readerReply.clear();
         const common={kind:'document',agent:'ReviewFixture',path:'/fixture/paper.md',
-          documentToken:'fixture-document-token',isCurrent:()=>true};
+          documentToken:'fixture-document-token',isCurrent:()=>true,...more};
         return readerReply.add({...common,heading:'Methods',text:'First narrow quote',
           comment:'Clarify the argument'},undefined,{append:true}) &&
           readerReply.add({...common,heading:'Results',text:'Second narrow quote',
@@ -365,11 +365,17 @@ def test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_la
           !packets.some(p=>['submit-prompt','steer-prompt','interrupt','input'].includes(p.type))&&
           noteRequests.length===0&&peerDraftEvents===0""")
 
+    # Notes of a PDF go by the button only: Enter is all that is wrong here.
+    assert js("stageNotePair('State the comparison',{path:'/fixture/paper.pdf',pdfRegionProof:{}})")
+    wait("canStagePdfRegions('ReviewFixture')")
+    assert js('documentNotesReady(readerReply.document)&&!promptSendBtn.disabled')
     js('promptInput.focus()')
     for kind in ('keyDown', 'keyUp'):
         client.call('Input.dispatchKeyEvent', type=kind, key='Enter', code='Enter', windowsVirtualKeyCode=13)
     assert js('trustedNoteEnters') == 1
+    assert 'Choose Send' in js('toastEl.textContent')
     assert_notes_unsent()
+    assert js("stageNotePair('State the comparison')")
 
     js("""promptRecipients.setParty(OrreryPeerFixture.visibleSnapshot().agents.find(
       a=>a.isLocal===false&&a.name==='Cipher'))""")

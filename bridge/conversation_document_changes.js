@@ -73,7 +73,7 @@
   }
 
   // Words, and single characters where words have no spaces between them.
-  const CJK='\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー';
+  const CJK='\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\u30fc';
   const PIECE=new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}])+|[^\\s]`,'gu');
   // How the words look: bold, a heading, a link and where it leads. Paths turn into links only after they are drawn.
   function look(node,cell){
@@ -178,7 +178,7 @@
   }
   // The same rules as for a comment on a PDF (conversation_pdf_region.js).
   const REACH=12,BESIDE=20,ENOUGH=30;
-  const stops=(text,k)=>/[\n。！？!?]/.test(text[k])||/[.．]/.test(text[k])&&!(/\p{N}/u.test(text[k-1]??'')&&/\p{N}/u.test(text[k+1]??''));
+  const stops=(text,k)=>/[\n\u3002\uff01\uff1f!?]/.test(text[k])||/[.\uff0e]/.test(text[k])&&!(/\p{N}/u.test(text[k-1]??'')&&/\p{N}/u.test(text[k+1]??''));
   // How many characters right before and right after two places are the same, as far as it matters.
   function alike(a,b){
     let head=0,tail=0;
