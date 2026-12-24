@@ -31,6 +31,7 @@ from wcwidth import wcswidth
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import orrery_backend as ob  # noqa: E402
+import shown_path  # noqa: E402
 from control_server import CommandResult, PaneInfo  # noqa: E402
 
 RUN = "The-fin-to-limb-transition-as-the-re-org-bcaa45bc-20261001T224253"
@@ -46,17 +47,17 @@ def runs(tmp_path):
 
 def test_the_recorded_path_resolves_across_folders(runs):
     shown = f"{runs}/The-fin-to-lim…/note.md"
-    assert ob.resolve_shown_path(shown) == runs / RUN / "draft" / "note.md"
+    assert shown_path.resolve_shown_path(shown) == runs / RUN / "draft" / "note.md"
 
 
 def test_an_ellipsis_inside_a_name_resolves(runs):
     shown = f"{runs}/The-fin…224253/draft"
-    assert ob.resolve_shown_path(shown) == runs / RUN / "draft"
+    assert shown_path.resolve_shown_path(shown) == runs / RUN / "draft"
 
 
 def test_a_tilde_path_with_an_ellipsis_resolves(runs, monkeypatch):
     monkeypatch.setenv("HOME", str(runs.parent))
-    assert ob.resolve_shown_path("~/runs/The-fin-to-lim…/note.md") == (
+    assert shown_path.resolve_shown_path("~/runs/The-fin-to-lim…/note.md") == (
         runs / RUN / "draft" / "note.md"
     )
 
@@ -68,8 +69,8 @@ def test_several_matches_resolve_to_nothing(runs):
     other.parent.mkdir(parents=True)
     other.write_text("x")
     shown = f"{runs}/The-fin-to-lim…/note.md"
-    assert ob.resolve_shown_path(shown) is None
-    assert ob.shown_path_matches(shown) == [other, runs / RUN / "draft" / "note.md"]
+    assert shown_path.resolve_shown_path(shown) is None
+    assert shown_path.shown_path_matches(shown) == [other, runs / RUN / "draft" / "note.md"]
 
 
 def test_a_real_name_with_an_ellipsis_is_taken_as_it_is(runs):
@@ -79,7 +80,7 @@ def test_a_real_name_with_an_ellipsis_is_taken_as_it_is(runs):
     newer = runs / "task-new" / "note.md"
     newer.parent.mkdir()
     newer.write_text("x")
-    assert ob.shown_path_matches(f"{runs}/task…/note.md") == [real]
+    assert shown_path.shown_path_matches(f"{runs}/task…/note.md") == [real]
 
 
 @pytest.mark.parametrize("kind", ["dir", "file", "bundle"])
@@ -95,9 +96,9 @@ def test_a_symlink_is_never_a_match(runs, tmp_path, kind):
     task.mkdir()
     name = {"dir": "draft", "file": "note.md", "bundle": "Report.app"}[kind]
     (task / name).symlink_to(target)
-    assert ob.shown_path_matches(f"{runs}/task…/{name}") == []
+    assert shown_path.shown_path_matches(f"{runs}/task…/{name}") == []
     (runs / "task-link").symlink_to(task)
-    assert ob.shown_path_matches(f"{runs}/task-l…/{name}") == []
+    assert shown_path.shown_path_matches(f"{runs}/task-l…/{name}") == []
 
 
 @pytest.mark.parametrize("shown", [
@@ -107,12 +108,12 @@ def test_a_symlink_is_never_a_match(runs, tmp_path, kind):
     "{runs}/The-fin-to-lim…",                # nothing after the ellipsis
 ])
 def test_what_does_not_resolve(runs, shown):
-    assert ob.resolve_shown_path(shown.format(runs=runs)) is None
+    assert shown_path.resolve_shown_path(shown.format(runs=runs)) is None
 
 
 def test_a_plain_path_is_unchanged(runs, tmp_path):
-    assert ob.resolve_shown_path(str(runs)) == runs
-    assert ob.resolve_shown_path(str(tmp_path / "missing")) is None
+    assert shown_path.resolve_shown_path(str(runs)) == runs
+    assert shown_path.resolve_shown_path(str(tmp_path / "missing")) is None
 
 
 def test_the_walk_is_bounded_in_depth(runs):
@@ -121,51 +122,51 @@ def test_the_walk_is_bounded_in_depth(runs):
         deep = deep / f"d{level}"
     deep.mkdir(parents=True)
     (deep / "far.md").write_text("x")
-    assert ob.shown_path_matches(f"{runs}/The-fin-deep…/far.md") == []
+    assert shown_path.shown_path_matches(f"{runs}/The-fin-deep…/far.md") == []
 
 
 def test_the_budget_counts_the_top_folder(tmp_path, monkeypatch):
     """Review of #10 (P2-3): 5,001 matching entries at the top were all read."""
-    monkeypatch.setattr(ob, "ELLIPSIS_MAX_ENTRIES", 50)
+    monkeypatch.setattr(shown_path, "ELLIPSIS_MAX_ENTRIES", 50)
     for i in range(51):
         (tmp_path / f"run-{i}.md").write_text("x")
-    assert ob.shown_path_matches(f"{tmp_path}/run-….md") is None
-    assert ob.resolve_shown_path(f"{tmp_path}/run-….md") is None
+    assert shown_path.shown_path_matches(f"{tmp_path}/run-….md") is None
+    assert shown_path.resolve_shown_path(f"{tmp_path}/run-….md") is None
 
 
 def test_the_budget_counts_one_wide_folder_below(tmp_path, monkeypatch):
-    monkeypatch.setattr(ob, "ELLIPSIS_MAX_ENTRIES", 50)
+    monkeypatch.setattr(shown_path, "ELLIPSIS_MAX_ENTRIES", 50)
     wide = tmp_path / "run" / "draft"
     wide.mkdir(parents=True)
     for i in range(60):
         (wide / f"f{i}").write_text("x")
     (wide / "note.md").write_text("x")
-    assert ob.shown_path_matches(f"{tmp_path}/ru…/note.md") is None
+    assert shown_path.shown_path_matches(f"{tmp_path}/ru…/note.md") is None
 
 
 def test_a_search_within_budget_still_resolves(tmp_path, monkeypatch):
-    monkeypatch.setattr(ob, "ELLIPSIS_MAX_ENTRIES", 50)
+    monkeypatch.setattr(shown_path, "ELLIPSIS_MAX_ENTRIES", 50)
     (tmp_path / "run" / "draft").mkdir(parents=True)
     (tmp_path / "run" / "draft" / "note.md").write_text("x")
-    assert ob.resolve_shown_path(f"{tmp_path}/ru…/note.md") == tmp_path / "run" / "draft" / "note.md"
+    assert shown_path.resolve_shown_path(f"{tmp_path}/ru…/note.md") == tmp_path / "run" / "draft" / "note.md"
 
 
 def test_the_budget_is_shared_by_every_prefix_a_probe_tries(tmp_path, monkeypatch):
-    monkeypatch.setattr(ob, "ELLIPSIS_MAX_ENTRIES", 30)
+    monkeypatch.setattr(shown_path, "ELLIPSIS_MAX_ENTRIES", 30)
     for i in range(20):
         (tmp_path / f"a{i}").mkdir()
     looked: list[int] = []
-    real = ob.shown_path_matches
+    real = shown_path.shown_path_matches
 
     def counting(text, budget=None):
         result = real(text, budget)
         looked.append(budget.left if budget else -1)
         return result
 
-    monkeypatch.setattr(ob, "shown_path_matches", counting)
+    monkeypatch.setattr(shown_path, "shown_path_matches", counting)
     # Four prefixes, each a 20-entry search: one budget of 30 runs out.
     text = f"{tmp_path}/a…/x one two three"
-    assert ob.probe_shown_path(text) is None
+    assert shown_path.probe_shown_path(text) is None
     assert looked[-1] == 0
 
 
@@ -175,12 +176,12 @@ def test_the_budget_is_shared_by_every_prefix_a_probe_tries(tmp_path, monkeypatc
 @pytest.mark.parametrize("after", [")", ") and more", " — next", "\"", ""])
 def test_the_probe_links_the_whole_shortened_path(runs, after):
     shown = f"{runs}/The-fin-to-lim…/note.md"
-    assert ob.longest_existing_path_prefix(shown + after) == shown
+    assert shown_path.longest_existing_path_prefix(shown + after) == shown
 
 
 def test_the_probe_still_stops_at_prose(runs):
     path = runs / RUN / "draft" / "note.md"
-    assert ob.longest_existing_path_prefix(f"{path} はうまくいった") == str(path)
+    assert shown_path.longest_existing_path_prefix(f"{path} はうまくいった") == str(path)
 
 
 def test_the_probe_binds_the_link_to_the_path_it_resolved(runs):
@@ -322,7 +323,7 @@ def test_reveal_lists_several_matches_and_opens_none(runs, monkeypatch):
 
 
 def test_reveal_refuses_a_search_that_ran_out(tmp_path, monkeypatch):
-    monkeypatch.setattr(ob, "ELLIPSIS_MAX_ENTRIES", 5)
+    monkeypatch.setattr(shown_path, "ELLIPSIS_MAX_ENTRIES", 5)
     for i in range(10):
         (tmp_path / f"run-{i}.md").write_text("x")
     monkeypatch.setattr(ob, "reveal_in_finder", lambda path: pytest.fail("opened"))
