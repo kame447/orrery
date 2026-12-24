@@ -51,7 +51,7 @@ Reader の返事に付いたファイルチップ（agent が編集・参照し�
 ### 画像・動画・PDF の埋め込みと引用
 
 - **埋め込み表示**: `![[image.png]]`・`![[image.png|400]]`・`![[image.png|400x300]]`・`![[clip.mp4]]`・`![[paper.pdf#page=2]]` や `![](...)` で、vault 内の画像（PNG / JPEG / GIF / WebP）・動画（MP4 / MOV / WebM）・PDF を本文中に埋め込み表示します。`.obsidian/app.json` の `attachmentFolderPath` も参照します。外部の `http(s)` 画像も読み込みます
-- **選択箇所の引用返信**: 開いているノート内の文章を選択すると `Quote`（Reply with quote）が現れ、ファイルパスと直前の見出しを添えて、そのまま agent への返信に引用できます
+- **選択箇所の引用返信**: 開いているノート内の文章を選び終えると、その文のすぐ上に1行のコメント欄が出て、ファイルパスと直前の見出しを添えて、そのまま agent への返信に引用できます（スマホの Reader では `Quote` のボタンが出ます）
 
 ### スマホの Reader でも同じ
 

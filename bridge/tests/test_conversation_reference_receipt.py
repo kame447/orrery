@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from selecting import PRESS, RELEASE, add_quote
 from test_conversation_review_regressions import cockpit
 from test_conversation_reply import PASSAGE, ready, stage as stage_reference
 
@@ -171,7 +172,7 @@ def test_long_quote_cannot_supply_the_truncated_reply_length_floor(cockpit, repl
 
     passage = 'Long recorded passage. ' * 24
     js, wait, client = prepare(cockpit, [message('quote', passage)])
-    js("""window.reader=document.querySelector('.conversation-panel:not([hidden])');
+    js(PRESS + """window.reader=document.querySelector('.conversation-panel:not([hidden])');
       window.clock=Date.now();Date.now=()=>clock;
       window.receipts=[];document.addEventListener('oc:prompt-submitted',e=>receipts.push(e.detail));
       window.oldRecord={id:'old',kind:'text',role:'user',text:'Generated prior user',
@@ -179,9 +180,8 @@ def test_long_quote_cannot_supply_the_truncated_reply_length_floor(cockpit, repl
       const range=document.createRange();range.selectNodeContents(
         document.querySelector('[data-event-id=quote] .conversation-text'));
       getSelection().removeAllRanges();getSelection().addRange(range);
-      document.dispatchEvent(new Event('selectionchange'));""")
-    wait("!document.querySelector('.conversation-selection-reply').hidden")
-    js("document.querySelector('.conversation-selection-reply').click()")
+      """ + RELEASE)
+    add_quote(js, wait)
     wait("!document.querySelector('.conversation-reply-reference').hidden")
     js("promptInput.value='Approve release';sendPrompt()")
     wait("receipts.length===1")
