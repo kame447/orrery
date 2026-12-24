@@ -80,10 +80,9 @@
 .conversation-reference-target{animation:conversation-reference-flash 1.55s ease-out both}
 @keyframes conversation-reference-flash{from{background-color:rgb(var(--theme-accent-rgb) / .20)}to{background-color:transparent}}
 @media(prefers-reduced-motion:reduce){.conversation-reference-target{animation:none;background-color:rgb(var(--theme-accent-rgb) / .14)}}
-.conversation-human .conversation-text{text-align:right}
 .conversation-human :is(.conversation-text,.conversation-truncated,.conversation-submission-more,.conversation-submission-note,.conversation-byline){color:inherit}
 .conversation-human .conversation-text a{color:inherit}
-.conversation-input-images{justify-content:flex-end;gap:6px;padding:6px 0 0;border:0}
+.conversation-input-images{gap:6px;padding:6px 0 0;border:0}
 .conversation-input-images .conversation-inline-image{width:176px;border-color:var(--hair-2);background:transparent}
 .conversation-input-images :is(.conversation-inline-thumbnail,.conversation-inline-status){height:110px}
 .conversation-image-only:not(:has(> [data-input-image-marker]:not([data-off]))){display:none}
@@ -489,6 +488,8 @@ html[data-pdf-edit-chat-left]{
 .conversation-reply-copy{position:absolute;top:100%;left:0;height:24px;opacity:0;user-select:none;-webkit-user-select:none}
 .conversation-event:hover>.conversation-reply-copy,.conversation-reply-copy:focus-within{opacity:1}
 @media(hover:none){.conversation-reply-copy{opacity:1}}
+/* Idle or Working follows the last reply closely and starts at the left. */
+.conversation-event:last-child>.conversation-reply-copy{left:auto;right:0}
 .conversation-output-toggle{margin-left:auto;flex:none;min-height:24px;height:auto;padding:3px 6px;font-size:calc(var(--conversation-text-size) * 10 / 13)}
 .conversation-code pre{margin:0;padding:10px 12px;max-width:100%;box-sizing:border-box;overflow-x:auto;white-space:pre;overflow-wrap:normal;font:calc(var(--conversation-text-size) * 12 / 13)/1.75 var(--mono);tab-size:2;overscroll-behavior-x:contain}
 .conversation-code pre code{padding:0;background:none;font:inherit}

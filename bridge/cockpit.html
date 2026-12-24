@@ -1306,10 +1306,10 @@
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
   .prompt-footer:has(#voiceDock:not([data-off])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
-  /* The hidden actions also hold the expand button. Keep its room (button, margin
-     and gap) so Stop stays where it is. */
-  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
+    /* The hidden actions also hold the expand button. Keep its room (button, margin
+       and gap) so Stop stays where it is. In two rows Stop is on the other row. */
+    .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
     #voiceDock:not([hidden]):has(#voiceSession:not([data-off])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -3106,9 +3106,9 @@
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortRow" hidden><div id="effortChoices"></div></div>
-        <div id="spawnSpeedField" hidden>
-          <select class="spawn-helper" id="spawnSpeed" aria-label="Speed" title="Speed. Faster tiers can use more of your usage limit."></select>
+        <div id="effortLine" hidden>
+          <div id="effortRow" hidden><div id="effortChoices"></div></div>
+          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
         </div>
       </div>
     </section>
@@ -15077,11 +15077,12 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
+const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
-const spawnSpeed=document.getElementById('spawnSpeed'),spawnSpeedField=document.getElementById('spawnSpeedField');
+const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -15234,8 +15235,8 @@ function chooseSpawnMachine(slug){
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
-    modelChoices.replaceChildren();effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+    modelChoices.replaceChildren();effortLine.hidden=effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15325,10 +15326,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortRow.hidden=!efforts.length;
+  effortLine.hidden=effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -16429,13 +16430,21 @@ function renderHarnesses(){
 function renderSpawnSpeed(provider){
   const tiers=provider?.model_service_tiers?.[selModel]||[];
   const key=JSON.stringify([selProvider,selModel]);
-  const previous=spawnSpeed.dataset.model===key?spawnSpeed.value:'';
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
   spawnSpeed.dataset.model=key;
-  spawnSpeed.replaceChildren(...[{id:'',name:'default'},...tiers].map(tier=>{
-    const option=document.createElement('option');option.value=tier.id;option.textContent='Speed: '+tier.name;return option;
+  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
+  spawnSpeed.replaceChildren(...tiers.map(tier=>{
+    const button=document.createElement('button');button.type='button';
+    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
+    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
+    button.addEventListener('click',()=>{
+      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
+      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
+    });
+    return button;
   }));
-  if(tiers.some(tier=>tier.id===previous))spawnSpeed.value=previous;
-  spawnSpeedField.hidden=!tiers.length;
+  spawnSpeed.hidden=!tiers.length;effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -17229,7 +17238,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
-    service_tier:spawnSpeedField.hidden?null:spawnSpeed.value,
+    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
     dir,
   });
 }
