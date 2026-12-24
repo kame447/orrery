@@ -12605,7 +12605,6 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
   return next;
 }
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
-let lastAgentsETag='';
 let rosterMailScope=null;
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
@@ -12619,25 +12618,15 @@ async function pollAgents(){
   try{
     // only the live rows and the retired names: the full 30-day roster is
     // ~30x larger, but a finished shell is already missing from the live list.
-    const liveOnly=finishedExits.size===0;
-    const validator=liveOnly&&lastAgentsRawText&&lastAgentsETag;
-    const headers={'X-Orrery-Live-ETag':'1'};
-    if(validator)headers['If-None-Match']=validator;
-    const response=await (liveOnly
-      ?fetch('/telemetry/agents?scope=live',{cache:'no-store',headers})
-      :fetch('/telemetry/agents',{cache:'no-store'}));
+    const response=await (finishedExits.size
+      ?fetch('/telemetry/agents',{cache:'no-store'})
+      :fetch('/telemetry/agents?scope=live',{cache:'no-store'}));
     noteBackendBoot(response.headers.get('X-Orrery-Boot'));
-    const unchanged=response.status===304;
-    const responseTag=liveOnly?(response.headers.get('ETag')||''):'';
-    if(unchanged){
-      if(!validator||validator!==lastAgentsETag)return false;
-      if(responseTag!==validator){lastAgentsETag='';return false;}
-    }
     // a 502/503 is no roster: keep the tiles. Slow is not offline: the backend
     // gave up after 6 s ("dashboard slow"), or the dashboard itself said it is
     // busy (503 {"error":"busy"}); either way the next tick asks again
-    if(!response.ok&&!unchanged){
-      lastAgentsRawText=lastAgentsETag='';
+    if(!response.ok){
+      lastAgentsRawText='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
       await observeMailNodeFailure(response,why);
@@ -12654,12 +12643,10 @@ async function pollAgents(){
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',
     ].join('|');
     let d,rawText='';
-    if(unchanged||typeof response.text==='function'){
-      // Keep the last successful live body in this tab for local UI changes.
-      rawText=unchanged?lastAgentsRawText:await response.text();
+    if(typeof response.text==='function'){
+      rawText=await response.text();
       if(annotationEpoch!==rosterAnnotationEpoch)return false;
       if(rawText&&rawText===lastAgentsRawText&&stateSig===lastAgentsStateSig&&currentAgents.length>0){
-        lastAgentsETag=responseTag;
         if(!rosterTag.hidden)rosterTag.hidden=true;
         if(rosterTag.textContent!=='')rosterTag.textContent='';
         if(agentDot.className!=='dot open')agentDot.className='dot open';
@@ -12668,7 +12655,7 @@ async function pollAgents(){
       }
       d=JSON.parse(rawText);
     }else{
-      lastAgentsRawText=lastAgentsETag='';
+      lastAgentsRawText='';
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
@@ -12676,7 +12663,6 @@ async function pollAgents(){
     // Older dashboards predate scope_mode and always use project scope.
     rosterMailScope=d.scope_mode??'project';
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
-    lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
     liveRetiredNames=pruneRetiredPins(d);
     // warmup(warm-*/pending-*) はプール予熱でありエージェントではない。
@@ -12719,7 +12705,7 @@ async function pollAgents(){
     if(agentDot.className!=='dot open')agentDot.className='dot open';
     noteStartupAgentsReady();
   }catch(e){
-    lastAgentsRawText=lastAgentsETag='';
+    lastAgentsRawText='';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
     rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;
   }

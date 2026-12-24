@@ -134,11 +134,8 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
     runner, base = await start(bridge)
     try:
         async with ClientSession(timeout=ClientTimeout(total=3)) as client:
-            async def roster(headers=None):
-                url = base + '/telemetry/agents' + ('?scope=live' if headers else '')
-                async with client.get(url, headers=headers) as response:
-                    if headers:
-                        return response.status, response.headers.get('ETag'), await response.read()
+            async def roster(live=False):
+                async with client.get(base + '/telemetry/agents' + ('?scope=live' if live else '')) as response:
                     assert response.status == 200
                     return (await response.json())['agents'][0]
             async def save(*, clear_role=False):
@@ -244,23 +241,18 @@ def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, 
     async def scenario():
         async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
             state['role'] = old_role
-            headers = {'X-Orrery-Live-ETag': '1'}
-            status, old_tag, _ = await roster(headers)
-            assert status == 200 and old_tag
-            headers['If-None-Match'] = old_tag
             state['hold_next_roster'] = True
-            old = asyncio.create_task(roster(headers))
+            old = asyncio.create_task(roster(live=True))
             try:
                 await asyncio.wait_for(started.wait(), 2)
                 assert await save() == 200
-                status, new_tag, body = await asyncio.wait_for(roster(headers), 2)
-                assert status == 200 and new_tag and new_tag != old_tag
-                assert json.loads(body)['agents'][0]['annot'] == {'role': 'reviewer'}
+                current = await asyncio.wait_for(roster(live=True), 2)
+                assert not old.done()
+                assert current['annot'] == {'role': 'reviewer'}
             finally:
                 release.set()
                 await old
-            headers['If-None-Match'] = new_tag
-            assert await roster(headers) == (304, new_tag, b'')
+            assert (await roster(live=True))['annot'] == {'role': 'reviewer'}
     asyncio.run(scenario())
 
 
@@ -272,21 +264,15 @@ def test_live_poll_after_clearing_role_keeps_other_inline_annotations(monkeypatc
     async def scenario():
         async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
             state['task'] = 'fixture task'
-            headers = {'X-Orrery-Live-ETag': '1'}
-            status, old_tag, body = await roster(headers)
-            assert status == 200 and old_tag
-            assert json.loads(body)['agents'][0]['annot'] == {'role': 'builder', 'task': 'fixture task'}
-            headers['If-None-Match'] = old_tag
+            assert (await roster(live=True))['annot'] == {'role': 'builder', 'task': 'fixture task'}
             state['hold_next_roster'] = True
-            old = asyncio.create_task(roster(headers))
+            old = asyncio.create_task(roster(live=True))
             try:
                 await asyncio.wait_for(started.wait(), 2)
                 assert await save(clear_role=True) == 200
                 assert state['saved_annotation'] == {'name': 'BuilderFixture', 'role': ''}
-                status, new_tag, body = await asyncio.wait_for(roster(headers), 2)
+                row = await asyncio.wait_for(roster(live=True), 2)
                 assert not old.done()
-                assert status == 200 and new_tag and new_tag != old_tag
-                row = json.loads(body)['agents'][0]
                 assert row['name'] == 'BuilderFixture'
                 annot = row['annot']
                 assert isinstance(annot, dict)
