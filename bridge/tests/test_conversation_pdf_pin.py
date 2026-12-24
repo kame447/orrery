@@ -162,7 +162,131 @@ def test_no_pin_without_a_bound_conversation_and_a_recorded_pdf(pin_reader, chan
 
 OPEN = ROW + ".querySelector('[data-pin-open]').click()"
 STATUS = ROW + ".querySelector('[role=status]').textContent"
+REPLY = "document.querySelector('.conversation-preview-reply')"
 CHOICES = '[...' + ROW + ".querySelectorAll('.conversation-pdf-pin-choices button')].map(item=>item.textContent)"
+
+
+@pytest.fixture
+def note_reader(pin_reader):
+    """The PDF is not in the message itself; a note in the message links to it."""
+    js, wait = pin_reader
+    js(r"""(() => {
+      const source=OrreryConversationSource.Source.prototype,scope=id=>id[0].repeat(32);
+      Object.assign(pinFixture,{asked:[],notes:{['n'.repeat(32)]:'# Guide\n\n[[paper.pdf#page=2]] [[more]] [other](sub/other.pdf)'}});
+      pinFixture.event.references=[{id:'x'.repeat(32),label:'list.md',kind:'file'},{id:'n'.repeat(32),label:'guide.md',kind:'file'}];
+      source.reference=async id=>{pinFixture.opened.push(id);
+        return {ok:true,kind:'text',text:pinFixture.notes[id]||'# List\n\n[[another.pdf]]',document:scope(id),document_path:'/fixture/'+id[0]+'.md'};};
+      source.documentLinks=async(id,links)=>({available:links.map(()=>true)});
+      source.documentNote=async({document,target,wiki})=>{
+        pinFixture.asked.push([document[0],target,wiki!==false]);
+        if(pinFixture.gone)throw Object.assign(Error('Gone'),{code:'preview_not_found'});
+        return target==='more'?{ok:true,kind:'text',text:'[[paper.pdf]]',document:'e'.repeat(32)}:
+          {kind:'pdf',mime:'application/pdf',label:target.split('/').at(-1)};};
+    })()""")
+    js('conversationView.close();conversationView.open()')
+    wait("document.querySelectorAll('.conversation-events .conversation-file').length===2")
+    return js, wait
+
+
+def follow(js, wait, link, note=True):
+    if note:
+        js("[...document.querySelectorAll('.conversation-events .conversation-file')].at(-1).click()")
+    wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
+    js(f"[...document.querySelectorAll('.conversation-preview-markdown a')].find(a=>a.textContent.startsWith({json.dumps(link)})).click()")
+
+
+def note_pin(js, wait):
+    follow(js, wait, 'paper.pdf')
+    wait(PIN + "?.getAttribute('aria-pressed')==='false'")
+    js(PIN + '.click()')
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+
+
+def test_a_pdf_from_a_note_is_pinned_and_opened_from_the_pin(note_reader):
+    js, wait = note_reader
+    note_pin(js, wait)
+    labels = "[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].map(b=>b.getAttribute('aria-label'))"
+    keys = js(labels)
+    assert [key for key in keys if key != 'Add notes'] == [
+        'Back to previous note', 'Reply with reference', 'Full screen PDF', 'Pin PDF to this conversation', 'Reveal in file manager', 'Close preview']
+    stored = js(STORED)
+    assert len(stored) == 1 and not any(text in json.dumps(stored) for text in ('paper', 'guide', 'fixture', 'n'*32))
+    # The way back to the note and to the PDF again keeps it.
+    js("document.querySelector('.conversation-preview-back').click()")
+    follow(js, wait, 'paper.pdf', note=False)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    # Another PDF of the same note is not the pinned one, and a note further on has no pin.
+    follow(js, wait, 'other')
+    wait(PIN + "?.getAttribute('aria-pressed')==='false'")
+    follow(js, wait, 'more')
+    wait("document.querySelector('.conversation-preview-markdown').textContent==='paper.pdf'")
+    follow(js, wait, 'paper.pdf', note=False)
+    wait("document.querySelector('.conversation-preview iframe')!==null&&document.querySelector('.conversation-reveal')!==null")
+    assert js(PIN + '===null')
+
+    js("conversationView.close();pinFixture.opened.length=pinFixture.asked.length=0;conversationView.open()")
+    wait('!' + ROW + '.hidden')
+    js(OPEN)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    # Both notes of the message were read, and the PDF came through its own note.
+    assert js('pinFixture.opened') == ['x'*32, 'n'*32]
+    assert js("pinFixture.asked.every(([note,target,wiki])=>note==='n'&&target==='paper.pdf'&&wiki)")
+    assert js(labels) == keys[1:] and js(STATUS) == ''
+    js(ROW + ".querySelector('[data-pin-remove]').click()")
+    wait(ROW + '.hidden')
+    assert js(STORED) == []
+
+
+def test_a_pdf_inside_a_note_is_pinned_from_full_screen(note_reader):
+    js, wait = note_reader
+    js("pinFixture.notes['n'.repeat(32)]='# Guide\\n\\n![[paper.pdf#page=2]]';"
+       "[...document.querySelectorAll('.conversation-events .conversation-file')].at(-1).click()")
+    expand = "document.querySelector('.conversation-markdown-expand')"
+    wait(expand + '?.hidden===false')
+    js(expand + '.click()')
+    wait(PIN + "?.getAttribute('aria-pressed')==='false'&&document.querySelector('.conversation-preview').matches(':popover-open')")
+    js(PIN + '.click()')
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    js('conversationView.close();pinFixture.asked.length=0;conversationView.open()')
+    wait('!' + ROW + '.hidden')
+    js(OPEN)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    assert js("pinFixture.asked.every(([note,target,wiki])=>note==='n'&&target==='paper.pdf'&&wiki)") and js(STATUS) == ''
+
+
+# A note of the same name in another folder, with the same link.
+TWIN = "pinFixture.event.references.unshift({id:'y'.repeat(32),label:'guide.md',kind:'file'});pinFixture.notes['y'.repeat(32)]='[[paper.pdf]]'"
+
+
+def test_a_pin_keeps_to_its_own_note_beside_a_namesake(note_reader):
+    js, wait = note_reader
+    note_pin(js, wait)
+    js('conversationView.close();' + TWIN + ';pinFixture.asked.length=0;conversationView.open()')
+    wait('!' + ROW + '.hidden')
+    js(OPEN)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    assert js("pinFixture.asked.length>0&&pinFixture.asked.every(([note])=>note==='n')") and js(STATUS) == ''
+    # The namesake's PDF is not the pinned one, so its button does not unpin it.
+    js("document.querySelectorAll('.conversation-events .conversation-file')[0].click()")
+    follow(js, wait, 'paper.pdf', note=False)
+    wait(PIN + "?.getAttribute('aria-pressed')==='false'")
+    assert len(js(STORED)) == 1
+
+
+@pytest.mark.parametrize('change', [
+    "pinFixture.notes['n'.repeat(32)]='# Guide'", 'pinFixture.gone=true', 'pinFixture.event.references.pop()',
+    TWIN + ";pinFixture.notes['n'.repeat(32)]='# Guide'",
+    TWIN + ";{const s=OrreryConversationSource.Source.prototype,read=s.reference;"
+           "s.reference=async id=>{if(id[0]==='n')throw Error('Unreadable');return read(id);};}",
+], ids=['link-removed', 'file-gone', 'note-gone', 'link-moved-to-its-namesake', 'only-its-namesake-is-read'])
+def test_a_pinned_pdf_the_note_no_longer_leads_to_is_told(note_reader, change):
+    js, wait = note_reader
+    note_pin(js, wait)
+    js('conversationView.close();' + change + ';conversationView.open()')
+    wait('!' + ROW + '.hidden')
+    js(OPEN)
+    wait(STATUS + ".startsWith('The pinned PDF could not be opened.')")
+    assert js("document.querySelector('.conversation-preview').hidden") and len(js(STORED)) == 1
 
 
 @pytest.fixture
@@ -220,6 +344,32 @@ def test_a_pin_opens_far_above_the_loaded_part_with_one_read(far_reader):
     js(PIN + '.click()')
     wait(ROW + '.hidden')
     assert js(STORED) == []
+
+
+@pytest.mark.parametrize('case', ['far', 'far-in-a-note', 'loaded-with-an-older-link'])
+def test_a_reply_to_a_pdf_opened_from_the_pin_names_its_message(request, pin_reader, case):
+    note = case == 'far-in-a-note'
+    if note:
+        request.getfixturevalue('note_reader')
+    js, wait = request.getfixturevalue('far_reader')
+    (note_pin if note else pin)(js, wait)
+    if case == 'loaded-with-an-older-link':
+        reopen(js, wait)
+        js("pinFixture.record['5000'].references[0].id='q'.repeat(32)")
+    else:
+        grow(js, wait)
+    js(OPEN)
+    wait(PIN + "?.getAttribute('aria-pressed')==='true'")
+    js(REPLY + ".click();promptInput.value='Is this right?';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    assert js("readerReply.hasReference&&Boolean(document.querySelector('.conversation-preview iframe'))")
+    js('promptSendBtn.click()')
+    sent = "packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.data)"
+    wait(sent + '.length>0&&!promptBusy')
+    assert js(sent) == ['Reference: ReviewFixture · assistant · 2026-12-23T00:00:00Z\n'
+                        'Recorded message: pdf-event\n> paper.pdf\n\nIs this right?']
+    # The message stays with its conversation: another one that takes over never gets it.
+    js("setPinContext({history_session_id:'session-two',transcript_path:'/fixture/two.jsonl'});" + REPLY + '?.click()')
+    assert not js('readerReply.hasReference')
 
 
 @pytest.mark.parametrize('link', ['refused', 'not-kept', 'absent'])

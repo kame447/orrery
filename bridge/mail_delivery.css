@@ -1,0 +1,7 @@
+/* The word about delivery beside a Mail's time (mail_delivery.js). */
+.mail-delivered {
+  flex:none;margin-left:auto;color:var(--ink-dim);white-space:nowrap;
+  font-size:calc(var(--right-text-size,12px) * 11 / 12);
+}
+.mail-delivered.is-missing {color:var(--theme-status-alert,#ff6a5d)}
+.mail-requester .mail-delivered + time,.drawer-route .mail-delivered + time {margin-left:0}

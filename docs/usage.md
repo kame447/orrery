@@ -18,7 +18,7 @@ ORRERY cockpit は、左の roster、中央の terminal、右の ORRERY Mail rai
 | agent の terminal を開いて指示したい | roster / palette から session を開き、composer で送信 | [Terminal](#terminal)・[Prompt composer](#prompt-composer) |
 | 複数 agent を同時に見たい | `Cmd` / `Ctrl` を押しながら roster tile / session label / pane tab をクリック | [Split](#split) |
 | 一つの terminal を cockpit から出して、別の窓で見たい | session label を terminal の上へ drag すると浮く。cockpit の外（または端）へ drag すると独立の窓になる。pane header の `↗ WINDOW` でも開ける | [独立の窓](#独立の窓) |
-| agent が出した URL やパスを開きたい／手元のファイルを agent に渡したい | ターミナルの URL・パスをクリック／Finder でコピーしたファイルを composer に貼る | [ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す) |
+| agent が出した URL やパスを開きたい／手元のファイルを agent に渡したい | ターミナルの URL・パスをクリック／ファイルを composer に貼る・drop する、またはクリップの button で選ぶ | [ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す) |
 | 画面を明るい配色にしたい | Settings › Color theme で `Light`（または `System`） | [配色テーマ（light mode）](#配色テーマlight-mode) |
 | Claude / Codex の利用枠の残りを知りたい | header の `LEFT` pill を見る。クリックで window ごとの残量 | [Usage（残量表示）](#usage残量表示) |
 | コンピューターの CPU・メモリー・ディスクの余裕を知りたい | `LEFT` pill の左の輪を見る。クリックでコンピューターごとの値と agent のブラウザー | [コンピューターの負荷](#コンピューターの負荷) |
@@ -63,7 +63,7 @@ ORRERY cockpit は、左の roster、中央の terminal、右の ORRERY Mail rai
 | composer の `Esc` interrupt、`↑` / `↓` history、`/` か `$` で skill 候補、画像 paste | composer 上部の短い hint のみ | [Prompt composer](#prompt-composer) |
 | session を終える built-in や記号の取り違えを、送信前に止める送信ガード | 該当する入力を送ったときだけ出る | [送信ガード](#送信ガード) |
 | ターミナルの URL をクリックで browser、パスをクリックで Finder／エクスプローラー | mouse を乗せると下線が出るだけ | [ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す) |
-| Finder でコピーしたファイルを composer に貼ると絶対パスが入る（drag & drop は無い） | 貼ったあとの toast のみ | [ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す) |
+| ファイルや画像を composer に貼る・drop すると添付になる | クリップの button（**Attach files**）と、添付後の一覧 | [ターミナルから開く・ターミナルに渡す](#ターミナルから開くターミナルに渡す) |
 | `LEFT` pill のクリックで window ごとの残量と reset、取れないときの理由 | pill には最小の % だけ | [Usage（残量表示）](#usage残量表示) |
 | Settings の Color theme（Dark / Light / System） | Settings を開くまで見えない | [配色テーマ（light mode）](#配色テーマlight-mode) |
 | Split の cell の名札の `×` で、その session だけを外す | 名札に mouse を乗せたときだけ出る | [Split](#split) |
@@ -257,7 +257,7 @@ Reader アイコンをもう一度押すと閉じます。**Settings → Appeara
 
 全幅でも入力欄から送信できます。履歴を読むキーは端末に送られず、Enter または **SEND** で明示的に送ります。送信すると対象 pane の preview を閉じます。履歴の末尾にいたときは最新を追い、過去を読んでいたときは読んでいる位置を保ちます。送信中に対象の端末や接続が変わった場合は中止して知らせます。送信後は、対象の履歴の末尾に「Sent → agent 名 · Awaiting record」の仮の行が現れ、対応する発言が記録されると置き換わります。これは agent が処理を確認したことを示すものではありません。照合できない場合は「Record not matched」と表示し、**Dismiss** で仮の行を閉じられます。`! cmd` の送信は、記録されたシェルのコマンドとも照合します。Claude Code が作業の途中で受け取って自分の queue に入れた prompt は、仮の行が「Queued」になります。Claude が turn の途中で読み込むと、会話の中のその位置に記録された発言として現れます。端末で編集するために queue から戻したときなどは「Removed from queue」と出て、**Dismiss** で閉じられます。
 
-発言の本文を選択すると **Reply with reference** が現れます。押すと、選んだ文章が元の入力欄の上に引用として付きます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。引用の **×（Remove reference）** は、入力した返信を残して引用だけを外します。別の文章を選んでもう一度押すと、引用が追加されます。2つ以上あるときは、引用ごとに一言（省略可）を付けたり、× で1つずつ外したりでき、1通で送ります。引用は8つ、合計8,192文字までです。引用を差し替えるときは、先に × で外してください。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。発言の引用は、別の agent のペインに切り替えたり、入力欄で `@` を使って宛先を選んだりしても残ります。手元と別の機械のどちらにも送れます。機械名が分かるときは、引用元を `agent@machine` と記します。ファイルや文書の引用は元の会話で送ってください。
+発言か、開いた Markdown の文を選び終えると、選んだ文に色と番号が付き、すぐ上に1行のコメント欄が出ます。欄が出ていても、選んだ文は ⌘C でコピーできます。何も書かずに外を押すと、欄も色も消えます。**↑** か Enter で、入力欄の上に番号と引用の始まりを書いた札が付きます。コメントは空でもかまいません。番号か札を押すと、同じ欄がまた開き、コメントを直せます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。札の **×** は、入力した返信を残して引用だけを外します。別の文章を選ぶと、引用を追加でき、1通でまとめて送ります。発言の引用は、コメントを付けたものがあれば、入力欄が空のままでも送れます。発言の引用は8つ、合計8,192文字までです。引用を差し替えるときは、先に × で外してください。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。発言の引用は、別の agent のペインに切り替えたり、入力欄で `@` を使って宛先を選んだりしても残ります。手元と別の機械のどちらにも送れます。機械名が分かるときは、引用元を `agent@machine` と記します。ファイルや文書の引用は元の会話で送ってください。
 
 Codex の現在の端末表示から compact 中と確認できる間は、Reader 上部に **Compacting context…** と端末が報告した経過時間を表示します。過去の発言を読んでいても見え、完了・接続切断時に消えます。現在は Codex の既知の端末ステータスに対応しています。Claude Code が compact などで会話を新しい記録に移したときは、同じ会話と確かめて続きを表示します（移った先をたどる Telemetry の更新も要ります）。同じ内容と順序の snapshot を繰り返し受け取った場合は、メッセージのDOMを付け直さず、選択中の文章と開いた表示を保ちます。
 
@@ -267,9 +267,9 @@ Claude Code の会話の照合方式が変わると、更新前に Reader が取
 
 agent の発言は Markdown の見出し・太字・箇条書き・引用・inline code などを描きます。コードの塊は横にスクロールでき、**Copy** で改行や空白を含む中身をコピーできます。生の HTML は文字のまま表示し、Markdown の画像を取りには行きません。人が打った本文は文字のままです。表も横にスクロールでき、**Copy Markdown** で元の表をコピーできます。
 
-Claude の `!` の記録は **SHELL** と表示し、続くコマンドと出力を1つのまとまりにします。長い出力は短く表示し、**Show all** で開けます。slash command もコマンドと出力の塊として表示します。文字参照は認識した記録の中だけで戻し、コマンドもコピーできます。background task などの system 通知は、人の発言と区別した短い1行で表示し、押すと記録の詳細を開閉できます。Claude・Codex の compact の記録も **Context compacted** の1行になり、記録に読める要約がある場合は開いて読めます。セッションが変わったときは前の表示を消し、**New session** と表示して自動で読み直します。変化が続く場合は通常の間隔で確認し、Retry は不要です。
+Claude の `!` の記録は **SHELL** と表示し、続くコマンドと出力を1つのまとまりにします。長い出力は短く表示し、**Show all** で開けます。slash command もコマンドと出力の塊として表示します。文字参照は認識した記録の中だけで戻し、コマンドもコピーできます。background task などの system 通知は、人の発言と区別した短い1行で表示し、押すと記録の詳細を開閉できます。失敗の通知は色と太字で示します。Claude・Codex の compact の記録も **Context compacted** の1行になり、記録に読める要約がある場合は開いて読めます。セッションが変わったときは前の表示を消し、**New session** と表示して自動で読み直します。変化が続く場合は通常の間隔で確認し、Retry は不要です。
 
-記録に file の参照や編集要求の差分があれば、file チップや差分を表示します。Claude の SendUserFile で渡された file と、agent が ORRERY Mail の `show_files` で見せた file や画像も、チップから preview できます（Claude・Codex・dsh・Hermes のどれでも同じです）。チップを押すと現在の text や画像を preview できます。`.md` は見出し・表・箇条書き・code などを描いた形で開き、**Source** で元の文字に切り替えられます（生の HTML は文字のまま出し、画像は読みに行かず、リンクは http(s) と mailto だけを新しい tab で開きます）。記録された差分と現在の file は別物です。**Reveal in file manager** を押すと Finder や Explorer で選択します。
+記録に file の参照や編集要求の差分があれば、file チップや差分を表示します。Claude の SendUserFile で渡された file と、agent が ORRERY Mail の `show_files` で見せた file や画像も、チップから preview できます（Claude・Codex・dsh・Hermes のどれでも同じです）。チップを押すと現在の text や画像を preview できます。`.md` は見出し・表・箇条書き・code などを描いた形で開き、**Source** で元の文字に切り替えられます（生の HTML は文字のまま出します。文書の中の http(s) の画像は、その URL から読み込んで表示し、参照元は送りません。リンクは http(s) と mailto だけを新しい tab で開きます）。記録された差分と現在の file は別物です。**Reveal in file manager** を押すと Finder や Explorer で選択します。
 
 発言や tool の本文を押すと、同じ pane の端末に残る文字列を探し、一意に一致した場合だけその行へ移ります。見つからない、複数一致する、または検索上限に達した場合は移動せずに知らせます。文字の選択・コピーや file チップはそれぞれの操作のままです。
 
@@ -277,7 +277,7 @@ Claude の `!` の記録は **SHELL** と表示し、続くコマンドと出力
 
 表示できない場合は、パネルに理由と次の操作が表示されます。起動直後や最初の発言前なら少し待って再試行し、古い会話や紐付けを確認できない場合は新しい子を開いてください。Codex の記録が観測されない場合は ORRERY plugin を有効にして `/hooks` で確認し、新しく起動します。記録が無効・書き込み不可の場合は provider の記録設定や保存先を確認します。古い dashboard、未対応の形式、dsh の依存関係不足なども画面に案内されます。
 
-legacy では Codex と、紐付けを確認した Claude Code・dsh・Hermes・Antigravity を読めます。Claude・Codex・dsh は過去ページを読めます。dsh は記録された append の時系列、Hermes は現在の bound segment の直近 snapshot（最大200件）で、圧縮前の segment は含みません。fresh は保護された API の直近の本文 snapshot（最大200件、量の制限あり）で、過去ページと tool の要約には未対応です。保持上限で更新が止まったときは、一番下までスクロールすると最新を読み直して追随を再開します。**↓（最新へ）** でも再開できます。端末から消えた代替画面の描画は復元できません。[操作と上限の詳細](../bridge/README.md)
+legacy では Codex と、紐付けを確認した Claude Code・dsh・Hermes・Antigravity を読めます。Claude・Codex・dsh は過去ページを読めます。dsh は記録された append の時系列、Hermes は現在の bound segment の直近 snapshot（最大200件）で、圧縮前の segment は含みません。保持上限で更新が止まったときは、一番下までスクロールすると最新を読み直して追随を再開します。**↓（最新へ）** でも再開できます。端末から消えた代替画面の描画は復元できません。[操作と上限の詳細](../bridge/README.md)
 
 ### Reader で承認する
 
@@ -345,16 +345,16 @@ backend は起動時に live tmux session ごとに recorder connection を一�
 
 ## ターミナルから開く・ターミナルに渡す
 
-agent がターミナルに出した URL やファイルのパスは、そのままクリックで開けます。逆に、手元のファイルは貼り付けるだけで agent に渡せます。
+agent がターミナルに出した URL やファイルのパスは、そのままクリックで開けます。逆に、手元のファイルは composer に添付して agent に渡せます。
 
 - **URL をクリック**: 既定の browser で開きます（`https://` と `http://` だけ）
 - **パスをクリック**: `/…` や `~/…` の絶対パスは、Finder（Windows ではエクスプローラー）で表示します。ファイルは選択した状態で、フォルダは開いた状態になります。空白を含むパスも、実在する範囲まで自動でリンクにします。`/compact` のような 1 語や相対パスはリンクになりません
-- **ファイルを貼る**: Finder でファイルをコピーし（`Cmd+C`）、composer で `Cmd+V` を押すと、カーソルの位置にファイルの**絶対パス**が入ります。複数ならスペースで区切り、空白や引用符を含むパスは `'…'` で囲みます。`path → composer`（複数なら `N paths → composer`）と出ます。「このファイルを読んで」と書き足して送れば、agent にファイルを渡せます
-- **画像を貼る**: スクリーンショットなど、ファイルではない画像のデータを貼ると、composer ではなく agent のターミナルに `Ctrl+V` を送り、CLI 自身に画像を読ませます（`image → <agent>` と出る）。Windows では、画像を PNG に保存してそのパスを composer に入れます
+- **ファイルや画像を添付する**: composer に貼る（Mac は `Cmd+V`、Windows は `Ctrl+V`）、composer の上に drag & drop する、クリップの button（**Attach files**）で選ぶ、のどれでも同じです。1 回に 5 個まで、それぞれ 50 MiB までです
+- **送る前に確かめる**: 添付は composer に名前（画像は縮小表示）で並び、**×** で 1 つずつ外せます。「このファイルを読んで」のように書き足して送ると、agent の作業 folder の `.orrery-input-files/`（画像は `.orrery-input-images/`）に写し、その場所を本文に添えて渡します
 
-ファイルや画像を cockpit に **drag & drop することはできません**。貼り付けを使います。
+drop できるのは composer の上だけです。端末や Reader の上では添付になりません。
 
-Windows（WSL2）では、URL は Windows の既定の browser、パスはエクスプローラーで開きます。どちらも、backend を Windows Terminal などデスクトップから起動したときに有効です（ssh 経由で起動した backend では窓が出ません）。ファイルや画像の貼り付けも使えます。WSL での仕組み（エクスプローラーでコピーしたファイルは WSL のパスに直して入る、スクリーンショットは PNG に保存してそのパスが入る）は [WSL でのファイル・画像の貼り付け](#wsl-でのファイル画像の貼り付け) を見てください。
+Windows（WSL2）では、URL は Windows の既定の browser、パスはエクスプローラーで開きます。どちらも、backend を Windows Terminal などデスクトップから起動したときに有効です（ssh 経由で起動した backend では窓が出ません）。ファイルや画像の添付も使えます。貼り付けられないときは [WSL でのファイル・画像の貼り付け](#wsl-でのファイル画像の貼り付け) を見てください。
 
 ## Split
 
@@ -443,8 +443,7 @@ composer は対象の pane に入力を貼り付け、送信できる状態を�
 | `Shift+Enter` | 改行 |
 | `Esc`／停止ボタン（■） | 選択した agent に中断を要求 |
 | `↑` / `↓` | 最大50件の送信履歴 |
-| ファイル paste | コピーしたファイルのパスを composer に入れる（空白を含むパスは引用符で囲む） |
-| 画像 paste | Mac: literal `Ctrl+V` を TUI へ転送。Windows: 画像を PNG として保存し、そのパスを composer に入れる |
+| ファイル・画像の paste／drop | composer の添付になる（5 個まで、それぞれ 50 MiB まで） |
 
 IME composition 中の Enter は誤送信を避ける guard があります。送信履歴も `localStorage` に保存されます。
 
@@ -525,9 +524,9 @@ DeepSeek・dsh / Hermesを初めて使う場合は、ガイドと同じ次の順
 1. `Choose a scientist` の肖像を選ぶか、`AUTO` のままにします。
 2. `Model` で利用できる系統を選び、中央で model を選びます。Claude・Codex・Gemini（Antigravity）・OpenCode Go・DeepSeek・Local models から選べます。Local models は検索できます。OpenCode Go の model 一覧は Go から取得し、起動には有料の会話 model が必要です。無料の model と会話用でない model は理由つきで選べません。
 3. 右の `Harness` を選びます。OpenCode Go・DeepSeek・Local では、カタログにある dsh / Hermes から選びます。利用できない候補は選択できません。アプリやキー保存先の準備不足、OS・Mail方式の非対応などの案内と、設定ガイドへのリンクが表示されます。
-4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。effort の指定が必須の接続（Antigravity など）で、Telemetry が既定の effort を返すときは、その effort を選んだ状態で開くので、そのまま起動できます。既定を返さない古い Telemetry では、effort を選ぶまで起動できません。詳しくは[OpenCode Go の標準 New Agent](configuration.md#opencode-go-の標準-new-agent)と[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
+4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。effort の指定が必須の接続（Antigravity など）で、Telemetry が既定の effort を返すときは、その effort を選んだ状態で開くので、そのまま起動できます。既定を返さない古い Telemetry では、effort を選ぶまで起動できません。Codex の model に速度の選択肢があれば、`Effort` と同じ行に速度のボタン（`Fast` など）が出ます。押すと入り、もう一度押すと切れます。最初は切れていて、速い設定は利用枠を多く使う場合があります。詳しくは[OpenCode Go の標準 New Agent](configuration.md#opencode-go-の標準-new-agent)と[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
 
-5. macOS の legacy 接続で Telemetry API 53 以降のカタログに `computer_modes` がある場合、**Computer use** で **Off**（画面の道具なし）、**View**（確認）、**Control**（確認と操作）を選べます。Claude Code、Codex CLI、dsh、Hermes、Antigravity CLI が対象です。旧カタログではスイッチを表示する場合があり、互換の Cua Driver 指定を使います。**Browser** は利用可能な Off・Temporary Chrome・My Browser（**Settings → Browser** で選んだ Chrome・Brave・Edge）・ego lite から選びます。ego lite では、続けて **No sign-in**（ログインしない公開用 profile）か **Sign in**（ログイン用 profile で、あなたとして操作する）を選びます。ログイン用 profile が 2 つ以上あるときだけ、使う profile も選びます。ego lite を使えないときは、理由が 1 行出ます（[準備](computer-use.md#new-agent)）。古いカタログでは単一のスイッチになる場合があります。fresh ではこの道具欄を表示しません。スマホは専用の [New agent の案内](mobile.md) を参照してください。
+5. macOS の legacy 接続で Telemetry API 53 以降のカタログに `computer_modes` がある場合、**Computer use** で **Off**（画面の道具なし）、**View**（確認）、**Control**（確認と操作）を選べます。Claude Code、Codex CLI、dsh、Hermes、Antigravity CLI が対象です。旧カタログではスイッチを表示する場合があり、互換の Cua Driver 指定を使います。**Browser** は利用可能な Off・Temporary・My Browser（**Settings → Browser** で選んだ Chrome・Brave・Edge）・ego lite から選びます。ego lite では、続けて **No sign-in**（ログインしない公開用 profile）か **Sign in**（ログイン用 profile で、あなたとして操作する）を選びます。ログイン用 profile が 2 つ以上あるときだけ、使う profile も選びます。ego lite を使えないときは、理由が 1 行出ます（[準備](computer-use.md#new-agent)）。古いカタログでは単一のスイッチになる場合があります。fresh ではこの道具欄を表示しません。スマホは専用の [New agent の案内](mobile.md) を参照してください。
 
 2 台以上のコンピューターをつないでいるときは、起動するコンピューターの選択も出ます（既定は **This machine**）。別のコンピューターを選ぶと、model・effort・フォルダーの候補はそのコンピューターから取ります。そのコンピューターの Telemetry が新しい版なら、harness・Computer use・Browser・名前・role もこのコンピューターと同じ欄で選べ、候補はそのコンピューターが出せるものです。出せない Browser の種類は理由付きで灰色になり、出せない選択で起動すると、そのコンピューターが起動の前に理由を添えて断り、理由はフォームに出ます。古い版のコンピューターでは、これらの欄は出ません。起動すると、そのコンピューターの agent を開きます。コンピューターをつなぐ手順は [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.md) にあります。
 
@@ -540,7 +539,7 @@ GIF は cockpit の実画面と撮影用のデモカタログを使い、起動�
 入力項目:
 
 - Auto または Scientist + Adjective の identity
-- Model、Harness、表示される場合は Helper model・reasoning effort
+- Model、Harness、表示される場合は Helper model・reasoning effort・速度
 - working directory
 - 2 台以上をつないでいる場合は起動するコンピューター
 - 利用できる場合は Computer use と Browser
@@ -608,7 +607,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | **Maximum halo width**・**Node size**・**Name text size** など線と node の見た目 | Focus | 線の光の幅と濃さ、線の太さと最低の濃さ、node と名前の大きさ、輪の間隔 |
 | **Show role** | すべて | node の下に役割を出すか |
 | **Role text size** | すべて | 役割の文字の大きさ（70〜160%、既定 90%） |
-| network 図の配置 | Planetarium | ORRERY Telemetry の network 図の配置の設定 |
+| **Graph physics** | Planetarium | ORRERY Telemetry の network 図の配置の設定 |
 
 ### 色・輪・印の読み方
 
@@ -785,30 +784,23 @@ WSL2 で backend を動かし、Windows 側の browser で開くと、cockpit �
 | terminal を外で開く | `GHOSTTY`（Ghostty の窓） | `WIN TERMINAL`（Windows Terminal `wt.exe` の新しい tab で、同じ tmux session に attach） |
 | pane 内の URL をクリック | 既定の browser | Windows の既定 browser（`wslview`、無ければ `explorer.exe`） |
 | pane 内のパスをクリック | Finder | エクスプローラー（`explorer.exe`。パスは `wslpath` で Windows 形式に直す） |
-| ファイルの貼り付け | Finder でコピーしたファイルのパス | エクスプローラーでコピーしたファイルのパス（`/mnt/c/...` など WSL のパスに直して入れる） |
-| 画像の貼り付け | TUI が Mac のクリップボードから読む（`Ctrl+V` を転送） | スクリーンショットなどの画像を PNG で保存し、そのパスを入れる |
+| ファイルの貼り付け | 添付になる。browser がファイルを渡さないときは、cockpit が Mac のクリップボードから読む | 添付になる。browser がファイルを渡さないときは、クリップの button か drop を使う |
 | 独立の窓 | ORRERY.app の窓（browser なら popup） | Windows の browser の popup（popup の許可が要る） |
 
 `Cmd` は Windows では Windows キーにあたり OS が使うため、`Ctrl+K` / `Ctrl+1`〜`9` は browser が使うため、WSL では `Alt` にしています。`Alt+K` / `Alt+1`〜`9` は terminal に focus があっても cockpit が受け取り、agent には送りません。
 
-`WIN TERMINAL` が押せないときは、button に mouse を乗せると理由が出ます（`wt.exe` が PATH に無い、`WSL_DISTRO_NAME` が無い、など）。Windows Terminal が無い場合は Microsoft Store から入れます。backend が動作環境をまだ返していない間は、誤って貼り付け成功と表示しないよう、ファイル・画像の貼り付けを保留します。
+`WIN TERMINAL` が押せないときは、button に mouse を乗せると理由が出ます（`wt.exe` が PATH に無い、`WSL_DISTRO_NAME` が無い、など）。Windows Terminal が無い場合は Microsoft Store から入れます。
 
 ### WSL でのファイル・画像の貼り付け
 
-WSL の backend は、Windows のクリップボードを `powershell.exe`（Windows PowerShell）で読みます。
+composer で `Ctrl+V` を押すと、Windows の browser（または ORRERY のアプリ）が渡したファイルや画像を添付します。スクリーンショットも同じです。
 
-- エクスプローラーでファイルをコピーし、composer で `Ctrl+V` を押すと、そのファイルのパスが入ります。Windows のパス（`C:\Users\...`）は `wslpath -u` で WSL のパス（`/mnt/c/Users/...`）に直します。日本語のファイル名もそのまま入ります。
-- 複数のファイルのうち WSL のパスに直せないもの（`\\server\share` のようなネットワーク上のパスなど）があると、直せたものだけを入れ、残りは画面の右下に名前を出します。
-- スクリーンショット（`Win+Shift+S` など）を貼ると、画像を PNG として `/tmp/orrery-clipboard-<uid>/` に保存し、そのパスを入れます。agent はそのパスの画像を読めます。保存先のフォルダと画像は本人だけが読める権限（0700 / 0600）にします。保存先は環境変数 `ORRERY_CLIPBOARD_DIR`（絶対パス）で変えられます。新しいものから50枚を残し、それより古いものは消します。
-- 貼り付けのたびに PowerShell を起動するため、パスが入るまで少し待つことがあります。
-
-使えないときは、画面の右下に理由が出ます。
+貼り付けられないときは、画面の右下に理由が出ます。クリップの button（**Attach files**）で選ぶか、composer に drop してください。
 
 | 表示 | 意味 |
 | --- | --- |
-| `... cannot reach powershell.exe` | WSL から Windows の program を呼べない（interop が無効、など）。`/telemetry/platform` の `file_paste` が `false` になる |
-| `clipboard reader failed (clipboard_no_session)` | backend から起動した PowerShell が、Windows のデスクトップの無い session（session 0）で動いている。ssh など、Windows にログインした画面の外から backend を起動すると起こりうる。Windows Terminal など、ログインした画面の中の WSL で backend を起動し直す |
-| `clipboard reader failed (clipboard_unreadable)` | PowerShell がクリップボードを読めなかった（理由は backend の log に出る）、画像を保存できなかった、またはコピーしたファイルのどれも WSL のパスに直せなかった |
+| `The browser did not provide a clipboard file. Use the attachment picker or drop the file.` | browser がクリップボードのファイルを渡さなかった |
+| `Could not identify the clipboard host. Try again or use the attachment picker.` | cockpit が動作環境をまだ確かめられていない。少し待ってからもう一度貼る |
 
 ## Codex App の扱い
 

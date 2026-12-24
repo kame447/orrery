@@ -28,7 +28,7 @@ from pathlib import Path
 from PIL import Image
 from conversation_artifacts import SHOW_FILES, completed_show_files, extract_artifacts, result_error
 from conversation_document_media import (
-    MARKDOWN_EXT, MEDIA_EXT, MEDIA_MIME, VaultFileIndex, attachment_directory, document_scope, media_header_matches, open_directory, target_path, wiki_candidates,
+    MARKDOWN_EXT, MEDIA_EXT, MEDIA_MIME, VaultFileIndex, attachment_directory, document_scope, media_header_matches, note_links_to, open_directory, target_path, wiki_candidates,
 )
 from conversation_history import codex_event, codex_user_content, open_bound_transcript, assert_transcript_identity, HistoryUnavailable, open_reader, MAX_SCAN
 from conversation_history import conversation_binding as binding
@@ -504,10 +504,19 @@ class OpenDocument:
 
 
 @dataclass(frozen=True)
+class LinkedDesktopPdfOrigin:
+    """A PDF that a note open on this Mac links to, bound to that note and link."""
+    document: str
+    target: str
+    wiki: bool
+    note: OpenDocument
+
+
+@dataclass(frozen=True)
 class DocumentMedia:
     path: Path
     signature: tuple
-    origin: PhoneDocumentOrigin | PhonePathOrigin | None
+    origin: PhoneDocumentOrigin | PhonePathOrigin | LinkedDesktopPdfOrigin | None
 
 
 def media_signature(info):
@@ -644,9 +653,44 @@ class ReferenceStore:
     def media_context(self,token):
         return self._fixed_grant(self.document_media,token)
 
+    def read_saved_pdf_for_speech(self, token, *, current, sealed_desktop_grant=None):
+        """Private adapter only: current() is an app-owned main-window lease.
+        The caller must recheck it before releasing audio from a worker.
+        """
+        if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', token)
+                or not callable(current) or current() is not True):
+            raise PreviewUnavailable('reference_expired')
+        grant = self.media_context(token)
+        if current() is not True:
+            raise PreviewUnavailable('reference_expired')
+        if (grant.origin is not None or sealed_desktop_grant is not None) and (
+                sealed_desktop_grant is not grant
+                or type(grant.origin) not in (RecordedDesktopPdfOrigin, LinkedDesktopPdfOrigin)):
+            raise PreviewUnavailable('reference_expired')
+        if grant.path.suffix.lower() != '.pdf':
+            raise PreviewUnavailable('preview_type_denied')
+        with open_file(grant.path) as (fd, info):
+            if media_signature(info) != grant.signature or current() is not True:
+                raise PreviewUnavailable('preview_changed')
+            size = info.st_size
+            if not 0 < size <= 16 * 1024 * 1024:
+                raise PreviewUnavailable('preview_too_large')
+            data = os.pread(fd, size, 0)
+            if len(data) != size or media_signature(os.fstat(fd)) != grant.signature:
+                raise PreviewUnavailable('preview_changed')
+            if not media_header_matches('.pdf', data[:64]):
+                raise PreviewUnavailable('preview_type_denied')
+            # An atomic path replacement can leave the old descriptor readable.
+            with open_file(grant.path) as (_, saved):
+                if media_signature(saved) != grant.signature:
+                    raise PreviewUnavailable('preview_changed')
+            if self.media_context(token) is not grant or current() is not True:
+                raise PreviewUnavailable('reference_expired')
+            return data
+
     def open_phone_media(self,token,row):
         grant=self.media_context(token)
-        if grant.origin is None or isinstance(grant.origin, RecordedDesktopPdfOrigin):
+        if grant.origin is None or isinstance(grant.origin, (RecordedDesktopPdfOrigin, LinkedDesktopPdfOrigin)):
             raise PreviewUnavailable('reference_expired')
         grant.origin.verify(row)
         return grant
@@ -719,6 +763,34 @@ class ReferenceStore:
     def document_media_path(self,token,target,*,wiki):
         return self.resolve_document_attachment(self.document_context(token),target,wiki=wiki)
 
+    def grant_linked_pdf(self,token,target,*,wiki):
+        """Fix the PDF an open note links to, for reading it aloud on this Mac."""
+        origin=LinkedDesktopPdfOrigin(token,target,wiki,self.document_context(token))
+        path=self._linked_pdf_path(origin,listed=True)
+        return self.grant_media(path,origin=origin)
+
+    def linked_pdf_path(self,token,target,*,wiki):
+        """Where the PDF an open note links to is, for showing it in the file manager."""
+        return self._linked_pdf_path(
+            LinkedDesktopPdfOrigin(token,target,wiki,self.document_context(token)),listed=True)
+
+    def _linked_pdf_path(self,origin,*,listed):
+        note=self.document_context(origin.document)
+        if note is not origin.note:raise PreviewUnavailable('reference_expired')
+        # The link may lead anywhere in the note's scope only if the note says so.
+        if listed and not note_links_to(self.read_file(note.path)['text'],origin.target,wiki=origin.wiki):
+            raise PreviewUnavailable('preview_path_denied')
+        path=self.resolve_document_attachment(note,origin.target,wiki=origin.wiki)
+        if path.suffix.lower()!='.pdf':raise PreviewUnavailable('preview_type_denied')
+        return path
+
+    def verify_linked_pdf(self,grant,*,listed=True):
+        """The same note, link and file as when the PDF was opened."""
+        if self._linked_pdf_path(grant.origin,listed=listed)!=grant.path:
+            raise PreviewUnavailable('preview_changed')
+        with open_file(grant.path) as (_,info):
+            if media_signature(info)!=grant.signature:raise PreviewUnavailable('preview_changed')
+
     def resolve_document_attachment(self,context,target,*,wiki):
         value=target_path(target,wiki=wiki)
         if value is None:
@@ -749,9 +821,9 @@ class ReferenceStore:
                 raise PreviewUnavailable('preview_type_denied')
             grant=DocumentMedia(path,media_signature(info),origin)
         token=secrets.token_urlsafe(24)
-        # Collecting notes on a paper takes longer than the usual lifetime. Every
-        # use still rechecks the conversation, its record and the file.
-        ttl=max(self.ttl,RECORDED_PDF_TTL) if type(origin) is RecordedDesktopPdfOrigin else self.ttl
+        # Listening to a paper or collecting notes on it takes longer than the usual
+        # lifetime. Every use still rechecks the conversation, its record and the file.
+        ttl=max(self.ttl,RECORDED_PDF_TTL) if type(origin) in (RecordedDesktopPdfOrigin,LinkedDesktopPdfOrigin) else self.ttl
         with self.lock:
             self.document_media[token]=(self.clock()+ttl,grant)
             while len(self.document_media)>256:self.document_media.popitem(last=False)
@@ -968,6 +1040,7 @@ class ReferenceStore:
                     reference['pdf_folder']=hashlib.sha256(
                         f'{platform.node()}\0{path.parent}'.encode('utf-8','surrogateescape')).hexdigest()
                 if path.suffix.lower()=='.html':reference['format']='html'
+                if path.suffix.lower()=='.md':reference['file']=str(path)
                 if step_image:event['step']=dict(step,image=reference)
                 else:refs.append(reference)
             self.prune()

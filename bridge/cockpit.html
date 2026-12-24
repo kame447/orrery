@@ -9,10 +9,23 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="vendor/xterm-5.5.0/xterm.css">
 <link rel="stylesheet" href="orrery_view.css">
+<script>
+/* Telemetry can start after the app. A file it serves is asked for again, in the same place, until it arrives. */
+addEventListener('error',function(event){
+  var el=event.target,path=el&&el.nodeType===1&&(el.getAttribute('href')||el.getAttribute('src'));
+  if(!/^\/(telemetry\/static\/network_graph\.css|mail_node_reader\.(css|js))$/.test(path||''))return;
+  setTimeout(function(){
+    var next=document.createElement(el.localName);
+    for(var i=0;i<el.attributes.length;i++)next.setAttribute(el.attributes[i].name,el.attributes[i].value);
+    el.replaceWith(next);
+  },3000);
+},true);
+</script>
 <link rel="stylesheet" href="/telemetry/static/network_graph.css">
 <link rel="stylesheet" href="/mail_node_reader.css">
 <link rel="stylesheet" href="mail_graph_effects.css">
 <link rel="stylesheet" href="mail_view.css">
+<link rel="stylesheet" href="mail_delivery.css">
 <link rel="stylesheet" href="goo_menu.css">
 <link rel="stylesheet" href="spawn_picker.css">
 <link rel="stylesheet" href="tooltip.css">
@@ -164,11 +177,13 @@
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  /* minmax(0,1fr), not 1fr: a 1fr row is first laid out as tall as its content, so in WebKit
+     every changed clock text repainted the whole page. */
   .app{position:relative;z-index:1;height:100vh;display:grid;
-    grid-template-rows:auto 1fr;}
+    grid-template-rows:auto minmax(0,1fr);}
   .app:has(> .backend-update:not([data-off])){grid-template-rows:auto auto minmax(0,1fr)}
   .backend-update{
-    display:flex;align-items:center;gap:12px;min-height:28px;padding:0 20px;
+    display:flex;align-items:center;gap:12px;min-width:0;min-height:28px;padding:0 20px;
     background:var(--panel);border-bottom:1px solid var(--hair);
     color:var(--amber);font:500 12px var(--rail-sans);
   }
@@ -800,6 +815,12 @@
   .agent-detail-value{min-width:0;overflow-wrap:anywhere}
   .agent-detail-model{font-weight:500}
   .agent-detail-directory{color:var(--ink-dim)}
+  .agent-detail-unpushed{display:grid;gap:3px;margin-top:9px;padding-top:8px;border-top:1px solid var(--hair)}
+  .agent-detail-unpushed-head{color:var(--ink);font:500 11px var(--mono)}
+  .agent-detail-unpushed-place{display:flex;flex-wrap:wrap;gap:0 10px;overflow-wrap:anywhere}
+  .agent-detail-unpushed-place span,.agent-detail-unpushed small{color:var(--ink-dim)}
+  .agent-detail-unpushed-place .has-work{color:var(--amber)}
+  .agent-detail-unpushed small{flex-basis:100%;font:10px var(--mono)}
   .agent-detail-permissions{
     display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:9px;padding:6px 8px;
     border:1px solid rgb(var(--theme-accent-rgb) / .26);border-radius:7px;
@@ -1160,6 +1181,9 @@
   .ghostty-action:disabled{opacity:.45;cursor:wait}
   /* terminal stage: existing termhosts move between single view and split cells */
   .screen{--prompt-height:112px}
+  /* Nothing inside the reader uses this height. Stopping it there keeps a growing message box from
+     restyling every row of the conversation on each frame. */
+  .conversation-panel>*{--prompt-height:initial}
   #voiceSetup:not([hidden]){display:flex;align-items:center;gap:var(--oc-head-gap);min-width:0}
   #voiceSetup{flex-wrap:wrap;color:var(--ink);line-height:1.45}
   #voiceNote{flex:1 1 275px;overflow-wrap:anywhere}
@@ -1270,6 +1294,7 @@
   .prompt-ava-ini{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;flex:none;
     background:#24282f;color:var(--ink,#ece5d6);font-family:var(--serif);font-size:11px;font-weight:600;line-height:1;
     border:1px solid var(--hair)}
+  html[data-color-theme="light"] .prompt-ava-ini{background:var(--panel-2)}
   .prompt-ava-ini[hidden]{display:none}
   #promptInput{display:block;resize:none;flex:none;width:100%;height:32px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
@@ -1296,10 +1321,10 @@
     position:absolute;opacity:0;pointer-events:none;width:calc(100% - 2 * var(--prompt-card-inset));top:0}
   .prompt-footer:has(#voiceDock:not([data-off])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
-  /* The hidden actions also hold the expand button. Keep its room (button, margin
-     and gap) so Stop stays where it is. */
-  .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
   @container(min-width:611px){
+    /* The hidden actions also hold the expand button. Keep its room (button, margin
+       and gap) so Stop stays where it is. In two rows Stop is on the other row. */
+    .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([data-off])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
     #voiceDock:not([hidden]):has(#voiceSession:not([data-off])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -2237,7 +2262,6 @@
 <link rel="stylesheet" href="button_language.css">
 <link rel="stylesheet" href="cockpit_tour.css">
 <link rel="stylesheet" href="machine_resources.css">
-<link rel="stylesheet" href="local_inference.css">
 </head>
 <body>
 <div class="app">
@@ -2268,9 +2292,6 @@
       <div class="topstat link" id="linkStat" title="connecting" hidden><span class="dot connecting" id="linkDot"></span><span id="linkText">connecting</span></div>
     </div>
     <div class="header-usage">
-      <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill local-inference-trigger" id="localInferenceBtn"
-              type="button" popovertarget="localInferencePopover" aria-haspopup="dialog" aria-expanded="false"
-              aria-label="GPU and local models" title="GPU and local models" hidden>GPU / Models</button>
       <button class="oc-btn oc-btn--quiet oc-btn--auto usage-pill machine-resources-trigger" id="machineResourcesBtn"
               type="button" popovertarget="machineResourcesPopover" aria-haspopup="dialog" aria-expanded="false"
               aria-label="Machine resources and agent browsers" title="Machine resources and agent browsers"
@@ -2397,7 +2418,7 @@
               </span>
               <input id="promptFilePicker" type="file" multiple hidden>
               <button class="oc-btn oc-btn--quiet oc-btn--s prompt-clip" id="promptClip" type="button" title="Attach files" aria-label="Attach files" data-icon="paperclip"></button>
-              <button id="voiceStart" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Start voice" aria-label="Start voice" aria-pressed="false">
+              <button id="voiceStart" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Start voice input" aria-label="Start voice input" aria-pressed="false">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3"/></svg>
               </button>
               <div id="voiceDock" hidden>
@@ -2409,23 +2430,23 @@
                 <div id="voiceSession">
                   <div id="voiceLine">
                     <div id="voiceModes" role="group" aria-label="Voice mode">
-                      <button id="voiceDict" type="button" title="Dictation" aria-label="Dictation" aria-pressed="true">
+                      <button id="voiceDict" type="button" title="Dictate into the message box" aria-label="Dictate into the message box" aria-pressed="true">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h13M3 10h9M3 15h5M11 20l1-4 8-8 3 3-8 8z"/></svg>
                       </button>
-                      <button id="voiceTalk" type="button" title="Converse · Send and speak replies" aria-label="Converse · Send and speak replies" aria-pressed="false">
+                      <button id="voiceTalk" type="button" title="Converse: send speech and hear replies" aria-label="Converse: send speech and hear replies" aria-pressed="false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h15v9H8l-5 4zM11 17h5l5 4V9"/></svg>
                       </button>
                     </div>
                     <canvas id="voiceWave" width="180" height="56" aria-hidden="true"></canvas>
                     <div id="voiceState">
                       <span id="voiceStatus" role="status"></span>
-                      <button id="voiceInfo" type="button" title="Model and package details" aria-label="Model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
+                      <button id="voiceInfo" type="button" title="Voice model and package details" aria-label="Voice model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
                         <span id="voiceProfile"></span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 10v7M12 6v2"/></svg>
                       </button>
                     </div>
                     <div id="voicePlayback">
-                      <button id="voicePlay" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Read original replies aloud, including in Demo" aria-label="Read original replies aloud, including in Demo" aria-pressed="false">
+                      <button id="voicePlay" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Read agent replies aloud: Off" aria-label="Read agent replies aloud: Off" aria-pressed="false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM15 8q4 4 0 8M18 5q7 7 0 14"/></svg>
                       </button>
                     </div>
@@ -2439,7 +2460,7 @@
                         <button type="button" data-language="auto" title="Detect language" aria-label="Automatic detection">Auto</button>
                       </div>
                     </div>
-                    <button id="voiceAuto" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Auto-send" aria-label="Auto-send" aria-pressed="false">
+                    <button id="voiceAuto" type="button" class="oc-btn oc-btn--quiet oc-btn--l" title="Send dictated text automatically: Off" aria-label="Send dictated text automatically: Off" aria-pressed="false">
                       <svg viewBox="0 0 24 24" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2 2 13h6l-2 9 8-12H8zM15 12h7m-4-4 4 4-4 4"/></svg>
                     </button>
                     <button id="voiceClose" type="button" class="oc-btn oc-btn--primary oc-btn--l" title="Stop listening" aria-label="Stop listening">
@@ -2475,8 +2496,8 @@
               </button>
             </div>
             <div class="prompt-send-menu" id="promptSendMenu" role="group" aria-label="Send options" hidden>
-              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendQueue" type="button" title="Queue" aria-label="Queue"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
-              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendCurrent" type="button" title="Current turn" aria-label="Current turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
+              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendQueue" type="button" title="Queue for the next turn" aria-label="Queue for the next turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+              <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptSendCurrent" type="button" title="Send to the current turn" aria-label="Send to the current turn"><svg class="oc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3-8 11h6l-2 7 8-11h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></button>
             </div>
           </div>
           <div class="slashmenu" id="slashMenu" hidden></div>
@@ -2498,6 +2519,12 @@
                     title="Return to the draft; nothing is sent" aria-label="Back to draft; nothing is sent">Back to draft</button>
             <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text modal-btn" id="promptUnconfirmedDismiss" type="button"
                     title="Dismiss: the prompt did not arrive" aria-label="Dismiss: the prompt did not arrive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
+          </div>
+          <!-- Enter keeps words that were spoken to another agent. Say why, and
+               how to send them, for as long as Enter would refuse. -->
+          <div class="unconfirmed" id="promptVoiceRefusal" hidden>
+            <svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5v.01"/></svg>
+            <span class="sg-msg" id="promptVoiceRefusalMsg" role="status"></span>
           </div>
           <!-- A current-turn send that the host refused keeps its draft. Name
                the condition here and make the normal send one click away. -->
@@ -2631,6 +2658,18 @@
           </select>
         </label>
       </div>
+      <div class="settings-row" id="pdfEditChatSideRow" hidden>
+        <label class="settings-toggle-row" for="pdfEditChatSide">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Conversation side in PDF Edit</span>
+            <span class="settings-help">Wide PDF Edit layout only. The PDF keeps two-thirds of the space.</span>
+          </span>
+          <select class="settings-select" id="pdfEditChatSide">
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </label>
+      </div>
       <div class="settings-row">
         <label class="settings-toggle-row" for="colorThemePreference">
           <span class="settings-toggle-copy">
@@ -2718,29 +2757,6 @@
       <div class="settings-section-title" id="phoneSettingsTitle">Phone<span class="phone-badge" id="phoneBadge" hidden></span></div>
       <div id="phoneSettings"><div class="settings-help">Checking phone access…</div></div>
     </section>
-    <section data-settings-block="power" data-settings-label="Power" aria-labelledby="powerSettingsTitle">
-      <div class="settings-section-title" id="powerSettingsTitle">Power</div>
-      <div class="settings-row">
-        <div class="settings-row-name">Keep awake</div>
-        <div id="travelModeState" class="settings-row-name" role="status">Checking Telemetry…</div>
-        <div id="travelModePower" class="settings-help"></div>
-        <div id="travelModeRemaining" class="settings-help"></div>
-        <div id="travelModeReason" class="settings-help" role="status"></div>
-      </div>
-      <div class="settings-row">
-        <label class="settings-row-name" for="travelModeMinutes">Duration (minutes)</label>
-        <input class="settings-select" id="travelModeMinutes" type="number" min="1" max="120" step="1" value="60" disabled>
-        <div class="settings-choice-row">
-          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStart" type="button" disabled>Prevent idle sleep</button>
-          <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeStop" type="button" disabled>Stop now</button>
-        </div>
-      </div>
-      <div class="settings-row">
-        <div class="settings-row-name">Closed-display on battery</div>
-        <div class="settings-help" id="travelModeClosedInfo">Unavailable. Keep the lid open and the Mac ventilated to use idle sleep prevention.</div>
-        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="travelModeClosed" type="button" hidden disabled>Start closed-display simulation</button>
-      </div>
-    </section>
     <section data-settings-block="usage" data-settings-label="Usage" aria-labelledby="usageSettingsTitle">
       <div class="settings-section-title" id="usageSettingsTitle">Usage</div>
       <div class="settings-help">Choose which providers appear in the header and its usage details.</div>
@@ -2767,6 +2783,23 @@
         <div class="settings-help" id="protectedFoldersResult" role="status" hidden></div>
       </div>
     </section>
+    <template id="obsidianSettings">
+      <section data-settings-block="obsidian" data-settings-label="Obsidian" aria-labelledby="obsidianSettingsTitle">
+        <div class="settings-section-title" id="obsidianSettingsTitle">Obsidian</div>
+        <div class="settings-row">
+          <label class="settings-toggle-row" for="obsidianButton">
+            <span class="settings-toggle-copy">
+              <span class="settings-row-name">Obsidian button on file chips</span>
+              <span class="settings-help">A click on the chip still opens the preview.</span>
+            </span>
+            <select class="settings-select" id="obsidianButton">
+              <option value="on">Vault notes</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+        </div>
+      </section>
+    </template>
     <section data-settings-block="terminal" data-settings-label="Terminal" aria-labelledby="terminalSettingsTitle">
       <div class="settings-block-head">
         <div class="settings-section-title" id="terminalSettingsTitle">Terminal</div>
@@ -2828,6 +2861,15 @@
           <select class="settings-select" id="voiceMachine" aria-label="Voice machine">
             <option value="">This machine</option>
           </select>
+        </label>
+      </div>
+      <div class="settings-row">
+        <label class="settings-toggle-row" for="voiceFollow">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Converse follows the pane</span>
+            <span class="settings-help">Talk to the agent in the center pane and hear every reply in order. Only for agents on This machine.</span>
+          </span>
+          <span class="settings-switch"><input id="voiceFollow" type="checkbox"></span>
         </label>
       </div>
       <div class="settings-row">
@@ -2910,47 +2952,6 @@
          role="dialog" aria-label="Machine resources and agent browsers" tabindex="-1">
   <div id="machineResourcesReading"><p class="machine-resources-note">Loading machine resources…</p></div>
   <p class="machine-resources-note" id="machineResourcesStatus" role="status" hidden></p>
-</section>
-
-<section class="local-inference-popover" id="localInferencePopover" popover="auto"
-         role="dialog" aria-labelledby="localInferenceTitle" tabindex="-1">
-  <div class="local-inference-heading">
-    <h2 id="localInferenceTitle">GPU / Models</h2>
-    <button class="oc-btn oc-btn--quiet oc-btn--m" type="button" popovertarget="localInferencePopover"
-            popovertargetaction="hide" aria-label="Close GPU and models" title="Close" data-icon="close"></button>
-  </div>
-  <div class="local-inference-content">
-    <div class="local-inference-machine">
-      <label for="localInferenceMachine">Machine</label>
-      <select id="localInferenceMachine"></select>
-      <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceRefresh" type="button">Refresh</button>
-    </div>
-    <p id="localInferenceStatus" class="local-inference-note" role="status" aria-live="polite"></p>
-    <div id="localInferenceBody" hidden>
-      <div class="local-inference-vram">
-        <span>VRAM</span><span id="localInferenceVRAM">Not available</span>
-        <progress id="localInferenceVRAMMeter" aria-label="GPU memory in use" hidden></progress>
-      </div>
-      <p id="localInferenceState" class="local-inference-note"></p>
-      <fieldset class="local-inference-models">
-        <legend>Model</legend>
-        <div id="localInferenceModels"></div>
-      </fieldset>
-      <div class="local-inference-actions">
-        <button class="oc-btn oc-btn--standard oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceLoad" type="button" disabled>Load model</button>
-        <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text" id="localInferenceUnload" type="button" disabled>Unload / release VRAM</button>
-      </div>
-      <p id="localInferenceReason" class="local-inference-note"></p>
-      <form id="localInferenceIdleForm" class="local-inference-idle">
-        <label for="localInferenceIdle">Unload after idle</label>
-        <input id="localInferenceIdle" type="number" min="60" max="3600" step="1" inputmode="numeric" aria-describedby="localInferenceIdleHint" required>
-        <span>seconds</span>
-        <button class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text" id="localInferenceSave" type="submit">Save</button>
-        <p class="local-inference-note" id="localInferenceIdleHint">60–3600 seconds. Active requests and sessions keep their model loaded.</p>
-      </form>
-    </div>
-    <p id="localInferenceUpdated" class="local-inference-updated"></p>
-  </div>
 </section>
 
 <div class="overlay" id="paletteOverlay" role="dialog" aria-modal="true"
@@ -3075,9 +3076,9 @@
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortRow" hidden><div id="effortChoices"></div></div>
-        <div id="spawnSpeedField" hidden>
-          <select class="spawn-helper" id="spawnSpeed" aria-label="Speed" title="Speed. Faster tiers can use more of your usage limit."></select>
+        <div id="effortLine" hidden>
+          <div id="effortRow" hidden><div id="effortChoices"></div></div>
+          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
         </div>
       </div>
     </section>
@@ -4646,7 +4647,9 @@ terminalAutoShrinkToggle.addEventListener('change',()=>{
 /* The backend stamps every response with its boot id. When it changes, the
    page this window is running was served by a previous backend: reload so the
    app window and a fresh browser tab always show the same cockpit. The
-   composer draft survives in localStorage; open tabs are restored once. */
+   composer draft survives in localStorage; open tabs are restored once.
+   Attachments and a Reader quote live only in this page, so the reload waits
+   for them: every roster poll sees the new boot id and asks again. */
 let backendBoot=null;
 let backendRestarting=false;
 const backendTabStateKey='oc-backend-tabs-v1';
@@ -4704,14 +4707,28 @@ function restoreBackendTabs(firstList){
   }
 }
 function reloadCockpit(){
+  const files=typeof promptFiles!=='undefined'&&(promptFiles.entries.length||promptFiles.pending);
+  const quote=typeof readerReply!=='undefined'&&readerReply?.hasReference;
+  const note=unfinishedPdfNote();
+  if(files||quote||note){
+    showBackendUpdate('waiting',`Cockpit updated · reloads after you send or remove the ${files?'attachment':quote?'quote':note}`);
+    return false;
+  }
   saveBackendTabs();
   document.dispatchEvent(new Event('oc:backend-reload'));
   location.reload();
+  return true;
+}
+// Text typed for a PDF note is only in this page until it is added to the reply:
+// in its box or, once the PDF is closed, put away until that PDF opens again.
+function unfinishedPdfNote(){
+  if([...document.querySelectorAll('.conversation-preview textarea.conversation-reply-edit')].some(input=>input.value))return 'PDF note';
+  const name=globalThis.OrreryPdfRegionNote?.draftName();
+  return name&&`PDF note in ${name}`;
 }
 function noteBackendBoot(id){
   if(!id)return;
-  if(backendBoot===null){backendBoot=id;return;}
-  if(id!==backendBoot){backendBoot=id;if(!backendRestarting)reloadCockpit();}
+  if(backendBoot===null||id!==backendBoot&&!backendRestarting&&reloadCockpit())backendBoot=id;
 }
 /* a preference changed in another window (prefs_sync.js): apply it here too */
 document.addEventListener('oc:prefs-changed',event=>{
@@ -7888,7 +7905,9 @@ if(soloSession){
       const emitAt=traceKey?Date.now():0;
       if(traceKey)stickerTrace('emit-begin',traceKey);
       try{
-        await tauriEvents.emit(ack,result);
+        // An app without sticker_answer listens for an event, which it can miss.
+        try{await appInvoke()('sticker_answer',{ack,result});}
+        catch{await tauriEvents.emit(ack,result);}
         if(traceKey)stickerTrace('emit-done',traceKey,'ok',Math.max(0,Date.now()-emitAt));
       }catch(error){
         if(traceKey)stickerTrace('emit-done',traceKey,'error',Math.max(0,Date.now()-emitAt));
@@ -7932,6 +7951,48 @@ function loadHostPlatform(){
 }
 const hostPlatformReady=loadHostPlatform();
 
+// Only an app started with reading aloud switched on says so. A browser has no
+// app to ask and an older app does not know the question: nothing is shown.
+let paperReaderOn=false;
+const paperReaderSwitch=(async()=>{
+  try{paperReaderOn=await appInvoke()?.('paper_speech_enabled')===true;}catch(_){}
+  return paperReaderOn;
+})();
+let paperReaderSocket=null,paperReaderClient=null,paperReaderAsset=null;
+const paperReaderSpeech={
+  get ready(){return paperReaderClient?.ready===true&&paperReaderSocket===socket;},
+  // The app reads aloud, but a backend it did not start itself has no channel for it.
+  get missing(){return paperReaderOn&&!this.ready;},
+  prepareRecorded(...args){return this.ready?paperReaderClient.prepareRecorded(...args):null;},
+  prepareLinked(...args){return this.ready?paperReaderClient.prepareLinked(...args):null;},
+  openView(...args){return paperReaderClient?.openView(...args);},
+  leaseForView(...args){return paperReaderClient?.leaseForView(...args);},
+};
+function enablePaperReader(){
+  const peer=socket,invoke=appInvoke();
+  if(!paperReaderOn||!invoke||!peer||peer.readyState!==WebSocket.OPEN||location.href!=='http://127.0.0.1:8791/cockpit.html')return;
+  paperReaderSocket=peer;
+  const connectPaper=()=>{
+    if(paperReaderSocket!==peer||socket!==peer||peer.readyState!==WebSocket.OPEN||!window.OrreryPaperSpeech)return;
+    paperReaderClient=window.OrreryPaperSpeech.mount({
+      enabled:true,send:packet=>{
+        if(socket!==peer||peer.readyState!==WebSocket.OPEN)return false;
+        peer.send(JSON.stringify(packet));return true;
+      },invoke:(command,args)=>invoke(command,args),randomId:()=>crypto.randomUUID(),
+      AudioContext:window.AudioContext||window.webkitAudioContext,makeAdapter:window.OrreryPaperSpeech.adapter,
+    });
+  };
+  if(window.OrreryPaperSpeech){connectPaper();return;}
+  if(!paperReaderAsset){
+    const script=document.createElement('script');script.src='/paper_speech.js';
+    paperReaderAsset=new Promise(resolve=>{
+      script.onload=resolve;script.onerror=()=>{paperReaderAsset=null;resolve();};
+      document.head.append(script);
+    });
+  }
+  paperReaderAsset.then(connectPaper);
+}
+
 function handle(msg){
   if(!msg||typeof msg.type!=='string')return;
   if(msg.type==='reset'||msg.type==='add'||msg.type==='update'){
@@ -7945,8 +8006,11 @@ function handle(msg){
   }
   switch(msg.type){
     case 'sticker-probe':receiveStickerProbe(msg);break;
+    case 'sticker-register-rejected':retryStickerMain(socket);break;
     case 'sticker-display':receiveStickerDisplay(msg);break;
     case 'sticker-registered':reconcileStickers(socket);break;
+    case 'paper-ready':void paperReaderSwitch.then(enablePaperReader);break;
+    case 'paper-reply':paperReaderClient?.reply(msg);break;
     case 'sticker-sync-result':stickerChecks.get(msg.ticket)?.(msg.status);break;
     case 'sticker-sync-close':stickerTrace('hint-received',msg.key);closeSyncedSticker(msg.key);break;
     case 'input-ack':receiveComposerAck(msg);break;
@@ -8059,6 +8123,7 @@ function connect(){
   nextSocket.addEventListener('close',event=>{
     if(socket!==nextSocket)return;
     noteStartupSocketState(false);
+    paperReaderSocket=null;paperReaderClient=null;
     cancelComposerAcks();
     document.dispatchEvent(new Event('oc:reader-connection'));
     readerApproval?.disconnected();
@@ -8704,6 +8769,13 @@ function renderUsagePopover(opening=false){
   }
   body.replaceChildren(...rows);}
 
+// Keep a named account's last reading as previous; a window past its reset is unknown.
+function usageKeepNamedCodex(p){
+  if(p.status==='unavailable')return p;
+  const now=Date.now()/1000;
+  return {...p,status:'stale',reason:'telemetry_unavailable',windows:p.windows.map(w=>
+    Number.isFinite(w.resets_at)&&w.resets_at<=now?{...w,remaining_percent:null,value_status:'unknown'}:w)};
+}
 async function pollUsage(force){
   const generation=++usagePollGeneration;
   const previous=usageData;
@@ -8717,7 +8789,7 @@ async function pollUsage(force){
   }catch(e){
     if(generation!==usagePollGeneration)return;
     if(usageData===previous&&previous){
-      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?{...p,status:'unavailable',windows:[],observed_at:null,reason:'telemetry_unavailable'}:p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?usageKeepNamedCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }
@@ -10128,7 +10200,7 @@ function nativeApprovalHTML(detail){
       '<button type="button" data-cancel-access>Cancel</button> <button type="button" data-confirm-access>Confirm</button>':'')+'</div>';
 }
 const AGENT_DETAIL_COMPUTER=new Map([['off','Off'],['view','View'],['control','Control']]);
-const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary Chrome'],['personal','My Browser'],['ego','ego lite']]);
+const AGENT_DETAIL_BROWSER=new Map([['off','Off'],['temporary','Temporary'],['personal','My Browser'],['ego','ego lite']]);
 const AGENT_DETAIL_BROWSER_SHORT=new Map([['temporary','Temp']]);
 /* A refused permission change stays on the card until the next attempt. A
    working agent turns the restart down, and the toast alone disappears before
@@ -10496,7 +10568,7 @@ async function pollDesktopNotify(){
           void loadDesktopNotify(event.agent);
       }
       const label=event.kind==='finished'?'Work finished':event.state==='ask'?'Approval requested':'Reply needed';
-      const name=window.OrreryDemo?.on?'An agent':event.agent;
+      const name=window.OrreryDemo?.mask(event.agent)??event.agent;
       api.sendNotification({id:nextDesktopNotifyId(),title:label,body:name,extra:{agent:event.agent}});
     }
   }catch(_){}
@@ -10516,6 +10588,58 @@ async function startDesktopNotify(){
   }catch(_){}
   void pollDesktopNotify();
   setInterval(pollDesktopNotify,5000);
+}
+// Unpushed work is read once each time a card opens, never on a timer.
+const UNPUSHED_OPEN_DELAY_MS=300;
+const unpushedWork=new Map();
+let unpushedTimer=0;
+function loadUnpushedWork(el,name){
+  clearTimeout(unpushedTimer);
+  // Passing over the roster opens cards too; only a card that stays asks Git.
+  const opening=unpushedTimer=setTimeout(async()=>{
+    if(detailAnchor!==el)return;
+    let value;
+    try{
+      const response=await fetch('/api/unpushed-work?name='+encodeURIComponent(name),{cache:'no-store'});
+      // 404 is an older Telemetry or an agent it does not know. 403 is a page on
+      // another device, which is always refused. Show nothing for either.
+      value=response.status===404||response.status===403?null:response.ok?await response.json():{failed:true};
+    }catch(_){value={failed:true};}
+    // Opening a card again asks again: a late answer must not replace the newer one.
+    if(opening!==unpushedTimer)return;
+    unpushedWork.set(name,value);
+    if(detailAnchor===el)showAgentDetail(el);
+  },UNPUSHED_OPEN_DELAY_MS);
+}
+function unpushedPlaceText(place){
+  const fixed={missing:'Folder missing',not_git:'Not a Git folder',unavailable:'Could not check'}[place.state];
+  if(fixed)return fixed;
+  const parts=[place.state==='no_remote'?'No remote':place.unpushed===0?'Nothing unpushed'
+    :place.unpushed+(place.unpushed===1?' commit':' commits')];
+  if(place.uncommitted!==false)parts.push(place.uncommitted?'uncommitted changes':'uncommitted unknown');
+  if(place.detached)parts.push('detached');
+  else if(place.state==='git'&&!place.upstream)parts.push('no upstream');
+  return parts.join(' · ');
+}
+function agentDetailUnpushed(work){
+  if(!work||globalThis.OrreryDemo?.on)return '';
+  let body;
+  if(work.failed||!Array.isArray(work.places))body='<span>Could not check</span>';
+  else if(!work.known)body='<span>Unknown</span><small>No file reservations to find the folder from</small>';
+  else{
+    body=work.places.map(place=>{
+      const left=place.unpushed>0||place.uncommitted===true;
+      const shared=place.shared_with.join(', ')+(place.shared_more?` and ${place.shared_more} more`:'');
+      return `<div class="agent-detail-unpushed-place"><strong>${esc(place.folder)
+        +(place.repository?' ('+esc(place.repository)+')':'')}</strong><span${left?' class="has-work"':''}>${
+        unpushedPlaceText(place)}</span>${shared?`<small>Also used by ${esc(shared)}</small>`:''}</div>`;
+    }).join('');
+    if(work.more)body+=`<small>${work.more} more ${work.more===1?'folder':'folders'} not checked</small>`;
+    const checked=new Date(work.checked_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    body+=`<small>From file reservations · as of last fetch · checked ${esc(checked)}</small>`;
+  }
+  return `<div class="agent-detail-unpushed" role="group" aria-label="Unpushed work">
+    <div class="agent-detail-unpushed-head">Unpushed work</div>${body}</div>`;
 }
 function agentDetailHTML(detail,mini=false){
   const group=(name,content)=>content?`<div class="agent-detail-${name}">${content}</div>`:'';
@@ -10548,7 +10672,7 @@ function agentDetailHTML(detail,mini=false){
       ${agentDetailIcon('effort')}<span class="agent-detail-value"><span class="effort-detail-host"></span></span></div>`
       :text('effort','Effort',detail.effort);
     return `<div class="agent-detail-dock-heading"><div class="agent-detail-dock-portrait"></div><div>${name}${identity}</div></div>
-      ${group('meta',model+harness+effort+directory)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
+      ${group('meta',model+harness+effort+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailPermissions(detail,true)}${agentDetailNotify(detail)}`;
   }
   const context=[];
   if(detail.tokens!==null)context.push(detail.tokens.toLocaleString('en')+' tokens');
@@ -10577,7 +10701,7 @@ function agentDetailHTML(detail,mini=false){
       `<span class="agent-detail-value agent-detail-decode${detail.decode_active===true?'':' is-idle'}">decode ${value} tok/s${avg!==null?` · avg ${avg}`:''}</span>`);
   }
   const runtime=harness+text('effort','Effort',detail.efforts?null:detail.effort)+effortRow+decodeRow;
-  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailNotify(detail)}`;
+  return `${name}${identity}${agentDetailPermissions(detail)}${group('meta',model+group('runtime',runtime)+contextRow+directory)}${agentDetailUnpushed(detail.unpushed)}${agentDetailNotify(detail)}`;
 }
 function isMiniDetailAnchor(el){return el?.classList.contains('mini-agent');}
 function positionAgentDetail(el){
@@ -10661,12 +10785,17 @@ function showAgentDetail(el){
   if((!peerDetail||!mini)&&(rosterEditor.isEditing(peerDetail?el.dataset.peerPartyKey:a.name)||
       el.matches('.filtered-out,.folded-out'))){hideAgentDetail(el);return;}
   if(detailAnchor!==el)clearTimeout(detailHideTimer);
-  if(detailAnchor!==el)approvalReview=null;
+  if(detailAnchor!==el){
+    approvalReview=null;
+    clearTimeout(unpushedTimer);
+    if(a)loadUnpushedWork(el,a.name);
+  }
   detailAnchor=el;
   const row=peerDetail?null:rosterRowsByName.get(a.name);
   const hiddenChildren=row?.folded?rosterRows.slice(row.index+1,row.end).map(child=>child.name):[];
   const detailModel=peerDetail||agentDetailModel(a,hostPlatform.home_dir,hiddenChildren,permissionApi,
     bulkActionBusy||permissionChangeBusy,pendingAgentAction(a.name));
+  if(a)detailModel.unpushed=unpushedWork.get(a.name);
   const html=agentDetailHTML(detailModel,mini);
   const focused=agentDetail.contains(document.activeElement)?document.activeElement:null;
   const effortFocus=focused?.closest('.agent-detail-effort')
@@ -12481,7 +12610,6 @@ function reconcileIncompleteRoster(incoming,{incomplete=false,pendingLaunch=fals
   return next;
 }
 let lastAgentsRawText='',lastAgentsStateSig='',peerSnapshotRev=0;
-let lastAgentsETag='';
 let rosterMailScope=null;
 async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
@@ -12495,25 +12623,15 @@ async function pollAgents(){
   try{
     // only the live rows and the retired names: the full 30-day roster is
     // ~30x larger, but a finished shell is already missing from the live list.
-    const liveOnly=finishedExits.size===0;
-    const validator=liveOnly&&lastAgentsRawText&&lastAgentsETag;
-    const headers={'X-Orrery-Live-ETag':'1'};
-    if(validator)headers['If-None-Match']=validator;
-    const response=await (liveOnly
-      ?fetch('/telemetry/agents?scope=live',{cache:'no-store',headers})
-      :fetch('/telemetry/agents',{cache:'no-store'}));
+    const response=await (finishedExits.size
+      ?fetch('/telemetry/agents',{cache:'no-store'})
+      :fetch('/telemetry/agents?scope=live',{cache:'no-store'}));
     noteBackendBoot(response.headers.get('X-Orrery-Boot'));
-    const unchanged=response.status===304;
-    const responseTag=liveOnly?(response.headers.get('ETag')||''):'';
-    if(unchanged){
-      if(!validator||validator!==lastAgentsETag)return false;
-      if(responseTag!==validator){lastAgentsETag='';return false;}
-    }
     // a 502/503 is no roster: keep the tiles. Slow is not offline: the backend
     // gave up after 6 s ("dashboard slow"), or the dashboard itself said it is
     // busy (503 {"error":"busy"}); either way the next tick asks again
-    if(!response.ok&&!unchanged){
-      lastAgentsRawText=lastAgentsETag='';
+    if(!response.ok){
+      lastAgentsRawText='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
       const why=await response.json().catch(()=>({}));
       await observeMailNodeFailure(response,why);
@@ -12530,12 +12648,10 @@ async function pollAgents(){
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',
     ].join('|');
     let d,rawText='';
-    if(unchanged||typeof response.text==='function'){
-      // Keep the last successful live body in this tab for local UI changes.
-      rawText=unchanged?lastAgentsRawText:await response.text();
+    if(typeof response.text==='function'){
+      rawText=await response.text();
       if(annotationEpoch!==rosterAnnotationEpoch)return false;
       if(rawText&&rawText===lastAgentsRawText&&stateSig===lastAgentsStateSig&&currentAgents.length>0){
-        lastAgentsETag=responseTag;
         if(!rosterTag.hidden)rosterTag.hidden=true;
         if(rosterTag.textContent!=='')rosterTag.textContent='';
         if(agentDot.className!=='dot open')agentDot.className='dot open';
@@ -12544,7 +12660,7 @@ async function pollAgents(){
       }
       d=JSON.parse(rawText);
     }else{
-      lastAgentsRawText=lastAgentsETag='';
+      lastAgentsRawText='';
       d=await response.json();
     }
     if(annotationEpoch!==rosterAnnotationEpoch||!Array.isArray(d?.agents))return false;
@@ -12552,7 +12668,6 @@ async function pollAgents(){
     // Older dashboards predate scope_mode and always use project scope.
     rosterMailScope=d.scope_mode??'project';
     lastAgentsRawText=rawText;lastAgentsStateSig=stateSig;
-    lastAgentsETag=rawText?responseTag:'';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:d.context_rotation||null}));
     liveRetiredNames=pruneRetiredPins(d);
     // warmup(warm-*/pending-*) はプール予熱でありエージェントではない。
@@ -12595,7 +12710,7 @@ async function pollAgents(){
     if(agentDot.className!=='dot open')agentDot.className='dot open';
     noteStartupAgentsReady();
   }catch(e){
-    lastAgentsRawText=lastAgentsETag='';
+    lastAgentsRawText='';
     document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
     rosterTag.hidden=false;rosterTag.textContent='dashboard offline';agentDot.className='dot error';return false;
   }
@@ -14859,7 +14974,10 @@ function renderSpawnDirPath(){
   const label=document.getElementById('spawnDirSelected');
   const path=spawnDirPath.replace(/\/+$/,'')||(spawnDirPath?'/':'');
   const demo=globalThis.OrreryDemo?.on&&Boolean(path);
-  label.textContent=demo?'Workspace':path&&path===spawnDirHome?'~':path.split('/').at(-1)||path||'Folder';
+  // Another machine names its own home. Its path says nothing about this one's.
+  const remote=typeof spawnRemoteMode==='function'&&spawnRemoteMode();
+  const home=remote?remoteSpawnDirectory()?.label==='~':path===spawnDirHome;
+  label.textContent=demo?'Workspace':path&&home?'~':path.split('/').at(-1)||path||'Folder';
   spawnDirButton.title=demo?'Workspace':spawnDirPath||'Folder';
   spawnDirButton.setAttribute('aria-label',demo?'Workspace':spawnDirPath?'Folder: '+spawnDirPath:'Folder');
 }
@@ -14971,11 +15089,12 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
+const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
-const spawnSpeed=document.getElementById('spawnSpeed'),spawnSpeedField=document.getElementById('spawnSpeedField');
+const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -14986,9 +15105,11 @@ const spawnBrowserUse=document.getElementById('spawnBrowserUse');
 const spawnComputerMenu=document.getElementById('spawnComputerMenu');
 const spawnBrowserMenu=document.getElementById('spawnBrowserMenu');
 const spawnComputerLabels={off:'Off',view:'View',control:'Control'};
-const spawnBrowserLabels=Object.fromEntries(AGENT_DETAIL_BROWSER);
-// Telemetry names the fallback only when Temporary will open Brave; no field means Chrome.
-function spawnTemporaryLabel(catalog,route=null){return (route===null?catalog?.browser?.temporary_browser_name:route?.temporary_browser_name)==='Brave'?'Temporary Brave':spawnBrowserLabels.temporary;}
+const spawnBrowserLabels={...Object.fromEntries(AGENT_DETAIL_BROWSER),temporary:'Temporary Chrome'};
+function spawnTemporaryLabel(catalog,route){
+  const name=route?.temporary_browser_name??catalog?.browser?.temporary_browser_name;
+  return typeof name==='string'&&name.trim()?'Temporary '+name:spawnBrowserLabels.temporary;
+}
 const cockpitBrowserNames=Object.freeze({chrome:'Google Chrome',brave:'Brave Browser',edge:'Microsoft Edge'});
 function isCockpitBrowserId(id){
   return typeof id==='string'&&Object.hasOwn(cockpitBrowserNames,id);
@@ -15128,8 +15249,8 @@ function chooseSpawnMachine(slug){
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnModelSearch.hidden=spawnModelSearchField.hidden=true;
     spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
-    modelChoices.replaceChildren();effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+    modelChoices.replaceChildren();effortLine.hidden=effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15219,10 +15340,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=spawnSpeedField.hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortRow.hidden=!efforts.length;
+  effortLine.hidden=effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -16072,7 +16193,8 @@ function paintSpawnBrowser(modes){
     'My Browser is unavailable for this launch.';
   const managed=spawnManagedBrowser();
   const personalLabel=managed?'My Browser · '+cockpitBrowserNames[managed.id]:'My Browser';
-  const temporaryLabel=spawnTemporaryLabel(spawnCatalog,spawnToolsRemote()?(spawnChoiceRoute()||{}):null);
+  const temporaryLabel=spawnToolsRemote()?spawnTemporaryLabel(spawnRemoteCatalog,spawnChoiceRoute())
+    :spawnTemporaryLabel(spawnCatalog);
   const title=!modes.length?'Unavailable':spawnBrowserMode==='personal'?personalLabel:spawnBrowserMode==='temporary'?temporaryLabel:spawnBrowserLabels[spawnBrowserMode];
   const statusHint=spawnBrowserMode==='personal'?personalBrowserReason(status):'';
   spawnBrowserUse.title='Browser: '+title+(statusHint?'. '+statusHint:modes.length<spawnBrowserChoices.length?'. '+limited:'');
@@ -16323,13 +16445,21 @@ function renderHarnesses(){
 function renderSpawnSpeed(provider){
   const tiers=provider?.model_service_tiers?.[selModel]||[];
   const key=JSON.stringify([selProvider,selModel]);
-  const previous=spawnSpeed.dataset.model===key?spawnSpeed.value:'';
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
   spawnSpeed.dataset.model=key;
-  spawnSpeed.replaceChildren(...[{id:'',name:'default'},...tiers].map(tier=>{
-    const option=document.createElement('option');option.value=tier.id;option.textContent='Speed: '+tier.name;return option;
+  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
+  spawnSpeed.replaceChildren(...tiers.map(tier=>{
+    const button=document.createElement('button');button.type='button';
+    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
+    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
+    button.addEventListener('click',()=>{
+      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
+      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
+    });
+    return button;
   }));
-  if(tiers.some(tier=>tier.id===previous))spawnSpeed.value=previous;
-  spawnSpeedField.hidden=!tiers.length;
+  spawnSpeed.hidden=!tiers.length;effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -16695,7 +16825,8 @@ function renderEfforts(p){
   }});
 }
 function renderDirs(){
-  if(!spawnDirPath){
+  // A restored draft has a folder, but the page may not know the home folder yet.
+  if(!spawnDirPath||!spawnDirHome){
     const preset=(spawnCatalog.dirs||[]).find(dir=>dir.exists!==false);
     browseDir(preset?.path||'~',false,true);
   }
@@ -16723,7 +16854,8 @@ async function browseDir(path,confirm=false,initial=false){
   if(!stillCurrent())return;
   spawnDirHome=typeof payload.home==='string'?payload.home:(path==='~'?payload.path:spawnDirHome);
   if(initial){
-    if(!spawnDirPath){spawnDirPath=payload.path;renderSpawnDirPath();updateSpawnAvailability();}
+    if(!spawnDirPath){spawnDirPath=payload.path;updateSpawnAvailability();}
+    renderSpawnDirPath();
     return;
   }
   if(confirm){chooseSpawnDir(payload.path);return;}
@@ -17123,7 +17255,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
-    service_tier:spawnSpeedField.hidden?null:spawnSpeed.value,
+    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
     dir,
   });
 }
@@ -17821,7 +17953,7 @@ function refreshPromptSendOptions(pending){
   for(const [button,selected] of [[promptSendQueue,!selectedSteerTarget],[promptSendCurrent,Boolean(selectedSteerTarget)]]){
     if(toggle||selectedSteerTarget||!promptInput.value.trim())button.setAttribute('aria-pressed',String(selected));else button.removeAttribute('aria-pressed');
   }
-  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length||documentNotesReady(readerReply?.document));
+  const steerBlocked=queueOnly&&Boolean(promptInput.value.trim()||promptFiles.entries.length||documentNotesReady(readerReply?.document)||commentsOnly());
   const sendTitle=promptSteerPending?'Sending to current turn':steerBlocked?reason:selectedSteerTarget?'Send to current turn':null;
   return {sendTitle,steerBlocked};
 }
@@ -17882,11 +18014,17 @@ function hideUnconfirmedSend(){
   unconfirmedSend=null;promptUnconfirmed.hidden=true;promptUnconfirmedAgain.hidden=false;
   promptUnconfirmed.title='';promptUnconfirmed.removeAttribute('aria-label');
 }
-function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,documentNotes=false){
+document.addEventListener('oc:prompt-recorded',({detail})=>{
+  const pending=unconfirmedSend;
+  if(!pending?.receipt?.matches(detail))return;
+  if(pending.held)clearHeldPrompt(pending.held,true);
+  else if(!clearDeliveredDraft(detail.name,pending.text,pending.ownsDraft))hideUnconfirmedSend();
+});
+function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
   if(!held)for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
   // A late answer may already have proven delivery and emptied the composer.
   if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,steerTarget,entries,held,documentNotes,names:records.map(record=>record.name)};
+  unconfirmedSend={text,steerTarget,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
   paintUnconfirmedSend();
 }
 function paintUnconfirmedSend(){
@@ -17930,10 +18068,18 @@ function watchLateDelivery(attempt,draft,entries,sentOnly){
     else clearSentDraft(draft);
   };
 }
+// Comments on quoted passages can go out without a message.
+function commentsOnly(){
+  return !promptInput.value.trim()&&!promptFiles.entries.length&&readerReply?.hasComment===true;
+}
+// A reference written by compose('') goes before the text. With no text it ends at the last comment.
+function withReference(prefix,text){
+  return text.trim()?prefix+text:(prefix+text).replace(/\n\nMessage:\s*$/,'');
+}
 function clearDeliveredDraft(name,text,ownsDraft){
   const held=promptInput.value.trim();
   const notesOnly=!held&&documentNotesReady(readerReply?.document);
-  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly)return false;
+  if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly&&!readerReply?.hasComment)return false;
   reportPromptOutcome(name,'delivered-not-cleared');
   hideUnconfirmedSend();
   if(!notesOnly)pushPromptHistory(promptInput.value);
@@ -18069,11 +18215,11 @@ function requestComposerInput(target,message,onLate=null){
     catch(_){dispatchFailed('unknown');}
   });
 }
-function recipientRefusal(agent){
+function recipientRefusal(agent,{allowPersistent=false}={}){
   if(!agent?.name)return 'Agent unavailable';
   const action=pendingAgentAction(agent.name);
   if(action)return action;
-  if(agent.lifecycle==='persistent'||agent.category==='warmup')return 'This agent is managed separately';
+  if((!allowPersistent&&agent.lifecycle==='persistent')||agent.category==='warmup')return 'This agent is managed separately';
   if(/^codex-app/.test(String(agent.harness||agent.program||agent.cmd||''))||agentHasNoTerminal(agent.name))
     return 'This agent has no terminal input';
   if(!isBulkAgentRunning(agent))return 'Agent is stopped';
@@ -18084,7 +18230,7 @@ function recipientRefusal(agent){
 function sameRecipient(record,target=null){
   if(record.singlePane)return Boolean(record.target)&&targetProgram(record.name)===record.vocabulary.program;
   const agent=currentAgentNamed(record.name);
-  const stable=!recipientRefusal(agent)&&targetProgram(record.name)===record.vocabulary.program&&
+  const stable=!recipientRefusal(agent,{allowPersistent:record.sticker===true})&&targetProgram(record.name)===record.vocabulary.program&&
     ['mail_instance_id','mail_agent_id','created'].every(key=>record[key]===agent[key]);
   return stable&&(!target||['mail_instance_id','mail_agent_id'].every(key=>
     target.pane.meta[key]==null||record[key]===target.pane.meta[key]));
@@ -18173,6 +18319,7 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
   const onPresented=bar?()=>bar.classList.add('reader-send-pending'):null;
   notify('oc:prompt-sending',{text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width},onPresented});
   return {
+    matches:record=>record.name===target.session&&record.at>submittedAt&&record.text===text,
     cancel:()=>{release();notify('oc:prompt-send-cancelled');},
     publish:(count,queueAction=null)=>{
       release();
@@ -18184,7 +18331,7 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
 function clearSentDraft(text,{recordHistory=true}={}){
   addressedSend=null;
   if(composerSendMode==='one-shot')selectedSteerTarget=null;
-  if(recordHistory)pushPromptHistory(text);
+  if(recordHistory&&(text.trim()||!readerReply?.hasComment))pushPromptHistory(text);
   else{histIndex=-1;histDraft='';}
   promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
 }
@@ -18232,7 +18379,7 @@ function holdPromptForSend(text,{session:name,paneId,tmuxSessionId,tmuxSessionCr
     }
     if(!restoreHeldPrompt(held))toastEl.textContent+=' · ↑ recalls it';
     if(result?.status==='refused')clearHeldPrompt(held);
-    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held);}
+    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held,result?.receipt);}
   });
   return true;
 }
@@ -18293,6 +18440,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(options.voice||options.sticker){problem='Use Reader for approvals';continue;}
           if(options.pendingPrompt){problem='Terminal changed';continue;}
           if(documentQuote){problem='Remove the document quote before answering this question';continue;}
+          if(!record.draft.trim()&&!entries.length){problem='Type an answer to this question before sending the comments';continue;}
           if(records.length===1&&!entries.length)status=await readerApproval.answerDraft(target,record.draft);
           else{
             logUnroutedPrompt(record.name,'question-with-other-recipients');
@@ -18310,7 +18458,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           // A generated packet is not a user attachment. Keep the original draft
           // snapshot and write only after the same local reader/pane rechecks.
           if(!documentNotes||!options.fromDocumentNoteButton||records.length!==1||entries.length||steerTarget||
-            !documentNotesReady(documentQuote)||!valid()||!largeNoteTargetReady()){
+            !documentNotesSendable(documentQuote,record.draft)||!valid()||!largeNoteTargetReady()){
             problem='Large document notes need their original idle local terminal. Draft kept.';continue;
           }
           if(typeof desktopPlan.text!=='string'||desktopPlan.count!==documentQuote.quotes.length||
@@ -18462,7 +18610,8 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const current=readerReply===deliveryReader?readerReply?.document:null;
         const protectNotes=Boolean((desktopPlan?.expanded||pdfRegionPreflight)&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
-        markUnconfirmedSend(draft,unknown,steerTarget,[],null,protectNotes);
+        markUnconfirmedSend(draft,unknown,steerTarget,[],null,
+          records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
         watchLateDelivery(attempt,draft,entries,sentOnly);
       }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
@@ -18519,7 +18668,7 @@ async function sendStickerReply({session:name,pin,text,question,files,onStickerA
   if(rosterMailScope!=='instance'||soloSession||!agent||agent.name!==name||remoteTabs.has(name))
     return {status:'unavailable'};
   const {mail_instance_id,mail_agent_id,created}=agent;
-  const allowed=stickerDestinationAvailable(name)&&!recipientRefusal(agent)&&
+  const allowed=stickerDestinationAvailable(name)&&!recipientRefusal(agent,{allowPersistent:true})&&
     (created||(mail_instance_id&&Number.isSafeInteger(mail_agent_id)));
   const vocabulary=composerVocabulary(name);
   // The existing roster identifies a single pane even with no tab open.
@@ -18577,7 +18726,7 @@ async function sendStickerReply({session:name,pin,text,question,files,onStickerA
        typeof f.sourceVersion!=='string'||!/^-?[0-9]{1,20}(?::[0-9]{1,20}){4}$/.test(f.sourceVersion))||
      /[\x00-\x08\x0b-\x1f\x7f]/u.test(text)||inspectPrompt(text,vocabulary))return {status:'invalid'};
   const entries=files.map(({path,sourceVersion})=>({path,sourceVersion,name:path.split('/').pop(),kind:'file'}));
-  const record={name,mail_instance_id,mail_agent_id,created,vocabulary,draft:text,target};
+  const record={name,mail_instance_id,mail_agent_id,created,vocabulary,draft:text,target,sticker:true};
   let approval=false;
   const valid=current=>{
     approval=waiting(current);
@@ -18743,7 +18892,10 @@ function stickerSync(action,sync,operation_id){
       stickerChecks.delete(ticket);
       const result=target===socket?status:'unknown';
       if(result==='pending')watchSticker(sync);
-      else if(result==='closed'&&action!=='check')unwatchSticker(sync);
+      else if(result==='closed'&&action!=='check'){
+        unwatchSticker(sync);
+        stickerRetryDelay=STICKER_RETRY_MS;
+      }else if(result==='unknown'&&action!=='check')retryStickerReceipts();
       resolve(result);
     };
     const timer=setTimeout(()=>done('unknown'),9500);
@@ -18751,6 +18903,30 @@ function stickerSync(action,sync,operation_id){
     try{target.send(JSON.stringify({type:'sticker-sync',ticket,action,sync,operation_id}));}
     catch{done('unknown');}
   });
+}
+// The app keeps a reply or × until its Mail records it. When that report fails,
+// ask the app to send it again, ever more rarely while the machine is away. A
+// report holds no reply text and keeps its operation ID, so nothing arrives twice.
+// A new connection sends all of them anyway (reconcileStickers).
+const STICKER_RETRY_MS=30000;
+let stickerRetryTimer=null,stickerRetryDelay=STICKER_RETRY_MS;
+function retryStickerReceipts(){
+  if(stickerRetryTimer!==null)return;
+  stickerRetryTimer=setTimeout(async()=>{
+    stickerRetryTimer=null;
+    const target=socket,invoke=appInvoke();
+    if(!invoke||!target||target.readyState!==WebSocket.OPEN)return;
+    try{await invoke('sticker_sync',{action:'receipts',key:null});}
+    catch{
+      // On a Mac the sticker list holds them, and a scan makes it send them.
+      try{await invoke('sticker_sync',{action:'scan',key:null});}catch{}
+      return;
+    }
+    attemptedStickerReceipts.delete(target);
+    await flushStickerReceipts();
+  },stickerRetryDelay);
+  stickerRetryTimer?.unref?.();
+  stickerRetryDelay=Math.min(stickerRetryDelay*2,30*60*1000);
 }
 // One backend log line per desktop close step; never card text.
 function stickerTrace(stage,key,result,ms){
@@ -18803,6 +18979,14 @@ async function reconcileStickers(target){
       else if(status==='pending'&&!closedStickerKeys.has(key))await invoke('sticker_sync',{action:'restore',key});
     }
   }catch{stickerTrace('reconcile-error',undefined,'error');} // Older native shells lack this.
+}
+/* The app can hand over a token left from before a backend restart. The refusal
+   uses it up, so one more try gets a fresh one. Once per connection. */
+const stickerMainRetried=new WeakSet();
+function retryStickerMain(target){
+  if(!target||stickerMainRetried.has(target))return;
+  stickerMainRetried.add(target);
+  void registerStickerMain(target);
 }
 async function registerStickerMain(target){
   const invoke=appInvoke();
@@ -18890,7 +19074,7 @@ async function stickerDisplayRequest(record,agent,sender){
     provider:provider&&provider.asset?provider.asset:undefined,
     title:displayName,
     items:[item],
-    replyReady:true,
+    replyReady:Boolean(record.pin),
     replyRoute:record.route,
     attachmentsEnabled:false,
   };
@@ -19217,8 +19401,8 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],wantsS
     const rawBody=[wantsSteer?draft.trim():draft,references].filter(Boolean).join('\n\n');
     const formatted=documentQuote?OrreryConversationDocument.formatQuote(documentQuote,rawBody):null;
     if(documentQuote&&!formatted)throw new Error('The quote and input do not fit');
-    const bodyText=formatted?formatted.prefix+rawBody:(referencePrefix+rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
-    const displayText=formatted?formatted.prefix+draft:referencePrefix+draft;
+    const bodyText=formatted?formatted.prefix+rawBody:withReference(referencePrefix,rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
+    const displayText=formatted?formatted.prefix+draft:withReference(referencePrefix,draft);
     if(validateLines){
       const refusal=remoteTextRefusal(bodyText);
       if(refusal)throw Object.assign(new Error(refusal),{code:'input_text_invalid'});
@@ -19485,7 +19669,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     const references=entries.map(()=>'./.orrery-input-files/0.txt').join('\n');
     const plannedFor=tab=>{
       const raw=[draftForTab(tab),references].filter(Boolean).join('\n\n');
-      if(!documentQuote)return referencePrefix+raw;
+      if(!documentQuote)return withReference(referencePrefix,raw);
       const formatted=OrreryConversationDocument.formatQuote(documentQuote,raw);
       return formatted?formatted.prefix+raw:null;
     };
@@ -19534,7 +19718,8 @@ function desktopNotePlan(documentQuote,draft,version=readerReply?.version??-1){
   const expanded=enabled?formatter(documentQuote,draft):null;
   const ready=documentNotesReady(documentQuote);
   const plan=expanded?.inline?(ready?{mode:'inline',inline:expanded.inline,expanded:!legacy||legacy.shortened}:
-    legacy&&!legacy.shortened?{mode:'inline'}:null):expanded?
+    legacy&&!legacy.shortened?{mode:'inline'}:
+    draft.trim()?{mode:'inline',inline:expanded.inline,expanded:true}:null):expanded?
     {mode:'attachment',expanded:true,text:expanded.text,bytes:expanded.bytes,count:expanded.count}:
     !enabled&&legacy?{mode:'inline'}:null;
   desktopNotePlanCache={reader,version,draft,agent,path,count,plan};return plan;
@@ -19542,6 +19727,10 @@ function desktopNotePlan(documentQuote,draft,version=readerReply?.version??-1){
 function documentNotesReady(documentQuote){
   return Array.isArray(documentQuote?.quotes)&&documentQuote.quotes.length>0&&
     documentQuote.quotes.every(note=>typeof note?.comment==='string'&&note.comment.trim());
+}
+// Passages without a comment can go with a message.
+function documentNotesSendable(documentQuote,draft){
+  return documentNotesReady(documentQuote)||Array.isArray(documentQuote?.quotes)&&Boolean(draft.trim());
 }
 // Notes on PDF pages: this one switch turns the whole feature off.
 const PDF_REGION_DELIVERY_ENABLED=true;
@@ -19570,15 +19759,19 @@ function sendPrompt(opts={}){
     promptUnconfirmed.hidden=false;
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
-  const instant=opts.fromEnter&&!heldPrompt&&!OrreryDemo.on&&!entries.length&&!readerReply?.hasReference&&
+  const instant=opts.fromEnter&&!heldPrompt&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
-  if(!draft.trim()&&!entries.length){
+  const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
+  if(!draft.trim()&&!entries.length&&!bare){
     if(!documentNotes)return;
     if(!opts.fromSendButton||!documentNotesReady(documentQuote)){
       showToast('Add an instruction to every note and choose Send, or type a message.',true);return;
     }
   }
+  const recipientPrefix=(...args)=>{
+    const lead=OrreryPromptRecipients.recipientPrefix(...args);return bare?lead.trimEnd():lead;
+  };
   const parties=promptRecipients&&typeof promptRecipients.selectedParties==='function'
     ?promptRecipients.selectedParties():[];
   const remoteParties=parties.filter(party=>party&&party.isLocal===false);
@@ -19592,7 +19785,7 @@ function sendPrompt(opts={}){
   const fixture=globalThis.OrreryPeerFixture;
   const synthetic=remoteParties.length>0&&!fixture?.isLiveMode?.();
   const mixed=remoteParties.length>0&&localParties.length>0;
-  if(heldPrompt&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
   if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()&&
     (draft.trim()||(entries.length===unconfirmedSend.entries?.length&&
       entries.every((entry,index)=>entry===unconfirmedSend.entries[index])))){
@@ -19630,7 +19823,7 @@ function sendPrompt(opts={}){
       for(const party of remoteParties){
         const address=remoteTabKeyOf(party);
         if(!address)continue;
-        const prefix=OrreryPromptRecipients.recipientPrefix(mode,everyone,address,draft,addressedMixed);
+        const prefix=recipientPrefix(mode,everyone,address,draft,addressedMixed);
         if(prefix)remoteDrafts.set(address,prefix+draft);
       }
     }
@@ -19668,10 +19861,9 @@ function sendPrompt(opts={}){
   if(documentQuote&&!(documentNotes?desktopDocumentPlan:OrreryConversationDocument.formatQuote(documentQuote,draft))){
     showToast('The quote and input do not fit. Draft kept.',true);return;
   }
-  if(desktopDocumentPlan?.expanded&&
-     (!opts.fromSendButton||wantsSteer||opts.delivery||!documentNotesReady(documentQuote))){
-    showToast(desktopDocumentPlan.mode==='attachment'?'Add an instruction to every note, then choose Send to share one text file.':
-      'Add an instruction to every note, then choose Send.',true);return;
+  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton||wantsSteer||opts.delivery)){
+    showToast(desktopDocumentPlan.mode==='attachment'?'Choose Send to share these notes as one text file.':
+      'Choose Send for these notes.',true);return;
   }
   const records=(names.length?names:[target.session]).map(name=>({
     ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,
@@ -19698,8 +19890,8 @@ function sendPrompt(opts={}){
     const makeCompose=labels=>{
       let recipients=mode==='visible'&&(names.length>1||labels.length)?localRecipients.concat(labels):[];
       if(mode==='visible'&&retried)recipients=addressedLocal.map(party=>party.name).concat(addressedRemote);
-      return (value,record)=>plain+OrreryPromptRecipients.recipientPrefix(mode,recipients,record.name,draft,
-        mixed||addressedMixed)+value;
+      return (value,record)=>withReference(plain,recipientPrefix(mode,recipients,record.name,draft,
+        mixed||addressedMixed)+value);
     };
     const sendLocal=options=>sendPreparedPrompt(records,draft,makeCompose([]),stillValid,entries,Boolean(names.length),
       documentQuote,steerTarget,{...options,desktopDocumentPlan,pdfRegionPreflight,fromDocumentNoteButton:opts.fromSendButton===true});
@@ -19709,7 +19901,7 @@ function sendPrompt(opts={}){
         for(const party of remoteParties){
           const address=remoteTabKeyOf(party);
           if(!address)continue;
-          const prefix=OrreryPromptRecipients.recipientPrefix(mode,everyone,address,draft,mixed);
+          const prefix=recipientPrefix(mode,everyone,address,draft,mixed);
           if(prefix)remoteDrafts.set(address,prefix+(records[0]?.draft??draft));
         }
       }
@@ -19827,7 +20019,7 @@ nativePromptWebview?.onDragDropEvent(({payload})=>{
   host.toggleAttribute('data-dragging',Boolean(over&&!promptBusy&&(payload.type==='enter'||payload.type==='over')));
   if(over&&payload.type==='drop')promptFiles.addPaths(payload.paths);
 }).catch(()=>{/* Browser drag events remain available. */});
-let refreshVoiceFold;
+let refreshVoiceFold,refreshVoiceRefusal=null;
 const promptCard=OrreryPromptComposer.mount({
   input:promptInput,button:promptSendBtn,
   expandButton:document.getElementById('promptExpand'),resizeHandle:document.getElementById('promptResizeHandle'),
@@ -19842,16 +20034,19 @@ const promptCard=OrreryPromptComposer.mount({
     const notesOnly=Array.isArray(quote?.quotes)&&!promptInput.value.trim()&&!promptFiles.entries.length;
     const hasDocumentNotes=notesOnly&&documentNotesReady(quote);
     const pending=promptBusy||promptFiles.pending||changing||notesOnly&&!hasDocumentNotes;
+    // A cleared composer forgets dictation even when no input event fires.
+    if(!promptInput.value)promptInput.spokenDraft=null;
     refreshVoiceFold?.();
+    refreshVoiceRefusal?.();
     const {sendTitle,steerBlocked}=refreshPromptSendOptions(pending);
-    const notesInFile=documentNotesReady(quote)&&canAddDocumentNotes(quote.agent)&&
+    const notesInFile=documentNotesSendable(quote,promptInput.value)&&canAddDocumentNotes(quote.agent)&&
       (!names.length?pane?.session===quote.agent:names.length===1&&names[0]===quote.agent)&&
       desktopNotePlan(quote,promptInput.value)?.mode==='attachment';
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
       sendTitle:notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':
         notesInFile?'Send document notes as one text file':sendTitle,
-      hasFiles:promptFiles.entries.length>0,hasDocumentNotes,
+      hasFiles:promptFiles.entries.length>0,hasDocumentNotes:hasDocumentNotes||commentsOnly(),
       working:agent?.running===true&&agent.act_state==='work'};
   },
   submit:()=>sendPrompt({fromSendButton:true}),interrupt:sendInterrupt,onHeightSettled:scheduleFit,
@@ -20102,17 +20297,20 @@ function slashQuery(){
   return {start:match[1].length,end:start+tail.length,prefix:match[2],word:match[3].toLowerCase()};
 }
 function closeSlashMenu(){if(!slashMenu.hidden)slashMenu.hidden=true;if(slashItems.length)slashItems=[];slashIndex=0;}
-function updateSlashMenu(request=true){
+function updateSlashMenu(request=true,typing=false){
   const q=slashQuery(),context=composerVocabulary();
   if(!q||!q.word&&document.activeElement!==promptInput){closeSlashMenu();return;}
   if(request)loadSkills(context);
   const skillsList=catalogFor(context).items.filter(item=>q.prefix!=='$'||item.kind!=='builtin');
   const lower=q.word;
-  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower));
+  // What was typed in full comes first: `/log` must not preselect /logout.
+  const typed=promptInput.value.slice(q.start,q.end);
+  const rank=s=>insertionToken(s,context)===typed?2:s.name.toLowerCase()===lower?1:0;
+  const starts=skillsList.filter(s=>s.name.toLowerCase().startsWith(lower)).sort((a,b)=>rank(b)-rank(a));
   const contains=skillsList.filter(s=>!s.name.toLowerCase().startsWith(lower)&&s.name.toLowerCase().includes(lower));
   slashItems=[...starts,...contains].slice(0,8);
   if(!slashItems.length){closeSlashMenu();return;}
-  slashIndex=Math.min(slashIndex,slashItems.length-1);
+  slashIndex=typing&&rank(slashItems[0])?0:Math.min(slashIndex,slashItems.length-1);
   slashMenu.innerHTML='';
   slashItems.forEach((s,i)=>{
     const it=document.createElement('div');
@@ -20127,6 +20325,11 @@ function updateSlashMenu(request=true){
     slashMenu.appendChild(it);
   });
   slashMenu.hidden=false;
+}
+/* The selected row is already typed in full, so there is nothing to complete. */
+function slashAlreadyTyped(){
+  const item=slashItems[slashIndex],q=slashQuery();
+  return Boolean(item&&q&&promptInput.value.slice(q.start,q.end)===insertionToken(item,composerVocabulary()));
 }
 function applySlash(i){
   const item=slashItems[i];
@@ -20143,7 +20346,7 @@ promptInput.addEventListener('input',()=>{
   promptDraftRevision++;
   markPageTyping();
   histIndex=-1;hideSendGuard();saveDraft();
-  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu();
+  if(promptRecipients.update())closeSlashMenu();else updateSlashMenu(true,true);
 });
 promptInput.addEventListener('focus',()=>{loadSkills();updateSlashMenu(false);});
 promptInput.addEventListener('blur',closeSlashMenu);
@@ -20181,7 +20384,8 @@ promptInput.addEventListener('keydown',e=>{
     updateSlashMenu();return;
   }
   if(menuOpen&&(e.key==='Tab'||e.key==='Enter')&&!imeActive){
-    e.preventDefault();applySlash(slashIndex);return;
+    if(!sendKey||!slashAlreadyTyped()){e.preventDefault();applySlash(slashIndex);return;}
+    closeSlashMenu();
   }
   if(e.key==='ArrowUp'&&!imeActive){
     // recall history only from the first line (multiline cursor moves stay native)
@@ -20204,7 +20408,10 @@ promptInput.addEventListener('keydown',e=>{
   if(imeActive){
     e.preventDefault();return;  // this Enter only confirmed the conversion
   }
-  e.preventDefault();sendPrompt({fromEnter:true});
+  e.preventDefault();
+  // The Enter that added a comment, still held down, does not send it.
+  if(e.repeat&&commentsOnly())return;
+  sendPrompt({fromEnter:true});
 });
 
 function restorePeerDraftIfEmpty(){
@@ -20457,10 +20664,12 @@ const openMailFilePreview=(()=>{
   };
 })();
 </script>
+<script src="vault_notes.js"></script>
 <script src="mail_graph_effects.js"></script>
 <script src="lineage_view.js"></script>
 <script src="orrery_view.js"></script>
 <script src="far_rows.js"></script>
+<script src="mail_delivery.js"></script>
 <script src="mail_view.js"></script>
 <script src="peer_agents.js"></script>
 <script src="goo_menu.js"></script>
@@ -20471,9 +20680,7 @@ const openMailFilePreview=(()=>{
 <script src="tooltip.js"></script>
 <script src="settings_rail.js"></script>
 <script src="context_rotation.js"></script>
-<script src="travel_mode.js"></script>
 <script src="machine_resources.js"></script>
-<script src="local_inference.js"></script>
 <script>
 window.AGENTSTACK_DSH_ENABLED=false;
 async function loadLocalDeepSeekLogo(){
@@ -20490,6 +20697,7 @@ void loadLocalDeepSeekLogo();
 const conversationView=(()=>{
   const key='oc-term-conversation-enabled',setting=document.getElementById('conversationEnabled');
   const defaultViewKey='oc-term-default-view',defaultViewSetting=document.getElementById('agentDefaultView');
+  const pdfEditChatSideKey='oc-term-pdf-edit-chat-side',pdfEditChatSideSetting=document.getElementById('pdfEditChatSide');
   let instance=null,loading=null;
   // On by default: a browser that never chose keeps the panel; an explicit
   // "0" (also synced through prefs) stays off.
@@ -20505,6 +20713,10 @@ const conversationView=(()=>{
   }
   function syncReaderAppearance(){
     defaultViewSetting.value=defaultView();
+    let side='right';
+    try{if(localStorage.getItem(pdfEditChatSideKey)==='left')side='left';}catch(_){}
+    pdfEditChatSideSetting.value=side;
+    document.documentElement.toggleAttribute('data-pdf-edit-chat-left',side==='left');
   }
   async function ensure(){
     if(instance)return instance;
@@ -20520,6 +20732,7 @@ const conversationView=(()=>{
       await asset('script','src','conversation_speaker.js');
       await asset('script','src','conversation_terminal.js');
       await asset('script','src','conversation_motion.js');
+      await asset('script','src','conversation_quote_box.js');
       await asset('script','src','conversation_view.js');
       await asset('script','src','conversation_reply.js');
       await asset('script','src','reader_activity.js');
@@ -20616,8 +20829,7 @@ const conversationView=(()=>{
           return payload;
         },
         async probePaths(texts,options){
-          if(activeRemoteSourceTab())return [];
-          return baseSource.probePaths(texts,options);
+          return baseSource.probePaths(texts,activeRemoteSourceTab()?{...options,vault:true}:options);
         },
         async pinnedPdf(ref,options){
           if(activeRemoteSourceTab())throw new Error('A pinned PDF is only available on local agents.');
@@ -20710,7 +20922,7 @@ const conversationView=(()=>{
           typeof selected?.session==='string'&&canAddDocumentNotes(selected.session),
         getDocumentNoteDelivery:(quote,draft,version)=>{
           const names=promptRecipients.names;
-          if(!documentNotesReady(quote)||!canAddDocumentNotes(quote.agent)||
+          if(!documentNotesSendable(quote,draft)||!canAddDocumentNotes(quote.agent)||
              (names.length?names.length!==1||names[0]!==quote.agent:activeSession()!==quote.agent))return null;
           return desktopNotePlan(quote,draft,version)?.mode??null;
         },
@@ -20752,6 +20964,7 @@ const conversationView=(()=>{
         frame?.addEventListener('load',wrapFrame);wrapFrame();
       }
       instance=OrreryConversation.mountWorkspace({
+        pdfSpeech:paperReaderSpeech,
         source:remoteSource,referenceSourceName,canAddDocumentNotes,canStagePdfRegions,
         defaultView,
         initialOpen:name=>{
@@ -20783,7 +20996,14 @@ const conversationView=(()=>{
         configureAgentButton:configureReaderAgentButton,
         onReference:(value,beforeFocus,options)=>{
           if(options?.append&&!canAddDocumentNotes(value.agent))return false;
-          promptRecipients?.clearPendingConfirm?.();return readerReply.add(value,beforeFocus,options);
+          promptRecipients?.clearPendingConfirm?.();
+          const added=readerReply.add(value,beforeFocus,options);
+          // A quote from another machine's file has no comment of its own: what was written goes in the message.
+          if(added&&value.kind==='document'&&!options?.append&&value.comment?.trim()){
+            promptInput.value=[promptInput.value.trimEnd(),value.comment.trim()].filter(Boolean).join('\n');
+            promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+          }
+          return added;
         },
       });
       const screenEl=document.querySelector('.screen');
@@ -20801,13 +21021,19 @@ const conversationView=(()=>{
     try{localStorage.setItem(key,setting.checked?'1':'0');}catch(_){}
     if(setting.checked)ensure();
   });
+  document.getElementById('pdfEditChatSideRow').hidden=!PDF_REGION_DELIVERY_ENABLED;
   syncReaderAppearance();
   defaultViewSetting.addEventListener('change',()=>{
     try{localStorage.setItem(defaultViewKey,defaultViewSetting.value);}catch(_){syncReaderAppearance();}
   });
+  pdfEditChatSideSetting.addEventListener('change',()=>{
+    const side=pdfEditChatSideSetting.value;
+    if(side==='left'||side==='right')try{localStorage.setItem(pdfEditChatSideKey,side);}catch(_){}
+    syncReaderAppearance();
+  });
   document.addEventListener('oc:prefs-changed',()=>{syncReaderAppearance();if(enabled())ensure();});
   window.addEventListener('storage',event=>{
-    if(event.key===defaultViewKey||event.key===null)syncReaderAppearance();
+    if(event.key===defaultViewKey||event.key===pdfEditChatSideKey||event.key===null)syncReaderAppearance();
     if(event.key===key&&enabled())ensure();
   });
   if(enabled())ensure();

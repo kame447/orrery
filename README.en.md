@@ -9,7 +9,9 @@
 Use Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, and local LLMs through the CLIs you already run—collaborating directly over ORRERY Mail with no relay server, watched and operated from one screen.<br>
 Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orchestrator and [hand work to child agents](docs/en/delegation.md#start-a-top-level-orchestrator-and-its-children).
 
-[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/hqcrfper85Y) · [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
+[日本語](README.md) · [90s Video (JA / visual walkthrough)](https://youtu.be/hqcrfper85Y)
+· [Video gallery](https://gyroid-eth.github.io/orrery/?lang=en)
+· [Gallery](#orrery-at-a-glance) · [Feature details](#feature-details) · [Agents & OS](#supported-agents--platforms) · [Get started](#get-started) · [Guides](docs/en/README.md#choose-a-task)
 
 </div>
 
@@ -27,6 +29,8 @@ Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orche
   <a href="https://youtu.be/hqcrfper85Y"><img src="https://i.ytimg.com/vi/hqcrfper85Y/hqdefault.jpg" width="480" alt="“Orrery” introductory video on YouTube"></a><br>
   <em>90-second overview (Japanese, with visual diagrams): see how workflows change when AI agents talk directly to each other—across PCs, from a phone, and with desktop stickers you can answer on the spot or when you return.</em>
 </p>
+
+<p align="center">Watch the introduction videos in the <a href="https://gyroid-eth.github.io/orrery/?lang=en">video gallery</a>.</p>
 
 ---
 
@@ -176,7 +180,7 @@ Whether an agent runs on Claude Code, Codex, dsh, Hermes, or Antigravity—on ma
 
 - **Switch Computer use and Browser across all five harnesses (automatic restart keeps your context)**: Change **Computer use** (`Off` / `View` / `Control`) and **Browser** access from the agent details. ORRERY restarts the agent automatically and resumes the same verified conversation (excluding persistent bots, Codex App, and switching Claude Code to ego lite on WSL resume).
 - **[Adjust reasoning effort on the fly](docs/en/usage.md#change-reasoning-effort-while-running) (live, no restart)**: Dial reasoning effort up for a hard step or down for quick checks **without stopping or restarting** the running agent (supported on Claude Code, Codex, Antigravity, and eligible `dsh` and `Hermes` models on both desktop and phone).
-- **Three browser modes, same controls on Mac and Windows**: Pick **Temporary Chrome** (isolated profile that does not carry over cookies), **My Browser** (Chrome, Brave, or Edge on both macOS and Windows), or **ego lite** (an agent-dedicated browser). On Windows, ORRERY and agents run inside WSL2 while Cua Driver, ego lite, and the browser used for My Browser live on Windows (Temporary Chrome runs inside WSL2).
+- **Three browser modes, same controls on Mac and Windows**: Pick **Temporary** (an isolated profile in Chrome, Chromium, Brave, Edge, or Vivaldi that does not carry over cookies), **My Browser** (Chrome, Brave, or Edge on both macOS and Windows), or **ego lite** (an agent-dedicated browser). On Windows, ORRERY and agents run inside WSL2 while Cua Driver, ego lite, and the browser used for My Browser live on Windows (Temporary runs inside WSL2).
 
 ![After confirming a permission change, the same node shows Restarting until the agent resumes](docs/images/guides/mini-graph-restart.gif)
 
@@ -243,6 +247,7 @@ Click the microphone in the composer to **talk directly with any agent—Claude 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
 - **Japanese and English speech** runs locally by default. Japanese is recognized with Kanaria (ORRERY asks once before the ~350 MB download when you open voice with JA selected; if you switch to JA while voice is open, it stays on Whisper until you open it again) and English with Whisper. Playback uses chibi-tts for Japanese and Phonon for English. Switch Japanese recognition back to Whisper in Settings → Voice. Selecting another Voice machine sends microphone audio and original reply text to that computer.
+- **Talk to the agent in view**: Converse follows the center pane, and reads replies from other panes in order, each after the agent’s name.
 - **Voice chat from Reader on a phone or iPad**: With recognition and playback set up in cockpit, the same Dictation and Converse work from Reader on a phone or iPad.
 - **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
 - **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.

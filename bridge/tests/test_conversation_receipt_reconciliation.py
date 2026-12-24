@@ -77,6 +77,7 @@ class Element {
 
 const noop = () => {};
 const document = {
+  dispatchEvent(event) { assert.equal(event.type, 'oc:prompt-recorded'); return true; },
   createElement: () => new Element(),
   createDocumentFragment: () => Object.assign(new Element(), {fragment: true}),
   activeElement: null,
@@ -93,6 +94,7 @@ const context = vm.createContext({
   promptEvents, screen: {classList: {add: noop, remove: noop}}, queueMicrotask: noop,
   listen(target, type, handler) { assert.equal(target, document); promptEvents.set(type, handler); },
   followSubmitted: noop,
+  CustomEvent: class { constructor(type, {detail}) { this.type = type; this.detail = detail; } },
   opened: true, presented: true, enabled: true, providerLabel: 'Antigravity', mode: 'cursor',
   Date: class extends Date { static now() { return now; } },
   setTimeout(callback, delay) {
@@ -118,7 +120,7 @@ const context = vm.createContext({
   readerId: 'fixture', agent: 'Fixture', pollMs: 4000, liveKey: 'live',
   preview: null, renderEvent: null,
   endOp: noop, opsActive: () => false, paintStatus: noop, getContext: noop,
-  nearBottom: () => true, anchor: () => null, restoreAnchor: noop,
+  nearBottom: () => true, followEnd: noop, anchor: () => null, restoreAnchor: noop,
   readingPosition: () => null, storedReading: () => null,
   assistantText: event => event.role === 'assistant',
   saveTables: noop, restoreTables: noop, trim: () => false, regroupTools: noop,

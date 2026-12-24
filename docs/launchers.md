@@ -198,8 +198,6 @@ AGENTSTACK_PROJECT_KEY=/path/to/project \
   ~/.agentstack/bin/agentstack-reregister "$AGENT_NAME"
 ```
 
-明示 global context の exit 3 は `observed`（登録は未更新）です。program/model を指定して helper を再実行してください。
-
 helper は owner token を runtime state から読み、同名 identity を復元します。同名登録に失敗しても別名を作らないでください。別名は inbox、thread、reservation、監査履歴を分断します。
 
 `agentstack-reregister` は既存 token を使う helper であり、token を新規発行しません。launcher を一度も通らない parentless bot、`server-null` row の初回 claim、または exact `stage=local-token reason=credential-unavailable` からの明示 recovery は、モデルではなく operator が [常駐 agent の enrollment と起動](persistent-agents.md) に従って行います。通常の再起動では enrollment を繰り返しません。
@@ -242,7 +240,7 @@ macOS の子は NEW AGENT の Computer use、または `--tools screen:read`（V
 
 ego lite は子のブラウザーの選択肢の 1 つです。macOS では ego lite の CLI を、WSL2 では Windows の ego lite を使います。WSL2 では WSL interop を有効にし、Windows に ego lite を入れて起動しておきます。dashboard の Settings で、ログインなしかログインありの profile を登録します。NEW AGENT かスマホで **ego lite** とログインの有無を選びます。API では `tools.browser_mode` に `"ego"` を指定し、`tools.browser_profile` か `tools.browser_auth` を渡します。起動の前に、選んだ profile が動いている ego lite にあるかを確かめます。
 
-WSL2 で使えるのは legacy mode の管理された起動だけです。管理外・fresh・global の起動は断ります。子の sandbox が Windows interop を止める設定でも、理由を表示して起動しません。
+WSL2 で使えるのは管理された起動だけです。管理外の起動は断ります。子の sandbox が Windows interop を止める設定でも、理由を表示して起動しません。
 
 - Claude Code: 親なし、または `AGENTSTACK_CHILD_SANDBOX=off` の親付きの子。再開では使えないので、新しく起動します
 - Codex: 管理された起動と再開で使えます
@@ -269,9 +267,7 @@ Codex・dsh・Hermes・Antigravity の管理された再開では、保存した
 
 従来の dashboard 経路では、管理付きの親なしセッションを `workspace-write` で起動・再開するときに承認引数を省略し、Codex の承認設定に従います。直接起動した親なしセッションを dashboard が top-level の経路で `workspace-write` に再開するときは、`AGENTSTACK_CODEX_CHILD_APPROVAL` を渡します。親なしの Full Access では、どちらの dashboard 経路も `never` を渡します。
 
-明示 fresh 経路は起動プロセスの環境を読みます。親なしの sandbox は `AGENTSTACK_CODEX_SANDBOX`（既定 `workspace-write`）、親付きは `AGENTSTACK_CHILD_SANDBOX`（既定 `off`）で決まり、承認はどちらも `AGENTSTACK_CODEX_APPROVAL`（既定 `on-request`）で決まります。
-
-従来の経路で **Temporary Chrome** を選ぶと、ORRERY が認識する Chrome DevTools のツールが個別に承認されます。[子の sandbox と承認設定](telemetry-configuration.md#child-spawn)
+従来の経路で **Temporary** を選ぶと、ORRERY が認識する Chrome DevTools のツールが個別に承認されます。[子の sandbox と承認設定](telemetry-configuration.md#child-spawn)
 
 dashboard の Codex resume も installer が配る同じ `agentstack-codex-bootstrap` を必ず source し、reserved identity を再登録して fresh resume launch を作ってから `codex resume` を exec します。個人用 `~/.codex/bin` wrapper には依存せず、bootstrap / prepare が失敗すれば resume 自体を開始しません。親なしの再開でも unretire を呼びます。
 
@@ -305,12 +301,14 @@ tmux send-keys -t "$session" C-m
 
 Codex では `Enter` keysym が submit にならない場合があるため `C-m` を使います。watcher は bare shell への誤注入を避け、tmux call を timeout 付き worker で実行します。
 
-## Skills（2件）と file reservation
+<a id="skills2件と-file-reservation"></a>
+## Skills と file reservation
 
 installer は次の skill を正本の `~/.agentstack/skills` へ配置し、Claude Code の標準 discovery path `~/.claude/skills/<name>` から各正本への絶対 symlink を作ります。
 
 - [`/delegate`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/delegate/SKILL.md): resource を宣言・予約し、Claude / Codex child、任意 model、worktree を起動して監視
 - [`/log`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/log/SKILL.md): session の決定、変更、検証、次 action を再利用できる Markdown log に整理
+- [`/sticker`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/sticker/SKILL.md): 質問への答えを、会話とデスクトップの付箋の両方に出す
 
 install 前から開いていた Claude Code session は追加された skill を認識しません。一度 `/exit` し、新しい terminal から `agent-start <project>` で起動し直してください。
 
@@ -345,11 +343,11 @@ Claude・Codex・dsh・Hermes の新規起動では、CLI で base/tools/MCP pro
 
 Codex child の MCP は既定で `inherit`（従来互換）です。`/delegate --codex-mcp orrery-only` は認証済み ORRERY Mail と session-binding plugin を残して、他の継承 MCP/plugin を無効化します。plugin skill や外部 app tool が必要な task では使いません。
 
-Claude の別名の行き先は `dashboard/claude_models.py`、Codex のモデル・effort規則は `dashboard/codex_models.py` が正本です。Claude の無指定 / `opus` / `sonnet` / `haiku` / `fable` は、Claude Code のローカル model catalog がその系統の現行として示すモデルに解決し、catalog が使えないときは同梱の表（今は `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`）を使います。どちらを使ったかは launcher の出力と doctor に出ます。`sonnet-5-5`（`sonnet55`・`Sonnet 5.5` も可）・`sonnet-5`・`opus-5-5` のような版つきの別名は世代を固定し、`spawn_child.sh` にあります。`claude-opus-5` / `opus-5` は旧世代を明示指定する互換形として有効です。Codex の系統別 alias は下記の新鮮な catalog に追従します。旧世代の正式 ID は互換性のため有効なままですが、warm pool を使うのは、要求モデルが `opus` / `sonnet` の別名の解決結果で、pool の status がその正式 ID を括弧で示す（例 `opus ready (claude-opus-5-5)`）ときだけです。claim は `warm_pool.sh claim-model <種類> <子の名前> <正式 ID>` で行い、pool はそのモデルで事前起動した session だけを不可分に claim して `<子の名前> <正式 ID>` を出力する必要があります（status を見た後に pool が入れ替わっても、別のモデルを渡さないため）。`claim-model` の無い pool や、拒否した pool は cold start になります。別のモデルを報告した claim は、その session を止めて起動を中止します。子は、`hooks/claude-child-bin.sh` が子の login shell（`~/.local/bin` を先頭）で見つけた `claude` の path を実行し、別名の版の確認もその binary で行います。dashboard も、モデル省略の起動の前と起動時に同じ script を実行し、NEW AGENT の既定もその結果で決めます。起動の前の実行が失敗した（timeout など）ときは、前の答えで決めずに、登録の前にエラーで止めます。モデルを明示した起動と dry run はこの実行をしません。Opus 5.5 には Claude Code 2.1.280 以上が必要です。
+Claude の別名の行き先は `dashboard/claude_models.py`、Codex のモデル・effort規則は `dashboard/codex_models.py` が正本です。Claude の無指定 / `opus` / `sonnet` / `haiku` / `fable` は、Claude Code のローカル model catalog がその系統の現行として示すモデルに解決し、catalog が使えないときは同梱の表（今は `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`）を使います。どちらを使ったかは launcher の出力と doctor に出ます。`sonnet-5-5`（`sonnet55`・`Sonnet 5.5` も可）・`sonnet-5`・`opus-5-5` のような版つきの別名は世代を固定し、`spawn_child.sh` にあります。`claude-opus-5` / `opus-5` は旧世代を明示指定する互換形として有効です。Codex の系統別 alias は下記の catalog に追従します。旧世代の正式 ID は互換性のため有効なままですが、warm pool を使うのは、要求モデルが `opus` / `sonnet` の別名の解決結果で、pool の status がその正式 ID を括弧で示す（例 `opus ready (claude-opus-5-5)`）ときだけです。claim は `warm_pool.sh claim-model <種類> <子の名前> <正式 ID>` で行い、pool はそのモデルで事前起動した session だけを不可分に claim して `<子の名前> <正式 ID>` を出力する必要があります（status を見た後に pool が入れ替わっても、別のモデルを渡さないため）。`claim-model` の無い pool や、拒否した pool は cold start になります。別のモデルを報告した claim は、その session を止めて起動を中止します。子は、`hooks/claude-child-bin.sh` が子の login shell（`~/.local/bin` を先頭）で見つけた `claude` の path を実行し、別名の版の確認もその binary で行います。dashboard も、モデル省略の起動の前と起動時に同じ script を実行し、NEW AGENT の既定もその結果で決めます。起動の前の実行が失敗した（timeout など）ときは、前の答えで決めずに、登録の前にエラーで止めます。モデルを明示した起動と dry run はこの実行をしません。Opus 5.5 には Claude Code 2.1.280 以上が必要です。
 
-Codex は既定設定がない場合、モデル省略時に、選択された CLI が 0.159.0 以上なら `gpt-6.1-sol`、それ未満なら `gpt-6-sol` を初期候補とし、版不明なら新鮮な catalog で初期判定します。その ID が選択された `CODEX_HOME/models_cache.json` の一覧に無ければ、`gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna` の順で次の掲載候補へ下げます。既定を下げる判断には期限切れの cache も使いますが、候補追加・effort metadata は取得から300秒以内に限り、古い CLI を GPT-6.1 Sol へ上げません。使える cache や次の候補が無ければ従来の既定を維持します。正式 ID の明示指定は置き換えません。
+Codex は、既定の設定も許可リストもなければ、モデルを省くと、選択された `CODEX_HOME/models_cache.json` の公開候補の先頭を使います（CLI が 0.159.0 以上か版不明のとき。期限切れの cache でも同じ）。公開候補が無い、CLI が古い、または許可リストがあるときは、CLI の版で決めた既定から選びます。決まりの全体は [Codex model catalog](telemetry-configuration.md#codex-model-catalog) にあります。正式 ID の明示指定は置き換えません。
 
-`AGENTSTACK_CODEX_DEFAULT_MODEL` と `AGENTSTACK_CODEX_DEFAULT_EFFORT` で省略時の値を設定でき、明示指定が優先します。`sol` / `terra` / `luna` / `astra` は新鮮な catalog の同系統で最大の数値版に追従し、新鮮な catalog に該当がなければ拒否し、未取得・期限切れでは同梱値を使います。詳細は [設定](telemetry-configuration.md#codex-model-catalog)。
+`AGENTSTACK_CODEX_DEFAULT_MODEL` と `AGENTSTACK_CODEX_DEFAULT_EFFORT` で省略時の値を設定でき、明示指定が優先します。`sol` / `terra` / `luna` / `astra` は cache の公開候補（期限切れも含む）の同系統で最大の数値版に追従し、新鮮な catalog に該当がなければ拒否し、cache が使えなければ同梱値を使います。詳細は [設定](telemetry-configuration.md#codex-model-catalog)。
 
 変更前後の ID と理由は launcher の出力、doctor、API の `model_note`、NEW AGENT に通知します。期限切れの場合は `fetched_at` と、`codex` を一度起動して一覧を更新する案内も出します。`/delegate` は登録前に共通の `resolve` で CLI とモデルを解決し、出力された通知を利用者へ伝え、返された正式 ID を登録と起動の両方に使います。cache の `identity` は現在のログインと照合していないため、アカウントを切り替えた後は古い一覧が残っている可能性があり、候補や fallback は利用権限の証明ではありません。詳細は [Codex model catalog](telemetry-configuration.md#codex-model-catalog) を参照してください。
 

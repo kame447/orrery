@@ -24,7 +24,23 @@
   // The reply box's note with this number, if it is still there.
   const proofOf=number=>staged.find(note=>proofs.get(note.pdfRegionProof)?.number===number)?.pdfRegionProof;
   const keepList=(key,list)=>{if(list.length)drafts.set(key,list);else drafts.delete(key);};
-  const openNote=proof=>[...views].some(view=>view.open(proof));
+  // How to show the pages of the PDF on screen while they are closed, by its file.
+  const closed=new Map();
+  function showsPages(key,show){closed.set(key,show);return ()=>{if(closed.get(key)===show)closed.delete(key);};}
+  // True once the note is open at its place; a promise of that when its pages have to open first.
+  function openNote(proof){
+    const open=()=>[...views].some(view=>view.open(proof));
+    if(open())return true;
+    const show=closed.get(proofs.get(proof)?.key);
+    return show?Promise.resolve(show()).then(open):false;
+  }
+  // How the reply box, and so the agent, is told about a place.
+  const wording=(chosen,version)=>chosen.kind==='area'?{
+    heading:'PDF area · page '+chosen.page+' · TeX location unverified',
+    text:'PDF area: physical page '+chosen.page+'; rotated CropBox top-left; scale 10000; x0,y0,x1,y1='+
+      chosen.box.join(',')+'; saved PDF SHA-256 '+version+'.'}:{
+    heading:'PDF text · page '+chosen.from+(chosen.to>chosen.from?'–'+chosen.to:'')+' · TeX location unverified',
+    text:chosen.text};
   const pageOk=value=>Number.isInteger(value)&&value>=1&&value<=9999;
   const TOKEN=/^[A-Za-z0-9_-]{32}$/u;
   const rectOf=el=>{const {left,top,width,height}=el.getBoundingClientRect();return {left,top,width,height};};
@@ -63,9 +79,17 @@
          info.getUint32(16)!==value.width||info.getUint32(20)!==value.height)return null;
       const pages=Number.isInteger(value.pages)&&value.pages>=page&&value.pages<=9999?value.pages:null;
       return {blob:new root.Blob([bytes],{type:'image/png'}),page,width:value.width,height:value.height,version:value.pdf_version,
-        pages,lines:pages===null?[]:textLines(value.lines)};
+        pages,lines:pages===null?[]:textLines(value.lines),links:pages===null?[]:linksOf(value.links,pages)};
     }catch(_){return null;}
   }
+  // Links lead to a web page or to a place in the same PDF; anything else is not one.
+  function linksOf(value,pages){
+    return (Array.isArray(value)?value:[]).slice(0,500).filter(link=>
+      Array.isArray(link?.box)&&link.box.length===4&&link.box.every(n=>Number.isInteger(n)&&n>=0&&n<=SCALE)&&
+      (typeof link.url==='string'?/^https?:\/\/[^\s]+$/iu.test(link.url)&&link.url.length<=2048:
+        Number.isInteger(link.page)&&link.page>=1&&link.page<=pages&&Number.isInteger(link.y)&&link.y>=0&&link.y<=SCALE));
+  }
+  const blank=char=>/[\s\p{Cc}]/u.test(char);
   const wide=char=>char>='\u2e80';
   // One entry per run of characters on a line, in reading order (left column first).
   function textLines(value){
@@ -101,6 +125,83 @@
       text+=next;
     }
     return text;
+  }
+  // Places for reading aloud. `at` counts the page's visible characters, as the
+  // page reader does; the order of the lines is the reading order.
+  function inked(lines){
+    const all=[];
+    lines.forEach((line,index)=>{
+      let at=line.start;
+      line.chars.forEach((char,i)=>{if(!blank(char))all.push({char,at:at++,line:index,i});});
+    });
+    return all;
+  }
+  const textFrom=(lines,all,k)=>({at:all[k].at,
+    text:[...lines[all[k].line].chars.slice(all[k].i).join('')].filter(char=>!blank(char)).slice(0,40).join('')});
+  // Japanese and full-width stops end a sentence, but not the full-width point in a number.
+  const ends=(all,k)=>/[\u3002\uff0e\uff01\uff1f!?]/u.test(all[k].char)&&!(all[k].char==='\uff0e'&&/\p{Nd}/u.test(all[k+1]?.char??''))||
+    all[k].char==='.'&&all[k+1]?.line!==all[k].line;
+  const speech=Object.freeze({
+    length:lines=>inked(lines).reduce((max,item)=>Math.max(max,item.at+1),0),
+    // The start of the sentence holding `at`, or of the one `back` characters before it.
+    sentence(lines,at,back=0){
+      const all=inked(lines);
+      let k=all.findIndex(item=>item.at===at);
+      if(k<0)k=all.findIndex(item=>item.at>at);
+      if(k<0)k=all.length-1;
+      if(k<0||back&&k===0)return null;
+      k=Math.max(0,k-back);
+      while(k>0&&!ends(all,k-1))k--;
+      return textFrom(lines,all,k);
+    },
+    after(lines,to){
+      const all=inked(lines),k=all.findIndex(item=>item.at===to-1);
+      return k>=0&&k+1<all.length?textFrom(lines,all,k+1):null;
+    },
+    boxes(lines,spans){
+      const result=[];
+      for(const line of lines){
+        const chars=inked([line]);
+        for(const [from,to] of spans){
+          const hit=chars.filter(item=>item.at>=from&&item.at<to);
+          if(!hit.length)continue;
+          const x0=line.x[hit[0].i],x1=line.x[hit.at(-1).i+1]??line.box[2];
+          result.push([x0,line.box[1],Math.max(x0+1,x1),line.box[3]]);
+        }
+      }
+      return result;
+    },
+  });
+  // Searching ignores case, width and spaces, so words broken over lines are found too.
+  const folded=(text,skip=blank)=>[...text].filter(char=>!skip(char)).flatMap(char=>[...char.normalize('NFKC').toLowerCase()]);
+  // The lines as one text. `at` has the line and character of every UTF-16 unit of it.
+  function foldLines(lines,skip){
+    const chars=[];
+    lines.forEach((line,index)=>line.chars.forEach((char,i)=>{for(const c of folded(char,skip))chars.push({c,line:index,i});}));
+    return {text:chars.map(item=>item.c).join(''),at:chars.flatMap(item=>Array(item.c.length).fill(item))};
+  }
+  /* A word broken over two lines has a hyphen there, which goes when the lines change. Any other
+     one is a sign or part of a word. `inside` leaves out those inside words too, because a word
+     that has one can be broken there. */
+  function foldWords(lines,inside=false){
+    const {text,at}=foldLines(lines,char=>blank(char)||char==='\u00ad'),letter=char=>/\p{L}/u.test(char??'')&&!wide(char);
+    const kept=at.map((_,k)=>k).filter(k=>!(/[-\u2010]/u.test(text[k])&&letter(text[k-1])&&letter(text[k+1])&&
+      (inside||at[k].line!==at[k+1].line)));
+    return {text:kept.map(k=>text[k]).join(''),at:kept.map(k=>at[k])};
+  }
+  function findText(lines,query){
+    const want=folded(query).join(''),result=[];
+    if(!want)return result;
+    const {text,at}=foldLines(lines);
+    for(let from=text.indexOf(want);from>=0;from=text.indexOf(want,from+want.length)){
+      const boxes=[];
+      for(const {line,i} of at.slice(from,from+want.length)){
+        const {box,x}=lines[line],last=boxes.at(-1),right=Math.max(x[i]+1,x[i+1]??box[2]);
+        if(last?.line===line)last.box[2]=right;else boxes.push({line,box:[x[i],box[1],right,box[3]]});
+      }
+      result.push(boxes.map(item=>item.box));
+    }
+    return result;
   }
   async function verify(scope,version,current,outerSignal){
     if(!scope.current()||!current()||outerSignal?.aborted||scope.version!==version)return false;
@@ -138,6 +239,98 @@
     if(ok)for(const note of notes)if(note?.pdfRegionProof)sent.add(proofs.get(note.pdfRegionProof)?.number);
     return ok;
   }
+  // ---- what changed when a file was saved again ---------------------------
+  const RUN=10;
+  const plain=line=>foldWords([line],true).text;
+  // The top and the bottom of a page, where its number and the title of the paper can stand.
+  const atEdge=({box})=>box[3]<=1000||box[1]>=9000;
+  /* The words of the old file: each page as one text, its lines, and every RUN characters in a
+     row. The end of a page and the start of the next one are one text too, without page numbers
+     and what else stands at the edge of more than one page. */
+  function wordsBefore(pages){
+    const texts=[],known=new Set(),runs=new Set(),name=line=>plain(line).replace(/\p{N}/gu,'');
+    const edges=[...pages.values()].flatMap(({lines})=>[...new Set(lines.filter(atEdge).map(name))]);
+    const body=({lines})=>foldWords(lines.filter(line=>!atEdge(line)||
+      /\p{L}/u.test(name(line))&&edges.indexOf(name(line))===edges.lastIndexOf(name(line))),true).text;
+    for(const [number,{lines}] of pages){
+      const {text,at}=foldWords(lines,true),next=pages.get(number+1);
+      texts.push(text);
+      if(next)texts.push(body({lines}).slice(-2*RUN)+body(next).slice(0,2*RUN));
+      for(let i=0,end;i<at.length;i=end){for(end=i+1;at[end]?.line===at[i].line;)end++;known.add(text.slice(i,end));}
+    }
+    for(const text of texts)for(let i=0;i+RUN<=text.length;i++)runs.add(text.slice(i,i+RUN));
+    return {texts,runs,lines:known};
+  }
+  /* Where a page has words that the old file does not have, as boxes. Words that only moved or
+     broke over the lines in another way are in it. Where words were taken out, the characters on
+     both sides of the gap stand for them. `now` gives the texts of the new pages read so far. */
+  function changedBoxes(lines,old,now){
+    const {text,at}=foldWords(lines,true),length=text.length;
+    const lit=new Uint8Array(length).fill(1),seams=[];
+    for(let i=0,last=-1;i+RUN<=length;i++)if(old.runs.has(text.slice(i,i+RUN))){
+      // The old file has what is on both sides of this place, but not together.
+      if(last>=0&&i>last+1&&i<=last+RUN)seams.push(last+RUN-1);
+      lit.fill(0,i,i+RUN);last=i;
+    }
+    for(let i=0,end;i<length;i=end){
+      for(end=i+1;end<length&&at[end].line===at[i].line;)end++;
+      const own=text.slice(i,end);
+      // The number of an added page is not a change.
+      if(old.lines.has(own)||/^[\p{N}\p{P}]{1,9}$/u.test(own)&&atEdge(lines[at[i].line]))lit.fill(0,i,end);
+    }
+    // Lines that follow each other in one paragraph, not a caption or the next column.
+    const follows=(a,b)=>a===b||b.box[1]>a.box[1]&&b.box[1]-a.box[3]<1.5*(a.box[3]-a.box[1])&&a.box[0]<b.box[2]&&b.box[0]<a.box[2];
+    let read=null;
+    const takenOut=i=>{
+      const before=text.slice(Math.max(0,i+1-RUN),i+1);
+      return before.length===RUN&&old.texts.some(was=>{
+        const from=was.indexOf(before),gone=from<0?'':was.slice(from+RUN,from+2*RUN);
+        return gone.length===RUN&&!(read??=now()).some(page=>page.includes(gone));
+      });
+    };
+    for(const i of seams)if(follows(lines[at[i].line],lines[at[i+1].line])&&takenOut(i))lit[i]=lit[i+1]=1;
+    const marks=lines.map(()=>[]),boxes=[],letter=char=>/[\p{L}\p{N}.]/u.test(char)&&!wide(char);
+    at.forEach(({line,i},k)=>{if(lit[k]&&marks[line].at(-1)!==i)marks[line].push(i);});
+    marks.forEach((found,index)=>{
+      const {chars,x,box}=lines[index];
+      for(let k=0;k<found.length;k++){
+        let from=found[k],to=from;
+        while(k+1<found.length&&found[k+1]-to<=3)to=found[++k];
+        // Whole words and numbers, where words have spaces between them.
+        while(from>0&&letter(chars[from])&&letter(chars[from-1]))from--;
+        while(to+1<chars.length&&letter(chars[to])&&letter(chars[to+1]))to++;
+        boxes.push([x[from],box[1],Math.max(x[from]+1,x[to+1]??box[2]),box[3]]);
+      }
+    });
+    return boxes;
+  }
+  const sameWords=(a,b)=>a.length===b.length&&a.every((line,i)=>plain(line)===plain(b[i])&&line.box.every((n,k)=>n===b[i].box[k]));
+  // Where two pictures of a page differ, as boxes.
+  async function changedPicture(...blobs){
+    const width=400,cell=10,across=width/cell,images=await Promise.all(blobs.map(blob=>root.createImageBitmap(blob)));
+    const height=Math.round(width*images[1].height/images[1].width);
+    const [old,now]=images.map(image=>{
+      const canvas=root.document.createElement('canvas');canvas.width=width;canvas.height=height;
+      const pen=canvas.getContext('2d',{willReadFrequently:true});
+      pen.drawImage(image,0,0,width,height);image.close();
+      return pen.getImageData(0,0,width,height).data;
+    });
+    const cells=new Set(),boxes=[];
+    for(let i=0;i<now.length;i++)if(Math.abs(now[i]-old[i])>24){
+      const pixel=i>>2;cells.add(Math.floor(Math.floor(pixel/width)/cell)*across+Math.floor(pixel%width/cell));
+    }
+    while(cells.size){
+      const [first]=cells,open=[first],xs=[],ys=[];cells.delete(first);
+      while(open.length){
+        const at=open.pop(),x=at%across,y=Math.floor(at/across);xs.push(x);ys.push(y);
+        for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+          if(x+dx>=0&&x+dx<across&&cells.delete((y+dy)*across+x+dx))open.push((y+dy)*across+x+dx);
+      }
+      boxes.push([Math.min(...xs)*cell/width,Math.min(...ys)*cell/height,(Math.max(...xs)+1)*cell/width,
+        (Math.max(...ys)+1)*cell/height].map(n=>Math.min(SCALE,Math.round(n*SCALE))));
+    }
+    return boxes;
+  }
   function popupPlacement(image,clip,box,width,height,gap=6){
     const x=image.left+image.width*box[0]/SCALE,y=image.top+image.height*box[1]/SCALE;
     const right=image.left+image.width*box[2]/SCALE,bottom=image.top+image.height*box[3]/SCALE;
@@ -148,11 +341,12 @@
     const top=above>=clip.top?above:below+height<=clip.bottom?below:Math.max(clip.top,clip.bottom-height);
     return {left,top};
   }
-  /* `fill` shows every page in the Edit view; otherwise the button opens the pages below the form. */
-  function mount({form,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,fill=false,draftKey=null,location=null}={}){
+  /* `fill` shows every page in the Edit view; otherwise the button opens the pages below the form.
+     With it, `beside` holds the views of the PDF, and `move` turns the browser's own view to a page. */
+  function mount({form,beside=null,move=null,source,note,referenceLabel,getPage,onPage,onPages,pager=null,isCurrent,stage,regionSendReady=false,readerMissing=()=>false,fill=false,draftKey=null,location=null,openUrl=null,onFree=()=>{},onStale=async()=>false}={}){
     if(regionSendReady!==true||!form?.ownerDocument||typeof source?.pathRequest!=='function'||
        typeof getPage!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
-    const grant=grantOf(note);
+    let grant=grantOf(note);
     if(!grant)return null;
     const label=grant.media?referenceLabel:grant.target;
     if(typeof label!=='string'||!label||label.length>(grant.media?160:2000)||
@@ -169,51 +363,74 @@
     // Edit shows the scale between the keys; it also returns to the fitted width.
     const fit=button('conversation-pdf-region-zoom',fill?'100%':'Fit width');
     if(fill){fit.setAttribute('aria-label','Reset zoom');fit.title='Reset zoom';}
+    const read=icon('conversation-pdf-region-read','reader','Read from here');read.hidden=true;
     smaller.setAttribute('aria-label','Zoom out');larger.setAttribute('aria-label','Zoom in');
     const section=el('section','conversation-pdf-region'), status=el('p','conversation-pdf-region-status');
     const tools=el('div','conversation-pdf-region-actions');
     const scroller=el('div','conversation-pdf-region-scroll'), sheet=el('div','conversation-pdf-region-pages');
+    // The words of the selection or of the opened note; a drawn area has none.
+    const quoted=()=>selected?.kind==='text'&&!selected.lost?selected.text:'';
     const popup=el('section','conversation-pdf-region-editor'),comment=el('textarea','conversation-reply-edit');
     const cancel=icon('conversation-pdf-region-cancel-note','close','Cancel'),drop=button('conversation-pdf-region-remove-note','Remove');
     popup.setAttribute('aria-label','Note for the selection');popup.setAttribute('role','group');
     comment.setAttribute('aria-label','Instruction for the selection');comment.placeholder='Add a comment…';
     comment.rows=1;comment.maxLength=4096;
-    popup.append(comment,drop,cancel,add);
+    const copy=icon('conversation-pdf-region-copy','copy','Copy text');
+    popup.append(comment,copy,read,drop,cancel,add);
     section.setAttribute('aria-label','PDF pages for notes');status.setAttribute('role','status');
     if(fill)select.setAttribute('aria-pressed','false');else select.setAttribute('aria-expanded','false');
     popup.style.visibility='hidden';
     section.classList.toggle('conversation-pdf-region-fill',fill);exit.hidden=fill;
     section.hidden=true;scroller.hidden=true;popup.hidden=true;drop.hidden=true;add.disabled=true;
-    scroller.append(sheet);section.append(status,scroller,popup);
-    // Edit has no tool row: the page number and the scale float over the page.
-    let float=null;
+    scroller.append(sheet);
+    const frame=el('div','conversation-pdf-region-body'),thumbs=el('div','conversation-pdf-region-thumbs');
+    thumbs.setAttribute('role','group');thumbs.setAttribute('aria-label','Page thumbnails');thumbs.hidden=true;
+    frame.append(scroller);section.append(status,frame,popup);
+    const list=icon('conversation-pdf-region-key','rows','Page thumbnails'),search=icon('conversation-pdf-region-key','search','Find in PDF');
+    const finder=el('div','conversation-pdf-region-find'),query=el('input','conversation-reply-edit'),found=el('span','conversation-pdf-region-found-count');
+    const previous=icon('conversation-pdf-region-key','chevron-up','Previous match'),next=icon('conversation-pdf-region-key','chevron-down','Next match');
+    const unfind=icon('conversation-pdf-region-key','close','Close search');
+    list.setAttribute('aria-pressed','false');finder.hidden=true;finder.setAttribute('role','search');
+    query.type='text';query.placeholder='Find in PDF';query.maxLength=200;query.setAttribute('aria-label','Find in PDF');found.setAttribute('role','status');
+    finder.append(query,found,previous,next,unfind);
+    // Edit has no tool row: the page number and the scale float over the page. The
+    // thumbnails and their key stand beside every view of the PDF, the browser's own too.
+    const float=el('div','conversation-pdf-region-float');
     if(fill){
-      float=el('div','conversation-pdf-region-float');tools.classList.add('conversation-pdf-region-scale');
-      tools.append(smaller,fit,larger);if(pager)float.append(pager);float.append(tools);
-      float.hidden=true;section.append(float);
+      tools.classList.add('conversation-pdf-region-scale');tools.append(smaller,fit,larger);
+      const more=el('div','conversation-pdf-region-tools');more.append(list,search);
+      float.append(more);if(pager)float.append(pager);float.append(tools);
+      section.append(finder);beside.prepend(thumbs);beside.append(float);
+      for(const node of [thumbs,float])for(const type of ['pointerdown','mousedown','keydown','keyup'])
+        node.addEventListener(type,event=>{if(event.key!=='Escape')event.stopPropagation();});
     }else{tools.append(smaller,larger,fit,exit);form.append(select);section.prepend(tools);}
     form.append(section);
     const layout=new root.AbortController();
     const pendingNoteNotice='Add or cancel this PDF note before making another selection.';
     const hintText=()=>areaMode?'Drag around a figure or table to add a note at that spot.':
       pageViews.some(view=>view.page?.lines.length)?'':
-      pageViews.some(view=>view.page&&!view.page.pages)?'The text of this page could not be read, so it cannot be selected. You can still draw an area to add a note.':
+      // No page count: there is no text reader, or it failed on this page.
+      pageViews.some(view=>view.page&&!view.page.pages)?(readerMissing()?
+        'Text selection is unavailable until ORRERY restarts its backend.':
+        'The text of this page could not be read, so it cannot be selected.')+' You can still draw an area to add a note.':
       fill?'This page has no selectable text. Drag around a figure or table to add a note.':
       'This page has no selectable text. Use Select figure or table area.';
     // A confirmation leaves after a while; the status row takes no space when empty.
     let fading=0;
     const flash=text=>{status.textContent=text;root.clearTimeout(fading);
       fading=root.setTimeout(()=>{if(status.textContent===text)status.textContent='';},4000);};
+    // Reading aloud: {read(place)} while the playback bar is open.
+    let reader=null,spoken=null,loading=new Map();
     let disposed=false,serial=0,request=null,pageViews=[],near=new Set(),drag=null,selected=null,saving=false,placement=0;
     let areaMode=false,zoom=1,shown=1;
     const ZOOMS=[0.5,0.75,1,1.25,1.5,2,3];
     // One request at a time: the page renderer refuses a second one as busy.
     let queue=Promise.resolve();
-    const scope={grant,referenceLabel:label,version:null,current:()=>!disposed&&form.isConnected&&isCurrent()===true,
-      request:(fields,signal)=>{
+    const scope={referenceLabel:label,version:null,current:()=>!disposed&&form.isConnected&&isCurrent()===true,
+      request:(fields,signal,from=null)=>{
         const run=queue.then(()=>{
           if(signal?.aborted)throw Error('aborted');
-          return source.pathRequest(PATH,{...grant,...fields},{signal});
+          return source.pathRequest(PATH,{...(from||grant),...fields},{signal});
         });
         queue=run.catch(()=>{});
         return run;
@@ -240,7 +457,7 @@
     // Notes already in the reply box stay on the page with their numbers.
     function paintNotes(){
       for(const view of pageViews)view.notes.replaceChildren();
-      for(const {note,index,item} of mine())drawBoxes('notes',item.chosen,index+1,()=>openMine(note.pdfRegionProof));
+      for(const {note,index,item} of mine())if(item.version===scope.version)drawBoxes('notes',item.chosen,index+1,()=>openMine(note.pdfRegionProof));
     }
     function paint(){
       for(const view of pageViews)view.marks.replaceChildren();
@@ -249,61 +466,99 @@
     }
     function resetSelection(){
       drag=selected=null;paint();popup.hidden=true;popup.style.visibility='hidden';
-      comment.value=written='';comment.readOnly=false;add.disabled=true;drop.hidden=true;fitComment();
+      comment.value=written='';comment.readOnly=false;add.disabled=true;drop.hidden=true;fitComment();onFree();
     }
     // `written` is the comment as last saved, so an opened note is only pending once it was changed.
     let written='';
     const pending=()=>!popup.hidden&&comment.value!==written;
     function fitComment(){comment.style.height='auto';if(comment.scrollHeight)comment.style.height=comment.scrollHeight+'px';}
     comment.addEventListener('input',()=>{fitComment();planPopup();});
-    function openPopup(text=''){
+    function openPopup(text='',focus=true){
       comment.value=written=text;drop.hidden=!selected.proof;add.disabled=false;
+      read.hidden=!reader||!selected.start;copy.hidden=!quoted();
       popup.hidden=false;fitComment();positionPopup();
-      if(popup.style.visibility==='visible')comment.focus({preventScroll:true});
+      if(focus&&popup.style.visibility==='visible')comment.focus({preventScroll:true});
     }
-    const reopen=({page,text,replaces})=>openLost(page,text,replaces);
-    // The text of a note whose place no longer exists, waiting for a new selection.
-    function openLost(page,text,replaces){
-      selected={lost:true,replaces,page,boxes:[{page,box:[0,0,SCALE,1000]}]};
-      openPopup('');comment.value=text;add.disabled=true;fitComment();planPopup();
+    const reopen=({text,replaces})=>openLost(text,replaces);
+    /* The text of a note whose place no longer exists, waiting for a new selection. It is
+       shown at the top of what is in sight. `saved` is the text the reply box already has. */
+    function openLost(text,replaces,{saved='',focus=true}={}){
+      const top=scroller.getBoundingClientRect().top;
+      const view=pageViews.find(({node})=>node.getBoundingClientRect().bottom>top)??pageViews[0];
+      const r=view.node.getBoundingClientRect(),y=r.height?Math.min(SCALE-1000,Math.max(0,(top-r.top)/r.height*SCALE)):0;
+      selected={lost:true,replaces,start:null,boxes:[{page:view.number,box:[0,y,SCALE,y+1000]}]};
+      openPopup(saved,focus);comment.value=text;add.disabled=true;fitComment();planPopup();
       status.textContent='The PDF changed. Select the place again to keep this note.';
+    }
+    const askPlace=({note,item},focus)=>openLost(note.comment||'',item.number,{saved:note.comment||'',focus});
+    // One at a time, without moving the pages or taking the keyboard.
+    function askNext(){
+      const gone=!section.hidden&&popup.hidden&&!drag&&mine().find(({item})=>item.gone);
+      if(gone)steady(()=>askPlace(gone,false));
     }
     function keepDraft(){
       if(!draftKey||!selected||!pending()||!comment.value.trim())return;
-      const {proof,replaces,...place}=selected;
+      const {proof,replaces,...place}=lookAround(selected);
       const note=proof?proofs.get(proof)?.number:replaces;
       if(proof&&!note)return;
-      drafts.set(draftKey,[...drafts.get(draftKey)??[],{version:scope.version,place,note,text:comment.value,written}]);
+      drafts.set(draftKey,[...drafts.get(draftKey)??[],{version:place.version,place,note,text:comment.value,written,name:label.split('/').at(-1)}]);
     }
     // Notes already in the reply box, made in a view of this file that has closed,
-    // belong to this one if the file is unchanged. An open view keeps its own.
+    // belong to this one. An open view keeps its own.
     function adoptNotes(){
       for(const note of staged){
         const item=proofs.get(note.pdfRegionProof);
-        if(draftKey&&item?.key===draftKey&&item.version===scope.version&&item.scope!==scope&&item.scope.closed()&&
+        if(draftKey&&item?.key===draftKey&&item.scope!==scope&&item.scope.closed()&&
            item.scope.referenceLabel===label)proofs.set(note.pdfRegionProof,{...item,scope});
       }
     }
-    function restoreDraft(){
-      if(!pageViews.length)return;
-      const list=[...drafts.get(draftKey)??[]],draft=list.pop();
-      if(!draft)return;
-      keepList(draftKey,list);
-      const {place,note}=draft,proof=note&&proofOf(note);
-      const view=pageViews.find(item=>item.number===place.boxes[0].page)??pageViews[0];
+    // Before the words of this file go: whether those of its notes stand anywhere else in it.
+    function markNotes(){
+      for(const {note,item} of mine())proofs.set(note.pdfRegionProof,{...item,chosen:lookAround(item.chosen)});
+    }
+    // Notes made on the file as it was before go to the same place in this one, and can be
+    // sent from there. Those whose place is gone or in doubt ask for it again.
+    async function carryNotes(){
+      const turn=serial,read=({item})=>Boolean(linesOf(item.chosen.boxes[0].page));
+      paintNotes(); // none stays at its old place on the new pages
+      for(const {note:{pdfRegionProof:proof},item} of mine().sort((a,b)=>read(b)-read(a))){
+        if(item.version===scope.version)continue;
+        let chosen=null;
+        try{chosen=await findAgain(item.chosen);}catch(_){return;} // not readable now
+        if(turn!==serial)return;
+        const next=chosen&&wording(chosen,scope.version);
+        if(next&&composer?.move(proof,next)===true)
+          proofs.set(proof,{...item,version:scope.version,text:next.text,chosen,gone:false});
+        else proofs.set(proof,{...item,gone:true});
+        paintNotes();
+      }
+      askNext();
+    }
+    async function restoreDraft(){
+      const turn=serial,draft=drafts.get(draftKey)?.at(-1);
+      if(!pageViews.length||!draft)return;
+      const {note}=draft,proof=note&&proofOf(note),item=proof&&proofs.get(proof);
+      let place=draft.place.lost?null:draft.place;
       // The version only decides whether the old place still holds. A note being
       // edited must also have come over to this view.
-      const kept=draft.version===scope.version&&!place.lost&&view.number===place.boxes[0].page&&
-        (!note||proofs.get(proof)?.scope===scope);
-      scroller.scrollTop=view.node.offsetTop+(kept?view.node.offsetHeight*place.boxes[0].box[1]/SCALE-scroller.clientHeight/3:0);
-      if(!kept){openLost(view.number,draft.text,note);return;}
+      if(note)place=place&&item?.scope===scope&&item.version===scope.version?item.chosen:null;
+      else if(place&&draft.version!==scope.version)place=await findAgain(place).catch(()=>null);
+      const list=drafts.get(draftKey);
+      if(turn!==serial||list?.at(-1)!==draft||drag||!popup.hidden&&!selected.lost)return;
+      keepList(draftKey,list.slice(0,-1));
+      const {page}=(place??draft.place).boxes[0],own=pageViews.find(({number})=>number===page),view=own??pageViews[0];
+      if(!own)place=null;
+      scroller.scrollTop=view.node.offsetTop+(place?view.node.offsetHeight*place.boxes[0].box[1]/SCALE-scroller.clientHeight/3:0);
+      if(!place){openLost(draft.text,note);return;}
       selected=proof?{...place,proof}:place;paint();openPopup(draft.written);comment.value=draft.text;fitComment();
     }
     function openMine(proof){
       const found=mine().find(({note})=>note.pdfRegionProof===proof);
       if(!found||section.hidden||!pageViews.length||!scope.current()||saving)return false;
       if(pending()){status.textContent=pendingNoteNotice;return true;}
-      resetSelection();selected={...found.item.chosen,proof};
+      resetSelection();
+      if(found.item.version!==scope.version){askPlace(found);return true;}
+      selected={...found.item.chosen,proof};
       const view=pageViews.find(item=>item.number===selected.boxes[0].page);
       if(view){
         const top=view.node.offsetTop+view.node.offsetHeight*selected.boxes[0].box[1]/SCALE;
@@ -320,7 +575,7 @@
         if(sent.has(number)&&pending()){
           const {proof,replaces,...place}=selected;selected=place;written='';drop.hidden=true;
           if(!place.lost)status.textContent='The earlier text was sent. Add keeps this one as a new note.';
-        }else resetSelection();
+        }else{resetSelection();askNext();}
       }
       paintNotes();paint();
     }
@@ -354,6 +609,8 @@
       resetSelection();scroller.focus({preventScroll:true,focusVisible:false});
     }
     cancel.onclick=cancelSelection;
+    // Reading from a selection keeps the note being written on it.
+    read.onclick=()=>{const start=selected?.start;if(start&&reader)reader.read(start);};
     popup.addEventListener('keydown',event=>{
       if(event.key==='Enter'&&event.target===comment&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){
         event.preventDefault();add.click();return;
@@ -370,33 +627,56 @@
       }
       loadNear();
     },{root:scroller,rootMargin:'100% 0px'}):null;
-    let showing=null;
+    let showing=null,going=0,settled=false,restored=null;
+    // Search, page number and scale belong to these pages and show with them.
+    function paintKeys(){
+      if(!fill)return;
+      search.hidden=tools.hidden=section.hidden||!pageViews.length;if(pager)pager.hidden=tools.hidden;
+    }
     function clear(){
       // The next show() reads again instead of repeating this answer.
-      keepDraft();serial++;request?.abort();request=showing=null;saving=false;
-      resetSelection();scroller.hidden=true;if(float)float.hidden=true;observer?.disconnect();near.clear();
+      keepDraft();markNotes();serial++;request?.abort();request=showing=null;saving=settled=false;
+      resetSelection();scroller.hidden=true;observer?.disconnect();near.clear();loading.clear();
       for(const view of pageViews)if(view.url)root.URL.revokeObjectURL(view.url);
-      pageViews=[];sheet.replaceChildren();
+      pageViews=[];sheet.replaceChildren();was=null;paintKeys();
+      texts.clear();hits=[];hit=null;looking++;found.textContent='';
+      thumbWatch?.disconnect();thumbNear.clear();thumbs.replaceChildren();
     }
     function setAreaMode(value){
       areaMode=value;if(fill)select.setAttribute('aria-pressed',String(value));
       sheet.classList.toggle('conversation-pdf-region-drawing',value);
     }
     function dismiss(){clear();section.hidden=true;setAreaMode(false);if(!fill)select.setAttribute('aria-expanded','false');}
+    function picture(number){
+      const image=el('img','conversation-pdf-region-image');
+      image.alt='Page '+number;image.draggable=false;return image;
+    }
     function addView(number,like){
-      const node=el('div','conversation-pdf-region-surface'),image=el('img','conversation-pdf-region-image'),marks=el('div','conversation-pdf-region-marks'),notes=el('div','conversation-pdf-region-marks');
+      const node=el('div','conversation-pdf-region-surface'),image=picture(number),marks=el('div','conversation-pdf-region-marks'),notes=el('div','conversation-pdf-region-marks');
       node.dataset.page=String(number);node.style.aspectRatio=like.width+' / '+like.height;
-      image.alt='Page '+number;image.draggable=false;image.hidden=true;marks.setAttribute('aria-hidden','true');
-      node.append(image,notes,marks);sheet.append(node);
-      const view={number,node,image,marks,notes,page:null,url:null,loading:false,failed:false};
+      image.hidden=true;marks.setAttribute('aria-hidden','true');
+      const hitsLayer=el('div','conversation-pdf-region-marks conversation-pdf-region-hits');hitsLayer.setAttribute('aria-hidden','true');
+      node.append(image,hitsLayer,notes,marks);sheet.append(node);
+      const voice=el('div','conversation-pdf-region-marks conversation-pdf-region-speech');voice.setAttribute('aria-hidden','true');
+      const changed=el('div','conversation-pdf-region-marks conversation-pdf-region-changes');changed.setAttribute('aria-hidden','true');
+      node.append(voice,changed);
+      const view={number,node,image,marks,notes,voice,changed,hits:hitsLayer,page:null,url:null,loading:false,failed:false};
       pageViews.push(view);return view;
     }
-    function showPage(view,page){
+    // `ready` is a picture of the page that is already decoded, with its address.
+    function showPage(view,page,ready=null){
       if(view.page)return;
+      const old=view.url;
       view.page=page;view.node.style.aspectRatio=page.width+' / '+page.height;
-      view.url=root.URL.createObjectURL(page.blob);
+      view.url=ready?.url??root.URL.createObjectURL(page.blob);
+      if(ready){view.image.replaceWith(ready.image);view.image=ready.image;}
       view.image.onerror=()=>{view.image.hidden=true;view.page=null;view.failed=true;};
-      view.image.src=view.url;view.image.hidden=false;
+      if(!ready)view.image.src=view.url;
+      view.image.hidden=false;
+      if(old)root.URL.revokeObjectURL(old);
+      const button=thumbs.children[pageViews.indexOf(view)];
+      if(button&&!thumbs.hidden)drawThumb(button,page);
+      if(was)root.setTimeout(()=>void lightUp(view),0);
     }
     async function fetchPage(number,signal){
       const reply=await scope.request({pdf_page:number},signal),page=raster(reply,number);
@@ -420,39 +700,63 @@
         // Hiding the window only pauses; resume() asks again.
         if(turn===serial&&active(turn)){view.failed=true;status.textContent='Page '+view.number+' could not be displayed. Reopen the PDF.';}
       }finally{view.loading=false;}
-      if(turn===serial)loadNear();
+      loadNear();
     }
+    // The same pages serve the page view and the thumbnails; either can be open alone.
+    const inUse=()=>!section.hidden||!thumbs.hidden,underWay=()=>showing&&!pageViews.length&&inUse();
     function show(){
-      if(showing&&!pageViews.length&&!section.hidden)return showing;
-      return showing=open();
+      const same=underWay();
+      if(scope.current())section.hidden=false;
+      return same?showing:showing=load();
     }
-    async function open(){
-      if(!scope.current())return false;
-      if(pageViews.length){section.hidden=false;scroller.hidden=false;loadNear();return true;}
-      clear();section.hidden=false;if(!fill)select.setAttribute('aria-expanded','true');
+    async function load(){
+      if(!scope.current())return unavailable();
+      if(pageViews.length){settle();await restored;return true;}
+      clear();views.add(shared);if(!fill)select.setAttribute('aria-expanded','true');
       const turn=serial,wanted=getPage()??drafts.get(draftKey)?.at(-1)?.place.boxes[0].page??(fill?1:null);
       if(!pageOk(wanted)){status.textContent='Enter the PDF page number first.';return false;}
       status.textContent='Loading the current saved page…';
       request=new root.AbortController();
+      const wantedStill=()=>turn===serial&&inUse()&&scope.current();
       try{
         const page=await fetchPage(wanted,request.signal);
-        if(!active(turn))return false;
+        if(!wantedStill())return false;
         scope.version=page.version;
         if(page.pages)onPages?.(page.pages);
         const total=page.pages&&observer?page.pages:null;
         if(total)for(let n=1;n<=total;n++)addView(n,page);else addView(wanted,page);
-        const view=pageViews.find(item=>item.number===wanted);
-        showPage(view,page);
-        scroller.hidden=false;if(float)float.hidden=false;setZoom(zoom);adoptNotes();paintNotes();
-        scroller.scrollTop=view.node.offsetTop;shown=wanted;
+        showPage(pageViews.find(item=>item.number===wanted),page);
+        adoptNotes();paintNotes();shown=going=wanted;
         for(const item of pageViews)observer?.observe(item.node);
         status.textContent=hintText();
-        restoreDraft();
+        settle();
+        if(!thumbs.hidden)fillThumbs();
+        if(!finder.hidden)void lookFor();
+        await restored;
         return true;
       }catch(_){
-        if(active(turn)){clear();status.textContent='PDF pages are unavailable here. Reopen the PDF and try again.';}
+        if(wantedStill()){clear();unavailable();}
         return false;
       }
+    }
+    function unavailable(){
+      status.textContent='PDF pages are unavailable here. Reopen the PDF and try again.';
+      if(section.hidden)thumbs.textContent=status.textContent;
+      return false;
+    }
+    // The pages take their place when they are first seen, and again after a page
+    // was chosen among the thumbnails while the browser's own view was open.
+    function settle(){
+      if(section.hidden)return;
+      scroller.hidden=false;paintKeys();
+      if(!settled)setZoom(zoom);
+      const view=going&&pageViews.find(item=>item.number===going);going=0;
+      if(view){
+        scroller.scrollTop=view.node.offsetTop;
+        if(shown!==view.number){shown=view.number;onPage?.(shown);}
+      }
+      if(settled)askNext();else{settled=true;restored=carryNotes().then(restoreDraft);}
+      markThumb();loadNear();
     }
     function setZoom(value){
       const top=scroller.scrollHeight?scroller.scrollTop/scroller.scrollHeight:0;
@@ -461,12 +765,19 @@
       if(fill)fit.textContent=zoom*100+'%';else fit.setAttribute('aria-pressed',String(zoom===1));
       scroller.scrollTop=top*scroller.scrollHeight;planPopup();
     }
+    // Full screen changes the width of the pages; the text being read stays.
+    function keepPlace(change){
+      const top=scroller.scrollHeight?scroller.scrollTop/scroller.scrollHeight:null;
+      change();
+      if(top!==null)scroller.scrollTop=top*scroller.scrollHeight;
+      planPopup();
+    }
     smaller.onclick=()=>setZoom(ZOOMS.findLast(value=>value<zoom));
     larger.onclick=()=>setZoom(ZOOMS.find(value=>value>zoom));fit.onclick=()=>setZoom(1);
     scroller.addEventListener('scroll',()=>{
       const line=scroller.getBoundingClientRect().top+scroller.clientHeight*0.3;
       const view=pageViews.find(item=>item.node.getBoundingClientRect().bottom>line);
-      if(view&&view.number!==shown){shown=view.number;onPage?.(shown);}
+      if(view&&view.number!==shown){shown=view.number;onPage?.(shown);markThumb();}
     },{passive:true,signal:layout.signal});
     function goTo(number){
       const view=pageViews.find(item=>item.number===number);
@@ -492,11 +803,13 @@
     }
     const before=(a,b)=>a.page-b.page||a.line-b.line||a.at-b.at;
     function textBetween(a,b){
-      const [from,to]=before(a,b)<=0?[a,b]:[b,a],boxes=[],parts=[];
+      const ends=before(a,b)<=0?[a,b]:[b,a],[from,to]=ends,boxes=[],parts=[];
+      let start=null;
       for(const view of pageViews){
         if(view.number<from.page||view.number>to.page)continue;
-        if(!view.page)return null; // a page between the two ends is not loaded yet
-        view.page.lines.forEach((line,index)=>{
+        const lines=linesOf(view.number);
+        if(!lines)return null; // a page between the two ends is not loaded yet
+        lines.forEach((line,index)=>{
           const first=view.number===from.page&&index<from.line||view.number===to.page&&index>to.line;
           if(first)return;
           const i=view.number===from.page&&index===from.line?from.at:0;
@@ -506,25 +819,123 @@
           if(!text.trim())return;
           parts.push(text);
           boxes.push({page:view.number,box:[line.x[i],line.box[1],Math.max(line.x[i]+1,line.x[j]??line.box[2]),line.box[3]]});
+          if(!start)start={page:view.number,at:line.start+line.chars.slice(0,i).filter(char=>!blank(char)).length,text:''};
+          if(start.page===view.number)start.text+=text;
         });
       }
       if(!parts.length)return null;
-      return {kind:'text',text:joinText(parts),boxes,from:boxes[0].page,to:boxes.at(-1).page};
+      start.text=[...start.text].filter(char=>!blank(char)).slice(0,40).join('');
+      return {kind:'text',text:joinText(parts),boxes,from:boxes[0].page,to:boxes.at(-1).page,start,ends};
+    }
+    const linesOf=number=>pageViews.find(view=>view.number===number)?.page?.lines??texts.get(number);
+    // The pages first..last as one text, with the place of every character of it.
+    const folds=new WeakMap();
+    function printed(first,last){
+      const pages=[];
+      for(let page=first;page<=last;page++){
+        const lines=linesOf(page)||[];
+        if(!folds.has(lines)){
+          const {text,at}=foldWords(lines);
+          folds.set(lines,{text,at:at.map(({line,i})=>({page,line,at:i}))});
+        }
+        pages.push(folds.get(lines));
+      }
+      return pages.length===1?pages[0]:{text:pages.map(item=>item.text).join(''),at:pages.flatMap(item=>item.at)};
+    }
+    // The end of a sentence; the point in a number is none.
+    const stops=(text,k)=>/[\u3002!?]/u.test(text[k])||text[k]==='.'&&!(/\p{N}/u.test(text[k-1]??'')&&/\p{N}/u.test(text[k+1]??''));
+    const REACH=12,BESIDE=20,ENOUGH=30;
+    /* What tells a place again after the file was saved again: for words, themselves with what
+       their sentence has beside them, in the text of their page; for an area, the lines right
+       above and below it. */
+    function withLandmarks(place){
+      if(place.kind==='area'){
+        const [x0,y0,x1,y1]=place.box,beside=(linesOf(place.page)||[]).filter(({box})=>box[0]<x1&&box[2]>x0);
+        const above=beside.filter(({box})=>box[3]<=y0).sort((a,b)=>b.box[3]-a.box[3])[0];
+        const below=beside.filter(({box})=>box[1]>=y1).sort((a,b)=>a.box[1]-b.box[1])[0];
+        return {...place,version:scope.version,near:[above,below].filter(Boolean).map(({chars,box})=>({text:folded(chars.join('')).join(''),box}))};
+      }
+      const {text,at}=printed(place.from,place.to),[from,to]=place.ends;
+      const first=at.findIndex(item=>before(item,from)>=0),end=at.findIndex(item=>before(item,to)>=0),last=end<0?at.length:end;
+      let head=first,tail=last;
+      while(head>0&&first-head<REACH&&!stops(text,head-1))head--;
+      while(tail<text.length&&tail-last<REACH&&!stops(text,tail-1))tail++;
+      return {...place,version:scope.version,near:{text,from:head,to:tail,start:first-head,length:last-first}};
+    }
+    // Where the words of a place stand on page `number`, or on as many pages from there as they take.
+    function sightings({near,from,to},number){
+      const {text,at}=printed(number,number+to-from),words=near.text.slice(near.from,near.to),result=[];
+      for(let k=text.indexOf(words);k>=0;k=text.indexOf(words,k+1))result.push({number,text,at,from:k,to:k+words.length});
+      return result;
+    }
+    // How many characters right before and right after two such places are the same.
+    function alike(a,b){
+      let head=0,tail=0;
+      while(head<Math.min(a.from,b.from)&&a.text[a.from-1-head]===b.text[b.from-1-head])head++;
+      while(tail<Math.min(a.text.length-a.to,b.text.length-b.to)&&a.text[a.to+tail]===b.text[b.to+tail])tail++;
+      return [head,tail];
+    }
+    // The same on both sides, as far as the page of the first one goes.
+    function framed(near,item){
+      const [head,tail]=alike(near,item);
+      return head>=Math.min(BESIDE,near.from)&&tail>=Math.min(BESIDE,near.text.length-near.to);
+    }
+    // `alone`: the words stand nowhere else in this file. `twin`: they do, with the same on both sides.
+    function lookAround(place){
+      const {near}=place;
+      if(place.version!==scope.version||place.kind!=='text'||!near.length||near.alone)return place;
+      const others=pageViews.flatMap(({number})=>sightings(place,number)).filter(({number,from})=>number!==place.from||from!==near.from);
+      return {...place,near:{...near,alone:!others.length&&pageViews.length>0&&pageViews.every(({number})=>linesOf(number)),
+        twin:near.twin||others.some(item=>framed(near,item))}};
+    }
+    /* The same place in the file shown now, or null when it is gone or in any doubt: a comment
+       must not go to other words. Pages are read from the old one outward. */
+    async function findAgain(place){
+      const {near}=place;
+      if(place.kind==='area'){
+        if(!near.length||!pageViews.some(view=>view.number===place.page))return null;
+        const lines=await wordsOf(place.page);
+        const still=near.every(({text,box})=>lines.some(line=>line.box.every((n,i)=>Math.abs(n-box[i])<=50)&&
+          folded(line.chars.join('')).join('')===text));
+        return still?withLandmarks(place):null;
+      }
+      const span=place.to-place.from,far=view=>Math.abs(view.number-place.from);
+      if(!near.length)return null;
+      const here=({at,from})=>{
+        const first=from+near.start,end=at[first+near.length-1];
+        return withLandmarks(textBetween(at[first],{...end,at:end.at+1}));
+      };
+      const found=[];
+      for(const {number} of [...pageViews].sort((a,b)=>far(a)-far(b))){
+        if(number+span>pageViews.length)continue;
+        for(let page=number;page<=number+span;page++)await wordsOf(page);
+        const seen=sightings(place,number),same=seen.find(item=>item.text===near.text&&item.from===near.from);
+        if(same&&number===place.from)return here(same); // this page did not change
+        found.push(...seen);
+      }
+      // Words that stand in one place in both files are known by the text on either side of them,
+      // others by both sides, in one place only.
+      const single=near.alone&&found.length===1,left=single?found:near.twin?[]:found.filter(item=>framed(near,item));
+      if(left.length!==1)return null;
+      const [head,tail]=alike(near,left[0]);
+      return single&&Math.max(head,tail)>=BESIDE||head+near.to-near.from+tail>=ENOUGH?here(left[0]):null;
     }
     sheet.onpointerdown=event=>{
       if(saving||!scope.current()||drag||event.button!==0||event.isPrimary===false)return;
+      following++;
       const view=viewAt(event);
       if(!view?.page)return;
       if(pending()&&!selected.lost){event.preventDefault();status.textContent=pendingNoteNotice;return;}
-      const lost=selected?.lost?{page:selected.page,text:comment.value,replaces:selected.replaces}:null;
+      const lost=selected?.lost?{text:comment.value,replaces:selected.replaces}:null;
       // In Edit a drag from text selects it; from anywhere else it draws an area.
       const boxed=fill?!onText(view,event):areaMode;
       const from=boxed?point(rectOf(view.node),event.clientX,event.clientY):place(view,event);
       event.preventDefault();
+      const closing=!popup.hidden;
       resetSelection();
       if(!from){if(lost)reopen(lost);else status.textContent=hintText();return;}
       try{sheet.setPointerCapture(event.pointerId);}catch(_){if(lost)reopen(lost);return;}
-      drag={id:event.pointerId,view,from,boxed,lost,boxes:[],value:null,x:event.clientX,y:event.clientY};
+      drag={id:event.pointerId,view,from,boxed,lost,boxes:[],value:null,x:event.clientX,y:event.clientY,closing};
     };
     // The text line at a pointer position, with a little room around it.
     function lineAt(view,event){
@@ -546,8 +957,32 @@
       }
       drag.boxes=drag.value?.boxes||[];paint();
     }
+    // Links work while the pages are open for notes. While reading aloud, a click
+    // chooses the sentence to read from instead.
+    function linkAt(view,event){
+      if(!fill||reader||!view?.page)return null;
+      const at=point(rectOf(view.node),event.clientX,event.clientY);
+      return at&&view.page.links.find(({box})=>at[0]>=box[0]&&at[0]<=box[2]&&at[1]>=box[1]&&at[1]<=box[3])||null;
+    }
+    // The file may have been saved again since this page was drawn; its old links are
+    // not followed then. Any later press on the pages takes the place of this one.
+    let following=0;
+    async function openLink(link){
+      const turn=serial,own=++following,current=()=>active(turn)&&own===following&&!reader;
+      const ok=await verify(scope,scope.version,current,request?.signal);
+      if(!current())return;
+      if(!ok){status.textContent='The PDF version changed or could not be checked. Reopen it before following a link.';return;}
+      if(link.url){openUrl?.(link.url);return;}
+      const view=pageViews.find(item=>item.number===link.page);
+      if(view)scroller.scrollTop=view.node.offsetTop+view.node.offsetHeight*link.y/SCALE-12;else goTo(link.page);
+    }
     sheet.onpointermove=event=>{
-      if(fill&&!drag){const view=viewAt(event);sheet.style.cursor=view&&onText(view,event)?'text':'crosshair';}
+      if(fill&&!drag){
+        const view=viewAt(event),link=linkAt(view,event);
+        sheet.style.cursor=link?'pointer':view&&onText(view,event)?'text':'crosshair';
+        const title=link?link.url||'Go to page '+link.page:'';
+        if(sheet.title!==title)sheet.title=title;
+      }
       if(drag?.id!==event.pointerId)return;
       const r=scroller.getBoundingClientRect(),edge=28;
       if(event.clientY<r.top+edge)scroller.scrollTop-=14;else if(event.clientY>r.bottom-edge)scroller.scrollTop+=14;
@@ -556,21 +991,35 @@
     sheet.onpointerup=event=>{
       if(drag?.id!==event.pointerId)return;
       follow(event);
-      const {value,x,y,lost}=drag;
+      const {value,view,x,y,closing,boxed,lost}=drag;
       const click=Math.hypot(event.clientX-x,event.clientY-y)<4;
-      drag=null;selected=click?null:value;paint();add.disabled=!selected;
-      if(!selected){if(lost)reopen(lost);return;}
+      drag=null;selected=click||!value?null:withLandmarks(value);paint();add.disabled=!selected;
+      if(click&&reader&&!boxed&&!closing)clicked(view,event);
+      if(!selected){
+        const link=click&&!closing&&!lost&&linkAt(view,event);
+        if(lost)reopen(lost);else if(link)openLink(link);
+        return;
+      }
       if(lost)selected={...selected,replaces:lost.replaces};
       openPopup();
       if(lost){comment.value=lost.text;fitComment();status.textContent=hintText();}
     };
+    // A plain click on a line of text reads from its sentence.
+    function clicked(view,event){
+      const at=point(rectOf(view.node),event.clientX,event.clientY),line=lineAt(view,event);
+      if(!line)return;
+      let i=0;
+      while(i<line.chars.length-1&&at[0]>(line.x[i+1]??line.box[2]))i++;
+      const found=speech.sentence(view.page.lines,line.start+line.chars.slice(0,i).filter(char=>!blank(char)).length);
+      if(found)reader.read({page:view.number,...found});
+    }
     sheet.onpointercancel=sheet.onlostpointercapture=event=>{
       if(drag?.id!==event.pointerId)return;
       const {lost}=drag;resetSelection();if(lost)reopen(lost);
     };
-    add.onclick=async()=>{
+    const addNote=async()=>{
       if(saving||!selected||!scope.current())return;
-      const turn=serial,chosen=selected,version=scope.version,instruction=comment.value;
+      const turn=serial,chosen=selected=lookAround(selected),version=scope.version,instruction=comment.value;
       if(new TextEncoder().encode(instruction).length>4096){
         status.textContent='The instruction is too long. Shorten it before adding this note.';return;
       }
@@ -583,38 +1032,394 @@
       const current=()=>active(turn)&&selected===chosen&&scope.version===version&&comment.value===instruction;
       const ok=await verify(scope,version,current,request?.signal);
       if(turn!==serial)return;
+      // Saved again since the place was chosen: the pages change now and take the comment along.
+      if(!ok&&current()&&await onStale()===true){
+        const now=serial,place=selected===chosen?await findAgain(chosen).catch(()=>null):null;
+        if(now!==serial)return;
+        saving=false;comment.readOnly=false;
+        if(selected!==chosen)return;
+        if(!place){openLost(instruction,chosen.replaces);return;}
+        selected={...place,replaces:chosen.replaces};paint();planPopup();return addNote();
+      }
+      if(turn!==serial)return;
       saving=false;add.disabled=!selected;comment.readOnly=false;
       if(!current())return;
       if(!ok){status.textContent='The PDF version changed or could not be checked. Reopen it before adding a note.';return;}
-      const isArea=chosen.kind==='area';
-      const text=isArea?'PDF area: physical page '+chosen.page+'; rotated CropBox top-left; scale 10000; x0,y0,x1,y1='+
-        chosen.box.join(',')+'; saved PDF SHA-256 '+version+'.':chosen.text;
-      const heading=isArea?'PDF area · page '+chosen.page+' · TeX location unverified':
-        'PDF text · page '+chosen.from+(chosen.to>chosen.from?'–'+chosen.to:'')+' · TeX location unverified';
-      const pdfRegionProof=issueProof(text,version,chosen);
+      const {heading,text}=wording(chosen,version),pdfRegionProof=issueProof(text,version,chosen);
       if(stage({heading,text,comment:instruction,pdfRegionProof})!==true){proofs.delete(pdfRegionProof);return;}
       // The note whose place was chosen again takes over from the old one.
       const old=chosen.replaces&&proofOf(chosen.replaces);
       if(old)composer?.remove(old);
       resetSelection();scroller.focus({preventScroll:true,focusVisible:false});
       flash('Added to the Composer. Select more, then send them together.');
+      askNext();
     };
+    add.onclick=addNote;
     function issueProof(text,version,chosen){
       const proof=Object.freeze({});
       const {replaces,...place}=chosen;
       proofs.set(proof,{scope,version,text,chosen:place,key:draftKey,number:++noteNumber});
       return proof;
     }
+    // ---- copying ----------------------------------------------------------
+    async function copyText(){
+      const text=quoted();if(!text)return;
+      try{await root.navigator.clipboard.writeText(text);if(!disposed)flash('Copied.');}
+      catch(_){if(!disposed)flash('The text could not be copied.');}
+    }
+    copy.onclick=()=>{void copyText();};
+    // ---- searching --------------------------------------------------------
+    // The words of each page, kept without its image. Pages are read one at a
+    // time from the shown one onward, and the matches appear as they are found.
+    const texts=new Map();
+    let hits=[],hit=null,looking=0,typing=0;
+    async function wordsOf(number){
+      const view=pageViews.find(item=>item.number===number);
+      if(view?.page)return view.page.lines;
+      if(!texts.has(number))texts.set(number,(await fetchPage(number,request.signal)).lines);
+      return texts.get(number);
+    }
+    function paintHits(){
+      for(const view of pageViews)view.hits.replaceChildren();
+      for(const item of hits){
+        const view=pageViews.find(({number})=>number===item.page);
+        for(const box of view?item.boxes:[]){
+          const mark=el('div','conversation-pdf-region-hit');mark.toggleAttribute('data-current',item===hit);
+          Object.assign(mark.style,{left:box[0]/100+'%',top:box[1]/100+'%',width:(box[2]-box[0])/100+'%',height:(box[3]-box[1])/100+'%'});
+          view.hits.append(mark);
+        }
+      }
+      previous.disabled=next.disabled=!hits.length;
+    }
+    function goToHit(item){
+      hit=item;paintHits();
+      const node=item&&pageViews.find(({number})=>number===item.page)?.hits.querySelector('[data-current]');
+      if(!node)return;
+      reader?.scrolled?.();
+      const spot=node.getBoundingClientRect(),frame=scroller.getBoundingClientRect();
+      if(spot.top<frame.top+50||spot.bottom>frame.bottom-60)scroller.scrollTop+=spot.top-frame.top-scroller.clientHeight/3;
+      if(spot.left<frame.left||spot.right>frame.right)scroller.scrollLeft+=spot.left-frame.left-20;
+    }
+    // `stay` marks the matches without moving to one.
+    async function lookFor(stay=false){
+      const turn=++looking,words=query.value,all=pageViews.map(view=>view.number),begin=Math.max(0,all.indexOf(shown));
+      hits=[];hit=null;paintHits();found.textContent='';
+      if(!words.trim()||!all.length)return;
+      let missed=0,failing=0,any=false;
+      const tell=left=>{found.textContent=(hits.length?(hits.indexOf(hit)+1)+' / '+hits.length:left?'':any?'No matches':'No text to search')+
+        (left?' …':missed?' · '+missed+(missed===1?' page':' pages')+' not read':'');};
+      for(const [done,number] of [...all.slice(begin),...all.slice(0,begin)].entries()){
+        let lines=null;
+        try{lines=await wordsOf(number);failing=0;}catch(_){missed++;failing++;}
+        if(turn!==looking||disposed)return;
+        if(lines?.length){
+          any=true;
+          const more=findText(lines,words).map(boxes=>({page:number,boxes}));
+          if(more.length){hits=[...hits,...more].sort((a,b)=>a.page-b.page);if(!hit&&stay)hit=more[0];if(hit)paintHits();else goToHit(more[0]);}
+        }
+        // A changed file refuses every page.
+        if(failing===3){missed+=all.length-done-1;break;}
+        tell(done+1<all.length);
+      }
+      tell(false);
+    }
+    function step(by){
+      if(!hits.length)return;
+      goToHit(hits[(hits.indexOf(hit)+by+hits.length)%hits.length]);
+      found.textContent=(hits.indexOf(hit)+1)+' / '+hits.length+found.textContent.replace(/^\d+ \/ \d+/u,'');
+    }
+    function openFinder(){finder.hidden=false;search.setAttribute('aria-pressed','true');query.focus({preventScroll:true});query.select();if(query.value&&!hits.length)void lookFor();}
+    function closeFinder(){
+      looking++;root.clearTimeout(typing);finder.hidden=true;search.setAttribute('aria-pressed','false');
+      hits=[];hit=null;paintHits();found.textContent='';scroller.focus({preventScroll:true,focusVisible:false});
+    }
+    search.setAttribute('aria-pressed','false');search.onclick=()=>finder.hidden?openFinder():closeFinder();
+    unfind.onclick=closeFinder;previous.onclick=()=>step(-1);next.onclick=()=>step(1);
+    const typed=()=>{root.clearTimeout(typing);typing=root.setTimeout(()=>{if(!finder.hidden)void lookFor();},200);};
+    query.addEventListener('input',event=>{if(!event.isComposing)typed();});
+    query.addEventListener('compositionend',typed);
+    finder.addEventListener('keydown',event=>{
+      if(event.key==='Escape')event.stopPropagation();
+      if(event.isComposing||event.keyCode===229)return;
+      if(event.key==='Escape'){event.preventDefault();closeFinder();}
+      else if(event.key==='Enter'&&event.target===query){event.preventDefault();step(event.shiftKey?-1:1);}
+    });
+    // Before the page's own keys: the form around the pages keeps theirs to itself.
+    if(fill)doc.addEventListener('keydown',event=>{
+      if(event.defaultPrevented||event.isComposing||event.altKey||event.shiftKey||event.metaKey===event.ctrlKey||
+         section.hidden||!pageViews.length||!scope.current())return;
+      const host=form.closest('.conversation-preview'),inside=Boolean(host?.contains(event.target)),key=event.key.toLowerCase();
+      // Control+F and the keys of another open file stay theirs.
+      if(key==='f'&&(inside||event.metaKey&&!event.target.closest?.('.conversation-preview'))){event.preventDefault();openFinder();}
+      else if(key==='c'&&inside&&quoted()&&event.target!==query&&
+        !(event.target===comment&&comment.selectionStart!==comment.selectionEnd)){event.preventDefault();void copyText();}
+    },{capture:true,signal:layout.signal});
+    // ---- thumbnails -------------------------------------------------------
+    const thumbNear=new Set();let thumbLoading=false;
+    const thumbWatch=fill&&observer?new root.IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting)thumbNear.add(entry.target);else thumbNear.delete(entry.target);
+      void loadThumbs();
+    },{root:thumbs,rootMargin:'50% 0px'}):null;
+    function drawThumb(button,page){
+      const canvas=button.firstChild;
+      if(canvas.dataset.drawn)return;
+      canvas.dataset.drawn='true';
+      root.createImageBitmap(page.blob).then(image=>{
+        canvas.width=220;canvas.height=Math.round(220*image.height/image.width);canvas.style.aspectRatio=canvas.width+' / '+canvas.height;
+        const pen=canvas.getContext('2d');pen.imageSmoothingQuality='high';
+        pen.drawImage(image,0,0,canvas.width,canvas.height);image.close();
+      }).catch(()=>{delete canvas.dataset.drawn;});
+    }
+    async function loadThumbs(){
+      if(thumbLoading||thumbs.hidden)return;
+      thumbLoading=true;
+      try{
+        for(;;){
+          const button=[...thumbNear].find(item=>item.isConnected&&!item.firstChild.dataset.drawn&&!item.dataset.failed);
+          if(!button||thumbs.hidden||!request||!scope.current())return;
+          const number=Number(button.dataset.page),view=pageViews.find(item=>item.number===number),turn=serial;
+          try{
+            const page=view?.page??await fetchPage(number,request.signal);
+            if(button.isConnected&&turn===serial){texts.set(number,page.lines);drawThumb(button,page);}
+          }catch(_){if(button.isConnected&&turn===serial)button.dataset.failed='true';}
+        }
+      }finally{thumbLoading=false;}
+    }
+    function markThumb(){
+      if(thumbs.hidden)return;
+      // The browser's own view does not tell which page it is showing.
+      for(const button of thumbs.children)button.toggleAttribute('aria-current',!section.hidden&&Number(button.dataset.page)===shown);
+      const button=thumbs.querySelector('[aria-current]');if(!button)return;
+      const top=button.offsetTop-thumbs.offsetTop,bottom=top+button.offsetHeight;
+      if(top<thumbs.scrollTop)thumbs.scrollTop=top-8;
+      else if(bottom>thumbs.scrollTop+thumbs.clientHeight)thumbs.scrollTop=bottom-thumbs.clientHeight+8;
+    }
+    function fillThumbs(){
+      if(!thumbs.children.length)thumbs.replaceChildren();
+      while(thumbs.children.length>pageViews.length){
+        const gone=thumbs.lastChild;thumbWatch?.unobserve(gone);thumbNear.delete(gone);gone.remove();
+      }
+      for(const view of pageViews.slice(thumbs.children.length)){
+        const button=el('button','conversation-pdf-region-thumb'),canvas=el('canvas',''),name=el('span','');
+        button.type='button';button.dataset.page=String(view.number);button.setAttribute('aria-label','Go to page '+view.number);
+        canvas.style.aspectRatio=view.node.style.aspectRatio;name.textContent=String(view.number);
+        button.append(canvas,name);thumbs.append(button);
+        button.onclick=()=>{
+          if(section.hidden){going=view.number;move?.(view.number);return;}
+          reader?.scrolled?.();goTo(view.number);
+        };
+        thumbWatch?.observe(button);
+      }
+      markThumb();void loadThumbs();
+    }
+    function showThumbs(open){
+      const same=underWay();
+      thumbs.hidden=!open;beside.toggleAttribute('data-pdf-thumbs',open);list.setAttribute('aria-pressed',String(open));
+      if(open&&pageViews.length)fillThumbs();else if(open&&!same)showing=load();
+      planPopup();
+    }
+    list.onclick=()=>showThumbs(thumbs.hidden);
     exit.onclick=()=>{dismiss();select.focus({preventScroll:true});};
     scroller.tabIndex=0;scroller.setAttribute('aria-label','PDF pages');
+    // ---- reading aloud ----------------------------------------------------
+    // A page's lines, fetched when the page is not on screen yet.
+    async function lines(number){
+      await showing;
+      const view=pageViews.find(item=>item.number===number);
+      if(!view||!request)return null;
+      if(view.page)return view.page.lines;
+      const turn=serial;
+      if(!loading.has(number))loading.set(number,fetchPage(number,request.signal).then(page=>{
+        if(turn!==serial)return null;
+        showPage(view,page);return view.page.lines;
+      }).catch(()=>null).finally(()=>loading.delete(number)));
+      return loading.get(number);
+    }
+    // The yellow marker on the sentence being read. `follow` keeps it in sight.
+    function mark(place,follow){
+      spoken=place;
+      for(const view of pageViews)view.voice.replaceChildren();
+      const view=place&&pageViews.find(item=>item.number===place.page);
+      if(!view)return;
+      if(!view.page){void lines(place.page).then(found=>{if(found&&spoken===place)mark(place,follow);});return;}
+      const boxes=speech.boxes(view.page.lines,place.spans);
+      for(const box of boxes){
+        const node=el('div','conversation-pdf-region-spoken');
+        Object.assign(node.style,{left:box[0]/100+'%',top:box[1]/100+'%',width:(box[2]-box[0])/100+'%',height:(box[3]-box[1])/100+'%'});
+        view.voice.append(node);
+      }
+      // The view stays put only while a note is being typed.
+      if(follow&&boxes.length&&!section.hidden&&!drag&&!pending()&&doc.activeElement!==comment){
+        const node=view.voice.firstChild.getBoundingClientRect(),last=view.voice.lastChild.getBoundingClientRect();
+        const frame=scroller.getBoundingClientRect();
+        if(node.top<frame.top+20||last.bottom>frame.bottom-20||node.left<frame.left||node.left>frame.right-20){
+          scroller.scrollTop+=node.top-frame.top-scroller.clientHeight/3;
+          if(node.left<frame.left||node.left>frame.right-20)scroller.scrollLeft+=node.left-frame.left-20;
+        }
+      }
+    }
+    // Scrolling by hand (never by the marker) stops following.
+    for(const type of ['wheel','touchmove','keydown','pointerdown'])scroller.addEventListener(type,event=>{
+      if(!reader||type==='pointerdown'&&event.target!==scroller||
+         type==='keydown'&&!/^(Arrow|Page|Home|End| )/u.test(event.key))return;
+      reader.scrolled?.();
+    },{passive:true,signal:layout.signal});
+    function setReader(value){
+      reader=value;
+      if(!reader){mark(null);read.hidden=true;}
+      else if(!popup.hidden)read.hidden=!selected?.start;
+    }
+    // Reading aloud starts from selected text; a drawn area or no selection starts at the beginning.
+    function getPdfSpeechSelectionState(authority){
+      if(!fill||section.hidden||!pageViews.length)return null;
+      if(selected?.kind!=='text')return {kind:'none',scope:authority};
+      return {kind:'text',scope:authority,...selected.start};
+    }
     // A hidden window stops loading but keeps the page, the zoom and an unfinished note.
     function pause(){if(!drag)return;const {lost}=drag;resetSelection();if(lost)reopen(lost);}
-    function resume(){if(!section.hidden&&pageViews.length){loadNear();planPopup();}}
-    const shared={sync,open:openMine,key:draftKey,current:()=>scope.current()};views.add(shared);
-    return Object.freeze({dismiss,show,hide(){section.hidden=true;},pause,resume,goTo,dispose(){
-      disposed=true;views.delete(shared);layout.abort();if(placement)root.cancelAnimationFrame(placement);dismiss();section.remove();select.remove();tools.remove();
+    function resume(){
+      if(!pageViews.length)return;
+      if(!section.hidden){loadNear();planPopup();}
+      void loadThumbs();
+    }
+    // ---- what changed ------------------------------------------------------
+    // The file as it was when the PDF was last clicked, or opened: the words of its pages and the
+    // pictures of those that were shown. Every page of a file saved since is compared with it once.
+    let was=null,reading=null;
+    // A changed place stays yellow until the PDF is clicked. A drag selects and is no click.
+    let pressed=null;
+    scroller.addEventListener('pointerdown',event=>{pressed=event;},{capture:true,signal:layout.signal});
+    scroller.addEventListener('click',event=>{
+      if(!pressed||Math.hypot(event.clientX-pressed.clientX,event.clientY-pressed.clientY)>=4)return;
+      was=pressed=null;for(const view of pageViews)view.changed.replaceChildren();
+    },{capture:true,signal:layout.signal});
+    async function lightUp(view){
+      const {page,number}=view,file=was,old=file?.pages.get(number);
+      if(!page||!file||file.done.has(number))return;
+      file.done.add(number);
+      file.words??=wordsBefore(file.pages);
+      const now=()=>pageViews.map(item=>linesOf(item.number)).filter(Boolean).map(lines=>foldWords(lines,true).text);
+      let boxes=changedBoxes(page.lines,file.words,now);
+      // Words can have come over from the page before or after, if that one is not known.
+      if(boxes.length&&[number-1,number,number+1].some(n=>n>=1&&n<=file.count&&!file.pages.has(n)))return;
+      if(!boxes.length&&old?.blob&&sameWords(old.lines,page.lines))boxes=await changedPicture(old.blob,page.blob).catch(()=>[]);
+      if(view.page!==page||was!==file)return;
+      for(const [x0,y0,x1,y1] of boxes){
+        const node=el('div','conversation-pdf-region-changed');
+        Object.assign(node.style,{left:x0/100+'%',top:y0/100+'%',width:(x1-x0)/100+'%',height:(y1-y0)/100+'%'});
+        view.changed.append(node);
+      }
+    }
+    // The words of every page, while they can still be read: the file is about to change.
+    const readAll=()=>reading??=Promise.resolve(showing).then(async()=>{
+      const turn=serial,far=view=>Math.abs(view.number-shown);
+      for(const {number} of [...pageViews].sort((a,b)=>far(a)-far(b))){
+        if(turn!==serial||!scope.current())return;
+        await wordsOf(number);
+      }
+    }).catch(()=>{}).finally(()=>{reading=null;});
+    // ---- the file saved again ---------------------------------------------
+    // A comment being written here, or reading aloud. `adding`: the comment goes along.
+    const busy=adding=>Boolean(reader)||(adding?!saving:saving||Boolean(drag)||!popup.hidden);
+    // A line above the pages comes or goes, and the pages stay where they are on the screen.
+    function steady(change){
+      const top=()=>scroller.getBoundingClientRect().top,old=top();
+      change();scroller.scrollTop+=top()-old;
+    }
+    /* Draw the pages from the new file at the same place and scale. They change all at
+       once, when every page in sight is read and decoded; until then, and when the new
+       file cannot be read (false), the old ones stay. null: interrupted, ask again. */
+    async function renew(note,adding=false){
+      const next=grantOf(note),turn=serial,fresh=new Map();
+      if(busy(adding))return null;
+      if(!pageViews.length){grant=next;if(inUse()){clear();showing=load();}return true;}
+      let version=null,total=null;
+      const inSight=()=>{
+        const frame=scroller.getBoundingClientRect();
+        const seen=pageViews.filter(({node})=>{const r=node.getBoundingClientRect();return r.bottom>frame.top&&r.top<frame.bottom;});
+        // Closed pages have no size: the one they open at stands for them.
+        return seen.length?seen:pageViews.filter(view=>view.number===shown);
+      };
+      const read=async number=>{
+        const reply=await scope.request({pdf_page:number},request.signal,next),page=raster(reply,number);
+        if(!page||location&&reply.location&&reply.location!==location||version&&page.version!==version)throw Error('page_unavailable');
+        const image=picture(number),url=root.URL.createObjectURL(page.blob);
+        fresh.set(number,{page,image,url});image.src=url;
+        version=page.version;total??=page.pages;
+        await image.decode();
+      };
+      const drop=result=>{for(const {url} of fresh.values())root.URL.revokeObjectURL(url);return result;};
+      const interrupted=()=>turn!==serial||busy(adding)||!scope.current();
+      try{
+        for(;;){
+          // Scrolling goes on meanwhile. Past the new end, the last page comes into sight.
+          const number=inSight().map(view=>Math.min(view.number,total??view.number)).find(item=>!fresh.has(item));
+          if(!number)break;
+          try{await read(number);}
+          catch(error){if(error.code!=='pdf_page_out_of_range'||fresh.has(1))throw error;await read(1);}
+          if(interrupted())return drop(null);
+        }
+      }catch(_){return drop(interrupted()?null:false);}
+      if(version===scope.version){grant=next;return drop(true);} // the same file, copied or moved
+      const top=()=>scroller.getBoundingClientRect().top,anchor=inSight()[0];
+      const spot=()=>{const r=anchor.node.getBoundingClientRect();return [r.top-top(),r.height];};
+      const [above,height]=spot();
+      markNotes();
+      const pages=new Map();
+      for(const {number,page} of pageViews){const lines=linesOf(number);if(lines)pages.set(number,{lines,blob:page?.blob});}
+      // Not clicked since it last changed: the older file stays the one to compare with. What
+      // was not read of it then is taken from this one.
+      if(was)for(const [number,page] of pages){
+        const old=was.pages.get(number);
+        if(!old){if(number<=was.count)was.pages.set(number,page);}
+        else if(!old.blob&&sameWords(old.lines,page.lines))old.blob=page.blob;
+      }
+      was={pages:was?.pages??pages,count:was?.count??pageViews.length,words:null,done:new Set()};
+      grant=next;scope.version=version;serial++;loading.clear();texts.clear();
+      if(total&&observer){
+        while(pageViews.length>total){
+          const gone=pageViews.pop();observer.unobserve(gone.node);near.delete(gone);gone.node.remove();
+          if(gone.url)root.URL.revokeObjectURL(gone.url);
+        }
+        const like=fresh.values().next().value.page;
+        while(pageViews.length<total)observer.observe(addView(pageViews.length+1,like).node);
+        onPages?.(total);
+        // The page that was open, or is to be opened next, may be gone.
+        going=Math.min(going,total);
+        if(shown>total){shown=total;onPage?.(shown);}
+      }
+      for(const button of thumbs.children){delete button.firstChild.dataset.drawn;delete button.dataset.failed;}
+      // The other pages keep their old picture until they are near and read again.
+      for(const view of pageViews){
+        view.page=null;view.failed=false;view.changed.replaceChildren();
+        const item=fresh.get(view.number);
+        if(item){showPage(view,item.page,item);fresh.delete(view.number);}
+      }
+      drop();
+      if(anchor.node.isConnected){
+        const [now,size]=spot(),shift=now-above*size/height;
+        if(Math.abs(shift)>=1)scroller.scrollTop+=shift;
+      }
+      if(!adding)steady(()=>{status.textContent=hintText();});
+      if(!thumbs.hidden)fillThumbs();
+      if(!finder.hidden&&query.value.trim())void lookFor(true);
+      loadNear();void carryNotes();
+      return true;
+    }
+    // Whether the pages here are still those of the saved file. Not known before any was read.
+    const same=async()=>pageViews.length>0&&await scope.request({pdf_version:scope.version},request.signal).then(reply=>reply?.ok===true,()=>false);
+    // An Edit view counts as open for its file once its pages were asked for.
+    const shared={sync,open:openMine,key:draftKey,current:()=>scope.current()};if(!fill)views.add(shared);
+    paintKeys();
+    return Object.freeze({dismiss,show,hide(){section.hidden=true;paintKeys();markThumb();},pause,resume,goTo,keepPlace,getPdfSpeechSelectionState,
+      showThumbs,thumbsOpen:()=>!thumbs.hidden,
+      lines,mark,setReader,busy:()=>busy(),renew,same,readAll,page:()=>pageViews.length?going||shown:null,pageCount:()=>pageViews.length,dispose(){
+      disposed=true;views.delete(shared);layout.abort();if(placement)root.cancelAnimationFrame(placement);dismiss();
+      for(const node of [section,select,tools,thumbs,float])node.remove();
     }});
   }
   const hasDraft=key=>drafts.has(key);
-  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,documentToken,openFor,verifyForSend,syncNotes,openNote,point,area,textPosition,joinText});
+  // The file of a note that was put away unfinished, if there is one.
+  const draftName=()=>[...drafts.values()].at(-1)?.[0].name;
+  root.OrreryPdfRegionNote=Object.freeze({mount,hasDraft,draftName,documentToken,openFor,verifyForSend,syncNotes,openNote,showsPages,point,area,textPosition,joinText,findText,speech});
 })(typeof window==='undefined'?globalThis:window);

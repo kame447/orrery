@@ -24,7 +24,7 @@ def test_persona_voices():
     script = """
     const assert=require('node:assert/strict');
     const source=require('node:fs').readFileSync('voice_ui.js','utf8');
-    const OrreryDemo={on:false};
+    const OrreryDemo={on:false,mask:name=>name};
     const resolve=new Function('OrreryDemo',source.slice(source.indexOf('const speakers='),
       source.indexOf('const el='))+';return speakerFor')(OrreryDemo);
     const groups={
@@ -39,9 +39,12 @@ def test_persona_voices():
         OrreryDemo.on=false;
         assert.equal(resolve('Example'+name+'@Curie'),key);
         OrreryDemo.on=true;
-        assert.equal(resolve('Example'+name),'Preston');
+        assert.equal(resolve('Example'+name),key);
       }
     }
+    OrreryDemo.mask=name=>name.replace('Hidden','***');
+    assert.equal(resolve('HiddenCurie'),'Preston');
+    assert.equal(resolve('ExampleCurie'),'Hadley');
     OrreryDemo.on=false;
     assert.equal(resolve('Custom@Tesla'),'Preston');
     """
@@ -214,10 +217,16 @@ for line in sys.stdin.buffer:
                 await ws.send_str(key)
                 return ws
 
+            async def ready(ws):
+                # A worker that is still warming reports its progress first.
+                while "progress" in (event := await ws.receive_json()):
+                    pass
+                assert "ready" in event
+
             key = await issue()
             assert not children
             ws = await connect(key)
-            assert "ready" in await ws.receive_json()
+            await ready(ws)
             replay = await connect(key)
             assert (await replay.receive()).type == WSMsgType.CLOSE
             second = await connect(await issue())
@@ -263,17 +272,18 @@ for line in sys.stdin.buffer:
             monkeypatch.setattr(voice_gateway, "DRAIN_SECONDS", 0.1)
             await asyncio.sleep(0.05)
             ws = await connect(await issue())
-            assert "ready" in await ws.receive_json()
+            await ready(ws)
             for _ in range(1400):
                 await ws.send_bytes(bytes([1])+bytes(640))
             for _ in range(50):
                 await ws.send_bytes(bytes(641))
             await asyncio.wait_for(children[1].wait(), 2)
             await ws.close()
-            monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 0.25)
+            # Longer than a busy computer needs to start the worker.
+            monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 2)
             await asyncio.sleep(0.05)
             ws = await connect(await issue())
-            assert "ready" in await ws.receive_json()
+            await ready(ws)
             for _ in range(6):
                 await ws.send_bytes(bytes(641))
                 await asyncio.sleep(0.02)
@@ -281,7 +291,7 @@ for line in sys.stdin.buffer:
             await ws.close()
             await children[2].wait()
 
-    asyncio.run(asyncio.wait_for(run(), timeout=6))
+    asyncio.run(asyncio.wait_for(run(), timeout=20))
 
 
 def test_optional_dependencies_and_assets():
@@ -552,7 +562,8 @@ def test_direct_toggles_and_startup_cleanup(stall):
         for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
           ['function validMailInstanceId','async function peerStickerPin'],
           ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
-          ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
+          ['function withReference','function clearDeliveredDraft'],
+      ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
           (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
         }
         const party=route==='party'||route==='replaced';
@@ -663,14 +674,18 @@ def test_direct_toggles_and_startup_cleanup(stall):
             ['refused','editor-not-ready','Not sent · Check terminal'],
             ['network',null,'Check terminal · Not confirmed']
           ]){
-            const expected=attempts+1;
+            // Only a full terminal editor is tried again, for about three seconds.
+            const clash=reason==='editor-not-empty',expected=attempts+(clash?7:1);
+            const timer=global.setTimeout;
+            if(clash)global.setTimeout=f=>setImmediate(f);
             global.sendPreparedPrompt=async()=>{
               attempts++;
               if(status==='network')throw new TypeError('Failed to fetch');
               return [{status,reason}];
             };
             emit({generation:1,text:'Pending'});
-            await new Promise(setImmediate);
+            for(let i=0;i<(clash?60:1);i++)await new Promise(setImmediate);
+            global.setTimeout=timer;
             assert.equal(attempts,expected);
             assert.equal(get('voiceTalk')['aria-pressed'],'true');
             assert.equal(get('voiceStatus').textContent,'Listening');
@@ -960,6 +975,8 @@ def test_direct_toggles_and_startup_cleanup(stall):
         assert.ok(!reads[1].signal.aborted);
         await speak(8,'third');
         caption('Still waiting · Repeat after reply');
+        for(const key of ['title','aria-label'])
+          assert.equal(get('voiceClose')[key],'Stop voice · Still waiting · Repeat after reply');
         assert.deepEqual(sent,['first','second']);
         reads[1].resolve(reply('second'));
         await new Promise(setImmediate);
@@ -1443,17 +1460,20 @@ def test_short_answers_and_grace(text):
 
 
 @pytest.mark.parametrize("profile", ["MLX", "CUDA", "CPU-Light"])
-def test_language_and_noise(monkeypatch, profile):
+def test_language_and_noise(monkeypatch, tmp_path, profile):
     from types import SimpleNamespace
 
+    # Never write fake turns into a developer's real diagnostic captures.
+    monkeypatch.setattr(voice_profiles, "ROOT", tmp_path)
     calls = []
 
     def decode(samples, **kwargs):
         calls.append(kwargs)
         segments = [dict(text="UI", no_speech_prob=.95), dict(text="と", no_speech_prob=.1)]
         if profile == "MLX":
-            return {"segments": segments}
-        return [SimpleNamespace(**s) for s in segments], None
+            return {"segments": segments, "language": "ja"}
+        return ([SimpleNamespace(**s) for s in segments],
+                SimpleNamespace(language="ja", language_probability=1.0))
 
     fake = SimpleNamespace(transcribe=decode)
     monkeypatch.setitem(sys.modules, "mlx_whisper", fake)
@@ -1472,6 +1492,171 @@ def test_language_and_noise(monkeypatch, profile):
             else None  # Auto must not pass an English-only prompt that biases language detection.
         )
         assert calls[-1]["initial_prompt"] == expected
+
+
+@pytest.fixture(params=["MLX", "CUDA", "CPU-Light"])
+def auto_language(request, monkeypatch, tmp_path):
+    """Drive one recognizer with scripted detection and per-language decodes."""
+    import types
+    from types import SimpleNamespace
+
+    profile = request.param
+    monkeypatch.setattr(voice_profiles, "ROOT", tmp_path)
+    turn, calls = {}, []
+
+    def decode(samples, language=None, **kwargs):
+        calls.append((language, kwargs.get("temperature")))
+        used = language or turn["detected"]
+        text, logprob = turn["decodes"][used]
+        segment = dict(text=text, no_speech_prob=0.0, avg_logprob=logprob)
+        if profile == "MLX":
+            return {"segments": [segment], "language": used}
+        return iter([SimpleNamespace(**segment)]), SimpleNamespace(
+            language=used, language_probability=turn["probability"])
+
+    class Samples:
+        def astype(self, dtype):
+            return self
+
+        __truediv__ = astype
+
+    monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(
+        frombuffer=lambda *a, **kw: Samples(), float32=float))
+    if profile == "MLX":
+        whisper = SimpleNamespace(
+            dims=SimpleNamespace(n_mels=128), parameters=lambda: {},
+            detect_language=lambda mel: (None, {turn["detected"]: turn["probability"], "xx": 0.01}))
+        core = SimpleNamespace(float16="fp16", eval=lambda _: None, clear_cache=lambda: None)
+        package = types.ModuleType("mlx_whisper")
+        package.transcribe = decode
+        for name, module in {
+            "mlx": SimpleNamespace(core=core), "mlx.core": core, "mlx_whisper": package,
+            "mlx_whisper.transcribe": SimpleNamespace(
+                ModelHolder=SimpleNamespace(model=whisper, get_model=lambda *a: None)),
+            "mlx_whisper.audio": SimpleNamespace(
+                N_FRAMES=3000, N_SAMPLES=480000, pad_or_trim=lambda mel, *a, **kw: mel,
+                log_mel_spectrogram=lambda *a, **kw: Samples()),
+        }.items():
+            monkeypatch.setitem(sys.modules, name, module)
+    else:
+        monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(
+            WhisperModel=lambda *a, **kw: SimpleNamespace(transcribe=decode)))
+    transcribe = voice_profiles.recognizer(profile, "whisper")
+
+    def say(detected, probability, decodes, voiced=23, language="auto"):
+        turn.update(detected=detected, probability=probability, decodes=decodes)
+        calls.clear()
+        return transcribe(tone(*[.1] * 25), language, voiced)
+
+    return SimpleNamespace(say=say, calls=calls, transcribe=transcribe, root=tmp_path,
+                           profile=profile, turn=turn)
+
+
+THANKS = {"en": ("Thank you.", -.75), "ja": ("ありがとう", -.53)}
+LONG_JA = ("ja", .99, {"ja": ("今の画面を確認してください", -.3)}, 130)
+
+
+def test_auto_brief_turn_uses_recent_language_when_it_fits_better(auto_language):
+    # A first brief turn has nothing to compare with.
+    assert auto_language.say("en", .36, THANKS) == "Thank you."
+    assert len(auto_language.calls) == 1
+    auto_language.say(*LONG_JA)
+    assert auto_language.say("en", .36, THANKS) == "ありがとう"
+    assert auto_language.calls[-1] == ("ja", 0.0)  # One greedy pass only.
+    assert len(auto_language.calls) == 2
+    # Brief turns never replace the reference, however sure they look.
+    assert auto_language.say("en", .98, {"en": ("Right?", -.6)}) == "Right?"
+    assert auto_language.say("en", .36, THANKS) == "ありがとう"
+
+
+@pytest.mark.parametrize("detected, probability, decodes, voiced, expected, passes", [
+    # Sure detection: no second decode, even if the other language scores well.
+    ("en", .65, THANKS, 23, "Thank you.", 1),
+    # Unsure, but English fits better.
+    ("en", .4, {"en": ("Stop.", -.43), "ja": ("ストック", -.71)}, 15, "Stop.", 2),
+    # A near tie goes to the recent language only when detection was a guess.
+    ("ta", .24, {"ta": ("அடிகதோ", -.55), "ja": ("ありがとう", -.59)}, 23, "ありがとう", 2),
+    ("ta", .24, {"ta": ("அடிகதோ", -.55), "ja": ("ありがとう", -.70)}, 23, "அடிகதோ", 2),
+    ("en", .51, {"en": ("Yeah.", -.576), "ja": ("や", -.58)}, 17, "Yeah.", 2),
+    # The other language gives no usable text.
+    ("en", .4, {"en": ("Stop.", -.9), "ja": ("すとっぷ", -1.7)}, 15, "Stop.", 2),
+    ("en", .4, {"en": ("Oh", -.9), "ja": ("ご視聴ありがとうございました", -.2)}, 5, "Oh", 2),
+    # A dropped sound does not get a second chance to become a sentence.
+    ("en", .4, {"en": ("Mmm", -1.9), "ja": ("うん", -.2)}, 15, "", 1),
+    # Long turns keep Whisper's own choice.
+    ("en", .4, THANKS, 50, "Thank you.", 1),
+    ("ja", .3, {"ja": ("うん", -.5)}, 12, "うん", 1),
+])
+def test_auto_weighs_the_detected_and_recent_language(
+        auto_language, detected, probability, decodes, voiced, expected, passes):
+    auto_language.say(*LONG_JA)
+    assert auto_language.say(detected, probability, decodes, voiced) == expected
+    assert len(auto_language.calls) == passes
+
+
+def test_auto_follows_a_long_switch_and_forgets_at_session_start(auto_language):
+    auto_language.say(*LONG_JA)
+    auto_language.say("en", .98, {"en": ("Please open the second window", -.3)}, 99)
+    assert auto_language.say("en", .36, THANKS) == "Thank you."
+    assert len(auto_language.calls) == 1
+
+    for restart in (auto_language.transcribe.load, auto_language.transcribe.unload):
+        auto_language.say(*LONG_JA)
+        restart()
+        assert auto_language.say("en", .36, THANKS) == "Thank you."
+        assert len(auto_language.calls) == 1
+
+
+@pytest.mark.parametrize("command", [b"warm\n", b"warm whisper\n"])
+def test_reused_worker_forgets_the_language_between_sessions(
+        auto_language, tmp_path, monkeypatch, capsys, command):
+    _setup_worker_fixture(tmp_path, monkeypatch, auto_language.profile)
+    pcm = tone(*[.1] * 25)
+    session = [
+        (command, None),
+        (b"0 %d auto 130\n" % len(pcm), LONG_JA[:3]),
+        (b"0 %d auto 23\n" % len(pcm), ("en", .36, THANKS)),
+    ]
+    # The second session starts with a brief turn, without an unload between.
+    script = iter([*session, session[0], session[2], (b"quit\n", None)])
+
+    class Stdin:
+        def readline(self):
+            line, turn = next(script)
+            if turn:
+                auto_language.turn.update(zip(("detected", "probability", "decodes"), turn))
+            return line
+
+        def read(self, length):
+            assert length == len(pcm)
+            return pcm
+
+    monkeypatch.setattr(sys, "stdin", type("S", (), {"buffer": Stdin()})())
+    voice_profiles.worker(auto_language.profile)
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["text"] for e in events if "text" in e] == [LONG_JA[2]["ja"][0], "ありがとう", "Thank you."]
+    assert sum("warmed" in e for e in events) == 2
+
+
+def test_fixed_language_neither_retries_nor_sets_the_reference(auto_language):
+    auto_language.say(*LONG_JA, language="ja")
+    assert auto_language.say("en", .36, THANKS) == "Thank you."
+    assert len(auto_language.calls) == 1
+    auto_language.say(*LONG_JA)
+    assert auto_language.say("en", .36, THANKS, language="en") == "Thank you."
+    assert auto_language.calls == [("en", None)]
+
+
+def test_auto_capture_records_the_language_decision(auto_language):
+    capture = auto_language.root / "capture"
+    capture.mkdir(mode=0o700)
+    auto_language.say(*LONG_JA)
+    auto_language.say("en", .36, THANKS)
+    meta = json.loads(sorted(capture.glob("*.json"))[-1].read_text(encoding="utf-8"))
+    assert meta["text"] == meta["segments"][0]["text"] == "ありがとう"
+    assert (meta["detected_language"], meta["language_probability"]) == ("en", .36)
+    assert (meta["retry"]["language"], meta["retry"]["used"]) == ("ja", True)
+    assert meta["retry"]["segments"][0]["text"] == "Thank you."
 
 
 @pytest.mark.parametrize("suffix", ["", "。", ".", "．"])
@@ -1521,6 +1706,71 @@ def test_overflow_discards_late_result_before_next_turn():
     assert turns.advance()["text"] == "next"
 
 
+@pytest.mark.parametrize("text, logprob, voiced, dropped", [
+    # Noise: every fallback temperature failed, whatever the length.
+    ("Von", -4.1, 49, ["low_confidence"]),
+    ("peu", -1.9, 5, ["low_confidence"]),
+    # Noise: a confident sentence from a sound far too short to hold it.
+    ("ご視聴ありがとうございました", -0.3, 4, ["too_fast"]),
+    ("Oops.", -0.9, 3, ["too_fast"]),
+    # Real speech, including the same phrase at a possible speed.
+    ("ご視聴ありがとうございました", -0.3, 60, []),
+    ("ありがとうございました", -0.9, 12, []),
+    ("Thank you.", -0.6, 18, []),
+    ("はい。", -0.7, 3, []),
+    ("OK!", -0.88, 3, []),
+    ("オート", -0.65, 10, []),
+    ("ライト", -0.96, 13, []),
+    ("はい", -1.0, 3, []),
+])
+@pytest.mark.parametrize("as_dict", [True, False])
+def test_whisper_hallucinations_do_not_use_a_phrase_list(text, logprob, voiced, dropped, as_dict):
+    from types import SimpleNamespace
+
+    raw = dict(text=text, no_speech_prob=0.0, avg_logprob=logprob)
+    segments = voice_profiles.decoded(iter([raw if as_dict else SimpleNamespace(**raw)]))
+    assert voice_profiles.transcript(segments, voiced) == ("" if dropped else text, dropped)
+
+
+def tone(*peaks):
+    """20 ms square-wave frames with the given RMS levels."""
+    return b"".join(int(peak * 32768).to_bytes(2, "little", signed=True) * 320 for peak in peaks)
+
+
+@pytest.mark.parametrize("pcm, voiced, expected", [
+    (tone(*[.023] * 22), 22, True),
+    (tone(0, .030, .025, 0), 13, True),
+    (tone(0, *[.03] * 6, .054, .03, 0), 9, True),  # The loudest room noise.
+    (tone(0, .025, .062, .025, 0), 3, False),  # One louder frame is enough.
+    (tone(*[.084] * 10), 10, False),
+    (tone(*[.030] * 25), 25, False),  # A longer quiet utterance is always recognized.
+    (b"", 5, False),
+])
+def test_only_short_and_faint_sounds_are_skipped(pcm, voiced, expected):
+    assert voice_profiles.faint(pcm, voiced) is expected
+
+
+@pytest.mark.parametrize("pcm, voiced, expected", [
+    (tone(0, .081, .032, .018, .006, 0), 3, True),  # One click.
+    (tone(0, .4, .1, .03, 0, 0, .3, .05, .02, .02, 0), 7, True),  # Several clicks in a row.
+    (tone(0, .1, .1, .1, .1, 0), 4, True),
+    (tone(0, .1, .1, .1, .1, .1, 0), 5, False),  # 100 ms may be a word.
+    (tone(0, .03, .16, .15, .15, .10, .08, .04, 0), 7, False),  # The shortest real "はい".
+    (tone(0, *[.02] * 5, 0), 5, False),  # A soft voice counts too.
+    (tone(*([.03] * 4 + [0]) * 3), 12, False),  # Longer broken speech is always recognized.
+    (b"", 3, False),
+])
+def test_only_clicks_are_skipped(pcm, voiced, expected):
+    assert voice_profiles.click(pcm, voiced) is expected
+
+
+def test_failed_whisper_segment_keeps_its_neighbours():
+    segments = voice_profiles.decoded([
+        dict(text="確認して", avg_logprob=-0.2), dict(text=" тысячYA", avg_logprob=-3.5),
+        dict(text="ください", avg_logprob=-0.4)])
+    assert voice_profiles.transcript(segments, 90) == ("確認してください", ["low_confidence"])
+
+
 def test_reset_keeps_worker_busy_until_obsolete_result_arrives():
     turns = voice_gateway.Turns()
     assert frames(turns, 1550, 50).startswith(b"0 ")
@@ -1538,6 +1788,17 @@ def test_speech_sentences_skip_markup_and_code():
     assert list(voice_tts.sentences(text)) == ["Done.", "Next \u3067\u3059\u3002"]
     assert not list(voice_tts.sentences("```unclosed"))
     assert all(len(s) <= 180 for s in voice_tts.sentences("a" * 480))
+
+
+def test_long_text_is_not_cut_inside_a_word():
+    import voice_tts
+    text = "The second half of this sentence has no comma at all because it only lists " + "remaining sentences " * 12
+    parts = list(voice_tts.sentences(text))
+    assert len(parts) > 1 and " ".join(parts) == text.strip() and all(len(p) <= 180 for p in parts)
+    listed = "One " * 30 + "two, " + "three " * 30
+    assert next(voice_tts.sentences(listed)).endswith("two,")
+    japanese = "Mail \u306e\u8fd4\u4e8b, " * 40
+    assert list(voice_tts.sentences(japanese)) == [japanese[i:i + 180].strip() for i in range(0, len(japanese), 180)]
 
 
 @pytest.mark.parametrize("failure", ["archive", "executable", "model", "symlink", "replace", "node_archive", "node_binary", "node_replace", "none"])
@@ -1861,7 +2122,7 @@ def test_converse_guidance_and_continuation(program, remote):
     let now=0;
     global.performance={now:()=>now};
     global.showToast=()=>{};
-    global.localStorage={getItem:()=>null,setItem(){}};
+    global.localStorage={getItem:k=>k==='oc-voice-follow-pane'?'0':null,setItem(){}};
     global.crypto??=require('node:crypto').webcrypto;
     global.OrreryDemo={ready:Promise.resolve(),mask:s=>s};
     global.OrreryConversationSource={Source:class{}};
@@ -1898,6 +2159,7 @@ def test_converse_guidance_and_continuation(program, remote):
     for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
       ['function validMailInstanceId','async function peerStickerPin'],
       ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
+      ['function withReference','function clearDeliveredDraft'],
       ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
       (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
     }
@@ -1929,16 +2191,21 @@ def test_converse_guidance_and_continuation(program, remote):
     const remoteHistory=[{id:'anchor',kind:'text',role:'assistant',text:'old'}];
     const response=(payload,status=200)=>({ok:status===200,status,json:async()=>payload});
     const modes=[];
-    let outcome='accepted',preparedMode,releaseDraft;
+    let outcome='accepted',preparedMode,releaseDraft,heldDraft=false,clashes=0;
+    // A full terminal editor is tried again every half second. Do not wait for it here.
+    const timer=setTimeout;
+    global.setTimeout=(f,ms)=>ms===500?setImmediate(f):timer(f,ms);
+    const holdDraft=async()=>{if(!heldDraft){heldDraft=true;await new Promise(resolve=>{releaseDraft=resolve});}};
     global.STEER_PROGRAMS=new Set(['codex']);
     global.nativeQueueText=()=>true;
     global.sendPreparedPrompt=async(records,text,compose,valid,entries,explicit,quote,steer)=>{
       modes.push(steer?'steer':'normal');
       sentTexts.push(text);
-      if(outcome==='draft')await new Promise(resolve=>{releaseDraft=resolve});
+      if(outcome==='draft')await holdDraft();
       if(outcome==='draft')return [{status:'refused',reason:'editor-not-empty'}];
+      if(outcome==='clash'&&++clashes<3)return [{status:'refused',reason:'editor-not-empty'}];
       if(steer&&outcome==='refused')return [{status:'refused',reason:'steer-unavailable'}];
-      if(sentTexts.length===1&&text.startsWith('Refused'))return [{status:'refused',reason:'editor-not-empty'}];
+      if(text.startsWith('Refused'))return [{status:'refused',reason:'editor-not-empty'}];
       if(pages[0]?.[0]?.role==='user'&&pages[0][0].text==='')pages[0][0].text=text;
       readyToServePages=true;
       return [{status:steer?outcome:'accepted'}];
@@ -1959,8 +2226,9 @@ def test_converse_guidance_and_continuation(program, remote):
       if(url.endsWith('/commit')){
         sentTexts.push(preparedText);
         modes.push(preparedMode||'normal');
-        if(outcome==='draft')await new Promise(resolve=>{releaseDraft=resolve});
+        if(outcome==='draft')await holdDraft();
         if(outcome==='draft')return response({state:'refused',error:'editor-not-empty',ok:false});
+        if(outcome==='clash'&&++clashes<3)return response({state:'refused',error:'editor-not-empty',ok:false});
         if(preparedMode&&outcome==='refused')return response({state:'refused',error:'steer-unavailable',ok:false});
         if(failFirstRemote&&preparedText.startsWith('Refused')){
           failFirstRemote=false;
@@ -1971,15 +2239,15 @@ def test_converse_guidance_and_continuation(program, remote):
         return response({state:preparedMode?outcome:'accepted',mode:preparedMode,ok:true});
       }
       assert.ok(url.endsWith('/peer-relay/peer/view/conversation?name=Fixture'));
-      if(!readyToServePages||!pages.length)return response({ok:true,agent:'Fixture',events:remoteHistory});
+      if(!readyToServePages||!pages.length)return response({ok:true,agent:'Fixture',provider:program,events:remoteHistory});
       const next=pages.shift();
       if(next?.[0]?.id==='uaccepted')now+=45000;
       if(next?.throwOmitted)return response({ok:true,agent:'Fixture',omitted:true,events:remoteHistory});
       remoteHistory.push(...next);
-      return response({ok:true,agent:'Fixture',events:remoteHistory});
+      return response({ok:true,agent:'Fixture',provider:program,events:remoteHistory});
     };
     OrreryConversationSource.Source.prototype.read=async(name,{after})=>{
-      if(!after)return {after:'c0',events:[]};
+      if(!after)return {provider:program,after:'c0',events:[]};
       if(!pages.length)return {after:'c'+(++cursorSeq),events:[]};
       const next=pages.shift();
       if(next?.[0]?.id==='uaccepted')now+=45000;
@@ -2009,7 +2277,7 @@ def test_converse_guidance_and_continuation(program, remote):
 
         // 0) Refused send must keep initial guidance for the next accepted send.
         emit({generation:gen,text:'Refused'});
-        await tick();
+        await tick(80);
         assert.ok(sentTexts.at(-1).includes('Converse mode:'));
         assert.equal(promptInput.value,'Refused');
         promptInput.value='';
@@ -2123,10 +2391,11 @@ def test_converse_guidance_and_continuation(program, remote):
         await tick();
         assert.ok(!ws.sent.some(s=>s.includes('Never after esc.')));
 
+        const unmarked=['dsh','hermes','antigravity'].includes(program);
         // 6) New human input during followUp stops reading; omitted falls back to Dictation; timeout exits cleanly.
         readyToServePages=false;
         pages=[
-          [{id:'u6',kind:'text',role:'user',text:''},{id:'a10',kind:'text',role:'assistant',text:'One moment.'},{id:'t6',kind:'tool',role:'assistant',text:'Bash'}],
+          [{id:'u6',kind:'text',role:'user',text:''},{id:'a10',kind:'text',role:'assistant',text:'One moment.'},...(unmarked?[]:[{id:'t6',kind:'tool',role:'assistant',text:'Bash'}])],
           [{id:'u_other',kind:'text',role:'user',text:'Manual typed prompt'},{id:'a11',kind:'text',role:'assistant',text:'Reply to typed.'}]
         ];
         emit({generation:gen,text:'After esc'});
@@ -2136,6 +2405,60 @@ def test_converse_guidance_and_continuation(program, remote):
         await new Promise(r=>setTimeout(r,350));
         await tick();
         assert.ok(!ws.sent.some(s=>s.includes('Reply to typed.')));
+
+        // A sticker's answer, or words the agent takes while it works, do not end the reply.
+        const joins=[{text:'[Sticker] Yes'},{text:'Also this',queue_delivery:'d1'},{text:'Also this',queue_attachment:true}];
+        for(const [n,extra] of joins.entries())for(const early of [true,false]){
+          const id='join'+n+early,joined={id:id+'j',kind:'text',role:'user',...extra};
+          readyToServePages=false;
+          pages=[
+            [{id:id+'u',kind:'text',role:'user',text:''},...(early?[joined]:[]),{id:id+'a',kind:'text',role:'assistant',text:'First '+id},{id:id+'t',kind:'tool',role:'assistant',text:'Bash'}],
+            [...(early?[]:[joined]),{id:id+'b',kind:'text',role:'assistant',text:'After '+id}]
+          ];
+          emit({generation:gen,text:'Joined'});
+          await tick();
+          await audio(nextGen());source.onended();emit({tts:'end',generation:gen});nextGen();
+          await new Promise(r=>setTimeout(r,350));
+          await tick();
+          for(const word of ['First ','After '])assert.equal(ws.sent.filter(s=>s.includes(word+id)).length,1,word+id);
+          await audio(gen+1);source.onended();emit({tts:'end',generation:gen});nextGen();
+        }
+        // The relay marks a remote Claude's words. dsh, Hermes and Antigravity mark
+        // none: there, words right after a tool came while the agent worked.
+        const typed=async(id,before,extra={})=>{
+          readyToServePages=false;
+          pages=[
+            [{id:id+'u',kind:'text',role:'user',text:''},{id:id+'a',kind:'text',role:'assistant',text:'First '+id},...before],
+            [{id:id+'j',kind:'text',role:'user',text:'Also this',...extra},{id:id+'b',kind:'text',role:'assistant',text:'After '+id}]
+          ];
+          emit({generation:gen,text:'Typed'});
+          await tick();
+          agent.act_state='work';
+          await audio(nextGen());source.onended();emit({tts:'end',generation:gen});nextGen();
+          await new Promise(r=>setTimeout(r,350));
+          await tick();
+          const heard=ws.sent.some(s=>s.includes('After '+id));
+          agent.act_state='wait';
+          if(heard){await audio(gen+1);source.onended();emit({tts:'end',generation:gen});nextGen();}
+          return heard;
+        };
+        const used={id:'used',kind:'tool',role:'assistant',text:'Bash'};
+        assert.equal(await typed('mark',[{...used,id:'mt'}],{joined:true}),true,'marked');
+        assert.equal(await typed('tool',[{...used,id:'tt'}]),unmarked,'after a tool');
+        assert.equal(await typed('done',[]),false,'after the reply');
+        assert.equal(await typed('note',[{...used,id:'nt',text:'Context compacted',step_boundary:true}]),false,'after a notice');
+        // Another spoken question takes over, even when it joins the turn.
+        readyToServePages=false;
+        pages=[
+          [{id:'uv',kind:'text',role:'user',text:''},{id:'av',kind:'text',role:'assistant',text:'Before speech.'},{id:'tv',kind:'tool',role:'assistant',text:'Bash'}],
+          [{id:'uv2',kind:'text',role:'user',queue_delivery:'d2',text:'Other [Voice 0123abcd · Reply briefly.]'},{id:'av2',kind:'text',role:'assistant',text:'Reply to other speech.'}]
+        ];
+        emit({generation:gen,text:'Other speech'});
+        await tick();
+        await audio(nextGen());source.onended();emit({tts:'end',generation:gen});nextGen();
+        await new Promise(r=>setTimeout(r,350));
+        await tick();
+        assert.ok(!ws.sent.some(s=>s.includes('Reply to other speech.')));
 
         // Timeout test: followUp stops when performance.now exceeds 90s.
         readyToServePages=false;
@@ -2227,17 +2550,31 @@ def test_converse_guidance_and_continuation(program, remote):
           emit({generation:gen,text:'while sending'});
           releaseDraft();
           await pause(450);
-          assert.equal(modes.length,count+1);
+          assert.equal(modes.length,count+7);
           assert.equal(get('voiceCaption').textContent,'Check terminal draft');
           assert.equal(promptInput.value,'Draft blocked while sending');
           promptInput.value='Typed draft';
+          heldDraft=false;
           emit({generation:gen,text:'Next'});
           await tick();
           emit({generation:gen,text:'part'});
           releaseDraft();
-          await tick();
+          await tick(80);
           assert.equal(promptInput.value,'Typed draft');
           assert.deepEqual(recovered,['Next part']);
+          // A notice that leaves the editor in time does not cost the user a turn.
+          promptInput.value='';
+          agent.act_state='wait';
+          readyToServePages=false;
+          pages=[[{id:'uclash',kind:'text',role:'user',text:''},{id:'aclash',kind:'text',role:'assistant',text:'Forgotten.'}]];
+          const from=sentTexts.length;
+          outcome='clash';
+          emit({generation:gen,text:'Forget that'});
+          await tick(80);
+          assert.deepEqual(sentTexts.slice(from).map(text=>text.split(' [Voice ')[0]),Array(3).fill('Forget that'));
+          assert.equal(promptInput.value,'');
+          assert.equal(ws.sent.at(-1),'tts:say:Preston:Forgotten.');
+          await finish();
           agent.act_state='wait';
           outcome='accepted';
         }
@@ -2347,6 +2684,7 @@ def test_converse_round1_boundary_guards():
     for(const [start,end] of [['function peerAgentId','async function openPeerStickerReader'],
       ['function validMailInstanceId','async function peerStickerPin'],
       ['async function acquireRemoteTerminalSession','async function uploadRemoteAttachments'],
+      ['function withReference','function clearDeliveredDraft'],
       ['async function relayRemotePrompt','async function sendRemoteTabPrompt']]){
       (0,eval)(html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start))));
     }
@@ -2703,7 +3041,7 @@ def test_converse_claude_atomic_rewrite_resyncs_and_fails_closed_on_bounds():
     global.getComputedStyle=()=>({color:'white'});
     global.performance={now:()=>0};
     global.showToast=()=>{};
-    global.localStorage={getItem:()=>null,setItem(){}};
+    global.localStorage={getItem:k=>k==='oc-voice-follow-pane'?'0':null,setItem(){}};
     global.crypto??=require('node:crypto').webcrypto;
     global.OrreryDemo={ready:Promise.resolve(),mask:s=>s};
     global.OrreryConversationSource={Source:class{}};
@@ -3215,7 +3553,7 @@ def _mock_recognizer_modules(monkeypatch, profile, events):
         mlx_transcribe.ModelHolder = holder
         mlx_whisper = types.ModuleType("mlx_whisper")
         mlx_whisper.transcribe = lambda samples, path_or_hf_repo, **kw: {
-            "segments": [{"text": "ok", "no_speech_prob": 0.0}]}
+            "segments": [{"text": "ok", "no_speech_prob": 0.0}], "language": "en"}
         monkeypatch.setitem(sys.modules, "mlx", mlx_pkg)
         monkeypatch.setitem(sys.modules, "mlx.core", mlx_core)
         monkeypatch.setitem(sys.modules, "mlx_whisper", mlx_whisper)
@@ -3226,7 +3564,7 @@ def _mock_recognizer_modules(monkeypatch, profile, events):
                 events.append(("load", device, compute_type))
 
             def transcribe(self, samples, **kw):
-                return [types.SimpleNamespace(text="ok", no_speech_prob=0.0)], None
+                return [types.SimpleNamespace(text="ok", no_speech_prob=0.0)], types.SimpleNamespace(language="ja", language_probability=1.0)
 
         fw = types.ModuleType("faster_whisper")
         fw.WhisperModel = FakeModel
@@ -3302,6 +3640,26 @@ def test_worker_standby_warm_unload_all_profiles(tmp_path, monkeypatch, capsys, 
         assert events[0][1:] == ("cpu", "int8")
 
 
+@pytest.mark.parametrize("profile", ["MLX", "CUDA", "CPU-Light"])
+def test_worker_model_follows_each_session(tmp_path, monkeypatch, capsys, profile):
+    _setup_worker_fixture(tmp_path, monkeypatch, profile)
+    _mock_recognizer_modules(monkeypatch, profile, [])
+    monkeypatch.setattr(voice_profiles, "kanaria_helper", lambda: (lambda pcm: "kanaria"))
+
+    class Samples:
+        astype = __truediv__ = lambda self, _: self
+        any = lambda self: True
+
+    monkeypatch.setattr(sys.modules["numpy"], "frombuffer", lambda *a, **kw: Samples(), raising=False)
+    turn = b"0 2 ja 20\n\1\1"
+    script = b"".join(command + turn + b"unload\n" for command in (
+        b"warm whisper\n", b"warm\n", b"warm whisper\n", b"warm kanaria\n", b"warm\n")) + b"quit\n"
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(script)))
+    voice_profiles.worker(profile)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line["text"] for line in lines if "text" in line] == ["ok", "kanaria", "ok", "kanaria", "kanaria"]
+
+
 def test_gateway_standby_reuse_race_cancel_idle_and_isolation(monkeypatch):
     async def run():
         gateway = voice_gateway.Gateway(orrery_backend.request_from_own_page,
@@ -3334,7 +3692,7 @@ elif behavior == "hang_warm":
     time.sleep(10)
 print(json.dumps(dict(ready=prof, standby=True)), flush=True)
 for line in sys.stdin.buffer:
-    if line == b"warm\\n":
+    if line.startswith(b"warm"):
         if behavior == "stale":
             print(json.dumps(dict(stale=prof)), flush=True)
             break
@@ -3427,7 +3785,35 @@ for line in sys.stdin.buffer:
             await wait_standby()
             monkeypatch.setattr(voice_gateway, "IDLE_SECONDS", 1800)
 
-            # Explicit CPU-Light and model!=auto leave standby untouched, track active, and kill on close.
+            # Whisper shares the standby. Each session states its model, so Auto never inherits it.
+            for query, command in (("?model=whisper&language=ja", b"warm whisper\n"), ("", b"warm\n")):
+                shared, spawned = gateway._standby[0], len(children)
+                writes, write = [], shared.stdin.write
+                monkeypatch.setattr(shared.stdin, "write", lambda data: (writes.append(data), write(data))[1])
+                ws_shared = await open_ws(query)
+                assert "details" in await ws_shared.receive_json()
+                assert await ws_shared.receive_json() == {"ready": "MLX"}
+                await ws_shared.close()
+                await wait_standby()
+                monkeypatch.setattr(shared.stdin, "write", write)
+                assert writes == [command, b"unload\n"]
+                assert gateway._standby[0] is shared and len(children) == spawned
+
+            # Without a standby, a worker launched for Whisper is replaced by a general one.
+            gateway._standby = None
+            await _kill_if_alive(shared)
+            gateway._warm_task = None
+            ws_whisper = await open_ws("?model=whisper")
+            assert "details" in await ws_whisper.receive_json()
+            assert await ws_whisper.receive_json() == {"ready": "MLX"}
+            whisper_proc = children[-1]
+            await ws_whisper.close()
+            await asyncio.wait_for(whisper_proc.wait(), 2)
+            await wait_standby()
+            drop_standby = gateway._standby[0]
+            assert drop_standby is not whisper_proc
+
+            # Explicit CPU-Light and Kanaria leave standby untouched, track active, and kill on close.
             ws_cpu = await open_ws("?profile=CPU-Light")
             assert "details" in await ws_cpu.receive_json()
             assert await ws_cpu.receive_json() == {"ready": "CPU-Light"}
@@ -3460,9 +3846,12 @@ for line in sys.stdin.buffer:
 
             # Deadline-boundary press: warm() times out cleanly, kills hung process, fallback launches once.
             mode["behavior"] = "hang_warm"
-            monkeypatch.setattr(voice_gateway, "WARM_TIMEOUT_SECONDS", 0.25)
+            monkeypatch.setattr(voice_gateway, "WARM_TIMEOUT_SECONDS", 1)
             gateway.schedule_warm()
-            await asyncio.sleep(0.05)
+            # A busy computer can take longer than a fixed sleep to start the worker.
+            while gateway._warm_progress is None:
+                assert not gateway._warm_task.done()
+                await asyncio.sleep(0.01)
             ws_edge = await open_ws()
             assert "details" in await ws_edge.receive_json()
             assert "progress" in await ws_edge.receive_json()
@@ -3780,11 +4169,11 @@ def test_cpu_light_kanaria_switch_and_fallback(tmp_path, monkeypatch):
 
         def transcribe(self, samples, **kwargs):
             calls.append(("whisper", kwargs.get("language")))
-            return [fake_seg], None
+            return [fake_seg], types.SimpleNamespace(language="ja", language_probability=1.0)
 
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
     transcribe_missing = voice_profiles.recognizer("CPU-Light", "auto")
-    pcm = (b"\x01\x00" * 1600)
+    pcm = (b"\x01\x10" * 1600)
     assert transcribe_missing(pcm, "ja", 20) == "whisper"
     assert calls == [("whisper", "ja")]
 
@@ -3863,7 +4252,8 @@ def test_voice_model_matrix(tmp_path, monkeypatch, profile, choice, language):
     if profile == "MLX":
         monkeypatch.setitem(sys.modules, "mlx_whisper", types.SimpleNamespace(
             transcribe=lambda *a, **kw: (calls.append(("whisper", kw.get("language")))
-                                         or {"segments": [{"text": "whisper", "no_speech_prob": 0.0}]})))
+                                         or {"segments": [{"text": "whisper", "no_speech_prob": 0.0}],
+                                             "language": "ja"})))
     else:
         class FakeWhisper:
             def __init__(self, *args, **kwargs):
@@ -3871,14 +4261,14 @@ def test_voice_model_matrix(tmp_path, monkeypatch, profile, choice, language):
 
             def transcribe(self, samples, **kwargs):
                 calls.append(("whisper", kwargs.get("language")))
-                return [types.SimpleNamespace(text="whisper", no_speech_prob=0.0)], None
+                return [types.SimpleNamespace(text="whisper", no_speech_prob=0.0)], types.SimpleNamespace(language="ja", language_probability=1.0)
 
         monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
 
     monkeypatch.setattr(voice_profiles, "kanaria_helper",
                         lambda: (lambda p: (calls.append(("kanaria-helper", "ja")) or "kanaria")))
     transcribe = voice_profiles.recognizer(profile, choice)
-    result = transcribe(b"\x01\x00" * 1600, language, 20)
+    result = transcribe(b"\x01\x10" * 1600, language, 20)
     if expected_kanaria:
         assert result == "kanaria"
         assert calls == [("kanaria-helper", "ja")]
@@ -4320,7 +4710,8 @@ def fake_mlx_recognizer(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(
         frombuffer=lambda *a, **kw: FakeSamples(), float32=float))
     monkeypatch.setitem(sys.modules, "mlx_whisper", SimpleNamespace(
-        transcribe=lambda *a, **kw: {"segments": [{"text": "こんにちは", "no_speech_prob": 0.0}]}))
+        transcribe=lambda *a, **kw: {
+            "segments": [{"text": "こんにちは", "no_speech_prob": 0.0}], "language": "ja"}))
     return tmp_path
 
 
@@ -4364,7 +4755,7 @@ def test_voice_capture_saves_private_wav_json_and_prunes(fake_mlx_recognizer, mo
     old_umask = os.umask(0o022)
     try:
         transcribe = voice_profiles.recognizer("MLX", "whisper")
-        pcm = b"\x01\x02" * 800
+        pcm = b"\x01\x10" * 800
         assert transcribe(pcm, "ja", 20) == "こんにちは"
         captured_json = sorted(p for p in cap.glob("*.json") if p != keep_json)
         captured_wav = sorted(p for p in cap.glob("*.wav") if p != keep_wav)
@@ -4395,12 +4786,46 @@ def test_voice_capture_saves_private_wav_json_and_prunes(fake_mlx_recognizer, mo
         assert auto_meta["requested_language"] == "auto"
         assert auto_meta["initial_prompt"] is None
 
+        assert auto_meta["dropped"] == []
+        assert auto_meta["segments"][0]["text"] == "こんにちは"
+
+        # A faint sound is never decoded, but the recording and the reason remain.
+        assert transcribe(tone(*[.025] * 20), "auto", 20) == ""
+        faint_meta = json.loads(sorted(p for p in cap.glob("*.json") if p != keep_json)[-1].read_text(encoding="utf-8"))
+        assert (faint_meta["text"], faint_meta["dropped"], faint_meta["segments"]) == ("", ["faint"], [])
+
+        # A dropped turn keeps its discarded text and scores for diagnosis.
+        assert transcribe(tone(*[.2] * 5), "ja", 3) == ""
+        noise_meta = json.loads(sorted(p for p in cap.glob("*.json") if p != keep_json)[-1].read_text(encoding="utf-8"))
+        assert noise_meta["text"] == ""
+        assert noise_meta["dropped"] == ["too_fast"]
+        assert noise_meta["segments"][0]["text"] == "こんにちは"
+
         monkeypatch.setattr(voice_profiles, "kanaria_helper", lambda: (lambda p: "カナリア"))
         assert voice_profiles.recognizer("MLX", "auto")(pcm, "ja", 20) == "カナリア"
         kanaria_meta = json.loads(sorted(p for p in cap.glob("*.json") if p != keep_json)[-1].read_text(encoding="utf-8"))
         assert kanaria_meta["engine"] == "kanaria"
         assert kanaria_meta["model"] == voice_profiles.MANIFEST[voice_profiles.KANARIA][0]
         assert kanaria_meta["initial_prompt"] is None
+
+        # Noise reaches no model, but its recording and the reason remain.
+        def unused(*_args, **_kwargs):
+            raise AssertionError("noise must not be recognized")
+
+        click = tone(0, .4, .1, .03, 0, 0, .3, .05, 0)
+        room = tone(0, *[.03] * 6, .054, .03, 0)
+        with monkeypatch.context() as patch:
+            patch.setattr(voice_profiles, "kanaria_helper", lambda: unused)
+            patch.setattr(sys.modules["mlx_whisper"], "transcribe", unused)
+            for engine, sound, voiced, reason in (("kanaria", click, 5, "click"), ("whisper", click, 5, "click"),
+                                                  ("kanaria", room, 9, "faint"), ("whisper", room, 9, "faint")):
+                worker = voice_profiles.recognizer("MLX", engine)
+                assert worker(sound, "ja", voiced) == ""
+                newest = sorted(p for p in cap.glob("*.json") if p != keep_json)[-1]
+                noise_meta = json.loads(newest.read_text(encoding="utf-8"))
+                assert (noise_meta["engine"], noise_meta["text"], noise_meta["dropped"]) == (engine, "", [reason])
+                assert newest.with_suffix(".wav").stat().st_size > len(sound)
+                assert worker.capture == newest.stem
 
         for _ in range(voice_profiles.CAPTURE_LIMIT + 5):
             transcribe(b"\x03\x00" * 160, "en", 15)

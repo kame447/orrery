@@ -18,37 +18,6 @@
 
 macOS の dashboard は `~/.agentstack/dashboard/agentctl.sh restart` でも、起動時に選ばれた mode/config を `start` と同じ処理で plist に描画して job を再設置します。設定に変化が無くても再設置します。supervised-background の再起動手順は従来どおりです。
 
-## 明示freshの設定（切替準備）
-
-以下はlegacyのDB/project設定とは別の入口です。正確な順序と本人の段は[fresh手順](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.md)を使います。既定modeは維持し、値を推測して有効化しません。
-
-| 設定 | 明示freshでの用途 |
-|---|---|
-| `AGENTSTACK_RUNTIME_MODE=fresh` | 起動するprocessだけをfreshへ固定 |
-| `AGENTSTACK_FRESH_CLIENT_CONTEXT` | prepareで返された正確な保護context。旧`AGENTSTACK_CLIENT_CONFIG`/`AGENTSTACK_GLOBAL_SERVER_CONFIG`と併用しない |
-| `AGENTSTACK_HOME` / `AGENTSTACK_PYTHON` | 対応する配布先とMail moduleを使える承認済みinterpreter |
-| `AGENTSTACK_FRESH_DASHBOARD_SOCKET` | dashboardの自動子起動用に準備・確認した私有tmux socket |
-| `AGENTSTACK_SPAWN_ROOTS` / `AGENTSTACK_SPAWN_DIRS` | 許可する作業folder。managed manifest/provider binaryは既存の明示設定を使う |
-
-Cockpitは同host/UID・同contextに加え、health由来の`ORRERY_FRESH_MAIL_INSTANCE_ID`と固定`ORRERY_DASHBOARD_URL`を使います。dashboardのprivate host IPCが先に必要です。新daemonは作りません。準備済みのcontext/socketを明示したinstallerは、同じconfig/Iと参照pathだけをenv.sh・manifest・dashboardサービスへ保存し、通常updateでも選択を保持します。watcherは本人contextのkeyを除去して同configを使います。Mailは既存の所有runner/lockを使うfresh CLIへ接続します。未準備のroot作成・登録・資格移行やhook trustは行いません。指定Pythonには対応Mail moduleが必要です。稼働Mailの既定keepは所有とhealthの両確認が必要で、freshの明示--update-mailは所有Mailを正常停止してから再実行します。通常起動の実環境受入は別段です。再起動・DB復旧は[fresh手順の停止復旧](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.md#8-失敗したら手順で戻す)へ。
-
-### 準備済みfreshを通常起動へ保存する
-
-[fresh手順](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.md)で既に確認した同じPython/配布先/context/socketを使います。source checkoutでdry-runを読み、本人在席の導入判断後に同じ引数から`--dry-run`だけを外します。新規登録・資格移行・trust承認は行いません。保存後の通常再更新は選択を保持し、Mail/dashboardの停止・再開は同じ配布先の`agentstack-mailctl`/`dashboard/agentctl.sh`を使います。稼働fresh Mailの明示更新は、所有Mailを正常停止してから行います。
-
-```sh
-orrery_source='/absolute/path/to/orrery-telemetry-source'
-orrery_python='/absolute/path/to/approved/python-with-matching-mail'
-orrery_install='/absolute/path/to/matching/orrery-install'
-orrery_context='/absolute/path/to/prepared/context.json'
-orrery_socket='/absolute/path/to/verified-private-tmux.sock'
-env AGENTSTACK_RUNTIME_MODE=fresh AGENTSTACK_CLIENT_CONFIG= AGENTSTACK_GLOBAL_SERVER_CONFIG= \
-  AGENTSTACK_HOME="$orrery_install" AGENTSTACK_PYTHON="$orrery_python" \
-  AGENTSTACK_FRESH_CLIENT_CONTEXT="$orrery_context" \
-  AGENTSTACK_FRESH_DASHBOARD_SOCKET="$orrery_socket" \
-  "$orrery_source/scripts/install.sh" --dry-run
-```
-
 ## Dashboard service の log と再起動
 
 | 環境変数 | 既定値 | 用途 |
@@ -86,7 +55,7 @@ installer はこれらの値を保存し、通常の更新で引き継ぎます�
 | `AGENTSTACK_PORTRAITS_DIR` | 未設定 | private PNG overlay directory |
 | `AGENTSTACK_CUSTOM_PORTRAITS` | 未設定 | agent name → portrait key JSON |
 | `AGENTSTACK_SPAWN_SCRIPT` | `$AGENTSTACK_HOOKS_DIR/spawn_child.sh` | NEW AGENT launcher |
-| `AGENTSTACK_SPAWN_DIRS` | `[project key, "~"]`（fresh mode では `~`） | `:` 区切りの spawn directory preset |
+| `AGENTSTACK_SPAWN_DIRS` | `[project key, "~"]` | `:` 区切りの spawn directory preset |
 | `AGENTSTACK_SPAWN_ROOTS` | `$HOME` | `:` 区切りの directory typeahead 許可 root |
 | `AGENTSTACK_CLAUDE_MODELS` | 未設定 | `,` 区切りの dashboard Claude model 明示 override |
 | `AGENTSTACK_CODEX_MODELS` | `unset` | `,` 区切りの dashboard Codex model allow-list |
@@ -128,7 +97,7 @@ origin にパス・認証情報・query・fragment・wildcard は書けません
 
 `AGENTSTACK_BIND_HOST=0.0.0.0`、実 interface、`Forwarded` / `X-Forwarded-*` から許可先を推測しません。HTTPS を proxy で終端する場合も、利用する HTTPS origin を明示し、upstream の `Host` と browser の `Origin` がその同じ origin に対応するようにしてください。別途許可した origin でも、異なる `Host` の POST は通りません。
 
-これは認証機能ではありません。dashboard にはログインがなく、許可した Host を送れる相手は操作できます。公開範囲は信頼できる LAN / VPN に限定してください。isolated global mode の capability 認証と公開 static resource の扱いは変わりません。
+これは認証機能ではありません。dashboard にはログインがなく、許可した Host を送れる相手は操作できます。公開範囲は信頼できる LAN / VPN に限定してください。
 
 ## Project key がない場合（主に古い方式・project scope）
 
@@ -293,7 +262,7 @@ cutover 前に作業を完了するか active reservation を解放してくだ�
 | `AGENTSTACK_CODEX_BIN` | install 時に operator の shell で解決した、`--version` に答える `codex`（WSL では `/mnt/<drive>/` 配下の Windows 版を除く。`--codex-bin` で明示可） | Codex CLI。dashboard は launchd / systemd の最小 PATH で動くので、nvm / nodebrew / `~/.npm-global` の codex はこの値で届く |
 | `AGENTSTACK_CODEX_MODEL` | launcher / bootstrap の既定 | Codex 登録 model |
 | `AGENTSTACK_CODEX_SANDBOX` | `workspace-write` | `agent-start-codex` と親なしの Codex の sandbox。従来の dashboard 経路は `workspace-write` と `danger-full-access` を選べる。従来の `agent-start-codex` は `read-only` も指定可。親付きの子は `AGENTSTACK_CHILD_SANDBOX` を使う |
-| `AGENTSTACK_CODEX_APPROVAL` | `on-request` | `agent-start-codex` と明示 fresh 経路の Codex の `--ask-for-approval`。従来の子の起動と再開には `AGENTSTACK_CODEX_CHILD_APPROVAL` が適用される |
+| `AGENTSTACK_CODEX_APPROVAL` | `on-request` | `agent-start-codex` の `--ask-for-approval`。従来の子の起動と再開には `AGENTSTACK_CODEX_CHILD_APPROVAL` が適用される |
 | `AGENTSTACK_VAULT` | 未設定 | Codex へ追加する writable `--add-dir` |
 | `AGENTSTACK_MCP_URL` | `http://127.0.0.1:18765/mcp` | registration / hook endpoint |
 | `AGENTSTACK_CONTACT_POLICY` | `open` | 登録後の contact policy。`skip` で server default |
@@ -312,7 +281,7 @@ namespace を使います。この分離は namespace の選択を変えず、in
 
 `AGENTSTACK_TCC_DIRS` は空白を含む path も保持できる `:` 区切りが正本です。colon を含まない旧 whitespace 区切りも legacy compatibility として解釈します。
 
-従来の親なし Codex で Full Access を使うには、`~/.agentstack/env.sh` に `export AGENTSTACK_CODEX_SANDBOX=danger-full-access` を設定します。通常の再インストールでもこの値を引き継ぎ、従来の親なし起動・再開では承認が `never` になります。明示 fresh 経路で親なし Codex を Full Access にするには、起動プロセスの環境に `AGENTSTACK_CODEX_SANDBOX=danger-full-access` を渡します。明示 fresh の承認は `AGENTSTACK_CODEX_APPROVAL`（既定 `on-request`）で決まります。Full Access では OS が許す場所への書き込みや削除、認証済みのリモートへの `git push` が可能になります。
+従来の親なし Codex で Full Access を使うには、`~/.agentstack/env.sh` に `export AGENTSTACK_CODEX_SANDBOX=danger-full-access` を設定します。通常の再インストールでもこの値を引き継ぎ、従来の親なし起動・再開では承認が `never` になります。Full Access では OS が許す場所への書き込みや削除、認証済みのリモートへの `git push` が可能になります。
 
 `AGENTSTACK_RESERVED_IDENTITY`、proxy token path、child token などは spawner が session ごとに設定する内部値です。top-level launcher へ手動で設定しないでください。
 
@@ -339,7 +308,7 @@ namespace を使います。この分離は namespace の選択を変えず、in
 | `AGENTSTACK_CHILD_RESUME_RETENTION_DAYS` | `30` | 正常終了した Claude / Codex child の再開用 state / credential を保持する日数。installer の `--child-resume-retention-days DAYS` で永続化。`0` は従来どおり cleanup 時に全削除 |
 | `AGENTSTACK_WSL_ANCHOR` | `1` | WSL の従来モード用。agent の稼働・起動中や dashboard の表示中に隠れた `wsl.exe` で保持し、無活動が60秒続くと手放す。Windows の設定は読み取りのみ。 `0` で無効。installer の `--no-wsl-anchor` / `--wsl-anchor` で永続化 |
 
-子の sandbox 設定は、新規起動と対応する再開で新しいプロセスに適用されます。従来の起動は環境の `AGENTSTACK_CHILD_SANDBOX`、インストール済みの `env.sh` の保存値、既定の `off` の順で参照します。明示 fresh の親付き Codex は起動プロセスの環境から `AGENTSTACK_CHILD_SANDBOX` を読み、未設定なら `off` を使います。`off` ではコマンドは OS ユーザーの権限で実行されます。Mail の登録、ファイル予約の確認、provider の承認ルールは引き続き適用されます。
+子の sandbox 設定は、新規起動と対応する再開で新しいプロセスに適用されます。従来の起動は環境の `AGENTSTACK_CHILD_SANDBOX`、インストール済みの `env.sh` の保存値、既定の `off` の順で参照します。`off` ではコマンドは OS ユーザーの権限で実行されます。Mail の登録、ファイル予約の確認、provider の承認ルールは引き続き適用されます。
 
 | Provider | `off`（既定） | `on` |
 | --- | --- | --- |
@@ -349,7 +318,7 @@ namespace を使います。この分離は namespace の選択を変えず、in
 | dsh | `AGENTSTACK_CHILD_SANDBOX` 非参照。既定は `workspace-write` | `AGENTSTACK_CHILD_SANDBOX` 非参照。既定は `workspace-write` |
 | Hermes | local terminal backend を使う | Hermes 側の terminal backend に従う。隔離には Docker などの backend の設定が必要 |
 
-従来の親付き Codex の起動・再開では、どちらの sandbox 設定でも `AGENTSTACK_CODEX_CHILD_APPROVAL` を使います。明示 fresh の親付き Codex は起動プロセスの `AGENTSTACK_CODEX_APPROVAL` を使います。[起動・再開経路ごとの承認設定](launchers.md#codex-固有の起動)
+従来の親付き Codex の起動・再開では、どちらの sandbox 設定でも `AGENTSTACK_CODEX_CHILD_APPROVAL` を使います。[起動・再開経路ごとの承認設定](launchers.md#codex-固有の起動)
 
 従来の Codex child が `workspace-write` を使うときは、project、`AGENTSTACK_SPAWN_DIRS` / `AGENTSTACK_SPAWN_ROOTS`、install dir、`AGENTSTACK_WORKTREE_ROOT`、`~/.claude`、`~/.codex`、child 専用 `CODEX_HOME`、`AGENTSTACK_CODEX_ADD_DIRS` など、実在するディレクトリを追加の書き込み先として渡します。dashboard service の設定値は installer に渡してください。config overlay は macOS と Linux（WSL2 を含む）で `spawn_child.sh` を経由して適用されます。
 
@@ -363,7 +332,7 @@ worktree root を変える場合は、たとえば `AGENTSTACK_WORKTREE_ROOT=/sr
 
 自動表示を止めるには、`AGENTSTACK_AUTO_OPEN_CHILD=0 ./scripts/install.sh ...` として installer に渡してください。設定は `env.sh`、Dashboard service、install-state に保存され、再インストールでも保持されます。未設定の旧 install は `1` となり、これまでと挙動は変わりません。明示した `0` / `1` は保存値より優先されます。`AGENTSTACK_FOCUS_CHILD=1` は自動表示が有効なときだけ効きます。直接 shell から起動する場合は、その shell に同じ変数を export します。child から孫への新規起動と、Claude / Codex session の再開先へも設定を渡します。Gemini の別 launcher に OS terminal 自動表示を追加する設定ではありません。
 
-child の model は spawner の単一 model catalog と正規化関数から決まります。Claude の無指定 / `opus` / `sonnet` / `haiku` / `fable` は、Claude Code のローカル model catalog がその系統の現行として示すモデル（系統ごとに 1 つの `main` 行）に解決します（catalog が無い・読めない・系統の行が 1 つに決まらない・子が使う Claude Code より新しい版を要する・古い catalog が同梱の表より古い世代を示すときは `dashboard/claude_models.py` の同梱の表。今は `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`）。`sonnet-5-5`・`sonnet-5`・`opus-5-5` のような版つきの別名は世代を固定します。Codex の無指定は設定された既定を使い、未設定なら CLI と catalog による従来の判定です。短縮名は新鮮な catalog の同系統の最新版に追従します（[Codex model catalog](#codex-model-catalog) 参照）。旧世代を固定する場合は `gpt-6-sol` のように正式 ID を指定します。旧 `claude-opus-5`、`claude-opus-4-8`、`claude-sonnet-4-6`、`gpt-5.5` の明示指定は引き続き有効です。generic な `opus[1m]` / `sonnet[1m]` は既知の legacy 1M model に正規化されます。
+child の model は spawner の単一 model catalog と正規化関数から決まります。Claude の無指定 / `opus` / `sonnet` / `haiku` / `fable` は、Claude Code のローカル model catalog がその系統の現行として示すモデル（別名の行き先 `provider_alias_targets`。それが無ければ、系統ごとに 1 つの `main` 行）に解決します（catalog が無い・読めない・行き先が 1 つに決まらない・子が使う Claude Code より新しい版を要する・古い catalog が同梱の表より古い世代を示すときは `dashboard/claude_models.py` の同梱の表。今は `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`）。`sonnet-5-5`・`sonnet-5`・`opus-5-5` のような版つきの別名は世代を固定します。Codex の無指定は設定された既定を使い、未設定なら CLI と catalog による従来の判定です。短縮名は catalog の同系統の最新版に追従します（[Codex model catalog](#codex-model-catalog) 参照）。旧世代を固定する場合は `gpt-6-sol` のように正式 ID を指定します。旧 `claude-opus-5`、`claude-opus-4-8`、`claude-sonnet-4-6`、`gpt-5.5` の明示指定は引き続き有効です。generic な `opus[1m]` / `sonnet[1m]` は既知の legacy 1M model に正規化されます。
 
 Codex の reasoning effort は `--effort` から決まり、`AGENTSTACK_CODEX_MODEL` と `AGENTSTACK_CODEX_EFFORT` として child session へ渡します。対応情報があれば既定は `xhigh` またはそのモデルの既定、情報がなければCLI既定です。明示 effort の互換性は Codex CLI が判定します。これらは spawner が設定する値なので、手動で export しても top-level launcher の挙動は変わりません。
 
@@ -460,7 +429,7 @@ installer に渡して `env.sh`・service 定義・`install-state.json` に永�
 
 ## Claude model catalog
 
-`NEW AGENT` の Claude 候補は、`AGENTSTACK_CLAUDE_MODELS` が明示されていればその許可リストを使います。未指定なら同梱候補を残し、Claude Code の期限内の local catalog から追加候補を取得します。同梱候補の削除や並べ替えはしません。cache が無い・期限切れ・未知の形式・破損の場合は同梱候補だけを使います。
+`NEW AGENT` の Claude 候補は、`AGENTSTACK_CLAUDE_MODELS` が明示されていればその許可リストを使います。未指定なら、Claude Code の期限内の local catalog の候補を catalog の順で先に並べ、同梱候補をその後に残します。catalog が非推奨・無効とした同梱候補は、消さずに折りたたみへ移します。cache が無い・期限切れ・未知の形式・破損の場合は同梱候補だけを使います。
 
 探索先は `CLAUDE_CONFIG_DIR/cache/model-catalog`、未設定・空なら `~/.claude/cache/model-catalog/` です。期限内の v2 / `surface=cc` cache のうち、取得時刻が最新の有効な1ファイルを使い、複数アカウントのファイルは合算しません。現在のログイン先と cache のアカウントが一致するかは検証しません。ここでの `CLAUDE_CONFIG_DIR` は読み取り専用の探索入力に限ります。この機能はその値を永続化せず、installer の hook・skill の配置先や子が使う profile も切り替えません。別の Claude profile へのインストール対応は別の責務です。
 
@@ -493,15 +462,15 @@ AGENTSTACK_CODEX_MODELS="gpt-6.1-sol,gpt-6-luna" ./scripts/install.sh
 
 明示設定は cache より優先される許可リストです。空要素・前後空白・重複は除去します。不正な ID を含む場合は Codex タブに設定エラーを表示して起動を止め、別 provider や同梱候補へ黙って切り替えません。設定の永続化は既存の installer 経路を使います。shell の `export` は稼働中 service に届きません。
 
-**既定設定がない場合のモデル省略は、起動対象 CLI が 0.159.0 以上なら `gpt-6.1-sol` を優先し、それ未満なら `gpt-6-sol` から選びます。版不明なら新鮮な catalog を初期判定に使います。** その既定候補が選択された `CODEX_HOME` の cache に無ければ、`gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna` の順で、cache にある次の候補へ下げます。CLI 0.159.0 未満では GPT-6.1 Sol へ上げません。この順は製品の選好で、cache や許可リストの並び順には依存しません。既定を下げる判断には期限切れの cache も使います。古い一覧によって低いモデルを選んでも起動を続けられることを、利用できない上位モデルで最初の要求から停止することより優先するためです。候補の追加と effort 情報は引き続き取得から300秒以内に限ります。cache が無い・壊れている・読めない・未来日時の場合や、次の候補が無い場合は、CLI の版で決める従来の既定を維持します。
+**既定の設定も許可リストもなければ、モデルを省いた起動は、cache の公開候補の先頭（cache の `priority` 順）を使います。** 起動対象 CLI が 0.159.0 以上か、版を読めないときで、期限切れの cache でも同じです。公開候補が無い、CLI が古い、または許可リストがあるときは、CLI が 0.159.0 以上なら `gpt-6.1-sol`、古い版なら `gpt-6-sol` から選びます（版不明なら新鮮な catalog で判定）。その ID が cache に無ければ、`gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna` の順で、cache にある次の候補へ下げます。古い CLI を GPT-6.1 Sol へ上げることはありません。cache が使えない場合や、次の候補が無い場合は、CLI の版で決めた既定のままです。API の項目は [`GET /api/spawn-names`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md#get-apispawn-names) にあります。
 
 既定を変更した場合は、spawn の出力とログ、API の `model_note`、NEW AGENT のモデル欄に、変更前後の ID と理由を表示します。期限切れの cache を使った場合は `fetched_at` と、`codex` を一度起動して一覧を更新する案内も出します。doctor の note にも同じ判定を使います。正式 ID（例: `gpt-6.1-sol`、`gpt-6-sol`）を明示した要求は cache に無くても置き換えません。許可リストから解決された既定を除いた場合、UI はモデルの明示選択を要求し、API のモデル省略は拒否されます。短縮名と設定の扱いは下記の通りです。世代を固定したいときは正式 ID を指定してください。`gpt-6` / `gpt-5.6` を含む `gpt-*` の正式形式は別名として読み替えません。
 
 例えば `AGENTSTACK_CODEX_DEFAULT_MODEL=terra AGENTSTACK_CODEX_DEFAULT_EFFORT=high ./scripts/install.sh` で既定を指定でき、`env.sh` と service に保存されます。installer の優先順位は今回の環境変数、既存 `env.sh`、従来の組み込み規則です。明示 `--model` と `--effort` はそれぞれの既定より優先します。空設定では従来規則を使い、effort 情報がないモデルでは無指定のままです。不正値は installer の事前確認で拒否し、後から env.sh に書いた不正値は使用時にエラーになります。
 
-`sol` / `terra` / `luna` / `astra` は取得から300秒以内の catalog で表示対象かつ有効な effort 情報を持つ同系統の数値版が最大のものを、行順に依らず選びます。許可リストがあればその範囲に限ります。例えば `gpt-9-sol` と `gpt-10.1-sol` があれば後者を選びます（実在を示す例ではありません）。新鮮な catalog に該当行がなければその alias を拒否します。未取得・不正・期限切れでは同梱の系統別対応を使い、`sol` は既知の CLI 0.159.0 互換制限も守ります。将来のモデルと CLI の互換性は推測しません。期限切れ・不正・未取得の catalog は alias を進めず、更新されれば製品のリリースを待たず変わります。正式 ID は指定された版のままです。掲載は利用権限の証明ではありません。
+`sol` / `terra` / `luna` / `astra` は、cache の公開候補（取得から300秒を過ぎたものも含む）にある同系統のうち、数値版が最大のものを、行順に依らず選びます。許可リストがあればその範囲に限ります。例えば `gpt-9-sol` と `gpt-10.1-sol` があれば後者を選びます（実在を示す例ではありません）。新鮮な catalog に該当行がなければその alias を拒否します。cache が未取得・不正のときや、期限切れの cache に該当行がないときは同梱の系統別対応を使い、`sol` は既知の CLI 0.159.0 互換制限も守ります。将来のモデルと CLI の互換性は推測しません。行き先は cache が更新されれば、製品のリリースを待たず変わります。正式 ID は指定された版のままです。掲載は利用権限の証明ではありません。
 
-cache は `fetched_at` の日時と `models[].slug`、`visibility`、`supported_reasoning_levels[].effort`、`default_reasoning_level` の観測済み形式だけを使います。Codex CLI 0.154.0 の実装に合わせ、候補追加・effort 情報には取得から300秒以内の一覧を利用します。既定候補の存在確認は `slug` を使い、picker の visibility や effort metadata の有無には依存しません。通常ファイル、または launcher が child の `CODEX_HOME` に作る正規の `models_cache.json` symlink だけを対象にし、2 MiB・256モデル・ID長128文字まで読み、hidden モデルは追加しません。欠損・破損・非対応形式・空・期限切れでは同梱候補へ戻ります。CLI の版が 0.159.0 以上なら GPT-6.1 Sol も残し、版不明なら除きます。異なるeffortを持つ同一IDの重複もfallback対象です。
+cache は `fetched_at` の日時と `models[].slug`、`visibility`、`supported_reasoning_levels[].effort`、`default_reasoning_level` の観測済み形式だけを使います。Codex CLI 0.154.0 の実装に合わせ、effort 情報と同梱候補の非表示には取得から300秒以内の一覧だけを使います。公開候補の ID は、それを過ぎても一覧に残します。既定候補の存在確認は `slug` を使い、picker の visibility や effort metadata の有無には依存しません。通常ファイル、または launcher が child の `CODEX_HOME` に作る正規の `models_cache.json` symlink だけを対象にし、2 MiB・256モデル・ID長128文字まで読み、hidden モデルは追加しません。欠損・破損・非対応形式・空では同梱候補へ戻ります。CLI の版が 0.159.0 以上なら GPT-6.1 Sol も残し、版不明なら除きます。異なるeffortを持つ同一IDの重複もfallback対象です。
 
 Codex 側で `model_catalog_json` を指定すると起動時にそのファイルが使われ、remote catalog の取得より優先されます。ORRERY の alias 解決は `CODEX_HOME/models_cache.json` を読むため、Codex の有効 catalog と一致するとは限りません。更新しても候補が出ない場合は、有効な override や profile とその内容を確認してください。詳細は [Codex の catalog ガイド](https://learn.chatgpt.com/docs/model-catalogs)を参照してください。
 

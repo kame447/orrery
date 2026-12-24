@@ -73,9 +73,9 @@
         heading.length+note.text.length+comment.length>desktopNoteBytesMax-bytes)return null;
       const h=heading?quoteField(heading):'',q=quoteField(note.text),c=quoteField(comment);
       const label='Note '+(index+1)+':';
-      if(!append('\n'+label+'\n'+(h?'Heading: '+h+'\n':'')+'Quote: '+q+'\nInstruction: '+c+'\n'))return null;
+      if(!append('\n'+label+'\n'+(h?'Heading: '+h+'\n':'')+'Quote: '+q+'\n'+(comment.trim()?'Instruction: '+c+'\n':'')))return null;
       if(inline!==null){
-        inline+=' | '+label+' '+(h?'Heading: '+h+' | ':'')+'Quote: '+q+' | Instruction: '+c;
+        inline+=' | '+label+' '+(h?'Heading: '+h+' | ':'')+'Quote: '+q+(comment.trim()?' | Instruction: '+c:'');
         if(size(inline)+replyBytes+(reply.length?replyMarker.length:0)>4096)inline=null;
       }
     }
@@ -84,35 +84,5 @@
     return {text:lines.join(''),bytes,count:quotes.length,inline};
   }
 
-  function parsePdfNoteAnchor(value,openTarget){
-    const usablePath=path=>typeof path==='string'&&/\.pdf$/i.test(path)&&path.length<=1200&&
-      !/[\\:#?%[\]|\p{Cc}\p{Cf}\p{Cs}]/u.test(path)&&!path.startsWith('~')&&
-      path.split('/').every(part=>part&&part!=='.'&&part!=='..');
-    const pageValue=text=>/^[1-9]\d{0,8}$/u.test(text||'');
-    if(!usablePath(openTarget)||typeof value!=='string'||value.length>2048)return null;
-    const input=value.trim();
-    if(pageValue(input))return {page:Number(input),selection:null};
-    if(/[\p{Cc}\p{Cf}\p{Cs}]/u.test(input))return null;
-    const m=/^\[\[([^#\[\]|]+)#([^\[\]#|]+)(?:\|[^\[\]|]{1,160})?\]\]$/u.exec(input);
-    if(!m||m[1]!==openTarget)return null;
-    const fields=new Map();
-    for(const field of m[2].split('&')){
-      const pair=/^(page|selection)=([^=]+)$/u.exec(field);
-      if(!pair||fields.has(pair[1]))return null;
-      fields.set(pair[1],pair[2]);
-    }
-    const p=fields.get('page');
-    if(!pageValue(p))return null;
-    const page=Number(p),encoded=fields.get('selection');
-    if(encoded===undefined)return {page,selection:null};
-    const selection=encoded.replace(/%2c/gi,',').split(',');
-    if(selection.length!==4||selection.some(item=>!/^(?:0|[1-9]\d{0,8})$/u.test(item)))return null;
-    const offsets=selection.map(Number);
-    if(offsets[0]>offsets[2]||offsets[0]===offsets[2]&&offsets[1]>=offsets[3])return null;
-    // Text-layer offsets cannot prove which PDF supplied the link. Accept the
-    // clipboard format but never store, send, or use offsets as coordinates.
-    return {page,selection:null,selectionOmitted:true};
-  }
-
-  root.OrreryDocumentQuote=Object.freeze({formatQuote,parsePdfNoteAnchor,formatDesktopNoteBundle});
+  root.OrreryDocumentQuote=Object.freeze({formatQuote,formatDesktopNoteBundle});
 })(typeof window==='undefined'?globalThis:window);

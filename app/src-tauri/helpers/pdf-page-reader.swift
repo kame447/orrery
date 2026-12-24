@@ -2,7 +2,8 @@
 //   orrery-pdf-page-reader PAGE          page text in reading order, and `at`: [start, count]
 //                                         runs naming where its visible characters are
 //   orrery-pdf-page-reader PAGE START    the same, from the START-th visible character
-//   orrery-pdf-page-reader PAGE lines    line pieces in reading order with character positions
+//   orrery-pdf-page-reader PAGE lines    line pieces in reading order with character positions,
+//                                         and the page's links
 // Build: swiftc -O pdf-page-reader.swift -o orrery-pdf-page-reader
 // START and a piece's `start` count the non-space characters of PDFKit's own page
 // text, so a selection made on the pieces names the same place for reading aloud.
@@ -14,6 +15,8 @@ let maxInput = 32 * 1024 * 1024
 let maxCharacters = 80_000
 let maxOutput = 512 * 1024
 let scale: CGFloat = 10_000
+let maxLinks = 500
+let maxAddress = 2048
 
 func write(_ value: [String: Any]) -> Bool {
     guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
@@ -285,6 +288,43 @@ func text(_ blocks: [[[Piece]]], from start: Int?) -> (body: String, at: [[Int]]
     return waiting ? nil : (out.trimmingCharacters(in: .whitespacesAndNewlines), runs)
 }
 
+func units(_ box: CGRect, _ screen: Screen) -> [Int]? {
+    let edges = [box.minX / screen.width, box.minY / screen.height,
+                 box.maxX / screen.width, box.maxY / screen.height]
+    guard edges.allSatisfy({ $0.isFinite }) else { return nil }
+    let n = edges.map { Int((min(1, max(0, $0)) * scale).rounded()) }
+    return n[0] < n[2] && n[1] < n[3] ? n : nil
+}
+
+/// Links to web pages and to places in this document. Everything else a PDF can
+/// hold there (files, programs, scripts, other documents) is left out.
+func links(_ doc: PDFDocument, _ page: PDFPage, _ screen: Screen) -> [[String: Any]] {
+    var found: [[String: Any]] = []
+    for note in page.annotations where note.type == "Link" {
+        guard found.count < maxLinks else { break }
+        guard let box = units(screen.rect(note.bounds), screen) else { continue }
+        if let url = (note.action as? PDFActionURL)?.url ?? note.url {
+            let address = url.absoluteString
+            guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
+                  address.utf8.count <= maxAddress else { continue }
+            found.append(["box": box, "url": address])
+        } else if let place = (note.action as? PDFActionGoTo)?.destination ?? note.destination,
+                  let target = place.page, target.document === doc {
+            let index = doc.index(for: target)
+            guard index != NSNotFound else { continue }
+            var top = 0
+            // A destination may leave either coordinate open; then the page's top is meant.
+            let at = place.point, open = CGFloat(kPDFDestinationUnspecifiedValue)
+            if let there = Screen(target), at.x != open, at.y != open, at.x.isFinite, at.y.isFinite {
+                let y = there.rect(CGRect(origin: at, size: .zero)).minY / there.height
+                top = Int((min(1, max(0, y)) * scale).rounded())
+            }
+            found.append(["box": box, "page": index + 1, "y": top])
+        }
+    }
+    return found
+}
+
 func main() {
     let args = CommandLine.arguments.dropFirst().map { $0 }
     func number(_ s: String, _ digits: Int) -> Int? {
@@ -329,7 +369,10 @@ func main() {
                 }
             }
         }
-        if !write(["page": index, "page_count": count, "lines": lines]) {
+        let base: [String: Any] = ["page": index, "page_count": count, "lines": lines]
+        let there = screen.map { links(doc, page, $0) } ?? []
+        // The text matters more than its links when both do not fit.
+        if !write(base.merging(["links": there]) { $1 }), !write(base) {
             fail("output_too_large", page: index, count: count)
         }
         return

@@ -57,7 +57,7 @@ def pdf_edit(cockpit):
         act_state:'wait',history_binding:'bound',transcript_path:'/fixture/one.jsonl'};
       liveRosterAgents=[agent];currentAgents=[agent];
       sessionGroups.get('ReviewFixture').incarnation='b'.repeat(32);
-      window.edit={requests:[],uploads:[],sends:0};
+      window.edit={requests:[],uploads:[],sends:0,agent};
       const prior=window.fetch;
       window.fetch=(input,options)=>{
         const url=new URL(typeof input==='string'?input:input.url,location.href);
@@ -152,32 +152,28 @@ def view_state(js):
     })()""")
 
 
-LAYOUT = """(()=>{const box=e=>{const r=e.getBoundingClientRect();return [r.left,r.width].map(Math.round)};
-  return Object.fromEntries([['roster','.grid > .col.roster'],['orrery','#orrery'],['mail','.grid > .col.mail'],
-    ['thread','.conversation-thread'],['pdf','.conversation-preview']]
-    .map(([name,at])=>[name,box(document.querySelector(at))]))})()"""
-
-
-@pytest.mark.parametrize('width', [1440, 900, 700])
-def test_the_pencil_moves_no_column(pdf_edit, width):
+def test_the_pencil_hides_the_agent_list_and_the_diagram_and_gives_them_back(pdf_edit):
     js, wait, client, drag, at = pdf_edit
-    shown = "!document.querySelector('.conversation-pdf-edit').hidden"
+    widths = ("['.col.roster','.col.term','.col.mail'].map(at=>"
+              "Math.round(document.querySelector('.grid '+at).getBoundingClientRect().width))")
     pencil = "document.querySelector('.conversation-preview-add-pdf-note').click()"
-    client.call('Emulation.setDeviceMetricsOverride', width=width, height=900, deviceScaleFactor=1, mobile=False)
-    # The diagram takes the new window's width a moment later.
-    wait("document.querySelector('#orrery').clientWidth===document.querySelector('#orrery').parentElement.clientWidth")
-    assert js(shown)
-    notes = js(LAYOUT)
-    if width == 1440:
-        assert notes['roster'][1] > 0 and notes['mail'][1] > 0
+    client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
+    notes = js(widths)
+    assert notes[0] == notes[2] == 0 and notes[1] > 0
     js(pencil)
-    assert not js(shown) and js(LAYOUT) == notes
+    assert min(js(widths)) > 0
     js(pencil)
-    assert js(shown) and js(LAYOUT) == notes
+    assert js(widths) == notes
 
 
 def test_select_text_comment_above_it_and_send_twice_without_losing_the_page(pdf_edit):
     js, wait, client, drag, at = pdf_edit
+    layout = js("""(() => {
+      const chat=document.querySelector('.conversation-panel:not([hidden]) .conversation-thread').getBoundingClientRect();
+      const pdf=document.querySelector('.conversation-preview').getBoundingClientRect();
+      return pdf.width/chat.width;
+    })()""")
+    assert 1.8 < layout < 2.2
     js("document.querySelector('[aria-label=\"Zoom in\"]').click();"
        "document.querySelector('.conversation-pdf-region-scroll').scrollTop=60")
     # The end of the left column continues at the top of the right one.
@@ -252,6 +248,38 @@ def test_numbered_notes_stay_on_the_page_and_open_to_edit_or_remove(pdf_edit):
     assert js(tags) == [] and js("document.querySelectorAll('.conversation-pdf-region-highlight').length") == 0
 
 
+@pytest.mark.parametrize('reopened', [False, True])
+def test_a_chip_opens_its_note_on_the_page_while_the_pages_are_closed(pdf_edit, reopened):
+    js, wait, client, drag, at = pdf_edit
+    pencil = "document.querySelector('.conversation-preview-add-pdf-note')"
+    chip = "document.querySelectorAll('.conversation-reply-chip')[1]"
+    short = "document.querySelectorAll('.conversation-reply-note-chip').length===2"
+    for i, page in enumerate((1, 2)):
+        js(f"document.querySelector('.conversation-pdf-region-scroll').scrollTop=document.querySelector('[data-page=\"{page}\"]').offsetTop")
+        wait(f"document.querySelector('[data-page=\"{page}\"] img').naturalWidth===" + str(WIDTH))
+        drag(page, (800, 1700), (4700, 1700))
+        wait(f"!{EDITOR}.hidden")
+        add_note(js, wait, f'指示{i + 1}', i + 1)
+    if reopened:   # The same PDF opened again, its pages not opened yet.
+        js("document.querySelector('.conversation-preview-close').click()")
+        # Without the PDF the note opens above the reply box, as before.
+        js(f"{chip}.click()")
+        wait(f"!({short})")
+        js(f"{chip}.click()")
+        wait(short)
+        js("document.querySelector('.conversation-files .conversation-file').click()")
+        wait(f"{pencil}!==null")
+    else:
+        js(f"{pencil}.click()")
+    assert js("document.querySelector('.conversation-pdf-edit').hidden") is True
+    js(f"{chip}.click()")
+    wait(f"{EDITOR}&&!{EDITOR}.hidden&&{EDITOR}.style.visibility==='visible'")
+    assert js(f"[{EDITOR}.querySelector('textarea').value,{short},{pencil}.getAttribute('aria-pressed')]") == ['指示2', True, 'true']
+    js(f"{EDITOR}.querySelector('textarea').value='直した指示'")
+    js(f"{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
+    assert [note[2] for note in notes_in(send(js, wait, 1))] == ['指示1', '直した指示']
+
+
 def test_a_selection_across_columns_is_quoted_and_read_in_reading_order(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     js("document.querySelector('[data-page=\"1\"]').parentElement.style.width='50%'")
@@ -277,6 +305,49 @@ def test_one_hundred_and_twenty_text_notes_are_sent_together_and_leave_nothing_b
     assert [(quote, comment) for _, quote, comment in sent] == expected
     assert view_state(js)['open'] and view_state(js)['frame']
     assert js(NOTES) == 0
+
+
+def test_the_257th_note_is_refused_and_nothing_written_is_lost(pdf_edit):
+    js, wait, client, drag, at = pdf_edit
+    js("""(() => {const real=readerReply;
+      readerReply=Object.create(real,{add:{value:(value,...rest)=>{window.staged=value;return real.add(value,...rest);}}});})()""")
+    drag(1, (800, 900), (4700, 900))
+    wait(f"!{EDITOR}.hidden")
+    add_note(js, wait, '指示 1', 1)
+    # The next ones go straight to the reply box: selecting each on the page would take half a minute.
+    assert js("""(() => {for(let i=2;i<=256;i++)
+      if(readerReply.add({...staged,text:'引用 '+i,comment:'指示 '+i},()=>{},{append:true})!==true)return i;})()""") is None
+    draft = '[readerReply.version,JSON.stringify(readerReply.document)]'
+    before = js(draft)
+    drag(1, (800, 1300), (4700, 1300))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{EDITOR}.querySelector('textarea').value='指示 257';{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
+    wait("toastEl.textContent==='Select up to 256 document notes.'")
+    assert js(draft) == before and js(NOTES) == 256
+    assert js(f"!{EDITOR}.hidden&&{EDITOR}.querySelector('textarea').value") == '指示 257'
+
+
+@pytest.mark.parametrize('replaced', ['saved-file', 'open-pdf'])
+def test_a_note_is_not_sent_once_its_pdf_was_replaced(pdf_edit, replaced):
+    js, wait, client, drag, at = pdf_edit
+    drag(1, (800, 900), (4700, 900))
+    wait(f"!{EDITOR}.hidden")
+    add_note(js, wait, 'ここを直す', 1)
+    wait('!promptSendBtn.disabled && !document.hidden')
+    if replaced == 'saved-file':
+        js("""(() => {const s=OrreryConversationSource.Source.prototype,ask=s.pathRequest;window.putBack=()=>{s.pathRequest=ask;};
+          s.pathRequest=async(path,body)=>body.pdf_version?{ok:false}:ask(path,body);})()""")
+        told = 'The PDF version or original terminal could not be verified. Draft kept.'
+    else:
+        js("""(() => {const src=edit.frame.getAttribute('src');window.putBack=()=>{edit.frame.setAttribute('src',src);};
+          edit.frame.setAttribute('src',src.replace('m'.repeat(32),'x'.repeat(32)));})()""")
+        told = 'Reference belongs to ReviewFixture'
+    js('promptSendBtn.click()')
+    wait(f'!promptBusy&&toastEl.textContent.includes({json.dumps(told)})')
+    assert js("edit.sends===0&&!packets.some(packet=>packet.type==='submit-prompt')")
+    assert js('readerReply.document.quotes.map(note=>note.comment)') == ['ここを直す']
+    js('putBack()')
+    assert [comment for *_, comment in notes_in(send(js, wait, 1))] == ['ここを直す']
 
 
 def test_an_unfinished_comment_survives_a_hidden_window(pdf_edit):
@@ -358,3 +429,49 @@ def test_a_typed_page_shows_when_the_page_count_is_unknown(pdf_edit):
     js("editPages=pages;document.querySelector('.conversation-preview-add-pdf-note').click();"
        "document.querySelector('.conversation-preview-add-pdf-note').click()")
     wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"1\"] img')?.naturalWidth>0")
+
+
+def test_reading_goes_on_behind_another_window_and_ends_with_the_reader(pdf_edit):
+    """The voice is a stand-in; the app test covers the native one."""
+    js, wait, client, drag, at = pdf_edit
+    js("""(() => {
+      edit.reads=[];
+      const lease={current:()=>true,createPlayer:rate=>({newRun(){},listen(){},release(){},resume(){},stop(){},
+          complete(){edit.completed=true;},
+          state:()=>({clip:null,time:0,paused:false,waiting:true,rate,ended:false,made:true,complete:false,
+            first:null,last:null,buffered:[]})}),
+        readDocument:options=>new Promise(resolve=>{
+          edit.reads.push(options.start);edit.signal=options.signal;options.onPreparing({page:options.start.page,pageCount:3});
+          options.signal.addEventListener('abort',()=>resolve({status:'stopped'}));})};
+      Object.defineProperty(paperReaderSpeech,'ready',{configurable:true,value:true});
+      paperReaderSpeech.prepareRecorded=async()=>({preview:{ok:true,kind:'pdf',mime:'application/pdf',media:'m'.repeat(32),label:'paper.pdf'}});
+      paperReaderSpeech.openView=async()=>true;paperReaderSpeech.leaseForView=()=>lease;
+      document.querySelector('.conversation-preview-close').click();
+      document.querySelector('.conversation-files .conversation-file').click();
+    })()""")
+    read = "document.querySelector('.conversation-preview-pdf-speech')"
+    # The state is told in the playback bar, not above the preview.
+    status = "document.querySelector('[aria-label=\"PDF reading\"] [role=status]').textContent"
+    wait(f"{read}!==null")
+    js(f"{read}.click()")
+    wait("edit.reads.length===1")
+    assert js("edit.reads[0]") == dict(page=1) and js(status) == 'Preparing page 1…'
+    js("""window.cover=value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});
+      document.dispatchEvent(new Event('visibilitychange'));};cover(true)""")
+    assert js("edit.signal.aborted") is False
+    js("cover(false)")
+    # The same key closes the reading and the pages it opened. With the pages open for
+    # notes, a selection says where to start again.
+    js(f"{read}.click()")
+    assert js("edit.signal.aborted&&document.querySelector('.conversation-pdf-edit').hidden") is True
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth>0")
+    drag(1, (5200, 900), (9400, 900))
+    wait(f"!{EDITOR}.hidden")
+    js(f"{read}.click()")
+    wait("edit.reads.length===2")
+    first_right = page_text(1)[20]
+    assert js("edit.reads[1]") == dict(page=1, at=first_right['start'], text=first_right['text'])
+    js("conversationView.close()")
+    assert js("edit.signal.aborted") is True

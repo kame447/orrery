@@ -18,37 +18,6 @@ Its file mode is `0600`. The installer writes supported settings into the servic
 
 On macOS, `~/.agentstack/dashboard/agentctl.sh restart` also renders the selected mode/config into the dashboard plist and reinstalls the job through the same path as `start`, even when settings are unchanged. The supervised-background restart procedure is unchanged.
 
-## Explicit fresh settings (cutover preparation)
-
-This is separate from legacy DB/project settings. Follow the [fresh guide](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.en.md) for ordering and human steps. Keep the default mode and never invent values to enable it.
-
-| Setting | Explicit fresh use |
-|---|---|
-| `AGENTSTACK_RUNTIME_MODE=fresh` | Pin only the launched process to fresh |
-| `AGENTSTACK_FRESH_CLIENT_CONTEXT` | Exact protected context returned by prepare; do not combine with old `AGENTSTACK_CLIENT_CONFIG`/`AGENTSTACK_GLOBAL_SERVER_CONFIG` |
-| `AGENTSTACK_HOME` / `AGENTSTACK_PYTHON` | Matching installation and approved interpreter able to use its Mail module |
-| `AGENTSTACK_FRESH_DASHBOARD_SOCKET` | Prepared and verified private tmux socket for dashboard automatic children |
-| `AGENTSTACK_SPAWN_ROOTS` / `AGENTSTACK_SPAWN_DIRS` | Allowed work folders; use existing explicit managed-manifest/provider-binary settings |
-
-Cockpit uses the same host/UID/context, a health-derived `ORRERY_FRESH_MAIL_INSTANCE_ID` and fixed `ORRERY_DASHBOARD_URL`. The dashboard's private host IPC must be ready first; no new daemon is created. With prepared context/socket references explicitly selected, the installer saves the same config/I and paths to env.sh, the manifest and dashboard services, preserving that selection on ordinary updates. The watcher removes the client-context key and uses the same config. Mail runs the fresh CLI through the existing owned runner/lock. This does not create a root, register owners, migrate credentials or approve hook trust. The selected Python must already provide the matching Mail module. Default keep requires both ownership and health; explicitly updating fresh Mail requires a normal owned stop before rerunning --update-mail. Real-environment normal-startup acceptance is separate. Use the [shutdown/recovery steps](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.en.md#8-recover-by-procedure-after-a-failure) for restarts and DB recovery.
-
-### Save prepared fresh references for normal startup
-
-Use the same Python/installation/context/socket already verified in the [fresh guide](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/fresh-global-update.en.md). Read the dry run from the source checkout; after the attended installation decision, remove only `--dry-run` from the same arguments. This does not register owners, migrate credentials or approve trust. Ordinary updates retain the saved selection. Stop/restart Mail and dashboard through `agentstack-mailctl`/`dashboard/agentctl.sh` in the same installation. Explicitly updating running fresh Mail requires its normal owned stop first.
-
-```sh
-orrery_source='/absolute/path/to/orrery-telemetry-source'
-orrery_python='/absolute/path/to/approved/python-with-matching-mail'
-orrery_install='/absolute/path/to/matching/orrery-install'
-orrery_context='/absolute/path/to/prepared/context.json'
-orrery_socket='/absolute/path/to/verified-private-tmux.sock'
-env AGENTSTACK_RUNTIME_MODE=fresh AGENTSTACK_CLIENT_CONFIG= AGENTSTACK_GLOBAL_SERVER_CONFIG= \
-  AGENTSTACK_HOME="$orrery_install" AGENTSTACK_PYTHON="$orrery_python" \
-  AGENTSTACK_FRESH_CLIENT_CONTEXT="$orrery_context" \
-  AGENTSTACK_FRESH_DASHBOARD_SOCKET="$orrery_socket" \
-  "$orrery_source/scripts/install.sh" --dry-run
-```
-
 ## Dashboard service logs and restarts
 
 | Environment variable | Default | Purpose |
@@ -86,7 +55,7 @@ The installer saves and preserves these values across routine updates. Under lau
 | `AGENTSTACK_PORTRAITS_DIR` | unset | Private PNG overlay directory |
 | `AGENTSTACK_CUSTOM_PORTRAITS` | unset | Agent-name → portrait-key JSON |
 | `AGENTSTACK_SPAWN_SCRIPT` | `$AGENTSTACK_HOOKS_DIR/spawn_child.sh` | NEW AGENT launcher |
-| `AGENTSTACK_SPAWN_DIRS` | `[project key, "~"]` (`~` in fresh mode) | `:`-separated spawn-directory presets |
+| `AGENTSTACK_SPAWN_DIRS` | `[project key, "~"]` | `:`-separated spawn-directory presets |
 | `AGENTSTACK_SPAWN_ROOTS` | `$HOME` | `:`-separated roots allowed for directory typeahead |
 | `AGENTSTACK_CLAUDE_MODELS` | unset | `,`-separated explicit dashboard Claude model override |
 | `AGENTSTACK_CODEX_MODELS` | `unset` | `,`-separated dashboard Codex model allowlist |
@@ -121,7 +90,7 @@ Origins cannot contain a path, credentials, query, fragment or wildcard. The ins
 
 The dashboard never infers trusted authorities from `AGENTSTACK_BIND_HOST=0.0.0.0`, network interfaces, `Forwarded` or `X-Forwarded-*`. If a proxy terminates HTTPS, explicitly configure the HTTPS origin and make its upstream `Host` and the browser's `Origin` correspond to that same origin. A POST cannot use a different Host's origin even when that origin is separately allowed.
 
-This is not authentication. The dashboard has no login, and anyone able to send an allowed Host can use its controls. Keep access within a trusted LAN / VPN. Isolated global mode retains its capability authentication and public static resource rules.
+This is not authentication. The dashboard has no login, and anyone able to send an allowed Host can use its controls. Keep access within a trusted LAN / VPN.
 
 ## Without a project key (mainly legacy `project scope`)
 
@@ -270,7 +239,7 @@ Before cutover, finish work or release active reservations. Older relative reser
 | `AGENTSTACK_CODEX_BIN` | `codex` resolved in the operator's shell at install time that answers `--version` (under WSL, a Windows install under `/mnt/<drive>/` is skipped; `--codex-bin` to override) | Codex CLI. The dashboard runs under launchd / systemd with the minimal PATH, so a codex under nvm / nodebrew / `~/.npm-global` is reachable only through this value |
 | `AGENTSTACK_CODEX_MODEL` | launcher / bootstrap default | Codex registration model |
 | `AGENTSTACK_CODEX_SANDBOX` | `workspace-write` | Sandbox for `agent-start-codex` and standalone Codex. The legacy dashboard route selects between `workspace-write` and `danger-full-access`. The legacy `agent-start-codex` launcher also supports `read-only`. Parented children use `AGENTSTACK_CHILD_SANDBOX` |
-| `AGENTSTACK_CODEX_APPROVAL` | `on-request` | `--ask-for-approval` for `agent-start-codex` and Codex in explicit fresh mode. Legacy child launches and resumes use `AGENTSTACK_CODEX_CHILD_APPROVAL` |
+| `AGENTSTACK_CODEX_APPROVAL` | `on-request` | `--ask-for-approval` for `agent-start-codex`. Legacy child launches and resumes use `AGENTSTACK_CODEX_CHILD_APPROVAL` |
 | `AGENTSTACK_VAULT` | unset | Additional writable `--add-dir` passed to Codex |
 | `AGENTSTACK_MCP_URL` | `http://127.0.0.1:18765/mcp` | Registration / hook endpoint |
 | `AGENTSTACK_CONTACT_POLICY` | `open` | Contact policy after registration. Set to `skip` for the server default |
@@ -284,7 +253,7 @@ The legacy launchers (`agent-start`, `agent-start-codex`, `agent-start-gemini`) 
 
 The canonical `AGENTSTACK_TCC_DIRS` syntax is colon-separated so paths may contain spaces. Legacy whitespace-separated values without a colon are also interpreted for compatibility.
 
-To enable Full Access for legacy standalone Codex, set `export AGENTSTACK_CODEX_SANDBOX=danger-full-access` in the installed `~/.agentstack/env.sh`. A normal reinstall preserves the setting, and legacy standalone launches and resumes use `never` for approval in this mode. To enable Full Access for standalone Codex in explicit fresh mode, pass `AGENTSTACK_CODEX_SANDBOX=danger-full-access` in the launch process environment. Explicit fresh mode uses `AGENTSTACK_CODEX_APPROVAL`, which defaults to `on-request`. In Full Access mode, Codex can write and delete files wherever the OS permits and run `git push` to authenticated remotes.
+To enable Full Access for legacy standalone Codex, set `export AGENTSTACK_CODEX_SANDBOX=danger-full-access` in the installed `~/.agentstack/env.sh`. A normal reinstall preserves the setting, and legacy standalone launches and resumes use `never` for approval in this mode. In Full Access mode, Codex can write and delete files wherever the OS permits and run `git push` to authenticated remotes.
 
 `AGENTSTACK_RESERVED_IDENTITY`, proxy-token paths, child tokens, and similar values are internal values set per session by the spawner. Do not set them manually for a top-level launcher.
 
@@ -311,7 +280,7 @@ These variables change `spawn_child.sh` and `agentstack-preregister-child` behav
 | `AGENTSTACK_CHILD_RESUME_RETENTION_DAYS` | `30` | Days to retain resume state / credentials for normally completed Claude / Codex children. Persist with installer `--child-resume-retention-days DAYS`; `0` restores full deletion during cleanup |
 | `AGENTSTACK_WSL_ANCHOR` | `1` | WSL with the legacy dashboard. Holds a hidden `wsl.exe` while an agent runs or starts, or while the dashboard is visible. Releases after 60 idle seconds. Windows configuration is read-only. Set to `0` to disable. Persist with installer `--no-wsl-anchor` / `--wsl-anchor` |
 
-The child sandbox setting applies when a new process starts, including on supported resumes. Legacy launches check `AGENTSTACK_CHILD_SANDBOX` in the environment first, then the saved value in the installed `env.sh`, then the default `off`. Parented Codex in explicit fresh mode reads `AGENTSTACK_CHILD_SANDBOX` from the launch process environment and defaults to `off`. With `off`, commands run with the OS user's permissions. Mail registration, file reservation checks, and provider approval rules still apply.
+The child sandbox setting applies when a new process starts, including on supported resumes. Legacy launches check `AGENTSTACK_CHILD_SANDBOX` in the environment first, then the saved value in the installed `env.sh`, then the default `off`. With `off`, commands run with the OS user's permissions. Mail registration, file reservation checks, and provider approval rules still apply.
 
 | Provider | `off` (default) | `on` |
 | --- | --- | --- |
@@ -321,7 +290,7 @@ The child sandbox setting applies when a new process starts, including on suppor
 | dsh | Ignores `AGENTSTACK_CHILD_SANDBOX`; defaults to `workspace-write` | Ignores `AGENTSTACK_CHILD_SANDBOX`; defaults to `workspace-write` |
 | Hermes | Uses the local terminal backend | Uses the backend configured in Hermes. Isolation requires a backend such as Docker |
 
-Legacy parented Codex launches and resumes use `AGENTSTACK_CODEX_CHILD_APPROVAL` with either sandbox setting. Parented Codex in explicit fresh mode uses `AGENTSTACK_CODEX_APPROVAL` from the launch process environment. [Approval by launch and resume route](launchers.md#codex-specific-startup)
+Legacy parented Codex launches and resumes use `AGENTSTACK_CODEX_CHILD_APPROVAL` with either sandbox setting. [Approval by launch and resume route](launchers.md#codex-specific-startup)
 
 With `workspace-write`, legacy Codex children receive additional writable roots that exist on disk, including the project, `AGENTSTACK_SPAWN_DIRS` / `AGENTSTACK_SPAWN_ROOTS`, install directory, `AGENTSTACK_WORKTREE_ROOT`, `~/.claude`, `~/.codex`, child-specific `CODEX_HOME`, and `AGENTSTACK_CODEX_ADD_DIRS`. Set these dashboard service values through the installer. The config overlay applies through `spawn_child.sh` on macOS and Linux, including WSL2.
 
@@ -335,7 +304,7 @@ If you routinely watch children from the dashboard, set `AGENTSTACK_AUTO_OPEN_CH
 
 To stop automatic opening, pass `AGENTSTACK_AUTO_OPEN_CHILD=0 ./scripts/install.sh ...` to the installer. It persists the setting in `env.sh`, the Dashboard service and install-state, and preserves it on reinstall. Older installs without the setting get `1`, so their behavior does not change; an explicit `0` / `1` overrides the saved value. `AGENTSTACK_FOCUS_CHILD=1` applies only while automatic opening is enabled. For direct shell launches, export the same variable in the launching shell. The setting is handed to newly spawned child sessions and resumed Claude / Codex sessions, so their children use the same policy. This does not add OS-terminal automatic opening to the separate Gemini launcher.
 
-The child model comes from the spawner's single model catalog and normalization function. For Claude, omitted / `opus` / `sonnet` / `haiku` / `fable` resolve to the model the local Claude Code model catalog names as current for that family (its single `main` row; the bundled table in `dashboard/claude_models.py` when the catalog is missing or unreadable, has no single row for the family, needs a newer Claude Code than the one the child runs, or is stale and names an older generation than the table; currently `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`). Versioned aliases such as `sonnet-5-5`, `sonnet-5` and `opus-5-5` pin a generation. For Codex, omission uses the configured default, or the built-in CLI and catalog policy when unset; family aliases follow eligible fresh catalog entries (see [Codex model catalog](#codex-model-catalog)). Use a formal ID such as `gpt-6-sol` to pin the prior generation. Explicit legacy `claude-opus-5`, `claude-opus-4-8`, `claude-sonnet-4-6`, and `gpt-5.5` remain valid. Generic `opus[1m]` / `sonnet[1m]` are normalized to known legacy 1M models.
+The child model comes from the spawner's single model catalog and normalization function. For Claude, omitted / `opus` / `sonnet` / `haiku` / `fable` resolve to the model the local Claude Code model catalog names as current for that family (its alias target in `provider_alias_targets`, or its single `main` row without one; the bundled table in `dashboard/claude_models.py` when the catalog is missing or unreadable, names no single model for the family, needs a newer Claude Code than the one the child runs, or is stale and names an older generation than the table; currently `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`). Versioned aliases such as `sonnet-5-5`, `sonnet-5` and `opus-5-5` pin a generation. For Codex, omission uses the configured default, or the built-in CLI and catalog policy when unset; family aliases follow the latest version listed in the catalog (see [Codex model catalog](#codex-model-catalog)). Use a formal ID such as `gpt-6-sol` to pin the prior generation. Explicit legacy `claude-opus-5`, `claude-opus-4-8`, `claude-sonnet-4-6`, and `gpt-5.5` remain valid. Generic `opus[1m]` / `sonnet[1m]` are normalized to known legacy 1M models.
 
 Codex reasoning effort comes from `--effort` and is passed into the child session as `AGENTSTACK_CODEX_MODEL` and `AGENTSTACK_CODEX_EFFORT`. The default is `xhigh` when supported, the model default otherwise, or the CLI default when metadata is unavailable. Codex CLI validates compatibility of explicitly requested efforts. These values are set by the spawner, so exporting them manually does not change top-level launcher behavior.
 
@@ -425,7 +394,7 @@ Running the installer with environment variables `AGENTSTACK_SPAWN_DIRS` / `AGEN
 
 ## Claude model catalog
 
-`NEW AGENT` uses an explicit `AGENTSTACK_CLAUDE_MODELS` allow-list when configured. Otherwise it keeps the bundled candidates and adds models from Claude Code's fresh local catalog, without reordering or removing the bundled entries. Missing, expired, unknown-schema or malformed caches leave the bundled candidates intact.
+`NEW AGENT` uses an explicit `AGENTSTACK_CLAUDE_MODELS` allow-list when configured. Otherwise it lists the models in Claude Code’s fresh local catalog first, in catalog order, and keeps the bundled candidates after them. Bundled candidates that the catalog marks deprecated or disabled move into the fold instead of disappearing. Missing, expired, unknown-schema or malformed caches leave the bundled candidates intact.
 
 Discovery reads fresh v2 / `surface=cc` entries under `CLAUDE_CONFIG_DIR/cache/model-catalog`, or `~/.claude/cache/model-catalog/` when that variable is unset or empty. It selects the valid file with the newest fetch time without merging account files. It does not verify whether that cache belongs to the currently logged-in account. `CLAUDE_CONFIG_DIR` is only a read-only discovery input here: this feature does not persist it, change installer hook/skill locations, or switch the profile used by children. Supporting a different installed Claude profile is a separate concern.
 
@@ -458,15 +427,15 @@ AGENTSTACK_CODEX_MODELS="gpt-6.1-sol,gpt-6-luna" ./scripts/install.sh
 
 An explicit override is a strict allowlist with precedence over cache discovery. Empty entries, surrounding whitespace and duplicates are removed. Invalid IDs keep the Codex tab visible with a configuration error and block launch; they never silently select another provider or fall back to bundled candidates. Persistence uses the existing installer path; shell exports do not reach a running service.
 
-**With no configured default, omission prefers `gpt-6.1-sol` when the selected CLI is 0.159.0 or later; older versions start from `gpt-6-sol`, and unknown versions use fresh catalog evidence for that initial decision.** If that default is absent from the selected `CODEX_HOME` cache, choose the next cached candidate in this fixed order: `gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna`. A CLI older than 0.159.0 never moves up to GPT-6.1 Sol. This is product preference, independent of cache or allowlist order. Expired caches can also lower the default: choosing a lower model from an older list is preferable to stopping the child on its first request to an unavailable higher model. Adding candidates and using effort metadata still require a cache fetched within 300 seconds. Missing, corrupt, unreadable or future-dated caches, and snapshots without a next candidate, preserve the existing CLI-based default.
+**With no configured default and no allowlist, a launch without a model uses the first publicly listed model in the cache (by its `priority`).** This applies when the selected CLI is 0.159.0 or later or its version cannot be read, even with an expired cache. When no model is listed, the CLI is older, or an allowlist is set, the default starts from `gpt-6.1-sol` with CLI 0.159.0 or later and from `gpt-6-sol` otherwise (fresh catalog evidence decides when the version is unknown). If that ID is absent from the cache, the next cached candidate is used in this order: `gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna`. An older CLI never moves up to GPT-6.1 Sol. Without a usable cache or a next candidate, the default chosen from the CLI version stays. The API fields are under [`GET /api/spawn-names`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.en.md#get-apispawn-names).
 
 A changed default is reported with both model IDs and the reason in spawn output and logs, API `model_note`, and NEW AGENT's model section. A stale-cache fallback also reports `fetched_at` and asks the user to start `codex` once to refresh the list. Doctor uses the same decision for its note. Explicit formal IDs such as `gpt-6.1-sol` or `gpt-6-sol` are passed through even when absent from the cache. If the allowlist excludes the resolved default, the UI requires an explicit model selection and the API rejects an omitted model. For family aliases and configuration, see below. Use a formal ID to pin a generation. Formal `gpt-*` IDs, including `gpt-6` and `gpt-5.6`, are never rewritten as aliases.
 
 Set defaults during installation, for example `AGENTSTACK_CODEX_DEFAULT_MODEL=terra AGENTSTACK_CODEX_DEFAULT_EFFORT=high ./scripts/install.sh`. They persist in `env.sh` and the service. Installer precedence is the current environment, then the previous `env.sh`, then the existing built-in policy. Explicit `--model` and `--effort` override these defaults independently. An empty setting leaves the existing default policy in effect; unknown-model effort remains omitted when no policy exists. The installer rejects invalid values during preflight; invalid values later written into env.sh fail when used.
 
-`sol`, `terra`, `luna`, and `astra` select the highest numeric version of that family in the fresh (at most 300 seconds old), listed catalog entries with valid effort metadata, independent of row order; an allowlist restricts these candidates. For example a catalog containing `gpt-9-sol` and `gpt-10.1-sol` selects the latter. This is an illustration, not a claim that those models exist. A fresh catalog without an eligible family entry rejects that alias; a missing, invalid or expired catalog uses the bundled family mapping; `sol` retains the known 0.159.0 CLI compatibility guard. The guard does not predict compatibility of future model versions. Expired, invalid or missing catalogs cannot advance an alias. A refreshed catalog can change an alias without an Orrery release. Full model IDs pin the requested version and remain unchanged. Neither catalog presence nor this selection proves account authorization.
+`sol`, `terra`, `luna`, and `astra` select the highest numeric version of that family among the publicly listed cache entries, including those fetched more than 300 seconds ago, independent of row order; an allowlist restricts these candidates. For example a catalog containing `gpt-9-sol` and `gpt-10.1-sol` selects the latter. This is an illustration, not a claim that those models exist. A fresh catalog without an eligible family entry rejects that alias; a missing or invalid cache, or an expired one without that family, uses the bundled family mapping; `sol` retains the known 0.159.0 CLI compatibility guard. The guard does not predict compatibility of future model versions. A refreshed cache can change an alias without an Orrery release. Full model IDs pin the requested version and remain unchanged. Neither catalog presence nor this selection proves account authorization.
 
-The reader uses the observed `fetched_at` timestamp and `models[].slug`, `visibility`, `supported_reasoning_levels[].effort`, and `default_reasoning_level` schema. Its 300-second lifetime for candidate additions and effort metadata matches Codex CLI 0.154.0. Default candidate presence uses `slug`, independently of picker visibility or effort metadata availability. Reads accept regular files or the canonical `models_cache.json` symlink that the launcher creates in a child `CODEX_HOME`, and remain bounded to 2 MiB, 256 models and 128-character IDs; hidden models are not added. Missing, corrupt, unsupported, empty or expired caches fall back to bundled candidates; GPT-6.1 Sol remains included with a known CLI 0.159.0+, otherwise it is omitted. Conflicting duplicate effort metadata also invalidates the snapshot.
+The reader uses the observed `fetched_at` timestamp and `models[].slug`, `visibility`, `supported_reasoning_levels[].effort`, and `default_reasoning_level` schema. Effort metadata and hiding bundled candidates need a list fetched within 300 seconds, which matches Codex CLI 0.154.0. Publicly listed IDs stay on the menu after that. Default candidate presence uses `slug`, independently of picker visibility or effort metadata availability. Reads accept regular files or the canonical `models_cache.json` symlink that the launcher creates in a child `CODEX_HOME`, and remain bounded to 2 MiB, 256 models and 128-character IDs; hidden models are not added. Missing, corrupt, unsupported or empty caches fall back to bundled candidates; GPT-6.1 Sol remains included with a known CLI 0.159.0+, otherwise it is omitted. Conflicting duplicate effort metadata also invalidates the snapshot.
 
 Codex can load a local catalog via `model_catalog_json`, which takes precedence over remote catalog fetching. ORRERY resolves aliases from `CODEX_HOME/models_cache.json`, so its view can differ from Codex's effective catalog. If a model remains missing after an update, inspect the effective override or profile and its contents. See the [Codex catalog guide](https://learn.chatgpt.com/docs/model-catalogs).
 

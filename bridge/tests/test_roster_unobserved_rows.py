@@ -57,7 +57,6 @@ function refreshAgentActionDisplay(){}
 function renderRoster(){currentAgents=liveRosterAgents;}
 function finishAgentExits(){}
 function maybeFinishPermissionRestart(){}
-let lastAgentsETag='';
 let answer=null;
 async function fetch(){
   return {ok:true,headers:{get(){return null;}},async json(){return JSON.parse(JSON.stringify(answer));}};
@@ -102,24 +101,20 @@ def _poll(answer: dict) -> str:
     return f"answer={json.dumps(answer)};await pollAgents();"
 
 
-def test_live_roster_304_preserves_the_ui_and_reapplies_data_on_a_local_change():
+def test_an_unchanged_live_roster_preserves_the_ui_and_reapplies_data_on_a_local_change():
     out = run(f"""
       const asked=[],boots=[];
       let renders=0,ready=0,status=200;
-      const tag='W/"fixture"';
       const raw=JSON.stringify({{agents:[{json.dumps(ORIGINAL)}]}});
       noteBackendBoot=id=>boots.push(id);
       noteStartupAgentsReady=()=>ready++;
       renderRoster=()=>{{renders++;currentAgents=liveRosterAgents;}};
       fetch=async(url,options)=>{{
-        asked.push([url,options.headers?.['X-Orrery-Live-ETag']||null,
-          options.headers?.['If-None-Match']||null]);
-        return {{ok:status===200,status,headers:{{get:key=>key==='ETag'?tag:'boot-a'}},
-          async text(){{if(status===304)throw Error('304 has no body');return raw;}},
-          async json(){{if(status===304)throw Error('304 has no body');return {{error:'busy'}};}}}};
+        asked.push([url,options]);
+        return {{ok:status===200,status,headers:{{get:()=>'boot-a'}},
+          async text(){{return raw;}},async json(){{return {{error:'busy'}};}}}};
       }};
       await pollAgents();
-      status=304;
       await pollAgents();
       out.stable={{renders,ready,names:currentAgents.map(row=>row.name),dot:agentDot.className}};
       needOnly=true;
@@ -137,42 +132,28 @@ def test_live_roster_304_preserves_the_ui_and_reapplies_data_on_a_local_change()
         "stable": {"renders": 1, "ready": 2, "names": ["FixtureBot"], "dot": "dot open"},
         "localChange": {"renders": 2, "ready": 3, "names": ["FixtureBot"]},
         "failure": {"tag": "dashboard slow", "names": ["FixtureBot"]},
-        "asked": [
-            ["/telemetry/agents?scope=live", "1", validator]
-            for validator in (None, 'W/"fixture"', 'W/"fixture"', 'W/"fixture"', None)
-        ],
+        "asked": [["/telemetry/agents?scope=live", {"cache": "no-store"}]] * 5,
         "boots": ["boot-a"] * 5,
     }
 
 
-@pytest.mark.parametrize("observation", ["missing", "304-only", "active", "completed"])
+@pytest.mark.parametrize("observation", ["missing", "unchanged", "active", "completed"])
 def test_shared_restart_deadline_runs_without_a_new_roster(observation):
     out = run(f"""
       const observation={json.dumps(observation)};
-      let tag='W/"initial"',progress;
-      const statuses=[];
-      fetch=async(_url,options)=>{{
-        const unchanged=options.headers['If-None-Match']===tag;
-        const status=unchanged?304:200;
-        statuses.push(status);
-        return {{ok:!unchanged,status,headers:{{get:key=>key==='ETag'?tag:null}},
-          async text(){{
-            if(unchanged)throw Error('304 has no body');
-            const row={{...{json.dumps(ORIGINAL)},ctx_used:now>=45000&&observation!=='304-only'?21:20}};
-            return JSON.stringify({{agents:[row],session_actions:progress}});
-          }}}};
-      }};
+      let progress;
+      fetch=async()=>({{ok:true,status:200,headers:{{get(){{return null;}}}},
+        async text(){{
+          const row={{...{json.dumps(ORIGINAL)},ctx_used:now>=45000&&observation!=='unchanged'?21:20}};
+          return JSON.stringify({{agents:[row],session_actions:progress}});
+        }}}});
       await pollAgents();
       advance(1000);
       beginSharedPermissionRestart('FixtureBot','operation-1');
       advance(45000);
-      if(observation!=='304-only')tag='W/"observed"';
       await pollAgents();
       advance(238000);
-      if(observation==='active'){{
-        progress={{active:{{FixtureBot:'restarting'}}}};
-        tag='W/"active"';
-      }}
+      if(observation==='active')progress={{active:{{FixtureBot:'restarting'}}}};
       if(observation==='completed')
         finishSharedPermissionRestart('FixtureBot','operation-1','restarted');
       await pollAgents();
@@ -181,7 +162,6 @@ def test_shared_restart_deadline_runs_without_a_new_roster(observation):
       out.after=pendingAgentAction('FixtureBot');
       out.failed=failed;
       out.reconnected=reconnected;
-      out.statuses=statuses;
     """, setup=r"""
       const sessionGroups=new Map(),permissionRefusals=new Map();
       const permissionRefusalKey=agent=>agent.name;
@@ -213,19 +193,17 @@ def test_shared_restart_deadline_runs_without_a_new_roster(observation):
       function reconnectPermissionRestartTab(){reconnected++;}
     """, functions=("pendingAgentAction", "beginSharedPermissionRestart",
                     "finishSharedPermissionRestart", "observeSharedSessionActions"))
-    expires = observation in {"missing", "304-only"}
+    expires = observation in {"missing", "unchanged"}
     assert out == {
         "before": "Restarting",
         "after": "" if expires else "Restarting",
         "failed": int(expires),
         "reconnected": int(observation == "completed"),
-        "statuses": [200, 304 if observation == "304-only" else 200,
-                     200 if observation == "active" else 304],
     }
 
 
 
-def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
+def test_an_unchanged_roster_reorders_a_child_when_the_graph_changes_its_parent():
     out = run("""
       const snapshot=()=>({
         rows:items.map(item=>item.name),
@@ -243,7 +221,6 @@ def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
       await pollGraph();
       await pollAgents();
       out.parent=lineageParent.get('Child');
-      out.statuses=statuses;
       out.renders=renders;
     """, setup=r"""
       const rows=['ParentA','ParentB','Child'].map(name=>({name,running:true,category:'agent'}));
@@ -252,18 +229,9 @@ def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
       let graphParent='ParentA',edges=[];
       const assignLineageHues=()=>{};
       document.hidden=false;
-      const statuses=[],tag='W/"roster"';
-      fetch=async(url,options)=>{
-        if(url.startsWith('/telemetry/graph'))
-          return {ok:true,status:200,json:async()=>({spawn:[{source:graphParent,target:'Child'}],edges})};
-        const unchanged=options.headers['If-None-Match']===tag;
-        statuses.push(unchanged?304:200);
-        return {ok:!unchanged,status:unchanged?304:200,headers:{get:k=>k==='ETag'?tag:null},
-          async text(){
-            if(unchanged)throw Error('304 has no body');
-            return JSON.stringify({agents:rows});
-          }};
-      };
+      fetch=async url=>url.startsWith('/telemetry/graph')
+        ?{ok:true,status:200,json:async()=>({spawn:[{source:graphParent,target:'Child'}],edges})}
+        :{ok:true,status:200,headers:{get(){return null;}},text:async()=>JSON.stringify({agents:rows})};
 
       const tiles=new Map(),foldedAgents=new Set(['ParentA']);
       let items=[],rosterRows=[],rosterRowsByName=new Map(),renders=0;
@@ -313,7 +281,6 @@ def test_roster_304_reorders_a_child_when_the_graph_changes_its_parent():
         "before": {"rows": ["ParentA", "Child", "ParentB"], "childHidden": True, "oldFoldHidden": False},
         "after": {"rows": ["ParentA", "ParentB", "Child"], "childHidden": False, "oldFoldHidden": True},
         "parent": "ParentB",
-        "statuses": [200, 304, 304],
         "renders": 2,
     }
 
@@ -331,22 +298,16 @@ def test_roster_activity_label_uses_telemetry_time_units():
     assert out["missing"] == ["—", "—", "—"]
 
 
-def test_roster_clock_expires_a_fold_and_updates_its_tooltip_after_a_304():
+def test_roster_clock_expires_a_fold_and_updates_its_tooltip_after_an_unchanged_roster():
     out = run("""
       const parent={name:'Parent',running:true,category:'agent',act_state:'idle',
         last_active:activityStart/1000};
       const child={...parent,name:'Child',parent_agent:'Parent'};
       let requests=0;
-      fetch=async(_url,options)=>{
+      fetch=async()=>{
         requests++;
-        const tag='W/"clock-test"';
-        const unchanged=options.headers['If-None-Match']===tag;
-        return {ok:!unchanged,status:unchanged?304:200,
-          headers:{get:key=>key==='ETag'?tag:null},
-          async text(){
-            if(unchanged)throw Error('304 has no body');
-            return JSON.stringify({agents:[parent,child]});
-          }};
+        return {ok:true,status:200,headers:{get(){return null;}},
+          text:async()=>JSON.stringify({agents:[parent,child]})};
       };
       let now=activityStart+59000;
       Date.now=()=>now;

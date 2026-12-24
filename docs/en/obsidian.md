@@ -51,7 +51,7 @@ Click a file chip attached to a Reader reply (notes an agent edited, referenced,
 ### Embeds and quoting back to the agent
 
 - **Media and PDF embeds**: `![[image.png]]`, `![[image.png|400]]`, `![[image.png|400x300]]`, `![[clip.mp4]]`, `![[paper.pdf#page=2]]`, and `![](...)` embed local images (PNG / JPEG / GIF / WebP), videos (MP4 / MOV / WebM), and PDFs from your vault inline. Reader also honors `attachmentFolderPath` from `.obsidian/app.json`, and loads remote `http(s)` images
-- **Quote selection into a reply**: Select any passage in an open note to show `Quote` (Reply with quote) and send that excerpt—with its file path and nearest heading—directly in your reply to the agent
+- **Quote selection into a reply**: Finish selecting any passage in an open note and a one-line comment box opens just above it. The excerpt goes into your reply to the agent with its file path and nearest heading (the phone Reader shows a `Quote` button instead)
 
 ### Same experience in Phone Reader
 
@@ -59,7 +59,7 @@ Phone Reader uses the same Markdown and document renderer as desktop. Properties
 
 ### When to use the Obsidian app
 
-Reader is for viewing. Use the Obsidian app when you need to edit and save notes, expand embedded Markdown notes (`![[Other note]]` does not transclude inline and shows `Preview unavailable`; use a `[[Other note]]` link to open it instead), or render LaTeX math, Mermaid diagrams, Dataview queries, and Kanban boards.
+Reader is for viewing. Use the Obsidian app when you need to edit and save notes, expand embedded Markdown notes (`![[Other note]]` does not transclude inline and shows `Preview unavailable`; use a `[[Other note]]` link to open it instead), or render LaTeX math, Mermaid diagrams, Dataview queries, and Kanban boards. When the note is in a vault that Obsidian on this computer knows, the icon beside its file chip opens it in a new Obsidian tab. For paths in the text and in Mail, the icon appears when you point at them. Settings > Obsidian turns it off.
 
 ## Getting started
 

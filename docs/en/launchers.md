@@ -46,7 +46,7 @@ Codex children select and validate the CLI with the shared `hooks/codex-bin.sh` 
 
 The launcher requires its bundled `codex-bin.sh` and stops with reinstall guidance when it is missing or incompatible. Doctor prefers its adjacent helper and reports unavailable checks when it cannot use it.
 
-Dashboard `SPAWN FAILED` reads the current launch interval, showing explicit reasons or the first ordinary error before registration cleanup errors. Candidate rejection details are added only when all candidates fail. If node cannot be found, check Node.js for the selected CLI installation. For WSL verification steps, see [Troubleshooting](telemetry-troubleshooting.md#node-not-found-for-codex-installed-with-nvm).
+Dashboard `SPAWN FAILED` reads the current launch interval, showing explicit reasons or the first ordinary error before registration cleanup errors. Candidate rejection details are added only when all candidates fail. If node cannot be found, check Node.js for the selected CLI installation. For WSL verification steps, see [Troubleshooting](telemetry-troubleshooting.md#node-is-not-found-with-nvm-codex).
 
 Warm-pool selection is unchanged in this PR. The existing `claim-model` contract cannot prove a prestarted provider's cwd or protected roots; ensuring that boundary for warm-pool users and measuring the performance impact remain separate work.
 
@@ -198,8 +198,6 @@ AGENTSTACK_PROJECT_KEY=/path/to/project \
   ~/.agentstack/bin/agentstack-reregister "$AGENT_NAME"
 ```
 
-In an explicit global context, exit 3 means `observed` without refreshing registration; pass program/model and rerun the helper.
-
 The helper reads the owner token from runtime state and restores the identity with the same name. Do not create a different name when same-name registration fails. A different name separates the inbox, thread, reservations, and audit history.
 
 `agentstack-reregister` consumes an existing token; it does not issue one. For a parentless bot that never passed through a launcher, an initial claim of a `server-null` row, or explicit recovery after the exact `stage=local-token reason=credential-unavailable` diagnostic, an operator—not the model—follows [Persistent-agent enrollment and startup](persistent-agents.md). Ordinary restarts do not repeat enrollment.
@@ -242,7 +240,7 @@ On macOS, use Computer use in NEW AGENT or choose `--tools screen:read` (View), 
 
 ego lite is one of the browser choices for a child. macOS uses the ego lite CLI; WSL2 uses ego lite on Windows. On WSL2, enable WSL interop, then install and open ego lite on Windows. Register a public (no sign-in) or a sign-in profile in the dashboard Settings. Choose **ego lite** and the sign-in choice in NEW AGENT or on the phone. In the API, set `tools.browser_mode` to `"ego"` and pass `tools.browser_profile` or `tools.browser_auth`. Before the launch, the launcher checks that the selected profile exists in the running ego lite.
 
-WSL2 supports managed launches in legacy mode only. Unmanaged, fresh, and global launches are refused. A child whose sandbox blocks Windows interop also does not start, and the reason is shown.
+WSL2 supports managed launches only. Unmanaged launches are refused. A child whose sandbox blocks Windows interop also does not start, and the reason is shown.
 
 - Claude Code: standalone, or a parented child with `AGENTSTACK_CHILD_SANDBOX=off`. A resume cannot use it, so start a new child
 - Codex: available on managed launches and resumes
@@ -269,9 +267,7 @@ Legacy parented Codex launches and resumes read `AGENTSTACK_CHILD_SANDBOX` from 
 
 The legacy dashboard omits the approval flag when starting or resuming a managed standalone session in `workspace-write`, so Codex's approval settings apply. When the dashboard resumes a directly launched standalone session through its top-level route in `workspace-write`, it passes `AGENTSTACK_CODEX_CHILD_APPROVAL`. Both standalone dashboard routes pass `never` in Full Access mode.
 
-Explicit fresh mode reads the launch process environment. Standalone sandboxing uses `AGENTSTACK_CODEX_SANDBOX` (default `workspace-write`), and parented sandboxing uses `AGENTSTACK_CHILD_SANDBOX` (default `off`). Both use `AGENTSTACK_CODEX_APPROVAL`, which defaults to `on-request`.
-
-Selecting **Temporary Chrome** on the legacy route individually approves the Chrome DevTools tools ORRERY recognizes. [Child sandbox and approval settings](telemetry-configuration.md#child-spawn)
+Selecting **Temporary** on the legacy route individually approves the Chrome DevTools tools ORRERY recognizes. [Child sandbox and approval settings](telemetry-configuration.md#child-spawn)
 
 Dashboard Codex resume also always sources the same installer-distributed `agentstack-codex-bootstrap`, re-registers the reserved identity, and creates a fresh resume launch before it execs `codex resume`. It does not depend on a personal wrapper under `~/.codex/bin`; a bootstrap, prepare, or unretire failure prevents resume from starting. Top-level resumes also call unretire.
 
@@ -303,12 +299,14 @@ tmux send-keys -t "$session" C-m
 
 Codex may not treat the `Enter` keysym as submission, so the watcher uses `C-m`. It avoids accidental injection into a bare shell and runs tmux calls in workers with timeouts.
 
-## Skills (2) and file reservations
+<a id="skills-2-and-file-reservations"></a>
+## Skills and file reservations
 
 The installer places the following skills in the canonical `~/.agentstack/skills` directory and creates absolute symlinks from Claude Code's standard discovery path, `~/.claude/skills/<name>`, to each canonical copy.
 
 - [`/delegate`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/delegate/SKILL.md): declare and reserve resources, then launch and monitor a Claude / Codex child with an optional model and worktree
 - [`/log`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/log/SKILL.md): organize session decisions, changes, verification, and next actions into a reusable Markdown log
+- [`/sticker`](https://github.com/gyroid-eth/orrery-telemetry/blob/master/skills/sticker/SKILL.md): answer a question both in chat and on a desktop sticker
 
 A Claude Code session that was open before installation does not discover the newly added skills. Run `/exit` once and relaunch with `agent-start <project>` from a new terminal.
 
@@ -345,9 +343,9 @@ Codex children default to MCP profile `inherit` for backward compatibility. `/de
 
 Where the Claude aliases point lives in `dashboard/claude_models.py`; Codex model and effort policy lives in `dashboard/codex_models.py`. For Claude, an omitted model and `opus` / `sonnet` / `haiku` / `fable` resolve to the model the local Claude Code model catalog names as current for that family, falling back to the bundled table (currently `claude-opus-5-5` / `claude-sonnet-5-5` / `claude-haiku-4-5-20251001` / `claude-fable-5-1`); the launcher output and doctor say which was used. Versioned aliases such as `sonnet-5-5` (also `sonnet55`, `Sonnet 5.5`), `sonnet-5` and `opus-5-5` pin a generation and live in `spawn_child.sh`. `claude-opus-5` / `opus-5` remain valid compatibility forms for explicitly requesting the prior generation. Codex family aliases follow the fresh local catalog as described below. Full IDs for older generations remain valid for compatibility, but the warm pool is used only when the requested model is what the `opus` / `sonnet` aliases resolve to and the pool's status names that formal ID in parentheses (for example `opus ready (claude-opus-5-5)`). The claim is `warm_pool.sh claim-model <type> <child-name> <formal ID>`: the pool must atomically claim only a session started with that model and print `<child-name> <formal ID>`, so a pool that changed after the status check cannot hand over another model. A pool without `claim-model`, or one that refuses, gets a cold start; a claim that reports another model is stopped and the launch aborted. The child runs the `claude` path that `hooks/claude-child-bin.sh` finds in the child's login shell (with `~/.local/bin` first), and alias version checks use that same binary. The dashboard runs the same script at startup and before a launch with an omitted model, and the NEW AGENT default follows its answer. If the run before a launch fails (a timeout, for example), the launch stops with an error before registration instead of deciding on the previous answer; launches with an explicit model and dry runs do not run it. Opus 5.5 requires Claude Code 2.1.280 or later.
 
-With no configured default, Codex omission starts from `gpt-6.1-sol` with the selected CLI 0.159.0+, or `gpt-6-sol` on older versions; unknown versions use fresh catalog evidence for the initial decision. If that ID is absent from the selected `CODEX_HOME/models_cache.json`, choose the next cached candidate in order: `gpt-6.1-sol` → `gpt-6-sol` → `gpt-6-luna` → `gpt-5.6-terra` → `gpt-5.6-luna`. Expired snapshots can lower the default, while candidate additions and effort metadata still require a cache fetched within 300 seconds. An older CLI never moves up to GPT-6.1 Sol. Without a usable cache or next candidate, the existing default remains. Explicit formal IDs are never substituted.
+With no configured default and no allowlist, Codex uses the first publicly listed model in the selected `CODEX_HOME/models_cache.json` when the model is omitted (CLI 0.159.0+ or an unknown version, even with an expired cache). When no model is listed, the CLI is older, or an allowlist is set, the default starts from the CLI version. The full rule is in [Codex model catalog](telemetry-configuration.md#codex-model-catalog). Explicit formal IDs are never substituted.
 
-`AGENTSTACK_CODEX_DEFAULT_MODEL` and `AGENTSTACK_CODEX_DEFAULT_EFFORT` configure omitted values; explicit requests take priority. The `sol`, `terra`, `luna`, and `astra` aliases follow the latest eligible numeric family version in the fresh catalog, rejecting a missing family in a fresh catalog and using bundled fallback when the catalog is unavailable or stale. See [configuration](telemetry-configuration.md#codex-model-catalog).
+`AGENTSTACK_CODEX_DEFAULT_MODEL` and `AGENTSTACK_CODEX_DEFAULT_EFFORT` configure omitted values; explicit requests take priority. The `sol`, `terra`, `luna`, and `astra` aliases follow the latest numeric family version among the publicly listed cache entries, including expired ones. A family missing from a fresh catalog is rejected, and the bundled mapping is used when the cache is unusable. See [configuration](telemetry-configuration.md#codex-model-catalog).
 
 Both IDs and the reason are reported in launcher output, doctor, API `model_note`, and NEW AGENT. A stale snapshot also reports `fetched_at` and guidance to start `codex` once to refresh the list. Before registration, `/delegate` uses the shared `resolve` command for the CLI and model, relays its notice to the operator, and uses the returned formal ID for both registration and launch. Cache `identity` is not checked against the current login: a snapshot retained after switching accounts may differ from the new account's access, and neither candidates nor fallback prove authorization. See [Codex model catalog](telemetry-configuration.md#codex-model-catalog).
 

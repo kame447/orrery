@@ -27,8 +27,7 @@ def test_relative_links(pdf_edit):
         wait("document.querySelector('.conversation-preview-add-pdf-note')!==null")
     show(0)
     js("""document.querySelector('.conversation-preview-add-pdf-note').click();
-        document.querySelector('[aria-label="PDF page number or Obsidian link"]').value='1';
-        document.querySelector('.conversation-pdf-region-open').click()""")
+""")
     wait("""document.querySelector('[data-page="1"] img')?.naturalWidth===600""")
     js("document.querySelector('.conversation-pdf-region-scroll').scrollIntoView({block:'center'})")
     time.sleep(.12)
@@ -40,6 +39,8 @@ def test_relative_links(pdf_edit):
     js(f"{TYPE}.value='{MARK}';{TYPE}.dispatchEvent(new Event('input',{{bubbles:true}}))")
     js(CLOSE)
     show(1)
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("""document.querySelector('[data-page="1"] img')?.naturalWidth===600""")
     time.sleep(.45)
     state=js(f"""[{EDITOR}?.hidden,{TYPE}?.value,{EDITOR}?.querySelector('.conversation-pdf-region-add')?.disabled,
         document.querySelector('.conversation-pdf-region-status')?.textContent,document.querySelector('.conversation-preview-add-pdf-note').getAttribute('aria-expanded'),
@@ -47,7 +48,7 @@ def test_relative_links(pdf_edit):
     log('wiki other version',state)
     assert state[1]!=MARK
     js(CLOSE);show(0)
-    wait(f"{TYPE}?.value==={MARK!r}")
+    wait(f"{EDITOR}?.hidden===false&&{TYPE}.value==={MARK!r}")
 
 
 
@@ -80,8 +81,7 @@ def test_the_link_now_leads_to_another_file(pdf_edit):
 
     def pages():
         js("""document.querySelector('.conversation-preview-add-pdf-note').click();
-            document.querySelector('[aria-label="PDF page number or Obsidian link"]').value='1';
-            document.querySelector('.conversation-pdf-region-open').click()""")
+""")
 
     loaded="""document.querySelector('[data-page="1"] img')?.naturalWidth===600"""
     refused="document.querySelector('.conversation-pdf-region-status')?.textContent.includes('Reopen the PDF')"

@@ -82,11 +82,12 @@
       if(payload.agent!==agent||!Array.isArray(payload.events))throw new Error('Invalid conversation response.');
       return payload;
     }
+    // To show a PDF in the file manager, `ref` can also be the note and link that opened it.
     async reference(ref,{signal,reveal=false,thumbnail=false}={}){
       const options={cache:'no-store',signal};
       const query=new URLSearchParams({ref});if(thumbnail)query.set('thumbnail','1');
       let url='/telemetry/conversation/preview?'+query;
-      if(reveal){url='/telemetry/conversation/reveal';Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref})});}
+      if(reveal){url='/telemetry/conversation/reveal';Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(typeof ref==='string'?{ref}:{note:ref})});}
       const response=await this.fetcher(url,options),payload=await response.json();
       if(!response.ok||payload.ok!==true){const error=new Error(MESSAGES[payload.error]||'Preview is unavailable.');error.code=payload.error;throw error;}
       return payload;
@@ -107,7 +108,7 @@
       if(!response.ok||payload.ok!==true){const error=new Error(MESSAGES[payload.error]||payload.error||'Path is unavailable.');error.code=payload.error;throw error;}
       return payload;
     }
-    async probePaths(texts,options){return (await this.pathRequest('/telemetry/conversation/path-probe',{texts},options)).paths;}
+    async probePaths(texts,options){return (await this.pathRequest('/telemetry/conversation/path-probe',options?.vault?{texts,vault:true}:{texts},options)).paths;}
     pathPreview(path,options){return this.pathRequest('/telemetry/conversation/path-image',{path},options);}
     mailPathPreview(path,options){return this.pathRequest('/telemetry/conversation/mail-path',{path},options);}
     pinnedPdf(ref,options){return this.pathRequest('/telemetry/conversation/pinned-pdf',{ref},options);}

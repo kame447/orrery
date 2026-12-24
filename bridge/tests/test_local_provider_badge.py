@@ -295,6 +295,7 @@ def test_only_verified_external_mcp_gets_the_chatgpt_label_without_a_browser():
         chunk(cockpit, 'const OPENCODE_LOGO=', 'const USAGE_LOGO='),
         chunk(cockpit, 'const ENG={', 'function paneHeadingModel('),
         chunk(view, 'function graphAgents(', 'function activateAgent('),
+        chunk(view, 'function hasChatGPTPortrait(', 'function drawChatGPTPortrait('),
         chunk(view, 'function drawProviderBadge(', 'function drawAgentCaption('),
         chunk(view, 'function syncMailHistory(', "document.addEventListener('oc:mail-node-capability',"),
     ))
@@ -322,9 +323,9 @@ function renderPlanetarium(){}
 function renderMini(){
   badges=graphAgents(live).map(agent=>{
     const root=svgEl('g',{});
-    drawProviderBadge(root,agent,0,0,10);
-    const badge=root.children[0],image=badge.children.find(({tag})=>tag==='image');
-    return [agent.name,agent.mailNodeTarget??null,badge.attrs['aria-label'],image?.attrs.href??null];
+    const label=drawProviderBadge(root,agent,0,0,10);
+    const badge=root.children[0],image=badge?.children.find(({tag})=>tag==='image');
+    return [agent.name,agent.mailNodeTarget??null,label,badge?image?.attrs.href??null:'no badge'];
   });
 }
 """
@@ -347,7 +348,7 @@ function renderMini(){
     assert branded == [
         f'External MCP ["{instance}",7]',
         dict(name='Same', node_kind='external_mcp', mail_instance_id=instance, mail_agent_id=7),
-        'ChatGPT', logo,
+        'ChatGPT', 'no badge',  # its portrait is the logo
     ]
     assert terminal == ['Same', None, 'Codex (OpenAI)', logo]
     assert dot == ['Dot', None, 'orrery-dot', None]

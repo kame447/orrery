@@ -17,7 +17,7 @@ macOS および legacy モードの WSL2 の dashboard の NEW AGENT では、Cl
 | View | アプリ・窓の一覧と画面状態の読み取り |
 | Control | View に加え、クリック・入力などの操作 |
 
-cockpit とスマホの NEW AGENT では、**Browser** から、利用できる Off・Temporary Chrome・My Browser・ego lite を別に選びます。Temporary Chrome は一時プロファイル、My Browser は **Settings → Browser** で選んだ普段のブラウザー（Chrome・Brave・Edge）を使います。ego lite は、ログインしない公開用 profile か、ログイン用 profile を選んで使います。profile は **Settings → Browser** の **ego lite profiles** で登録します。ego lite は、macOS では ego lite の CLI を入れます。WSL2 では Windows 側に ego lite を入れ、WSL interop を有効にします（[WSL2 の子で ego lite を使う](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/launchers.md#wsl2-の子で-ego-lite-を使う)）。使えないときは NEW AGENT に理由が 1 行出ます。ブラウザー側で接続許可を求められたら、人がブラウザー上で応答します。[ブラウザーの準備と許可](delegation.md#ブラウザーと-computer-use-何が届くか人がやること)
+cockpit とスマホの NEW AGENT では、**Browser** から、利用できる Off・Temporary・My Browser・ego lite を別に選びます。Temporary は一時プロファイル、My Browser は **Settings → Browser** で選んだ普段のブラウザー（Chrome・Brave・Edge）を使います。ego lite は、ログインしない公開用 profile か、ログイン用 profile を選んで使います。profile は **Settings → Browser** の **ego lite profiles** で登録します。ego lite は、macOS では ego lite の CLI を入れます。WSL2 では Windows 側に ego lite を入れ、WSL interop を有効にします（[WSL2 の子で ego lite を使う](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/launchers.md#wsl2-の子で-ego-lite-を使う)）。使えないときは NEW AGENT に理由が 1 行出ます。ブラウザー側で接続許可を求められたら、人がブラウザー上で応答します。[ブラウザーの準備と許可](delegation.md#ブラウザーと-computer-use-何が届くか人がやること)
 
 macOS では親の欄を空にして Antigravity を起動できます。この起動でも Computer use と、対応画面での Browser を選べます。Git が必要なのは Isolation を選ぶ場合です。Antigravity の画面の道具は、選択した段に応じて、そのセッションだけ個別に許可されます。既存の Ask・Deny が優先されます。有効なグローバル Chrome MCP があると Browser の選択肢は表示されません。[Antigravity の導入と起動](antigravity.md#dashboard-new-agent)
 
@@ -40,7 +40,7 @@ Claude を会話だけで再開するときも、`/api/jump` に同じ `tools` �
 
 1. [配布元の Cua Driver 0.55.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.55.0) から対象 OS の artifact を選び、配布元の SHA256 と署名を照合します。
 2. OS に応じてユーザーの対話セッションを準備します。
-3. Operator capability は install が作ります。install の最後に作れなかったと表示されたときだけ、`agentstack-http-operator configure` を手で実行します。すでに作成済みならその値を使います。 [operator の設定](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/global-delivery-client.md#operator-ui-access)
+3. Operator capability は install が作ります。install の最後に作れなかったと表示されたときだけ、`agentstack-http-operator configure` を手で実行します。すでに作成済みならその値を使います。
 4. Relay を実行する Python で `python -I -m agentstack_mail.screen_mcp --help` が通ることを確認します。必要なら `AGENTSTACK_SCREEN_PYTHON` に対象の Python の絶対パスを指定します。dashboard から起動・resume する場合は dashboard の実行環境に設定を渡します。
 
 | OS | 上流の起動と前提 |
@@ -176,6 +176,7 @@ JSON
 判断が必要なときにエージェントの側から質問を付箋で届け、利用者が都合のよい時に返せます。返信するか × で閉じるまで消えないため、離席から戻ってまとめて答えることもできます。**Mac** と **Windows** の両方でほかのアプリの手前に表示され、窓は前面を奪わず、カードの外側のクリックは下のアプリに通ります。
 
 - **Windows**: WSL 上のエージェントが ORRERY Mail の `send_sticker` で送った質問を、Windows 版 ORRERY アプリが起動していて送り主を確かめられた場合だけ小さな窓として表示します。起動していないときは従来の通知になります。
+- **自動の付箋**: 親のいないエージェントが確認画面で 4 分以上止まると、ORRERY が付箋を 1 枚出します（[操作待ちの通知](dashboard.md#状態通知操作)）。この付箋への返信は許可になりません。
 - **Mac**: `send_sticker` に加えて、同梱の `orrery-annotate stickers` コマンドからも出せます。
 
 Peer Mail から直接届く付箋は「担当名@機械名」（Mac では「via Peer Mail」も併記）を表示します。送信元の Reader に質問が残ります。受信先で同名の担当を開かないよう、Mac でも Windows でもこの付箋では Reader とファイルへの移動を無効にしています。
@@ -197,7 +198,7 @@ JSON
 - **コピー**　開いたカードで質問や詳細の文字をドラッグして選び、Mac は `⌘C`、Windows は `Ctrl+C` でコピーします。コマンドを示すときは `detail` に `$ sw_vers -productVersion` と書くか、説明の末尾に `` `$ sw_vers -productVersion` `` と添えます。右端のコピーアイコンを押すと、先頭の `$ ` と説明を除いたコマンドだけが改行なしで入ります。実行はしません。Demoモードでもコピーされるのは原文です。`[path]` や `[URL]` の中の1文字だけを選んでも、元のパスやURL全体がコピーされるので、貼り付け先に注意してください。
 - **担当**　名簿と同じ丸い顔と右下のプロバイダーのロゴを使います。Mac のコマンドから出すときはリクエスト直下の `provider` に `openai`、`anthropic`、`google` などを指定できます。省略時はCodexやClaude Codeの実行環境を参照し、特定できない場合はロゴを省きます。
 - **Reader**　展開してから右上の本のアイコンを押すと、起動中の対応アプリ（Mac 版・Windows 版）でその担当の Reader が開きます。特定の発言を示すには、Mac のコマンドでは同じ項目に `"eventID":"42","eventTime":"2026-01-02T12:00:00Z"` のように、記録された発言IDと時刻を両方指定します。IDと時刻が一致する担当のテキスト発言だけを強調します。記録が分からないときは両方省きます。
-- **返信**　対応するアプリ（Mac 版・Windows 版）を起動した状態で、手元の質問を開いて入力します。`Return` / `Enter` で改行し、↑ ボタンか Mac は `⌘Return`、Windows は `Ctrl+Enter` で元の質問と返信をその担当に送ります（Windows では返信欄を押すと入力がその窓に移り、日本語入力の確定の Enter では送られません）。担当のタブを閉じたままでも（Demo モードでも）返信でき、送信時にだけ必要な接続を開きます。宛先を 1 つに絞れない場合や入力中に宛先が変わった場合は送信せず下書きを残します。承認は Reader で行います。転送された付箋に返信欄はありません。
+- **返信**　対応するアプリ（Mac 版・Windows 版）を起動した状態で、手元の質問を開いて入力します。`Return` / `Enter` で改行し、↑ ボタンか Mac は `⌘Return`、Windows は `Ctrl+Enter` で元の質問と返信をその担当に送ります（Windows では返信欄を押すと入力がその窓に移り、日本語入力の確定の Enter では送られません）。担当のタブを閉じたままでも（Demo モードでも）返信でき、送信時にだけ必要な接続を開きます。宛先を 1 つに絞れない場合や入力中に宛先が変わった場合は送信せず下書きを残します。承認は Reader で行います。転送された付箋に返信欄はありません。Mac では、ORRERY を閉じている間に届いた手元の付箋にも、ORRERY を開いて付箋か返信欄を押せば返信できます。届いた時と同じ端末だと確かめられない場合は送信せず、端末で答えるよう表示します。
 - **以前の Mail**　以前の方式の Mail では、返信（Mac では添付も）に Mail の切り替えが必要です（Reader と折り畳みは引き続き使えます）。ORRERY Telemetry の `docs/instance-scope-cutover.md` に沿って切り替えます。
 - **画面共有**　Mac・Windows どちらの付箋にも cockpit で保存した Demo モードのマスクがかかります。担当名、質問、返信の下書き、ファイル名などの表示に同じ規則を使います。送信とコピーには元の値を使います。macOS のファイル選択画面は対象外です。
 - `ORRERY_PREFS_PATH` で設定の保存先を変えた場合は、Mac で付箋を出すシェルにも同じパスを指定します。Mail 経由の付箋は標準の保存先を参照するため、保存先が異なる環境で画面を共有するときは内容に注意してください。

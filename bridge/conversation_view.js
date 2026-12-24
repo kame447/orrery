@@ -131,11 +131,15 @@
     return !origin||origin.live||origin.truncated||origin.omitted||typeof origin.id!=='string'||!origin.id||
       origin.id.length>512?'':JSON.stringify([origin.id,origin.ts??null]);
   }
+  // A PDF opened from a note of the message has no key of its own: the note's file and its link stand for it.
   function pdfPinRef(origin,ref){
-    return pdfPinEvent(origin)&&ref?.kind==='file'&&typeof ref.pdf_pin_key==='string'&&pinDigest.test(ref.pdf_pin_key)&&
-      typeof ref.id==='string'&&/^[A-Za-z0-9_-]{32}$/.test(ref.id)&&Array.isArray(origin.references)&&
-      origin.references.slice(0,24).includes(ref)?ref.pdf_pin_key:'';
+    const shown=ref?.via||ref;
+    if(!pdfPinEvent(origin)||shown?.kind!=='file'||typeof shown.id!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(shown.id)||
+       !Array.isArray(origin.references)||!origin.references.slice(0,24).includes(shown))return '';
+    if(ref.via)return typeof ref.from==='string'?JSON.stringify([ref.from,ref.note.target,ref.note.wiki!==false]):'';
+    return typeof ref.pdf_pin_key==='string'&&pinDigest.test(ref.pdf_pin_key)?ref.pdf_pin_key:'';
   }
+  const pinFile=file=>pinDigest.test(file)?file:digestPdfPin(file);
   function pdfPinStorage(){try{return root.localStorage;}catch(_){return null;}}
   async function digestPdfPin(value){
     try{
@@ -162,7 +166,7 @@
       return storage.getItem(PDF_PIN_KEY)===saved;
     }catch(_){return false;}
   }
-  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false,canStagePdfRegions=()=>false}){
+  function mount({getContext,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false,canStagePdfRegions=()=>false,pdfSpeech=null}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -181,7 +185,7 @@
       '<div class="conversation-scroll" tabindex="0" aria-label="Conversation messages">'+
       '<button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-action conversation-older" type="button" aria-label="Load earlier" hidden>'+(root.OrreryIcons?.markup('chevron-up')||'')+'<span>Load earlier</span></button>'+
       '<div class="conversation-events"></div><div class="conversation-pending" role="status" aria-live="polite"></div>'+
-      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light is-dim" aria-hidden="true"><span data-text="Working"></span></span><span class="working-light is-bright" aria-hidden="true"><span data-text="Working"></span></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
+      '<div class="conversation-activity" hidden><span class="conversation-activity-mark" aria-hidden="true"></span><span class="conversation-activity-copy"><span class="conversation-activity-label" role="status" aria-live="polite"><span class="working-text"></span><span class="working-light" aria-hidden="true"><span class="working-band"><span data-text="Working"></span></span></span></span></span><span class="conversation-activity-time" aria-hidden="true"></span></div><div class="conversation-empty"></div></div>'+
       '<div class="conversation-bottom" hidden><button class="oc-btn oc-btn--standard oc-btn--m conversation-latest" type="button" title="Latest" aria-label="Latest">'+(root.OrreryIcons?.markup('latest')||latestIcon)+'</button></div></div>'+
       '<aside class="conversation-preview" aria-label="Selected file preview" hidden></aside></div>';
     screen.appendChild(panel);
@@ -234,64 +238,20 @@
         }
       },
     });
-    const replyButton=document.createElement('button');replyButton.type='button';
-    replyButton.className='oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text conversation-selection-reply';
-    replyButton.innerHTML=(root.OrreryIcons?.markup('reply')||'')+'<span>Reply with reference</span>';replyButton.hidden=true;panel.append(replyButton);
-    let selectedPassage=null,selectionFrame=0;
-    function hideSelection(){replyButton.hidden=true;selectedPassage=null;}
-    function reference(event,text,kind,beforeFocus){
+    function reference(event,text,kind,beforeFocus,extra={}){
       const key=contextKey,signature=JSON.stringify(event),owner=agent;
-      const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,
+      const value={agent:owner,eventId:event.id,role:event.role||'assistant',ts:event.ts||'',text,kind,...extra,
         sourceName:kind==='text'?referenceSourceName(owner):owner,
         isCurrent:()=>fingerprint(getContext()||{})===key&&(!events.has(event.id)||JSON.stringify(events.get(event.id))===signature)};
       return onReference?.(value,()=>{
-        hideSelection();onActivate();beforeFocus();
+        onActivate();beforeFocus();
       })===true;
     }
-    function selection(){
-      selectionFrame=0;
-      if(!onReference||!opened||!presented||document.hidden)return hideSelection();
-      const selected=root.getSelection();
-      if(!selected||selected.isCollapsed||selected.rangeCount!==1)return hideSelection();
-      const range=selected.getRangeAt(0),element=node=>node.nodeType===1?node:node.parentElement;
-      const start=element(range.startContainer),end=element(range.endContainer);
-      const article=start?.closest('.conversation-event'),text=start?.closest('.conversation-text');
-      if(!article||!eventsEl.contains(article)||!text?.contains(range.endContainer)||end?.closest('.conversation-event')!==article)return hideSelection();
-      const event=events.get(article.dataset.eventId),value=selected.toString().trim();
-      if(!event||!value||value.length>8192)return hideSelection();
-      const bounds=range.getBoundingClientRect(),viewport=scroll.getBoundingClientRect(),box=panel.getBoundingClientRect();
-      if(bounds.bottom<viewport.top||bounds.top>viewport.bottom)return hideSelection();
-      selectedPassage={event,text:value};replyButton.hidden=false;
-      const width=replyButton.offsetWidth,height=replyButton.offsetHeight;
-      replyButton.style.left=Math.max(8,Math.min(bounds.left-box.left,box.width-width-8))+'px';
-      const below=bounds.bottom-box.top+6;
-      replyButton.style.top=Math.max(8,Math.min(below,viewport.bottom-box.top-height-6))+'px';
-    }
-    let selectionTop=0;
-    function planSelection(event){
-      if(!onReference||!opened||!presented)return;
-      cancelAnimationFrame(selectionFrame);
-      // The composer caret fires selectionchange too.
-      if(event.type==='selectionchange'&&document.activeElement?.id==='promptInput'){
-        selectionFrame=0;
-        if(!replyButton.hidden)hideSelection();
-        return;
-      }
-      selectionFrame=requestAnimationFrame(()=>{selectionTop=scroll.scrollTop;selection();});
-    }
-    listen(document,'selectionchange',planSelection);listen(panel,'pointerup',planSelection);listen(panel,'keyup',planSelection);
-    // Restoring the reading position may move by a fraction of a pixel; that must not take the
-    // selection keys away. A scroll by the reader moves further and still does.
-    listen(scroll,'scroll',()=>{if(Math.abs(scroll.scrollTop-selectionTop)>1)hideSelection();},{passive:true});
-    listen(replyButton,'pointerdown',event=>{event.preventDefault();event.stopPropagation();});
-    listen(replyButton,'click',event=>{
-      event.stopPropagation();clearTimeout(jumpTimer);
-      // On a slow page the press can come before the frame that reads the end of the selection.
-      // A press that cleared the selection still quotes the passage read before it.
-      if(selectionFrame&&root.getSelection()?.isCollapsed===false){cancelAnimationFrame(selectionFrame);selection();}
-      const selected=selectedPassage;
-      if(selected)reference(selected.event,selected.text,'text',()=>root.getSelection()?.removeAllRanges());
-    });
+    const quotes=root.OrreryQuoteBox.mount({panel,scroll,key:()=>contextKey,
+      ready:()=>Boolean(onReference)&&opened&&presented&&!document.hidden&&fingerprint(getContext()||{})===contextKey,
+      message:id=>events.get(id),row:id=>referenceRow(id),quote:(event,text,extra)=>reference(event,text,'text',()=>{},extra),
+      reveal(move){userScroll();userScrolling=false;move();position();remember(true);}});
+    listeners.push(quotes.dispose);
     // Whole-reply Copy: a row only holds a plain button. One set of listeners serves every row, and
     // the button gets the code Copy's face when it is first pointed at or focused.
     const replyCopy=event=>event.target.closest?.('.conversation-reply-copy');
@@ -412,6 +372,11 @@
       if(opened&&presented&&container?.contains(document.activeElement))scroll.focus({preventScroll:true});
     }
     const activityEl=el('.conversation-activity'),activityLabel=el('.conversation-activity-label .working-text'),activityTime=el('.conversation-activity-time');
+    // The word often moves between a step heading and the row below. Every light runs on the page's
+    // clock, so it goes on from where it was instead of starting over at the W.
+    panel.addEventListener('animationstart',event=>{
+      if(event.animationName.startsWith('conversation-working'))for(const light of event.target.getAnimations())light.startTime=0;
+    });
     const workingByline=document.createElement('div'),workingSpeaker=document.createElement('span');
     workingByline.className='conversation-byline conversation-working-byline';workingByline.hidden=true;
     workingSpeaker.className='conversation-working-speaker';workingByline.append(workingSpeaker);activityEl.prepend(workingByline);
@@ -454,10 +419,18 @@
       if(!(opened&&presented))return;
       if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
       if(tailReleased)return;
-      const top=scroll.scrollTop;
+      // The room is taken away to measure. Keep the scroll range meanwhile: cut
+      // short it moves a reader near the end, and putting them back would undo
+      // what they have scrolled since.
+      const spare=tailRoom.hidden?0:tailRoom.offsetHeight+8;
+      if(spare)scroll.style.paddingBottom=parseFloat(getComputedStyle(scroll).paddingBottom)+spare+'px';
+      measureTail(current,spare);
+      if(spare)scroll.style.paddingBottom='';
+    }
+    function measureTail(current,spare){
       tailRoom.hidden=true;
       const row=current.running===true&&!paused?rawRows().findLast(child=>!child.hidden):null;
-      if(!row||scroll.scrollHeight<=scroll.clientHeight){heldTail=null;return;}
+      if(!row||scroll.scrollHeight-spare<=scroll.clientHeight){heldTail=null;return;}
       // The bottom padding grows while the Latest button shows; it is not content.
       const below=from=>scroll.scrollHeight-parseFloat(getComputedStyle(scroll).paddingBottom)-
         scroll.scrollTop+scroll.getBoundingClientRect().top-from.getBoundingClientRect().top;
@@ -474,7 +447,6 @@
         }
       }
       heldTail={row,height:below(row)};
-      scroll.scrollTop=top;
       if(tailRoom.hidden)stopTailRelease();else scheduleTailRelease(current);
     }
     function paintTail(current){
@@ -511,20 +483,30 @@
       const title=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
       if(activityEl.title!==title)activityEl.title=title;
       if(activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:''))return;
+      if(activityEl.dataset.state!==state)preview?.agentState(state);
       activityEl.hidden=hidden;activityEl.dataset.state=state;
       if(activityLabel.textContent!==label)activityLabel.textContent=label;
       activityTime.textContent=elapsed?'· '+elapsed:'';
       if(maintainPosition&&opened&&presented){
         reserveTail(current);
-        if(atBottom)scroll.scrollTop=scroll.scrollHeight;
+        if(atBottom)followEnd();
         position();if(atBottom)remember(true);
       }
     }
     function changeTail(change,follow=true){
       const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
-      if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
+      if(atBottom)followEnd();else restoreAnchor(saved,top);
       position();remember(true);
+    }
+    // A picture can arrive higher up in the same long reply: hold the text being
+    // read, not only the top of its row.
+    function changePictures(change){
+      const text=nearBottom(true)?null:textAtTop();
+      changeTail(change);
+      const now=text?.range.getBoundingClientRect();
+      const moved=now?.height?Math.round(now.top-scroll.getBoundingClientRect().top-text.top):0;
+      if(moved){scroll.scrollTop+=moved;position();remember(true);}
     }
     function paintLiveText(current=getContext()||{}){
       const sample=opened&&presented&&!document.hidden&&mode&&!paused&&current.running===true&&
@@ -682,7 +664,7 @@
       const flights=[];
       const paint=()=>{
         const existing=new Map([...pendingEl.children].map(row=>[row.dataset.receiptKey,row]));
-        const items=[...submissions,...sending.values()].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
+        const items=[...submissions,...[...sending.values()].filter(item=>!item.recorded)].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
         const receiptKey=item=>JSON.stringify([item.attemptId?'attempt':'sent',item.attemptId||item.id]);
         const retained=new Set(items.map(receiptKey));
         // Remove stale siblings before ordering rows that still own focus.
@@ -913,7 +895,27 @@
       }
       coalescingRecord={key:recordKey(event),body,ts,at:matched.at(-1).at};
     }
-    function reconcileSubmissions(incoming,direction,sequence,replayed=null){
+    // The record of a send can arrive before its receipt. It takes the place of
+    // the sending row at once; showing both would draw the prompt twice.
+    function landEarlyRecords(additions,origins){
+      const landings=[];
+      for(const event of sending.size?additions:[]){
+        if(event.role!=='user'||event.kind!=='text'||event.truncated)continue;
+        const key=recordKey(event),text=normalizePrompt(event.text),ts=Date.parse(event.ts);
+        // Some records carry whole seconds; a peer's clock is not comparable.
+        const sameTime=item=>!Number.isFinite(ts)||getContext()?.isRemote===true||ts>=Math.floor(item.at/1000)*1000&&(ts>=item.at||ts%1000===0);
+        const item=[...sending.values()].find(item=>item.matchable&&!item.recorded&&!item.known.has(key)&&sameTime(item)&&
+          ([text,imagePromptText(event)].includes(normalizePrompt(item.raw))||root.OrreryConversationReply?.matches?.(item.raw,event.text)));
+        const record=item&&rawRows().find(row=>row.dataset.eventId===event.id);
+        if(!record)continue;
+        item.recorded=key;
+        const row=[...pendingEl.children].find(row=>row.dataset.submissionId===item.id);
+        landings.push([record,origins.get(row)]);
+      }
+      if(landings.length)renderSubmissions({preserve:false});
+      return landings;
+    }
+    function reconcileSubmissions(incoming,direction,sequence,replayed=null,origins=null){
       const landings=[];
       for(const [k,h] of queueHolds)if(Date.now()>h.expires)queueHolds.delete(k);
       if(coalescingRecord&&Date.now()-coalescingRecord.at>COALESCING_MS)coalescingRecord=null;
@@ -1100,7 +1102,7 @@
           }
           rememberCoalescingRecord(event,body,ts,matched,appended.length,isRecent(receipt));
           const pending=[...pendingEl.children].find(row=>row.dataset.submissionId===receipt.id);
-          const flight=pending&&motion?.promptPosition(pending);
+          const flight=pending&&(origins?origins.get(pending):motion?.promptPosition(pending));
           if(record&&flight)landings.push([record,flight]);
           if(receipt.broadcastCount>1){
             broadcasted.set(key,receipt.broadcastCount);
@@ -1129,7 +1131,9 @@
             Boolean(body)&&Number.isFinite(ts)?[...sending.values()].filter(item=>
               item.matchable&&item.raw&&!item.attachments?.length&&!item.withdrawn&&!item.known.has(key)&&
               (ts>=item.at||coarseSameSecond(item))&&normalizePrompt(item.raw)===text):[];
-          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:null;
+          // A record already standing in for a newer send belongs to that send.
+          const owner=pendingMatches.length===1&&sequence>=pendingMatches[0].nextRead?pendingMatches[0]:
+            [...sending.values()].find(item=>item.recorded===key);
           if(owner){
             // A same-second send that began during the read is still a possible
             // competitor. Only a unique send with a fresh read may reserve the
@@ -1164,22 +1168,23 @@
       paintActivity();
     }
     // PDF notes belong to this conversation's terminal while its page is in view.
-    function capturePdfEditOwner(){
+    // Reading aloud (`covered`) goes on behind another window.
+    function capturePdfEditOwner({covered=false}={}){
       const owner=getContext()||{},name=agent,key=contextKey,pane=owner.terminalPaneId;
       if(!opened||!presented||document.hidden||!name||!key||owner.name!==name||
          owner.isRemote===true||typeof pane!=='string'||!pane||fingerprint(owner)!==key)return null;
       return ()=>{
         const current=getContext()||{};
-        return opened&&presented&&!document.hidden&&agent===name&&contextKey===key&&
+        return opened&&presented&&(covered||!document.hidden)&&agent===name&&contextKey===key&&
           current.name===name&&current.isRemote!==true&&current.terminalPaneId===pane&&fingerprint(current)===key;
       };
     }
     const preview=root.OrreryConversationPreview?.mount({host:el('.conversation-preview'),source,onBeforeOpen:ref=>{
       if(pinRequest&&pinRequest.ref!==ref){pinRequest=null;pinOpen.disabled=false;}
       layoutChanged();
-    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changeTail,
-      capturePdfEditOwner,conversationKey:()=>contextKey,
-      canStagePdfRegions:()=>canStagePdfRegions(agent),
+    },onClose:layoutChanged,onActivate:()=>expand(true),mutate:changePictures,
+      capturePdfEditOwner,pdfSpeech,openPdfUrl:openExternalUrl,conversationKey:()=>contextKey,
+      canStagePdfRegions:()=>canStagePdfRegions(agent),quoteFile:quotes.showFile,
       canAddDocumentNotes:()=>canAddDocumentNotes(agent),onPdfPin:pdfPinAction,
       onDocumentReference:onReference?(value,clearSelection,options)=>{
         const owner=agent,key=contextKey,pdfViewIsCurrent=options?.pdfViewIsCurrent;
@@ -1190,10 +1195,11 @@
           if(!options?.append){onActivate();preview.close();}
         },options);
       }:null,
-      onReference:onReference?ref=>{
-        const event=ref.path?ref.origin:[...events.values()].find(event=>
-          event.step?.image?.id===ref.id||event.references?.some(value=>value.id===ref.id));
-        if(event)reference(event,ref.path||ref.label,'file',()=>preview.closeAfterReply());
+      onReference:onReference?(ref,label,record)=>{
+        const holds=event=>event?.step?.image?.id===ref.id||event?.references?.some(value=>value.id===ref.id);
+        // A pin reads its message by itself: it may be outside the loaded part, or loaded with older links.
+        const event=ref.path?ref.origin:[...events.values()].find(holds)||holds(record)&&(events.get(record.id)||record);
+        if(event)reference(event,label,'file',()=>preview.closeAfterReply());
       }:null});
     const pinRow=el('.conversation-pdf-pin'),pinOpen=pinRow.querySelector('[data-pin-open]'),
       pinStatus=pinRow.querySelector('[role=status]');
@@ -1241,21 +1247,22 @@
       const current=()=>scope===currentPinScope()&&generation===token&&preview.selected===ref&&
         pinOriginHeld(origin)&&pdfPinRef(origin,ref)===file;
       const place=pinPlace(origin);
-      const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin))]);
+      const identity=Promise.all([digestPdfPin(scope),digestPdfPin(pdfPinEvent(origin)),pinFile(file)])
+        .then(([key,item,name])=>[key,item&&name&&item+'.'+name+(place&&'.'+place)]);
       return {
         attach(control){
           const binding={control,scope,current,value:''};
           pinControl=binding;paintPdfPinControl();
-          void identity.then(([key,item])=>{
-            if(!key||!item||pinControl!==binding||!current())return;
-            binding.value=item+'.'+file+(place&&'.'+place);paintPdfPinControl();
+          void identity.then(([key,value])=>{
+            if(!key||!value||pinControl!==binding||!current())return;
+            binding.value=value;paintPdfPinControl();
           });
         },
         async click(event){
           const control=event.currentTarget,revision=++pinRevision;
-          const [key,item]=await identity;
-          if(!key||!item||revision!==pinRevision||!control.isConnected||!current())return;
-          const value=item+'.'+file+(place&&'.'+place),storage=pdfPinStorage();
+          const [key,value]=await identity;
+          if(!key||!value||revision!==pinRevision||!control.isConnected||!current())return;
+          const storage=pdfPinStorage();
           const saved=pdfPinRecords(storage).find(([stored])=>stored===key)?.[1]||'';
           const next=samePin(saved,value)?'':value;
           if(!savePdfPin(storage,key,next)){message('Could not save the PDF pin.');void refreshPdfPin(true);return;}
@@ -1289,6 +1296,24 @@
         return {origin,ref:matches.length===1?matches[0]:null};
       }
       return {};
+    }
+    // A PDF that was opened from a note: the message still has the note, and the note its link.
+    async function findLinkedPdf(origin,file,current){
+      const {embed,wikiLink,relativeLink}=root.OrreryConversationDocument;
+      for(const via of (origin.references||[]).slice(0,24)){
+        if(!/\.(?:md|markdown)$/i.test(via.label))continue;
+        const data=await source.reference(via.id).catch(()=>null);
+        if(!current())return null;
+        if(data?.kind!=='text'||!data.document)continue;
+        const doc=root.OrreryConversationMarkdown.renderDocument(data.text,document.createElement('div'),
+          {media:spec=>embed(data.document,spec),wikiLink,relativeLink,obsidian:true});
+        for(const node of doc.querySelectorAll('.markdown-wikilink,[data-document-embed]')){
+          const link=node.documentLink||node.documentMedia;if(!link)continue;
+          const ref={label:link.target,via,from:data.document_path,note:{document:data.document,target:link.target,wiki:link.wiki}};
+          if(/\.pdf$/i.test(link.target)&&await pinFile(pdfPinRef(origin,ref))===file)return current()?ref:null;
+        }
+      }
+      return null;
     }
     // The pinned file is gone. The server knows what it held when it was last open, and
     // looks in its folder; it names a PDF there only when that is the single one with
@@ -1364,16 +1389,18 @@
           if(!await loadEarlier())break;
         }
         if(!current())return;
+        if(found.origin&&!found.ref)found={...found,ref:await findLinkedPdf(found.origin,value.split('.')[1],current).catch(()=>null)};
+        if(!current())return;
         let problem=found.origin?missingPdf:'The message with this PDF could not be found or read.';
         if(found.ref){
           // Asked first, so that a missing file is told here and opens no empty preview.
-          try{await source.reference(found.ref.id);problem='';}
+          try{await(found.ref.note?source.documentNote(found.ref.note):source.reference(found.ref.id));problem='';}
           catch(error){
             if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))problem=error.message;
           }
           if(!current())return;
         }
-        if(problem===missingPdf&&found.ref&&!moved){
+        if(problem===missingPdf&&found.ref?.id&&!moved){
           const other=await findMovedPdf(found,value,current).catch(()=>null);
           if(!current())return;
           if(other?.match){
@@ -1454,15 +1481,24 @@
       return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
         (!userScrolling||performance.now()-lastUserScrollAt>=300);
     }
-    function nearBottom(keepFollow=false){return (keepFollow&&followingTail())||scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<45;}
+    // The space under the last row: with no more than this below the view, that row is still whole.
+    const END_SPACE=18;
+    let leftEnd=false,movedUpAt=-Infinity,restGap=0;
+    const endGap=()=>Math.max(0,scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop);
+    // Scrolling up leaves the end, even when the reader stops close to it.
+    function nearBottom(keepFollow=false){
+      if(keepFollow&&followingTail())return true;
+      const gap=endGap();restGap=Math.min(restGap,gap);
+      return gap<=1||gap<45&&!leftEnd&&performance.now()-movedUpAt>=300;
+    }
+    // Follow what is added at the end; do not move a reader who rests a few pixels above it.
+    function followEnd(){if(endGap()>restGap+1)scroll.scrollTop=scroll.scrollHeight;}
     function pinFollowingTail(){
-      if(!opened||!presented||!followingTail())return;
-      const height=scroll.scrollHeight;
-      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
-      scroll.scrollTop=height;position();
+      if(!opened||!presented||!followingTail()||endGap()<=restGap+1)return;
+      followEnd();position();
     }
     function position(){
-      const atBottom=nearBottom()||motion?.followingReply();
+      const atBottom=endGap()<45||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
@@ -1524,7 +1560,7 @@
     function clear({keepSubmissions=false,keepReading=true}={}){
       pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
       stopTailRelease();
-      hideSelection();closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -1680,6 +1716,12 @@
       const rect=screen.getBoundingClientRect();
       if(!force&&(layoutPending||restoring||rect.width!==lastWidth||rect.height!==lastHeight))return;
       if(nearBottom()){lastPosition={bottom:true};return;}
+      const text=textAtTop(recordedOnly);if(!text)return;
+      return lastPosition={id:rowKey(text.article),offset:text.offset,atTextEnd:text.atTextEnd,top:text.top,bottom:false,
+        eventId:text.article.dataset.eventId};
+    }
+    // The first character in view, and how far below the top of the view it is.
+    function textAtTop(recordedOnly=false){
       const bounds=scroll.getBoundingClientRect(),top=bounds.top;
       const article=visibleRows().find(child=>(!recordedOnly||events.has(child.dataset.eventId))&&child.getBoundingClientRect().bottom>top+1);
       if(!article)return;
@@ -1699,9 +1741,7 @@
       }
       if(!node)return;
       const range=document.createRange();range.setStart(node,Math.min(local,node.length));range.setEnd(node,Math.min(local+1,node.length));
-      const r=range.getBoundingClientRect();
-      return lastPosition={id:rowKey(article),offset,atTextEnd:local===node.length,top:r.top-top,bottom:false,
-        eventId:article.dataset.eventId};
+      return {article,offset,atTextEnd:local===node.length,range,top:range.getBoundingClientRect().top-top};
     }
     function layoutScrollPosition(){
       return {top:scroll.scrollTop,height:scroll.scrollHeight,width:scroll.clientWidth,viewport:scroll.clientHeight};
@@ -1742,7 +1782,7 @@
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
+      if(!initial&&nearBottom()){followEnd();remember(true);return;}
       if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
@@ -1797,7 +1837,7 @@
         if(panel.parentElement!==target)target.appendChild(panel);
       }
       panel.hidden=!opened||!presented;
-      preview?.setVisible(opened&&presented&&!document.hidden);
+      preview?.setVisible(opened&&presented&&!document.hidden,{covered:opened&&presented});
       paintControls();
       screen.classList.toggle('conversation-enabled',enabled);
       screen.classList.toggle('conversation-just-submitted',Boolean(flashTimer));
@@ -1964,6 +2004,7 @@
       if(event.step_turn){article.hidden=true;return article;}
       if(event.kind==='system'){
         const toggle=document.createElement('button');toggle.type='button';toggle.className='conversation-system-toggle';toggle.setAttribute('aria-expanded','false');
+        if(event.task_failed===true)toggle.classList.add('is-failed');
         const arrow=document.createElement('span');arrow.className='conversation-tool-arrow';arrow.innerHTML=root.OrreryIcons?.markup('chevron-right')||'▸';arrow.setAttribute('aria-hidden','true');
         const label=document.createElement('span');label.textContent=event.text;toggle.append(arrow,label);
         const detail=document.createElement('div');detail.className='conversation-system-detail';detail.hidden=true;
@@ -2058,15 +2099,16 @@
         const jumpLabel='Show this message in its terminal';
         target.setAttribute('aria-label',human?'You · '+jumpLabel:jumpLabel);
         target.title=human?'You · '+jumpLabel:'Click to find this message in the terminal';
+        const selected=e=>!root.getSelection()?.isCollapsed||root.OrreryQuoteBox.holds(document,e);
         let press=null;
-        target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:!root.getSelection()?.isCollapsed};});
+        target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:selected(e)};});
         target.addEventListener('click',e=>{
           clearTimeout(jumpTimer);
-          if(e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||!root.getSelection()?.isCollapsed)return;
+          if(e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||selected())return;
           if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>5)return;
           const token=generation;
           // Give double click and drag selection their native copy behaviour.
-          jumpTimer=setTimeout(()=>{if(token===generation&&opened&&root.getSelection()?.isCollapsed)jump(event);},600);
+          jumpTimer=setTimeout(()=>{if(token===generation&&opened&&!selected())jump(event);},600);
         });
         target.addEventListener('keydown',e=>{if(e.target.closest('button,a')){clearTimeout(jumpTimer);return;}if(!['Enter',' '].includes(e.key)||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;e.preventDefault();e.stopPropagation();clearTimeout(jumpTimer);if(root.getSelection()?.isCollapsed)jump(event);});
       }
@@ -2406,6 +2448,8 @@
         const previousRecords=resynchronizing&&!resyncClaude?new Map(previousRows.map(event=>[recordKey(event),event])):events;
         const previousRecord=event=>resyncClaude?matchedPrior.get(event):previousRecords.get(resynchronizing?recordKey(event):event.id);
         const additions=incoming.filter(event=>!previousRecord(event));
+        // Where each sending row is painted now: a new record above it moves it.
+        const origins=new Map([...pendingEl.children].map(row=>[row,motion?.promptPosition(row)]));
         const prefix=resynchronizing?((resyncClaude&&nativeFileId(invalidCursor)!==nativeFileId(page.after))?[]:recoveryPrefix(previousRows,incoming)):[];
         const snapshot=resynchronizing?[...prefix,...incoming]:nativeSnapshot?incoming.slice(-200):null;
         if(!nativeSnapshot&&direction==='newer'&&!atBottom){
@@ -2445,7 +2489,7 @@
         const tail=fresh?snapshot.findLastIndex(event=>previousRecord(event)):-1;
         const selected=root.getSelection();
         const followReplies=replySince!==null&&direction==='newer'&&atBottom&&mode===previousMode&&
-          (!fresh||tail>=0||!events.size)&&!(selected&&!selected.isCollapsed&&eventsEl.contains(selected.anchorNode));
+          (!fresh||tail>=0||!events.size)&&!(selected&&!selected.isCollapsed&&eventsEl.contains(selected.anchorNode))&&!root.OrreryQuoteBox?.holds(eventsEl);
         const arrivals=followReplies?new Set((fresh?snapshot.slice(tail+1):additions)
           .filter(event=>Date.parse(event.ts)>=replySince)):null;
         const arrivingIds=direction==='newer'&&atBottom?new Set(additions.map(event=>event.id)):null;
@@ -2572,14 +2616,27 @@
         updateReferenceCards();
         for(const key of tablePositions.keys())if(!events.has(JSON.parse(key)[0]))tablePositions.delete(key);
         if(!unchangedSnapshot)restoreTables();
-        const landings=reconcileSubmissions(records,direction,sequence,replayed);
-        for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key))motion?.prompt(article);
+        const early=direction==='newer'?landEarlyRecords(additions,origins):[];
+        const landings=[...early.filter(([,flight])=>flight),...reconcileSubmissions(records,direction,sequence,replayed,origins)];
+        // A queued send may be timestamped after a later identical attempt.
+        // Give accepted receipts first claim and leave ambiguous records alone.
+        if(direction==='newer'&&!getContext()?.isRemote){
+          for(const event of additions){
+            if(event.role!=='user'||event.kind!=='text'||event.truncated)continue;
+            const key=recordKey(event);
+            if(!replayed.has(key)&&!matchedSubmissions.has(key)&&!submissions.some(item=>item.raw===event.text))
+              document.dispatchEvent(new CustomEvent('oc:prompt-recorded',{detail:{name:agent,text:event.text,at:Date.parse(event.ts)}}));
+          }
+        }
+        for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key)&&!early.some(([row])=>row===article))motion?.prompt(article);
         for(const {article,prefix} of arrivingReplies)motion?.revealReply(article.querySelector('.conversation-text'),prefix);
         for(const article of arrivingMail)motion?.revealMail(article);
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
-          if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
+          if(!motion?.keepReplyInView(oldEventsHeight)){
+            if(direction==='initial')scroll.scrollTop=scroll.scrollHeight;else followEnd();
+          }
           if(savedPosition&&direction==='initial'){
             pendingPosition=null;storeReading(null);
             const target=findReadingEvent(incoming,savedPosition);
@@ -2592,7 +2649,6 @@
         }
         else if(direction==='older')restoreAnchor(saved,Math.max(0,oldTop+scroll.scrollHeight-oldHeight));
         else{restoreAnchor(saved,oldTop);newCount+=added;}
-        for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         modeMessage(mode==='snapshot'?page.notice||'Recent provider snapshot.':
           nativeSnapshot?(page.limited||trimmed?'Fresh · limited recent snapshot; earlier history and tools need telemetry support.':'Fresh · recent snapshot (up to 200 messages).'):
           page.notice||'');
@@ -2602,6 +2658,8 @@
           paused?'Updates paused':trimmed&&!nativeSnapshot?'Older released':page.skipped_large_record?'Record skipped':'');
         position();if(direction!=='older')remember(true);
         paintLiveText();
+        // Last: hiding the Latest button above also removes the padding under the rows.
+        for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         if(direction!=='older')last.rows=added;
         return true;
       }catch(error){
@@ -2656,7 +2714,7 @@
     }
     function readContext(current,op=null){
       const key=fingerprint(current),sameBinding=key===contextKey,name=String(current.name||''),sameAgent=name===agent;
-      stop();last={...initialPoll};agent=name;contextKey=key;
+      stop();last={...initialPoll};quotes.drop();agent=name;contextKey=key;
       clear({keepSubmissions:sameBinding,keepReading:sameAgent});boundContext={...current};
       pinRequest=null;void refreshPdfPin(true);
       paintActivity(current);
@@ -2673,8 +2731,7 @@
     function close({focus=true}={}){
       if(!opened)return;
       if(presented)onTerminalReveal?.(getContext(),panel);
-      hideSelection();
-      stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
+      quotes.drop();stop();opened=false;automaticOpening=false;agent='';panel.hidden=true;preview?.setVisible(false);screen.classList.remove('conversation-open','conversation-full');
       screen.style.removeProperty('--conversation-viewport-height');screen.style.removeProperty('--conversation-viewport-top');
       toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true,keepReading:false});onState();onCoverageChange?.();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
       if(focus&&target&&!target.hidden&&target.getClientRects().length)target.focus();
@@ -2700,7 +2757,9 @@
     listen(setting,'change',()=>{try{localStorage.setItem(KEY,setting.checked?'1':'0');}catch(_){}preference();});
     listen(document,'oc:prefs-changed',preference);
     listen(window,'storage',event=>{if(event.key===KEY)preference();});
-    if(bindToggle)listen(toggle,'click',()=>opened?close():open());
+    if(bindToggle)listen(toggle,'click',()=>{
+      if(opened){onActivate();close();}else open();
+    });
     listen(expandButton,'click',event=>{event.stopPropagation();onActivate();if(fullWidth)preview?.close();expand(!fullWidth);});
     for(const type of ['pointerdown','mousedown'])listen(expandButton,type,event=>event.stopPropagation());
     listen(expandButton,'keydown',event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();close();}});
@@ -2799,7 +2858,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(event){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();if(event?.deltaY<0)movedUpAt=lastUserScrollAt;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -2808,10 +2867,14 @@
       // Collapsing content can clamp the viewport to the end without the
       // reader moving downward. Keep that retained window paused.
       const movedDown=top>previousScrollTop&&height>=previousScrollHeight;
+      const movedUp=top<previousScrollTop&&height>=previousScrollHeight;
       previousScrollTop=top;previousScrollHeight=height;
       if(!presented)return;
       position();
       if(userScrolling){
+        const gap=restGap=endGap();
+        if(gap<=END_SPACE||gap>=45)leftEnd=false;
+        if(movedUp){movedUpAt=performance.now();leftEnd=gap>END_SPACE&&gap<45;}
         remember();
         if(opened&&enabled&&paused&&movedDown&&nearBottom())resumePaused();
       }
@@ -2835,11 +2898,11 @@
     listen(document,'oc:reader-connection',resetReplyMotion);
     listen(window,'offline',resetReplyMotion);
     listen(window,'online',resetReplyMotion);
-    listen(document,'visibilitychange',()=>{if(document.hidden)resetReplyMotion();preview?.setVisible(opened&&presented&&!document.hidden);paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
+    listen(document,'visibilitychange',()=>{if(document.hidden)resetReplyMotion();preview?.setVisible(opened&&presented&&!document.hidden,{covered:opened&&presented});paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
     return Object.freeze({open,close,relocate,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
-      dispose(){releaseFarRows();cancelAnimationFrame(selectionFrame);stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
+      dispose(){releaseFarRows();stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
   function mountWorkspace({getContext,getSlots,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',initialOpen=()=>undefined,...options}){
     const screen=document.querySelector('.screen'),toggle=document.getElementById('conversationToggle');

@@ -51,7 +51,7 @@ Reader の返事に付いたファイルチップ（agent が編集・参照し�
 ### 画像・動画・PDF の埋め込みと引用
 
 - **埋め込み表示**: `![[image.png]]`・`![[image.png|400]]`・`![[image.png|400x300]]`・`![[clip.mp4]]`・`![[paper.pdf#page=2]]` や `![](...)` で、vault 内の画像（PNG / JPEG / GIF / WebP）・動画（MP4 / MOV / WebM）・PDF を本文中に埋め込み表示します。`.obsidian/app.json` の `attachmentFolderPath` も参照します。外部の `http(s)` 画像も読み込みます
-- **選択箇所の引用返信**: 開いているノート内の文章を選択すると `Quote`（Reply with quote）が現れ、ファイルパスと直前の見出しを添えて、そのまま agent への返信に引用できます
+- **選択箇所の引用返信**: 開いているノート内の文章を選び終えると、その文のすぐ上に1行のコメント欄が出て、ファイルパスと直前の見出しを添えて、そのまま agent への返信に引用できます（スマホの Reader では `Quote` のボタンが出ます）
 
 ### スマホの Reader でも同じ
 
@@ -59,7 +59,7 @@ Reader の返事に付いたファイルチップ（agent が編集・参照し�
 
 ### Obsidian 本体を使う場面
 
-Reader は閲覧用です。ノートの編集や保存、別ノートの本文展開（`![[別ノート]]` は本文展開せず `Preview unavailable` となるため、`[[別ノート]]` のリンクで開いて読みます）、および数式（LaTeX）・Mermaid 図・Dataview・Kanban などのプラグイン描画が必要なときは Obsidian 本体を併用してください。
+Reader は閲覧用です。ノートの編集や保存、別ノートの本文展開（`![[別ノート]]` は本文展開せず `Preview unavailable` となるため、`[[別ノート]]` のリンクで開いて読みます）、および数式（LaTeX）・Mermaid 図・Dataview・Kanban などのプラグイン描画が必要なときは Obsidian 本体を併用してください。この PC の Obsidian にある vault のノートなら、ファイルチップの横のアイコンで、Obsidian の新しいタブに開けます。本文と Mail のパスでは、指したときにアイコンが出ます。Settings の Obsidian で消せます。
 
 ## 始め方
 

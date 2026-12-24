@@ -345,7 +345,7 @@ SOFTWARE.
       const symbol=make('span','conversation-steps-symbol');symbol.setAttribute('aria-hidden','true');
       symbol.innerHTML='<svg viewBox="0 0 16 16"><path d="M5 4h8M5 8h8M5 12h8M2.5 4h.01m-.01 4h.01m-.01 4h.01"/></svg>';
       const heading=make('span','conversation-steps-heading');
-      heading.innerHTML='<span class="working-text"></span><span class="working-light is-dim" aria-hidden="true"><span data-text="Working…"></span></span><span class="working-light is-bright" aria-hidden="true"><span data-text="Working…"></span></span>';
+      heading.innerHTML='<span class="working-text"></span><span class="working-light" aria-hidden="true"><span class="working-band"><span data-text="Working…"></span></span></span>';
       const summary=make('span','conversation-steps-summary'),count=make('span','conversation-steps-count'),clock=make('span','conversation-steps-time');
       summary.append(count,clock);
       const chevron=make('span','conversation-steps-chevron');chevron.setAttribute('aria-hidden','true');
@@ -493,7 +493,8 @@ SOFTWARE.
           const node=record.node;
           if(card.list.children[index]!==node)card.list.insertBefore(node,card.list.children[index]||null);
         }
-        card.notice.hidden=!g.orphans;
+        // Written only when it changes: far_rows.js draws and measures a far row again for every write.
+        if(card.notice.hidden===Boolean(g.orphans))card.notice.hidden=!g.orphans;
         const anchor=byId.get(g.anchor);
         if(anchor){if(card.node.nextSibling!==anchor)anchor.before(card.node);}
         else if(card.node.parentElement!==host)host.append(card.node);
