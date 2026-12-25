@@ -595,14 +595,14 @@
     function referenceContent(wireText,displayText=wireText){
       const sent=root.OrreryDocumentQuote?.parseNotes?.(displayText);
       if(sent)return {reference:null,notes:sent.notes.length?sent:null,body:sent.reply};
-      const {parse,sections}=root.OrreryConversationReply||{};
-      const several=sections?.(displayText);
+      const several=root.OrreryConversationReply?.sections(displayText);
       if(several)return {reference:several.quotes[0],quotes:several.quotes,body:several.message};
-      const reference=parse?.(displayText);
+      const parse=text=>root.OrreryConversationReply?.parse(text)||root.OrreryDocumentQuote?.parseQuote(text);
+      const reference=parse(displayText);
       if(reference)return {reference,body:reference.reply};
       // A verified attachment can be the whole reply. Its display removes
       // the attachment path, so parse the full message to keep the quote card.
-      const attachmentOnly=displayText!==wireText&&parse?.(wireText);
+      const attachmentOnly=displayText!==wireText&&parse(wireText);
       return {reference:attachmentOnly||null,body:attachmentOnly?'':displayText};
     }
     const VOICE_TAG=/ \[Voice [a-f0-9]{8} · Reply briefly in spoken language\.(?: Converse mode: reply in 1-3 spoken sentences of plain text with no markdown, lists, symbols, or code, using natural spoken phrasing such as katakana for English terms in Japanese\. Before searching or running tools, say a short phrase like "Let me check\." in the user's language first so the user does not wait in silence\.)?(?: Previous spoken reply was interrupted; treat any unplayed part as unheard\.)?\]$/;
@@ -2037,7 +2037,15 @@
         button?.removeAttribute('aria-busy');if(current())updateReferenceCards();
       }
     }
+    // A line like a quoted message, with nothing to jump to.
+    function referenceLine(name,text){
+      const line=document.createElement('div');line.className='conversation-reference-link';line.setAttribute('aria-disabled','true');line.title=(name&&name+'\n')+text;
+      const title=document.createElement('span');title.className='conversation-reference-name';title.textContent=name;
+      const quote=document.createElement('span');quote.className='conversation-reference-quote';quote.textContent=text.trimStart().split('\n',1)[0].trimEnd();
+      line.append(...name?[title,quote]:[quote]);return line;
+    }
     function referenceCard(ref){
+      if(ref.path)return referenceLine(ref.path.split('/').pop(),ref.quote);
       const button=document.createElement('button');button.type='button';button.className='conversation-reference-link';
       const at=ref.ts?referenceClock.format(Date.parse(ref.ts)):'';
       ref.label='quoted message from '+ref.agent+(at?' at '+at+' JST':'');
@@ -2051,26 +2059,20 @@
       button.addEventListener('click',()=>{clearTimeout(jumpTimer);jumpReference(button,ref);});
       return button;
     }
-    // A line like a quoted message, with nothing to jump to.
-    function referenceLine(text){
-      const line=document.createElement('div');line.className='conversation-reference-link';line.setAttribute('aria-disabled','true');line.title=text;
-      const quote=document.createElement('span');quote.className='conversation-reference-quote';quote.textContent=text.trimStart().split('\n',1)[0].trimEnd();
-      line.append(quote);return line;
-    }
     const NOTES_SHOWN=3;
     function appendReferences(row,{reference:single,quotes,notes:sent}){
       if(!quotes&&!sent){row.append(referenceCard(single));return;}
       const count=sent?.notes.length;
-      if(sent)row.append(referenceLine(count+(count===1?' note · ':' notes · ')+sent.path.split(/[\\/]/).at(-1)));
+      if(sent)row.append(referenceLine('',count+(count===1?' note · ':' notes · ')+sent.path.split('/').pop()));
       for(const item of quotes||sent.notes.slice(0,NOTES_SHOWN)){
-        const card=quotes?referenceCard(item):referenceLine(item.quote);row.append(card);
+        const card=quotes?referenceCard(item):referenceLine('',item.quote);row.append(card);
         if(!item.note){card.classList.add('conversation-reference-uncommented');continue;}
         const note=document.createElement('div');note.className='conversation-reference-note conversation-text';
         if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.note,note);else note.textContent=item.note;
         row.append(note);
       }
       if(count>NOTES_SHOWN){
-        const more=referenceLine('+'+(count-NOTES_SHOWN)+' more');more.classList.add('conversation-reference-uncommented');row.append(more);
+        const more=referenceLine('','+'+(count-NOTES_SHOWN)+' more');more.classList.add('conversation-reference-uncommented');row.append(more);
       }
     }
     function node(event,{article=document.createElement('article'),live=false}={}){
