@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from test_conversation_submissions import cockpit  # noqa: F401
-from test_model_switch_browser import page  # noqa: F401
+from test_conversation_submissions import cockpit, prepare  # noqa: F401
+from test_model_switch_browser import SETUP, page  # noqa: F401
 
 QUOTE = """readerReply.add({agent:activeSession(),kind:'text',eventId:'old',role:'user',ts:'',text:'The cache grows.',
   comment:%s,isCurrent:()=>true})"""
@@ -56,3 +56,31 @@ def test_notes_or_files_alone_do_not_go_to_the_model_being_left(page, stage, wha
     js("sendPrompt({fromSendButton:true});0")
     assert js("toastEl.textContent") == what + " cannot go with a model switch. Send them after it."
     assert js("[SENT.length,promptBusy,Boolean(readerReply.document?.quotes.length||promptFiles.entries.length)]") == [0, False, True]
+
+
+@pytest.mark.parametrize("far", [False, True], ids=["this machine", "another machine"])
+def test_a_passage_of_a_file_goes_only_to_the_agent_that_showed_it(cockpit, far):  # noqa: F811
+    js, wait, _ = prepare(cockpit, "claude", split=True)
+    js(SETUP)
+    assert js("""activeSession()==='ReviewFixture'&&readerReply.add({agent:'ReviewFixture',kind:'document',path:'/fixture/paper.md',
+      heading:'Methods',text:'A narrow quote',documentToken:'fixture-document-token',isCurrent:()=>true},undefined,{append:true})""")
+    if far:
+        js("""acquireRemoteTerminalSession=async()=>({epoch:'e'});
+          postPeerSession=async(machine,{action,value})=>action==='view'?{ticket:'t'}:(S.push(value),value.check_only?answer:new Promise(()=>{}));
+          openRemoteAgentTab({name:'FarFixture',program:'claude-code',model:'claude-opus-5-5',running:true,isLocal:false,act_state:'wait',
+            history_binding:'bound'},{slug:'peer-fixture',name:'Peer Fixture'});0""")
+        wait("activeRemoteSession!==null")
+        js("pick()")
+    else:
+        js("focusSession('OtherFixture');act('wait');pick()")
+    wait("S.length===1&&said().startsWith('Next gpt-6.2-sol')")
+    js("type('Next step');sendPrompt({fromSendButton:true});0")
+    assert js("toastEl.textContent") == "Send the document quote to ReviewFixture or remove the reference."
+    assert js("[S.length,promptInput.value,readerReply.hasReference]") == [1, "Next step", True]
+    # With its own agent, the same draft goes with the switch.
+    js("focusSession('ReviewFixture');act('wait');pick()")
+    wait("S.length===2&&said().startsWith('Next gpt-6.2-sol')")
+    js("sendPrompt({fromSendButton:true});0")
+    wait("S.length===3")
+    message = js("S[2].message")
+    assert 'Quote: "A narrow quote"' in message and message.endswith("Next step")

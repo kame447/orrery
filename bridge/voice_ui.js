@@ -421,7 +421,7 @@
     }
     showRefusal(false);
     if(!canHold(session))return false;
-    session.held={opts,place:draftPlace(),recipient:voicePlace(),timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
+    session.held={opts,place:draftPlace(),recipient:voicePlace(),draft:promptInput.value,timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
     session.ws.send('finish');
     display('Finishing');
     return true;
@@ -440,7 +440,14 @@
     if(takeHeld(session))showToast('Not sent · '+reason,true);
   }
 
+  // Only the last words join the draft that waits for them. An earlier prompt or a
+  // message given back fires no input event, but it is an edit like any other.
+  function dropEdited(session){
+    if(session.held&&session.held.draft!==promptInput.value)dropHeld(session,'You kept editing');
+  }
+
   function finished(session){
+    dropEdited(session);
     session.unsettled=false;
     session.speechPlace=session.heardAt=null;
     session.sounds=0;
@@ -1398,9 +1405,11 @@
   async function deliver(session,text){
     if(!valid(session))return;
     if(!session.target){
+      dropEdited(session);
       const draft=promptInput.value;
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
       promptInput.value=draft+(space?' ':'')+text;
+      if(session.held)session.held.draft=promptInput.value;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
       // Words said at another pane do not go with the draft that waits to be sent.
       const said=session.speechPlace||session.heardAt,moved=apart(session.held?.recipient,said);
