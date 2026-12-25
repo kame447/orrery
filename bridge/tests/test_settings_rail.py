@@ -45,8 +45,8 @@ from test_conversation_review_regressions import cockpit  # noqa: E402,F401  (fi
 INVENTORY = {
     "text-size": ["Agents text size", "Reader text size", "Terminal font size", "Right pane text size"],
     "getting-started": ["Your first flight", "Show help map", "Full tour"],
-    "appearance": ["Machine resources indicator", "Reader", "Open agents in", "Color theme", "Agent faces", "Demo mode",
-                   "Hide URLs and file paths", "Also mask these words"],
+    "appearance": ["Machine resources indicator", "Reader", "Open agents in", "After sending in Reader", "Color theme",
+                   "Agent faces", "Demo mode", "Hide URLs and file paths", "Also mask these words"],
     "browser": ["My Browser", "ego lite profiles", "Public profile", "Login profiles",
                 "Add login profile", "Save profiles"],
     "phone": ["Phone access", "Send from phone", "Setup", "Status"],
