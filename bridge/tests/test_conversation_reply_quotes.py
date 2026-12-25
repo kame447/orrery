@@ -369,3 +369,19 @@ def test_the_record_of_comments_without_a_message_ends_with_the_last_comment(coc
     assert js(f"{row}.querySelector('.conversation-reference-body').getBoundingClientRect().width") > 0
     # A press on the last comment finds the message in the terminal, as a press on a message does.
     assert js(f"[...{row}.querySelectorAll('.conversation-jumpable')].map(n=>n.textContent)") == ['Add this case.']
+
+
+def test_the_record_shows_document_notes_as_quotes(cockpit):
+    sent = ('Document notes: "ReviewFixture" | File: "/workspace/docs/plan.md" | Note 1: Heading: "Steps" | '
+            'Quote: "First step.\\nMore of it." | Instruction: "Shorten \\u007c this" | Note 2: Quote: "Second step." | Reply: Go | ahead.')
+    lost = ('Read the attached document review notes and follow each instruction in order: '
+            '@./.orrery-input-files/' + 'a' * 32 + '.txt ')
+    js, wait, _ = prepare(cockpit, [{**message('notes', sent), 'role': 'user'}, {**message('lost', lost), 'role': 'user'}])
+    row = "document.querySelector('[data-event-id=notes]')"
+    assert js(f"[...{row}.querySelectorAll('.conversation-reference-link,.conversation-reference-note,.conversation-reference-body')]"
+              ".map(n=>[n.tagName,n.textContent.trim()])") == [
+        ['DIV', '2 notes · plan.md'], ['DIV', 'First step.'], ['DIV', 'Shorten | this'], ['DIV', 'Second step.'], ['DIV', 'Go | ahead.']]
+    # Every line ends at the right, as a quote of a message does.
+    assert js(f"new Set([...{row}.children].map(n=>Math.round(n.getBoundingClientRect().right))).size") == 1
+    # The file with the notes can be gone: neither its place nor the sentence for the agent shows.
+    assert js("document.querySelector('[data-event-id=lost]').textContent") == 'Document notes'

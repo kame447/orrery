@@ -176,6 +176,35 @@ def test_document_quote_escapes_controls_and_shortens_to_the_shared_input_budget
     assert quoted.startswith('First line.\n👋') and encoded[end:].startswith(' (shortened) | Reply: ')
 
 
+def test_sent_document_notes_read_back_in_each_form():
+    bridge=Path(__file__).resolve().parents[1]
+    subprocess.check_output(['node','-e',r'''
+      require(process.argv[1]);
+      const {formatQuote,formatDesktopNoteBundle,parseNotes}=OrreryDocumentQuote,assert=require('node:assert/strict');
+      const note=(text,comment,heading)=>({agent:'Fixture',path:'/repo/docs/File.md',text,comment,heading});
+      const quotes=[note('A | Reply: "bar"\nand a line','Why | this?\nSecond line','Part | one'),note('No comment',''),
+        note('PDF area: physical page 3; x0,y0,x1,y1=1,2,3,4; saved PDF SHA-256 abc.','Redraw','PDF area · page 3 · TeX location unverified')];
+      const notes=[{quote:'A | Reply: "bar"\nand a line',note:'Why | this?\nSecond line'},{quote:'No comment',note:''},
+        {quote:'PDF area · page 3',note:'Redraw'}];
+      const value={agent:'Fixture',quotes},reply='Go | Reply: ahead.\nNow.',shown={path:'/repo/docs/File.md',notes};
+      const sent=formatDesktopNoteBundle(value,reply);
+      assert.deepEqual(parseNotes(sent.inline),{...shown,reply});
+      assert.deepEqual(parseNotes(sent.text),{...shown,reply});
+      assert.deepEqual(parseNotes(formatQuote(value,reply).prefix+reply),{...shown,reply});
+      const alone=formatDesktopNoteBundle({agent:'Fixture',quotes:[quotes[0],quotes[2]]});
+      for(const text of [alone.inline,alone.text])
+        assert.deepEqual(parseNotes(text),{path:shown.path,notes:[notes[0],notes[2]],reply:''});
+      // Without its file, the sentence for the agent leaves two words.
+      const line='Read the attached document review notes and follow each instruction in order: ./.orrery-input-files/'+'a'.repeat(32)+'.txt';
+      for(const text of [line,line.replace('./.','@./.')+' '])
+        assert.deepEqual(parseNotes(text),{path:'',notes:[],reply:'Document notes'});
+      // What a person typed stays as typed.
+      for(const text of [line+' and more','See '+line,'Document notes','Document notes: "one" | two','Document notes\nFile: "a.md"\n\nmine',
+        sent.inline.replace('Quote: "No','Quote: No'),'Reference: Fixture · document | File: "a.md" | Quote: "b" | Reply: c'])
+        assert.equal(parseNotes(text),null,text);
+    ''',str(bridge/'conversation_document_quote.js')],text=True)
+
+
 def select(js, client, *, mouse=False):
     rects=js("""(()=>{const box=document.querySelector('[data-event-id=quote] .conversation-text'),walk=document.createTreeWalker(box,NodeFilter.SHOW_TEXT);let node;while(node=walk.nextNode()){if(node.textContent.includes('Keep the original'))break;}const at=node.textContent.indexOf('Keep the original'),range=document.createRange();range.setStart(node,at);range.setEnd(node,at+"""+str(len(PASSAGE))+""");window.selectedReplyRange=range;
       const first=range.cloneRange(),last=range.cloneRange();first.setEnd(node,at+1);last.setStart(node,at+"""+str(len(PASSAGE)-1)+""");

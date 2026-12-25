@@ -205,6 +205,23 @@ def test_hundred_pdf_notes_one_attachment_and_ack(pdf_cockpit, cockpit):
     assert packet.get('inputAck') and 'mode' not in packet
     assert packet['data'] == ('Read the attached document review notes and follow each instruction in order: '
                               './.orrery-input-files/' + 'a'*32 + '.txt')
+    # The person's bubble shows the notes, not the sentence for the agent, and stays as it is once recorded.
+    look = """(row=>{const top=row.getBoundingClientRect().top;
+      return [...row.querySelectorAll('.conversation-reference-link,.conversation-reference-note')].map(n=>{
+        const r=n.getBoundingClientRect();return [n.textContent,r.left,r.top-top,r.width,r.height];});})"""
+    wait("document.querySelector('.conversation-submission')?.getAnimations({subtree:true}).every(a=>a.playState==='finished')")
+    bubble = js(look + "(document.querySelector('.conversation-submission'))")
+    assert [line[0] for line in bubble] == ['100 notes · report.pdf'] + [text for i in range(1, 4) for text in (
+        f'合成引用 {i}：図📄 の説明。', f'指示 {i}：根拠を残す 📄 | 注\n二行目に補足。')] + ['+97 more']
+    assert 'Read the attached' not in js("document.querySelector('.conversation-submission').textContent")
+    js("""(({data},notes)=>{
+      const source=OrreryConversationSource.Source.prototype,read=source.read;
+      source.read=async(...args)=>{const page=await read(...args);return {...page,after:'sent',events:[...page.events,
+        {id:'sent',kind:'text',role:'user',text:data,input_display_text:notes,ts:new Date().toISOString()}]};};
+      conversationView.refresh();})(packets.find(p=>p.type==='submit-prompt'),""" + json.dumps(raw.decode()) + ")")
+    wait("document.querySelector('[data-event-id=sent]')&&!document.querySelector('.conversation-submission')")
+    wait("document.querySelector('[data-event-id=sent]').getAnimations({subtree:true}).every(a=>a.playState==='finished')")
+    assert js(look + "(document.querySelector('[data-event-id=sent]'))") == bubble
     wait("document.querySelector('.conversation-reply-reference').hidden&&!readerReply.hasReference")
     result = js(r"""(() => {
       const frame=document.querySelector('.conversation-preview iframe');
