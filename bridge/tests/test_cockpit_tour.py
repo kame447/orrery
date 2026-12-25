@@ -19,7 +19,8 @@ NODE = shutil.which('node')
 def node(script):
     if not NODE:
         pytest.skip('node not installed')
-    result = subprocess.run([NODE, '-e', script], text=True, capture_output=True, timeout=20)
+    # Linux takes at most 128 KiB in one argument, and the send path is longer than that.
+    result = subprocess.run([NODE, '-'], input=script, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 

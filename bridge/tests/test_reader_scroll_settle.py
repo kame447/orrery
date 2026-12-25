@@ -46,3 +46,40 @@ def test_back_at_the_end_the_reply_is_followed_again(cockpit):
     wheel(js, client, 10, 5)
     js("addWords(true);new Promise(r=>setTimeout(r,1500))")
     assert gap(js) <= 1
+
+
+def test_moving_down_after_the_reply_grew_follows_it_again(cockpit):
+    js, client = open_at_end(cockpit, writing=True)
+    js("addWords(false);new Promise(r=>setTimeout(r,500))")
+    wheel(js, client, 1, -6)
+    # One more line arrives while the reader rests just above the end.
+    js("""(async()=>{const height=readerScroll.scrollHeight;addWords(true);
+      while(readerScroll.scrollHeight===height)await new Promise(requestAnimationFrame);
+      addWords(false);return new Promise(r=>setTimeout(r,500));})()""")
+    assert 20 < gap(js) < 45
+    # Down in a single step, still short of the end.
+    wheel(js, client, 1, 6)
+    js("addWords(true);new Promise(r=>setTimeout(r,1500))")
+    assert gap(js) <= 1
+
+
+def test_a_move_that_is_not_reported_yet_is_kept(cockpit):
+    js, _ = open_at_end(cockpit)
+    # The reply grows after the page moved, but before its scroll event.
+    js("""readerScroll.dispatchEvent(new WheelEvent('wheel',{deltaY:-6}));readerScroll.scrollTop-=6;
+      currentAgents[0].reader_live_text={id:'live',at:'2026-01-01T12:01:00Z',text:'More of the reply. '.repeat(60)};
+      document.dispatchEvent(new Event('oc:reader-activity'));0""")
+    assert gap(js) > 45
+    assert moved_after_stop(js) < 1
+
+
+def test_text_added_above_is_not_a_move_down(cockpit):
+    js, client = open_at_end(cockpit)
+    wheel(js, client, 2, -3)
+    # The read line keeps its place, so the position moves down by what was added.
+    js("""(()=>{const row=reader.querySelector('[data-event-id=row-59]'),top=row.getBoundingClientRect().top,
+        added=document.createElement('div');
+      added.style.height='100px';reader.querySelector('[data-event-id=row-5]').after(added);
+      readerScroll.scrollTop+=row.getBoundingClientRect().top-top;})()""")
+    assert moved_after_stop(js) < 1
+    assert gap(js) >= 5

@@ -91,10 +91,10 @@ let now = start, timerId = 0;
 const timers = new Map();
 const context = vm.createContext({
   assert, root, window: root, document, scroll, pendingEl, source: {}, AbortController, TextEncoder,
+  CustomEvent: class { constructor(type, {detail}) { this.type = type; this.detail = detail; } },
   promptEvents, screen: {classList: {add: noop, remove: noop}}, queueMicrotask: noop,
   listen(target, type, handler) { assert.equal(target, document); promptEvents.set(type, handler); },
   followSubmitted: noop,
-  CustomEvent: class { constructor(type, {detail}) { this.type = type; this.detail = detail; } },
   opened: true, presented: true, enabled: true, providerLabel: 'Antigravity', mode: 'cursor',
   Date: class extends Date { static now() { return now; } },
   setTimeout(callback, delay) {
@@ -146,7 +146,7 @@ vm.runInContext(
   'let contextKey = ""; const fingerprint = root.OrreryConversationSource.bindingIdentity;\n' +
   'let generation = 1, before = null, after = null, invalidCursor = null, readSequence = 0;\n' +
   'let paused = false, busy = false, controller, holding, automaticOpening, sessionReloadAttempted;\n' +
-  'let lastReplyPoll = null, last = {}, hasOlder = false, readError, newCount = 0;\n' +
+  'let lastReplyPoll = null, last = {}, hasOlder = false, limited = false, readError, newCount = 0;\n' +
   'let lastUserScrollAt = 0, pendingPosition = null, carried = false;\nconst leaving = () => false;\n' +
   'let liveSample = null, seenLiveText = "", liveRow = null, tableMutating, followPending, pendingAction;\n' +
   'const sending = new Map(), matchedSubmissions = new Set(), observedIds = new Set(), observed = observedIds;\n' +
@@ -439,6 +439,8 @@ def test_first_seen_antigravity_queue_group_reconciles_only_its_exact_receipts(s
   await loadPage('newer');
   const expected = {
     'both-acked': [], 'late-b-ack': [], 'at-boundary': [], 'plain-short': [],
+    // The record holds both texts whole and in order, however it came about.
+    'past-boundary': [], 'different-pane': [], 'stale-read': [], 'interposed-recorded': [],
     ambiguous: ['a', 'b', 'a2', 'b2'], 'cancelled-replaced': ['a', 'replacement'],
   }[scenario] ?? ['a', 'b'];
   assert.deepEqual(ids(), expected);
@@ -654,6 +656,9 @@ promptEvents.get('oc:prompt-sending')({detail: {...attempt, startedAt: at}});
 advance(50);
 const text = same ? second : 'A different conversation turn';
 events.set('E1', userEvent('E1', text, 150));
+// As on the page: a new record is drawn and takes the sending row's place before it is matched.
+timeline.append(draw(events.get('E1')));
+landEarlyRecords([events.get('E1')], new Map());
 record('E1', text, 150);
 promptEvents.get('oc:prompt-submitted')({detail: {...attempt, id: 'second', submittedAt: at, broadcastCount: 1}});
 assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), same ? ['first'] : ['first', 'second']);

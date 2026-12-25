@@ -17,6 +17,8 @@ use tauri_plugin_global_shortcut::{
 #[cfg(windows)]
 mod windows_backend;
 #[cfg(not(windows))]
+mod backend_log;
+#[cfg(not(windows))]
 mod backend_sidecar;
 #[cfg(target_os = "macos")]
 mod paper_jobs;
@@ -40,8 +42,6 @@ mod sticker_pending;
 mod sticker_win;
 #[cfg(windows)]
 mod sticker_win32;
-#[cfg(not(windows))]
-mod backend_log;
 
 #[cfg(not(windows))]
 const BACKEND_URL: &str = "http://127.0.0.1:8791/cockpit.html";

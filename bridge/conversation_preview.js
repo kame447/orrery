@@ -151,15 +151,13 @@
       }).filter(([marker,hide])=>marker.hidden!==hide);
       if(changes.length)mutate(()=>{for(const [marker,hide] of changes)marker.hidden=hide;});
     }
+    // A picture that arrives above the view must not push down the text being read.
     function showInline(entry){
-      const show=()=>{entry.button.style.minHeight='';entry.image.hidden=false;entry.status.hidden=true;};
-      if(entry.record)return show();
-      if(entry.observer===observer)return mutate(show);
-      // WebKit does not hold the text being read when a picture above it grows.
-      const view=entry.button.closest('.conversation-preview-content'),height=view.scrollHeight;
+      const view=entry.observer===observer?scroll:host.querySelector('.conversation-preview-content');
       const above=entry.button.getBoundingClientRect().top<view.getBoundingClientRect().top;
-      show();
-      if(above)view.scrollTop+=view.scrollHeight-height;
+      const toEnd=view.scrollHeight-view.scrollTop;
+      entry.button.style.minHeight='';entry.image.hidden=false;entry.status.hidden=true;
+      if(above&&view.scrollHeight-view.scrollTop!==toEnd)view.scrollTop=view.scrollHeight-toEnd;
     }
     async function loadInline(entry){
       const request=new AbortController();entry.request=request;loading++;

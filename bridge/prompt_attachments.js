@@ -229,5 +229,5 @@
     }
     return paths;
   }
-  root.OrreryPromptAttachments=Object.freeze({mount,upload,eventFiles});
+  root.OrreryPromptAttachments=Object.freeze({mount,upload,eventFiles,kindFor});
 })(window);

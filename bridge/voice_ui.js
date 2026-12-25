@@ -358,10 +358,10 @@
   const HOLD_MS=6000;
   const draftPlace=()=>JSON.stringify([activeSession(),promptRecipientRevision,promptRecipients.names,captureComposerTarget()?.incarnation]);
 
-  const dictates=session=>!!(session?.ready&&session.finish&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
+  const dictates=session=>!!(session?.ready&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
     !session.confirming&&!session.preparing&&session.ws.readyState===WebSocket.OPEN);
   // Without new speech, Enter sends as fast as it always did.
-  const canHold=session=>dictates(session)&&!promptBusy&&!promptFiles.pending;
+  const canHold=session=>dictates(session)&&session.finish&&!promptBusy&&!promptFiles.pending;
 
   // The composer is shared. Its Enter must respect the original destination.
   // A reconnect does not change the recipient. Keep the stricter draftPlace
@@ -381,7 +381,8 @@
     promptRecipients.names.length&&prior||place;
   // Where the words were said, when Enter would now take them somewhere else.
   function strayPlace(){
-    const place=(promptInput.value&&promptInput.spokenDraft)||live?.speechPlace;
+    // An older gateway cannot make Enter wait, so words still to come do not matter here.
+    const place=(promptInput.value&&promptInput.spokenDraft)||live?.finish&&live.speechPlace;
     return place&&place.revision===promptRecipientRevision&&place.session!==activeSession()&&place;
   }
   // Stays until the draft is sent, edited or clicked: a toast would be gone

@@ -89,9 +89,9 @@ def test_recorded_notification_is_mail_with_coverage(tmp_path,provider,text,cove
     elif coverage=='unavailable':
         assert event['mail'][0]['body']==''
 
-# Telemetry's Mail watcher adds this for the agent to the first notice after a resume.
+# Telemetry's Mail watcher ends the first notice after a resume with this, for the agent.
 RESUMED=' [ORRERY: you were closed and resumed. Your file reservations have ended; reserve files again before you edit.]'
-ONE_LINE=ID_NOTICE.replace('\n',' ⏎ ')
+ONE_LINE=ID_NOTICE.replace('\n',' ⏎ ')+' '
 each_coverage=pytest.mark.parametrize('text',[ONE_LINE,ID_PREVIEW,ID_FETCH],ids=['complete','preview','no-body'])
 
 @pytest.mark.parametrize('provider',['codex','claude','dsh','hermes'])

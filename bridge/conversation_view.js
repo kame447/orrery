@@ -419,8 +419,8 @@
       if(!(opened&&presented))return;
       if(current.act_state==='work'||current.running!==true||paused)stopTailRelease();
       if(tailReleased)return;
-      // The room is taken away to measure. Keep the scroll range meanwhile: cut
-      // short it moves a reader near the end, and putting them back would undo
+      // Measuring takes the room away. Keep the scroll range meanwhile: cut
+      // short, it moves a reader near the end, and putting them back undoes
       // what they have scrolled since.
       const spare=tailRoom.hidden?0:tailRoom.offsetHeight+8;
       if(spare)scroll.style.paddingBottom=parseFloat(getComputedStyle(scroll).paddingBottom)+spare+'px';
@@ -503,14 +503,14 @@
       if(activityEl.title!==nextTitle)activityEl.title=nextTitle;
       if(maintainPosition&&opened&&presented){
         reserveTail(current);
-        if(atBottom)followEnd();
+        if(atBottom&&endGap()>1)scroll.scrollTop=scroll.scrollHeight;
         position();if(atBottom)remember(true);
       }
     }
     function changeTail(change,follow=true){
-      const atBottom=follow&&nearBottom(true),top=scroll.scrollTop,saved=anchor();
+      const atBottom=nearBottom(true)&&follow,top=scroll.scrollTop,saved=anchor();
       change();reserveTail();
-      if(atBottom)followEnd();else restoreAnchor(saved,top);
+      if(atBottom)scroll.scrollTop=scroll.scrollHeight;else restoreAnchor(saved,top);
       position();remember(true);
     }
     // A picture can arrive higher up in the same long reply: hold the text being
@@ -688,6 +688,8 @@
         const items=[...submissions,...[...sending.values()].filter(item=>!item.recorded)].sort((a,b)=>a.at-b.at);let next=Infinity,previous=null;
         const receiptKey=item=>JSON.stringify([item.attemptId?'attempt':'sent',item.attemptId||item.id]);
         const retained=new Set(items.map(receiptKey));
+        const truncated=(limited||hasOlder&&before&&!before.startsWith('past.'))&&getContext()?.isRemote!==true;
+        let oldest;
         // Remove stale siblings before ordering rows that still own focus.
         for(const [key,row] of existing)if(!retained.has(key)){
           for(const url of submissionUrls.get(row)||[])URL.revokeObjectURL(url);
@@ -722,12 +724,22 @@
             if(item.voice)markVoice(row,wash,item.at);
             addSubmissionAttachments(row,wash,item.attachments);wash.append(label,note);
           }
-          // While updates are paused no record is read, so none can be missing.
-          const elapsed=Date.now()-item.at,late=elapsed>=60000&&!paused,state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
+          // While updates are paused, unread, or do not reach the send time, a send cannot turn out to be missing.
+          const elapsed=Date.now()-item.at;
+          const waitingOver60=elapsed>=60000&&mode&&!paused&&row.dataset.state!=='late'&&!item.sending&&!item.withdrawn&&item.queuedAt===undefined&&!item.unmatched;
+          if(waitingOver60&&truncated&&oldest===undefined){
+            oldest=[...events.values()].reduce((min,event)=>{
+              if(isPast(event))return min;const ts=Date.parse(event.ts);return Number.isFinite(ts)&&ts<min?ts:min;
+            },Infinity);
+          }
+          const unreached=waitingOver60&&truncated&&Number.isFinite(oldest)&&oldest>item.at;
+          const late=elapsed>=60000&&(mode&&!paused&&!unreached||row.dataset.state==='late');
+          const state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
             item.unmatched?'unmatched':late?'late':'awaiting';
           const status=state==='sending'?'Sending…':state==='queued'?'Queued':
             state==='withdrawn'?'Removed from queue':
-            state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':'Awaiting record';
+            state==='unmatched'?'Record not matched':state==='late'?'Not recorded yet':
+            unreached?'Awaiting record · earlier messages not loaded':'Awaiting record';
           row.dataset.state=state;row.dataset.submissionId=item.id;
           const label=row.querySelector('.conversation-byline');label.title=(item.sending?'Sending to ':'Sent → ')+item.name+' · '+status;
           paintQueueAction(row,item);
@@ -738,7 +750,7 @@
           for(const [part,value] of Object.entries(copy)){
             const span=label.querySelector('.conversation-submission-'+part);if(span.textContent!==value)span.textContent=value;
           }
-          const dismissible=state==='late'||state==='unmatched'||state==='withdrawn';
+          const dismissible=state==='late'||state==='unmatched'||state==='withdrawn'||unreached;
           let dismiss=label.querySelector('.conversation-submission-dismiss');
           if(dismissible&&!dismiss){
             dismiss=document.createElement('button');dismiss.type='button';dismiss.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-submission-dismiss';dismiss.textContent='Dismiss';dismiss.setAttribute('aria-label','Dismiss send receipt');
@@ -790,6 +802,9 @@
     // A send can end with an added space that the agent's record may keep.
     const lineText=text=>text.replace(/\r\n?/g,'\n').replace(/ +(\n|$)/g,'$1');
     const distinctPlain=body=>body.replace(/\s/gu,'').length>=8;
+    // A send held in the terminal's queue waits for the turn to end, however
+    // long that takes. Antigravity then records everything it held as one text.
+    const waitsInQueue=item=>Boolean(item.queueAction||item.queueHint);
     function coalescingText(event){
       if(event.role!=='user'||event.kind!=='text'||event.truncated||event.queued_notice||event.mail?.length
           ||event.input_image_count||event.input_images||event.references?.length)return '';
@@ -806,7 +821,7 @@
       for(let next=index;next<submissions.length;next++){
         const item=submissions[next],body=receiptBody(item);
         if(!accepts(item)||item.at<=previousAt||!body.trim()||body.startsWith('Reference: ')
-            ||plain&&!distinctPlain(body))return [];
+            ||plain&&!waitsInQueue(item)&&!distinctPlain(body))return [];
         group.push(item);
         if(remaining===body)return group;
         if(!remaining.startsWith(body+'\n'))return [];
@@ -827,14 +842,14 @@
       for(const [index,first] of submissions.entries()){
         if(!plausible.has(first))continue;
         const raw=receiptBody(first);
-        if(!raw||!record&&(raw.startsWith('Reference: ')||!distinctPlain(raw)))continue;
+        if(!raw||!record&&(raw.startsWith('Reference: ')||!waitsInQueue(first)&&!distinctPlain(raw)))continue;
         const sent=parse?.(raw);
         if(record&&!sameReference(sent,record))continue;
         const prefix=record?sent.reply:raw,text=record?record.reply:body;
         if(!text.startsWith(prefix+'\n'))continue;
         // A coalesced record can keep the first send's timestamp.
         const tail=matchingReceiptTail(index+1,text.slice(prefix.length+1),
-          item=>canJoin(item)&&item.at-first.at<=COALESCING_MS,{plain:!record,previousAt:first.at});
+          item=>canJoin(item)&&(waitsInQueue(item)||item.at-first.at<=COALESCING_MS),{plain:!record,previousAt:first.at});
         if(!tail.length)continue;
         if(match.length)return [];
         match=[first,...tail];
@@ -1115,7 +1130,7 @@
         }
         const isRecent=item=>(ts>=item.at||coarseSameSecond(item))&&ts-item.at<=COALESCING_MS;
         const matched=appended.length?appended:candidates.length?[candidates[0]]:queueGroup||
-          coalescedSubmissions(body,eligible,isRecent,item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
+          coalescedSubmissions(body,eligible,item=>waitsInQueue(item)||isRecent(item),item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
         if(matched.length){
           const receipt=matched[0];
           let record=rawRows().find(row=>row.dataset.eventId===event.id||
@@ -1482,7 +1497,7 @@
     listeners.push(()=>pinDemo.disconnect());
     const stopPathLinks=root.OrreryConversationMarkdown?.observePaths?.(panel,source);
     let enabled=false,opened=false,automaticOpening=false,agent='',generation=0,controller=null,timer=0,busy=false,sessionReloadAttempted=false,invalidCursor=null;
-    let before=null,after=null,hasOlder=false,mode='',newCount=0,events=new Map();
+    let before=null,after=null,hasOlder=false,limited=false,mode='',newCount=0,events=new Map();
     let presented=true,lastPosition=null,lastWidth=0,lastHeight=0,lastFocused=null;
     let pendingPosition=null;
     let layoutTimer=0,layoutFrame=0,layoutPending=false,restoring=false,userScrolling=false,layoutStarted=0,lastUserScrollAt=0,layoutScroll=null;
@@ -1505,26 +1520,33 @@
       return !paused&&!motion?.followingReply()&&lastPosition?.bottom===true&&
         (!userScrolling||performance.now()-lastUserScrollAt>=300);
     }
-    // The space under the last row: with no more than this below the view, that row is still whole.
-    const END_SPACE=18;
-    let leftEnd=false,movedUpAt=-Infinity,restGap=0;
-    const endGap=()=>Math.max(0,scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop);
     // Scrolling up leaves the end, even when the reader stops close to it.
+    let leftEnd=false,markTop=0,markHeight=0;
+    const endGap=()=>scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop;
+    const markPlace=()=>{markTop=scroll.scrollTop;markHeight=scroll.scrollHeight;};
+    // Counts what the reader has scrolled since the last mark. Text added above
+    // moves the position down as well, but it makes the conversation longer.
+    function noteMove(){
+      const moved=scroll.scrollTop-markTop,longer=scroll.scrollHeight>markHeight;markPlace();
+      if(endGap()<=1||userScrolling&&moved>0&&!longer)leftEnd=false;
+      else if(userScrolling&&moved<0)leftEnd=true;
+    }
     function nearBottom(keepFollow=false){
       if(keepFollow&&followingTail())return true;
-      const gap=endGap();restGap=Math.min(restGap,gap);
-      return gap<=1||gap<45&&!leftEnd&&performance.now()-movedUpAt>=300;
+      noteMove();
+      return endGap()<45&&!leftEnd;
     }
-    // Follow what is added at the end; do not move a reader who rests a few pixels above it.
-    function followEnd(){if(endGap()>restGap+1)scroll.scrollTop=scroll.scrollHeight;}
     function pinFollowingTail(){
-      if(!opened||!presented||!followingTail()||endGap()<=restGap+1)return;
-      followEnd();position();
+      if(!opened||!presented||!followingTail())return;
+      const height=scroll.scrollHeight;
+      if(height-scroll.clientHeight-scroll.scrollTop<=1)return;
+      scroll.scrollTop=height;position();
     }
     function position(){
       const atBottom=endGap()<45||motion?.followingReply();
       if(atBottom)newCount=0;
       el('.conversation-bottom').hidden=!events.size||atBottom&&!paused;
+      markPlace(); // What changed until now, the room for Latest included, is not a move of the reader.
       latest.title=paused?'Latest · resume':newCount?'Latest · '+newCount+' new messages':'Latest';
       latest.setAttribute('aria-label',latest.title);
       paintStatus();
@@ -1584,7 +1606,7 @@
     function clear({keepSubmissions=false,keepReading=true}={}){
       pendingPosition=keepReading?(events.size?readingPosition():pendingPosition):null;
       stopTailRelease();
-      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;preview?.close();preview?.resetInline();events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;limited=false;newCount=0;mode='';modeMessage('');paused=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -1823,7 +1845,7 @@
       // A person who is at the bottom right now is not asking for the old
       // reading anchor. A layout restore scheduled just before their last
       // wheel would otherwise pull them back up by the previous row.
-      if(!initial&&nearBottom()){followEnd();remember(true);return;}
+      if(!initial&&nearBottom()){scroll.scrollTop=scroll.scrollHeight;remember(true);return;}
       if(!initial&&preservePendingScroll())return;
       // A wheel/touch/key around the restore owns the position; an old wheel
       // must not suppress the reading anchor five seconds later.
@@ -2671,6 +2693,7 @@
         if(direction!=='newer'||(resynchronizing&&!prefix.length)){
           before=page.before;hasOlder=page.has_older===true;
         }
+        if(direction!=='older')limited=page.limited===true;
         if(direction!=='older'){
           after=page.after===invalidCursor?null:page.after;
           if(resynchronizing){
@@ -2703,9 +2726,7 @@
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
         if(direction==='initial'||direction==='newer'&&atBottom){
-          if(!motion?.keepReplyInView(oldEventsHeight)){
-            if(direction==='initial')scroll.scrollTop=scroll.scrollHeight;else followEnd();
-          }
+          if(!motion?.keepReplyInView(oldEventsHeight))scroll.scrollTop=scroll.scrollHeight;
           if(savedPosition&&direction==='initial'){
             pendingPosition=null;storeReading(null);
             const target=findReadingEvent(incoming,savedPosition);
@@ -2937,7 +2958,7 @@
       if(busy){followPending=true;if(holding)controller?.abort();return;}
       followSubmitted();
     });
-    function userScroll(event){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();if(event?.deltaY<0)movedUpAt=lastUserScrollAt;const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
+    function userScroll(){motion?.stopFollowing();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);layoutTimer=layoutFrame=0;layoutPending=restoring=false;layoutScroll=null;panel.dataset.conversationLayout='settled';userScrolling=true;lastUserScrollAt=performance.now();const r=screen.getBoundingClientRect();lastWidth=r.width;lastHeight=r.height;}
     listen(scroll,'wheel',userScroll,{passive:true});listen(scroll,'touchstart',userScroll,{passive:true});listen(scroll,'pointerdown',userScroll,{passive:true});
     listen(scroll,'keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))userScroll();});
     let previousScrollTop=scroll.scrollTop,previousScrollHeight=scroll.scrollHeight;
@@ -2946,14 +2967,10 @@
       // Collapsing content can clamp the viewport to the end without the
       // reader moving downward. Keep that retained window paused.
       const movedDown=top>previousScrollTop&&height>=previousScrollHeight;
-      const movedUp=top<previousScrollTop&&height>=previousScrollHeight;
       previousScrollTop=top;previousScrollHeight=height;
       if(!presented)return;
-      position();
+      noteMove();position();
       if(userScrolling){
-        const gap=restGap=endGap();
-        if(gap<=END_SPACE||gap>=45)leftEnd=false;
-        if(movedUp){movedUpAt=performance.now();leftEnd=gap>END_SPACE&&gap<45;}
         remember();
         if(opened&&enabled&&paused&&movedDown&&nearBottom())resumePaused();
       }
