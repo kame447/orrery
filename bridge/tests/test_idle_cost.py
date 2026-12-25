@@ -57,6 +57,17 @@ def test_health_still_reports_an_unreachable_dashboard():
     assert data["dashboard"] is False
 
 
+@pytest.mark.parametrize("commit", ["c" * 40, ""])
+def test_the_service_record_names_the_commit_that_health_answers(tmp_path, monkeypatch, commit):
+    """Telemetry reads the record; update.sh and setup.sh ask health."""
+    monkeypatch.setenv("AGENTSTACK_HOME", str(tmp_path))
+    monkeypatch.setattr(ob, "BACKEND_COMMIT", commit)
+    ob._record_when_listening(web.Application())("listening")
+    record = json.loads((tmp_path / "runtime" / "cockpit-service.json").read_text())
+    assert record.get("commit", "") == commit == json.loads(_health_with([]).body)["commit"]
+    assert ("commit" in record) is bool(commit)
+
+
 def test_connections_share_one_tmux_session_list(monkeypatch):
     calls: list[str] = []
 

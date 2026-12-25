@@ -950,7 +950,7 @@ def _record_when_listening(app):
         bridge = app.get(STICKER_BRIDGE_KEY)
         if bridge is not None:
             bridge.remove_stale_descriptor()
-        cockpit_service.write_service_record()
+        cockpit_service.write_service_record(commit=BACKEND_COMMIT)
 
     return announce
 
