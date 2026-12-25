@@ -105,9 +105,9 @@ def test_only_images_saved_by_this_bridge_get_text_path_references(tmp_path,monk
         from mobile_image import save_image
         saved=save_image(str(workspace),base64.b64encode(png()).decode())
     else:
-        import host_clipboard
+        import orrery_backend as backend
         monkeypatch.setenv('ORRERY_CLIPBOARD_DIR',str(workspace/'clipboard'))
-        saved=host_clipboard.save_clipboard_image(png())
+        saved=backend.save_clipboard_image(png())
     arbitrary=Path(saved).parent/'arbitrary.png';arbitrary.write_bytes(png())
     content=[dict(type='input_text',text="確認 [image: "+shlex.quote(saved)+"] "+shlex.quote(str(arbitrary)))]
     path=tmp_path/'codex.jsonl'

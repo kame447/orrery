@@ -42,8 +42,6 @@ from urllib.parse import quote, urlencode, urlsplit
 from local_model_makers import LOCAL_MAKER_ASSETS
 import cockpit_service
 import fleet_role
-from host_apps import (RevealUnavailable, host_kind, launch_terminal, launch_url, reveal_in_finder, windows_exe,
-                       windows_path, windows_powershell, windows_user, wsl_distro, wsl_terminal_problem)
 
 # Manual and desktop launches can reach this entry point without the shell check.
 if __name__ == "__main__" and sys.version_info < (3, 11):
@@ -58,7 +56,6 @@ from aiohttp import (
     web,
 )
 from yarl import URL
-from host_clipboard import serve_clipboard_attachments, serve_clipboard_files, windows_clipboard_problem
 from control_server import (
     ControlConfig,
     SnapshotOutputOverflow,
@@ -87,9 +84,6 @@ from conversation_step_diff import encode as encode_step_diff
 import vault_notes
 from context_rotation import ContextRotation, EVIDENCE_HEADER, PREVIEW_PATH, ROTATION_KEY
 from folder_search import search_fs_dirs_async
-import mail_reader
-from mail_reader import (SCOPE_INSTANCE, SCOPE_PROJECT, MailScope, MailScopeUnavailable, mail_project_not_configured,
-                         mail_scope_unavailable, mail_sqlite_error, parse_mail_limit, parse_scope_mode)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8791
@@ -97,6 +91,7 @@ DASHBOARD_URL = (
     os.environ.get("ORRERY_DASHBOARD_URL", "").strip()
     or "http://127.0.0.1:8770"
 ).rstrip("/")
+GHOSTTY_BIN = "/Applications/Ghostty.app/Contents/MacOS/ghostty"
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 MAX_CLIENT_SESSIONS = 12
@@ -317,6 +312,7 @@ SCIENTIST_PORTRAITS = tuple(
     )
 )
 PORTRAIT_ALIASES = {"Galilei": "Galileo"}
+BODY_HEAD_STRIP_RE = re.compile(r"^[#>*\-\s`]+")
 
 SPAWN_CATALOG_ROUTE = "/telemetry/spawn-catalog"
 
@@ -5223,6 +5219,387 @@ async def serve_skills(request: web.Request) -> web.Response:
                              headers={'Cache-Control': 'no-store'})
 
 
+# A browser never learns where a pasted file lives — the File object carries a
+# name and bytes, never a path — so a Finder copy cannot become something an
+# agent can open. The backend is on the same machine as the Finder that did the
+# copying, and the pasteboard does carry the path, so it reads it here.
+#
+# Per-item `public.file-url`, not NSFilenamesPboardType: the latter is the
+# deprecated route and returns nils on macOS 15 (measured 2026-08-06), and
+# `readObjectsForClasses:` collapsed a two-file copy to one.
+# The reply carries `changeCount` as well as the paths, because "no files on
+# the pasteboard" and "this process cannot see the pasteboard" otherwise
+# arrive as the same empty list. A process that has lost its window-server
+# session reports no change count at all; a live one reports a large
+# monotonic integer. A backend orphaned by the app that spawned it drifts into
+# the first state and then quietly answers "clipboard is empty" forever
+# (2026-08-24: an 8-day-old sidecar returned [] for a pasteboard that a fresh
+# one read correctly).
+_CLIPBOARD_FILES_JXA = HERE / "clipboard_mac.jxa"
+
+
+# --- the Windows clipboard, read from WSL (2026-09-29) ------------------------
+# Under WSL the cockpit is shown in a Windows browser, so the file or the
+# screenshot was copied on Windows and the agent that must open it lives in
+# the distro. Windows PowerShell (always present, unlike pwsh) reads the
+# clipboard: a file copy comes back as Windows paths that `wslpath -u` turns
+# into paths in the distro. Image data (Win+Shift+S) is exported as PNG.
+# The composer snapshots file or image bytes so its draft is independent of
+# the host clipboard. The older paths endpoint can still stage a local PNG.
+#
+# The script travels as -EncodedCommand (UTF-16LE base64) because the WSL
+# interop re-quotes arguments, and it answers in tab-separated lines with the
+# console forced to UTF-8, since the default code page (cp932 on a Japanese
+# Windows) mangles non-ASCII file names. SessionId 0 is the non-interactive
+# service session a backend started over ssh ends up in: its clipboard is not
+# the user's, so an empty answer from there is "cannot see", not "empty".
+# (It is a hint, not proof of how the backend was started: ssh is the case
+# seen so far.) A clipboard that holds neither files nor an image answers
+# empty; a failure inside the script exits non-zero with its message.
+_WINDOWS_CLIPBOARD_PS = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+  [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+  Add-Type -AssemblyName System.Drawing
+  Write-Output ("S`t" + [System.Diagnostics.Process]::GetCurrentProcess().SessionId)
+  $files = @(Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName })
+  foreach ($f in $files) { if ($f) { Write-Output ("F`t" + $f) } }
+  if ($files.Count -eq 0) {
+    $img = Get-Clipboard -Format Image
+    if ($img) {
+      if ($orrerySnapshot -and ([long]$img.Width * $img.Height -gt 24000000)) {
+        Write-Output "L"
+      } else {
+        $ms = New-Object System.IO.MemoryStream
+        try {
+          $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          if ($orrerySnapshot -and ($ms.Length -gt 10MB)) {
+            Write-Output "L"
+          } else {
+            Write-Output ("I`t" + [Convert]::ToBase64String($ms.ToArray()))
+          }
+        } finally {
+          $ms.Dispose()
+        }
+      }
+    }
+  }
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  exit 1
+}
+"""
+WINDOWS_CLIPBOARD_TIMEOUT = 10.0
+CLIPBOARD_IMAGE_KEEP = 50
+POWERSHELL_FALLBACK = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def windows_powershell() -> str | None:
+    found = windows_exe("powershell.exe")
+    if found:
+        return found
+    return POWERSHELL_FALLBACK if os.path.isfile(POWERSHELL_FALLBACK) else None
+
+
+def windows_clipboard_problem() -> str | None:
+    """Why the Windows clipboard cannot be read from here, or None if it can."""
+    if not windows_powershell():
+        return "powershell.exe is not reachable from WSL (Windows interop is off?)"
+    if not shutil.which("wslpath"):
+        return "wslpath is not on PATH"
+    return None
+
+
+def clipboard_image_dir() -> Path:
+    configured = os.environ.get("ORRERY_CLIPBOARD_DIR", "").strip()
+    if configured:
+        folder = Path(configured).expanduser()
+        if not folder.is_absolute():
+            # the agent's cwd is not the backend's, so a relative path it is
+            # handed would name a different file (or none)
+            raise OSError(f"ORRERY_CLIPBOARD_DIR must be an absolute path: {configured}")
+        return folder
+    return Path(tempfile.gettempdir()) / f"orrery-clipboard-{os.getuid()}"
+
+
+def private_clipboard_dir() -> Path:
+    """The image folder, made or confirmed to be this user's own 0700 dir.
+
+    A screenshot can hold anything on screen. The default name under /tmp is
+    predictable, so an existing entry must be a real directory owned by us
+    (never a symlink, never someone else's) and is tightened to 0700.
+    """
+    folder = clipboard_image_dir()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        folder.mkdir(mode=0o700)
+    st = os.lstat(folder)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise OSError(f"{folder} is not a directory (a symlink?); refusing to save there")
+    if st.st_uid != os.getuid():
+        raise OSError(f"{folder} belongs to another user; refusing to save there")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        os.chmod(folder, 0o700)
+    return folder
+
+
+def save_clipboard_image(png: bytes) -> str:
+    """Write a pasted image (0600) where the agent can open it; keep the newest."""
+    folder = private_clipboard_dir()
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = folder / f"clipboard-{stamp}-{os.urandom(3).hex()}.png"
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(png)
+    from conversation_images import remember_saved
+    remember_saved(str(target))
+    old = sorted(folder.glob("clipboard-*.png"), key=lambda p: p.stat().st_mtime,
+                 reverse=True)[CLIPBOARD_IMAGE_KEEP:]
+    for stale in old:
+        with contextlib.suppress(OSError):
+            stale.unlink()
+    return str(target)
+
+
+async def _run_reader(argv: list[str], timeout: float) -> tuple[int, bytes, bytes]:
+    """Run a helper to completion; on timeout or cancel, kill and reap it.
+
+    wait_for cancelling communicate() leaves the OS process running, so a hung
+    PowerShell would otherwise stay behind and pile up with every retry.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        *argv, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except BaseException:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=2)
+        raise
+    return proc.returncode, stdout, stderr
+
+
+async def _wslpath_u(windows_path: str) -> str | None:
+    try:
+        rc, stdout, stderr = await _run_reader(
+            [shutil.which("wslpath") or "wslpath", "-u", windows_path], 4)
+    except (OSError, asyncio.TimeoutError) as exc:
+        print(f"[clipboard] wslpath could not run: {exc!r}", file=sys.stderr, flush=True)
+        return None
+    converted = stdout.decode("utf-8", "replace").strip()
+    if rc != 0 or not converted:
+        print(f"[clipboard] wslpath -u {windows_path!r} failed: "
+              f"{stderr.decode('utf-8', 'replace').strip()!r}", file=sys.stderr, flush=True)
+        return None
+    return converted
+
+
+async def read_windows_clipboard(*, snapshot: bool = False) -> dict[str, Any]:
+    """The /telemetry/clipboard/files answer on WSL (same shape as the Mac's)."""
+    problem = windows_clipboard_problem()
+    if problem:
+        return {"files": [], "error": "clipboard_unsupported", "detail": problem}
+    code = ("$orrerySnapshot = $true\n" if snapshot else "") + _WINDOWS_CLIPBOARD_PS
+    script = base64.b64encode(code.encode("utf-16-le")).decode("ascii")
+    try:
+        rc, stdout, stderr = await _run_reader(
+            [windows_powershell(), "-NoProfile", "-NonInteractive", "-STA",
+             "-EncodedCommand", script],
+            WINDOWS_CLIPBOARD_TIMEOUT)
+    except (OSError, asyncio.TimeoutError) as exc:
+        print(f"[clipboard] powershell could not run: {exc!r}", file=sys.stderr, flush=True)
+        return {"files": [], "error": "clipboard_unavailable"}
+    detail = stderr.decode("utf-8", "replace").strip()
+    if rc != 0:
+        print(f"[clipboard] powershell failed rc={rc} stderr={detail!r}",
+              file=sys.stderr, flush=True)
+        return {"files": [], "error": "clipboard_unreadable", "detail": detail[:400]}
+    session, windows_paths, image, oversized = None, [], "", False
+    for line in stdout.decode("utf-8-sig", "replace").splitlines():
+        tag, _, value = line.rstrip("\r").partition("\t")
+        if tag == "S":
+            session = value.strip()
+        elif tag == "F" and value:
+            windows_paths.append(value)
+        elif tag == "I" and value:
+            image = value.strip()
+        elif tag == "L":
+            oversized = True
+    if snapshot:
+        if session == "0":
+            return {"attachments": [], "error": "clipboard_no_session"}
+        if oversized:
+            return {"attachments": [], "skipped": 1}
+        if windows_paths:
+            paths = await asyncio.gather(*(_wslpath_u(path) for path in windows_paths[:5]))
+            files = [path for path in paths if path]
+            return await asyncio.to_thread(clipboard_file_snapshots, files, len(windows_paths) - len(files))
+    files, skipped = [], []
+    for windows_path in windows_paths:
+        converted = await _wslpath_u(windows_path)
+        if converted:
+            files.append(converted)
+        else:
+            skipped.append(windows_path)
+    if files:
+        return {"files": files, "skipped": skipped} if skipped else {"files": files}
+    if windows_paths:
+        return {"files": [], "error": "clipboard_unreadable",
+                "detail": "wslpath could not convert: " + "; ".join(windows_paths)[:300]}
+    if image and snapshot:
+        from mobile_image import MAX_IMAGE_BYTES
+        max_encoded = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
+        try:
+            data = base64.b64decode(image, validate=True) if len(image) <= max_encoded else b""
+            if 0 < len(data) <= MAX_IMAGE_BYTES and data.startswith(b"\x89PNG\r\n\x1a\n"):
+                return {"attachments": [{"name": "Clipboard image.png", "type": "image/png", "data": image}]}
+        except ValueError:
+            pass
+        return {"attachments": [], "skipped": 1}
+    if image:
+        try:
+            saved = save_clipboard_image(base64.b64decode(image, validate=True))
+        except (ValueError, OSError) as exc:
+            print(f"[clipboard] could not save the pasted image: {exc}",
+                  file=sys.stderr, flush=True)
+            return {"files": [], "error": "clipboard_unreadable",
+                    "detail": f"could not save the image: {exc}"[:400]}
+        return {"files": [saved], "image": True}
+    if session == "0":
+        print("[clipboard] powershell runs in Windows session 0 (no desktop) — "
+              "start the backend from WSL in the logged-in Windows desktop "
+              "(e.g. Windows Terminal), not over ssh",
+              file=sys.stderr, flush=True)
+        return {"files": [], "error": "clipboard_no_session"}
+    return {"attachments": []} if snapshot else {"files": []}
+
+
+async def serve_clipboard_files(request: web.Request) -> web.Response:
+    """Absolute paths of files on the macOS pasteboard or, under WSL, the
+    Windows clipboard (may be []).
+
+    "the reader failed" and "the clipboard holds no files" are different
+    answers and must not share a response: the old code sent stderr to
+    /dev/null and read empty stdout as ``[]``, so a reader that could not
+    reach the pasteboard at all looked exactly like an empty clipboard, and
+    the composer told the user there was nothing to paste (2026-08-24).
+    """
+    if host_kind() == "wsl":
+        return web.json_response(await read_windows_clipboard())
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "osascript", "-l", "JavaScript", "-e", _CLIPBOARD_FILES_JXA.read_text(encoding="utf-8"),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=4)
+    except (OSError, asyncio.TimeoutError) as exc:
+        print(f"[clipboard] reader could not run: {exc}", file=sys.stderr,
+              flush=True)
+        return web.json_response({"files": [], "error": "clipboard_unavailable"})
+    detail = stderr.decode("utf-8", "replace").strip()
+    raw = stdout.decode("utf-8", "replace").strip()
+    if proc.returncode != 0 or not raw:
+        print(f"[clipboard] reader failed rc={proc.returncode} "
+              f"stdout={raw!r} stderr={detail!r}", file=sys.stderr, flush=True)
+        return web.json_response(
+            {"files": [], "error": "clipboard_unreadable", "detail": detail[:400]},
+            status=200,
+        )
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        print(f"[clipboard] reader returned non-JSON: {raw!r}", file=sys.stderr,
+              flush=True)
+        return web.json_response({"files": [], "error": "clipboard_unreadable"})
+    if isinstance(parsed, list):          # older reader, no change count
+        paths, change_count = parsed, None
+    else:
+        paths = parsed.get("files") or []
+        change_count = parsed.get("changeCount")
+    files = [p for p in paths if isinstance(p, str) and p]
+    if not files and change_count == 0:
+        print("[clipboard] pasteboard reports no change count — this process "
+              "has no window-server session; restart the backend",
+              file=sys.stderr, flush=True)
+        return web.json_response({"files": [], "error": "clipboard_no_session"})
+    return web.json_response({"files": files})
+
+
+def clipboard_file_snapshots(paths, skipped=0):
+    """Read files returned by the OS clipboard reader, using the upload limits."""
+    from mobile_attachment_store import IMAGE_FORMATS
+    from mobile_file import MAX_FILE_BYTES
+    from mobile_image import MAX_IMAGE_BYTES
+
+    images = IMAGE_FORMATS | {'jpeg', 'webp'}
+    attachments = []
+    remaining, oversized = MAX_FILE_BYTES, 0
+    for path in map(Path, paths):
+        extension = path.suffix.lower().lstrip('.')
+        if not path.is_absolute():
+            skipped += 1
+            continue
+        limit = min(remaining, MAX_IMAGE_BYTES if extension in images else MAX_FILE_BYTES)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(fd, 'rb') as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                    raise ValueError('clipboard_file_size')
+                if info.st_size > limit:
+                    oversized += 1
+                    continue
+                data = handle.read(limit + 1)
+            if not data:
+                raise ValueError('clipboard_file_size')
+            if len(data) > limit:
+                oversized += 1
+                continue
+        except (OSError, ValueError):
+            skipped += 1
+            continue
+        attachments.append({
+            'name': path.name, 'modified': info.st_mtime_ns // 1_000_000,
+            'data': base64.b64encode(data).decode('ascii'),
+        })
+        remaining -= len(data)
+    return {'attachments': attachments, 'skipped': skipped, **({'oversized': oversized} if oversized else {})}
+
+
+async def serve_clipboard_attachments(request: web.Request) -> web.Response:
+    """Read the host clipboard once. The request cannot supply file paths."""
+    try:
+        if request.content_length is None or request.content_length > 64 or await request.json() != {}:
+            raise ValueError('unexpected_body')
+    except ValueError:
+        return web.json_response({'error': 'clipboard_request_invalid'}, status=400)
+
+    host = host_kind()
+    if host == 'wsl':
+        result = await read_windows_clipboard(snapshot=True)
+    elif host == 'mac':
+        try:
+            script = _CLIPBOARD_FILES_JXA.read_text(encoding='utf-8')
+            rc, output, _ = await _run_reader(
+                ['osascript', '-l', 'JavaScript', '-e', script, '--', 'snapshot'], 12)
+            result = json.loads(output) if rc == 0 else None
+        except (OSError, ValueError, asyncio.TimeoutError):
+            result = None
+        if not isinstance(result, dict) or not isinstance(result.get('attachments'), list):
+            result = {'error': 'clipboard_unavailable'}
+        elif result.pop('changeCount', 0) == 0:
+            result = {'error': 'clipboard_no_session'}
+    else:
+        result = {'error': 'clipboard_unsupported'}
+    return web.json_response(result, headers={'Cache-Control': 'no-store'})
+
+
 def tmux_has_non_control_client(tmux_bin: str, session: str) -> bool:
     """Return whether an interactive client is already attached to a session."""
     result = subprocess.run(
@@ -5235,6 +5612,68 @@ def tmux_has_non_control_client(tmux_bin: str, session: str) -> bool:
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "tmux list-clients failed")
     return any(line.strip() == "0" for line in result.stdout.splitlines())
+
+
+# --- where the backend runs -------------------------------------------------
+# One place decides the host, and every Mac-only feature asks it. "Is this
+# WSL" and "can this WSL reach Windows programs" are separate answers: a WSL
+# distro with interop or Windows' PATH turned off is still WSL, and must fail
+# with a reason rather than fall through to the Mac or plain-Linux path. The
+# checks mirror orrery-telemetry's dashboard (server.py _is_wsl/_auto_terminal)
+# so the two never disagree about which terminal opens.
+
+WINDOWS_EXE_FALLBACKS = {
+    "explorer.exe": "/mnt/c/Windows/explorer.exe",
+    "cmd.exe": "/mnt/c/Windows/System32/cmd.exe",
+}
+
+
+def _sys_platform() -> str:
+    return sys.platform
+
+
+def _proc_version() -> str:
+    try:
+        with open("/proc/version", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def is_wsl() -> bool:
+    """True inside a WSL distro (the kernel string carries 'microsoft')."""
+    return _sys_platform() == "linux" and "microsoft" in _proc_version().lower()
+
+
+def wsl_distro() -> str:
+    return os.environ.get("WSL_DISTRO_NAME", "").strip()
+
+
+def windows_exe(name: str) -> str | None:
+    """Path of a Windows program reachable from this WSL distro, or None."""
+    found = shutil.which(name)
+    if found:
+        return found
+    fallback = WINDOWS_EXE_FALLBACKS.get(name)
+    if fallback and os.path.isfile(fallback):
+        return fallback
+    return None
+
+
+def host_kind() -> str:
+    """'mac', 'wsl' or 'linux'."""
+    if _sys_platform() == "darwin":
+        return "mac"
+    return "wsl" if is_wsl() else "linux"
+
+
+def wsl_terminal_problem() -> str | None:
+    """Why a Windows Terminal tab cannot be opened from here, or None if it can."""
+    if not wsl_distro():
+        return "WSL_DISTRO_NAME is not set, so wsl.exe cannot be pointed back at this distro"
+    if not shutil.which("wt.exe"):
+        return "wt.exe (Windows Terminal) is not on PATH; install Windows Terminal or enable appendWindowsPath"
+    return None
 
 
 def host_platform() -> dict[str, Any]:
@@ -5263,6 +5702,29 @@ def host_platform() -> dict[str, Any]:
 
 async def serve_platform(request: web.Request) -> web.Response:
     return web.json_response(host_platform())
+
+
+_windows_user_cache: list[str] = []
+
+
+def windows_user() -> str:
+    """The Windows account name under WSL (its /mnt/c/Users/<name> shows up
+    in paths), or "" elsewhere or when interop does not answer."""
+    if _windows_user_cache:
+        return _windows_user_cache[0]
+    name = ""
+    cmd = windows_exe("cmd.exe") if host_kind() == "wsl" else None
+    if cmd:
+        try:
+            done = subprocess.run([cmd, "/d", "/c", "echo %USERNAME%"], capture_output=True,
+                                  text=True, timeout=3, cwd="/")
+            value = done.stdout.strip()
+            if done.returncode == 0 and value and "%" not in value:
+                name = value
+        except (OSError, subprocess.SubprocessError):
+            name = ""
+    _windows_user_cache.append(name)
+    return name
 
 
 def demo_identity() -> dict[str, Any]:
@@ -5313,6 +5775,228 @@ async def serve_shared_demo(request: web.Request) -> web.Response:
     return web.json_response(state, headers={"Cache-Control": "no-store"})
 
 
+def launch_ghostty(tmux_bin: str, session: str) -> None:
+    """Launch a detached Ghostty client attached to the requested tmux session."""
+    require_target(tmux_bin, "attach", session=session)
+    subprocess.Popen(
+        [GHOSTTY_BIN, f"--title={session}", "-e", *tmux_argv(tmux_bin, "attach", "-t", "=" + session)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        close_fds=True,
+        **tmux_env(tmux_bin),
+    )
+
+
+WT_UNSAFE_SESSION_RE = re.compile(r"[;\s\"'`$\\]")
+
+
+def launch_windows_terminal(tmux_bin: str, session: str) -> None:
+    """Open a Windows Terminal tab that attaches back into this distro's tmux.
+
+    wt.exe splits its own command line on ';' and the WSL interop re-quotes
+    arguments, so a session name that either could reinterpret is refused
+    with a reason instead of opening a tab that attaches to something else.
+    """
+    problem = wsl_terminal_problem()
+    if problem:
+        raise OSError(problem)
+    if WT_UNSAFE_SESSION_RE.search(session):
+        raise OSError(f"session name {session!r} cannot be passed through wt.exe")
+    require_target(tmux_bin, "attach", session=session)
+    run_opener([
+        "wt.exe", "-w", "0", "new-tab", "--title", session,
+        "wsl.exe", "-d", wsl_distro(), "--exec", "env", "-u", "TMUX", "-u", "TMUX_PANE",
+        *tmux_argv(tmux_bin, "attach", "-t", "=" + session),
+    ])
+
+
+def launch_terminal(tmux_bin: str, session: str) -> None:
+    """Open an interactive client on the session with the host's terminal."""
+    if host_kind() == "wsl":
+        launch_windows_terminal(tmux_bin, session)
+    else:
+        launch_ghostty(tmux_bin, session)
+
+
+OPENER_WAIT_SECONDS = 5.0
+
+# --- reaching Windows programs from WSL --------------------------------------
+# A Windows program started from WSL talks back through the socket named in
+# WSL_INTEROP (/run/WSL/<pid>_interop). A tmux server keeps the value from the
+# terminal that started it; once that terminal closes, the socket is gone and
+# every .exe fails with an interop error on stderr. explorer.exe's own exit
+# status means nothing (it exits 1 after opening a window), so that stderr is
+# the only sign — without reading it the cockpit said "opened" while nothing
+# opened (2026-10-01 seminar, cockpit under WSL).
+WSL_INTEROP_DIR = "/run/WSL"
+BINFMT_DIR = "/proc/sys/fs/binfmt_misc"
+WSL_INTEROP_FAILURE_RE = re.compile(
+    r"UtilConnectToInteropServer|UtilBindVsockAnyPort|UtilAcceptVsock|"
+    r"Exec format error|interop",
+    re.IGNORECASE,
+)
+
+
+def _interop_socket_answers(path: str) -> bool:
+    """A socket that accepts a connection right now. A socket file outlives
+    the server that made it, so its existence proves nothing.
+
+    WSL's init creates the interop socket as root before it drops to the
+    user (and opens it to everyone), so root's is the normal owner; this
+    user's is accepted too. Another user's, and a symlink, are not — the
+    current value included."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid not in (0, os.getuid()):
+        return False
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(0.5)
+    try:
+        probe.connect(path)
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
+def wsl_interop_env() -> dict[str, str]:
+    """This process's environment with WSL_INTEROP naming a socket that answers.
+
+    Kept when the current one answers, or when nothing better answers (WSL 1
+    has no socket; a guess would not help). Otherwise the newest of this
+    user's /run/WSL/*_interop sockets that accepts a connection is used. Any
+    answering interop server can start a Windows program; whether it did is
+    still judged by the program's own result (run_opener).
+    """
+    env = dict(os.environ)
+    if _interop_socket_answers(env.get("WSL_INTEROP", "")):
+        return env
+    try:
+        names = os.listdir(WSL_INTEROP_DIR)
+    except OSError:
+        return env
+    candidates = []
+    for name in names:
+        path = os.path.join(WSL_INTEROP_DIR, name)
+        if not name.endswith("_interop") or os.path.islink(path):
+            continue
+        with contextlib.suppress(OSError):
+            candidates.append((os.stat(path).st_mtime, path))
+    for _, path in sorted(candidates, reverse=True):
+        if _interop_socket_answers(path):
+            env["WSL_INTEROP"] = path
+            break
+    return env
+
+
+def wsl_interop_problem() -> str | None:
+    """Why this distro cannot run Windows programs at all, or None if it
+    can (or if it cannot be told: binfmt_misc not readable)."""
+    try:
+        entries = os.listdir(BINFMT_DIR)
+    except OSError:
+        return None
+    if not any(name.startswith("WSLInterop") for name in entries):
+        return "Windows interop is turned off in this distro ([interop] enabled=false in /etc/wsl.conf)"
+    return None
+
+
+def run_opener(
+    argv: list[str], *, trust_exit_status: bool = True, confirm: bool = False,
+    input_data: bytes | None = None,
+) -> None:
+    """Run `open`/`xdg-open` and raise OSError if it reports a failure.
+
+    The opener used to be fired and forgotten, so a backend that had lost its
+    window-server session answered "opened" while nothing opened (2026-09-25:
+    a sidecar left from 2026-09-18 ran `open` without effect; a fresh one
+    worked). Waiting for the exit status turns that into a visible error.
+    `open` returns within a second; if it has not, it is left running and the
+    request is treated as delivered.
+
+    explorer.exe exits 1 even when it opened the window, so for it only a
+    failure to start at all is an error (``trust_exit_status=False``).
+    explorer.exe hands the window over and returns at once; when it has not
+    returned in time nothing says a window opened, so with ``confirm`` that
+    is an error too, and the caller shows the path instead.
+    """
+    wsl = host_kind() == "wsl"
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        env=wsl_interop_env() if wsl else None,
+    )
+    try:
+        _, err = proc.communicate(input=input_data, timeout=OPENER_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        # Whatever it said before the wait ran out still counts.
+        detail = (exc.stderr or b"").decode("utf-8", "replace").strip()
+        if wsl and WSL_INTEROP_FAILURE_RE.search(detail):
+            raise OSError(f"{argv[0]} did not start: {detail[:300]}") from None
+        if confirm:
+            raise OSError(
+                f"{argv[0]} did not finish within {OPENER_WAIT_SECONDS:g} s; "
+                "whether it opened is not confirmed"
+            ) from None
+        return
+    detail = (err or b"").decode("utf-8", "replace").strip()
+    failed = proc.returncode != 0 and trust_exit_status
+    # A Windows program that never started says so on stderr, whatever its
+    # exit status is trusted to mean.
+    if wsl and proc.returncode != 0 and WSL_INTEROP_FAILURE_RE.search(detail):
+        failed = True
+    if failed:
+        message = f"{argv[0]} exited {proc.returncode}" + (f": {detail[:300]}" if detail else "")
+        print(f"[opener] {message}", file=sys.stderr, flush=True)
+        raise OSError(message)
+
+
+# The URL reaches PowerShell as literal UTF-8 on stdin, so quoting, percent
+# escapes and query delimiters do not pass through a Windows command parser.
+_WINDOWS_OPEN_URL_PS = """
+if (([System.Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) -or
+    (-not [Environment]::UserInteractive)) {
+    throw 'The backend cannot reach the Windows desktop. Start it from Windows Terminal.'
+}
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+Start-Process -FilePath ([Console]::In.ReadToEnd()) -ErrorAction Stop
+"""
+
+
+def launch_url(url: str, *, use_wslview: bool = True) -> None:
+    """Hand a web URL to the OS default browser (Windows' browser under WSL)."""
+    kind = host_kind()
+    if kind == "mac":
+        run_opener(["open", url])
+    elif kind == "wsl":
+        if problem := wsl_interop_problem():
+            raise OSError(problem)
+        wslview = shutil.which("wslview") if use_wslview else None
+        powershell = windows_powershell()
+        if wslview:
+            try:
+                run_opener([wslview, url], confirm=True)
+                return
+            except OSError:
+                if not powershell:
+                    raise
+        if not powershell:
+            raise OSError("cannot open the Windows browser: neither wslview nor powershell.exe was found")
+        command = base64.b64encode(_WINDOWS_OPEN_URL_PS.encode("utf-16-le")).decode("ascii")
+        run_opener([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+                   input_data=url.encode("utf-8"), confirm=True)
+    else:
+        run_opener(["xdg-open", url])
+
+
 async def open_url(request: web.Request) -> web.Response:
     """Open a http(s) link from a cockpit pane in the user's browser.
 
@@ -5351,6 +6035,88 @@ async def open_url(request: web.Request) -> web.Response:
             {"ok": False, "error": f"failed to open browser: {exc}"}, status=500
         )
     return web.json_response({"ok": True})
+
+
+class RevealUnavailable(OSError):
+    """The file manager could not be reached; `shown` is the path to show the
+    person instead, spelled the way their file manager would take it."""
+
+    def __init__(self, reason: str, shown: str) -> None:
+        super().__init__(reason)
+        self.shown = shown
+
+
+# A directory that is a macOS bundle (.app and the like) is a program or a
+# document to the system: `open` on it launches the app instead of showing the
+# folder. Recognised by its suffix or, for one with an unusual name, by
+# Contents/Info.plist. A bundle, and any symlink, is revealed (`open -R`),
+# never opened; only a plain folder is opened.
+MAC_BUNDLE_SUFFIXES = frozenset({
+    ".app", ".appex", ".bundle", ".framework", ".plugin", ".kext", ".prefpane",
+    ".saver", ".xpc", ".qlgenerator", ".mdimporter", ".component", ".action",
+    ".workflow", ".pkg", ".mpkg", ".photoslibrary", ".musiclibrary", ".rtfd",
+    ".playground", ".xcodeproj", ".xcworkspace", ".scptd", ".docset",
+})
+
+
+def is_mac_bundle(path: pathlib.Path) -> bool:
+    if not path.is_dir():
+        return False
+    if path.suffix.lower() in MAC_BUNDLE_SUFFIXES:
+        return True
+    return (path / "Contents" / "Info.plist").is_file()
+
+
+def reveal_in_finder(path: pathlib.Path) -> str:
+    """Show a local path in the file manager: a plain folder opens; a file, a
+    bundle or a symlink is revealed (selected in its folder), never launched."""
+    kind = "dir" if path.is_dir() else "file"
+    host = host_kind()
+    if host == "mac":
+        if kind == "dir" and (path.is_symlink() or is_mac_bundle(path.resolve())):
+            kind = "bundle"
+        argv = ["open", str(path)] if kind == "dir" else ["open", "-R", str(path)]
+    elif host == "wsl":
+        # /mnt/c/... becomes C:\..., a distro path \\wsl.localhost\<distro>\...
+        target, unconverted = None, None
+        try:
+            target = windows_path(path)
+        except OSError as exc:
+            unconverted = str(exc)
+        shown = target or str(path)
+        explorer = windows_exe("explorer.exe")
+        problem = wsl_interop_problem() or (
+            None if explorer else "explorer.exe is not reachable from this WSL distro"
+        )
+        if problem:
+            raise RevealUnavailable(problem, shown)
+        if target is None:
+            raise RevealUnavailable(unconverted or "wslpath gave no Windows path", shown)
+        argv = [explorer, target] if kind == "dir" else [explorer, "/select,", target]
+        try:
+            run_opener(argv, trust_exit_status=False, confirm=True)
+        except OSError as exc:
+            raise RevealUnavailable(str(exc), shown) from exc
+        return kind
+    else:
+        argv = ["xdg-open", str(path if kind == "dir" else path.parent)]
+    run_opener(argv)
+    return kind
+
+
+def windows_path(path: pathlib.Path) -> str:
+    """The Windows spelling of a WSL path (\\\\wsl.localhost\\... or C:\\...)."""
+    try:
+        done = subprocess.run(
+            ["wslpath", "-w", str(path)],
+            capture_output=True, text=True, timeout=OPENER_WAIT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OSError(f"wslpath could not run: {exc}") from exc
+    converted = done.stdout.strip()
+    if done.returncode != 0 or not converted:
+        raise OSError(f"wslpath -w failed: {done.stderr.strip()[:300] or done.returncode}")
+    return converted
 
 
 def regular_html(path: pathlib.Path) -> bool:
@@ -5927,6 +6693,62 @@ async def serve_health(request: web.Request) -> web.Response:
     )
 
 
+def parse_mail_limit(request: web.Request, default: int) -> int:
+    raw_limit = request.query.get("limit")
+    if raw_limit is None:
+        return default
+    try:
+        limit = int(raw_limit)
+    except ValueError as exc:
+        raise ValueError("limit must be an integer between 1 and 100") from exc
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    return limit
+
+
+def mail_excerpt(body_md: str | None) -> str:
+    body = (body_md or "").strip()
+    first_line = body.split("\n", 1)[0] if body else ""
+    return BODY_HEAD_STRIP_RE.sub("", first_line).replace("`", "")[:120]
+
+
+def mail_connection() -> sqlite3.Connection:
+    connection = sqlite3.connect(f"file:{MAIL_DB}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+SCOPE_PROJECT = "project"
+SCOPE_INSTANCE = "instance"
+
+
+@dataclass(frozen=True)
+class MailScope:
+    """How this cockpit names the one Mail project it may read.
+
+    ``project`` keeps the historical human key. ``instance`` is the single-scope
+    runtime: the key no longer exists, so the one project row is the scope.
+    """
+
+    mode: str = SCOPE_PROJECT
+    project_key: str | None = None
+    mail_instance_id: str | None = None
+
+
+class MailScopeUnavailable(RuntimeError):
+    """The configured Mail DB cannot prove the dashboard's reported scope."""
+
+
+def parse_scope_mode(payload: Any) -> str:
+    """Read scope_mode from a dashboard /api/version answer.
+
+    Older Telemetry does not send the field; that answer means the historical
+    project scope, never an error.
+    """
+    mode = payload.get("scope_mode") if isinstance(payload, dict) else None
+    return SCOPE_INSTANCE if mode == SCOPE_INSTANCE else SCOPE_PROJECT
+
+
 async def dashboard_scope_mode(request: web.Request) -> MailScope:
     shared = request.app.get(DASHBOARD_SCOPE_KEY)
     now = asyncio.get_running_loop().time()
@@ -5984,26 +6806,247 @@ async def mail_scope(request: web.Request) -> MailScope | None:
     return MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
 
 
+def mail_project_filter(
+    connection: sqlite3.Connection, scope: MailScope
+) -> tuple[str, tuple[Any, ...]]:
+    """The SQL condition for one scope, and its parameters.
+
+    Instance scope is resolved inside the same connection as the read. A
+    database that does not hold exactly one project is refused instead of
+    guessing one, so two projects can never be mixed into one feed.
+    """
+    if scope.mode == SCOPE_INSTANCE:
+        # Match the advertised instance and cutover marker in the same read
+        # snapshot as the message query, including after a cached version reply.
+        if scope.mail_instance_id is None:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        try:
+            connection.execute("BEGIN")
+            identity = connection.execute(
+                "SELECT instance_id FROM mail_instances WHERE id=1"
+            ).fetchone()
+            mode = connection.execute(
+                "SELECT value FROM namespace_metadata WHERE key='scope_mode'"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise MailScopeUnavailable("mail_instance_scope_unavailable") from exc
+        if (identity is None or identity[0] != scope.mail_instance_id
+                or mode is None or mode[0] != SCOPE_INSTANCE):
+            raise MailScopeUnavailable("mail_instance_scope_unavailable")
+        ids = [int(row[0]) for row in connection.execute("SELECT id FROM projects LIMIT 2")]
+        if len(ids) != 1:
+            raise MailScopeUnavailable("scope_not_single_project")
+        return "p.id = ?", (ids[0],)
+    return "p.human_key = ?", (scope.project_key,)
+
+
+def aggregate_mail_rows(
+    rows: list[sqlite3.Row],
+    *,
+    include_body: bool = False,
+) -> list[dict[str, Any]]:
+    messages: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        message_id = int(row["id"])
+        message = messages.get(message_id)
+        if message is None:
+            message = {
+                "id": message_id,
+                "ts": row["ts"],
+                "sender": row["sender"],
+                "recipients": [],
+                "subject": row["subject"] or "",
+                "importance": (row["importance"] or "normal").lower(),
+                "thread_id": row["thread_id"],
+            }
+            if include_body:
+                message["body_md"] = row["body_md"] or ""
+            else:
+                message["excerpt"] = mail_excerpt(row["body_md"])
+            messages[message_id] = message
+        if row["recipient"] is not None:
+            message["recipients"].append(
+                {
+                    "name": row["recipient"],
+                    "kind": row["recipient_kind"],
+                }
+            )
+    return list(messages.values())
+
+
 def query_mail_recent(
     limit: int, agent: str | None, scope: MailScope | None = None
 ) -> list[dict[str, Any]]:
-    return mail_reader.query_mail_recent(limit, agent, scope or configured_mail_scope(), MAIL_DB)
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
+    agent_filter = ""
+    extra: list[Any] = []
+    if agent:
+        agent_filter = """
+          AND (
+              sa.name = ?
+              OR EXISTS (
+                  SELECT 1
+                  FROM message_recipients filter_mr
+                  JOIN agents filter_ra ON filter_ra.id = filter_mr.agent_id
+                  WHERE filter_mr.message_id = m.id
+                    AND filter_ra.name = ?
+              )
+          )
+        """
+        extra.extend((agent, agent))
+    extra.append(limit)
+    with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
+        params = [*project_params, *extra]
+        rows = connection.execute(
+            f"""
+            WITH picked AS (
+                SELECT m.id,
+                       CAST(strftime('%s', m.created_ts) AS INTEGER) AS ts,
+                       m.created_ts,
+                       m.subject,
+                       m.body_md,
+                       m.importance,
+                       m.thread_id,
+                       sa.name AS sender
+                FROM messages m
+                JOIN projects p ON p.id = m.project_id
+                JOIN agents sa ON sa.id = m.sender_id
+                WHERE {project_filter}
+                {agent_filter}
+                ORDER BY m.created_ts DESC, m.id DESC
+                LIMIT ?
+            )
+            SELECT picked.id,
+                   picked.ts,
+                   picked.subject,
+                   picked.body_md,
+                   picked.importance,
+                   picked.thread_id,
+                   picked.sender,
+                   ra.name AS recipient,
+                   mr.kind AS recipient_kind
+            FROM picked
+            LEFT JOIN message_recipients mr ON mr.message_id = picked.id
+            LEFT JOIN agents ra ON ra.id = mr.agent_id
+            ORDER BY picked.created_ts DESC,
+                     picked.id DESC,
+                     mr.kind,
+                     ra.name
+            """,
+            params,
+        ).fetchall()
+    return aggregate_mail_rows(rows)
 
 
 def query_mail_message(
     message_id: int, scope: MailScope | None = None
 ) -> dict[str, Any] | None:
-    return mail_reader.query_mail_message(message_id, scope or configured_mail_scope(), MAIL_DB)
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
+    with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
+        rows = connection.execute(
+            f"""
+            SELECT m.id,
+                   CAST(strftime('%s', m.created_ts) AS INTEGER) AS ts,
+                   m.subject,
+                   m.body_md,
+                   m.importance,
+                   m.thread_id,
+                   sa.name AS sender,
+                   ra.name AS recipient,
+                   mr.kind AS recipient_kind
+            FROM messages m
+            JOIN projects p ON p.id = m.project_id
+            JOIN agents sa ON sa.id = m.sender_id
+            LEFT JOIN message_recipients mr ON mr.message_id = m.id
+            LEFT JOIN agents ra ON ra.id = mr.agent_id
+            WHERE {project_filter}
+              AND m.id = ?
+            ORDER BY mr.kind, ra.name
+            """,
+            (*project_params, message_id),
+        ).fetchall()
+    messages = aggregate_mail_rows(rows, include_body=True)
+    return messages[0] if messages else None
 
 
 def query_mail_thread(
     thread_id: str, limit: int, scope: MailScope | None = None
 ) -> list[dict[str, Any]]:
-    return mail_reader.query_mail_thread(thread_id, limit, scope or configured_mail_scope(), MAIL_DB)
+    scope = scope or MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
+    with contextlib.closing(mail_connection()) as connection:
+        project_filter, project_params = mail_project_filter(connection, scope)
+        rows = connection.execute(
+            f"""
+            WITH picked AS (
+                SELECT m.id,
+                       CAST(strftime('%s', m.created_ts) AS INTEGER) AS ts,
+                       m.created_ts,
+                       m.subject,
+                       m.body_md,
+                       m.importance,
+                       m.thread_id,
+                       sa.name AS sender
+                FROM messages m
+                JOIN projects p ON p.id = m.project_id
+                JOIN agents sa ON sa.id = m.sender_id
+                WHERE {project_filter}
+                  AND m.thread_id = ?
+                ORDER BY m.created_ts ASC, m.id ASC
+                LIMIT ?
+            )
+            SELECT picked.id,
+                   picked.ts,
+                   picked.subject,
+                   picked.body_md,
+                   picked.importance,
+                   picked.thread_id,
+                   picked.sender,
+                   ra.name AS recipient,
+                   mr.kind AS recipient_kind
+            FROM picked
+            LEFT JOIN message_recipients mr ON mr.message_id = picked.id
+            LEFT JOIN agents ra ON ra.id = mr.agent_id
+            ORDER BY picked.created_ts ASC,
+                     picked.id ASC,
+                     mr.kind,
+                     ra.name
+            """,
+            (*project_params, thread_id, limit),
+        ).fetchall()
+    return aggregate_mail_rows(rows)
 
 
-def configured_mail_scope() -> MailScope:
-    return MailScope(mode=SCOPE_PROJECT, project_key=MAIL_PROJECT_KEY)
+def mail_sqlite_error(exc: sqlite3.Error) -> web.Response:
+    return web.json_response(
+        {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "messages": [],
+        }
+    )
+
+
+def mail_project_not_configured(*, include_messages: bool) -> web.Response:
+    payload: dict[str, Any] = {
+        "ok": False,
+        "error": "project key not configured",
+    }
+    if include_messages:
+        payload["messages"] = []
+    return web.json_response(payload)
+
+
+def mail_scope_unavailable(*, include_messages: bool, reason: str) -> web.Response:
+    """Refuse reads when the local Mail DB cannot prove instance scope."""
+    payload: dict[str, Any] = {
+        "ok": False,
+        "error": reason,
+    }
+    if include_messages:
+        payload["messages"] = []
+    return web.json_response(payload, status=409 if reason == "scope_not_single_project" else 503)
 
 
 async def serve_mail_recent(request: web.Request) -> web.Response:

@@ -21,8 +21,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import host_apps  # noqa: E402
-import host_clipboard  # noqa: E402
 import orrery_backend as ob  # noqa: E402
 
 WSL_KERNEL = "Linux version 5.15.167.4-microsoft-standard-WSL2 (gcc) #1 SMP"
@@ -33,13 +31,13 @@ def _host(monkeypatch, kind, *, which=None, files=(), distro="Ubuntu"):
     """Pretend to be on ``kind`` ('mac' | 'wsl' | 'linux')."""
     platform = "darwin" if kind == "mac" else "linux"
     kernel = WSL_KERNEL if kind == "wsl" else PLAIN_KERNEL
-    monkeypatch.setattr(host_apps, "_sys_platform", lambda: platform)
-    monkeypatch.setattr(host_apps, "_proc_version", lambda: kernel)
+    monkeypatch.setattr(ob, "_sys_platform", lambda: platform)
+    monkeypatch.setattr(ob, "_proc_version", lambda: kernel)
     # wsl_interop_problem() reads the real binfmt_misc. On macOS it cannot,
     # but on a Linux CI runner it can and finds no WSLInterop entry, so a
     # pretended WSL looked like one with interop off. "Cannot tell" is the
     # neutral answer; test_reveal_wsl.py covers the interop check itself.
-    monkeypatch.setattr(host_apps, "BINFMT_DIR", "/nonexistent/binfmt_misc")
+    monkeypatch.setattr(ob, "BINFMT_DIR", "/nonexistent/binfmt_misc")
     if distro:
         monkeypatch.setenv("WSL_DISTRO_NAME", distro)
     else:
@@ -58,7 +56,7 @@ def opened(monkeypatch):
     def record(argv, *, trust_exit_status=True, confirm=False, input_data=None):
         calls.append((list(argv), trust_exit_status))
 
-    monkeypatch.setattr(host_apps, "run_opener", record)
+    monkeypatch.setattr(ob, "run_opener", record)
     return calls
 
 
@@ -67,16 +65,16 @@ def opened(monkeypatch):
 
 def test_the_three_hosts_are_told_apart(monkeypatch):
     _host(monkeypatch, "mac")
-    assert ob.host_kind() == "mac" and not host_apps.is_wsl()
+    assert ob.host_kind() == "mac" and not ob.is_wsl()
     _host(monkeypatch, "linux")
-    assert ob.host_kind() == "linux" and not host_apps.is_wsl()
+    assert ob.host_kind() == "linux" and not ob.is_wsl()
     _host(monkeypatch, "wsl")
-    assert ob.host_kind() == "wsl" and host_apps.is_wsl()
+    assert ob.host_kind() == "wsl" and ob.is_wsl()
 
 
 def test_a_darwin_kernel_string_never_reads_as_wsl(monkeypatch):
     _host(monkeypatch, "mac")
-    monkeypatch.setattr(host_apps, "_proc_version", lambda: WSL_KERNEL)
+    monkeypatch.setattr(ob, "_proc_version", lambda: WSL_KERNEL)
     assert ob.host_kind() == "mac"
 
 
@@ -158,7 +156,7 @@ def test_mac_and_linux_still_launch_ghostty(monkeypatch, kind):
     launched = []
     monkeypatch.setattr(ob.subprocess, "Popen", lambda argv, **kw: launched.append(argv))
     ob.launch_terminal("/opt/homebrew/bin/tmux", "s1")
-    assert launched == [[host_apps.GHOSTTY_BIN, "--title=s1", "-e",
+    assert launched == [[ob.GHOSTTY_BIN, "--title=s1", "-e",
                          "/opt/homebrew/bin/tmux", "attach", "-t", "=s1"]]
 
 
@@ -213,7 +211,7 @@ def test_wsl_opens_the_default_browser_with_powershell_if_wslview_cannot(
         assert "Start-Process -FilePath ([Console]::In.ReadToEnd()) -ErrorAction Stop" in script
         assert options == {"input_data": url.encode(), "confirm": True}
 
-    monkeypatch.setattr(host_apps, "run_opener", record)
+    monkeypatch.setattr(ob, "run_opener", record)
     ob.launch_url(url)
     assert attempted == ([wslview, powershell] if has_wslview else [powershell])
 
@@ -244,7 +242,7 @@ def test_wsl_opens_html_by_its_translated_file_association(tmp_path, monkeypatch
         commands.append(argv)
 
     monkeypatch.setattr(ob.subprocess, 'run', translate)
-    monkeypatch.setattr(host_apps, 'run_opener', open_windows)
+    monkeypatch.setattr(ob, 'run_opener', open_windows)
     assert ob.open_pane_path(html) == 'html'
     assert commands[0] == ['wslpath', '-w', str(html)]
     assert len(commands) == 2
@@ -330,12 +328,12 @@ def test_linux_paths_are_unchanged(monkeypatch, opened, tmp_path):
 
 
 def test_an_untrusted_exit_status_is_not_an_error():
-    host_apps.run_opener(["sh", "-c", "exit 1"], trust_exit_status=False)
+    ob.run_opener(["sh", "-c", "exit 1"], trust_exit_status=False)
 
 
 def test_an_opener_that_cannot_start_is_an_error_even_when_untrusted():
     with pytest.raises(OSError):
-        host_apps.run_opener(["/nonexistent/explorer.exe"], trust_exit_status=False)
+        ob.run_opener(["/nonexistent/explorer.exe"], trust_exit_status=False)
 
 
 # --- clipboard -----------------------------------------------------------------
@@ -404,7 +402,7 @@ def windows_clipboard(monkeypatch, tmp_path):
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         if snapshot:
-            return asyncio.run(host_clipboard.read_windows_clipboard(snapshot=True))
+            return asyncio.run(ob.read_windows_clipboard(snapshot=True))
         response = asyncio.run(ob.serve_clipboard_files(None))
         return json.loads(response.text)
 
@@ -421,7 +419,7 @@ def test_wsl_reports_file_paste_when_powershell_and_wslpath_are_there(monkeypatc
     _host(monkeypatch, "wsl", which={"wslpath": "/usr/bin/wslpath"})
     assert ob.host_platform()["file_paste"] is False
     _host(monkeypatch, "wsl", which={"wslpath": "/usr/bin/wslpath"},
-          files={host_apps.POWERSHELL_FALLBACK})
+          files={ob.POWERSHELL_FALLBACK})
     assert ob.host_platform()["file_paste"] is True
 
 
@@ -489,7 +487,7 @@ def test_windows_snapshot_reports_image_rejected_by_native_limits(windows_clipbo
 
 
 def test_only_the_newest_pasted_images_are_kept(windows_clipboard, monkeypatch):
-    monkeypatch.setattr(host_clipboard, "CLIPBOARD_IMAGE_KEEP", 2)
+    monkeypatch.setattr(ob, "CLIPBOARD_IMAGE_KEEP", 2)
     windows_clipboard.images.mkdir()
     for age, name in enumerate(["clipboard-old1.png", "clipboard-old2.png"]):
         old = windows_clipboard.images / name
@@ -522,10 +520,10 @@ def test_a_failing_powershell_is_unreadable_with_its_stderr(windows_clipboard):
 def test_a_hung_powershell_is_unavailable_and_is_killed(windows_clipboard, monkeypatch, tmp_path):
     """Review of 53a8642: wait_for alone left the hung child running, one
     more with every retry."""
-    monkeypatch.setattr(host_clipboard, "WINDOWS_CLIPBOARD_TIMEOUT", 0.5)
+    monkeypatch.setattr(ob, "WINDOWS_CLIPBOARD_TIMEOUT", 0.5)
     pidfile = tmp_path / "ps.pid"
     spawn = ob.asyncio.create_subprocess_exec
-    run_reader = host_clipboard._run_reader
+    run_reader = ob._run_reader
     processes = []
     ready_pids = []
     reader_timeouts = []
@@ -566,7 +564,7 @@ def test_a_hung_powershell_is_unavailable_and_is_killed(windows_clipboard, monke
             raise
         return proc
 
-    monkeypatch.setattr(host_clipboard, "_run_reader", observe_reader_timeout)
+    monkeypatch.setattr(ob, "_run_reader", observe_reader_timeout)
     monkeypatch.setattr(ob.asyncio, "create_subprocess_exec", spawn_started_helper)
     try:
         body = windows_clipboard(b"S\t1\n", FAKE_PS_SLEEP="30", FAKE_PS_PIDFILE=str(pidfile))
