@@ -30,16 +30,13 @@ CHROME_READER = pytest.mark.skipif(not CHROMIUM or not os.environ.get("ORRERY_TE
 
 
 @pytest.fixture
-def cockpit_mail(tmp_path, monkeypatch, request):
+def cockpit_mail(tmp_path, monkeypatch):
     assets = os.environ.get("ORRERY_TEST_MAIL_NODE_ASSETS")
     hits = []
-    state = {"allow": True, "capability": True, "project": "first-project",
-             "mode": getattr(request, "param", "legacy"), "actor": "first-viewer", "denied": {}}
+    state = {"allow": True, "capability": True, "project": "first-project", "denied": set()}
 
     async def history(request):
         hits.append((request.path, dict(request.query)))
-        if code := state["denied"].get("history"):
-            return web.json_response({"ok": False, "error_code": code}, status=409)
         if not state["allow"]:
             return web.json_response({"ok": False, "error": "mail_reader_forbidden"}, status=403)
         query = request.query
@@ -82,15 +79,10 @@ def cockpit_mail(tmp_path, monkeypatch, request):
         app.router.add_get(r"/{name:mail_node_reader\.js|mail_node_reader\.css}", asset)
         app.router.add_get("/", embed)
 
-    def scope():
-        if state["mode"] == "fresh":
-            return {"mail_instance_id": INSTANCE, "mail_reader_scope": state["actor"]}
-        return {"project_key": state["project"], "scope_mode": "project"}
-
     def observation(path, payload):
-        if code := state["denied"].get(path):
-            return web.json_response({"ok": False, "error_code": code}, status=409)
-        return web.json_response({**payload, **scope()})
+        if path in state["denied"]:
+            return web.json_response({"ok": False, "error": "mail_reader_forbidden"}, status=403)
+        return web.json_response({**payload, "project_key": state["project"], "scope_mode": "project"})
 
     def graph(request):
         if "graph" in state and not request.query.get("topology_only"):
@@ -101,8 +93,7 @@ def cockpit_mail(tmp_path, monkeypatch, request):
     def agents(_request):
         if "live" in state:
             return observation("agents", {"agents": state["live"]})
-        external = {**EXTERNAL, "category": "unknown", "running": None} if state["mode"] == "fresh" else EXTERNAL
-        return observation("agents", {"agents": [TERMINAL, external, {**external, "mail_agent_id": 8}]})
+        return observation("agents", {"agents": [TERMINAL, EXTERNAL, {**EXTERNAL, "mail_agent_id": 8}]})
 
     thread, holder = _start_cockpit_servers(
         tmp_path, monkeypatch,
@@ -110,7 +101,7 @@ def cockpit_mail(tmp_path, monkeypatch, request):
         peer_snapshot_fn=lambda: (200, {"configured": False}), network_core_js="",
         dashboard_agents_fn=agents,
         dashboard_graph_fn=graph,
-        dashboard_version_fn=lambda: {"ok": True, "api": 83, "runtime_mode": state["mode"],
+        dashboard_version_fn=lambda: {"ok": True, "api": 83,
                                       "capabilities": {"mail_node_history": int(state["capability"])}},
         configure_dashboard=configure,
     )
@@ -151,8 +142,6 @@ def test_history_proxy_keeps_viewer_admission_and_fixed_route(cockpit_mail):
         assert forbidden == get(
             "/network/api/mail/node-history" + query.replace("mail_agent_id=7", "mail_agent_id=8"), 403,
         )
-        state["denied"]["history"] = "ACTOR_RETIRED"
-        assert get("/api/mail/node-history" + query, 403) == forbidden
     finally:
         client.close()
 
@@ -372,32 +361,14 @@ def test_cockpit_external_nodes_open_mail_without_terminal_actions(cockpit_mail,
 
 
 @CHROME_READER
-@pytest.mark.parametrize("cockpit_mail", ["fresh"], indirect=True)
-@pytest.mark.parametrize("transition", ["viewer-changed", "retired-roster", "retired-graph"])
-def test_fresh_reader_discards_a_previous_viewer(cockpit_mail, tmp_path, transition):
+@pytest.mark.parametrize("denied", ["agents", "graph"])
+def test_a_refused_poll_closes_the_open_mail(cockpit_mail, tmp_path, denied):
     port, hits, state = cockpit_mail
-    profile = tmp_path / "browser"
-    profile.mkdir()
-    with _launch_chromium(str(profile)) as page:
-        page.call("Page.navigate", url=f"http://127.0.0.1:{port}/cockpit.html")
-        wait(page, "!!window.OrreryMailNodeReader && mailNodeScope.mail_reader_scope==='first-viewer'")
-        page.eval("toggleRosterSearch(true);setPastPeriod('all');true")
-        external = "document.querySelector('[data-past-name=FixtureMCP]')"
-        wait(page, f"!!{external}")
-        page.eval(f"{external}.click();true")
-        wait(page, "!!document.querySelector('#mail-node-reader[open] .mail-node-body')")
+    with _launch_chromium(str(tmp_path)) as page:
+        external = open_past_mail(page, port)
         calls = len(hits)
-
-        if transition == "viewer-changed":
-            state["actor"] = "second-viewer"
-            page.eval("pollAgents();true")
-            wait(page, "mailNodeScope.mail_reader_scope==='second-viewer'")
-        elif transition == "retired-roster":
-            state["denied"]["agents"] = "ACTOR_RETIRED"
-            page.eval("pollAgents();true")
-        else:
-            state["denied"]["graph"] = "ACTOR_RETIRED"
-            page.eval("pollGraph();true")
+        state["denied"].add(denied)
+        page.eval("pollAgents();true" if denied == "agents" else "pollGraph();true")
         wait(page, "!document.querySelector('#mail-node-reader[open]') && !document.querySelector('.mail-node-body')")
 
         page.eval("Object.defineProperty(navigator,'onLine',{configurable:true,value:false});true")

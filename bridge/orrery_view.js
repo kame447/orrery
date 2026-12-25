@@ -151,7 +151,6 @@ function svgEl(tag,attrs={}){
   return el;
 }
 function stateOf(agent){
-  if(agent?.native_launch_unended===true&&agent.running===null&&agent.category==='unknown'&&agent.retired!==true)return 'status unobserved';
   return String(agent.act_state||(agent.running?'activity unknown':'idle')).replaceAll('_',' ');
 }
 function roleOf(agent){
@@ -6020,7 +6019,7 @@ function syncMailHistory(){
   fetch('/telemetry/graph?days=1',{cache:'no-store',signal:request.signal})
     .then(async response=>{
       if(response.ok)return response.json();
-      await OC.observeMailNodeFailure?.(response);
+      OC.observeMailNodeFailure?.(response);
       return null;
     })
     .then(data=>{
@@ -6029,7 +6028,7 @@ function syncMailHistory(){
         invalidatePlanetariumServiceProof();
         return;
       }
-      OC.observeMailNodeScope?.(data,{roster:true});
+      OC.observeMailNodeScope?.(data);
       const rows=Array.isArray(data.nodes)?data.nodes:[];
       const mailNodes=new Map(),nameCounts=new Map();
       for(const row of rows)if(row?.name)nameCounts.set(row.name,(nameCounts.get(row.name)||0)+1);

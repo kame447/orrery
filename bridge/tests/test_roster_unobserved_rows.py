@@ -67,7 +67,7 @@ async function fetch(){
 
 def _functions(html: str) -> str:
     parts = []
-    for name in ("normalizeSearchText", "isUnobservedNativeAgent", "isVisibleRosterAgent", "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
+    for name in ("normalizeSearchText", "isBulkExitEligibleAgent", "rosterAnswerIncomplete",
                  "reconcileIncompleteRoster", "observeSharedSessionActions", "pendingAgentAction",
                  "beginAgentExit", "clearAgentExit"):
         match = re.search(r"^function " + name + r"\(.*?^}", html, re.M | re.S)
@@ -227,7 +227,7 @@ def test_an_unchanged_roster_reorders_a_child_when_the_graph_changes_its_parent(
     """, setup=r"""
       const rows=['ParentA','ParentB','Child'].map(name=>({name,running:true,category:'agent'}));
       const networkOverlay={classList:{contains:()=>false}};
-      let graphTopologyKey='',graphTopologyRetryAt=0,communicationEdges=[];
+      let graphTopologyKey='',communicationEdges=[];
       let graphParent='ParentA',edges=[];
       const assignLineageHues=()=>{};
       document.hidden=false;
