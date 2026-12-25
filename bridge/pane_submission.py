@@ -1384,72 +1384,29 @@ def _legacy_ready(observed, text, command, *, operator):
 
 
 def _clipped_matches(observed, text, shown, expected, *, operator):
-    return same_notice(observed, text) or (
-        operator and observed.editor == 'agy' and _agy_scrolled_prompt(observed, shown, expected, text))
+    # The locked host reads every native page of a scrolled Antigravity draft.
+    return same_notice(observed, text)
+
+
+def _shell_command_is_exact(observed, text):
+    """Shell whitespace changes the command, so folded or partial text is no proof."""
+    if not text.startswith('!'):
+        return True
+    if not observed.bash_mode:
+        # A hidden or unrecognized shell prompt cannot prove its full draft.
+        return observed.editor != 'claude'
+    # A visible wrap contributes no command character. If capture trimmed
+    # a space at a wrap boundary, the comparison fails closed.
+    return (not (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
+                 or text[-1].isspace())
+            and observed.draft.replace('\n', '') == text[1:].lstrip(' '))
 
 
 def ready(observed, text, *, operator=False):
-    if (observed is None or observed.draft is None or observed.waiting
-            or not observed.allows_paste(text, operator=operator)):
-        return False
-    command = bare_slash(text)
-    if command is not None and _agy_guarded_completion(observed):
-        return _agy_completed_slash(observed) and observed.draft == command
-    if observed.editor == 'codex' and (skill := _bare_codex_skill(text)):
-        return (not observed.selected and observed.draft == skill and observed.command_after_separator
-                and not (observed.scrolled or observed.draft_continues))
-    if command is not None or observed.selected:
-        return (command is not None and command != '/' and command == observed.draft == observed.selected_command
-                and not mismatched_command(observed, text, operator=operator))
-    if observed.bash_mode:
-        # Shell whitespace changes the command. Never use the normal prompt's
-        # whitespace folding, suffix matching or collapsed-paste proof here.
-        if not text.startswith('!') or not text[1:].strip():
-            return False
-        if observed.foreground_command in SHELLS and not observed.wrapped_editor:
-            return False
-        if (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
-                or text[-1].isspace()):
-            return False
-        # A visible wrap contributes no command character. If capture trimmed
-        # a space at a wrap boundary, the comparison fails closed.
-        return observed.draft.replace('\n', '') == text[1:].lstrip(' ')
-    if observed.editor == 'claude' and text.startswith('!'):
-        # A hidden or unrecognized shell prompt cannot prove its full draft.
-        return False
-    shown = ''.join(observed.draft.split())
-    expected = ''.join(text.split())
-    if observed.scrolled:
-        if observed.hermes or observed.editor == 'agy':
-            return same_notice(observed, text)
-        # Only the end of a tall draft is visible, so it must end the text.
-        return not observed.draft_continues and len(shown)>=16 and expected.endswith(shown)
-    if shown == expected:
-        return True
-    if _matches_paste_summary(observed, text):
-        return True
-    if observed.dsh_clipped and (operator or text.startswith('ORRERY Mail notification: ')):
-        # Fullwidth and wide characters occupy two cells of the visible suffix.
-        return visible_cells(shown) >= 24 and expected.endswith(shown)
-    # Claude's multiline paste capsule can wrap in a narrow pane. The caller
-    # required an empty editor before sending the paste.
-    capsule = observed.draft
-    if observed.editor == 'claude' and '\n' in capsule:
-        capsule = ' '.join(line.strip() for line in capsule.splitlines())
-    if observed.editor != 'agy' and COLLAPSED.fullmatch(capsule):
-        return True
-    if observed.hermes:
-        # A narrow pane can wrap anywhere in the native paste card's path.
-        marker=HERMES_PASTE.fullmatch(shown)
-        return bool(marker and int(marker[2])==text.count('\n')+1)
-    if observed.dsh:
-        marker=DSH_PASTE.fullmatch(' '.join(observed.draft.split()))
-        if marker:
-            preview=marker[3].removesuffix('…').removesuffix('...').rstrip()
-            return (bool(preview) and ' '.join(text.split()).startswith(preview)
-                    and int(marker[1])==text.count('\n')+1
-                    and int(marker[2])==len(text.encode('utf-16-le'))//2)
-    return False
+    return (_core.ready(observed, text, operator=operator, legacy_ready=_legacy_ready,
+                        clipped_matches=_clipped_matches, dsh_preview_check=False,
+                        dsh_paste=DSH_PASTE, wrapped_capsule=True)
+            and _shell_command_is_exact(observed, text))
 
 
 def metadata_command(pane, *, steer=False):
