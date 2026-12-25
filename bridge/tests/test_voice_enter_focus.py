@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_conversation_review_regressions import cockpit, open_agents_fixture, select_default_view  # noqa: E402,F401
+from test_model_switch_browser import SETUP as MODEL_SWITCH  # noqa: E402
 import test_voice_fold as fold  # noqa: E402
 
 TERMINAL = "panes.get(activeId).term.textarea"
@@ -133,15 +134,27 @@ def test_words_said_at_two_agents_wait_for_a_click(cockpit, monkeypatch):
     assert js("sent") == ["Run the tests and the docs"]
 
 
-def test_a_message_put_back_does_not_leave_with_the_last_words(cockpit, monkeypatch):
+@pytest.mark.parametrize("way", ["back to draft", "history", "model switch"])
+def test_a_message_put_back_does_not_leave_with_the_last_words(cockpit, monkeypatch, way):
     js, wait, client, say = dictate(cockpit, monkeypatch)
-    js("markUnconfirmedSend('For the other agent.',[{name:'Example'}]);openFixtureAgent('Other');finishAgentAttach('Other',2)")
-    wait("activeSession()==='Other'")
+    if way == "model switch":
+        js("currentAgentNamed=name=>currentAgents.find(agent=>agent.name===name);" + MODEL_SWITCH + ";act('work');pick()")
+        wait("said().includes('Last 32')||said().includes('last 32')")
+        js("type('For the other agent.');sendPrompt();promptRecipients.set(['Other']);0")
+        assert js("[promptInput.value,said().includes('After this reply')]") == ["", True]
+    else:
+        js("""promptInput.value='For the other agent.';pushPromptHistory(promptInput.value);
+          markUnconfirmedSend(promptInput.value,[{name:'Example'}]);promptInput.value='';
+          openFixtureAgent('Other');finishAgentAttach('Other',2)""")
+        wait("activeSession()==='Other'&&!promptUnconfirmed.hidden")
     js("promptInput.focus()")
     speak(js)
     press(client)
     wait("voiceStatus.textContent==='Finishing'")
-    click(client, js, "promptUnconfirmedAgain")
+    if way == "history":
+        press(client, "ArrowUp")
+    else:
+        click(client, js, "promptUnconfirmedAgain" if way == "back to draft" else "document.querySelector('.switch-action')")
     assert js("promptInput.value") == "For the other agent."
     say()
     finish(js)
