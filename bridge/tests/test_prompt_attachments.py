@@ -10,7 +10,6 @@ from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 import pytest
 
-import host_clipboard
 import orrery_backend as backend
 
 
@@ -197,8 +196,8 @@ async def test_clipboard_snapshot_is_loopback_scoped_and_cannot_accept_paths(mon
         calls.append(snapshot)
         return {'attachments': [{'name': 'file.md', 'data': 'IyBEcmFmdA=='}]}
 
-    monkeypatch.setattr(host_clipboard, 'host_kind', lambda: 'wsl')
-    monkeypatch.setattr(host_clipboard, 'read_windows_clipboard', read)
+    monkeypatch.setattr(backend, 'host_kind', lambda: 'wsl')
+    monkeypatch.setattr(backend, 'read_windows_clipboard', read)
     app = web.Application(middlewares=[backend.own_page_only, backend.json_writes_only])
     app.router.add_post('/telemetry/clipboard/attachments', backend.serve_clipboard_attachments)
     async with TestClient(TestServer(app)) as client:

@@ -22,7 +22,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import host_apps  # noqa: E402
-import host_clipboard  # noqa: E402
 import orrery_backend as ob  # noqa: E402
 
 WSL_KERNEL = "Linux version 5.15.167.4-microsoft-standard-WSL2 (gcc) #1 SMP"
@@ -404,7 +403,7 @@ def windows_clipboard(monkeypatch, tmp_path):
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         if snapshot:
-            return asyncio.run(host_clipboard.read_windows_clipboard(snapshot=True))
+            return asyncio.run(ob.read_windows_clipboard(snapshot=True))
         response = asyncio.run(ob.serve_clipboard_files(None))
         return json.loads(response.text)
 
@@ -489,7 +488,7 @@ def test_windows_snapshot_reports_image_rejected_by_native_limits(windows_clipbo
 
 
 def test_only_the_newest_pasted_images_are_kept(windows_clipboard, monkeypatch):
-    monkeypatch.setattr(host_clipboard, "CLIPBOARD_IMAGE_KEEP", 2)
+    monkeypatch.setattr(ob, "CLIPBOARD_IMAGE_KEEP", 2)
     windows_clipboard.images.mkdir()
     for age, name in enumerate(["clipboard-old1.png", "clipboard-old2.png"]):
         old = windows_clipboard.images / name
@@ -522,10 +521,10 @@ def test_a_failing_powershell_is_unreadable_with_its_stderr(windows_clipboard):
 def test_a_hung_powershell_is_unavailable_and_is_killed(windows_clipboard, monkeypatch, tmp_path):
     """Review of 53a8642: wait_for alone left the hung child running, one
     more with every retry."""
-    monkeypatch.setattr(host_clipboard, "WINDOWS_CLIPBOARD_TIMEOUT", 0.5)
+    monkeypatch.setattr(ob, "WINDOWS_CLIPBOARD_TIMEOUT", 0.5)
     pidfile = tmp_path / "ps.pid"
     spawn = ob.asyncio.create_subprocess_exec
-    run_reader = host_clipboard._run_reader
+    run_reader = ob._run_reader
     processes = []
     ready_pids = []
     reader_timeouts = []
@@ -566,7 +565,7 @@ def test_a_hung_powershell_is_unavailable_and_is_killed(windows_clipboard, monke
             raise
         return proc
 
-    monkeypatch.setattr(host_clipboard, "_run_reader", observe_reader_timeout)
+    monkeypatch.setattr(ob, "_run_reader", observe_reader_timeout)
     monkeypatch.setattr(ob.asyncio, "create_subprocess_exec", spawn_started_helper)
     try:
         body = windows_clipboard(b"S\t1\n", FAKE_PS_SLEEP="30", FAKE_PS_PIDFILE=str(pidfile))
