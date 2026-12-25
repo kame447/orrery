@@ -20440,6 +20440,8 @@ promptUnconfirmedAgain.addEventListener('click',()=>{
   if(!unconfirmedSend||promptBusy)return;
   const {text,held}=unconfirmedSend;
   if(!promptInput.value){
+    // An edit by the person, like typing: an Enter that waits for the last spoken words must not take it along.
+    promptInput.dispatchEvent(new Event('beforeinput'));
     promptInput.value=text;promptDraftRevision++;saveDraft();
     if(held)held.restoredRevision=promptDraftRevision;
   }else if(promptInput.value.trim()!==text.trim()){

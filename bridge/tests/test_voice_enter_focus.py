@@ -133,6 +133,23 @@ def test_words_said_at_two_agents_wait_for_a_click(cockpit, monkeypatch):
     assert js("sent") == ["Run the tests and the docs"]
 
 
+def test_a_message_put_back_does_not_leave_with_the_last_words(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("markUnconfirmedSend('For the other agent.',[{name:'Example'}]);openFixtureAgent('Other');finishAgentAttach('Other',2)")
+    wait("activeSession()==='Other'")
+    js("promptInput.focus()")
+    speak(js)
+    press(client)
+    wait("voiceStatus.textContent==='Finishing'")
+    click(client, js, "promptUnconfirmedAgain")
+    assert js("promptInput.value") == "For the other agent."
+    say()
+    finish(js)
+    assert js("[sent,promptInput.value]") == [[], "For the other agent.Run the tests"]
+    press(client)
+    assert js("sent") == ["For the other agent.Run the tests"]
+
+
 @pytest.mark.parametrize("intent", ["click", "edit", "recipient", "close-click", "reconnect"])
 def test_explicit_editor_intent_after_dictation(cockpit, monkeypatch, intent):
     js, wait, client, say = dictate(cockpit, monkeypatch)
