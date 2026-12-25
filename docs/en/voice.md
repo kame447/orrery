@@ -5,7 +5,7 @@
 | Goal | Mode | When your message goes out |
 | --- | --- | --- |
 | Review the text first | Pen · **Dictation** (default) | When you press Enter after editing. Works with multiple or remote recipients. |
-| Ask a question and hear the answer | Speech bubble · **Converse** | After each utterance, without confirmation. Choose one local or remote agent. |
+| Ask a question and hear the answer | Phone · **Converse** | After each utterance, without confirmation. Choose one local or remote agent. |
 
 ## Try a draft first
 
@@ -26,7 +26,7 @@ When **Auto** is unsure about a reply with under a second of speech, it also tri
 
 ### Keep talking with Converse
 
-1. Select one running agent. If voice is closed, click the microphone. Click the **speech bubble** in the composer.
+1. Select one running agent. If voice is closed, click the microphone. Click the **phone icon** in the composer.
 2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Idle** or **Loading models**.
 3. At **Listening**, ask a question and pause. After sending, **Thinking** means you’re waiting for a reply and **Speaking** means it’s playing. Read the full text in Reader.
 4. You can keep talking during **Thinking** and during playback. To go back to drafts, click the **pen**. This stops playback and pending reads and turns off both Auto-send and the speaker.
@@ -52,9 +52,9 @@ Turn on the **speaker** to hear Auto-send replies. The speaker alone leaves draf
 
 ## Interrupt a reply or close voice
 
-On desktop, use the **■** toward the right of the composer. Hovering shows **Stop listening**, **Stop voice** or **Interrupt reply**. A button that says **Stop agent** stops the agent's work instead.
+On desktop, use the **■** toward the right of the composer, or the **end button** there in Converse (a hung-up phone, or **■** while a reply is playing). Hovering shows **Stop listening**, **Stop voice** or **Interrupt reply**. A button that says **Stop agent** stops the agent's work instead.
 
-| Status | What clicking ■ does |
+| Status | What clicking ■ or the end button does |
 | --- | --- |
 | Listening | Stops listening and closes voice. |
 | Thinking | Stops waiting and closes voice. It cannot cancel a request already sent. |
@@ -64,7 +64,7 @@ During playback you can also click the waveform or press **Esc** to interrupt. I
 
 To adjust how loudly you need to speak to interrupt a reply, open **Settings → Voice → Interruption sensitivity**. The default is **Standard**. Choose **High** to interrupt with a softer voice or **Low** if playback pauses when you’re silent. Each browser remembers its own setting. Changes during playback take effect on the next audio clip.
 
-To decline installation, click **Cancel**. Once progress appears, click **■** to interrupt setup. Click the microphone to try again.
+To decline installation, click **Cancel**. Once progress appears, click **■** (the **end button** in Converse) to interrupt setup. Click the microphone to try again.
 
 ## Process speech on another computer
 
@@ -79,10 +79,10 @@ Switching computers ends the current voice session. Each browser remembers its s
 ## Talk in Reader on your phone
 
 1. Set up recognition and playback in cockpit first, then close desktop voice. [Connect your phone over HTTPS](mobile.md) and open the conversation in Reader.
-2. Tap the **microphone** and grant access. When **Starting** changes to **Ready**, speak. You start in Dictation, which adds text to your draft.
-3. Tap the **speech bubble** for conversation. **There is no confirmation screen.** Once you see Converse and Ready, what you say is sent automatically. Use − / + in **Voice details** to adjust reply speed from 0.5× to 2.0×. **Voice details** also has the recognition language.
-4. Keep talking during **Thinking**. If a send fails, you can speak again at **Ready**. During playback, tap the **microphone** to interrupt. Tap **■** to end voice. A reply that arrives in several parts is read in full, in order.
-5. Converse keeps the screen on. If you switch apps, turn the screen off or lose the connection, it shows **Paused** and goes on from the unfinished reply when you return. After more than two minutes away, you see **Tap the mic to continue.** Nothing listens or plays until you tap the **microphone**. Dictation ends when you leave the page.
+2. When the composer is empty, **microphone (`Dictation`)** and **handset (`Call`)** sit beside it. Once you type, they move into the paperclip menu. Tap the microphone to dictate into your draft, or tap **`Call`** and grant microphone access to start Converse directly. **`Call`** has no confirmation screen: once it shows **Ready**, what you say is sent automatically.
+3. During a call, one row shows the status and call timer, level meter, a pen button to switch back to **`Dictation`**, the gear (**`Voice details`**), and the red handset (**`End call`**). **`Voice details`** holds recognition language, reply speed (0.5×–2.0×), and—when echo cancellation is on—**`Interruption`** sensitivity (`Low` / `Standard` / `High`); closing details keeps the call running.
+4. You can keep talking during **Thinking**, and you can also send typed text or attached images during a call (replies to those are read aloud too). Tap the square on the left (`Interrupt playback`) to stop a spoken reply, or speak over it when echo cancellation is active (tapping the square to interrupt during a call has not yet been confirmed on a physical phone). Multi-part replies are read in full, in order. Tap **`End call`** to hang up.
+5. Converse keeps the screen on. Switching apps, turning the screen off, or briefly losing the connection shows **`Reconnecting`**; if a manual resume is needed, it shows **`Tap to continue`**, and tapping the play button on the left (**`Continue call`**) once resumes the call. Unexpected stops play a short tone/vibration and show **`Call ended`** with the reason. Unplugging headphones on Android pauses the call with **`Headset disconnected`**; tap the same play button to continue (confirmed on a physical phone in the [Android app](android.md), not yet in Chrome). Dictation ends when you leave the page.
 
 ## Troubleshooting
 
@@ -90,7 +90,7 @@ Switching computers ends the current voice session. Each browser remembers its s
 | --- | --- |
 | Microphone access denied / No microphone found | Check the microphone connection and permissions in the OS, browser and app. On WSL2, allow access in the Windows browser. Use a browser with AudioWorklet support. |
 | Voice in use in another window | One window per backend can use voice. Close voice in the other window. |
-| Select one active agent / Recipient changed · Dictation | Select one running agent and click the bubble again. Auto-send requires one local agent. |
+| Select one active agent / Recipient changed · Dictation | Select one running agent and click the phone icon again. Auto-send requires one local agent. |
 | Still waiting · Repeat after reply / Too long | Wait for the reply to finish or repeat in shorter phrases. Utterances reaching about five minutes are discarded. |
 | Check terminal · Not confirmed / Check terminal draft | To avoid duplicates, check the terminal for a sent message before repeating. Send or clear any remaining draft. |
 | Check Reader · Dictation / Use text for this turn | Check Reader history and type the message if it wasn’t sent. Handle approvals on screen. |
@@ -172,9 +172,9 @@ Acronyms spelled in katakana, such as ユーアイ, are written as "UI". This co
 
 A number that Kanaria writes as 三千九十 becomes 3090. This covers only numbers with thousands and something below them. Round numbers such as 三千, and numbers with 万 or above, stay as they are.
 
-Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. Your words are sent even while a reply is being read. If there is no agent or a send fails, your words stay in the editor. They still belong to the pane where you said them, so **Enter** does not send them as they are from another pane. The same holds when words said to different agents meet in the editor, until you click it or change the text. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
+Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. Your words are sent even while a reply is being read. If there is no agent or a send fails, your words stay in the editor. From another pane, **Enter** does not send them until you click the editor or change the text. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
 
-If you press **Enter** right after speaking in Dictation, the prompt waits for your last words and is then sent once. `Finishing` appears meanwhile. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. Without new speech, Enter sends at once. If you move to another pane after speaking, Enter in the editor keeps the draft. A notice above the editor names both agents and says how to send. It stays until you send, edit or click the editor. To send it to the agent now in front, click the editor or change the text, then press **Enter**.
+If you press **Enter** right after speaking in Dictation, the prompt waits for your last words and is then sent once. `Finishing` appears meanwhile. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. If words for different agents meet in the editor, **Enter** does not send them until you click the editor or change the text. Without new speech, Enter sends at once. If you move to another pane after speaking, Enter in the editor keeps the draft. A notice above the editor names both agents and says how to send. It stays until you send, edit or click the editor. To send it to the agent now in front, click the editor or change the text, then press **Enter**.
 
 Kanaria can mistake an acronym for an ordinary Japanese word, such as 友愛 or 祝い for "UI". On MLX and CUDA, only sentences with such a word go to Whisper for a second listen. If Whisper hears the acronym, that word alone is corrected. Kanaria's text stays when Whisper hears the same word, when the two sentences differ a lot, or when Whisper fails. In tests on Apple Silicon, a second listen added 0.6 to 2 seconds.
 

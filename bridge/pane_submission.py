@@ -155,6 +155,7 @@ AGY_COMMAND_ROW = _core.AGY_COMMAND_ROW
 AGY_COMMAND_HELP = _core.AGY_COMMAND_HELP
 AGY_COMMAND_MORE = _core.AGY_COMMAND_MORE
 AGY_ARGUMENT_HINT = _core.AGY_ARGUMENT_HINT
+AGY_WORKING = _core.AGY_WORKING
 # The spinner row names the current step: a fixed label, the running tool, or
 # the model's thought title cut at the pane width. After the first second of a
 # step, agy appends the elapsed time.
@@ -163,9 +164,6 @@ AGY_SPINNER = _core.AGY_SPINNER
 # braille glyph) so indented transcript or arbitrary braille lines stay literal.
 AGY_SPINNER_ROW = _core.AGY_SPINNER_ROW
 AGY_SPINNER_NORMALIZED = _core.AGY_SPINNER_NORMALIZED
-
-
-AGY_TIP = re.compile(r'^└ Tip: ')
 AGY_TOOL_RUNNING = _core.AGY_TOOL_RUNNING
 CODEX_WORK_LABEL = r'[^\s()\n·•][^()\n·•]{0,159}'
 CODEX_WORK_CLOCK = r'\((?:\d{1,16}h )?(?:[0-5]?\dm )?[0-5]?\ds • esc to interrupt\)'
@@ -282,6 +280,7 @@ class Frame(_core.FrameProperties):
     steer_wrap_rows: tuple[str, ...] = ()
     # Rows of a scrolled Antigravity draft: those hidden above and those shown.
     draft_rows: int | None = None
+    agy_queued_spinner: bool = False
 
 
 def plain_steer_text(text):
@@ -297,6 +296,8 @@ def _codex_queued_prompt(above):
     hints = ('    ⇧← edit last queued message', '    shift+← edit last queued message')
     rows = [row.rstrip(' ') for row in above]
     while rows and not rows[-1]:
+        rows.pop()
+    if rows and BORDER.fullmatch(rows[-1]):
         rows.pop()
     if not rows or rows[-1] not in hints or header not in rows:
         return None
@@ -322,14 +323,17 @@ def queued_prompt(editor, above, tail):
     rows = [row.strip() for row in above if row.strip()]
     if editor == 'agy':
         hint = ' (alt+m to send immediately)'
-        if rows and BORDER.fullmatch(rows[-1]):
+        framed = rows and BORDER.fullmatch(rows[-1])
+        if framed:
             rows.pop()
-        # A real turn usually shows one Tip line between the spinner and the queue.
-        spinner = -3 if len(rows) > 2 and AGY_TIP.match(rows[-2]) else -2
-        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[spinner])
+        # 1.6.4 shows the Alt+M hint on the item but only the mode below.
+        mode_footer = (framed and len(tail) >= 2 and BORDER.fullmatch(tail[0]) and AGY_MODE.match(tail[1]))
+        if len(rows) > 2 and rows[-2].startswith('└ Tip: '):
+            rows.pop(-2)
+        if (len(rows) > 1 and AGY_SPINNER.fullmatch(rows[-2])
                 and rows[-1].startswith('▸ ') and rows[-1].endswith(hint)
-                and any(row.startswith(CLAUDE_QUEUE_HINT) for row in tail[1:])):
-            text = rows[-1][2:-len(hint)]
+                and (mode_footer or any(row.startswith(CLAUDE_QUEUE_HINT) for row in tail[1:]))):
+            text = rows[-1][2:-len(hint)].rstrip()
             if not text.endswith(('…', '...')):
                 return text
         return None
@@ -401,10 +405,11 @@ def steer_process(view, *, allow_unlinked_agy=False):
     root = observer.process(view.process, terminal=True, **process_kwargs)
     if not root or root['uid'] != os.getuid() or not root['tty'] or root['foreground'] <= 0:
         return None
-    executable = Path(root['executable']).name.lower()
+    image = _image_for_match(view.process, root['executable'])
+    executable = Path(image).name.lower()
     if root['group'] == root['foreground'] and (
             _steer_agy_process(root, allow_unlinked_agy=allow_unlinked) if native_agy else
-            _editor_process(view.editor, view.process, executable, root['executable'])):
+            _editor_process(view.editor, view.process, executable, image)):
         child = root
     else:
         # macOS ps can take longer than the editor's redraw interval. Linux
@@ -639,12 +644,26 @@ def _darwin_foreground_editors(root, editor, observer, *, allow_unlinked_agy=Fal
     return matches
 
 
-def _native_agy(path):
-    return Path(path).name.lower() in {'agy', 'agy.exe'}
+def _image_for_match(pid, path):
+    # Linux appends this marker to /proc/PID/exe. Don't trust a literal
+    # filename ending in it, or change the raw path used for revalidation.
+    if sys.platform == 'linux' and path.endswith(' (deleted)'):
+        try:
+            if os.stat(f'/proc/{pid}/exe').st_nlink == 0:
+                return path.removesuffix(' (deleted)')
+        except OSError:
+            pass
+    return path
+
+
+def _native_agy(path, comm=''):
+    name = Path(path).name.lower()
+    return (name in {'agy', 'agy.exe'}
+            or (comm == 'agy' and re.fullmatch(r'agy\.[0-9]+\.old', name) is not None))
 
 
 def _steer_agy_process(entry, *, allow_unlinked_agy=False):
-    if _native_agy(entry['executable']):
+    if _native_agy(_image_for_match(entry['pid'], entry['executable']), entry.get('comm')):
         return True
     # After an in-place macOS binary update, proc_pidpath returns ENOENT
     # (executable == ''). Allow steer only when explicitly opted in for Darwin
@@ -667,7 +686,7 @@ def _editor_process(editor, pid, executable, executable_path=''):
         return True
     if editor == 'agy' and sys.platform == 'linux':
         try:
-            if os.readlink(f'/proc/{pid}/exe').endswith('/agy'):
+            if _image_for_match(pid, os.readlink(f'/proc/{pid}/exe')).endswith('/agy'):
                 return True
         except OSError:
             pass
@@ -680,7 +699,8 @@ def _editor_process(editor, pid, executable, executable_path=''):
         # A version-named binary is Claude only when the kernel path proves it
         # came from Claude's own versions directory. argv[0] is not proof:
         # this result decides whether keys go to the pane.
-        return _claude_version_path(executable_path or _process_executable(pid), executable)
+        image = executable_path or _image_for_match(pid, _process_executable(pid))
+        return _claude_version_path(image, executable)
     argv = _process_argv(pid)
     if editor == 'agy':
         if argv and argv[0].endswith('/agy'):
@@ -749,7 +769,7 @@ def _foreground_editors(pane_pid, editor, *, terminal=None, native_agy=False):
             continue
         # Steer requires native Antigravity. Classify each candidate using
         # proc_pidpath on macOS or /proc/<pid>/exe on Linux and WSL.
-        is_editor = (_native_agy(_process_executable(pid)) if native_agy else
+        is_editor = (_native_agy(_image_for_match(pid, _process_executable(pid)), executable) if native_agy else
                      _editor_process(editor, pid, executable))
         if is_editor and _editor_has_terminal_input(pid, tty):
             yield pid
@@ -823,6 +843,20 @@ def _agy_running(above, tail, *, menu):
     # two rules below the editor instead of the spinner or cancel hint.
     return (len(tail) >= 4 and BORDER.fullmatch(tail[2]) is not None
             and AGY_TOOL_RUNNING.fullmatch(tail[1]) is not None)
+
+
+def _agy_queued_spinner(plain, start):
+    """Recognize only spinner, optional Tip, contiguous queue, upper rule."""
+    i = start - 2
+    while i >= 0 and plain[i].lstrip().startswith('▸ '):
+        i -= 1
+    if i == start - 2:
+        return None
+    if i >= 0 and plain[i].lstrip().startswith('└ Tip: '):
+        i -= 1
+    if i >= 0 and _core.spinner_index(plain, i + 1) == i:
+        return i
+    return None
 
 
 def _claude_running(lines, plain, start, tail, *, pasted_draft, pane_width):
@@ -958,6 +992,7 @@ class _CockpitParser(_core.ScreenParser):
         # agy counts hidden rows separately from the visible rows through the caret.
         draft_rows = int(composer.scroll_marker[1]) + len(body) if composer.scroll_marker else None
         return dict(running=running, bash_mode=glyph == '!', steer_editor=bool(steer_editor),
+                    agy_queued_spinner=editor == 'agy' and _agy_queued_spinner(plain, start) is not None,
                     steer_draft_visible=steer_draft_visible, native_queue_ready=bool(native_queue_ready),
                     queued_prompt=pending_prompt, steer_wrap_rows=steer_wrap_rows, draft_rows=draft_rows)
 
@@ -1169,6 +1204,11 @@ def _codex_running(rows, lines, *, steer=False):
     # editor. Steer keeps its stricter, adjacent proof below.
     if not steer:
         return any(_codex_status(CODEX_STATUS_ROW, row.rstrip(), line) for row, line in zip(rows, lines))
+    # A proved queue separates the clock from the editor. Direct Steer
+    # remains blocked by the queue header in frame_fields.
+    if _codex_queued_prompt(rows):
+        start = max(i for i, row in enumerate(rows) if row.rstrip(' ') == '• Queued follow-up inputs')
+        rows, lines = rows[:start], lines[:start]
     rows = [(row.rstrip(), line) for row, line in zip(rows, lines)
             if row.strip() and not CODEX_USAGE_WARNING.fullmatch(row.rstrip())]
     if rows and BORDER.fullmatch(rows[-1][0]):
@@ -1436,11 +1476,10 @@ def agy_spinner_screen(lines, aligned, cursor, *, text=None, has_question_screen
     """Normalize only the spinner immediately above the active composer.
 
     The aligned capture locates the composer; -J capture preserves real trailing
-    spaces. Map the spinner by its ordinal among spinner lines in both captures
-    and replace the whole row: its glyph, step label and elapsed time all change
-    during one turn. Leave other rows unchanged. Return no retry screen for approval chrome
-    or an ambiguous composer frame. The question check must explicitly return
-    False to retry.
+    spaces. Map the spinner by its ordinal among AGY_SPINNER lines in both
+    captures and replace it with AGY_SPINNER_NORMALIZED. Leave other rows
+    unchanged. Return no retry screen for approval chrome or an ambiguous
+    composer frame. The question check must explicitly return False to retry.
     """
     def working(row):
         return bool(AGY_SPINNER_ROW.fullmatch(SGR.sub('', row).rstrip()))
@@ -1456,7 +1495,7 @@ def agy_spinner_screen(lines, aligned, cursor, *, text=None, has_question_screen
         if all(row.startswith('  ') and row.strip() for row in rows[1:]):
             parts = [rows[0], *(row[2:] for row in rows[1:])]
             # Only a wrap boundary can consume a space, independently on each row.
-            if re.fullmatch(' ?'.join(map(re.escape, parts)), '> ' + text):
+            if re.fullmatch(' ?'.join(map(re.escape, parts)), '> ' + text.rstrip()):
                 starts = starts[-1:]
     if len(starts) != 1 or starts[0] == 0:
         return None
@@ -1465,18 +1504,18 @@ def agy_spinner_screen(lines, aligned, cursor, *, text=None, has_question_screen
     if (lower != plain[start - 1].strip()
             or any(BORDER.fullmatch(row.strip()) for row in plain[start:cursor + 1])):
         return None
-    chrome = '\n'.join([*plain[max(0, start - 7):start], *plain[cursor + 1:]])
+    # Keep every queued line in the comparison, including its exact spaces.
+    # A long queue must not push an approval above the question check.
+    spinner = _agy_queued_spinner(plain, start)
+    top = start if spinner is None else spinner
+    chrome = '\n'.join([*plain[max(0, top - 7):start], *plain[cursor + 1:]])
     if has_question_screen is _DEFAULT:
         has_question_screen = _has_question_screen
     if has_question_screen is None or has_question_screen(chrome) is not False:
         return None
-    # The spinner sits on the composer's upper rule, or one Tip line above it.
-    spinner = start - 2
-    if spinner >= 1 and AGY_TIP.match(plain[spinner]):
-        spinner -= 1
-    # Two spinner-like rows there leave the live one in doubt.
-    if (spinner < 0 or not working(aligned[spinner])
-            or sum(map(working, aligned[max(0, start - 3):start])) != 1):
+    if spinner is None:
+        spinner = _core.spinner_index(plain, start)
+    if spinner is None:
         return lines
     ordinal = sum(working(row) for row in aligned[:spinner])
     exact = [i for i, row in enumerate(lines) if working(row)]

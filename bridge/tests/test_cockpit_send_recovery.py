@@ -176,9 +176,41 @@ def test_unconfirmed_receipt_keeps_recipient_edits_made_during_send(status, chan
     check_send_receipt(status, recipient_edits=changes)
 
 
+@pytest.mark.parametrize('status', ['accepted', 'refused', 'unknown'])
+def test_converse_reads_the_reply_only_after_acceptance(status):
+    check_send_receipt(status, converse=True)
+
+
 @pytest.mark.parametrize('steer', [False, True], ids=['queue', 'steer'])
 def test_attachment_loss_retries_queue_only(steer):
     check_send_receipt('refused' if steer else 'accepted', attachment_loss=True, steer=steer)
+
+
+def test_remote_steer_only_queues_after_matching_pre_paste_refusal():
+    run_node(functions('remoteQueueRequest', 'withReference', 'relayRemotePrompt',
+                       constants=('NATIVE_QUEUE_PROGRAMS','queuedAfterSteer')) + r"""
+    const trackPrompt=()=>({cancel(){}}),remoteRelayErrorMessage=code=>code,showToast=()=>{};
+    const session={mode:'mobile_input',epoch:'e',choice:'c',revision:'r'};
+    const target={choice:'c',revision:'r'};
+    const proof={epoch:'e',intent:'i',mode:'steer',target,state:'refused',error:'steer-unavailable'};
+    (async()=>{
+      for(const program of ['codex','hermes'])for(const change of [{},{error:'steer-turn-ended'},{state:'unknown'},{intent:'other'},{target:{...target,revision:'new'}},
+                           {error:'steer-state-changed'},{error:'steer-draft-unconfirmed'}]){
+        const calls=[];
+        global.fetch=async(url,opts)=>{
+          const op=url.split('/').pop();
+          calls.push(op);
+          if(op==='queue')assert.deepEqual(JSON.parse(opts.body),{action:'queue',choice:'c',revision:'r',epoch:'e',text:'Draft'});
+          return {ok:true,json:async()=>op==='prepare'?{intent:'i'}:op==='commit'?{...proof,...change}:{epoch:'e',state:'accepted'}};
+        };
+        const result=await relayRemotePrompt({key:'Fixture',machine:'peer'},{
+          draft:'Draft',wantsSteer:true,session,validateLines:false,vocabulary:{program},stillValid:()=>true});
+        const safe=change.error==='steer-turn-ended'||program!=='hermes'&&Object.keys(change).length===0;
+        assert.equal(result.ok,safe);
+        assert.deepEqual(calls,safe?['prepare','commit','queue']:['prepare','commit']);
+      }
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+    """)
 
 
 @pytest.mark.parametrize(('status', 'state'), [
@@ -376,15 +408,16 @@ def test_live_send_keeps_unconfirmed_remote_draft_and_delivers_to_local_agent(re
     """)
 
 
-def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None, attachment_loss=False, steer=False):
+def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None, attachment_loss=False, steer=False,
+                       converse=False):
     page = (BRIDGE / 'cockpit.html').read_text()
     recipients = re.search(r'^const promptRecipients=OrreryPromptRecipients.mount\(\{.*?^\}\);',
                            page, re.M | re.S).group()
     scenario = json.dumps(dict(status=status, lateReaderMount=late_reader_mount, recipientEdits=recipient_edits,
-                               attachmentLoss=attachment_loss, steer=steer))
+                               attachmentLoss=attachment_loss, steer=steer, converse=converse))
     run_node(functions('nativeQueueText', 'trackPrompt', 'clearSentDraft', 'sameSteerTarget',
                        'sendPreparedPrompt', constants=('NATIVE_QUEUE_PROGRAMS',))
-             + f"\nconst {{status,lateReaderMount,recipientEdits,attachmentLoss,steer}}={scenario};\n" + r"""
+             + f"\nconst {{status,lateReaderMount,recipientEdits,attachmentLoss,steer,converse}}={scenario};\n" + r"""
     const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
     const none=()=>{}, flags=new Set(), events=[], clip={}, socket={}, keepAddressees=none;
     const target={session:'Fixture',paneId:'%1',pane:{meta:{sessionId:'$1'}},tmuxSessionId:'$1',
@@ -429,6 +462,12 @@ def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None,
     const refusalLabel=()=> 'not sent';
     const readerApproval=null;
     class ComposerAttachError extends Error {}
+    // Converse looks at the record before the send, and reads after it.
+    const read=[];
+    globalThis.OrreryVoices={typed:name=>{
+      read.push([name,requests.length]);
+      return converse?Promise.resolve(text=>{read.push([text,requests.length]);return taken=>read.push([taken,promptInput.value]);}):null;
+    }};
     let finish;
     const requests=[];
     const requestComposerInput=(selected,message)=>new Promise(resolve=>{
@@ -459,6 +498,7 @@ def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None,
       assert.equal(promptInput.value,accepted?'':'Draft');
       assert.equal(readerReply.version,lateReaderMount?0:accepted?2:1);
       assert.ok(events.includes(accepted?'oc:prompt-submitted':'oc:prompt-send-cancelled'));
+      assert.deepEqual(read,[['Fixture',0],...(converse?[['Draft',0],[accepted,accepted?'':'Draft']]:[])]);
       if(recipientEdits){
         assert.deepEqual(promptRecipients.names,recipientEdits.at(-1));
         assert.equal(recipientWrites.length,writesBeforeAck);
@@ -538,7 +578,8 @@ def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
     const promptInput={value:draft};
     const attachment={name:'notes.txt',kind:'file'};
     const promptFiles={pending:false,entries:[attachment]};
-    const promptRecipients={selectedParties:()=>[],names:[],visibility:'hidden'};
+    const promptRecipients={selectedParties:()=>[],names:[],hasRemote:()=>false,visibility:'hidden'};
+    const activeSession=()=>'Alpha@host-b',modelSwitch={holds:()=>false};
     globalThis.OrreryPeerFixture={isLiveMode:()=>false};
     let unconfirmedSend=null;
     const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedMsg={},promptUnconfirmedAgain={},readerReply=null;

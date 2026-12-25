@@ -27,15 +27,15 @@ def test_following_tail_has_a_small_bottom_gap(cockpit, theme, view, tail):
     js("readerScroll.scrollTop=1e9;readerScroll.dispatchEvent(new Event('scroll'))")
     wait_reading_layout(js)
     assert js("reader.querySelector('.conversation-bottom').hidden")
-    # While the agent runs, the Reader holds the activity row's place under the last
-    # record. Each limit is measured from something visible, so that neither a margin
-    # nor a taller held row can hide a large blank.
-    gap, limit = js("""(()=>{const activity=reader.querySelector('.conversation-activity:not([hidden])');
-      const last=activity||reader.querySelector('.conversation-event:last-child');
-      const held=reader.querySelector('.conversation-tail-room:not([hidden])');
-      return [readerScroll.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom,
-        activity?19:held?61:29]})()""")
-    assert 0 <= gap <= limit, (gap, limit)
+    gap = js("""(()=>{const last=reader.querySelector('.conversation-activity:not([hidden])')||
+      reader.querySelector('.conversation-event:last-child');
+      const pad=parseFloat(getComputedStyle(readerScroll).paddingBottom);
+      const margin=parseFloat(getComputedStyle(last).marginBottom);
+      return {gap:readerScroll.getBoundingClientRect().bottom-last.getBoundingClientRect().bottom,pad,margin}})()""")
+    expected_margin = 10 if tail == 'message' else 0
+    assert gap['pad'] == 18 and gap['margin'] == expected_margin, gap
+    assert abs(gap['gap'] - (gap['pad'] + gap['margin'])) <= 1.5, gap
+    assert 0 <= gap['gap'] < 56, gap
     assert js('readerScroll.scrollHeight-readerScroll.clientHeight-readerScroll.scrollTop') <= 1
 
 

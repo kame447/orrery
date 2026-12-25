@@ -65,14 +65,14 @@ Click any image to open it full size.
       <strong>5. Mid-turn screen, browser &amp; effort</strong> — Adjust Computer use, Browser mode, and reasoning effort mid-conversation on any harness.
     </td>
     <td width="50%" valign="top">
-      <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="Select an agent on a phone, read its work, and send an instruction" width="220"></a></div>
-      <strong>6. Phone control &amp; mid-turn Steer</strong> — Monitor, approve, and steer active agents over Tailscale from your phone or tablet.
+      <div align="center"><a href="docs/images/guides/mobile.en.gif"><img src="docs/images/guides/mobile.en.gif" alt="Open an agent’s conversation on a phone, answer its sticker with one tap on a choice, and add an instruction to the turn in progress (waits are shortened)" width="220"></a></div>
+      <strong>6. Phone control &amp; mid-turn Steer</strong> — Monitor, approve, and steer active agents over Tailscale from your phone or tablet. Answer stickers and switch models too, in any browser or the <a href="docs/en/android.md">Android app</a>.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/guides/desktop-stickers.en.gif"><img src="docs/images/guides/desktop-stickers.en.gif" alt="Reply to a sticker while working in another app, then answer one of the pending questions the next morning"></a><br>
-      <strong>7. Async stickers that come to you and wait</strong> — Instead of checking in to ask what needs a decision, agents send stickers that stay until you reply (Mac &amp; Windows).
+      <div align="center"><a href="docs/images/guides/desktop-stickers.en.gif"><img src="docs/images/guides/desktop-stickers.en.gif" alt="Answer a sticker with one click on a choice while writing in another app. Two that arrive at night are still there in the morning, and only the one answered with OK goes away" width="252"></a></div>
+      <strong>7. Async stickers that come to you and wait</strong> — Instead of checking in to ask what needs a decision, agents send stickers that stay until you reply. Answer with one tap on a choice or <strong>OK</strong> (Mac, Windows &amp; phone).
     </td>
     <td width="50%" valign="top">
       <div align="center"><a href="docs/images/guides/dot-commander.gif"><img src="docs/images/guides/dot-commander.gif" alt="dot asks Studio to check a release with Workstation and Cluster" width="252"></a></div>
@@ -82,9 +82,12 @@ Click any image to open it full size.
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start the mic in Dictation, switch in one click to Converse with 02 Fold, talk with a local Qwen LLM and Claude Code, and interrupt mid-reply with voice barge-in"></a><br>
-      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking.
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
     </td>
-    <td width="50%" valign="top"></td>
+    <td width="50%" valign="top">
+      <a href="docs/images/guides/switch-model.en.gif"><img src="docs/images/guides/switch-model.en.gif" alt="Choose another provider from the model name above the conversation, check the Next line above the composer and send; the new model’s reply continues below the earlier conversation"></a><br>
+      <strong>10. Switch models &amp; providers mid-conversation</strong> — Keep the context, name, Mail, and folder, and continue with another provider’s model or a local LLM. You see how many messages go along before you send (<a href="docs/en/switch-model.md">guide</a>).
+    </td>
   </tr>
 </table>
 
@@ -122,7 +125,7 @@ Learn more: [Send one instruction to several agents](docs/en/manage-agents.md#se
 Once you [pair your machines](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) across Mac, Windows, or Linux (tested live across two Macs and one Windows PC in all six directions), agents from every provider on each paired machine appear together in the left **Agents** list, the **Mini Graph**, and full-screen **Planetarium**, grouped by machine color and soft **nebulae**. Multi-machine view turns on automatically when paired, and stays out of the way on single-machine setups.
 
 - **Same controls for remote agents**: Watch their status in the roster and graph, open them in a **`REMOTE`** tab with Reader and the terminal (you can type into it directly, send single- or multi-line messages, and place local and remote agents side by side in Split view), include them in Select, open a remote agent's pane from its name in Mail, and Exit them from the roster (the remote machine grants a one-time permission before stopping it)—all from the same screen as your local agents.
-- **Autonomous cross-machine collaboration (Peer Mail)**: On paired machines, any agent can address an agent on another machine as `Name@machine` using the normal **ORRERY Mail** tools (`send_message` / `reply_message`). Delivery runs over pinned mutual TLS and wakes the recipient through the normal notification signal; if a peer is unreachable, the call returns an immediate error rather than queuing silently.
+- **Autonomous cross-machine collaboration (Peer Mail)**: On paired machines, any agent can address an agent on another machine as `Name@machine` using the normal **ORRERY Mail** tools (`send_message` / `reply_message`). Delivery runs over pinned mutual TLS and wakes the recipient through the normal notification signal; if a peer is unreachable, the call returns an immediate error rather than queuing silently. When you only want Mail without remote control, join or configure that peer as mail-only ([Connect as Mail only](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md#mail-only)).
 - **[Live machine load & browser cleanup across machines](docs/en/usage.md#machine-load)**: The ring in the top bar highlights the single most-used resource (CPU, Memory, or Disk/Temp) across all connected machines, turning amber at 50% and red at 80%. Click it to view each machine’s CPU, GPU (when available), and free Memory and Disk—with `Saturated` flagged when a machine is under pressure—plus a list tying each headless or automation browser to the agent that opened it (agent name, kind, age, and memory). Closeable browsers take two clicks on the close button to shut down, including browsers running on other paired machines.
 
 **Examples in practice:**
@@ -179,6 +182,7 @@ Learn more: [Follow the work and open referenced files in Reader](docs/en/read-a
 Whether an agent runs on Claude Code, Codex, dsh, Hermes, or Antigravity—on macOS or Windows—you can adjust screen access, browser mode, and reasoning effort mid-conversation from the same controls. Start with permissions `Off` while inspecting code and planning, then enable `View` / `Control` or a browser only when needed and turn it back off afterward.
 
 - **Switch Computer use and Browser across all five harnesses (automatic restart keeps your context)**: Change **Computer use** (`Off` / `View` / `Control`) and **Browser** access from the agent details. ORRERY restarts the agent automatically and resumes the same verified conversation (excluding persistent bots, Codex App, and switching Claude Code to ego lite on WSL resume).
+- **Switch models and providers mid-conversation**: See “10” below ([guide](docs/en/switch-model.md)).
 - **[Adjust reasoning effort on the fly](docs/en/usage.md#change-reasoning-effort-while-running) (live, no restart)**: Dial reasoning effort up for a hard step or down for quick checks **without stopping or restarting** the running agent (supported on Claude Code, Codex, Antigravity, and eligible `dsh` and `Hermes` models on both desktop and phone).
 - **Three browser modes, same controls on Mac and Windows**: Pick **Temporary** (an isolated profile in Chrome, Chromium, Brave, Edge, or Vivaldi that does not carry over cookies), **My Browser** (Chrome, Brave, or Edge on both macOS and Windows), or **ego lite** (an agent-dedicated browser). On Windows, ORRERY and agents run inside WSL2 while Cua Driver, ego lite, and the browser used for My Browser live on Windows (Temporary runs inside WSL2).
 
@@ -191,29 +195,36 @@ Learn more: [Screen and browser setup](docs/en/screen-and-browser-setup.md) · [
 <details>
 <summary><strong>6. Steer your team from your phone or tablet</strong></summary>
 
-Keep your agents moving while you are away from your desk using any mobile or tablet browser.
+Keep your agents moving while you are away from your desk. Open ORRERY in any phone or tablet browser, or use the app on Android.
 
 - Check the live graph and see at a glance who is working and who needs input
 - Open approval and question cards straight from phone notifications so children never stay blocked while you are out
 - Read formatted turns, diffs, and referenced files, or **steer** and interrupt an active agent mid-turn without waiting
+- Swipe through stickers and answer with choice buttons, **OK**, or text (images and files can be attached)
+- [Switch to another model or provider](docs/en/switch-model.md#switch-on-your-phone) mid-conversation
+- Tap the phone icon (**`Call`**) to [talk with an agent](docs/en/voice.md#talk-in-reader-on-your-phone)
 - Runs privately over **Tailscale**—accessible only from your own Tailscale account
+
+The **[Android app](docs/en/android.md)** (Android 12 or later) connects when you scan the QR code in **Settings → Phone** on your computer. Voice conversations continue with the screen off, and you get a notification when an agent needs a reply.
 
 ![Press the lightning button on a waiting bubble in the phone Reader, and the terminal receives it](docs/images/guides/queued-current-turn-mobile.gif)
 
-Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Steer a working agent mid-turn](docs/en/steer.md).
+Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Android app](docs/en/android.md) · [Steer a working agent mid-turn](docs/en/steer.md).
 
 </details>
 
 <details>
 <summary><strong>7. Let agents bring decisions to you—and reply on your own schedule</strong></summary>
 
-While agents collaborate on their own, ORRERY isn’t always in front. Until now, you had to check in and ask, “Where are things?” With desktop stickers, agents reach out when a decision is needed and cards stay until you reply or click `×`. Step away, go out, or start your morning, and the pending decisions are lined up at a glance to clear together. Even while you work in another app, stickers float to the front without stealing focus, so they work for quick, in-the-moment replies too, on both **Mac** and **Windows**. [Watch the demo](docs/images/guides/desktop-stickers.en.gif)
+While agents collaborate on their own, ORRERY isn’t always in front. Until now, you had to check in and ask, “Where are things?” With desktop stickers, agents reach out when a decision is needed and cards stay until you reply or click `×`. Step away, go out, or start your morning, and the pending decisions are lined up at a glance to clear together. Even while you work in another app, stickers float to the front without stealing focus, so they work for quick, in-the-moment replies too, on **Mac**, **Windows**, and your **phone**. [Watch the demo](docs/images/guides/desktop-stickers.en.gif)
 
-- **They wait until you are ready**: Stickers never steal focus from your active app and do not expire on a timer, sleep, or display/Space changes. Drag a portrait to reorder cards, pull sideways to detach and snap them together, or fold the stack into an edge count badge with the header button (click the badge to restore positions and drafts). Folding or clicking `×` never answers or approves anything—handle approvals in Reader.
-- **Reply on the spot when you return**: Open a card, type your answer, and send with `⌘Return` on Mac or `Ctrl+Enter` on Windows (or the send button; pressing Enter to confirm Japanese or other IME input does not send). You can reply even with the agent’s tab closed in ORRERY, and while **Demo mode** (which masks names and text for screen sharing) is on. On Mac, use the paperclip to attach files (attachments are disabled on Windows stickers). If you still use the older Mail setup, complete the [Mail cutover](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.en.md) to enable replies (and attachments on Mac).
+- **They wait until you are ready**: Stickers never steal focus from your active app and do not expire on a timer, sleep, or display/Space changes. Drag a portrait to reorder cards, pull sideways to detach and snap them together, or fold the stack into an edge count badge with the header button (drag the badge anywhere on screen, or click it to restore positions and drafts). Folding or clicking `×` never answers or approves anything—handle approvals in Reader.
+- **Reply on the spot when you return**: Open a card, type your answer, and send with Return / Enter (or the send button; pressing Enter to confirm Japanese or other IME input does not send). Stickers also support choice buttons (`Pick one:` / `Pick any:`) and a one-tap **OK** button, and work even with the agent’s tab closed or while **Demo mode** (which masks names and text for screen sharing) is on. You can also attach files on Mac and on your phone (attachments are disabled on Windows stickers). If you still use the older Mail setup, complete the [Mail cutover](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/instance-scope-cutover.en.md) to enable replies (and attachments on Mac).
+- **Reply from your phone**: While you are out, swipe through stickers in the phone Reader and answer with the same buttons or text (requires **Send from phone**).
+- **Open attached files on the spot**: Click a file name on a sticker to open it. `.md` files in an Obsidian vault also get **Open in Obsidian** (Mac and Windows).
 - **Ask for an answer on a sticker too**: Pick `/sticker` (`$sticker` in Codex) in ORRERY’s composer and ask your question. The conclusion arrives on a sticker while the full answer stays in chat.
 
-On Windows, stickers appear only when the Windows ORRERY app is running and the sender is verified. When the app isn't running, you get a regular notification. Stickers delivered from another machine over [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) are read-only—reply in the sending agent’s conversation.
+On Windows, stickers appear only when the Windows ORRERY app is running and the sender is verified. When the app isn't running, you get a regular notification. Stickers delivered from another machine over [Peer Mail](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/peer-mail.en.md) also take replies on Mac and Windows, and open attached images and documents ([when attachments open](docs/en/computer-use.md#group-questions-on-the-desktop)).
 
 See [how stickers work on Mac and Windows](docs/en/computer-use.md#group-questions-on-the-desktop).
 
@@ -246,17 +257,33 @@ Click the microphone in the composer to **talk directly with any agent—Claude 
 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
-- **Japanese and English speech** runs locally by default. Japanese is recognized with Kanaria (ORRERY asks once before the ~350 MB download when you open voice with JA selected; if you switch to JA while voice is open, it stays on Whisper until you open it again) and English with Whisper. Playback uses chibi-tts for Japanese and Phonon for English. Switch Japanese recognition back to Whisper in Settings → Voice. Selecting another Voice machine sends microphone audio and original reply text to that computer.
+- **Japanese and English speech** runs locally by default. Whisper recognizes both languages. Playback uses chibi-tts for Japanese and Phonon for English. Selecting another Voice machine sends microphone audio and original reply text to that computer.
 - **Talk to the agent in view**: Converse follows the center pane, and reads replies from other panes in order, each after the agent’s name.
-- **Voice chat from Reader on a phone or iPad**: With recognition and playback set up in cockpit, the same Dictation and Converse work from Reader on a phone or iPad.
+- **Call an agent from your phone**: With recognition and playback set up in cockpit, Dictation and the phone-call **Converse** (`Call`) work from Reader on a phone or iPad. You can send text and images during a call. In the [Android app](docs/en/android.md), the conversation continues with the screen off.
 - **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
-- **Unobtrusive voice UI (`02 Fold`)**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.
+- **A composer that stays out of the way**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.
 
 **Examples in practice:**
 - **Fast spoken brainstorming and steering**: Think out loud with an orchestrator, interrupt mid-explanation with "let's go with option B instead," and turn the decision straight into delegated work.
 - **Private offline voice chat with a local LLM**: Discuss sensitive notes or local datasets hands-free with a local LLM while keeping both inference and speech 100% on-device.
 
 See [Dictate a draft or talk to an agent](docs/en/voice.md) for setup, model downloads, and controls.
+
+</details>
+
+<details>
+<summary><strong>10. Switch to another model or provider mid-conversation</strong></summary>
+
+When a usage limit runs out, or another AI suits the next step better, switch without setting up a new agent. Move between any of Claude Code, Codex, Antigravity, dsh, and Hermes while the name, parent, ORRERY Mail, and working folder stay the same. [Watch the demo](docs/images/guides/switch-model.en.gif)
+
+- **Pick from the model name**: Click the model name above the conversation or on the detail card, or **`Switch model`** when a usage limit is reached. Choose the next model and press **`Use`**.
+- **Nothing changes until you send**: The **`Next`** line above the composer shows how many messages go along and what changes in approvals and sandboxing. The switch happens with your next message, and you can undo it until then.
+- **How much goes along depends on where you switch**: On the same harness and provider, the full conversation stays if it fits the new model. Otherwise the first instruction and an excerpt of recent messages go along. You can still scroll back through the earlier conversation in Reader.
+- **The same on your phone**: Tap the model name in the phone Reader and follow the same steps.
+
+<img src="docs/images/guides/switch-model-phone.en.gif" width="260" alt="In the phone Reader, choose another provider from the model name, check the Next line, and send; the new model’s reply continues below the earlier conversation">
+
+Learn more: [Switch models and providers mid-conversation](docs/en/switch-model.md).
 
 </details>
 
@@ -269,6 +296,7 @@ See [Dictate a draft or talk to an agent](docs/en/voice.md) for setup, model dow
 | **CLIs & harnesses** | **Claude Code** · **Codex** · **[Gemini (Antigravity)](docs/en/antigravity.md)** · **[dsh / Hermes](docs/en/native-setup.md)** (OpenCode Go, DeepSeek, local LLMs) |
 | **Models & providers** | Claude · OpenAI Codex · Gemini · DeepSeek · OpenCode Go · Local LLMs (authenticated compatible APIs — see the [installation guide](docs/en/install.md)) |
 | **Supported OS** | **macOS** · **Windows** (uses WSL2 under the hood) · **Linux** (Ubuntu 24.04+) (cross-machine pairing verified live across two Macs and one Windows PC in all six directions) |
+| **Phones & tablets** | **Browser**: works on any phone or tablet with nothing to install · **[Android app](docs/en/android.md)**: Android 12 or later (calls with the screen off, notifications). Both need [Phone access](docs/en/mobile.md) on your computer and Tailscale. Notifications are Android only |
 
 No Claude or ChatGPT subscription is required—you can start with **OpenCode Go, DeepSeek, or a local LLM** alone.
 
@@ -276,7 +304,7 @@ No Claude or ChatGPT subscription is required—you can start with **OpenCode Go
 | --- | --- |
 | [Cua Driver](docs/en/computer-use.md) | With **View**, agents can see your screen. With **Control**, they can also click and type. |
 | [ego lite](docs/en/screen-and-browser-setup.md) | Give agents a dedicated browser with separate profiles for signed-in and signed-out browsing. |
-| [Tailscale](docs/en/mobile.md) | Check agents' progress and send instructions from your phone while away from your computer. |
+| [Tailscale](docs/en/mobile.md) | Check agents' progress and send instructions from a phone [browser](docs/en/mobile.md) or the [Android app](docs/en/android.md) while away from your computer. |
 
 On Windows, install Cua Driver and ego lite on the Windows side.
 
@@ -319,6 +347,7 @@ ORRERY spans two repositories. This repository provides the **cockpit** UI; [ORR
 Start with the numbered [cockpit map](docs/en/cockpit-map.md) to orient yourself, or jump straight to a guide:
 
 - [Choose a guide by task](docs/en/README.md#choose-a-task)
+- [Search past conversations across harnesses (`orrery-find`)](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/hooks.en.md#find-past-conversations-with-orrery-find)
 - [Cockpit map](docs/en/cockpit-map.md)
 - [Install, update, or uninstall](docs/en/install.md)
 - [Configuration and stored data](docs/en/configuration.md)

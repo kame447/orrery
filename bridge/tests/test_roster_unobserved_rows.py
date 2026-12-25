@@ -56,6 +56,7 @@ function prepareRosterRow(agent){return agent;}
 function refreshAgentActionDisplay(){}
 function renderRoster(){currentAgents=liveRosterAgents;}
 function finishAgentExits(){}
+const modelSwitch={observe(){}};
 function maybeFinishPermissionRestart(){}
 let answer=null;
 async function fetch(){
@@ -166,6 +167,7 @@ def test_shared_restart_deadline_runs_without_a_new_roster(observation):
       const sessionGroups=new Map(),permissionRefusals=new Map();
       const permissionRefusalKey=agent=>agent.name;
       const currentAgentNamed=name=>currentAgents.find(agent=>agent.name===name);
+      const activityOf=()=>0;
       function refreshAgentActionDisplay(){}
       let failed=0,reconnected=0,now=0;
       globalThis.performance={now:()=>now};
@@ -436,3 +438,19 @@ def test_shared_exit_between_polls_only_marks_the_matching_launch():
       out.reused=pendingAgentExits.size;
     """)
     assert out == {"exiting": True, "expired": 0, "reused": 0}
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["seen-before", "opened-during-the-switch"])
+def test_an_agent_that_changes_its_model_stays_but_is_no_target(known):
+    switching = {"name": "FixtureBot", "category": "agent", "running": None, "retired": False, "switching": True}
+    first = _poll({"agents": [ORIGINAL]}) if known else ""
+    out = run(f"""
+{first}
+{_poll({"agents": [switching]})}
+out.during=liveRosterAgents.map(a=>[a.name,isBulkSelectableAgent(a)]);
+{_poll({"agents": []})}
+out.failed=liveRosterAgents.length;
+{_poll({"agents": [OBSERVED_AGAIN]})}
+out.after=liveRosterAgents.map(a=>isBulkSelectableAgent(a));
+""")
+    assert out == {"during": [["FixtureBot", False]], "failed": 0, "after": [True]}

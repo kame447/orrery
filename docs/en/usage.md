@@ -203,7 +203,7 @@ Standalone windows ([Standalone window](#standalone-window)) do not fetch the re
 
 ## Machine load
 
-The ring to the left of the `LEFT` pill in the header shows the load of your connected computers. Across all of them, it picks the most used resource and shows its use as a ring and a percentage, with a letter for the resource. Hover it to see the computer, the resource and the value.
+The ring to the left of the `LEFT` pill in the header shows the load of your connected computers. Across all of them, it picks the most used resource and shows its use as a ring and value (load per core in `×` for CPU, percentage for the others), with a letter for the resource. For CPU, both the ring and the bar in the list fill at 1.0×, and load above 1.0× appears as a thin outer line that fills at 2.0×. Hover it to see the computer, the resource and the value.
 
 | Letter | Resource |
 | --- | --- |
@@ -309,6 +309,12 @@ You can raise or lower a running local agent’s reasoning effort mid-session wi
   - **`dsh`** (models with declared levels launched with live effort support): Writes the updated state file and shows `pending` until the next request confirms the applied value.
   - **`Hermes`** (models with selectable effort): Sends `/reasoning <level>` to the terminal so it applies from the next request (Hermes does not report its current value, so the slider starts at the default).
 - **When it cannot be changed**: Cards distinguish models with no selectable effort (`This model has no selectable effort.`), models whose capability is not reported, and launch-only harnesses or older launches (**`This harness uses its launch effort only.`**); in those cases the slider stays disabled on the launch effort.
+
+## Switch models and providers mid-conversation
+
+Move a running agent to another model or provider while keeping its name, parent, ORRERY Mail identity, and working folder. Open the picker from the header or detail-card model name—or **`Switch model`** on a usage limit—check the `Next` preview row, and send your next message to switch.
+
+See [Switch models and providers mid-conversation](switch-model.md) for step-by-step instructions, what carries over, and which agents cannot switch.
 
 ## Terminal
 

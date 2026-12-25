@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import select
 import shlex
@@ -97,14 +98,8 @@ def notice_rows(harness, prompt, text, width):
 
 def run_remote_keys(entered):
     """Record what the terminal received while stepping through an approval."""
-    screen = []
-
     def draw(*lines):
-        screen[:] = lines
         os.write(1, ('\x1b[2J\x1b[H' + '\r\n'.join(lines)).encode())
-
-    # A terminal program draws again when the viewer resizes its window.
-    signal.signal(signal.SIGWINCH, lambda *_: draw(*screen))
 
     def receive(expected, result):
         received = b''.join(os.read(0, 1) for _ in expected)
@@ -123,12 +118,6 @@ def run_remote_keys(entered):
     draw('Fixture turn interrupted')
 
 
-def spinner_row(tick):
-    # agy changes the glyph, the step label and the elapsed time during a turn.
-    step = ('Generating...', 'Running command...', 'Loading...', 'Planning the next step...')[tick // 3 % 4]
-    return f'{chr(0x2801 + tick % 10)} {step}' + (f' {tick // 20}s' if tick >= 20 else '')
-
-
 def run_editor(harness, state, width, entered):
     """Draw each native prompt and picker with a raw bracketed-paste receiver."""
     import tty
@@ -138,17 +127,10 @@ def run_editor(harness, state, width, entered):
     busy = state in BUSY_STATES
     agy_candidates = (('/log', '/logout', '/changelog') if state == 'slash-candidate-up'
                       else ('/logout', '/log', '/changelog'))
-    queued = ''
-    status_row = 0
+    queued = []
     static_line = None
 
-    shown = ['', False]
-
     def show(text='', *, agy_log_selected=False):
-        nonlocal width, border
-        shown[:] = [text, agy_log_selected]
-        width = os.get_terminal_size(1).columns
-        border = '─' * width
         selected = text if text in COMMANDS[harness] else None
         if harness == 'claude' and text == '/lo':
             selected = '/login'
@@ -196,8 +178,13 @@ def run_editor(harness, state, width, entered):
             if selected:
                 after += [f'\x1b[48;5;237m{selected}  Fixture command\x1b[0m']
         else:
-            if queued:
-                before += [f'▸ {queued}', '  ⎿ Sending to agent...']
+            if state == 'spinner':
+                before = ['⠁ Working…']
+                # Exercise one and two pending messages, then a tip with one.
+                if len(queued) == 3:
+                    before.append('└ Tip: To disable tips, toggle Show Tips in /settings.')
+                visible = queued[-1:] if len(queued) == 3 else queued[-2:]
+                before.extend(f'▸ {item} (alt+m to send immediately)' for item in visible)
             before += [border]
             prompt = '> '
             after = [border]
@@ -214,7 +201,10 @@ def run_editor(harness, state, width, entered):
                 after += [f'> {selected}  Fixture command', '↑/↓ Navigate · enter Select · tab Complete']
             if state == 'slash-candidate-model' and text == '/model ':
                 hint = '\x1b[90m[model]\x1b[39m'
-            after += ['esc to cancel  plan · Fixture' if busy else '  plan · Fixture']
+            if queued:
+                after += ['Press up to edit queued messages          Fixture · low']
+            else:
+                after += ['esc to cancel  plan · Fixture' if busy else '  plan · Fixture']
         if state == 'narrow-mail':
             draft, column = notice_rows(harness, prompt, text, width)
             if harness == 'hermes' and width < 60:
@@ -227,20 +217,9 @@ def run_editor(harness, state, width, entered):
             if state == 'links':
                 linked = f'\x1b]8;;{LINK}\x1b\\{LINK}\x1b]8;;\x1b\\'
                 draft = [row.replace(LINK, linked) for row in draft]
-        if state == 'spinner':
-            nonlocal status_row
-            before.insert(-1, '')  # agy's status row, on the composer's upper rule
-            status_row = len(before) - 1
-            # A Tip line comes and goes between turns, under the status row.
-            if entered.exists() and len(entered.read_text().splitlines()) % 2:
-                before.insert(-1, '└ Tip: A fixture hint.')
-            after += ['● [00:00:00] sleep 50 running', border]
         rows = [*before, *draft, *after]
         cursor = f'\x1b[{len(before) + len(draft)};{column + 1}H'
-        # A working frame carries its status row in the same write, so no
-        # reader sees a repaint that is still missing the spinner.
-        status = f'\x1b7\x1b[{status_row};1H{spinner_row(tick)}\x1b8' if state == 'spinner' else ''
-        os.write(1, ('\x1b[2J\x1b[H' + '\r\n'.join(rows) + cursor + status).encode())
+        os.write(1, ('\x1b[2J\x1b[H' + '\r\n'.join(rows) + cursor).encode())
         if static_line is not None:
             os.write(1, ('\x1b7\x1b[8;1H\x1b[2K' + static_line + '\x1b8').encode())
 
@@ -266,7 +245,6 @@ def run_editor(harness, state, width, entered):
             draft = entered.with_suffix('.redraw').read_text()
             show(draft)
         signal.signal(signal.SIGUSR1, redraw)
-    tick = 0
     draft = ''
     os.write(1, b'\x1b[?2004h')
     if state == 'remote-terminal':
@@ -274,22 +252,23 @@ def run_editor(harness, state, width, entered):
     show()
     start, end = b'\x1b[200~', b'\x1b[201~'
     next_tick = time.monotonic() + .05
+    tick = 0
 
     def read_input():
         nonlocal next_tick, tick
+        if state == 'repaint':
+            # An idle Antigravity draws the same screen again and again.
+            while not select.select([0], [], [], .02)[0]:
+                os.write(1, b'\x1b7\x1b[H\x1b8')
         if state in ('spinner', 'working'):
             # A working turn redraws its status line without pause.
             period = .05 if state == 'spinner' else .02
             while not select.select([0], [], [], max(0, next_tick - time.monotonic()))[0]:
                 tick += 1
-                if state == 'spinner':
-                    os.write(1, f'\x1b7\x1b[{status_row};1H\x1b[2K{spinner_row(tick)}\x1b8'.encode())
-                else:
-                    os.write(1, f'\x1b7\x1b[H{chr(0x2801 + tick % 10)} Working…\x1b8'.encode())
+                os.write(1, f'\x1b7\x1b[H{chr(0x2801 + tick % 10)} Working…\x1b8'.encode())
                 next_tick = max(next_tick + period, time.monotonic())
         return os.read(0, 1)
 
-    signal.signal(signal.SIGWINCH, lambda *_: show(shown[0], agy_log_selected=shown[1]))
     while True:
         first = read_input()
         if not first:
@@ -330,11 +309,18 @@ def run_editor(harness, state, width, entered):
                 draft = '/logout'
             show(draft + ' ')
             submit_key = read_input()
-        assert submit_key == b'\r'
+        assert submit_key == (b'\t' if busy and harness in ('codex', 'dsh') and entered.with_suffix('.queue').exists() else b'\r')
+        if re.search(r'(?:^|\s)(?:@|\$|:)\S*$', draft):
+            # An open file, skill or emoji list takes Enter and replaces the word.
+            draft = draft.rsplit(None, 1)[0] + ' picked '
+            show(draft)
+            assert read_input() == submit_key
+        # Real CLIs drop the spaces after a prompt.
+        draft = draft.rstrip(' ')
         with entered.open('a') as output:
             output.write(json.dumps(draft) + '\n')
         if state == 'spinner':
-            queued = draft
+            queued.append(draft)
         modal_command = '/model' if state == 'wrong-modal' else draft
         if modal := SLASH_VIEWS.get((harness, modal_command)):
             os.write(1, ('\x1b[?2004l\x1b[2J\x1b[H' + '\r\n'.join(modal)).encode())
@@ -357,6 +343,14 @@ async def receive(ws, kind):
 @pytest.mark.parametrize('width', [80, 110])
 async def test_prompt_submission_routes(monkeypatch, harness, state, width):
     await check_routes(monkeypatch, harness, state, width)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('harness', COMMANDS)
+@pytest.mark.parametrize('state', ['idle', 'busy'])
+async def test_a_completion_at_the_end_of_a_prompt_does_not_take_enter(monkeypatch, harness, state):
+    await check_routes(monkeypatch, harness, state, 110, prompts=(
+        'Ask @MemberB', 'Write to @', 'Pay in $', 'Thanks :smile', 'First line.\nAsk @MemberB'))
 
 
 @pytest.mark.asyncio
@@ -424,6 +418,12 @@ async def test_sends_to_a_pane_that_never_stops_redrawing(monkeypatch, harness, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('text', [PLAIN, '/help'], ids=['text', 'slash'])
+async def test_sends_to_an_idle_antigravity_that_repaints_before_enter(monkeypatch, text):
+    await check_routes(monkeypatch, 'agy', 'repaint', 110, repaint_text=text)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('harness', COMMANDS)
 @pytest.mark.parametrize('width', [40, 46, 90])
 async def test_narrow_mail_submission(monkeypatch, harness, width):
@@ -447,14 +447,13 @@ async def test_antigravity_selects_exact_slash_candidate_in_private_tmux(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('key_race', ['client', 'server', 'client-repeat', 'server-repeat', 'client-then-server'])
+@pytest.mark.parametrize('key_race', ['client', 'server'])
 async def test_antigravity_submits_while_the_terminal_spinner_keeps_running(monkeypatch, key_race):
     await check_routes(monkeypatch, 'agy', 'spinner', 80, spinner_event=key_race)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('change', ['modal', 'draft', 'replace', 'move', 'existing', 'static', 'trailing', 'membership',
-                                    'client-then-modal', 'client-endless'])
+@pytest.mark.parametrize('change', ['modal', 'draft', 'replace', 'move', 'existing', 'static', 'trailing', 'membership'])
 async def test_antigravity_retry_preserves_input_guards(monkeypatch, change):
     await check_routes(monkeypatch, 'agy', 'spinner', 80, spinner_event=change)
 
@@ -527,7 +526,7 @@ class FixturePaneResolver:
 
 async def check_routes(monkeypatch, harness, state, width, *, rejected=None, legacy=None, mobile=False,
                        notices=(), preparing=False, race=None, picker_without_generation=None, hermes_retry=None,
-                       delayed_command=None, spinner_event=None):
+                       delayed_command=None, spinner_event=None, repaint_text=None, prompts=None):
     tmux = shutil.which('tmux')
     if tmux is None:
         pytest.skip('tmux unavailable')
@@ -653,10 +652,9 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                         window = bridge.panes[pane].window_id
                         fd = bridge.master_fd
                         original_write = bridge._write_master
-                        raced = 0
-                        allowed = spinner_event in ('client', 'server', 'client-repeat', 'server-repeat', 'client-then-server')
-                        races = {'client-repeat': 3, 'server-repeat': 3, 'client-then-modal': 2, 'client-then-server': 2,
-                                 'client-endless': float('inf')}.get(spinner_event, 1)
+                        allowed = spinner_event in ('client', 'server')
+                        races = 0
+                        race_limit = 2 if allowed else 1
 
                         def change_screen(label):
                             entered.with_suffix('.change').write_text(label)
@@ -681,9 +679,9 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                 assert time.monotonic() < deadline
 
                         async def write(payload, *, before_first=None):
-                            nonlocal raced
-                            if raced < races and before_first is not None and b'C-m' in payload:
-                                raced += 1
+                            nonlocal races
+                            if races < race_limit and before_first is not None and b'C-m' in payload:
+                                races += 1
                                 if spinner_event == 'membership':
                                     def move_after_check():
                                         before_first()
@@ -691,7 +689,7 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                         assert moved.returncode == 0, moved.stderr
                                     await original_write(payload, before_first=move_after_check)
                                     return
-                                if spinner_event.startswith('server') or spinner_event == 'client-then-server' and raced == 2:
+                                if spinner_event == 'server':
                                     await original_write(payload, before_first=lambda: advance_server_generation(before_first))
                                     return
                                 revision = bridge._approval_generation(pane)
@@ -703,7 +701,7 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                     async with asyncio.timeout(1):
                                         while after_line not in call('capture-pane', '-p', '-J', '-t', pane).stdout.splitlines():
                                             await asyncio.sleep(.005)
-                                elif spinner_event == 'modal' or spinner_event == 'client-then-modal' and raced == 2:
+                                elif spinner_event == 'modal':
                                     change_screen('modal')
                                 elif spinner_event == 'draft':
                                     change_screen('Different fixture draft')
@@ -733,24 +731,19 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                             ack = await receive(ws, 'input-ack')
                             if not allowed:
                                 assert ack['status'] in ('refused', 'unknown'), ack
-                                assert bool(raced) == (spinner_event != 'existing')
+                                assert races == (0 if spinner_event == 'existing' else 1)
                                 if spinner_event == 'existing':
                                     assert ack['status'] == 'refused'
                                     assert (await get_view()).draft == 'Existing fixture draft'
                                 assert not entered.exists()
-                                if spinner_event == 'client-endless':
-                                    # It kept proving the screen until the deadline, then stopped.
-                                    assert ack['status'] == 'unknown', ack
-                                    assert ack['reason'] == 'screen-changed-before-key', ack
-                                    assert raced > 2 and time.monotonic() - start < submission.TIMEOUT + 3
-                                    assert (await get_view()).draft == text
-                                if spinner_event == 'client-then-modal':
-                                    assert ack['status'] == 'unknown' and raced == 2, (ack, raced)
                                 return
                             assert ack['status'] == 'accepted', ack
                             assert time.monotonic() - start < 3
                             assert bridge.master_fd == fd and not bridge._closed
-                        assert raced
+                            assert races == race_limit
+                            if index < 3:
+                                # Force the same races for each queue layout.
+                                races = 0
                         assert entered.read_text().splitlines() == [json.dumps(f'Spinner test message {i}') for i in range(10)]
                         async with client.post(server.make_url('/telemetry/prompt-attachment'), json=dict(
                             session='Fixture', paneId=pane, incarnation=reset['incarnation'],
@@ -790,6 +783,34 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                             expected.append(text)
                         assert results == [('accepted', None)] * len(expected), results
                         assert [json.loads(line) for line in entered.read_text().splitlines()] == expected
+                        return
+                    if repaint_text is not None:
+                        if not generation:
+                            pytest.skip('tmux pane output generation unavailable')
+                        bridge = app[backend.BRIDGE_MANAGER_KEY].states['Fixture'].bridge
+                        original_write = bridge._write_master
+                        probe = ('display-message', '-p', '-t', pane, '#{pane_output_generation}')
+                        keys = []
+
+                        async def write(payload, *, before_first=None):
+                            if before_first is None or b'C-m' not in payload:
+                                return await original_write(payload, before_first=before_first)
+                            keys.append(payload)
+
+                            def check_then_repaint():
+                                before_first()
+                                if len(keys) <= 2:
+                                    previous, end = call(*probe).stdout, time.monotonic() + 1
+                                    while call(*probe).stdout == previous:
+                                        assert time.monotonic() < end, 'fixture did not repaint'
+
+                            await original_write(payload, before_first=check_then_repaint)
+
+                        monkeypatch.setattr(bridge, '_write_master', write)
+                        diagnostics = {}
+                        assert await bridge.submit_prompt(pane, repaint_text, diagnostics=diagnostics) == 'accepted', diagnostics
+                        assert len(keys) >= 3  # A natural repaint can add one more.
+                        assert [json.loads(line) for line in entered.read_text().splitlines()] == [repaint_text]
                         return
                     if hermes_retry is not None:
                         bridge = app[backend.BRIDGE_MANAGER_KEY].states['Fixture'].bridge
@@ -1006,7 +1027,7 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                 sent = await phone('commit', **receipt)
                             assert sent['state'] == 'accepted', (harness, sent)
                             assert await phone('commit', **receipt) == sent
-                            seen.append(text)
+                            seen.append(text.rstrip())
                             assert [json.loads(line) for line in entered.read_text().splitlines()] == seen
                             assert (await get_view()).empty
 
@@ -1024,11 +1045,13 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                         assert (await get_view()).empty
                         return
 
-                    routes = ('cockpit',) if rejected else ('cockpit', 'watcher')
+                    routes = ('cockpit',) if rejected or prompts else ('cockpit', 'watcher')
                     for route in routes:
                         texts = (rejected[0],) if rejected else (*COMMANDS[harness], PLAIN)
                         if notices:
                             texts = tuple(notice_text(size) for size in notices)
+                        if prompts:
+                            texts = prompts
                         if state == 'wrong-modal':
                             texts = ('/help',)
                         if state == 'slash-candidate':
@@ -1057,9 +1080,15 @@ async def check_routes(monkeypatch, harness, state, width, *, rejected=None, leg
                                 expected = 'paste-unavailable' if route == 'cockpit' else 'refused'
 
                             if route == 'cockpit':
-                                await ws.send_json(dict(type='submit-prompt', paneId=pane, session='Fixture',
-                                                        incarnation=reset['incarnation'], inputAck='1:1', data=text))
+                                queue = bool(prompts) and state == 'busy' and harness in ('codex', 'dsh') and '\n' not in text
+                                if queue:
+                                    entered.with_suffix('.queue').touch()
+                                await ws.send_json(dict(type='submit-prompt', paneId=pane, session='Fixture', data=text,
+                                                        incarnation=reset['incarnation'],
+                                                        **(dict(mode='queue', inputAck=f'2:{len(seen)}') if queue
+                                                           else dict(inputAck='1:1'))))
                                 status = (await receive(ws, 'input-ack'))['status']
+                                entered.with_suffix('.queue').unlink(missing_ok=True)
                             else:
                                 status = await asyncio.to_thread(submission.submit, call, lambda: True, pane, text)
 

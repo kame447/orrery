@@ -381,6 +381,7 @@ def test_a_half_written_comment_waits_for_its_conversation(reader):
     switch = """(()=>{for(const list of [liveRosterAgents,currentAgents])list[0]={...list[0],transcript_path:'%s'};
       rosterAnnotationEpoch++;renderRoster();conversationView.close();conversationView.open()})()"""
     first = js("currentAgents[0].transcript_path||''")
+    wait('liveRosterAgents.length>0')  # The first 3s roster poll fills this list.
     js(switch % '/fixture/other.jsonl')
     wait(f"!({OPEN})&&document.querySelector('[data-event-id=one] .conversation-text')!==null")
     # A passage selected there and left without a word takes nothing away.

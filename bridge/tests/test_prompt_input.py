@@ -291,6 +291,26 @@ SUBMISSION_CASES.extend(
 )
 
 
+def test_antigravity_spinner_above_long_queue_only_masks_the_live_row():
+    rule = '─' * 60
+    queue = [f'▸ Waiting {n}' for n in range(12)]
+    rows = ['Older text', '⠁ Working…', '└ Tip: See /settings', *queue, rule, '> draft', rule, 'plan']
+
+    def screen(lines):
+        return submission.agy_spinner_screen(lines, lines, len(lines) - 3, text='draft')
+
+    expected = screen(rows)
+    assert expected == [rows[0], submission.AGY_SPINNER_NORMALIZED, *rows[2:]]
+    assert screen(['Approval needs your input', *rows[1:]]) is None
+    for index in (0, 2, 3, -4, -3):
+        changed = rows.copy()
+        changed[index] += ' edited'
+        assert screen(changed) != expected
+    for extra in ('Reply text', '⠂ Working…', '  ⠁ Working…'):
+        ambiguous = [*rows[:2], extra, *rows[2:]]
+        assert screen(ambiguous) == ambiguous
+
+
 def test_agy_spinner_retry_rejects_a_prompt_inside_a_paste():
     border = '─' * 80
     text = f'Note\n⡿ Loading...\n{border}\n> /mod'
@@ -308,6 +328,7 @@ def test_agy_spinner_retry_matches_the_entire_wrapped_draft_after_history():
     before = submission.agy_spinner_screen(rows, rows, 6, text=text)
     rows[2] = '⣷ Generating...'
     assert before is not None and before == submission.agy_spinner_screen(rows, rows, 6, text=text)
+    assert submission.agy_spinner_screen(rows, rows, 6, text=text + ' ') == before
     assert submission.agy_spinner_screen(rows, rows, 6, text=text + '!') is None
     assert submission.agy_spinner_screen(rows, rows, 6, text=text.replace(' Sample', '\nSample')) is None
 
@@ -710,6 +731,7 @@ async def test_cockpit_enters_only_the_verified_native_draft(monkeypatch, tmp_pa
     ('collapsed', 'draft'), ('wrapped', 'trailing-space'),
     ('collapsed', 'pane'), ('collapsed', 'generation'), ('collapsed', 'approval'),
     ('collapsed', 'draft-spinner'), ('collapsed', 'clipped-draft-spinner'),
+    ('literal', 'queue-edited'), ('literal', 'queue-approval'),
 ])
 async def test_antigravity_retries_enter_after_a_spinner_only_change(monkeypatch, tmp_path, representation, change):
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
@@ -737,9 +759,10 @@ async def test_antigravity_retries_enter_after_a_spinner_only_change(monkeypatch
                       f'> [Pasted text #1 +{len(text.splitlines())} lines]']
 
     def snapshot(rows, *, clipped=0):
+        queue = ['▸ Earlier', '▸ Pending'] if change in ('queue-edited', 'queue-approval') else []
         return {
-            'meta': [str(len(rows) + 1 - clipped), '0', str(len(rows[-1])), '1', 'agy'],
-            'lines': ['⠁ Working…', border, *rows, border, 'esc to cancel  plan · Fixture'][clipped:],
+            'meta': [str(len(queue) + len(rows) + 1 - clipped), '0', str(len(rows[-1])), '1', 'agy'],
+            'lines': ['⠁ Working…', *queue, border, *rows, border, 'esc to cancel  plan · Fixture'][clipped:],
         }
 
     empty = snapshot(['> '])
@@ -787,6 +810,11 @@ async def test_antigravity_retries_enter_after_a_spinner_only_change(monkeypatch
                     draft['lines'][0] = '⠂ Working…'
                 if change == 'draft':
                     draft['lines'][2] = '> [Pasted text #2 +2 lines]'
+                if change == 'queue-edited':
+                    draft['lines'][1] = '▸ Changed'
+                if change == 'queue-approval':
+                    from question_screen import AGY_APPROVAL_CONTROLS
+                    draft['lines'].append(AGY_APPROVAL_CONTROLS)
                 rows = [submission.KEY_REFUSED]
             else:
                 stage = empty
@@ -805,6 +833,52 @@ async def test_antigravity_retries_enter_after_a_spinner_only_change(monkeypatch
     else:
         assert result == 'accepted' and not diagnostics
         assert ',11:' in attempts[1]
+
+
+@pytest.mark.asyncio
+async def test_claude_still_sends_a_paste_that_folds_after_enter_was_refused(monkeypatch, tmp_path):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .003)
+    text, border = 'First line\nSecond line\nThird line', '─' * 60
+
+    def snapshot(*rows):
+        return {'meta': [str(len(rows)), '0', str(len(rows[-1])), '1', 'claude'],
+                'lines': [border, *rows, border, '  ? for shortcuts']}
+
+    empty = stage = snapshot('❯ ')
+    generation, keys, pastes = '10', [], []
+
+    async def write(data, *, before_first=None):
+        nonlocal stage, generation
+        if before_first is not None:
+            before_first()
+        args = shlex.split(data.decode())
+        rows = []
+        if args[0] == 'display-message':
+            rows = [native_meta(stage, generation=generation)]
+        elif args[0] == 'capture-pane':
+            rows = stage['lines']
+        elif args[0] == 'paste-buffer':
+            pastes.append(args)
+            stage = snapshot('❯ First line', '  Second line', '  Third line')
+        elif args[0] == 'if-shell':
+            keys.append(fixture_key(args))
+            if len(keys) == 1:
+                stage, generation, rows = snapshot('❯ [Pasted text #1 +2 lines]'), '11', [submission.KEY_REFUSED]
+            else:
+                stage = empty
+        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == 'accepted', diagnostics
+    assert keys == ['C-m', 'C-m'] and len(pastes) == 1
 
 
 @pytest.mark.asyncio
@@ -2448,6 +2522,26 @@ def test_codex_0172_multiline_capture_cannot_prove_the_last_item(width):
     assert submission.queued_prompt('codex', rows[max(0, composer - 16):composer], []) is None
 
 
+def test_codex_queue_with_upper_rule_keeps_working_proof():
+    rows = ['• Working (2s • esc to interrupt)', '• Queued follow-up inputs',
+            '  ↳ First', '  ↳ Second', '    shift+← edit last queued message', '─' * 64]
+    assert submission.queued_prompt('codex', rows, []) == 'Second'
+    assert submission._codex_running(rows, rows, steer=True)
+    assert not submission._codex_running(rows[1:], rows[1:], steer=True)
+
+
+@pytest.mark.parametrize('tip', [[], ['└ Tip: Shortcut']])
+def test_agy_queue_with_mode_footer(tip):
+    rule = '─' * 64
+    tail = [rule, 'auto · Test · high']
+    rows = ['⣯ Working...', *tip, '▸ Check this (alt+m to send immediately)', rule]
+    assert submission.queued_prompt('agy', rows, tail) == 'Check this'
+    assert submission.queued_prompt('agy', [row.replace('this', 'this ') for row in rows], tail) == 'Check this'
+    assert submission.queued_prompt('agy', rows[:-1], tail) is None
+    assert submission.queued_prompt('agy', [*rows[:-2], '▸ First', *rows[-2:]], tail) is None
+    assert submission.queued_prompt('agy', rows, [rule, 'Unrelated']) is None
+
+
 def test_codex_queue_can_prove_single_line_after_multiline_item():
     rows = ['• Queued follow-up inputs', '  ↳ First line', '    Second line',
             '  ↳ Check this', '    shift+← edit last queued message', '']
@@ -2522,6 +2616,7 @@ async def test_host_steer_clears_its_draft_if_the_turn_ends_before_enter(monkeyp
     result, diagnostics, writes, _ = await run_steer_fixture(
         monkeypatch, tmp_path, 'codex', '', 'turn-ended-after-paste')
     assert result == 'refused', diagnostics
+    assert diagnostics['reason'] == 'steer-state-changed'
     assert writes == ['paste-buffer', 'BSpace']
 
 
@@ -3448,8 +3543,8 @@ def test_agy_spinner_row_is_one_row_whatever_it_says(tip):
 
 
 @pytest.mark.parametrize('above', [
-    ('⠋ Allow this fixture command...', 'transcript'),  # not on the composer rule
-    ('⠋ Allow this fixture command...', 'transcript', '└ Tip: A fixture hint.'),
+    ('⠋ Allow this fixture command...', 'transcript', 'more', 'output'),  # not near the composer rule
+    ('⠋ Allow this fixture command...', 'transcript', 'more', '└ Tip: A fixture hint.'),
     ('  ⠋ Generating...',),  # indented transcript
     ('⠋ Do you want to proceed?',),  # not a step label
     ('Allow this fixture command...',),  # no spinner glyph
@@ -3547,6 +3642,10 @@ def test_real_layout_with_a_tip_offers_the_queued_prompt():
     'slash-local-race-before-key',
     'slash-refused-twice',
     'plain-running-command',
+    'plain-refused-then-unknown',
+    'plain-refused-then-edited',
+    'plain-always-refused',
+    'plain-lines-always-refused',
 ])
 async def test_antigravity_working_submits_slash_and_plain_across_spinner_updates(monkeypatch, tmp_path, case):
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
@@ -3560,8 +3659,10 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
     history = case.startswith('history-')
     case = case.removeprefix('history-')
     border = '─' * (80 if history else 60)
-    is_plain = case == 'plain-running-command'
+    is_plain = case.startswith('plain-')
     text = 'Check status' if is_plain else ('/mod' if history else '/log')
+    if case == 'plain-lines-always-refused':
+        text += '\nand report it'
     needs_nav = case in (
         'slash-navigate-and-enter', 'slash-navigate-refused-once',
         'slash-navigate-refused-twice', 'slash-navigate-selection-changed',
@@ -3605,9 +3706,10 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
                 '  ↑/↓ Navigate · enter Select · tab Complete',
             ]
         cursor = len(prefix) + 1
+        rows = ('> ' + draft).replace('\n', '\n  ').split('\n')
         return {
-            'meta': [str(cursor), '0', str(2 + len(draft)), '1', 'agy'],
-            'lines': [*prefix, border, '> ' + draft, border, *menu, 'esc to cancel  plan · Fixture'],
+            'meta': [str(cursor + len(rows) - 1), '0', str(len(rows[-1])), '1', 'agy'],
+            'lines': [*prefix, border, *rows, border, *menu, 'esc to cancel  plan · Fixture'],
         }
 
     empty = snapshot(initial_spinner, '')
@@ -3689,6 +3791,15 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
                 advance_spinner()
                 bridge._approval_revisions['%1'] = generation
                 rows = [submission.KEY_REFUSED]
+            elif is_plain and case != 'plain-running-command':
+                if len(keys) == 3 and case == 'plain-refused-then-unknown':
+                    # Enter could have reached the editor. Never issue another.
+                    return composer_reply(bridge, args, [], ok=False)
+                advance_spinner()
+                bridge._approval_revisions['%1'] = generation
+                if len(keys) == 2 and case == 'plain-refused-then-edited':
+                    stage['lines'][2] = '> New draft'
+                rows = [submission.KEY_REFUSED]
             elif key == 'Down':
                 stage = snapshot(spinners[spinner_index], text, selected=1)
             elif key == 'C-m' and not local_race and keys.count('C-m') == 1:
@@ -3705,14 +3816,17 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
     diagnostics = {}
     result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
     assert paste_count == 1
-    if case in ('slash-navigate-selection-changed', 'slash-direct-menu-changed'):
+    if is_plain and case != 'plain-running-command':
+        attempts = {'plain-refused-then-unknown': 3, 'plain-refused-then-edited': 2, 'plain-always-refused': 5,
+                    'plain-lines-always-refused': 5}
+        assert result == 'unknown' and keys == ['C-m'] * attempts[case]
+    elif case in ('slash-navigate-selection-changed', 'slash-direct-menu-changed'):
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
         assert keys.count('C-m') == 1
     elif case == 'slash-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
-        # The fork keeps proving the screen while Antigravity repaints, until
-        # close to the deadline. Every one of these keys was refused unsent.
-        assert len(keys) > 2 and set(keys) == {'C-m'}
+        # As often as a plain prompt. Every one of these keys was refused unsent.
+        assert keys == ['C-m'] * 5
     elif case == 'slash-navigate-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
         assert keys == ['Down', 'Down']

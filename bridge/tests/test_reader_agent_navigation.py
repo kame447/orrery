@@ -32,6 +32,7 @@ def prepare(cockpit):
         has_older:false,events:name==='ReviewFixture'?navigationRows:[{id:'destination',kind:'text',
           role:'assistant',text:'Generated Reader for '+name}]});
       conversationView.open();
+      if(OrreryMail.state().timeline)OrreryMail.toggleOrder();
       document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{id:501,sender:'BuildFixture',
         recipients:['AuditFixture','ReviewFixture','UnknownFixture'],subject:'Generated rail subject',
         ts:2000000000,body_md:'Generated rail body'}]}}));""")

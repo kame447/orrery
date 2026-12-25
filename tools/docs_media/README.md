@@ -131,9 +131,73 @@ Use `--group guides --guide-scene steer` for `steer-current-turn.png` and
 `steer-current-turn.gif`. The fixture acknowledges **Current turn** and
 echoes the instruction in the fictional terminal so the clip can show delivery.
 
-Run the same command with `--group readme-phone` for `mobile.gif` and
-`mobile-ipad.png`. This group can omit `--guide-board`. It uses the real
-Telemetry phone page at 390 px with the isolated relay fixture, then checks
-the side-by-side tablet layout at 820 px. Review the roster selection, typed
-characters, confirmation, and send receipt. The fixture has no Tailscale
-service and uses no real browser profile, agent process, or Mail.
+Run the same command with `--group readme-phone` for `mobile-ipad.png`, the
+side-by-side tablet layout at 820 px. This group can omit `--guide-board`.
+
+## The README's phone, sticker and call clips
+
+`--group readme` writes three clips. It needs no `ffmpeg` or `gifsicle`.
+`--language ja` or `en` picks the words, and the English files end in `.en.gif`.
+`--readme-scene` captures one of them.
+
+| `--readme-scene` | Files |
+| --- | --- |
+| `phone` | `mobile.gif`, `mobile.en.gif` |
+| `stickers` | `desktop-stickers.gif`, `desktop-stickers.en.gif` |
+| `call` | `voice-converse.gif`, `voice-converse.en.gif` |
+
+The phone page, the Windows sticker page and the cockpit are the real ones. The
+fixture has no Tailscale service, agent process or Mail; `readme_story.py` holds
+all the words. In `desktop.html` the notes app, the captions and the clock are
+drawn around the sticker page. The call uses a made-up microphone, speaker and
+speech service in the browser. The page's own code still decides when speaking
+over a reply stops it. The phone page starts a call only over HTTPS, so the
+fixture takes that one check out of the script it serves. The waits for the
+record are cut, and the text beside the clips says so.
+
+`save_clip` keeps each file under 1.9 MB and 64 million pixels over all frames,
+the most that the file preview opens. Look at every frame before copying a file.
+
+## Voice and similar work
+
+Use `--group voice` with `--guide-board` for three files in
+`cockpit/docs/images/guides/`. Install `ffmpeg` and `gifsicle` first.
+`--voice-scene` captures one part.
+
+| `--voice-scene` | Files |
+| --- | --- |
+| `stills` | `voice-options.png`, `scientist-voices.png` |
+| `similarity` | `mini-similarity.gif` |
+
+The page is the real cockpit. The microphone, the sound, the speech service, the
+conversations and the similarity scores are made up in the browser, so no
+voice model runs and nothing is recorded. `mini-similarity.gif` turns on
+**Show similarity while dragging**, which is off by default. The headless
+browser has no pointer, so the script draws one into the clips. Mini settles a
+little differently each time: check that no face leaves the frame, and keep each
+GIF within 2 MB.
+
+## Switching the model in a conversation
+
+Use `--group switch` for four files in `cockpit/docs/images/guides/`: `switch-model.gif` and
+`switch-model-phone.gif`, each also as `.en.gif`. `--switch-scene cockpit` or `phone` captures one
+surface. Pillow is enough. `--guide-board` is not needed.
+
+```sh
+python3 tools/docs_media/refresh.py \
+  --cockpit-source /path/to/orrery-checkout \
+  --telemetry-source /path/to/orrery-telemetry-checkout \
+  --output /path/to/captures \
+  --group switch
+```
+
+The pages are the real cockpit and phone page. The conversation and the switch in `switch_story.py`
+are made up and follow the order of a real one: the agent closes, the list shows the new model, then
+a new record begins and the earlier conversation is a page of its own. No agent starts. The switch
+takes about two seconds here, or seven on the phone, which reads the record every five seconds and has
+to see it closed once. The longer waits are left out, so say in the text beside the
+clip that the wait is shortened.
+
+Review the moment of the change: the earlier table must stay in view, the line between the models
+must name both, Japanese table text must not turn into boxes (Chrome needs a Japanese font), and the first and last close views must differ only in the model. A clip over 3 MB
+gets fewer frames, then fewer colors, then a smaller picture.

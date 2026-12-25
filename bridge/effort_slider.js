@@ -2,7 +2,7 @@
    share a position. That distinction is required by some launch routes. */
 window.EffortSlider={
   mount(host,{levels,value,fallback,onChange,onCommit,disabled=false,reason='',compact=false,unobserved=false,
-    label='Effort',name='spawnEffort',resetLabel='Use default effort'}){
+    label='Effort',name='spawnEffort',resetLabel='Use default effort',named=false}){
     host.replaceChildren();
     const choices=[...new Set((levels||[]).filter(v=>typeof v==='string'&&v))];
     if(!choices.length)return;
@@ -30,7 +30,7 @@ window.EffortSlider={
     const thumb=element('span','effort-thumb');
     track.append(element('span','effort-track'),element('span','effort-progress'),...ticks,thumb,output,input);
     control.append(track,reset);
-    const compactWord=compact?element('span','effort-compact-word'):null;
+    const compactWord=compact||named?element('span','effort-compact-word'):null;
     if(compactWord){control.append(compactWord);}
     host.append(control);
     function paint(){
@@ -40,8 +40,8 @@ window.EffortSlider={
       const index=unknown?-1:selectedIndex;
       input.setAttribute('aria-valuetext',unknown?'Not observed':selected===null?(fallback?'Default ('+fallback+')':'Default'):selected);
       output.textContent=input.getAttribute('aria-valuetext');
-      if(compactWord)compactWord.textContent=unknown?'unknown':selected??'default';
-      track.style.setProperty('--effort-pos',(index<0?50:position(index))+'%');
+      if(compactWord)compactWord.textContent=unknown?'unknown':named?output.textContent:selected??'default';
+      track.style.setProperty('--effort-pos',(index<0&&(unknown||!named)?50:position(Number(input.value)))+'%');
       track.style.setProperty('--effort-fill',(index<0?0:position(index))+'%');
       ticks.forEach((tick,i)=>tick.classList.toggle('on',i<=index));
       reset.disabled=disabled||(selected===null&&!unobserved);

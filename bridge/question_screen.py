@@ -90,7 +90,7 @@ def join_wrapped_hint(rows):
     """Join a keyboard hint that wrapped below the dialog's choices."""
     while (len(rows) > 1 and rows[-1].strip() and len(rows[-1].strip()) <= 30
            and rows[-2].strip()
-           and re.search(r'(?:Esc|esc|Enter|enter|Tab|tab|↑/↓)\s+to$', rows[-2].rstrip())):
+           and re.search(r'(?:Esc|esc|Enter|enter|Tab|tab|↑/↓)\s+to$|ctrl\+g to edit in .+ ·$', rows[-2].rstrip())):
         combined = rows[-2].rstrip() + ' ' + rows[-1].strip()
         if not NUMBERED_HINT.fullmatch(combined):
             break
@@ -505,13 +505,65 @@ def ask_user_frame_candidate(text):
                for i, row in enumerate(rows[:-1]))
 
 
+CLAUDE_ANSWER = 'Type something else'
+CLAUDE_ROW = re.compile(r'^  (❯| ) [1-9]\. (\[[ ✔]\] )?(.+)$')
+CLAUDE_FOOTER = re.compile(r'(?:↑/↓ to navigate · )?(?:←/→ to switch · )?enter to (?:submit|confirm)'
+                           r'(?: · ctrl\+g to edit in .+)? · esc to cancel')
+
+
+def claude_written_answer(text):
+    """The answer in a current Claude panel, while its editor or Next/Submit has the cursor.
+
+    `cut` means the panel is taller than the screen. Only the end of the answer shows then,
+    unless it is `whole`.
+    """
+    raw = text.splitlines()[-96:]
+    rows = [SGR.sub('', row).rstrip() for row in raw]
+
+    def trim():
+        while rows and not rows[-1]:
+            rows.pop()
+    trim()
+    if rows and re.fullmatch(r'─{8,}(?: .+ ─+)?', rows[-1]):
+        rows.pop()
+    join_wrapped_hint(rows)
+    footer = CLAUDE_FOOTER.fullmatch(rows.pop().strip()) if rows else None
+    trim()
+    cut = bool(rows and re.match(r' ↑ \d+ more lines?(?: ·|$)', rows[-1]))
+    if cut:
+        rows.pop()
+        trim()
+    if not footer or not rows:
+        return None
+    action = 'enter to confirm' in footer[0] and re.fullmatch(r'  (❯| )    (?:Next|Submit)', rows[-1])
+    if action:
+        rows.pop()
+    # The footer names an external editor only where one is installed.
+    editing = not (action and action[1] == '❯')
+    # Written rows are indented further than any option number.
+    start = next((i for i in range(len(rows) - 1, -1, -1) if CLAUDE_ROW.match(rows[i])), None)
+    if start is None and not cut or ('enter to confirm' in footer[0]) != bool(action):
+        return None
+    draft, indent = rows, ' ' * (11 if action else 7)
+    if start is not None:
+        row = CLAUDE_ROW.match(rows[start])
+        if (row[1] == '❯') != editing or bool(row[2]) != bool(action):
+            return None
+        draft = [indent + row[3]] + rows[start + 1:]
+        if row[3] == CLAUDE_ANSWER and len(draft) == 1 and (
+                not editing and row[2] != '[✔] ' or re.search(r'\x1b\[(?:0;)?2m', raw[start])):
+            draft = []
+    if any(row and not row.startswith(indent) for row in draft):
+        return None
+    return dict(draft='\n'.join(row[len(indent):] for row in draft), whole=start is not None, cut=cut,
+                editing=editing, start=start, end=start is not None and start + len(draft or [0]))
+
+
 def parse_ask_user_question(text, harness):
     """Read only the framed Claude AskUserQuestion panel.
 
-    Entry is narrow: a frame rule immediately above a checkbox title, both
-    "Enter to select" and "Esc to cancel" in the footer, the write-in and
-    chat rows present, and no permission wording above the frame. Long labels
-    and their descriptions may wrap inside that frame.
+    Older panels have a checkbox title and a chat row. Current panels have
+    an Ask title, a final write-in row and sometimes a separate action row.
     """
     if harness != 'claude':
         return None
@@ -527,23 +579,47 @@ def parse_ask_user_question(text, harness):
         rows.pop()
     if not rows:
         return None
+    frame = next((i for i in range(len(rows) - 1, 0, -1)
+                  if NUMBERED_RULE.fullmatch(rows[i - 1]) and
+                  (CHECKBOX.match(rows[i].strip()) or harness == 'claude' and rows[i].startswith('  Ask '))), None)
+    if frame is None:
+        return None
+    modern = rows[frame].startswith('  Ask ')
+    multiple = on_action = False
+    if modern and re.fullmatch(r'─{8,}(?: .+ ─+)?', rows[-1]):
+        rows.pop()
     join_wrapped_hint(rows)
+    written = claude_written_answer(text) if modern else None
+    if written and written['whole']:
+        # The write-in row is read above; keep only its label for the menu below.
+        row = rows[written['start']]
+        rows[written['start']:written['end']] = [row[:CLAUDE_ROW.match(row).start(3)] + CLAUDE_ANSWER]
     end = len(rows)
     hints = []
     for _ in range(2):
         if end and NUMBERED_HINT.fullmatch(rows[end - 1]):
             hints.insert(0, rows[end - 1].strip())
             end -= 1
-    frame = next((i for i in range(len(rows) - 1)
-                  if NUMBERED_RULE.fullmatch(rows[i])
-                  and CHECKBOX.match(rows[i + 1].strip())), None)
-    if frame is None or 'Chat about this' not in plain or 'Type something.' not in plain:
-        return None
     footer = rows[-1].strip().lower()
-    if 'enter to select' not in footer or 'esc to cancel' not in footer:
+    if modern:
+        while end and not rows[end - 1]:
+            end -= 1
+        action = end and re.fullmatch(r'  (❯| )    (Next|Submit)', rows[end - 1])
+        if action:
+            multiple, on_action = True, action[1] == '❯'
+            end -= 1
+        key = r'enter to (?:submit|confirm)(?: · ctrl\+g to edit in .+)?' if written and written['editing'] else \
+            'enter to confirm' if on_action else 'space to toggle' if multiple else 'enter to select'
+        if len(hints) != 1 or not re.fullmatch(
+                r'(?:↑/↓ to navigate · )?(?:←/→ to switch · )?' + key + r' · esc to cancel', footer):
+            return None
+    elif ('Chat about this' not in plain or 'Type something.' not in plain
+          or 'enter to select' not in footer or 'esc to cancel' not in footer):
         return None
-    if re.search(r'(?i)do you want to|permission|allow the|approve|authorize',
-                 ' '.join(rows[:frame])):
+    if modern and sum(row.lstrip().startswith(('```', '~~~')) for row in rows[:frame]) % 2:
+        return None
+    if not modern and re.search(r'(?i)do you want to|permission|allow the|approve|authorize',
+                                ' '.join(rows[:frame])):
         return None
     last = next((i for i in range(end - 1, -1, -1) if NUMBERED_ROW.fullmatch(rows[i])), None)
     if last is None:
@@ -582,7 +658,7 @@ def parse_ask_user_question(text, harness):
             return None
         else:
             blocks[-1]['extras'].append(row.strip())
-    if len(blocks) != count or separator != count - 1:
+    if len(blocks) != count or not modern and separator != count - 1:
         return None
     widths = set()
     for block in blocks:
@@ -591,6 +667,8 @@ def parse_ask_user_question(text, harness):
     if len(widths) != 1:
         return None
     selected = [int(block['match'][2]) for block in blocks if block['match'][1]]
+    if on_action:
+        selected.append(count + 1)
     if len(selected) != 1:
         return None
     rule_width = max((len(row) for row in rows[first:end] if NUMBERED_RULE.fullmatch(row)),
@@ -620,6 +698,11 @@ def parse_ask_user_question(text, harness):
         if not label or len(label) > 200 or '│' in label or any(c in label for c in ('…', '...')):
             return None
         item = dict(id=len(choices) + 1, label=label)
+        if multiple:
+            box = re.fullmatch(r'\[([ ✔])\] (.+)', label)
+            if not box:
+                return None
+            item.update(checked=box[1] == '✔', label=box[2])
         if description:
             if (len(description) > 300 or '│' in description
                     or any(c in description for c in ('…', '...'))):
@@ -627,13 +710,15 @@ def parse_ask_user_question(text, harness):
             item['description'] = description
         if label in ('Type something.', 'Type something'):
             item['input'] = True
+        elif modern and item['label'] == CLAUDE_ANSWER:
+            item['other'] = True
         choices.append(item)
-    # These are structural controls, not words that may occur in the prompt.
-    if (choices[-2]['label'] != 'Type something.' or choices[-1]['label'] != 'Chat about this'
+    # In an older panel these are structural controls, not words that may occur in the prompt.
+    if not modern and (
+            choices[-2]['label'] != 'Type something.' or choices[-1]['label'] != 'Chat about this'
             or choices[-2].get('description') or choices[-1].get('description')
-            or any(c.get('input') or c['label'] == 'Chat about this' for c in choices[:-2])):
-        return None
-    if _checkbox_before(rows, first) != frame + 1:
+            or any(c.get('input') or c['label'] == 'Chat about this' for c in choices[:-2])
+            or _checkbox_before(rows, first) != frame):
         return None
     # The prompt sits above the rows, past the dialog's indented detail lines
     # and any blank or rule line. A checkbox title can cover a statement prompt
@@ -642,6 +727,37 @@ def parse_ask_user_question(text, harness):
     prefix = (len(rows[first]) - len(rows[first].lstrip(' '))
               + (2 if first_match[1] else 0))
     prompt, details = _checkbox_prompt(rows, first), []
+    submit = modern and [item['label'] for item in choices] == ['Submit answers', 'Cancel']
+    if submit:
+        # Match every checked tab to a complete answer, in order. Never
+        # infer missing rows from a clipped or wrapped confirmation.
+        answers = []
+        for row in rows[frame + 2:first - 1]:
+            if answers and row.startswith('   '):
+                answers[-1] = _join_prompt([answers[-1], row.strip()])
+            else:
+                answers.append(row)
+        if (multiple or rows[frame + 1] or rows[first - 1] or not 2 <= len(answers) <= 4
+                or any(block['extras'] for block in blocks)):
+            return None
+        titles = []
+        for row in answers:
+            answer = re.fullmatch(r'  (\S.*?): +(\S.*)', row)
+            if not answer or answer[2] == 'Not answered':
+                return None
+            titles.append(answer[1] + ' ✔')
+        if rows[frame] != '  Ask  ' + '   '.join(titles) + '   Submit':
+            return None
+        prompt = '\n'.join(row.strip() for row in answers)
+    elif modern:
+        if (choices[-1]['label'] != CLAUDE_ANSWER
+                or choices[-1].get('checked', False) != bool(multiple and written and written['draft'])
+                or (selected[0] == count) != bool(written and written['editing'])):
+            return None
+        start = next((i for i in range(frame + 1, first) if not rows[i]), first)
+        prompt = _join_prompt([row.strip() for row in rows[start:first] if row.strip()])
+        if not prompt:
+            return None
     if prompt is None:
         prompt_index, blanks = first - 1, 0
         while prompt_index >= 0 and len(details) < 4:
@@ -670,10 +786,14 @@ def parse_ask_user_question(text, harness):
     if (len(prompt) > 1000 or any(len(detail) > 300 for detail in details)
             or any(c in prompt for c in ('…', '...'))):
         return None
-    return dict(kind='question', harness=harness, mode='choice', body=prompt,
-                context='\n'.join(details) or None, choices=choices,
-                selected=selected[0], position=0, count=1, multiple=False,
-                draft='', control=' '.join(hints))
+    result = dict(kind='question', harness=harness,
+                  mode='other' if written and written['editing'] else 'choice', body=prompt,
+                  context='\n'.join(details) or None, choices=choices,
+                  selected=selected[0], position=0, count=1, multiple=multiple,
+                  draft=written['draft'] if written else '', control=' '.join(hints))
+    if submit:
+        result['_submit'] = True
+    return result
 
 
 def parse_numbered_choice(text, harness):
@@ -724,6 +844,10 @@ def parse_numbered_choice(text, harness):
     if len(selected) != 1:
         return None
     labels = [match[3].strip() for match in options]
+    # A partial Ask panel must never make its write-in row a plain button.
+    if harness == 'claude' and (labels[-1] == 'Type something else' or
+                                labels == ['Submit answers', 'Cancel'] and any(row.startswith('  Ask ') for row in rows)):
+        return None
     if any(not label or len(label) > 200 or '…' in label or '│' in label for label in labels):
         return None
     # The prompt sits above the rows, past the dialog's indented detail lines
@@ -926,6 +1050,7 @@ def agy_approval_candidate(text):
 def question_candidate(text):
     text = SGR.sub('', text)
     return (any(cue in text for cue in PANEL_CUES)
+            or ('Type something else' in text and bool(re.search(r'(?m)^  ❯    (?:Next|Submit) *$', text)))
             or bool(re.search(r'(?m)^ {0,6}[›❯>] ?[1-9]\. \S', text))
             or agy_approval_candidate(text)
             or hermes_approval_locale(text.splitlines()) is not None)

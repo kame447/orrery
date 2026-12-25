@@ -299,6 +299,8 @@ async def test_peer_agent_select_message_exit_and_mail_link(tmp_path, monkeypatc
     monkeypatch.setattr(backend, "serve_mail_recent", fixture_mail_recent)
     monkeypatch.setattr(backend, "PREFS_PATH", tmp_path / "prefs.json")
     monkeypatch.syspath_prepend(root)
+    # The Telemetry fixture imports its neighbours in the same tests folder.
+    monkeypatch.syspath_prepend(Path(root) / 'tests')
     fixture = telemetry_fixture(Path(root))
     from dashboard import mobile_relay
     from dashboard import server as dash_server

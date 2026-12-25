@@ -223,7 +223,8 @@ SUBMITS = "packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])
 
 
 def add_other_agent(js):
-    js("currentAgents.push({name:'OtherFixture',running:true,program:'codex'});"
+    # An agent without `running` counts as stopped until the 3s roster poll answers.
+    js("currentAgents[0].running=true;currentAgents.push({name:'OtherFixture',running:true,program:'codex'});"
        "createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901')")
 
 

@@ -25,12 +25,17 @@ parser.add_argument(
     action="store_true",
     help="Serve Mac + Windows machines with Antigravity, Hermes, and Codex permission controls",
 )
+parser.add_argument("--switch", choices=("ja", "en"), help="Serve one agent that goes on with another model")
+parser.add_argument("--story", choices=("ja", "en"), help="Serve the README clips' words on the phone and the desktop sticker page")
+parser.add_argument("--story-scene", choices=("phone", "call"), default="phone")
 args = parser.parse_args()
 base = args.snapshot
 bridge = base / "app/bridge"
 dash = base / "tel/dashboard"
 sys.path.insert(0, str(base / "tel"))
 from dashboard.mobile_relay import static_assets
+if args.story:
+    from readme_story import PhoneRecord
 
 mobile_assets = static_assets(dash)
 network_css = re.search(
@@ -721,6 +726,10 @@ for index, (name, agent_id, provider, model, state, en_role, ja_role) in enumera
         parent_state="child",
         synthetic=False,
     ))
+if args.switch:
+    from switch_story import Switch
+    switch = Switch(args.switch, [agents[0], PEER_LOCAL_AGENTS[0]])
+    agents[1]["act_state"] = "work"
 PEER_PORTRAITS = {"Vega": "Hubble", "Orion": "Kepler", "Lyra": "Somerville"}
 
 if args.permission_any_harness:
@@ -1467,6 +1476,11 @@ async def app_handle(req):
             if row["name"] in payload.get("names", []):
                 row["act_state"] = "work"
         return J(dict(ok=True))
+    if args.switch and req.method == "POST" and path == "/fixture-switch-answer":
+        switch.answer()
+        return J(dict(ok=True))
+    if args.switch and req.method == "POST" and path == "/telemetry/session-action":
+        return J(await switch.change((await req.json())["value"]))
     if (args.guide_board or args.permission_any_harness) and req.method == "POST" and path == "/telemetry/session-action":
         payload = await req.json()
         agent = next((a for a in agents if a["name"] == payload.get("session")), None)
@@ -1578,6 +1592,9 @@ async def app_handle(req):
             )
         )
     if path == "/telemetry/conversation":
+        if args.switch and q.get("agent") == names[0]:
+            page = await switch.read(names[0], q.get("before"), q.get("after"))
+            return J(page, status=200 if page["ok"] else 409)
         if args.reader_demo:
             if q.get("after"):
                 await asyncio.sleep(.5)
@@ -1640,7 +1657,11 @@ async def app_handle(req):
         ))
     if path.startswith(("/telemetry/", "/api/")):
         return J(dict(ok=True), status=404)
-    if path.startswith("/cockpit-assets/"):
+    if args.story and path == "/fixture-desktop":
+        return web.FileResponse(Path(__file__).with_name("desktop.html"))
+    if args.story and path.startswith("/sticker-win/"):
+        f = base / "app/app/sticker-win" / Path(path).name
+    elif path.startswith("/cockpit-assets/"):
         f = bridge / "assets" / Path(path).name
     else:
         f = bridge / path[1:]
@@ -1680,6 +1701,27 @@ terminal_agent.update(
 if args.readme_phone:
     terminal_agent["act_state"] = "question"
 phone_agent_names = {row["name"] for row in phone_agents}
+if args.switch:
+    from dashboard.mobile_spawn import MobileSpawn
+    phone_agents[0].update(harness="claude", computer_use="off", computer_use_source="launch",
+                           browser_use=False, browser_use_source="launch")
+    # The phone reads the record every five seconds and has to see it closed once, as in a real switch.
+    phone_switch = Switch(args.switch, phone_agents[:1], answered=True, opening=6.5, thinking=4)
+    # The phone lists only models with a known way to start them.
+    phone_catalog = MobileSpawn(lambda: dict(catalog, providers=[
+        {"harnesses": [dict(id=row["program"], label=row["label"], available=True, default=True)], **row}
+        for row in catalog["providers"]]), None, None)
+
+if args.story:
+    phone_agents[0].update(harness="claude", computer_use="off", computer_use_source="launch",
+                           browser_use=False, browser_use_source="launch")
+    phone_story = PhoneRecord(args.story, args.story_scene, phone_agents[0])
+    # A page served from a plain loopback port may not call. Nothing else in the product's files is changed.
+    voice_script = mobile_assets["/reader_voice.js"][0].read_text(encoding="utf-8")
+    secure_only = "||location.protocol!=='https:'"
+    if voice_script.count(secure_only) != 1:
+        raise RuntimeError("The phone's HTTPS check has moved. Update the fixture.")
+    voice_script = voice_script.replace(secure_only, "")
 
 
 def phone_connections(kind):
@@ -1741,6 +1783,28 @@ async def phone_handle(req):
         return web.FileResponse(bridge / "demo_mask.js")
     if p == "/demo-mode.js":
         return web.FileResponse(bridge / "demo_mode.js")
+    if args.story:
+        if p == "/reader_voice.js":
+            return web.Response(text=voice_script, content_type="text/javascript")
+        if p == "/view/quotas":
+            return J(dict(server_time=int(time.time()), fresh_seconds=300, providers=[
+                dict(provider=row["provider"], status="available", windows=[
+                    dict(window_seconds=seconds, remaining_percent=window["remaining_percent"], status="available",
+                         observed_at=int(time.time()) - 20, resets_at=int(time.time()) + seconds * 2 // 5)
+                    for seconds, window in zip((18000, 604800), row["windows"])])
+                for row in usage["providers"]]))
+        if p == "/view/snapshot":
+            # PatientFaraday first: the sticker button covers the first row's own button.
+            order = sorted(phone_agents, key=lambda row: row["name"] != "PatientFaraday")
+            return J(dict(snapshot, agents=order, window=q.get("window", "day"), stickers=phone_story.counts()))
+        if p == "/view/stickers":
+            return J(phone_story.deck())
+        if p == "/view/stickers/reply":
+            await asyncio.sleep(.35)
+            phone_story.answer(await req.json())
+            return J(dict(status=200))
+        if p == "/view/conversation" and q.get("name") == phone_agents[0]["name"]:
+            return J(phone_story.page(q["name"]))
     if p == "/view/snapshot":
         return J(dict(snapshot, window=q.get("window", "day")))
     if p in ("/view/message", "/view/mail"):
@@ -1753,6 +1817,10 @@ async def phone_handle(req):
                 body=phone_events[0]["body"],
             )
         )
+    if args.switch and p == "/view/conversation" and q.get("name") == phone_agents[0]["name"]:
+        return J(phone_switch.phone_page(q["name"], q.get("page")))
+    if args.switch and p == "/view/spawn":
+        return J(phone_catalog.catalog("fixture-epoch", configurable=True))
     if p == "/view/history":
         return J(dict(enabled=True))
     if p == "/view/conversation":
@@ -1807,6 +1875,14 @@ async def phone_handle(req):
             pane_label="Window 0 · pane 0",
             revision="fixture-revision",
         )
+        if args.switch or args.story:
+            target["name"] = phone_agents[0]["name"]
+        if args.switch:
+            if p.endswith("/session"):
+                payload = await req.json()
+                answer = (await phone_switch.change(payload["value"]) if payload["action"] == "switch"
+                          else dict(ok=True, ticket="demo-ticket"))
+                return J(dict(contract, **answer))
         if req.method == "GET":
             return J(
                 dict(
@@ -1815,23 +1891,33 @@ async def phone_handle(req):
                     supported="legacy-managed-pane",
                     enabled=True,
                     ack="tmux-command-accepted",
+                    session_controls=bool(args.switch),
+                    steer=bool(args.story),
                 )
             )
         if p.endswith("/targets"):
             return J(dict(contract, targets=[target]))
         if p.endswith("/prepare"):
             payload = await req.json()
+            if args.story:
+                phone_story.prepared = payload
             return J(
                 dict(
                     contract,
                     state="prepared",
                     target=target,
                     text=payload["text"],
+                    **({"mode": payload["mode"]} if "mode" in payload else {}),
                     expires_in=30,
                     intent="demo-intent",
                     confirmation="demo-confirmation",
                 )
             )
+        if args.story and p.endswith("/commit"):
+            prepared, now_ms = phone_story.prepared, int(time.time() * 1000)
+            phone_story.take(prepared["text"])
+            return J(dict(contract, state="accepted", target=target, intent="demo-intent", commit_received_ms=now_ms,
+                          **({"mode": prepared["mode"]} if "mode" in prepared else {})))
         if p.endswith("/commit"):
             return J(
                 dict(contract, state="accepted", target=target, intent="demo-intent")

@@ -48,10 +48,9 @@ def test_provider_notices_live_only_in_the_owning_header(cockpit, theme, layout,
     js, wait, client = show(cockpit, theme, layout, provider)
     assert js("!reader.querySelector('.conversation-top,.conversation-toolbar,.conversation-mode')")
     assert js("readerScroll.scrollHeight===readerScroll.clientHeight")
-    # Tool rows are one step group (7af46cfa); it has its own 10px top margin.
-    top = '35' if provider == 'dsh' else '25'
     first = '.conversation-steps-toggle' if provider == 'dsh' else '.conversation-byline'
-    assert js('reader.querySelector('+json.dumps(first)+').getBoundingClientRect().top-readerScroll.getBoundingClientRect().top<'+top)
+    limit = 34 if provider == 'dsh' else 25
+    assert js('reader.querySelector('+json.dumps(first)+').getBoundingClientRect().top-readerScroll.getBoundingClientRect().top<'+str(limit))
     assert hit(js, first)
     assert hit(js, '.conversation-text')
     if provider == 'dsh':
