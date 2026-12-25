@@ -17,7 +17,6 @@ import pytest
 
 BRIDGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BRIDGE))
-import host_apps  # noqa: E402
 import orrery_backend as ob  # noqa: E402
 
 
@@ -36,8 +35,8 @@ def host(monkeypatch):
     ran = []
 
     def pretend(kind, **replies):
-        monkeypatch.setattr(host_apps, "_sys_platform", lambda: "darwin" if kind == "mac" else "linux")
-        monkeypatch.setattr(host_apps, "_proc_version", lambda: "microsoft" if kind == "wsl" else "generic")
+        monkeypatch.setattr(ob, "_sys_platform", lambda: "darwin" if kind == "mac" else "linux")
+        monkeypatch.setattr(ob, "_proc_version", lambda: "microsoft" if kind == "wsl" else "generic")
         monkeypatch.setattr(shutil, "which", lambda name: "/fixture/" + name)
 
         async def start(*argv, **options):
