@@ -84,6 +84,9 @@
     return {text:lines.join(''),bytes,count:quotes.length,inline};
   }
 
+  // The text of a PDF area is its place in numbers. The heading names the page.
+  const shownText=(heading,text)=>heading.startsWith('PDF area')?heading.split(' · ').slice(0,2).join(' · '):text;
+
   // The notes in a sent text, for the bubble of the person who wrote them; null for any other text.
   // A quoted field holds no bar and no line end, so these part the fields.
   const noteFile=/^Read the attached document review notes and follow each instruction in order: @?\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt\s*$/;
@@ -99,15 +102,20 @@
         const [,name,quoted]=noteField.exec(field),value=quoted&&JSON.parse(quoted);
         if(name==='File')path=value;
         else if(name==='Heading')heading=value;
-        else if(name==='Quote'){
-          // The text of a PDF area is its place in numbers. The heading names the page.
-          notes.push({quote:heading.startsWith('PDF area')?heading.split(' · ').slice(0,2).join(' · '):value,note:''});heading='';
-        }else if(name==='Instruction')notes.at(-1).note=value.trim();
+        else if(name==='Quote'){notes.push({quote:shownText(heading,value),note:''});heading='';}
+        else if(name==='Instruction')notes.at(-1).note=value.trim();
         else if(name==='Reply')reply=value;
       }
     }catch(_){return null;}
     return path&&notes.length?{path,notes,reply}:null;
   }
 
-  root.OrreryDocumentQuote=Object.freeze({formatQuote,formatDesktopNoteBundle,parseNotes});
+  // Reads a sent quote back for its bubble. quoteField leaves no bar in a field, so the first marker starts the reply.
+  function parseQuote(text){
+    const match=/^Reference: .+? · document \| File: ("[^|]+")(?: \| Heading: ("[^|]+"))? \| Quote: ("[^|]+")(?: \(shortened\))? \| Reply: ([^]+)$/.exec(text);
+    if(!match?.[4].trim())return null;
+    try{return {path:JSON.parse(match[1]),quote:shownText(JSON.parse(match[2]||'""'),JSON.parse(match[3])),reply:match[4]};}catch(_){return null;}
+  }
+
+  root.OrreryDocumentQuote=Object.freeze({formatQuote,formatDesktopNoteBundle,parseNotes,parseQuote});
 })(typeof window==='undefined'?globalThis:window);
