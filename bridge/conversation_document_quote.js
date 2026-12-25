@@ -84,5 +84,30 @@
     return {text:lines.join(''),bytes,count:quotes.length,inline};
   }
 
-  root.OrreryDocumentQuote=Object.freeze({formatQuote,formatDesktopNoteBundle});
+  // The notes in a sent text, for the bubble of the person who wrote them; null for any other text.
+  // A quoted field holds no bar and no line end, so these part the fields.
+  const noteFile=/^Read the attached document review notes and follow each instruction in order: @?\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt\s*$/;
+  const noteField=/^(?:Note \d+:(?: |$))?(?:(File|Heading|Quote|Instruction|Reply): (".*")(?: \(shortened\))?)?$/;
+  function parseNotes(text){
+    if(noteFile.test(text))return {path:'',notes:[],reply:'Document notes'};
+    const lines=text.startsWith('Document notes\n');
+    if(!lines&&!text.startsWith('Document notes: "'))return null;
+    const end=lines?null:/ \| Reply: |\n/.exec(text),notes=[];
+    let path='',reply=end?text.slice(end.index+end[0].length):'',heading='';
+    try{
+      for(const field of text.slice(0,end?.index).split(lines?'\n':' | ').slice(1)){
+        const [,name,quoted]=noteField.exec(field),value=quoted&&JSON.parse(quoted);
+        if(name==='File')path=value;
+        else if(name==='Heading')heading=value;
+        else if(name==='Quote'){
+          // The text of a PDF area is its place in numbers. The heading names the page.
+          notes.push({quote:heading.startsWith('PDF area')?heading.split(' · ').slice(0,2).join(' · '):value,note:''});heading='';
+        }else if(name==='Instruction')notes.at(-1).note=value.trim();
+        else if(name==='Reply')reply=value;
+      }
+    }catch(_){return null;}
+    return path&&notes.length?{path,notes,reply}:null;
+  }
+
+  root.OrreryDocumentQuote=Object.freeze({formatQuote,formatDesktopNoteBundle,parseNotes});
 })(typeof window==='undefined'?globalThis:window);

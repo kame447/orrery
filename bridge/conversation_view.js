@@ -593,6 +593,8 @@
       if(urls.length)submissionUrls.set(row,urls);
     }
     function referenceContent(wireText,displayText=wireText){
+      const sent=root.OrreryDocumentQuote?.parseNotes?.(displayText);
+      if(sent)return {reference:null,notes:sent.notes.length?sent:null,body:sent.reply};
       const {parse,sections}=root.OrreryConversationReply||{};
       const several=sections?.(displayText);
       if(several)return {reference:several.quotes[0],quotes:several.quotes,body:several.message};
@@ -637,8 +639,8 @@
       content.append(button);
     }
     function submissionPreview(detail){
-      const {reference,quotes,body,voice}=humanPresentation(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
-      return {reference,quotes,voice,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
+      const {reference,quotes,notes,body,voice}=humanPresentation(detail.text,typeof detail.displayText==='string'?detail.displayText:detail.text);
+      return {reference,quotes,notes,voice,preview:body.slice(0,1000)+(body.length>1000?'…':'')};
     }
     function paintQueueAction(row,item){
       const previous=row.querySelector('.conversation-queue-promote');
@@ -701,7 +703,7 @@
             row=document.createElement('article');row.className='conversation-submission';row.dataset.receiptKey=key;
             humanBubble(row);
             let wash=row;
-            if(item.reference){
+            if(item.reference||item.notes){
               row.classList.add('conversation-has-reference');
               wash=document.createElement('div');wash.className='conversation-reference-body';
               appendReferences(row,item);row.append(wash);
@@ -2027,14 +2029,26 @@
       button.addEventListener('click',()=>{clearTimeout(jumpTimer);jumpReference(button,ref);});
       return button;
     }
-    function appendReferences(row,{reference:single,quotes}){
-      if(!quotes){row.append(referenceCard(single));return;}
-      for(const item of quotes){
-        const card=referenceCard(item);row.append(card);
+    // A line like a quoted message, with nothing to jump to.
+    function referenceLine(text){
+      const line=document.createElement('div');line.className='conversation-reference-link';line.setAttribute('aria-disabled','true');line.title=text;
+      const quote=document.createElement('span');quote.className='conversation-reference-quote';quote.textContent=text.trimStart().split('\n',1)[0].trimEnd();
+      line.append(quote);return line;
+    }
+    const NOTES_SHOWN=3;
+    function appendReferences(row,{reference:single,quotes,notes:sent}){
+      if(!quotes&&!sent){row.append(referenceCard(single));return;}
+      const count=sent?.notes.length;
+      if(sent)row.append(referenceLine(count+(count===1?' note · ':' notes · ')+sent.path.split(/[\\/]/).at(-1)));
+      for(const item of quotes||sent.notes.slice(0,NOTES_SHOWN)){
+        const card=quotes?referenceCard(item):referenceLine(item.quote);row.append(card);
         if(!item.note){card.classList.add('conversation-reference-uncommented');continue;}
         const note=document.createElement('div');note.className='conversation-reference-note conversation-text';
         if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.note,note);else note.textContent=item.note;
         row.append(note);
+      }
+      if(count>NOTES_SHOWN){
+        const more=referenceLine('+'+(count-NOTES_SHOWN)+' more');more.classList.add('conversation-reference-uncommented');row.append(more);
       }
     }
     function node(event,{article=document.createElement('article'),live=false}={}){
@@ -2069,13 +2083,13 @@
       if(human)humanBubble(article);
       const markers=human?splitImageMarkers(event,shownText):{body:shownText,prefix:[],suffix:''};
       const wireBody=event.input_display_text===undefined?markers.body:splitImageMarkers(event).body;
-      const {reference:ref,quotes,body,voice}=human&&!event.truncated
+      const {reference:ref,quotes,notes,body,voice}=human&&!event.truncated
         ?humanPresentation(wireBody,markers.body):{reference:null,body:markers.body};
       let content=article;
-      if(ref){
+      if(ref||notes){
         article.classList.add('conversation-has-reference');
         content=document.createElement('div');content.className='conversation-reference-body';
-        appendReferences(article,{reference:ref,quotes});article.append(content);
+        appendReferences(article,{reference:ref,quotes,notes});article.append(content);
       }
       role.textContent=event.kind==='tool'?'Tool':event.kind==='tool_result'?'Tool result':shell?'Shell':parent||providerLabel;
       if(parent){
@@ -2906,7 +2920,7 @@
       if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending)renderSubmissions();return;}
       if(typeof detail.text==='string'&&typeof detail.id==='string'&&!submissions.some(item=>item.id===detail.id)){
         const text=normalizePrompt(detail.text);
-        const presentation=pending?{reference:pending.reference,quotes:pending.quotes,voice:pending.voice,preview:pending.preview}:submissionPreview(detail);
+        const presentation=pending?{reference:pending.reference,quotes:pending.quotes,notes:pending.notes,voice:pending.voice,preview:pending.preview}:submissionPreview(detail);
         submissions.push({id:detail.id,attemptId:pending?attempt:null,name:agent,at:Number.isFinite(detail.submittedAt)?detail.submittedAt:Date.now(),
           text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,

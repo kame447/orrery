@@ -160,6 +160,30 @@ def test_composer_attachments_are_record_bound_and_hidden_from_body(tmp_path,pro
     with pytest.raises(PreviewUnavailable):store.read(picture['id'],binding)
 
 
+@pytest.mark.parametrize('program',['claude-code','codex'])
+def test_the_notes_in_a_sent_file_take_the_place_of_the_sentence_for_the_agent(tmp_path,program):
+    from mobile_file import save_file
+    workspace=tmp_path.resolve()
+    notes='Document notes\nFile: "docs/plan.md"\n\nNote 1:\nQuote: "First line"\nInstruction: "確認して"\n'
+    saved=Path(save_file(workspace,{'format':'txt','data':base64.b64encode(notes.encode()).decode()},
+                         label='orrery-document-notes.txt'))
+    claude_code=program=='claude-code'
+    sent=('Read the attached document review notes and follow each instruction in order: '
+          +'@'*claude_code+'./'+str(saved.relative_to(workspace))+' '*claude_code)
+    path=tmp_path/'history.jsonl'
+    path.write_bytes(line(claude('user',sent,cwd=str(workspace))) if claude_code else
+                     line(dict(type='session_meta',payload=dict(cwd=str(workspace))))+
+                     line(codex([dict(type='input_text',text=sent)])))
+    binding=row(path,program)
+    event,=decorate(binding)[1]
+    assert event['text'].rstrip()==sent.rstrip() and event['input_display_text']==notes
+    # It is no file of the person's own, so it gets no chip to press.
+    assert 'references' not in event
+    saved.unlink()
+    event,=decorate(binding)[1]
+    assert event['text'].rstrip()==sent.rstrip() and 'input_display_text' not in event
+
+
 def test_attachment_trailer_keeps_arbitrary_text_and_rejects_symlinks(tmp_path):
     from conversation_preview import attachment_trailer
     from mobile_image import save_image
