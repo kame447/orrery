@@ -21,7 +21,6 @@ INSTALL_STATE="${AGENTSTACK_DIR}/install-state.json"
 CODEX_INTEGRATION_DIR="${AGENTSTACK_DIR}/integrations/codex_app"
 
 dry_run=false
-codex_history=false
 # ORRERY Mail on this update; always passed to install.sh explicitly.
 mail_mode=keep
 mail_explicit=false
@@ -36,7 +35,7 @@ refusal=1
 
 usage() {
   cat <<'EOF'
-Usage: scripts/update.sh [--mail auto|update|keep] [--codex-history-plugin] [--dry-run] [-h|--help]
+Usage: scripts/update.sh [--mail auto|update|keep] [--dry-run] [-h|--help]
 
 Update orrery-telemetry and this ORRERY cockpit to the latest version:
   1. orrery-telemetry: git pull --ff-only, then ./scripts/install.sh
@@ -52,7 +51,6 @@ Options:
              orrery-telemetry's build, or auto (update when it is safe).
              Passed to install.sh as --mail (older ones: --update-mail, or
              AGENTSTACK_MAIL_UPDATE for keep / auto).
-  --codex-history-plugin  Consent to register the Codex CLI history plugin if absent and supported.
   --cockpit-commit SHA --telemetry-commit SHA
              Update to an exact pair of full commit IDs, not the branch tips.
              Both must be reachable from their selected remote's master.
@@ -83,7 +81,6 @@ while [ $# -gt 0 ]; do
         --telemetry-remote) telemetry_remote="$2" ;;
       esac
       shift ;;
-    --codex-history-plugin) codex_history=true ;;
     --mail)
       [ $# -ge 2 ] || { printf 'Missing value for --mail (auto|update|keep)\n' >&2; exit 2; }
       mail_mode="$2"; mail_explicit=true; shift ;;
@@ -409,14 +406,6 @@ say "Updating orrery-telemetry ..."
 refusal=1
 update_checkout "$telemetry_root" "$telemetry_commit" \
   || fail "git pull of orrery-telemetry failed (see above); nothing else was changed."
-history_arg=""
-if [ "$codex_history" = true ] && [ -z "$tier_arg" ]; then
-  if grep -q -- '--codex-history-plugin' "${telemetry_root}/scripts/install.sh"; then
-    history_arg="--codex-history-plugin"
-  else
-    note "This Telemetry installer does not yet support Codex CLI history registration."
-  fi
-fi
 # install.sh keeps the previous settings (project key, ports, Mail) and
 # replaces the running dashboard with the new one.
 # install.sh reads some saved settings back from env.sh by itself (project
@@ -470,7 +459,6 @@ telemetry_install() {
     # Forward only a fixed, validated tier flag; never interpolate record data.
     set --
     [ -z "$tier_arg" ] || set -- "$tier_arg"
-    [ -z "$history_arg" ] || set -- "$@" "$history_arg"
     # The Mail choice, in the form this install.sh understands.
     # (Read from the file, not by running it.)
     if grep -q -- '--mail auto|update|keep' ./scripts/install.sh 2>/dev/null; then
@@ -482,8 +470,13 @@ telemetry_install() {
     esac
   )
 }
-printf '  run   cd %s && ./scripts/install.sh %s%s--mail %s   (with the saved settings in %s/env.sh)\n' \
-  "$telemetry_root" "${tier_arg:+$tier_arg }" "${history_arg:+$history_arg }" "$mail_mode" "$AGENTSTACK_DIR"
+printf '  run   cd %s && ./scripts/install.sh %s--mail %s   (with the saved settings in %s/env.sh)\n' \
+  "$telemetry_root" "${tier_arg:+$tier_arg }" "$mail_mode" "$AGENTSTACK_DIR"
+if [ "$dry_run" != true ] && ! telemetry_install; then
+  fail "orrery-telemetry's install.sh failed (see its output above); the cockpit was not updated." \
+    "Fix what it reports, then run this again."
+fi
+plugin_status=0
 # The core installer also puts the child MCP proxy under integrations/codex_app,
 # so the folder alone does not mean the optional Codex plugin is there. Its own
 # installer records the plugin in install-state.json in that folder.
@@ -499,16 +492,7 @@ sys.exit(0 if state.get("tool") == "agentstack-codex-app"
          and isinstance(plugin, dict) and plugin.get("enabled") is True else 1)
 PY
 }
-
-# A plugin registered during this update already has the current payload.
-refresh_existing_plugin=false
-if codex_plugin_enabled; then refresh_existing_plugin=true; fi
-if [ "$dry_run" != true ] && ! telemetry_install; then
-  fail "orrery-telemetry's install.sh failed (see its output above); the cockpit was not updated." \
-    "Fix what it reports, then run this again."
-fi
-plugin_status=0
-if [ "$refresh_existing_plugin" = true ] && codex_plugin_enabled; then
+if codex_plugin_enabled; then
   # Skips by itself, with a reason, when the plugin is not installed and enabled.
   run env CODEX_HOME="${CODEX_HOME:-${HOME}/.codex}" \
     "${telemetry_root}/scripts/install-codex-app-integration.sh" \
