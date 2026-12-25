@@ -8,6 +8,8 @@ from test_voice_fold import cockpit  # noqa: F401  (fixture)
 
 REPLY = ("## Result\n\n- **one** `code`\n- [link](https://example.com)\n\n```python\nprint('x')\n```\n\n"
          "| a | b |\n|---|---|\n| 1 | 2 |\n\nLast line  \n")
+STICKER = "[Sticker] Go on?\n\nYes"
+QUOTE = "Reference: Example · assistant\nRecorded message: last\n> " + "Quoted words " * 20 + "\n\nNext request"
 
 
 def open_reader(cockpit, events):  # noqa: F811
@@ -80,8 +82,9 @@ def test_rows_keep_their_height_and_stay_plain_until_pointed_at(cockpit):  # noq
 
 
 @pytest.mark.parametrize("width,touch", [(1440, False), (390, True)])
-@pytest.mark.parametrize("state", ["wait", "work"])
-def test_the_last_copy_leaves_the_status_row_readable(cockpit, width, touch, state):  # noqa: F811
+@pytest.mark.parametrize("state,sent", [("wait", "Next request"), ("work", STICKER), ("wait", QUOTE)],
+                         ids=["message", "sticker", "quote"])
+def test_the_last_copy_leaves_the_rows_below_it_clear(cockpit, width, touch, state, sent):  # noqa: F811
     client = cockpit[2]
     client.call("Emulation.setDeviceMetricsOverride", width=width, height=844, deviceScaleFactor=1, mobile=touch)
     client.call("Emulation.setTouchEmulationEnabled", enabled=touch)
@@ -96,3 +99,12 @@ def test_the_last_copy_leaves_the_status_row_readable(cockpit, width, touch, sta
           words.push(...[...r.getClientRects()].filter(b=>b.width>2));}
         return words.length>0&&words.every(b=>b.right<=copy.left||b.left>=copy.right||b.top>=copy.bottom)})()""") is True
     assert js("Math.round(key('first').getBoundingClientRect().left-row('first').getBoundingClientRect().left)") == 0
+    # A message being sent sits at the right, so the button goes back to the left. A sticker answer or a long
+    # quote is as wide as the reply, and starts below the button. (Offsets: the row still flies in from the composer.)
+    js(f"promptInput.value={json.dumps(sent)};sendPrompt()")
+    wait("!!document.querySelector('.conversation-pending>.conversation-submission')")
+    assert js("""(()=>{const last=row('last'),copy=last.querySelector('.conversation-reply-copy'),
+        sent=document.querySelector('.conversation-submission');
+        return [last.offsetParent===sent.offsetParent,copy.offsetLeft,
+          sent.offsetLeft>=last.offsetLeft+copy.offsetWidth||
+          sent.offsetTop+2>=last.offsetTop+copy.offsetTop+copy.offsetHeight]})()""") == [True, 0, True]
