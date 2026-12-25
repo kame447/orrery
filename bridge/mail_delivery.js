@@ -9,11 +9,20 @@ let view=null,again=0;
 const recipients=message=>[...new Set(message.recipients.map(recipient=>recipient.name))];
 const record=(message,name)=>states.get(name+':'+message.key);
 
+/* Names the recipients who had no terminal and have not written back in the thread since, or says nothing.
+   Only their own Mail ends the warning, and a guessed link (possible reply) does not. */
+function missing(message,to=recipients(message)){
+  const thread=message.thread||message.key;
+  const wroteBack=name=>[...view.messages()].some(m=>m.thread===thread&&m.sender===name&&
+    recipients(m).includes(message.sender)&&view.chronological(m,message)>0);
+  const names=to.filter(name=>record(message,name)?.state==='no_session'&&!wroteBack(name));
+  return names.length?names.join(', ')+' had no open terminal when this was sent.':'';
+}
+
 /* No record and an unconfirmed attempt show nothing, so neither looks like "not delivered". */
-function word(message,{to=recipients(message),replied=false,list=false}={}){
-  const missing=replied?[]:to.filter(name=>record(message,name)?.state==='no_session');
-  if(missing.length)return '<span class="mail-delivered is-missing" title="'+
-    OC.esc(missing.join(', ')+' had no open terminal when this was sent.')+'">Not delivered</span>';
+function word(message,{to=recipients(message),list=false}={}){
+  const why=missing(message,to);
+  if(why)return '<span class="mail-delivered is-missing" title="'+OC.esc(why)+'">Not delivered</span>';
   if(list||!to.length||!to.every(name=>record(message,name)?.state==='delivered'))return '';
   const at=new Date(Math.max(...to.map(name=>record(message,name).ts_unix))*1000).toTimeString().slice(0,5);
   return '<span class="mail-delivered" title="'+
@@ -33,7 +42,7 @@ async function read(messages=view.messages()){
     if(!Array.isArray(answer?.deliveries))break;
     for(const {recipient,id,state,ts_unix} of answer.deliveries){
       const key=recipient+':'+id;
-      if((states.get(key)?.state||'unknown')===state)continue;
+      if(state==='unknown'||states.get(key)?.state===state)continue; // an older, empty answer can come last
       states.set(key,{state,ts_unix});changed.add(String(id));
     }
   }
@@ -49,10 +58,10 @@ document.addEventListener('oc:agents',()=>{
 });
 
 /* In an opened Mail the word stays out of the body's markup, so one that comes later does not draw the text again. */
-function show(host,message,{replied,opened}){
+function show(host,message,{opened=false}={}){
   host.querySelector('.mail-delivered')?.remove();
-  host.querySelector('.drawer-route time')?.insertAdjacentHTML('beforebegin',word(message,{replied}));
+  host.querySelector('.drawer-route time')?.insertAdjacentHTML('beforebegin',word(message));
   if(opened)void read([message]);
 }
-window.OrreryMailDelivery=Object.freeze({attach(next){view=next;},word,listed,show});
+window.OrreryMailDelivery=Object.freeze({attach(next){view=next;},missing,word,listed,show});
 })();

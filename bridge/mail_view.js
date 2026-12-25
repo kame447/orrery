@@ -1318,15 +1318,17 @@ function paintRow(row,assignment){
   row.assignment=assignment;
   const {request,replies}=assignment;
   const latest=latestReply(assignment),received=Boolean(replies.length),awaitsReply=expectsReply(assignment);
+  const direct=assignmentRoute(assignment).recipients,to=direct.length?direct:recipientNames(request);
+  const missing=OrreryMailDelivery.missing(request,to);
   if(row.request.markup&&request===previous.request&&latest===latestReply(previous)&&
-    received===Boolean(previous.replies.length)&&
+    received===Boolean(previous.replies.length)&&missing===row.missing&&
     sameItems(assignment.deliveries,previous.deliveries))return;
+  row.missing=missing;
   const state=!assignment.recipient?'No direct recipient':!awaitsReply?'Self-addressed notice':
     received?'Reply received':'Awaiting a reply';
   const sender=request.sender||'Unknown sender';
   const senderText=peerPartyText(sender,request.senderParty);
   const urgency=[request,latest].some(m=>m&&highImportance(m.importance));
-  const direct=assignmentRoute(assignment).recipients;
   const targets=direct.length?direct.map(name=>request.recipients.find(recipient=>
     recipient.name===name&&(!assignment.recipientParty||!recipient.party_key||
       recipient.party_key===assignment.recipientParty.party_key))||{name,kind:'to'}):request.recipients;
@@ -1337,10 +1339,10 @@ function paintRow(row,assignment){
     row.request.firstElementChild.setAttribute('aria-label',label);
     row.label=label;
   }
-  const title=action+'. '+state;
+  const title=action+'. '+state+(missing&&'. '+missing); // the button lies over the word
   if(row.request.title!==title)row.request.title=title;
   const parties=routePeople(request.sender,targets,true,request.senderParty);
-  const word=OrreryMailDelivery.word(request,{to:targets.map(({name})=>name),replied:received,list:true});
+  const word=OrreryMailDelivery.word(request,{to,list:true});
   const senderLine='<span class="mail-requester">'+parties+word+timeHtml(request.ts)+'</span>';
   const delivery=timeline?'<span class="mail-timeline-start">'+senderLine+
     (request.excerpt?'<span class="thread-excerpt">'+E(request.excerpt)+'</span>':'')+'</span>':senderLine;
@@ -1496,6 +1498,7 @@ function renderMail({animate=false,fresh=new Set()}={}){
     if(motion.matches)revealed.forEach(node=>node.classList.add('mail-arrival-still'));
     else OC.railRevealRows(revealed,listEl);
   }
+  if(drawer)OrreryMailDelivery.show(drawerBody,drawer.message||drawer.request||drawer.assignment.request);
   document.dispatchEvent(new CustomEvent('oc:mail-state',{detail:{
     filterActive:!filterSummary.hidden,filterOpen:!filterEl.hidden,timeline,
     peerEnabled:peerEnabled(),attentionOnly,attentionCount}}));
@@ -1876,7 +1879,7 @@ function renderDrawer({initial=false}={}){
     (state.failed?'<p class="drawer-empty" role="status">Could not load the full message. Reopen it to retry.</p>':'');
   const previousBody=paintedBody;
   paintPeerMarkup(drawerBody,body);
-  OrreryMailDelivery.show(drawerBody,shown,{replied:!message&&assignment.replies.length>0,opened:initial});
+  OrreryMailDelivery.show(drawerBody,shown,{opened:initial});
   renderDrawerBody(shown);
   if(previousBody!==paintedBody)cancelPathPreview();
   drawerChain.hidden=Boolean(message||!entries.length);
@@ -2267,7 +2270,7 @@ window.OrreryMail=Object.freeze({
   toggleGraph,
 });
 paintGraph();
-OrreryMailDelivery.attach({messages:()=>byId.values(),repaint(keys){
+OrreryMailDelivery.attach({messages:()=>byId.values(),chronological,repaint(keys){
   for(const key of keys)if(byId.has(key))byId.set(key,{...byId.get(key)}); // a new object paints its row again
   renderMail();
   if(drawer)renderDrawer();
