@@ -1654,6 +1654,8 @@ def test_overlong_permission_is_terminal_not_ready(tmp_path):
         assert 'token' not in preview['approval'] and 'question' not in preview
         coordinator.close()
 
+    asyncio.run(scenario())
+
 
 @pytest.mark.parametrize('case', [
     'accepted-claude',
