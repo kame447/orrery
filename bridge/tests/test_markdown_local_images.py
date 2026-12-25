@@ -126,7 +126,7 @@ def test_local_images_in_markdown_file_preview_share_the_same_action(cockpit, tm
     wait("document.querySelector('[data-document-embed][title=\"missing.png\"]').textContent.includes('Not found')")
     assert js("""(()=>{const r=document.querySelector('[data-document-embed] img').getBoundingClientRect();
       return [r.width,r.height];})()""") == [300, 200]
-    # A file preview shows HTTPS images (#299); it loads them lazily, so the request may or may not have left yet.
+    # An opened file shows web images too (#299). They load lazily, so that request may have left by now.
     assert js("performance.getEntriesByType('resource').every(entry=>!entry.name.startsWith('https://fixture.invalid/')||entry.name==='https://fixture.invalid/never.png')")
     js("document.querySelector('.conversation-preview-markdown [data-document-embed] img').click()")
     wait("document.querySelector('.conversation-preview-image')?.naturalWidth===640")

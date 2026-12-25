@@ -2857,6 +2857,10 @@ class TmuxControlBridge:
                                 await begin_command(paste)
                             if renew_deadline is not None:
                                 deadline = renew_deadline()
+                            elif ordinary_deadline and before.editor == 'agy':
+                                # The steps before the paste must not use up
+                                # the time a slow Antigravity needs to draw it.
+                                deadline = time.monotonic() + submission.TIMEOUT
                     # The target admission covers the write. Wait for its ACK
                     # after releasing admission, with the pane still serialized.
                     result = await complete_command()
@@ -2993,10 +2997,10 @@ class TmuxControlBridge:
                                         observation = (*observation[:2], captured_revision)
                                     if confirmed and time.monotonic() < deadline:
                                         problem = None
-                                        # Do not let a slow paste consume the
-                                        # window for observing Enter's effect.
-                                        if ordinary_deadline and before.editor == 'agy':
-                                            deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
+                                        if ordinary_deadline and before.editor == 'agy' and unsent is None:
+                                            # Nor may a slow paste use up the time to see
+                                            # Enter work. A refused Enter adds no time.
+                                            deadline = time.monotonic() + submission.TIMEOUT
                                         try:
                                             entered_from, retry_screen = await begin_submit_key(
                                                 view, metadata, observation, lines)

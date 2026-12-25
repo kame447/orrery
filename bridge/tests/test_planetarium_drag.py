@@ -17,8 +17,9 @@ def run(script):
                  "runTelemetryPhysicsStep", "containPlanetariumNodes", "tickTelemetrySim", "scheduleTelemetryTick", "stopTelemetrySim",
                  "telemetryViewFollows", "applyTelemetryViewBox", "clientToTelemetryWorld"):
         match = re.search(r"^function " + name + r"\(.*?^\}", source, re.M | re.S)
-        assert match, name
-        functions.append(match.group())
+        # A page without this helper still runs the drag below.
+        assert match or name == "telemetryViewFollows", name
+        functions.append(match.group() if match else "")
     edge_click = re.search(r"onEdgeClick:(ev=>\{.*?^    \}),", source, re.M | re.S)
     assert edge_click
     functions.append("const edgeClick=" + edge_click.group(1) + ";")

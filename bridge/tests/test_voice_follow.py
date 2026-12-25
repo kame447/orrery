@@ -319,6 +319,46 @@ def test_words_one_agent_refused_are_not_sent_to_another(follows):
     """, '{"oc-voice-follow-pane":"%s"}' % follows)
 
 
+DICTATION = """
+      const text=value=>emit({generation:generation(),text:value}),end=()=>emit({generation:generation(),finished:true});
+      const press=()=>{enter();end()},pointer=target=>on.pointerdown({target}),button={closest:()=>null};
+      click('Dict');
+"""
+OLDER = """click('Close');global.fetch=async()=>({ok:true,json:async()=>({ticket:'sample'})});
+      click('Start');await settle();emit({ready:'MLX'});click('Dict');"""
+
+
+@pytest.mark.parametrize("words", [
+    "promptBusy=true;say(10);promptBusy=false;",
+    "promptFiles.pending=true;say(10);promptFiles.pending=false;",
+    "say(10);text('Mine.');pointer(button);sendPrompt();end();submitted.length=0;now+=2000;say(10);",
+    "pointer(button);say(10);",
+    OLDER + "say(10);",
+], ids=["during another send", "while a file is read", "after the send button", "right after a click", "older gateway"])
+def test_dictated_words_stay_with_the_agent_they_were_said_to(words):
+    run("dictation", DICTATION + words + """
+      front='SunnyEuler';quiet();text('Yours.');press();
+      assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],[[],'Yours.',false]);
+      front='QuietCurie';press();
+      assert.deepEqual(submitted,[['QuietCurie','Yours.']]);
+    """)
+
+
+def test_the_sound_of_a_click_is_not_speech_to_an_agent():
+    run("click", DICTATION + """
+      pointer(button);say(5);quiet(5);front='SunnyEuler';now+=2000;say(10);text('Yours.');press();
+      assert.deepEqual(submitted,[['SunnyEuler','Yours.']]);
+    """)
+
+
+def test_a_noise_on_an_older_gateway_does_not_stop_another_draft():
+    """That gateway never says that a sound brought no words."""
+    run("noise", DICTATION + OLDER + """
+      say(10);front='SunnyEuler';promptInput.value='From the history';enter();
+      assert.deepEqual(submitted,[['SunnyEuler','From the history']]);
+    """)
+
+
 def test_each_agent_gets_the_guidance_once():
     run("guidance", """
       const texts=[],send=sendPreparedPrompt;
@@ -461,7 +501,7 @@ TEXT = "emit({generation:generation(),text:'%s'});"
 DICTATED = "%s say(10);" + TEXT
 RETURNED = """click('Talk');emit({tts:'ready',epoch:generation()});%s say();quiet();events=recognize('%s');quiet(5);
       agents[front].running=false;events.forEach(emit);await settle();agents[front].running=true;"""
-DICTATION = """
+MIXED_WORDS = """
       let events;
       const settled=()=>emit({generation:generation(),finished:true}),press=()=>{enter();settled()};
       const choose=(...names)=>{promptRecipients.names=names;promptRecipientRevision++};
@@ -488,7 +528,7 @@ REMOVED = "choose('SunnyEuler');" + DICTATED % (HERE, "Mine.") + "choose();" + D
         "returned from both", "returned after dictation", "after a noise", "after a noise and Enter",
         "after a removed recipient", "after a removed recipient, three agents"])
 def test_words_for_two_agents_wait_for_a_choice(words):
-    run("two agents", DICTATION + words + HERE + """
+    run("two agents", MIXED_WORDS + words + HERE + """
       assert.deepEqual(submitted,[]);
       const both=promptInput.value;
       assert.ok(both.includes('Yours.')&&both.includes('Mine.'),both);
@@ -515,14 +555,14 @@ def test_words_for_two_agents_wait_for_a_choice(words):
 ], ids=["dictated and returned", "returned twice", "noise at the other agent", "more after a noise", "chosen recipient",
         "removed recipient"])
 def test_words_for_one_agent_are_sent_at_once(words):
-    run("one agent", DICTATION + words + HERE + """
+    run("one agent", MIXED_WORDS + words + HERE + """
       const draft=promptInput.value;press();
       assert.deepEqual(submitted,[['SunnyEuler',draft]]);
     """)
 
 
 def test_words_after_a_sent_draft_stay_with_their_agent():
-    run("after a sent draft", DICTATION + DICTATED % (HERE, "Mine.") + "sendPrompt();settled();"
+    run("after a sent draft", MIXED_WORDS + DICTATED % (HERE, "Mine.") + "sendPrompt();settled();"
         + THERE + "say(10);" + HERE + TEXT % "Yours." + """press();
       assert.deepEqual([submitted,promptInput.value,get('promptVoiceRefusal').hidden],
         [[['SunnyEuler','Mine.']],'Yours.',false]);
