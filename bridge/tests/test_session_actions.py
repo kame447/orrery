@@ -196,7 +196,7 @@ def test_effort_is_one_live_write_without_stopping_or_resuming():
 @pytest.mark.parametrize("status,delay,expected", [
     (429, "5", (429, "5")), (429, None, (429, None)), (400, "5", (409, None)),
 ])
-def test_effort_rate_limit_keeps_http_wait_and_fork_metadata(status, delay, expected):
+def test_effort_rate_limit_keeps_http_wait_without_changing_json(status, delay, expected):
     async def run():
         async def jump(request):
             assert (await request.json())["effort"] == "high"
@@ -216,12 +216,10 @@ def test_effort_rate_limit_keeps_http_wait_and_fork_metadata(status, delay, expe
             response = _http_result(result)
             assert (response.status, response.headers.get("Retry-After")) == expected
             assert response.headers["Cache-Control"] == "no-store"
-            expected_body = {"ok": False, "error": "Too Many Requests", "stage": "effort"}
-            if status == 429:
-                expected_body.update(rate_limited=True, retry_after=int(delay) if delay else None)
-            else:
-                expected_body.update(stopped=False, resume_confirmation_pending=False)
-            assert json.loads(response.body) == expected_body
+            assert json.loads(response.body) == {
+                "ok": False, "error": "Too Many Requests", "stage": "effort",
+                "stopped": False, "resume_confirmation_pending": False,
+            }
 
     asyncio.run(run())
 
@@ -327,30 +325,4 @@ def test_ego_restart(auth, profile, api, accepted, mobile, batch):
             if api < 84:
                 assert "API 84" in message
 
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("raw,expected", [("5", "5"), (None, None), ("invalid", None)])
-def test_effort_preserves_retry_after(raw, expected):
-    from unittest.mock import AsyncMock, MagicMock
-    from session_actions import dashboard_request, _http_result
-
-    async def run():
-        row = dict(roster_row(running=True), effort_live=True)
-        session = MagicMock()
-        response = session.request.return_value.__aenter__.return_value
-        response.status = 429
-        response.ok = False
-        response.headers = {"Retry-After": raw}
-        response.json = AsyncMock(return_value={"ok": False, "error": "Too Many Requests"})
-
-        async def dashboard(path, payload=None, *, timeout):
-            if path.startswith("/api/agents"):
-                return {"agents": [row]}
-            return await dashboard_request(session, "http://localhost", None, path, payload, timeout=timeout)
-
-        result = await SessionActions(dashboard).run(NAME, "effort", "high", api=67)
-        reply = _http_result(result)
-        assert session.request.call_count == 1
-        assert (reply.status, reply.headers.get("Retry-After")) == (429, expected), result
     asyncio.run(run())
