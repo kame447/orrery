@@ -592,7 +592,9 @@
       if(images.childElementCount)body.append(images);
       if(urls.length)submissionUrls.set(row,urls);
     }
-    function referenceContent(wireText,displayText=wireText){
+    // Another machine reads the notes in its own conversations; they come beside the message sent with them.
+    function referenceContent(wireText,displayText=wireText,read=null){
+      if(read)return {reference:null,notes:read,body:displayText};
       const sent=root.OrreryDocumentQuote?.parseNotes?.(displayText);
       if(sent)return {reference:null,notes:sent.notes.length?sent:null,body:sent.reply};
       const several=root.OrreryConversationReply?.sections(displayText);
@@ -607,8 +609,8 @@
     }
     const VOICE_TAG=/ \[Voice [a-f0-9]{8} · Reply briefly in spoken language\.(?: Converse mode: reply in 1-3 spoken sentences of plain text with no markdown, lists, symbols, or code, using natural spoken phrasing such as katakana for English terms in Japanese\. Before searching or running tools, say a short phrase like "Let me check\." in the user's language first so the user does not wait in silence\.)?(?: Previous spoken reply was interrupted; treat any unplayed part as unheard\.)?\]$/;
     // Presentation only. Receipt reconciliation and voice matching need the wire text.
-    function humanPresentation(wire,shown){
-      const result=referenceContent(wire,shown);
+    function humanPresentation(wire,shown,read){
+      const result=referenceContent(wire,shown,read);
       const {body,reference}=result;
       const tag=VOICE_TAG.exec(body);
       if(!tag||!tag.index||(!reference&&shown.startsWith('Reference: ')))return result;
@@ -2062,7 +2064,7 @@
     const NOTES_SHOWN=3;
     function appendReferences(row,{reference:single,quotes,notes:sent}){
       if(!quotes&&!sent){row.append(referenceCard(single));return;}
-      const count=sent?.notes.length;
+      const count=sent?.count??sent?.notes.length;
       if(sent)row.append(referenceLine('',count+(count===1?' note · ':' notes · ')+sent.path.split('/').pop()));
       for(const item of quotes||sent.notes.slice(0,NOTES_SHOWN)){
         const card=quotes?referenceCard(item):referenceLine('',item.quote);row.append(card);
@@ -2107,8 +2109,8 @@
       if(human)humanBubble(article);
       const markers=human?splitImageMarkers(event,shownText):{body:shownText,prefix:[],suffix:''};
       const wireBody=event.input_display_text===undefined?markers.body:splitImageMarkers(event).body;
-      const {reference:ref,quotes,notes,body,voice}=human&&!event.truncated
-        ?humanPresentation(wireBody,markers.body):{reference:null,body:markers.body};
+      const {reference:ref,quotes,notes,body,voice}=human&&(event.notes||!event.truncated)
+        ?humanPresentation(wireBody,markers.body,event.notes):{reference:null,body:markers.body};
       let content=article;
       if(ref||notes){
         article.classList.add('conversation-has-reference');

@@ -533,6 +533,27 @@ def test_message_quote_crosses_machines(cockpit,from_peer):
     assert remote==([] if from_peer else [['PeerFixture',expected]])
 
 
+def test_another_machines_conversation_shows_its_notes(cockpit):
+    js,wait,_=prepare(cockpit,[message('local','Ready.')])
+    # That machine has read the notes already: it sends the first three, their count and the message sent with them.
+    sent={**message('many','Document notes: "PeerFixture" | File: "/workspace/docs/plan.md" | Note 1: Quote: "Alpha step."'),'role':'user'}
+    events=[{**sent,'truncated':True,'input_display_text':'','notes':{'file':'plan.md','count':5,'shown':[
+                {'quote':'Alpha step.','note':'Do alpha first.'},{'quote':'Beta step.','note':''},
+                {'quote':'Gamma step.','note':'Do gamma last.'}]}},
+            {**sent,'id':'few','input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
+                {'quote':'Only step.','note':'Do it now.'}]}}]
+    js("window.peerEvents="+json.dumps(events)+""";const original=window.fetch;
+        window.fetch=(url,options)=>String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation')
+          ?Promise.resolve(Response.json({ok:true,events:peerEvents,after:'end'})):original(url,options);
+        openRemoteAgentTab({name:'PeerFixture',program:'codex',running:true,history_binding:'bound'},
+          {slug:'node-b',name:'node-b'});conversationView.open()""")
+    wait("Boolean(document.querySelector('[data-event-id=few]'))")
+    shown=lambda event:js(f"[...document.querySelectorAll('[data-event-id={event}] :is(.conversation-reference-link,"
+                          ".conversation-reference-note,.conversation-reference-body)')].map(n=>n.textContent.trim())")
+    assert shown('many')==['5 notes · plan.md','Alpha step.','Do alpha first.','Beta step.','Gamma step.','Do gamma last.','+2 more','']
+    assert shown('few')==['1 note · plan.md','Only step.','Do it now.','Go ahead.']
+
+
 def test_changed_binding_blocks_same_agent_reply(cockpit):
     js,wait,client=ready(cockpit);stage(js,wait,client)
     js("promptInput.value='Preserve this draft';currentAgents[0].history_session_id='new';packets.length=0;sendPrompt()")

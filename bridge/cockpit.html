@@ -21116,6 +21116,7 @@ const conversationView=(()=>{
         if(ev.step&&typeof ev.step==='object'&&ev.step.image&&typeof ev.step.image==='object'&&!ev.step.image.id&&ev.step.image.ref){
           out.step={...ev.step,image:{...ev.step.image,id:ev.step.image.ref}};
         }
+        if(ev.notes)out.notes={path:ev.notes.file,count:ev.notes.count,notes:ev.notes.shown};
         return out;
       };
       const remoteSource={
