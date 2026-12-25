@@ -817,6 +817,15 @@ def test_an_answer_to_a_question_is_not_a_switch(page):
     assert js("S.length") == 1
 
 
+def test_an_agent_at_its_usage_limit_menu_switches_at_once(page):
+    js, wait = page
+    js("currentAgentNamed(activeSession()).stall_reason_code='usage_limit';act('ask');pick()")
+    assert js("said()").startswith("Next gpt-6.2-sol Last 32 of 41")
+    js("type('Go on');sendPrompt();0")
+    wait("S.length===2")
+    assert js("S[1].message==='Go on'&&said().startsWith('Switching to gpt-6.2-sol')")
+
+
 def test_a_reload_returns_each_message_to_its_own_agent(page):
     js, _ = page
     js("act('work');pick()")
