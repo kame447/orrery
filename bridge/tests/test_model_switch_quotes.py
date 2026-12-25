@@ -39,3 +39,20 @@ def test_notes_on_a_file_stay_until_after_the_switch(page):  # noqa: F811
     js("type('Next step');sendPrompt({fromSendButton:true});0")
     assert js("toastEl.textContent") == "Document notes cannot go with a model switch. Send them after it."
     assert js("S.length===1&&promptInput.value==='Next step'&&readerReply.document.quotes.length===1")
+
+
+@pytest.mark.parametrize("stage", ["reply not over", "switching"])
+@pytest.mark.parametrize("what,said", [("Document notes", NOTE), ("Files", "promptFiles.addPaths(['/fixture/notes.txt'])")],
+                         ids=["notes", "files"])
+def test_notes_or_files_alone_do_not_go_to_the_model_being_left(page, stage, what, said):  # noqa: F811
+    js, wait = page
+    js("window.SENT=[];sendPreparedPrompt=async targets=>{SENT.push(targets.length);return []};act('%s');pick()"
+       % ("work" if stage == "reply not over" else "wait"))
+    wait("said().startsWith('Next gpt-6.2-sol')")
+    if stage == "switching":
+        js("type('First');sendPrompt({fromSendButton:true});0")
+        wait("said().startsWith('Switching to gpt-6.2-sol')")
+    js(said + ";0")
+    js("sendPrompt({fromSendButton:true});0")
+    assert js("toastEl.textContent") == what + " cannot go with a model switch. Send them after it."
+    assert js("[SENT.length,promptBusy,Boolean(readerReply.document?.quotes.length||promptFiles.entries.length)]") == [0, False, True]

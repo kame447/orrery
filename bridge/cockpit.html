@@ -17377,8 +17377,11 @@ function paintSwitchChoice(){
 }
 /* The agent's own model has nothing to switch: an effort alone is not changed here. */
 function ownModelChosen(){
-  const remote=spawnRemoteMode(),model=remote?remoteSpawnModel()?.model:selModel,harness=remote?remoteSpawnRoute()?.id:selHarness;
-  return Boolean(model)&&model===spawnSwitch.model&&harness===spawnSwitch.ownHarness;
+  const remote=spawnRemoteMode()&&remoteSpawnModel(),route=remote&&remoteSpawnRoute(),model=remote?remote.model:selModel;
+  const provider=remote?{id:remote.provider,efforts:route?.efforts}:providerById(selProvider);
+  // Gemini has one ID for each effort of the same model.
+  const name=id=>SpawnPicker.geminiFamily(provider,id)||id;
+  return Boolean(model)&&name(model)===name(spawnSwitch.model)&&SpawnPicker.harnessKey(remote?route?.id:selHarness)===spawnSwitch.ownHarness;
 }
 function switchAgentFamily(agent){
   if(rosterIsLocal(agent))return 'local';
@@ -20077,7 +20080,7 @@ function sendPrompt(opts={}){
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
   const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
-  const switching=!promptRecipients.names.length&&!promptRecipients.hasRemote()&&modelSwitch.holds(activeSession())&&(draft.trim()||bare||modelSwitch.empty(activeSession()));
+  const switching=!promptRecipients.names.length&&!promptRecipients.hasRemote()&&modelSwitch.holds(activeSession())&&(draft.trim()||bare||entries.length||documentNotes||modelSwitch.empty(activeSession()));
   const instant=opts.fromEnter&&!heldPrompt&&!entries.length&&!readerReply?.hasReference&&
     !selectedSteerTarget&&draft.trim()&&!/^[\x2f!$>]/u.test(draft.trim())&&
     promptRecipients.names.length<=1&&!promptRecipients.hasRemote()&&(promptRecipients.names.length||!activeRemoteTab());
