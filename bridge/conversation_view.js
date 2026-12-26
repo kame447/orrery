@@ -2062,20 +2062,38 @@
       return button;
     }
     const NOTES_SHOWN=3;
+    function referencePairs(items,quotes){
+      const rows=[];
+      for(const item of items){
+        const card=quotes?referenceCard(item):referenceLine('',item.quote);rows.push(card);
+        if(!item.note){card.classList.add('conversation-reference-uncommented');continue;}
+        const note=document.createElement('div');note.className='conversation-reference-note conversation-text';
+        if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.note,note);else note.textContent=item.note;
+        rows.push(note);
+      }
+      return rows;
+    }
     function appendReferences(row,{reference:single,quotes,notes:sent}){
       if(!quotes&&!sent){row.append(referenceCard(single));return;}
       const count=sent?.count??sent?.notes.length;
       if(sent)row.append(referenceLine('',count+(count===1?' note · ':' notes · ')+sent.path.split('/').pop()));
-      for(const item of quotes||sent.notes.slice(0,NOTES_SHOWN)){
-        const card=quotes?referenceCard(item):referenceLine('',item.quote);row.append(card);
-        if(!item.note){card.classList.add('conversation-reference-uncommented');continue;}
-        const note=document.createElement('div');note.className='conversation-reference-note conversation-text';
-        if(root.OrreryConversationMarkdown)root.OrreryConversationMarkdown.renderText(item.note,note);else note.textContent=item.note;
-        row.append(note);
+      row.append(...referencePairs(quotes||sent.notes.slice(0,NOTES_SHOWN),quotes));
+      if(!sent||count<=NOTES_SHOWN)return;
+      const label='+'+(count-NOTES_SHOWN)+' more';
+      // Older relays send only the first three notes and the total.
+      if(sent.notes.length!==count){
+        const more=referenceLine('',label);more.classList.add('conversation-reference-uncommented');row.append(more);return;
       }
-      if(count>NOTES_SHOWN){
-        const more=referenceLine('','+'+(count-NOTES_SHOWN)+' more');more.classList.add('conversation-reference-uncommented');row.append(more);
-      }
+      const more=document.createElement('button');more.type='button';more.textContent=label;
+      more.className='conversation-reference-link conversation-reference-uncommented';
+      more.setAttribute('aria-expanded','false');
+      let extra=null;
+      more.addEventListener('click',()=>changeTail(()=>{
+        if(extra){for(const node of extra)node.remove();extra=null;}
+        else{extra=referencePairs(sent.notes.slice(NOTES_SHOWN));more.after(...extra);}
+        more.textContent=extra?'Show less':label;more.setAttribute('aria-expanded',String(!!extra));
+      },false));
+      row.append(more);
     }
     function node(event,{article=document.createElement('article'),live=false}={}){
       article.replaceChildren();article.className='conversation-event';

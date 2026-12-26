@@ -533,6 +533,34 @@ def test_message_quote_crosses_machines(cockpit,from_peer):
     assert remote==([] if from_peer else [['PeerFixture',expected]])
 
 
+def test_document_notes_expand_and_fold_in_place(cockpit):
+    def sent(ident, count):
+        lines = 'Document notes\nFile: "/fixture/guide.md"\n' + ''.join(
+            f'\nNote {n}:\nQuote: "Part {n}"\nInstruction: "Review {n}"\n' for n in range(1, count + 1))
+        wire = 'Read the attached document review notes and follow each instruction in order: ./.orrery-input-files/' + 'b' * 32 + '.txt'
+        return {**message(ident, wire), 'role': 'user', 'input_display_text': lines + '\nReply: "Keep this reply."\n'}
+
+    js, wait, _ = prepare(cockpit, [sent('one', 1), sent('three', 3), sent('many', 20), sent('other', 20)])
+    js("""window.bubble=id=>document.querySelector('[data-event-id='+id+']');
+          window.notesIn=id=>[...bubble(id).querySelectorAll('.conversation-reference-note')].map(n=>n.textContent);
+          window.more=[...bubble('many').querySelectorAll('.conversation-reference-link')].find(n=>n.textContent==='+17 more');
+          more.scrollIntoView({block:'center'});more.focus({preventScroll:true})""")
+    assert js("['one','three','many','other'].map(id=>notesIn(id).length)") == [1, 3, 3, 3]
+    assert not js("['one','three'].some(id=>bubble(id).textContent.includes(' more'))")
+    top = js("more.getBoundingClientRect().top")
+    js("more.click()")
+    assert js("notesIn('many')") == [f'Review {n}' for n in range(1, 21)]
+    assert js("more.tagName==='BUTTON'&&more.type==='button'&&more.getAttribute('aria-expanded')==='true'")
+    assert js("bubble('many').querySelector('.conversation-reference-body').textContent") == 'Keep this reply.'
+    assert js("notesIn('other').length") == 3
+    wait("bubble('many').closest('.conversation-panel').dataset.conversationLayout==='settled'")
+    assert js("more.getBoundingClientRect().top") == pytest.approx(top, abs=2)
+    js("more.click()")
+    assert js("notesIn('many')") == ['Review 1', 'Review 2', 'Review 3']
+    assert js("document.activeElement===more&&more.textContent==='+17 more'&&more.getAttribute('aria-expanded')==='false'")
+    assert js("more.getBoundingClientRect().top") == pytest.approx(top, abs=2)
+
+
 def test_another_machines_conversation_shows_its_notes(cockpit):
     js,wait,_=prepare(cockpit,[message('local','Ready.')])
     # That machine has read the notes already: it sends the first three, their count and the message sent with them.
@@ -542,6 +570,8 @@ def test_another_machines_conversation_shows_its_notes(cockpit):
                 {'quote':'Gamma step.','note':'Do gamma last.'}]}},
             {**sent,'id':'few','input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
                 {'quote':'Only step.','note':'Do it now.'}]}}]
+    events.append({**events[0], 'id': 'complete', 'more_notes': [
+        {'quote': 'Delta step.', 'note': 'Inspect it.'}, {'quote': 'Final step.', 'note': ''}]})
     js("window.peerEvents="+json.dumps(events)+""";const original=window.fetch;
         window.fetch=(url,options)=>String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation')
           ?Promise.resolve(Response.json({ok:true,events:peerEvents,after:'end'})):original(url,options);
@@ -552,6 +582,11 @@ def test_another_machines_conversation_shows_its_notes(cockpit):
                           ".conversation-reference-note,.conversation-reference-body)')].map(n=>n.textContent.trim())")
     assert shown('many')==['5 notes · plan.md','Alpha step.','Do alpha first.','Beta step.','Gamma step.','Do gamma last.','+2 more','']
     assert shown('few')==['1 note · plan.md','Only step.','Do it now.','Go ahead.']
+    assert not js("document.querySelector('[data-event-id=many] button.conversation-reference-link')")
+    js("[...document.querySelectorAll('[data-event-id=complete] .conversation-reference-link')].at(-1).click()")
+    assert shown('complete')[-4:] == ['Delta step.', 'Inspect it.', 'Final step.', '']
+    js("document.querySelector('[data-event-id=complete] button.conversation-reference-link').click()")
+    assert shown('complete') == shown('many')
 
 
 def test_changed_binding_blocks_same_agent_reply(cockpit):
