@@ -348,7 +348,8 @@ assert.equal(pendingEl.children.length, 0);
 """)
 
 
-def test_antigravity_mail_followed_by_two_queued_prompts_clears_both_receipts(tmp_path):
+@pytest.mark.parametrize("more_mail", [False, True])
+def test_antigravity_mail_followed_by_two_queued_prompts_clears_both_receipts(tmp_path, more_mail):
     from test_conversation_antigravity import SID, STAMP, line, page, step
 
     path = tmp_path / "antigravity-cli/brain" / SID / ".system_generated/logs/transcript.jsonl"
@@ -356,10 +357,16 @@ def test_antigravity_mail_followed_by_two_queued_prompts_clears_both_receipts(tm
     request = ("ORRERY Mail notification: message #42 from Fixture [normal]: Palette. "
                "Body (complete; no inbox fetch needed): Blue ⏎ Green\n"
                "This is the first message\nThis is the follow-up")
+    if more_mail:
+        request = ("ORRERY Mail notification: message #41 from Fixture [normal]: Grid. "
+                   "Body (complete; no inbox fetch needed): Table\n" + request +
+                   "\nORRERY Mail notification: message #43 from Fixture [normal]: Legend. "
+                   "Body (complete; no inbox fetch needed): Square")
     path.write_bytes(line(step(4, "USER_INPUT", "USER_EXPLICIT", f"<USER_REQUEST>\n{request}\n</USER_REQUEST>")))
     delivered = page(dict(name="Fixture", program="agy", history_binding="bound",
                           history_session_id=SID, history_receipt_ts=STAMP, transcript_path=str(path)))
-    run_reader(LOAD_FIXTURE + f"const delivered = {json.dumps(delivered)}, sid = {json.dumps(SID)};" + r"""
+    run_reader(LOAD_FIXTURE + f"const delivered = {json.dumps(delivered)}, sid = {json.dumps(SID)}, "
+               f"moreMail = {json.dumps(more_mail)};" + r"""
 (async () => {
   const target = {name: 'Fixture', program: 'agy', terminalPaneId: '%5', history_session_id: sid};
   getContext = () => target;
@@ -386,7 +393,8 @@ def test_antigravity_mail_followed_by_two_queued_prompts_clears_both_receipts(tm
   advance(61000);
   await loadPage('newer');
   assert.deepEqual(ids(), []);
-  assert.deepEqual(Array.from(timeline.children, row => row.textContent), ['Palette', combined]);
+  const expected = moreMail ? ['Grid', 'Palette', combined, 'Legend'] : ['Palette', combined];
+  assert.deepEqual(Array.from(timeline.children, row => row.textContent), expected);
 })();
 """)
 
