@@ -369,8 +369,11 @@
   const voicePlace=()=>({session:activeSession(),revision:promptRecipientRevision});
   function claimDraft(){
     if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
-    if(live?.speechPlace)live.speechPlace=voicePlace();
-    if(live?.heardAt)live.heardAt=voicePlace();
+    for(const sentence of live?.said??[]){
+      sentence.place=voicePlace();
+      sentence.near=null;
+    }
+    if(live?.part)live.part=voicePlace();
     showRefusal(false);
   }
   // Words said to different agents can meet in one editor. No pane is right for
@@ -381,7 +384,10 @@
     promptRecipients.names.length&&prior||place;
   // Where the words were said, when Enter would now take them somewhere else.
   function strayPlace(){
-    const place=(promptInput.value&&promptInput.spokenDraft)||live?.speechPlace;
+    // A typed draft can wait for the gateway to rule out key noise. Any words
+    // that come back for another pane cancel the pending send in deliver().
+    const place=promptInput.value?promptInput.spokenDraft:
+      live?.finish&&placeOf(live.said.filter(sentence=>sentence.speech));
     return place&&place.revision===promptRecipientRevision&&place.session!==activeSession()&&place;
   }
   // Stays until the draft is sent, edited or clicked: a toast would be gone
@@ -415,14 +421,14 @@
     const session=live;
     if(session?.held)return true;
     if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    if(opts.fromEnter&&strayPlace()){
+    if((opts.fromEnter||canHold(session))&&strayPlace()){
       showRefusal(true);
       return true;
     }
     showRefusal(false);
     if(!canHold(session))return false;
     session.held={opts,place:draftPlace(),recipient:voicePlace(),draft:promptInput.value,timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
-    session.ws.send('finish');
+    askFinish(session);
     display('Finishing');
     return true;
   }
@@ -449,7 +455,16 @@
   function finished(session){
     dropEdited(session);
     session.unsettled=false;
-    session.speechPlace=session.heardAt=null;
+    // With marks, each text and "hearing" tell what is still to come.
+    if(!marksPanes(session)){
+      session.said=session.said.filter(({quiet})=>quiet<Infinity);
+      // A peer that answered our finish knows marks. If a sentence has already
+      // begun, this mark can still reach its next voiced frame.
+      if(session.checkMarks){
+        session.finishes=true;
+        if(session.said.length)session.ws.send('mark:'+session.mark);
+      }
+    }
     session.sounds=0;
     const held=takeHeld(session);
     if(!held)return;
@@ -468,30 +483,102 @@
     });
   }
 
-  // Words belong to the pane they were said at. The sound of typing, or of a
-  // click, is not speech.
-  let used=-Infinity,voiced=0,soundAt=-Infinity;
+  // Keep each sentence with the pane its words were said at, however late they arrive.
+  let used=-Infinity,voiced=0,sounding=0;
+  // The local gateway knows marks if it knows "finish". One on another machine may
+  // not, and it ends the connection at a message that it does not know.
+  const marksPanes=session=>session.finish&&(!session.machine||session.finishes);
+  const SILENCE=new ArrayBuffer(641);
   function speechHeard(session,sound){
-    // Which pane was in view is remembered from the first sound, even one
-    // discounted below as typing: a short word right after a key is speech too.
-    session.run=sound?(session.run??0)+1:0;
-    if(session.run>=3&&dictates(session))session.heardAt=together(session.heardAt,voicePlace());
+    sounding=sound?sounding+1:0;
     voiced=sound&&performance.now()-used>1000?voiced+1:0;
-    if(voiced<3)return;
-    const now=performance.now(),rested=now-soundAt>HOLD_MS;
-    soundAt=now;
-    if(!session.held&&dictates(session)){
-      // Keep the original destination even if focus changes before transcription.
-      // Beside earlier words, a sound that brought none within the wait was a noise.
-      if(rested&&promptInput.value&&promptInput.spokenDraft)session.speechPlace=null;
-      session.speechPlace=together(session.speechPlace,voicePlace());
+    if(!sendNow||session.talk||session.target)return;
+    let sentence=session.said.at(-1),near=null;
+    if(!sound){if(sentence)sentence.quiet++;return;}
+    const place=voicePlace(),last=session.part;
+    const here=last&&last.session===place.session&&last.revision===place.revision;
+    if(!here&&sentence?.quiet<75){
+      // End the old audio before the new sound. A key or click needs one quiet frame
+      // (the release can follow closely), speech needs five. Pad through GRACE so the
+      // gateway cannot rejoin unfinished words. Even clicks occupy its eight-turn
+      // queue until the earlier words are recognized, with or without marks.
+      const speech=sentence.burst>=6;
+      if(sentence.quiet>=(speech?5:1)&&(session.said.length<6||sentence.quiet>=50)){
+        if(speech&&sentence.quiet<15)near=sentence;
+        for(;sentence.quiet<75;sentence.quiet++){
+          session.ws.send(SILENCE);
+          session.filled+=SILENCE.byteLength;
+        }
+        // The switch itself may have made this sound. A mark sent after it fell
+        // quiet cannot identify its words, so keep its pane as a possible destination.
+        if(sentence.markedAtStart&&sentence.heard===used)sentence.heard=false;
+      }
     }
+    // 50 quiet frames end a sentence (END in voice_gateway.py).
+    if(!(sentence?.quiet<50)){
+      const markedAtStart=marksPanes(session);
+      if(!here||!sentence||sentence.place.session!==place.session){
+        session.mark++;
+        if(markedAtStart)session.ws.send('mark:'+session.mark);
+      }
+      session.said.push(sentence={place,mark:session.mark,markedAtStart,frames:0,near});
+    }else if(!here){
+      // No cut. Keep a single mark so a change of pane cannot relabel earlier audio.
+      sentence.place=together(sentence.place,place);
+    }
+    session.part=place;
+    sentence.burst=sentence.quiet<5?sentence.burst+1:1;
+    if(sentence.quiet>=5)sentence.near=null;
+    // Speech less than 0.3 s apart can be one utterance even across a cut.
+    // A short release of the mouse button alone does not join the two.
+    if(sentence.near&&(sentence.burst>=6||sounding>=5)){
+      const first=sentence.near;
+      sentence.place=first.place=together(first.place,sentence.place);
+      // The first words may already be in the editor. Only update that same draft.
+      if(first.draft&&first.draft===promptInput.spokenDraft){
+        promptInput.spokenDraft=together(first.draft,sentence.place);
+        if(refused)showRefusal(true);
+      }
+      sentence.near=null;
+    }
+    sentence.frames++;sentence.quiet=0;
+    if(voiced>2||sounding>5)sentence.speech=true;
+    // The recognizer drops a sentence of clicks alone (click in voice_profiles.py).
+    if(sentence.speech||sentence.frames>=12)sentence.heard=true;
+    else if(sounding>=5)sentence.heard||=used;
+  }
+  const placeOf=sentences=>sentences.reduce((place,sentence)=>together(place,sentence.place),null);
+  // The gateway ends every sentence here.
+  function askFinish(session){
+    for(const sentence of session.said)sentence.quiet=Infinity;
+    session.checkMarks=session.machine&&session.finish&&!session.talk&&!session.target;
+    session.ws.send('finish');
+  }
+  // Where the words of a text were said: at every pane that its sentence can have words for.
+  function takeSaid(session,mark){
+    const {said}=session,marked=mark!==undefined&&marksPanes(session);
+    let from=said.filter(marked?sentence=>sentence.mark===mark:sentence=>sentence.heard);
+    if(!from.length){
+      // No sound at any agent since Dictation began: nothing speaks against the one in front.
+      if(!marked&&!session.part&&!session.machine)return null;
+      // Nobody can tell whose words these are.
+      if(marked||!said.length)return {session:undefined,revision:promptRecipientRevision};
+      from=[...said];
+    }
+    // A gateway without marks can only return a sentence that has ended. With a
+    // missing mark, even the latest sound may belong to the text.
+    if(!marksPanes(session)&&from.length>1&&from.at(-1).quiet<50)from.pop();
+    // Earlier sentences may have brought no words. Consume only the first possible one.
+    said.splice(0,said.indexOf(from[0])+1);
+    return placeOf(from);
   }
 
   function boundary(session,event,captured=false){
     dropHeld(session,'Voice mode changed');
     session.unsettled=false;
-    session.speechPlace=session.heardAt=null;
+    session.said=[];
+    session.part=null;
+    session.checkMarks=false;
     session.sounds=0;
     const generation=++session.generation;
     // The gateway forgets unfinished speech here.
@@ -1402,20 +1489,25 @@
     session.reader??=new OrreryConversationSource.Source();
   }
 
-  async function deliver(session,text){
+  async function deliver(session,text,mark){
     if(!valid(session))return;
     if(!session.target){
       dropEdited(session);
+      // Words said at another pane do not go with the draft that waits to be sent.
+      const place=sendNow&&(takeSaid(session,mark)||session.held?.recipient||voicePlace());
+      const moved=apart(session.held?.recipient,place);
+      if(moved)takeHeld(session);
       const draft=promptInput.value;
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
       promptInput.value=draft+(space?' ':'')+text;
-      if(session.held)session.held.draft=promptInput.value;
+      if(sendNow)promptInput.spokenDraft=together(draft&&promptInput.spokenDraft,session.held?.recipient||place);
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-      // Words said at another pane do not go with the draft that waits to be sent.
-      const said=session.speechPlace||session.heardAt,moved=apart(session.held?.recipient,said);
-      if(moved)takeHeld(session);
-      if(sendNow)promptInput.spokenDraft=together(draft&&promptInput.spokenDraft,session.held?.recipient||said||voicePlace());
-      session.speechPlace=session.heardAt=null;
+      if(refused)showRefusal(true);
+      // We may still be distinguishing speech from the release of a click.
+      const first=sendNow&&session.said.at(-1)?.near;
+      if(first&&first.place.session===place.session&&(mark===undefined||first.mark===mark))
+        first.draft=promptInput.spokenDraft;
+      if(session.held)session.held.draft=promptInput.value;
       if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
@@ -1620,7 +1712,7 @@
   }
 
   async function begin(cpu=false){
-    const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,sounds:0,levels:new Float32Array(22)};
+    const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,sounds:0,said:[],mark:0,filled:0,levels:new Float32Array(22)};
     start.setAttribute('aria-pressed','true');
     describe(start,'Close voice');
     wave.getContext('2d').clearRect(0,0,wave.width,wave.height);
@@ -1754,11 +1846,13 @@
             session.follow.hearing=event.hearing;
             pumpReplies(session);
           }
+          // Nothing that was heard is on its way any more.
+          else if(event.hearing===null)session.said=session.said.filter(({quiet})=>quiet<50);
           else if(event.finished)finished(session);
           else if(event.too_long)dropHeld(session,'Too long'),display('Listening','Too long. Please repeat in shorter phrases.');
           else if(event.text&&session.follow)followText(session,event);
           else if(event.text&&session.talk&&(promptFiles.choosing||event.mark===ASIDE_MARK))keepDraft(session.target?.session,event.text,paneOf(session));
-          else if(event.text)void deliver(session,event.text);
+          else if(event.text)void deliver(session,event.text,event.mark);
         }
       };
       node.port.onmessage=({data})=>{
@@ -1780,7 +1874,9 @@
           return;
         }
         if(session.speech)return;
-        if(ws.bufferedAmount>64000){unavailable('Audio connection stalled');return;}
+        // A burst of added silence is not a backlog from the microphone.
+        session.filled=Math.min(session.filled,ws.bufferedAmount);
+        if(ws.bufferedAmount>64000+session.filled){unavailable('Audio connection stalled');return;}
         if(data.preRoll){
           if(!session.confirming)return;
           session.confirming=false;
