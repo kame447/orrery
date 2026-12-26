@@ -1,8 +1,12 @@
-"""Regression for #622: a native clipped Antigravity draft is not a failed paste."""
+"""An Antigravity draft that scrolls inside its editor (orrery#622).
 
+At 80x24, Antigravity 1.5.28 keeps a long draft in a 12-row viewport and
+draws ``↑ N more lines`` in place of its first row. These frames follow a
+capture of that editor; the hidden rows are what the text wraps to above it.
+"""
 import os
-from pathlib import Path
 import shlex
+from dataclasses import replace
 
 import pytest
 
@@ -10,223 +14,329 @@ import control_server as control
 import pane_submission as submission
 
 
-RULE = '\x1b[90m' + '─' * 80 + '\x1b[39m'
-PROMPT = '\x1b[94m>\x1b[39m '
-FOOTER = 'plan · Gemini 4 Neon · high'
+RULE = '\x1b[90m' + '─' * 80
+FOOTER = '\x1b[39m' + ' ' * 51 + '\x1b[33mauto\x1b[2m\x1b[39m · Fixture · medium'
+HEAD = ['', ' ┃ fixture conversation', '', '', '', '', '', '']
+PLACEHOLDER = '\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m'
+# One short line and nine lines of 39-76 wide characters: 1 + 9 * 2 = 19 rows.
+# Antigravity fits 38 wide characters (76 of its 77 cells) on a row.
+LINES = ['【試験の依頼】', *(
+    f'{number}行目：コックピットから送った複数行の日本語の依頼が、入力欄の中で隠れても確かめて送られることを試す文です。'
+    for number in '一二三四五六七八九')]
+TEXT = '\n'.join(LINES)
+ROWS = [row for line in LINES for row in (line[:38], line[38:]) if row]
 
 
-def screen(rows, cursor, *, generation=1, process=200, width=80, height=24,
-           start=None, changed=None, busy=False, bracketed=1):
-    """Model the measured 1.5.28 viewport: 12 visual rows plus scroll markers."""
-    total = len(rows)
-    start = max(0, min(cursor, total-12)) if start is None else start
-    end = min(total, start+12)
-    shown = list(rows[start:end])
-    if changed is not None:
-        index, value = changed
-        if start <= index < end:
-            shown[index-start] = value
-    if not shown:
-        shown = ['']
-    if start:
-        content = [PROMPT + f'\x1b[90m↑ {start} more lines\x1b[39m',
-                   *['  ' + row for row in shown]]
-    else:
-        content = [PROMPT + shown[0], *['  ' + row for row in shown[1:]]]
-    if end < total:
-        content.append(f'  \x1b[90m↓ {total-end} more lines\x1b[39m')
-    lines = [*(['⠁ Working…'] if busy else []), RULE, *content, RULE, FOOTER]
-    lines += [''] * (height-len(lines))
-    y = int(busy)+1+bool(start)+cursor-start
-    x = 2 + submission._row_width(shown[cursor-start])
-    state = f'{generation}:100:%1:$1:@1:{process}:{y}:{x}:{width}:{height}:0:0:0'
-    meta = f'/tmp/fixture.sock\t100\t%1\t{process}\t{y}\t0\t{x}\t{bracketed}\tagy\t0\t{state}'
-    return meta, lines
+def meta(y, x, *, width=80, state=True):
+    fields = ['/tmp/fixture.sock', '100', '%1', '200', str(y), '0', str(x), '1', 'agy']
+    if state:
+        fields += ['0', f'10:100:%1:$1:@1:200:{y}:{x}:{width}:24:0:0:0']
+    return '\t'.join(fields)
 
 
-def parse(meta, rows):
-    return submission.agy_draft_page(submission.frame(meta, rows, '%1'), rows)
+def scrolled(rows=ROWS, *, hidden=None, column=None, width=80, state=True):
+    shown = rows[-12:]
+    hidden = len(rows) - len(shown) if hidden is None else hidden
+    lines = [*HEAD, RULE, f'\x1b[94m>\x1b[39m \x1b[90m↑ {hidden} more lines\x1b[39m',
+             *('  ' + row for row in shown), RULE, FOOTER]
+    y = len(HEAD) + 1 + len(shown)
+    x = 2 + submission._row_width(shown[-1]) if column is None else column
+    return {'meta': meta(y, x, width=width, state=state), 'lines': lines}
 
 
-def rows_for(n):
-    return [f'検証用の日本語文章 {i:02d}' for i in range(n)]
+EMPTY = {'meta': meta(len(HEAD) + 1, 2), 'lines': [*HEAD, RULE, PLACEHOLDER, RULE, FOOTER]}
+DRAFT = scrolled()
 
 
-@pytest.mark.parametrize('n', [19, 33, 100])
-def test_all_pages_match_with_overlapping_rows(n):
-    rows = rows_for(n)
-    bottom = parse(*screen(rows, n-1))
-    assert bottom.at_end and bottom.above
-    proof = submission.AgyDraftProof(bottom, '\n'.join(rows))
-    assert proof.add(bottom)
-    while action := proof.next_move():
-        key, count, target = action
-        assert key in ('Up', 'C-Home') and (count is None or count > 0)
-        page = parse(*screen(rows, target))
-        assert proof.add(page)
-    assert proof.complete()
-    assert proof.add(bottom)
+def view(stage):
+    return submission.frame(stage['meta'], stage['lines'], '%1')
 
 
-def test_only_suffix_is_not_a_proof():
-    rows = rows_for(19)
-    bottom = parse(*screen(rows, 18))
-    proof = submission.AgyDraftProof(bottom, '\n'.join(rows))
-    assert proof.add(bottom)
-    assert not proof.complete()
-    changed = parse(*screen(rows, 0, changed=(0, '変更済みの先頭行')))
-    assert proof.add(changed)
-    assert not proof.complete()
+def test_the_fixture_matches_the_reported_editor():
+    assert all(38 < len(line) <= 76 for line in LINES[1:]) and len(ROWS) == 19
+    observed = view(DRAFT)
+    assert DRAFT['lines'][len(HEAD) + 1].endswith('↑ 7 more lines\x1b[39m') and len(DRAFT['lines']) == 24
+    assert (observed.editor, observed.scrolled, observed.draft_continues) == ('agy', True, False)
+    assert not (observed.waiting or observed.selected or observed.running or observed.redrawing)
+    assert observed.bracketed
 
 
-def test_visible_interior_whitespace_edit_is_not_a_proof():
-    rows = rows_for(19)
-    bottom = parse(*screen(rows, 18))
-    proof = submission.AgyDraftProof(bottom, '\n'.join(rows))
-    assert proof.add(bottom)
-    changed = rows[0].replace(' ', '  ')
-    assert proof.add(parse(*screen(rows, 0, changed=(0, changed))))
-    assert not proof.complete()
+def test_an_operator_prompt_is_confirmed_in_a_scrolled_editor():
+    assert submission.ready(view(DRAFT), TEXT, operator=True)
 
 
-def test_changed_overlap_is_not_a_proof():
-    rows = rows_for(19)
-    bottom = parse(*screen(rows, 18))
-    proof = submission.AgyDraftProof(bottom, '\n'.join(rows))
-    assert proof.add(bottom)
-    assert not proof.add(parse(*screen(rows, 0, changed=(8, '変更された重複行'))))
+@pytest.mark.parametrize('case', [
+    'hidden-line-added', 'hidden-count-changed', 'last-row-changed', 'caret-before-end',
+    'watcher', 'width-unknown', 'other-width', 'short-tail',
+])
+def test_a_scrolled_draft_that_is_not_the_text_is_refused(case):
+    stage, text, operator = DRAFT, TEXT, True
+    if case == 'hidden-line-added':
+        text = '追加の行\n' + TEXT
+    elif case == 'hidden-count-changed':
+        stage = scrolled(hidden=8)
+    elif case == 'last-row-changed':
+        stage = scrolled([*ROWS[:-1], ROWS[-1][:-1] + '？'])
+    elif case == 'caret-before-end':
+        stage = scrolled(column=2 + submission._row_width(ROWS[-1]) - 2)
+    elif case == 'watcher':
+        operator = False
+    elif case == 'width-unknown':
+        stage = scrolled(state=False)
+    elif case == 'other-width':
+        # In a wider pane each of these lines would take one row.
+        stage = scrolled(width=140)
+        assert submission.agy_draft_rows(text, 137) == 10
+    elif case == 'short-tail':
+        # The visible rows must carry enough of the text to identify it.
+        text = 'x' * 600 + '\n' * 12 + 'end'
+        stage = scrolled(['x' * 77] * 7 + ['x' * 61] + [''] * 11 + ['end'])
+        assert submission.agy_draft_rows(text, 77) == 20
+    observed = view(stage)
+    assert observed.scrolled and observed.editor == 'agy'
+    assert not submission.ready(observed, text, operator=operator)
 
 
-@pytest.mark.parametrize('fault', ['no-generation', 'busy', 'paste-off', 'unframed', 'fake-marker', 'oversize'])
-def test_page_requires_native_idle_frame(fault):
-    rows = rows_for(200 if fault == 'oversize' else 19)
-    meta, lines = screen(rows, len(rows)-1, busy=fault == 'busy', bracketed=0 if fault == 'paste-off' else 1)
-    if fault == 'no-generation':
-        meta = meta.replace('\t1:100:', '\t:100:')
-    if fault == 'unframed':
-        lines[0] = 'not a rule'
-    if fault == 'fake-marker':
-        lines[1] = PROMPT + f'↑ {len(rows)-12} more lines'
-        assert not parse(meta, lines) or not parse(meta, lines).above
-    else:
-        assert parse(meta, lines) is None
+def test_a_mail_notice_still_uses_its_own_comparison():
+    notice = 'ORRERY Mail notification: message #1 from Fixture: ' + TEXT
+    observed = view(DRAFT)
+    assert submission.same_notice(observed, notice)
+    assert submission.ready(observed, notice)
+    # A notice never borrows the operator rule: its own tail check decides.
+    observed = replace(observed, draft=observed.draft + 'x')
+    assert not submission.ready(observed, notice)
+
+
+@pytest.mark.parametrize('text,width,rows', [
+    ('a' * 300, 77, 4),
+    (' '.join(f'word{index:02}' for index in range(60)), 77, 6),
+    # A word that ends on the last cell moves down when a space follows it.
+    (' '.join(['alpha'] * 40), 77, 4),
+    ('See https://example.com/' + 'x' * 120 + '/path?q=1 for details. ' + ' '.join(['beta'] * 30), 77, 6),
+    ('tab\there and\tthere ' + ' '.join(['gamma'] * 30), 77, 3),
+    ('b' * 250, 97, 3),
+    ('Intro\n\n  - item\n\nend', 77, 5),
+    (TEXT, 77, 19),
+])
+def test_antigravity_rows_follow_the_measured_wrapping(text, width, rows):
+    assert submission.agy_draft_rows(text, width) == rows
+
+
+def test_unknown_controls_do_not_get_a_row_count():
+    assert submission.agy_draft_rows('one\rtwo', 77) is None
+    assert submission.agy_draft_rows('one\x1btwo', 77) is None
+
+
+class FakeTmux:
+    """Answer the composer's tmux commands from the current editor frame."""
+
+    before_key = None
+
+    def __init__(self, bridge, stage, *, enter='clear'):
+        self.bridge = bridge
+        self.stage = stage
+        self.enter = enter
+        self.commands = []
+
+    async def write(self, data, *, before_first=None):
+        args = shlex.split(data.decode())
+        if args[0] == 'if-shell' and self.before_key:
+            self.before_key()
+        if before_first is not None:
+            before_first()
+        rows = []
+        if args[0] == 'display-message':
+            rows = [self.stage['meta']]
+        elif args[0] == 'capture-pane':
+            rows = self.stage['lines']
+        elif args[0] == 'paste-buffer':
+            self.stage = DRAFT
+        elif args[0] == 'if-shell':
+            key = shlex.split(args[5])[-1]
+            args = [*args[:5], f'key:{key}']
+            if self.enter == 'refuse':
+                rows = [submission.KEY_REFUSED]
+            elif self.enter == 'clear':
+                self.stage = EMPTY
+        elif args[0] == 'delete-buffer':
+            self.commands.append(args[0])
+            self.bridge._pending_blocks.popleft()
+            return
+        else:
+            assert args[0] == 'load-buffer'
+        self.commands.append(args[-1] if args[0] == 'if-shell' else args[0])
+        for response in ([[], rows] if args[0] == 'if-shell' else [rows]):
+            pending = self.bridge._pending_blocks.popleft()
+            self.bridge._bounded_blocks.pop(pending)
+            pending.set_result(control.CommandResult(
+                ok=True, lines=response, revision=self.bridge._approval_generation('%1')))
+
+    def writes(self):
+        return [command for command in self.commands
+                if command in ('load-buffer', 'paste-buffer') or command.startswith('key:')]
+
+
+@pytest.fixture
+def composer(monkeypatch, tmp_path):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    lock = tmp_path / 'input-lock'
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .003)
+    monkeypatch.setattr(submission, 'TIMEOUT', .6)
+
+    async def send(stage, text=TEXT, *, enter='clear'):
+        tmux = FakeTmux(bridge, stage, enter=enter)
+        monkeypatch.setattr(bridge, '_write_master', tmux.write)
+        diagnostics = {}
+        result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
+        return result, diagnostics, tmux
+
+    send.lock = lock
+    return send
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('fault', [None, 'hidden-edit', 'overlap-edit', 'target-change',
-                                   'resize', 'navigation-refused', 'enter-refused', 'restored-edit',
-                                   'existing-draft', 'no-generation', 'resume', 'resume-hidden-edit', 'resume-wrong-digest'])
-async def test_host_verifies_full_scrolled_draft_before_one_enter(monkeypatch, tmp_path, fault):
-    rows = rows_for(33)
-    text = '\n'.join(rows)
-    bridge = control.TmuxControlBridge(control.ControlConfig(
-        '127.0.0.1', 0, 'Fixture', 'tmux', history_dir=tmp_path))
-    bridge.master_fd = 100
-    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
-    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
-    lock=tmp_path/'input-lock'
-    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600))
-    monkeypatch.setattr(submission, 'POLL', .002)
-    monkeypatch.setattr(submission, 'REDRAW_GRACE', .03)
-    monkeypatch.setattr(submission, 'TIMEOUT', .12)
-    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .001)
-    resuming = fault in ('resume', 'resume-hidden-edit', 'resume-wrong-digest')
-    stage = 'existing' if fault == 'existing-draft' or resuming else 'empty'
-    cursor = len(rows)-1
-    generation = 1
-    moved = False
-    restored = False
-    keys = []
-    pastes = 0
-    enter_effects = 0
+async def test_the_cockpit_sends_a_prompt_that_scrolls_the_editor(composer):
+    result, diagnostics, tmux = await composer(EMPTY)
+    assert (result, diagnostics) == ('accepted', {})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert composer.lock.read_bytes() == b''
 
-    def current():
-        if stage in ('empty', 'accepted'):
-            return screen([''], 0, generation=generation)
-        if stage == 'existing' and not resuming:
-            return screen(rows, cursor, generation=generation)
-        change = None
-        if moved and not restored:
-            if fault in ('hidden-edit','resume-hidden-edit'):
-                change = (0, '異なる先頭行')
-            elif fault == 'overlap-edit':
-                change = (21, '異なる重複行')
-        if restored and fault == 'restored-edit':
-            change = (len(rows)-1, '異なる末尾行')
-        meta, lines = screen(rows, cursor, generation=generation,
-                             process=201 if moved and fault == 'target-change' else 200,
-                             width=81 if moved and fault == 'resize' else 80,
-                             changed=change)
-        if fault == 'no-generation':
-            meta = meta.replace(f'\t{generation}:100:', '\t:100:')
-        return meta, lines
 
-    async def write(data, *, before_first=None):
-        nonlocal stage, cursor, generation, moved, restored, pastes, enter_effects
-        if before_first is not None:
-            before_first()
-        args = shlex.split(data.decode())
-        meta, lines = current()
-        output = []
-        if args[0] == 'display-message':
-            output = [meta]
-        elif args[0] == 'capture-pane':
-            output = lines
-        elif args[0] == 'load-buffer':
-            assert Path(args[-1]).read_text() == text
-        elif args[0] == 'paste-buffer':
-            pastes += 1
-            generation += 1
-            stage = 'pasted'
-        elif args[0] == 'if-shell':
-            command = shlex.split(args[5])
-            key = command[-1]
-            keys.append(key)
-            if key == 'C-m':
-                if fault == 'enter-refused':
-                    output = [submission.KEY_REFUSED]
-                else:
-                    enter_effects += 1
-                    generation += 1
-                    stage = 'accepted'
-            elif fault == 'navigation-refused':
-                output = [submission.KEY_REFUSED]
-            else:
-                generation += 1
-                moved = True
-                if key == 'Up':
-                    cursor -= int(command[command.index('-N')+1])
-                elif key == 'C-Home':
-                    cursor = 0
-                elif key == 'C-End':
-                    cursor = len(rows)-1
-                    restored = True
-                else:
-                    pytest.fail(f'unexpected key: {key}')
-        elif args[0] != 'delete-buffer':
-            pytest.fail(f'unexpected command: {args[0]}')
-        for part in ([[], output] if args[0] == 'if-shell' else [output]):
-            pending = bridge._pending_blocks.popleft()
-            bridge._bounded_blocks.pop(pending, None)
-            if pending is not None:
-                pending.set_result(control.CommandResult(
-                    ok=True, lines=part, revision=bridge._approval_generation('%1')))
+@pytest.mark.parametrize('hidden_edit', [False, True])
+@pytest.mark.asyncio
+async def test_a_stopped_scrolled_send_cannot_resume_over_hidden_rows(composer, hidden_edit):
+    result, diagnostics, tmux = await composer(EMPTY, enter='refuse')
+    assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert composer.lock.read_bytes() == submission.operator_paste_digest(view(DRAFT), TEXT)
 
-    if resuming:
-        meta, lines = current()
-        previous = submission.frame(meta, lines, '%1')
-        lock.write_bytes(submission.operator_paste_digest(previous, text + ('x' if fault=='resume-wrong-digest' else '')))
-    monkeypatch.setattr(bridge, '_write_master', write)
-    diagnostics = {}
-    result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
-    if fault in (None, 'resume'):
-        assert result == 'accepted', diagnostics
-        assert keys == ['Up', 'Up', 'C-Home', 'C-End', 'C-m']
-        assert pastes == (0 if resuming else 1)
-        assert enter_effects == 1
-        assert lock.read_bytes() == b''
+    stage = DRAFT
+    if hidden_edit:
+        # Only the terminal draft changes. Its visible suffix and row count still match.
+        first = ROWS[0].replace('依頼', '変更')
+        assert first != ROWS[0] and submission._row_width(first) == submission._row_width(ROWS[0])
+        stage = scrolled([first, *ROWS[1:]])
+        stage['meta'] = stage['meta'].replace('\t10:', '\t11:')
+        assert stage['lines'] == DRAFT['lines'] and view(stage).key_state != view(DRAFT).key_state
+    assert submission.ready(view(stage), TEXT, operator=True)
+
+    result, diagnostics, tmux = await composer(stage, TEXT)
+    assert (result, diagnostics.get('reason')) == ('refused', 'editor-not-empty')
+    assert tmux.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_visible_send_resumes_with_enter_only(composer, monkeypatch):
+    text = 'Count the blue tiles.'
+    monkeypatch.setitem(DRAFT, 'meta', meta(len(HEAD) + 1, len(text) + 2))
+    monkeypatch.setitem(DRAFT, 'lines', [*HEAD, RULE, '> ' + text, RULE, FOOTER])
+    assert not view(DRAFT).scrolled and view(DRAFT).draft == text
+    result, diagnostics, tmux = await composer(EMPTY, text, enter='refuse')
+    assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert tmux.stage is DRAFT and composer.lock.read_bytes()
+
+    result, diagnostics, tmux = await composer(DRAFT, text)
+    assert (result, diagnostics) == ('accepted', {})
+    assert tmux.writes() == ['key:C-m']
+    assert composer.lock.read_bytes() == b''
+
+
+@pytest.mark.parametrize('case', ['other-text', 'no-record', 'enter-attempted', 'slash-command'])
+@pytest.mark.asyncio
+async def test_a_draft_left_in_the_editor_is_protected(composer, case):
+    text = TEXT
+    if case == 'other-text':
+        # Same visible rows and the same hidden row count: only the record differs.
+        text = TEXT.replace('一行目', '壱行目')
+        assert submission.ready(view(DRAFT), text, operator=True)
+    elif case == 'slash-command':
+        text = '/log'
+    if case == 'enter-attempted':
+        # Enter went out and the draft stayed: it may already have been taken.
+        # The deadline can end the wait inside a read; the log still says Enter went out.
+        result, diagnostics, _ = await composer(EMPTY, enter='ignore')
+        assert result == 'unknown' and diagnostics in (
+            {'reason': 'enter-unconfirmed'}, {'reason': 'terminal-unavailable', 'detail': 'enter-attempted'})
+    elif case != 'no-record':
+        await composer(EMPTY, enter='refuse')
+    result, diagnostics, tmux = await composer(DRAFT, text)
+    assert result == 'refused' and diagnostics['reason'] == 'editor-not-empty'
+    assert diagnostics['input_state']['draft'] == 'nonempty'
+    assert diagnostics['input_state']['editor'] == 'agy'
+    assert tmux.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_scrolled_draft_is_reported(composer, monkeypatch):
+    # A row count Antigravity disagrees with keeps Enter back and says why.
+    monkeypatch.setattr(submission, 'agy_draft_rows', lambda text, width: None)
+    result, diagnostics, tmux = await composer(EMPTY)
+    assert result == 'unknown' and diagnostics in (
+        {'reason': 'draft-unconfirmed', 'detail': 'scrolled-draft'},
+        {'reason': 'terminal-unavailable', 'detail': 'enter-not-sent'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer']
+    # A recorded paste alone is insufficient to resume a scrolled draft.
+    assert composer.lock.read_bytes()
+
+
+@pytest.fixture
+def running_reply(monkeypatch):
+    rows = ['Reference: Fixture · assistant', 'Recorded message: step-4',
+            *(f'> Row {i} contains a blue tile.' for i in range(13)),
+            '', 'Count the tiles in the first column.']
+    pasted = scrolled(rows)
+    for stage in (EMPTY, pasted):
+        lines = stage['lines'].copy()
+        lines[len(HEAD) - 1] = '⠋ Working… 6s'
+        monkeypatch.setitem(stage, 'lines', lines)
+        assert view(stage).running
+    assert view(pasted).scrolled and view(pasted).draft_rows == len(rows)
+    for key, value in pasted.items():
+        monkeypatch.setitem(DRAFT, key, value)
+    return '\n'.join(rows)
+
+
+@pytest.mark.asyncio
+async def test_a_scrolled_quoted_reply_is_sent_while_antigravity_is_running(composer, running_reply):
+    result, diagnostics, tmux = await composer(EMPTY, running_reply)
+    assert (result, diagnostics) == ('accepted', {})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert composer.lock.read_bytes() == b''
+
+
+@pytest.mark.parametrize('redraws,other_change', [(1, False), (4, False), (5, False), (1, True)])
+@pytest.mark.asyncio
+async def test_scrolled_reply_retries_only_spinner_changes(composer, running_reply, monkeypatch, redraws, other_change):
+    attempts = 0
+
+    def redraw(tmux):
+        nonlocal attempts
+        attempts += 1
+        if attempts > redraws:
+            return
+        # Between the last read and the guarded write, tmux reports new output.
+        lines = tmux.stage['lines'].copy()
+        lines[len(HEAD) - 1] = f'⠙ Working… {6 + attempts}s'
+        if other_change:
+            lines[1] += ' changed'
+        state = tmux.stage['meta'].replace(f'\t{9 + attempts}:', f'\t{10 + attempts}:')
+        tmux.stage = {'meta': state, 'lines': lines}
+        tmux.bridge._handle_line(b'%output %1 redraw')
+
+    monkeypatch.setattr(FakeTmux, 'before_key', redraw)
+    result, diagnostics, tmux = await composer(EMPTY, running_reply)
+    if other_change or redraws > 4:
+        assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+        assert tmux.writes() == ['load-buffer', 'paste-buffer']
+        assert attempts == (1 if other_change else 5)
     else:
-        assert result in ('unknown', 'refused'), (result, diagnostics)
-        assert enter_effects == 0
-        assert keys.count('C-m') == int(fault == 'enter-refused')
-        assert pastes == (0 if fault == 'existing-draft' or resuming else 1)
+        assert (result, diagnostics) == ('accepted', {})
+        assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+        assert attempts == redraws + 1
