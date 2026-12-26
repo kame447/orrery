@@ -130,6 +130,8 @@ def test_unknown_controls_do_not_get_a_row_count():
 class FakeTmux:
     """Answer the composer's tmux commands from the current editor frame."""
 
+    before_key = None
+
     def __init__(self, bridge, stage, *, enter='clear'):
         self.bridge = bridge
         self.stage = stage
@@ -137,9 +139,11 @@ class FakeTmux:
         self.commands = []
 
     async def write(self, data, *, before_first=None):
+        args = shlex.split(data.decode())
+        if args[0] == 'if-shell' and self.before_key:
+            self.before_key()
         if before_first is not None:
             before_first()
-        args = shlex.split(data.decode())
         rows = []
         if args[0] == 'display-message':
             rows = [self.stage['meta']]
@@ -282,8 +286,8 @@ async def test_an_unconfirmed_scrolled_draft_is_reported(composer, monkeypatch):
     assert composer.lock.read_bytes()
 
 
-@pytest.mark.asyncio
-async def test_a_scrolled_quoted_reply_is_sent_while_antigravity_is_running(composer, monkeypatch):
+@pytest.fixture
+def running_reply(monkeypatch):
     rows = ['Reference: Fixture · assistant', 'Recorded message: step-4',
             *(f'> Row {i} contains a blue tile.' for i in range(13)),
             '', 'Count the tiles in the first column.']
@@ -296,8 +300,43 @@ async def test_a_scrolled_quoted_reply_is_sent_while_antigravity_is_running(comp
     assert view(pasted).scrolled and view(pasted).draft_rows == len(rows)
     for key, value in pasted.items():
         monkeypatch.setitem(DRAFT, key, value)
+    return '\n'.join(rows)
 
-    result, diagnostics, tmux = await composer(EMPTY, '\n'.join(rows))
+
+@pytest.mark.asyncio
+async def test_a_scrolled_quoted_reply_is_sent_while_antigravity_is_running(composer, running_reply):
+    result, diagnostics, tmux = await composer(EMPTY, running_reply)
     assert (result, diagnostics) == ('accepted', {})
     assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
     assert composer.lock.read_bytes() == b''
+
+
+@pytest.mark.parametrize('redraws,other_change', [(1, False), (4, False), (5, False), (1, True)])
+@pytest.mark.asyncio
+async def test_scrolled_reply_retries_only_spinner_changes(composer, running_reply, monkeypatch, redraws, other_change):
+    attempts = 0
+
+    def redraw(tmux):
+        nonlocal attempts
+        attempts += 1
+        if attempts > redraws:
+            return
+        # Between the last read and the guarded write, tmux reports new output.
+        lines = tmux.stage['lines'].copy()
+        lines[len(HEAD) - 1] = f'⠙ Working… {6 + attempts}s'
+        if other_change:
+            lines[1] += ' changed'
+        state = tmux.stage['meta'].replace(f'\t{9 + attempts}:', f'\t{10 + attempts}:')
+        tmux.stage = {'meta': state, 'lines': lines}
+        tmux.bridge._handle_line(b'%output %1 redraw')
+
+    monkeypatch.setattr(FakeTmux, 'before_key', redraw)
+    result, diagnostics, tmux = await composer(EMPTY, running_reply)
+    if other_change or redraws > 4:
+        assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+        assert tmux.writes() == ['load-buffer', 'paste-buffer']
+        assert attempts == (1 if other_change else 5)
+    else:
+        assert (result, diagnostics) == ('accepted', {})
+        assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+        assert attempts == redraws + 1

@@ -2350,7 +2350,8 @@ class TmuxControlBridge:
         async def begin_submit_key(view, metadata, observation, lines):
             screen_lines = None
             retry_agy = (lines is not None and agy_spinner_retry(view)
-                         and not (view.slash_view or view.scrolled or view.draft_continues
+                         and (not view.scrolled or (not resume_only and repeated_redraws(lines)))
+                         and not (view.slash_view or view.draft_continues
                                   or view.redrawing or view.mcp_preparing)
                          and submission.ready(view, text, operator=True))
             if retry_agy:
