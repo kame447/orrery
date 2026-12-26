@@ -2416,7 +2416,9 @@ class TmuxControlBridge:
         draft_revision = None
 
         def recorded_draft(view):
+            # A previous paste cannot vouch for edits above the visible rows.
             if (lock is None or loaded or mobile_admission is not None or text.lstrip().startswith(('/', '$'))
+                    or (view.editor == 'agy' and view.scrolled)
                     or not view.draft or not submission.ready(view, text, operator=True)):
                 return False
             digest = submission.operator_paste_digest(view, text)

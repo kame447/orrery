@@ -204,14 +204,41 @@ async def test_the_cockpit_sends_a_prompt_that_scrolls_the_editor(composer):
     assert composer.lock.read_bytes() == b''
 
 
+@pytest.mark.parametrize('hidden_edit', [False, True])
 @pytest.mark.asyncio
-async def test_a_stopped_send_resumes_with_enter_only(composer):
+async def test_a_stopped_scrolled_send_cannot_resume_over_hidden_rows(composer, hidden_edit):
     result, diagnostics, tmux = await composer(EMPTY, enter='refuse')
+    assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert composer.lock.read_bytes() == submission.operator_paste_digest(view(DRAFT), TEXT)
+
+    stage = DRAFT
+    if hidden_edit:
+        # Only the terminal draft changes. Its visible suffix and row count still match.
+        first = ROWS[0].replace('依頼', '変更')
+        assert first != ROWS[0] and submission._row_width(first) == submission._row_width(ROWS[0])
+        stage = scrolled([first, *ROWS[1:]])
+        stage['meta'] = stage['meta'].replace('\t10:', '\t11:')
+        assert stage['lines'] == DRAFT['lines'] and view(stage).key_state != view(DRAFT).key_state
+    assert submission.ready(view(stage), TEXT, operator=True)
+
+    result, diagnostics, tmux = await composer(stage, TEXT)
+    assert (result, diagnostics.get('reason')) == ('refused', 'editor-not-empty')
+    assert tmux.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_visible_send_resumes_with_enter_only(composer, monkeypatch):
+    text = 'Count the blue tiles.'
+    monkeypatch.setitem(DRAFT, 'meta', meta(len(HEAD) + 1, len(text) + 2))
+    monkeypatch.setitem(DRAFT, 'lines', [*HEAD, RULE, '> ' + text, RULE, FOOTER])
+    assert not view(DRAFT).scrolled and view(DRAFT).draft == text
+    result, diagnostics, tmux = await composer(EMPTY, text, enter='refuse')
     assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
     assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
     assert tmux.stage is DRAFT and composer.lock.read_bytes()
 
-    result, diagnostics, tmux = await composer(DRAFT)
+    result, diagnostics, tmux = await composer(DRAFT, text)
     assert (result, diagnostics) == ('accepted', {})
     assert tmux.writes() == ['key:C-m']
     assert composer.lock.read_bytes() == b''
@@ -251,7 +278,7 @@ async def test_an_unconfirmed_scrolled_draft_is_reported(composer, monkeypatch):
         {'reason': 'draft-unconfirmed', 'detail': 'scrolled-draft'},
         {'reason': 'terminal-unavailable', 'detail': 'enter-not-sent'})
     assert tmux.writes() == ['load-buffer', 'paste-buffer']
-    # The paste is still the draft and no Enter went out, so the next send may finish it.
+    # A recorded paste alone is insufficient to resume a scrolled draft.
     assert composer.lock.read_bytes()
 
 
