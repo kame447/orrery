@@ -69,6 +69,7 @@
   border:0;background:transparent;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13)/1.45 var(--rail-sans);text-align:left;cursor:pointer;
 }
 .conversation-reference-link.conversation-reference-uncommented{margin-bottom:26px}
+.conversation-reference-link[aria-expanded]{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .conversation-reference-link:hover:not([aria-disabled="true"]){color:var(--ink)}
 .conversation-reference-link:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
 .conversation-reference-link[aria-disabled="true"]{cursor:default}
