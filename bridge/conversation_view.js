@@ -813,6 +813,32 @@
     function receiptBody(item){
       return item.matchable&&item.raw&&!item.attachments?.length&&!(item.broadcastCount>1)?lineText(item.raw):'';
     }
+    // The joined step may keep the first send's timestamp. Require a read
+    // begun after both sends and the complete staged path, even without a preview.
+    function queuedImagePair(event,eligible,sequence,key,ts){
+      if(providerLabel!=='Antigravity'||mode!=='cursor'||!eligible.length||!Number.isFinite(ts)
+          ||!Number.isSafeInteger(event.step_index)||event.step_index<0||isPast(event)
+          ||event.kind!=='text'||event.truncated||event.queued_notice||event.mail?.length||event.input_image_count)return null;
+      const text=lineText(event.text);
+      if(!/\n\.\/\.orrery-input-images\/[a-f0-9]{32}\.(?:png|jpg)$/u.test(text))return null;
+      if(!queuedScope(getContext()?.terminalPaneId))return null;
+      const rows=[...submissions,...sending.values()].sort((a,b)=>a.at-b.at);
+      let pair=null;
+      for(let i=1;i<rows.length;i++){
+        const first=rows[i-1],last=rows[i];
+        if(!(first.queueAction||first.queueHint)||!eligible.includes(first)||first.broadcastCount!==1||first.name!==last.name
+            ||!first.queueScope||first.queueScope!==last.queueScope||first.queueOrdinal+1!==last.queueOrdinal
+            ||first.at>=last.at||sequence<first.nextRead||sequence<last.nextRead
+            ||last.withdrawn||last.recorded||last.known.has(key)||last.uncertain?.has(key)
+            ||(!last.sending&&last.broadcastCount!==1)||last.attachments?.length!==1||last.attachments[0].kind!=='image'
+            ||!last.matchable||!last.raw)continue;
+        const prefix=receiptBody(first);
+        if(!prefix||text!==prefix+'\n'+lineText(last.raw))continue;
+        if(pair)return null;
+        pair=[first,last];
+      }
+      return pair;
+    }
     function sameReference(sent,record){
       return sent&&record&&sent.agent===record.agent&&sent.id===record.id&&sent.role===record.role&&sent.quote===record.quote;
     }
@@ -954,7 +980,7 @@
       if(landings.length)renderSubmissions({preserve:false});
       return landings;
     }
-    function reconcileSubmissions(incoming,direction,sequence,replayed=null,origins=null){
+    function reconcileSubmissions(incoming,direction,sequence,replayed=null,origins=null,confirmedImage=null){
       const landings=[];
       for(const [k,h] of queueHolds)if(Date.now()>h.expires)queueHolds.delete(k);
       if(coalescingRecord&&Date.now()-coalescingRecord.at>COALESCING_MS)coalescingRecord=null;
@@ -1027,8 +1053,9 @@
           }
         }
         const held=queueHolds.get(key);
+        const heldImage=confirmedImage?.key===key?confirmedImage:null;
         if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice
-            ||matchedSubmissions.has(key)&&!appended.length&&!held)continue;
+            ||matchedSubmissions.has(key)&&!appended.length&&!held&&!heldImage)continue;
         const text=normalizePrompt(event.text),imageText=imagePromptText(event);
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
         const secondsOnly=!fraction||!/[1-9]/.test(fraction[1]);
@@ -1129,7 +1156,18 @@
           if(!queueGroup)continue; // An old held key must never fall into a new ordinary match.
         }
         const isRecent=item=>(ts>=item.at||coarseSameSecond(item))&&ts-item.at<=COALESCING_MS;
-        const matched=appended.length?appended:candidates.length?[candidates[0]]:queueGroup||
+        const imagePair=!appended.length&&!candidates.length&&!queueGroup&&(heldImage||!replayed?.has(key))&&
+          queuedImagePair(event,eligible,sequence,key,ts);
+        // Only this send's acknowledgement may reconsider its early step.
+        if(heldImage&&(!imagePair||heldImage.ts!==ts||heldImage.first!==imagePair[0].id||
+            heldImage.attempt!==imagePair[1].attemptId))continue;
+        if(imagePair&&imagePair[1].sending){
+          const [first,last]=imagePair;
+          last.heldImage={key,ts,first:first.id,attempt:last.attemptId};
+          matchedSubmissions.add(key);
+          continue;
+        }
+        const matched=appended.length?appended:candidates.length?[candidates[0]]:queueGroup||imagePair||
           coalescedSubmissions(body,eligible,item=>waitsInQueue(item)||isRecent(item),item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
         if(matched.length){
           const receipt=matched[0];
@@ -2939,7 +2977,7 @@
           broadcastCount:detail.broadcastCount,queueAction:detail.queueAction,queueHint:detail.queueHint});
         if(pending){
           let landings;
-          changeTail(()=>{landings=reconcileSubmissions(receiptHistory(attempt),'newer',readSequence,observedIds);});
+          changeTail(()=>{landings=reconcileSubmissions(receiptHistory(attempt),'newer',readSequence,observedIds,null,pending.heldImage);});
           for(const [row,flight] of landings)motion?.flyPrompt(row,flight,flight.remaining);
         }else renderSubmissions();
         empty.hidden=true;
