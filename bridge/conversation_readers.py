@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
-from conversation_mail import received, received_queued, sent
+from conversation_mail import HEADER as MAIL_HEADER, received, received_queued, sent
 from conversation_images import hermes_content, native_image
 from conversation_steps import claude_call, claude_result, image_read_path, mark_step_boundary, opaque, tool_call, tool_result
 from conversation_artifacts import result_error
@@ -312,6 +312,16 @@ def agy_normalize(item):
             return []
         if request.strip() == '/compact':
             return []  # The confirmed checkpoint is the visible event.
+        if MAIL_HEADER.match(request) and '\n' in request:
+            # Telemetry flattens a notice to one line. Antigravity may replace
+            # its middle with a byte-count line, followed by the notice's tail.
+            # Keep later queued prompts together for exact receipt matching.
+            lines = request.split('\n', 3)
+            boundary = 3 if re.fullmatch(r'<truncated [0-9]+ bytes>\r?', lines[1]) else 1
+            notice = text_event('\n'.join(lines[:boundary]), 'user', ts)
+            if notice['kind'] == 'mail':
+                reply = text_event('\n'.join(lines[boundary:]), 'user', ts)
+                return [(0, notice), (1, reply)] if reply else [(0, notice)]
         event = text_event(request, 'user', ts)
         return [(0, event)] if event else []
     if kind == 'PLANNER_RESPONSE' and source == 'MODEL':

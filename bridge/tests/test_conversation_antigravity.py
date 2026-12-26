@@ -254,6 +254,30 @@ def test_uses_existing_cursor_pages_and_keeps_content_boundaries(log):
     assert len({e["id"] for e in events}) == len(events)
 
 
+@pytest.mark.parametrize("body,reply", [
+    pytest.param("Blue ⏎ Green", "", id="notice"),
+    pytest.param("Blue ⏎ Green", "Count the tiles.", id="one-prompt"),
+    pytest.param("Blue ⏎ Green", "Count the tiles.\nList the colors.", id="two-prompts"),
+    pytest.param("Blue\n<truncated 178 bytes>\nGreen", "", id="shortened-notice"),
+])
+def test_mail_and_queued_prompts_keep_separate_blocks(log, body, reply):
+    path, row = log
+    notice = ("ORRERY Mail notification: message #42 from Fixture [normal]: Palette. "
+              "Body (complete; no inbox fetch needed): " + body)
+    request = notice + ("\n" + reply if reply else "")
+    path.write_bytes(line(step(8, "USER_INPUT", "USER_EXPLICIT",
+                               f"<USER_REQUEST>\n{request}\n</USER_REQUEST>",
+                               truncated_fields=["content"] if "<truncated " in body else [])))
+    events = page(row)["events"]
+    expected = [("mail", "Palette")] + ([("text", reply)] if reply else [])
+    assert [(event["kind"], event["text"]) for event in events] == expected
+    assert events[0]["mail"][0]["body"] == body
+    assert all(event["role"] == "user" and event["step_index"] == 8 for event in events)
+    if reply:
+        assert "mail" not in events[1] and events[0]["id"] != events[1]["id"]
+        assert page(row, after=events[0]["cursor_after"], limit=1)["events"] == events[1:]
+
+
 def test_after_cursor_waits_for_a_complete_append_and_includes_native_truncation(log):
     path, row = log
     before = page(row)
