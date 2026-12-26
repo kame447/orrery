@@ -69,6 +69,10 @@ def test_document_selection_uses_the_existing_composer_and_target(cockpit,progra
     assert packet['paneId']=='%901'
     assert packet['data']==expected
     wait("!promptBusy&&document.querySelector('.conversation-reply-reference').hidden")
+    sent="document.querySelector('.conversation-submission')"
+    assert js(sent+".querySelector('.conversation-reference-name')?.textContent")=='rollout.md'
+    assert js(sent+".querySelector('.conversation-reference-quote').textContent")==PASSAGE
+    assert js(sent+".querySelector('.conversation-submission-text').textContent")==DOCUMENT_REPLY
     assert js('JSON.parse(localStorage.getItem(PROMPT_HISTORY_KEY)).at(-1)')==DOCUMENT_REPLY
     assert not js('Object.values(localStorage).some(value=>value.includes('+json.dumps(path)+'))')
     if program=='codex':
@@ -174,6 +178,38 @@ def test_document_quote_escapes_controls_and_shortens_to_the_shared_input_budget
     encoded=draft.split(' | Quote: ',1)[1]
     quoted,end=json.JSONDecoder().raw_decode(encoded)
     assert quoted.startswith('First line.\n👋') and encoded[end:].startswith(' (shortened) | Reply: ')
+
+
+def test_sent_document_notes_read_back_in_each_form():
+    bridge=Path(__file__).resolve().parents[1]
+    subprocess.check_output(['node','-e',r'''
+      require(process.argv[1]);
+      const {formatQuote,formatDesktopNoteBundle,parseNotes,parseQuote}=OrreryDocumentQuote,assert=require('node:assert/strict');
+      const note=(text,comment,heading)=>({agent:'Fixture',path:'/repo/docs/File.md',text,comment,heading});
+      const quotes=[note('A | Reply: "bar"\nand a line','Why | this?\nSecond line','Part | one'),note('No comment',''),
+        note('PDF area: physical page 3; x0,y0,x1,y1=1,2,3,4; saved PDF SHA-256 abc.','Redraw','PDF area · page 3 · TeX location unverified')];
+      const notes=[{quote:'A | Reply: "bar"\nand a line',note:'Why | this?\nSecond line'},{quote:'No comment',note:''},
+        {quote:'PDF area · page 3',note:'Redraw'}];
+      const value={agent:'Fixture',quotes},reply='Go | Reply: ahead.\nNow.',shown={path:'/repo/docs/File.md',notes};
+      const sent=formatDesktopNoteBundle(value,reply);
+      assert.deepEqual(parseNotes(sent.inline),{...shown,reply});
+      assert.deepEqual(parseNotes(sent.text),{...shown,reply});
+      assert.deepEqual(parseNotes(formatQuote(value,reply).prefix+reply),{...shown,reply});
+      const alone=formatDesktopNoteBundle({agent:'Fixture',quotes:[quotes[0],quotes[2]]});
+      for(const text of [alone.inline,alone.text])
+        assert.deepEqual(parseNotes(text),{path:shown.path,notes:[notes[0],notes[2]],reply:''});
+      // One passage without a comment takes the form of a single quote.
+      const area=formatQuote({agent:'Fixture',quotes:[{...quotes[2],comment:''}]},reply);
+      assert.deepEqual(parseQuote(area.prefix+reply),{path:shown.path,quote:'PDF area · page 3',reply});
+      // Without its file, the sentence for the agent leaves two words.
+      const line='Read the attached document review notes and follow each instruction in order: ./.orrery-input-files/'+'a'.repeat(32)+'.txt';
+      for(const text of [line,line.replace('./.','@./.')+' '])
+        assert.deepEqual(parseNotes(text),{path:'',notes:[],reply:'Document notes'});
+      // What a person typed stays as typed.
+      for(const text of [line+' and more','See '+line,'Document notes','Document notes: "one" | two','Document notes\nFile: "a.md"\n\nmine',
+        sent.inline.replace('Quote: "No','Quote: No'),'Reference: Fixture · document | File: "a.md" | Quote: "b" | Reply: c'])
+        assert.equal(parseNotes(text),null,text);
+    ''',str(bridge/'conversation_document_quote.js')],text=True)
 
 
 def select(js, client, *, mouse=False):
@@ -497,6 +533,27 @@ def test_message_quote_crosses_machines(cockpit,from_peer):
     assert remote==([] if from_peer else [['PeerFixture',expected]])
 
 
+def test_another_machines_conversation_shows_its_notes(cockpit):
+    js,wait,_=prepare(cockpit,[message('local','Ready.')])
+    # That machine has read the notes already: it sends the first three, their count and the message sent with them.
+    sent={**message('many','Document notes: "PeerFixture" | File: "/workspace/docs/plan.md" | Note 1: Quote: "Alpha step."'),'role':'user'}
+    events=[{**sent,'truncated':True,'input_display_text':'','notes':{'file':'plan.md','count':5,'shown':[
+                {'quote':'Alpha step.','note':'Do alpha first.'},{'quote':'Beta step.','note':''},
+                {'quote':'Gamma step.','note':'Do gamma last.'}]}},
+            {**sent,'id':'few','input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
+                {'quote':'Only step.','note':'Do it now.'}]}}]
+    js("window.peerEvents="+json.dumps(events)+""";const original=window.fetch;
+        window.fetch=(url,options)=>String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation')
+          ?Promise.resolve(Response.json({ok:true,events:peerEvents,after:'end'})):original(url,options);
+        openRemoteAgentTab({name:'PeerFixture',program:'codex',running:true,history_binding:'bound'},
+          {slug:'node-b',name:'node-b'});conversationView.open()""")
+    wait("Boolean(document.querySelector('[data-event-id=few]'))")
+    shown=lambda event:js(f"[...document.querySelectorAll('[data-event-id={event}] :is(.conversation-reference-link,"
+                          ".conversation-reference-note,.conversation-reference-body)')].map(n=>n.textContent.trim())")
+    assert shown('many')==['5 notes · plan.md','Alpha step.','Do alpha first.','Beta step.','Gamma step.','Do gamma last.','+2 more','']
+    assert shown('few')==['1 note · plan.md','Only step.','Do it now.','Go ahead.']
+
+
 def test_changed_binding_blocks_same_agent_reply(cockpit):
     js,wait,client=ready(cockpit);stage(js,wait,client)
     js("promptInput.value='Preserve this draft';currentAgents[0].history_session_id='new';packets.length=0;sendPrompt()")
@@ -602,6 +659,29 @@ def test_recorded_mobile_reference_shows_the_quote_and_jumps_to_source(cockpit):
     assert js(CARD + '.nextElementSibling.querySelector(".conversation-text").textContent') == body
     js(CARD + '.click()')
     wait(ORIGIN + '.classList.contains("conversation-reference-target")')
+
+
+def test_recorded_document_quote_shows_the_passage_above_the_reply(cockpit):
+    quote = 'Keep "quoted text" | Reply: inside the quote.\nSecond line.'
+    body = 'Check again | Reply: this is still the reply.\nNext line.'
+    field = json.dumps(quote).replace('|', '\\u007c')
+    text = f'Reference: ReviewFixture · document | File: "{DOCUMENT_PATH}" | Heading: "Before switching" | Quote: {field} | Reply: {body}'
+    shortened = text.replace(' | Heading: "Before switching"', '').replace(' | Reply: Check', ' (shortened) | Reply: Check')
+    broken = text.replace('"Keep ', '"Keep \\q')
+    js, _, _ = prepare(cockpit, [dict(message(id, value), role='user') for id, value in
+                                 [('reply', text), ('shortened', shortened), ('broken', broken)]])
+    for id in ['reply', 'shortened']:
+        row = f'document.querySelector("[data-event-id={id}]")'
+        line = row + '.querySelector(":scope > .conversation-reference-link")'
+        assert js(line + '?.querySelector(".conversation-reference-name").textContent') == 'rollout.md'
+        assert js(line + '.querySelector(".conversation-reference-quote").textContent') == quote.splitlines()[0]
+        assert js(line + '.title') == 'rollout.md\n' + quote
+        assert js(row + '.querySelector(".conversation-text").textContent') == body
+        # The text does not say where the passage is, so there is nothing to press.
+        assert js(line + '.matches("button,[tabindex],[role]")') is False
+        assert js(f'{line}.getBoundingClientRect().right === {row}.getBoundingClientRect().right')
+    assert js('document.querySelector("[data-event-id=broken] .conversation-text").textContent') == broken
+    assert js('document.querySelectorAll(".conversation-reference-link").length') == 2
 
 
 def test_malformed_and_truncated_references_stay_in_the_original_body(cockpit):

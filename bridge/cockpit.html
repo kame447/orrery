@@ -18637,7 +18637,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const text=noteAttachment?'Read the attached document review notes and follow each instruction in order: '+references:
           inline??(formatted?formatted.prefix+body:compose(body,record).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1'));
         if((formatted||inline!==null||noteAttachment)&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
-        const display=noteAttachment||inline!==null?text:formatted?formatted.prefix+record.draft:compose(record.draft,record);
+        const display=noteAttachment?desktopPlan.text:inline!==null?text:formatted?formatted.prefix+record.draft:compose(record.draft,record);
         receipt=trackPrompt(target,text,display,entries,records.length===1&&!options.pendingPrompt,readReply);
         const onLate=late=>{
           if(options.sticker){
@@ -21116,6 +21116,7 @@ const conversationView=(()=>{
         if(ev.step&&typeof ev.step==='object'&&ev.step.image&&typeof ev.step.image==='object'&&!ev.step.image.id&&ev.step.image.ref){
           out.step={...ev.step,image:{...ev.step.image,id:ev.step.image.ref}};
         }
+        if(ev.notes)out.notes={path:ev.notes.file,count:ev.notes.count,notes:ev.notes.shown};
         return out;
       };
       const remoteSource={
