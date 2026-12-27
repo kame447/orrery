@@ -154,7 +154,7 @@ def test_direct_mail_uses_the_drawn_path_instead_of_the_parent_links(mini_browse
     })()""".replace("HELPERS", FLIGHT_HELPERS))
     assert result["directPairs"] == [["Helper", "Watcher"]]
     assert result["parentCount"] == 2
-    assert "Q" in result["curve"]
+    assert "L" in result["curve"] and "Q" not in result["curve"] and "C" not in result["curve"]
     assert result["offset"] == pytest.approx(0, abs=0.75)
 
 
