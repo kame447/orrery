@@ -198,6 +198,9 @@ def composer(monkeypatch, tmp_path):
         monkeypatch.setattr(bridge, '_write_master', tmux.write)
         diagnostics = {}
         result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
+        if stage is not EMPTY:
+            print(dict(status=result, reason=diagnostics.get('reason'),
+                       writes=tmux.writes(), delivered=tmux.delivered))
         return result, diagnostics, tmux
 
     send.lock = lock
@@ -213,16 +216,16 @@ async def test_the_cockpit_sends_a_prompt_that_scrolls_the_editor(composer):
 
 
 @pytest.mark.asyncio
-async def test_a_stopped_send_resumes_with_enter_only(composer):
+async def test_a_stopped_send_is_not_resumed_over_hidden_rows(composer):
     result, diagnostics, tmux = await composer(EMPTY, enter='refuse')
     assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
     assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
     assert tmux.stage is DRAFT and composer.lock.read_bytes()
 
+    record = composer.lock.read_bytes()
     result, diagnostics, tmux = await composer(DRAFT)
-    assert (result, diagnostics) == ('accepted', {})
-    assert tmux.writes() == ['key:C-m']
-    assert composer.lock.read_bytes() == b''
+    check_hidden_resume(result, diagnostics, tmux)
+    assert composer.lock.read_bytes() == record
 
 
 @pytest.mark.parametrize('case', ['other-text', 'no-record', 'enter-attempted', 'slash-command'])
@@ -346,5 +349,126 @@ async def test_resuming_a_scrolled_reply_does_not_retry_the_key(composer, runnin
     assert result == 'unknown' and not tmux.delivered
     assert composer.lock.read_bytes()
     result, diagnostics, tmux = await composer(DRAFT, running_reply, enter='refuse')
+    # Rows above the view cannot be read back, so not even the first key is pressed.
+    check_hidden_resume(result, diagnostics, tmux)
+
+
+@pytest.mark.parametrize('hidden_edit', [False, True])
+@pytest.mark.asyncio
+async def test_a_stopped_scrolled_send_cannot_resume_over_hidden_rows(composer, hidden_edit):
+    result, diagnostics, tmux = await composer(EMPTY, enter='refuse')
     assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
-    assert tmux.writes() == ['key:C-m'] and not tmux.delivered
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert composer.lock.read_bytes() == submission.operator_paste_digest(view(DRAFT), TEXT)
+
+    stage = DRAFT
+    if hidden_edit:
+        # Only the terminal draft changes. Its visible suffix and row count still match.
+        first = ROWS[0].replace('依頼', '変更')
+        assert first != ROWS[0] and submission._row_width(first) == submission._row_width(ROWS[0])
+        stage = scrolled([first, *ROWS[1:]])
+        stage['meta'] = stage['meta'].replace('\t10:', '\t11:')
+        assert stage['lines'] == DRAFT['lines'] and view(stage).key_state != view(DRAFT).key_state
+    assert submission.ready(view(stage), TEXT, operator=True)
+
+    result, diagnostics, tmux = await composer(stage, TEXT)
+    assert (result, diagnostics.get('reason')) == ('refused', 'editor-not-empty')
+    assert tmux.writes() == []
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_visible_send_resumes_with_enter_only(composer, monkeypatch):
+    text = 'Count the blue tiles.'
+    monkeypatch.setitem(DRAFT, 'meta', meta(len(HEAD) + 1, len(text) + 2))
+    monkeypatch.setitem(DRAFT, 'lines', [*HEAD, RULE, '> ' + text, RULE, FOOTER])
+    assert not view(DRAFT).scrolled and view(DRAFT).draft == text
+    result, diagnostics, tmux = await composer(EMPTY, text, enter='refuse')
+    assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert tmux.stage is DRAFT and composer.lock.read_bytes()
+
+    result, diagnostics, tmux = await composer(DRAFT, text)
+    assert (result, diagnostics) == ('accepted', {})
+    assert tmux.writes() == ['key:C-m']
+    assert composer.lock.read_bytes() == b''
+
+
+def expanded_draft(text, *, width, height):
+    """Resize only after the original paste stopped, keeping the same pane and activity."""
+    rows = text.split('\n')
+    assert submission.agy_draft_rows(text, width - 3) == len(rows)
+    heading = DRAFT['lines'][:len(HEAD)]
+    rule = '\x1b[90m' + '─' * width
+    lines = [*heading, rule, '> ' + rows[0], *('  ' + row for row in rows[1:]), rule, FOOTER]
+    assert len(lines) <= height
+    lines = [''] * (height - len(lines)) + lines
+    y, x = height - 3, 2 + submission._row_width(rows[-1])
+    metadata = meta(y, x, width=width).replace('\t10:', '\t11:').replace(':24:0:0:0', f':{height}:0:0:0')
+    stage = {'meta': metadata, 'lines': lines}
+
+    before, after = view(DRAFT), view(stage)
+    assert before.scrolled and not after.scrolled and not after.draft_continues
+    assert after.identity == before.identity and after.editor == before.editor == 'agy'
+    assert after.running == before.running and after.paste_chars is None
+    assert after.has_output_generation and after.key_state != before.key_state
+    assert after.key_state.split(':')[8:10] == [str(width), str(height)]
+    # Check the line breaks and the blank line in the quote as well as the visible characters.
+    first, *rest = after.draft.split('\n')
+    assert [first, *(row.removeprefix('  ') for row in rest)] == rows
+    assert submission.ready(after, text, operator=True)
+    if after.running:
+        screen = submission.agy_spinner_screen(lines, lines, y, text=text)
+        assert screen is not None and submission.AGY_SPINNER_NORMALIZED in screen
+    return stage
+
+
+def check_hidden_resume(result, diagnostics, tmux):
+    assert (result, diagnostics['reason']) == ('refused', 'editor-not-empty')
+    assert diagnostics['input_state']['editor'] == 'agy'
+    assert diagnostics['input_state']['draft'] == 'nonempty'
+    assert tmux.writes() == [] and tmux.delivered == []
+    assert tmux.stage is DRAFT
+
+
+@pytest.mark.parametrize('visible', [False, True], ids=['hidden', 'visible'])
+@pytest.mark.asyncio
+async def test_resuming_the_original_prompt_after_a_refused_enter(composer, visible):
+    result, diagnostics, tmux = await composer(EMPTY, enter='refuse')
+    assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+    assert tmux.writes() == ['load-buffer', 'paste-buffer', 'key:C-m']
+    assert tmux.stage is DRAFT and not tmux.delivered
+    record = composer.lock.read_bytes()
+    assert view(DRAFT).scrolled and view(DRAFT).draft_rows == 19
+    assert record == submission.operator_paste_digest(view(DRAFT), TEXT)
+
+    stage = expanded_draft(TEXT, width=140, height=24) if visible else DRAFT
+    result, diagnostics, tmux = await composer(stage)
+    if visible:
+        assert (result, diagnostics) == ('accepted', {})
+        assert tmux.writes() == ['key:C-m'] and tmux.delivered == ['C-m']
+        assert composer.lock.read_bytes() == b''
+    else:
+        check_hidden_resume(result, diagnostics, tmux)
+        assert composer.lock.read_bytes() == record
+
+
+@pytest.mark.parametrize('visible', [False, True], ids=['hidden', 'visible'])
+@pytest.mark.asyncio
+async def test_resuming_the_original_running_reply_after_a_refused_enter(composer, running_reply, visible):
+    result, _, tmux = await composer(EMPTY, running_reply, enter='refuse')
+    assert result == 'unknown' and not tmux.delivered
+    assert tmux.stage is DRAFT and view(DRAFT).running
+    record = composer.lock.read_bytes()
+    assert view(DRAFT).scrolled and view(DRAFT).draft_rows == 17
+    assert record == submission.operator_paste_digest(view(DRAFT), running_reply)
+
+    stage = expanded_draft(running_reply, width=80, height=40) if visible else DRAFT
+    result, diagnostics, tmux = await composer(stage, running_reply, enter='refuse')
+    assert composer.lock.read_bytes() == record
+    if visible:
+        assert (result, diagnostics) == ('unknown', {'reason': 'screen-changed-before-key'})
+        assert tmux.stage is stage and tmux.delivered == []
+        # Every row can be read again, so an Enter that did not arrive gets its one retry.
+        assert tmux.writes() == ['key:C-m', 'key:C-m']
+    else:
+        check_hidden_resume(result, diagnostics, tmux)
