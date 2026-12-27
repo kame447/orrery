@@ -211,6 +211,20 @@ def test_dom_full_tour_is_separate_and_restart_preserves_first_flight(tour_brows
                       'empty': True, 'firstClosed': True, 'fullOpen': True}
 
 
+def test_opening_the_network_view_takes_the_keys_from_the_terminal(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      let blurred=0;
+      panes.set('fixture',{term:{blur(){blurred++;}}});
+      openNetwork();
+      panes.delete('fixture');
+      return {blurred,active:document.activeElement.id,src:networkFrame.getAttribute('src'),
+        visible:networkOverlay.classList.contains('on')};
+    })()""")
+    assert result == {'blurred': 1, 'active': 'networkClose',
+                      'src': '/network/?embed=1&view=net', 'visible': True}
+
+
 def test_dom_completed_closed_tours_restart_polling_only_while_shown(tour_browser):
     client, evaluate = tour_browser
     evaluate("""(() => {

@@ -17967,11 +17967,13 @@ function openNetwork(){
   /* Only the first open (or the first after a failed load) loads the
      document; reopening resumes it with its time window and layout. */
   const loaded=networkFrame.hasAttribute('src');
+  blurTerminalFocus();
   if(!loaded){
     networkOffline.hidden=true;networkFrame.hidden=false;
     networkFrame.src='/network/?embed=1&view=net';
   }
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
+  document.getElementById('networkClose').focus({preventScroll:true});
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
   if(loaded&&networkFrame.contentWindow){
     networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
