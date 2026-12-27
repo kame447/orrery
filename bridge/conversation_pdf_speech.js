@@ -16,7 +16,7 @@
      on ahead of playback. Changing the source costs about a quarter of a second,
      so sentences already made are joined into one sound of `joined` seconds of
      listening, with a table of where each begins. */
-  function makePlayer({rate=1,ahead=60,joined=10,limit=32*1024*1024}={}){
+  function makePlayer({rate=1,speeds=SPEEDS,ahead=60,joined=10,limit=32*1024*1024}={}){
     const urls=root.URL,audio=new root.Audio(),runs=[],listeners=new Set();
     // `block` is the joined sound in the element and `k` the sentence of it being
     // played. `heard` follows only once the sound moves (`from` is where it began).
@@ -169,7 +169,7 @@
       changed();
     }
     function setRate(value){
-      if(!SPEEDS.includes(value))return;
+      if(!speeds.includes(value))return;
       speed=value;audio.defaultPlaybackRate=audio.playbackRate=value;changed();check();
     }
     function complete(){

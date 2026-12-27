@@ -408,6 +408,38 @@ def test_pause_speed_skips_and_sentence_keys_move_in_the_audio_itself(pdf_edit):
     wait("voice.opens.some(item=>item[0]===2)")
 
 
+def test_mac_app_restores_and_resets_the_speed_of_local_pdfs(pdf_edit):
+    js, wait, client, *_ = pdf_edit
+    js("window.__TAURI__={core:{invoke:async()=>{}}};localStorage.setItem('oc-settings-pdf-speed','16')")
+    voiced(js, wait)
+    start(js, wait, client)
+    js(f"{KEY.format('Pause')}.click()")
+    dial = "document.querySelector('.conversation-pdf-player-speed input')"
+    word = "document.querySelector('.conversation-pdf-player-speed .effort-compact-word').textContent"
+    saved = "localStorage.getItem('oc-settings-pdf-speed')"
+    assert js(f"[{dial}.max,{dial}.value,{word},voice.audio.playbackRate]") == ['13', '13', '16×', 16]
+    for index, speed in ((6, 2), (9, 4), (10, 6), (11, 8), (12, 12), (13, 16)):
+        js(f"{dial}.value={index};{dial}.dispatchEvent(new Event('input'))")
+        assert js(f"[{word},{saved},voice.audio.playbackRate,voice.audio.preservesPitch]") == [
+            f'{speed}×', str(speed), speed, True]
+    js(f"{KEY.format('Reset speed to 1×')}.click()")
+    assert js(f"[{dial}.value,{word},{saved},voice.audio.playbackRate]") == ['2', '1×', '1', 1]
+
+
+@pytest.mark.parametrize('pdf_edit,app', [('paper.pdf', False), ('brief.docx', True)], indirect=['pdf_edit'])
+def test_browser_and_converted_documents_keep_the_shared_speed_bar(pdf_edit, app):
+    js, wait, client, *_ = pdf_edit
+    if app:
+        js("window.__TAURI__={core:{invoke:async()=>{}}}")
+    js("localStorage.setItem('oc-settings-pdf-speed','16')")
+    voiced(js, wait)
+    start(js, wait, client)
+    dial = "document.querySelector('.conversation-pdf-player-speed input')"
+    assert js(f"[{dial}.max,voice.audio.playbackRate]") == ['9', 1]
+    js(f"{dial}.value=9;{dial}.dispatchEvent(new Event('input'));voice.players[0].setRate(16)")
+    assert js("[voice.audio.playbackRate,localStorage.getItem('oc-settings-pdf-speed')]") == [4, '16']
+
+
 def test_the_filled_keys_keep_a_visible_mark_on_the_light_theme(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     js("OrreryColorTheme.setPreference('light')")

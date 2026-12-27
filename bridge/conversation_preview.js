@@ -837,7 +837,11 @@
       };
     }
     function attachPlayer(shownPdf,token,body,actions,closeButton,markdown=null){
-      const voice=root.OrreryPdfSpeech,speeds=voice.SPEEDS;
+      const voice=root.OrreryPdfSpeech,pdf=shownPdf?.();
+      // Only local PDFs in the Mac app share its saved speed and extra stops.
+      const macPdf=pdf&&!isRemoteContext()&&/\.pdf$/i.test(pdf.note.target||pdf.label)&&
+        typeof hostPlatform!=='undefined'&&hostPlatform.host==='mac'&&typeof root.__TAURI__?.core?.invoke==='function';
+      const speeds=macPdf?[...voice.SPEEDS,6,8,12,16]:voice.SPEEDS;
       // Another window in front does not end the reading.
       const isCurrent=()=>body.isConnected&&(!actions||token===generation&&!host.hidden)&&(visible||behind);
       // The pages are asked for with the same grant as those on screen.
@@ -921,11 +925,14 @@
       range.type='range';range.min='0';range.max='1000';range.step='1';range.value='0';range.setAttribute('aria-label','Position in document');
       seek.append(made,range);
       // The speed uses the same bar as the effort setting; its word shows the value.
-      const rate=create('div','conversation-pdf-player-speed');let speed=1;
-      const slider=root.EffortSlider?.mount(rate,{levels:speeds.map(value=>value+'×'),value:'1×',fallback:'1×',compact:true,
+      const rate=create('div','conversation-pdf-player-speed'),speedKey='oc-settings-pdf-speed';
+      let speed=1;
+      if(macPdf)try{const saved=Number(root.localStorage.getItem(speedKey));if(speeds.includes(saved))speed=saved;}catch{}
+      const slider=root.EffortSlider?.mount(rate,{levels:speeds.map(value=>value+'×'),value:speed+'×',fallback:'1×',compact:true,
         label:'Reading speed',name:'pdfSpeed',resetLabel:'Reset speed to 1×',onChange:value=>{
           speed=value===null?1:parseFloat(value);
           if(value===null)slider.setValue('1×');
+          if(macPdf)try{root.localStorage.setItem(speedKey,String(speed));}catch{}
           session?.player.setRate(speed);
         }});
       const follow=button('cockpit-control conversation-action conversation-pdf-player-follow','Back to current',()=>{
@@ -1136,7 +1143,7 @@
         goTo(place?{page,...place}:{page});
       });
       function createPlayer(){
-        const player=voice.makePlayer({rate:speed});
+        const player=voice.makePlayer({rate:speed,speeds});
         player.listen(()=>{if(session?.player===player&&!session.stopped)paint();});
         return player;
       }
