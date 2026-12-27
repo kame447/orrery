@@ -82,7 +82,7 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="スマホの受話器でエージェントに電話をかけ、読み上げの途中で話しかけて割り込み、電話を切る。続けて PC の Converse でも話す（待つ時間は縮めています）"></a><br>
-      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — マイクの歯車で Converse に切り替えます。音声認識と読み上げは既定で手元の PC で動きます。読み上げの途中でも声だけで割り込めます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。
+      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — 入力欄のマイクを押し、受話器で Converse に切り替えます。音声認識と読み上げは既定で手元の PC で動きます。読み上げの途中でも声だけで割り込めます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.gif"><img src="docs/images/guides/switch-model.gif" alt="会話の上のモデル名から別のプロバイダーを選び、入力欄の上の Next の予告を確かめて送ると、前の会話の下に新しいモデルの返事が続く"></a><br>
@@ -262,7 +262,7 @@ OpenAI dot や Meta Muse を ORRERY につなぐと、**スマホから手を使
 <details>
 <summary><strong>9. どの AI モデル・Local LLM とも、割り込み付きでそのまま音声会話する（Dictation &amp; Converse）</strong></summary>
 
-Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM のどのエージェントとも、**そのまま声で対話できます。** 入力欄のマイクを押すと、文字起こしを下書きに入れる **Dictation** が始まります。マイクの右の歯車から、送信から読み上げまでハンズフリーで続ける **Converse** に切り替えます。[デモを見る](docs/images/guides/voice-converse.gif)
+Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM のどのエージェントとも、入力欄のマイクを 1 回押すだけで **そのまま声で対話できます。** 文字起こしを下書きに入れる **Dictation** と、送信から読み上げまでハンズフリーで続ける **Converse** を、読み込み中でも 1 クリックで切り替えられます。[デモを見る](docs/images/guides/voice-converse.gif)
 
 - **どのモデル・別マシンのエージェントとも音声会話**: 特定のチャットサービスに限らず、手元や別コンピューターで動く Local LLM を含む全 5 ハーネスのエージェントと、自然な会話テンポでそのままやり取りできます。
 - **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では波形クリック・`Esc` で即時停止）。

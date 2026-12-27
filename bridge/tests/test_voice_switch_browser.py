@@ -77,7 +77,6 @@ def test_spoken_controls(cockpit):
     wait("typeof finishStartup==='function'")
     js("finishStartup()")
     wait("voiceStatus.textContent==='Listening'")
-    js.press('#voiceLanguage')
     js.press('#voiceTalk')
     wait("voiceDock.hasAttribute('data-converse')&&voiceStatus.textContent==='Listening'")
     js("""

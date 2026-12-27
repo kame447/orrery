@@ -82,7 +82,7 @@ Click any image to open it full size.
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/guides/voice-converse.en.gif"><img src="docs/images/guides/voice-converse.en.gif" alt="Call an agent from a phone, speak over its reply to interrupt it, and hang up. Then talk with it in Converse on a computer (waits are shortened)"></a><br>
-      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Choose Converse from the microphone settings. Speech recognition and synthesis run on your computer by default. Interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Click the microphone in the composer, then the phone icon for Converse. Speech recognition and synthesis run on your computer by default. Interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.en.gif"><img src="docs/images/guides/switch-model.en.gif" alt="Choose another provider from the model name above the conversation, check the Next line above the composer and send; the new model’s reply continues below the earlier conversation"></a><br>
@@ -262,7 +262,7 @@ See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/m
 <details>
 <summary><strong>9. Talk naturally with any AI model or local LLM—with live barge-in (Dictation &amp; Converse)</strong></summary>
 
-**Talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Click the microphone in the composer to start **Dictation** (voice-to-draft, with optional Auto-send and read-aloud). The gear to its right switches to **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.en.gif)
+Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.en.gif)
 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).

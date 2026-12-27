@@ -352,8 +352,6 @@ def film_computer(cdp, url, story):
         film = Film(page)
         film.click("#voiceStart")
         film.until("voiceStatus.textContent==='Listening'")
-        film.click("#voiceLanguage")
-        film.until("!voiceDetails.hidden")
         film.click("#voiceTalk")
         film.until("voiceDock.hasAttribute('data-converse')")
         film.move((640, 200), .1)

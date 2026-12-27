@@ -289,29 +289,6 @@ def composer_view(camera, width, size=SIZE):
     return (left + right - width) / 2, bottom + 10 - height, width
 
 
-def save_voice_stills(camera, gallery, url):
-    """The options behind the gear."""
-    open_voice(camera, url)
-    film = Recorder(camera)
-    film.click("#voiceStart")
-    film.until("voiceStatus.textContent==='Listening'")
-    film.click("#voiceLanguage")
-    film.until("!voiceDetails.hidden")
-    film.move((700, 300), .1)
-    film.js("void speak('',30)")
-    film.drain(1.5)
-    left, _, right, bottom = camera.rect(".promptbar")
-    top = camera.rect("#voiceDetails")[1]
-    camera.shot().crop(tuple(round(v * 2) for v in (right - 660, top - 24, right + 12, bottom + 12))).save(
-        still_path(gallery, "voice-options.png"), optimize=True)
-
-
-def still_path(gallery, name):
-    output = gallery.root / GUIDES / name
-    output.parent.mkdir(parents=True, exist_ok=True)
-    return output
-
-
 # Made-up scores between 0 and 1 for the work of the dragged agent.
 SIMILAR = {"NimbleTuring": .46, "Orion": .38, "Lyra": .21, "AmberCurie": .12, "Vega": .07,
            "QuietNoether": .04, "BoldHopper": .03, "SwiftBell": .02}

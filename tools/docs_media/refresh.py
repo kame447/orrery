@@ -29,7 +29,7 @@ from scenes import (
     save_cockpit, save_dashboard, save_machine_planetarium, save_phone,
 )
 from switch_scene import save_switch, save_switch_phone
-from voice_scene import save_similarity, save_voice_stills
+from voice_scene import save_similarity
 
 
 def snapshot(source, destination, commit=None):
@@ -166,7 +166,7 @@ def main():
     )
     parser.add_argument(
         "--voice-scene",
-        choices=("all", "stills", "similarity"),
+        choices=("all", "similarity"),
         default="all",
         help="Capture one voice or work-similarity scene (--group voice)",
     )
@@ -281,7 +281,7 @@ def main():
                         save_machine_planetarium(browser, args.output / "cockpit", cockpit)
             return
         if args.group == "voice":
-            for scene, save_scene in (("stills", save_voice_stills), ("similarity", save_similarity)):
+            for scene, save_scene in (("similarity", save_similarity),):
                 if args.voice_scene in {"all", scene}:
                     with fixtures(root, guide_board=args.guide_board.resolve(), machines="en") as (cockpit, _):
                         with camera(args.cdp, (1280, 760)) as browser:
