@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import threading
 import time
@@ -67,11 +68,14 @@ class ProviderUsage:
     measurement_kind: str = ""  # absent on the existing percentage-window providers
     balance: dict[str, Any] | None = None
     account_name: str = ""
+    plan_type: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
         if not self.account_name:
             data.pop("account_name")
+        if self.plan_type is None:
+            data.pop("plan_type")
         if not self.measurement_kind:
             data.pop("measurement_kind")
             data.pop("balance")
@@ -442,6 +446,13 @@ _CLAUDE_NO_FALLBACK_REASONS = _CLAUDE_HARD_IDENTITY_REASONS | {
 }
 
 
+# A named Codex account keeps its last windows only when the read did not get
+# through. Any other failure may be a sign-in problem.
+_NAMED_CODEX_FALLBACK_REASONS = frozenset({
+    "provider_unreachable", "observation_expired", "telemetry_unavailable",
+})
+
+
 @dataclass
 class UsageCache:
     """Per-provider memo with dated fallbacks when the dashboard is missed."""
@@ -491,6 +502,13 @@ class UsageCache:
     def put(self, snapshot: ProviderUsage, now: float, *, telemetry_checked_at: float | None = None) -> ProviderUsage:
         with self.lock:
             previous = self.entries.get(snapshot.provider)
+            if (snapshot.status == "unavailable" and snapshot.provider == "antigravity"
+                    and snapshot.reason == "consumer_quota_official_app_only"):
+                # Telemetry already decided this account only shows quota in the
+                # official app; the cached windows are not a stale reading of it.
+                self.blocked_until.pop(snapshot.provider, None)
+                self.entries[snapshot.provider] = _CachedUsage(now, now + self.ttl_seconds, snapshot)
+                return snapshot
             claude_boundary = (snapshot.provider == "claude"
                                and snapshot.reason in _CLAUDE_NO_FALLBACK_REASONS)
             codex = snapshot.provider == "codex" or snapshot.provider.startswith("codex:")
@@ -498,13 +516,21 @@ class UsageCache:
             # A transport failure, by contrast, arrives via last() with its windows.
             unverified = codex and snapshot.reason in {"login_changed", "refresh_in_progress"}
             codex_boundary = unverified or bool(codex and snapshot.account_name) or snapshot.provider.startswith("codex:")
+            # A Telemetry that gives no account name has no login-bound fallback either.
+            named = is_named_codex_provider(snapshot.provider) and not snapshot.account_name
+            if named and snapshot.reason in _NAMED_CODEX_FALLBACK_REASONS:
+                codex_boundary = False
             if (unverified or (claude_boundary and snapshot.reason in _CLAUDE_HARD_IDENTITY_REASONS)) and (
                     snapshot.status != "unavailable" or snapshot.windows):
                 snapshot = replace(snapshot, status="unavailable", windows=())
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
+            authoritative_catalog = (telemetry_checked_at is not None and snapshot.status == "stale"
+                                     and snapshot.reason != "window_reset_pending"
+                                     and bool(snapshot.windows)
+                                     and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
-                    and not claude_boundary and not codex_boundary
+                    and not claude_boundary and not codex_boundary and not authoritative_catalog
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
                 observed = snapshot.observed_at
@@ -515,9 +541,12 @@ class UsageCache:
                         and (before.observed_at is None or observed > before.observed_at
                              or (has_window_status and observed == before.observed_at))):
                     snapshot = replace(snapshot, status="stale", observed_at=before.observed_at,
-                                       windows=before.windows)
+                                       windows=before.windows,
+                                       plan_type=snapshot.plan_type or before.plan_type)
             expires_at = now + self.ttl_seconds
-            normalized = _expire_windows(snapshot, now, from_telemetry=telemetry_checked_at is not None)
+            # A named account's kept window becomes unknown at its reset even
+            # while Telemetry does not answer.
+            normalized = _expire_windows(snapshot, now, from_telemetry=telemetry_checked_at is not None or named)
             if telemetry_checked_at is not None and normalized is not snapshot:
                 # Telemetry reports its cache check in whole seconds. Wait
                 # through that second and bound retries if its answer stays old.
@@ -534,6 +563,10 @@ class UsageCache:
 # it manages, so read its answer instead of opening a second mouth. When the
 # dashboard cannot answer we keep the last observation rather than reaching for
 # the endpoint, which would put the two mouths back.
+
+def is_named_codex_provider(provider: str) -> bool:
+    return re.fullmatch(r"codex:[a-z][a-z0-9-]{0,31}", provider) is not None
+
 
 def windows_from_quota_buckets(buckets: Any, *, provider: str = "") -> tuple[UsageWindow, ...]:
     """`/api/quotas` buckets → cockpit windows with grouping and freshness."""
@@ -592,6 +625,10 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     windows = windows_from_quota_buckets(entry.get("buckets"), provider=provider)
     account = entry.get("account_name") if provider == "codex" or provider.startswith("codex:") else ""
     account = account if isinstance(account, str) else ""
+    plan_type = entry.get("plan_type")
+    if not ((provider == "codex" or is_named_codex_provider(provider))
+            and isinstance(plan_type, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", plan_type)):
+        plan_type = None
     status = str(entry.get("status") or "unavailable")
     observed_at = entry.get("observed_at")
     reason = str(entry.get("reason") or "")
@@ -600,7 +637,7 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     if not windows:
         return ProviderUsage(provider, "unavailable",
                              observed_at if isinstance(observed_at, int) else None,
-                             reason=reason or "no_windows_returned", account_name=account)
+                             reason=reason or "no_windows_returned", account_name=account, plan_type=plan_type)
     return ProviderUsage(
         provider,
         "ok" if status in {"ok", "degraded"} else status,
@@ -608,4 +645,5 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
         windows,
         reason=reason,
         account_name=account,
+        plan_type=plan_type,
     )

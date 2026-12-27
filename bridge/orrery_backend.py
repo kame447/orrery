@@ -70,6 +70,7 @@ from runtime_target import (LegacyTargetBoundary,
 from usage_probe import (
     ProviderUsage,
     UsageCache,
+    is_named_codex_provider,
     provider_from_quota_payload,
 )
 from conversation_history import (HistoryUnavailable, UnchangedPolls, bound_agent, bound_signature, conversation_binding, open_reader)
@@ -1312,6 +1313,11 @@ async def _usage_from_dashboard(request: web.Request, cache: UsageCache) -> list
     if isinstance(entries, list):
         reported = [p for p in by_provider if p.startswith("codex:") and p[6:].strip()]
         reported.extend(p for p in ("antigravity", "opencode-go", "dsh") if p in by_provider)
+        with cache.lock:
+            for p in list(cache.entries):
+                if is_named_codex_provider(p) and p not in by_provider:
+                    cache.entries.pop(p, None)
+                    cache.blocked_until.pop(p, None)
         omitted = "dsh" in cache.reported_providers and "dsh" not in by_provider
         if omitted:
             USAGE_LOG.warning("Telemetry /api/quotas omitted DeepSeek")

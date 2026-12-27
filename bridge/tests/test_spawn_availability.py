@@ -102,3 +102,18 @@ def test_local_discovery_without_a_runtime_links_to_harness_setup(tour_browser):
     assert result['disabled']
     assert result['notice'] == 'Install or repair dsh or Hermes'
     assert result['link'].endswith('/docs/en/native-setup.md')
+
+
+def test_codex_account_picker_keeps_explicit_selection_and_blocks_removed_account(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate('''(()=>{
+      spawnCatalog={providers:[{id:'codex',models:[{id:'gpt-fixture'}],harnesses:[{id:'codex-cli',available:true}]}],codex_accounts:['personal','lab'],naming:{},dirs:[]};
+      selProvider='codex';selModel='gpt-fixture';selHarness='codex-cli';
+      const select=document.getElementById('spawnCodexAccount');syncSpawnCodexAccount();
+      select.value='lab';const first=spawnPayloadFromForm();
+      spawnCatalog.codex_accounts=['personal'];const blocked=syncSpawnCodexAccount();
+      return {first:first.codex_account,visible:!select.hidden,blocked,selected:select.value,
+        defaultPayload:buildSpawnPayload({provider:'codex'}),other:buildSpawnPayload({provider:'claude',codex_account:'lab'})};
+    })()''')
+    assert result['first']=='lab' and result['visible'] and result['blocked'] and result['selected']=='lab'
+    assert 'codex_account' not in result['defaultPayload'] and 'codex_account' not in result['other']

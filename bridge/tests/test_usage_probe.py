@@ -249,6 +249,29 @@ def test_nothing_was_ever_observed_and_nothing_is_invented():
     assert up.UsageCache().last("claude") is None
 
 
+def test_authoritative_older_stale_dashboard_catalog_does_not_restore_removed_window():
+    cache = up.UsageCache()
+    initial = up.ProviderUsage("claude", "ok", 1000, (
+        up.UsageWindow("model-fable", "Fable", 8.0, 604800, 3000, value_status="current", observed_at=1000),
+    ))
+    latest = up.ProviderUsage("claude", "stale", 900, (
+        up.UsageWindow("five_hour", "5h", 86.0, 18000, 3000, value_status="previous", observed_at=900),
+    ), reason="fallback_account_usage_disabled")
+    cache.put(initial, now=1000, telemetry_checked_at=1000)
+    assert cache.put(latest, now=1010, telemetry_checked_at=1000) == latest
+    assert cache.get("claude", now=1011) == latest
+    unavailable = up.ProviderUsage("claude", "unavailable", None, reason="telemetry_unavailable")
+    assert cache.put(unavailable, now=1012).windows == latest.windows
+
+
+def test_older_legacy_dashboard_observation_keeps_existing_fallback_policy():
+    cache = up.UsageCache()
+    initial = up.ProviderUsage("claude", "ok", 1000, (up.UsageWindow("five_hour", "5h", 8.0, 18000, 3000),))
+    earlier = up.ProviderUsage("claude", "stale", 900, (up.UsageWindow("five_hour", "5h", 86.0, 18000, 3000),))
+    cache.put(initial, now=1000, telemetry_checked_at=1010)
+    assert cache.put(earlier, now=1010, telemetry_checked_at=1010).windows == initial.windows
+
+
 @pytest.mark.parametrize("reason", [
     "sign_in_required", "account_auth_rejected", "account_identity_changed",
     "credential_changed_unverified", "fallback_credential_changed_unverified",

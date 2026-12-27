@@ -700,6 +700,9 @@ addEventListener('error',function(event){
   .usage-pill .up-p:not([data-provider="dsh"]) b,.usage-pill .up-p:is(.warn,.low,.stale,.previous,.none) b{color:var(--usage-accent)}
   .usage-pill .up-p.none b{font-weight:500}
   .up-prev-label{font-size:10px;color:var(--ink-dim)}
+  .usage-popover .up-codex-group .up-bar-name{font-size:10px}
+  .usage-popover .up-codex-group .up-codex-legend{font-size:10px;color:var(--ink-dim);margin-left:auto}
+  .usage-popover .up-codex-group .up-bar-period-start:not(:first-child){margin-top:4px}
   .usage-popover{position:fixed;inset:62px 18px auto auto;width:min(430px,calc(100vw - 28px));margin:0;
     color:var(--ink);border:1px solid rgba(255,255,255,.1);border-radius:13px;
     box-shadow:0 24px 70px rgba(0,0,0,.58);overflow:hidden;max-height:calc(100vh - 80px);flex-direction:column}
@@ -3196,6 +3199,7 @@ addEventListener('error',function(event){
         <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text spawn-chip" id="spawnModelButton" type="button" aria-expanded="false" aria-controls="spawnModelSheet" title="Model and effort" aria-label="Model and effort">
           <span id="spawnModelMark"></span><span id="spawnModelLabel">Model</span><span class="spawn-pips" id="spawnPips" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         </button>
+        <select id="spawnCodexAccount" class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto spawn-chip" aria-label="Codex account" title="Codex account" hidden><option value="">Default login</option></select>
         <button class="oc-btn oc-btn--quiet oc-btn--m oc-btn--auto oc-btn--text spawn-chip" id="spawnDirButton" type="button" aria-expanded="false" aria-controls="spawnDirSheet" title="Folder" aria-label="Folder">
           <svg class="spawn-icon" aria-hidden="true"><use href="#spawn-icon-folder"/></svg><span id="spawnDirSelected">Folder</span>
         </button>
@@ -3439,6 +3443,7 @@ function buildSpawnPayload(values){
     parent:parent||null,
     name:String(source.name||'').trim()||null,
     provider:String(source.provider||'claude').trim(),
+    ...(source.provider==='codex'&&typeof source.codex_account==='string'&&source.codex_account?{codex_account:source.codex_account}:{}),
     ...(source.harness?{harness:String(source.harness)}:{}),
     ...(source.helper_model&&source.helper_model!=='same'?{helper_model:String(source.helper_model)}:{}),
     ...(source.base?{base:source.base}:{}),
@@ -8425,6 +8430,7 @@ function usageProviderName(p,prov){
   return p==='claude'?'Claude':p==='codex'?'Codex':p==='antigravity'?'Antigravity (Gemini)':p==='dsh'?'DeepSeek':p==='opencode-go'?'OpenCode Go':p;
 }
 const usageFamily=p=>p.startsWith('codex:')?'codex':p;
+function usageNamedCodex(p){return /^codex:[a-z][a-z0-9-]{0,31}$/.test(p);}
 const usageUpdating=p=>p?.reason==='refresh_in_progress'&&usageFamily(p.provider)==='codex';
 const OPENCODE_LOGO='cockpit-assets/opencode-go-dark.svg';
 function providerLogoSrc(asset){
@@ -8471,19 +8477,62 @@ function usageHeaderSlot(provider){
   slot.dataset.provider=provider;
   return slot;
 }
+function usageCodexAccounts(){
+  return (usageData?.providers||[]).filter(p=>(p.provider==='codex'||usageNamedCodex(p.provider))&&usageShown(p))
+    .sort((a,b)=>a.provider.localeCompare(b.provider));
+}
+function usageCodexAccountLabel(provider){return provider==='codex'?'Default':provider.slice(6);}
+function usageCodexReading(prov){
+  const bind=usageBinding(prov),stale=prov.status==='stale';
+  return {bind,stale,previous:!!bind&&usagePrevious(bind,stale),
+    value:bind?Math.round(bind.remaining_percent)+'%':'—',
+    detail:bind?usageWindowTitle(bind,stale):usageProviderReason(prov,'unavailable')};
+}
+// Estimated relative included Codex capacity (Plus = 1). Keep this table
+// independent from login identity. Pro 100 allowance doubled on 2026-10-29.
+// Researcher Plus is a provisional Plus-equivalent estimate, not a published cap.
+const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,sci_plus:1});
+const CODEX_PLAN_LABELS=Object.freeze({plus:'Plus',prolite:'Pro 100',pro:'Pro 200',promax:'Pro 500',sci_plus:'Researchers Plus'});
+function usageCodexPlan(prov){
+  const plan=prov.plan_type;
+  const known=Object.hasOwn(CODEX_PLAN_WEIGHTS,plan);
+  const label=Object.hasOwn(CODEX_PLAN_LABELS,plan)?CODEX_PLAN_LABELS[plan]:plan||'Plan unknown';
+  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'};
+}
+// Do not shrink the denominator if a quota is missing; never fabricate an
+// absent 5h window or sum different time windows as independent capacity.
+function usageCodexTotal(accounts){
+  const readings=accounts.map(usageCodexReading),plans=accounts.map(usageCodexPlan);
+  const complete=readings.length>0&&readings.every(r=>r.bind);
+  const percent=complete?readings.reduce((sum,r,i)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const previous=complete&&readings.some(r=>r.previous);
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '+readings[i].detail);
+  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
+    +' · estimated plan-weighted average of account limiting windows (Plus = 1)\n'+details.join('\n');
+  return {percent,previous,title};
+}
+function usageCodexHeader(accounts){
+  const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
+  slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
+  paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
+  if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
+  slot.title=total.title;return slot;
+}
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
   pill.classList.toggle('stale',!!usageData&&usageData.providers.filter(usageShown).some(p=>p.status==='stale'));
   const reported=new Map((usageData?.providers||[]).map(p=>[p.provider,p]));
   const ordered=Object.keys(USAGE_LOGO).filter(p=>p==='claude'||p==='codex'||
     (reported.has(p)&&(p!=='dsh'||reported.get(p).measurement_kind==='balance')));
-  ordered.splice(ordered.indexOf('codex')+1,0,...[...reported.keys()].filter(p=>p.startsWith('codex:')));
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  ordered.splice(ordered.indexOf('codex')+1,0,...[...reported.keys()].filter(p=>p.startsWith('codex:')&&!(grouped&&usageNamedCodex(p))));
   const slots=new Map([...pill.querySelectorAll('.up-p')].map(s=>[s.dataset.provider,s]));
-  for(const [key,slot] of slots)if(!ordered.includes(key))slot.remove();
+  for(const [key,slot] of slots)if(!ordered.includes(key)||slot.classList.contains('up-codex-group')){slot.remove();slots.delete(key);}
   const values=[];
   for(const [i,key] of ordered.entries()){
-    const slot=slots.get(key)||usageHeaderSlot(key),prov=reported.get(key);
+    const total=key==='codex'&&grouped,slot=total?usageCodexHeader(accounts):slots.get(key)||usageHeaderSlot(key),prov=reported.get(key);
     if(pill.children[i+1]!==slot)pill.insertBefore(slot,pill.children[i+1]||null);
+    if(total){slots.get(key)?.remove();values.push(slot.title.replace(/\n/g,', '));continue;}
     slot.hidden=usageHidden.has(key);
     const b=slot.querySelector('b');
     const name=usageProviderName(key,prov),account=usageAccount(key,prov);
@@ -8800,6 +8849,48 @@ function usageProviderRow(prov){
     for(const w of visible)if(!windows.includes(w))name.title+='\n'+usageWindowTitle(w,stale);
   sec.append(dial,body);
   return sec;}
+function usageCodexGroupRow(accounts){
+  const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
+  const total=usageCodexTotal(accounts);
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  if(total.percent!==null){
+    sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
+    dial.classList.toggle('up-previous',total.previous);
+    const key='codex-total:'+accounts.map(p=>p.provider).join(',');
+    usageSweep(arc,usageFrom('arc:'+key,total.percent),total.percent);
+    usageCount(num,usageFrom('num:'+key,total.percent),total.percent);
+  }else sec.classList.add('up-missing');
+  const body=document.createElement('div');body.className='up-body-of';
+  const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
+  const logo=document.createElement('img');logo.className='up-logo';logo.src=USAGE_LOGO.codex;logo.alt='';name.prepend(logo);
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=total.title;head.append(name,legend);body.appendChild(head);
+  const bars=document.createElement('div');bars.className='up-bars';
+  const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
+  for(const [label,seconds] of periods){
+    let first=true;
+    for(const prov of accounts){
+      const reading=usageCodexReading(prov),found=usageMainWindows(prov).find(w=>w.window_seconds===seconds||w.label===label);
+      // A successful Pro reading without a 5h limit does not need a placeholder.
+      // Preserve any reported window, and never hide a failed account read.
+      if(label==='5h'&&!found&&prov.status==='ok'&&reading.bind&&!reading.previous
+        &&['prolite','pro','promax'].includes(prov.plan_type))continue;
+      if(found)used.get(prov.provider).add(found);
+      const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
+      const accountLabel=usageCodexAccountLabel(prov.provider);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
+      if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
+      if(first){row.classList.add('up-bar-period-start');first=false;}bars.appendChild(row);
+    }
+  }
+  for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
+    if(used.get(prov.provider).has(w))continue;
+    const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+  }
+  body.appendChild(bars);sec.append(dial,body);
+  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
+}
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
   const body=document.getElementById('usageDials'),kicker=document.getElementById('usageKicker');
@@ -8813,9 +8904,21 @@ function renderUsagePopover(opening=false){
   kicker.title='Read-only, refreshed every minute. Claude: OAuth usage endpoint. Codex: app server.'
     +(providers.some(p=>p.provider==='antigravity')?' Antigravity quotas from ORRERY Telemetry.':'')
     +(providers.some(p=>p.measurement_kind==='balance')?' Account balances are in dollars, from ORRERY Telemetry.':'');
-  const rows=providers.map(prov=>usageProviderRow(prov));
+  const accounts=usageCodexAccounts(),grouped=accounts.some(p=>usageNamedCodex(p.provider));
+  const rows=[];let codexDrawn=false;
+  for(const prov of providers){
+    if(grouped&&(prov.provider==='codex'||usageNamedCodex(prov.provider))){if(!codexDrawn){rows.push(usageCodexGroupRow(accounts));codexDrawn=true;}continue;}
+    rows.push(usageProviderRow(prov));
+  }
   body.replaceChildren(...rows);}
 
+// Keep a named account's last reading as previous; a window past its reset is unknown.
+function usageKeepNamedCodex(p){
+  if(p.status==='unavailable')return p;
+  const now=Date.now()/1000;
+  return {...p,status:'stale',reason:'telemetry_unavailable',windows:p.windows.map(w=>
+    Number.isFinite(w.resets_at)&&w.resets_at<=now?{...w,remaining_percent:null,value_status:'unknown'}:w)};
+}
 async function pollUsage(force,retry=true){
   if(usageLoading)return;
   usageLoading=true;clearTimeout(usageRetry);
@@ -8836,7 +8939,7 @@ async function pollUsage(force,retry=true){
       usageRetry=setTimeout(()=>!document.hidden&&pollUsage(true,false),2000);
   }catch(e){
     if(previous){
-      usageData={...previous,providers:previous.providers.map(p=>p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?usageKeepNamedCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }finally{usageLoading=false;}
@@ -16744,7 +16847,25 @@ function spawnWorkspaceDenied(provider){
   }
   return spawnWorkspaceCheck.allowed===false;
 }
+function syncSpawnCodexAccount(){
+  const select=document.getElementById('spawnCodexAccount');
+  const ids=Array.isArray(spawnCatalog?.codex_accounts)?spawnCatalog.codex_accounts.filter(usageId=>typeof usageId==='string'&&/^[a-z][a-z0-9-]{0,31}$/.test(usageId)):[];
+  const selected=select.value;
+  const signature=JSON.stringify([...new Set(ids)]);
+  if(select.dataset.accounts!==signature){
+    select.replaceChildren(new Option('Default login',''));
+    for(const id of new Set(ids))select.add(new Option(id,id));
+    if(selected&&!ids.includes(selected))select.add(new Option(selected+' (unavailable)',selected));
+    select.value=selected;
+    select.dataset.accounts=signature;
+  }
+  const active=selProvider==='codex'&&!(typeof spawnRemoteMode==='function'&&spawnRemoteMode());
+  select.hidden=!active||(!ids.length&&!selected);
+  select.disabled=spawnFormIsBusy();
+  return active&&!!selected&&(!ids.includes(selected)||spawnCatalog?.stale||spawnCatalog?.unavailable);
+}
 function updateSpawnAvailability(){
+  const accountUnavailable=syncSpawnCodexAccount();
   if(spawnSwitch)paintSwitchChoice();
   if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
     const busy=spawnFormIsBusy();
@@ -16798,12 +16919,12 @@ function updateSpawnAvailability(){
   const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
   const egoBlocked=spawnEgoNotice;
   egoBlocked.hidden=!egoState.reason;egoBlocked.textContent=egoState.reason||'';
-  const message=spawnProblem||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
+  const message=spawnProblem||(accountUnavailable?'Selected Codex account is unavailable. Choose again.':'')||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
   const busy=spawnFormIsBusy();
   if(busy)spawnForm.setAttribute('aria-busy','true');
   else spawnForm.removeAttribute('aria-busy');
   spawnTask.readOnly=busy;
-  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing
+  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing||accountUnavailable
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
@@ -17390,6 +17511,7 @@ function prepareSpawnForm(raw,task=''){
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
   delete spawnSpeed.dataset.model;
+  document.getElementById('spawnCodexAccount').value='';
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   if(!spawnTask.value)spawnVoiceWarning.hidden=true;
   spawnRole.value=spawnDraftText(draft?.role).slice(0,spawnRole.maxLength);
@@ -17533,6 +17655,7 @@ function showToast(message,isError=false,ms=4200){
   toastEl.className='toast on'+(isError?' error':'');
   toastTimer=setTimeout(()=>{toastEl.className='toast';},ms);
 }
+document.getElementById('spawnCodexAccount').addEventListener('change',updateSpawnAvailability);
 function spawnPayloadFromForm(){
   const dir=spawnDirPath;
   const legacyHarness={claude:'claude-code',codex:'codex',gemini:'gemini'}[selProvider];
@@ -17540,6 +17663,7 @@ function spawnPayloadFromForm(){
     task:spawnTask.value,role:spawnRole.value,
     name:composedName(),
     provider:selProvider,
+    codex_account:selProvider==='codex'?document.getElementById('spawnCodexAccount').value:null,
     harness:selHarness&&SpawnPicker.harnessKey(selHarness)!==legacyHarness?selHarness:null,
     helper_model:!spawnHelper.disabled?spawnHelper.value:null,
     ...spawnToolOptions(),
