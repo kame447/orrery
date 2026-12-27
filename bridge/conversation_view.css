@@ -912,3 +912,4 @@ html[data-demo="on"] .pin-card .pin-preview img,html[data-demo="on"] .pin-hint>s
 .sent-notes details[open] summary svg:last-child{transform:rotate(180deg)}
 .sent-notes details>span{display:flex;justify-content:space-between;align-items:center;color:var(--ink-dim);font-size:10px}
 html[data-demo="on"] .sent-notes img{opacity:0!important}
+.conversation-events:not(.conversation-selecting)>.conversation-far{content-visibility:auto}
