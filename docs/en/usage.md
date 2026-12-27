@@ -301,6 +301,8 @@ Support by harness:
 
 Incomplete or other menus offer `Open terminal to review` for the same pane. If the screen changes before sending, no keys are sent and the band asks you to review again.
 
+Reader shows buttons for a framed question in Claude Code’s format only if it can confirm that the question came from Claude Code. To avoid sending a choice to the wrong prompt, Reader does not treat an unconfirmed frame in that format as a plain numbered menu.
+
 `Response sent` means the keys were delivered, not that the requested operation succeeded. The response cannot be repeated while the prompt remains. An `Outcome unknown` is never retried automatically; check Terminal.
 
 ## Change reasoning effort while running
@@ -441,6 +443,8 @@ The destination is the agent of the pane that is active at that moment (its face
 
 There is only one draft in the cockpit, and it is not split per destination agent. It is saved every time you type, survives a reload or a restart of ORRERY.app, and disappears when you send. It is stored in that window's `localStorage` and is not shared with other windows. Each standalone window has its own draft per session (it returns to the cockpit when closed; see [Standalone window](#standalone-window)).
 
+The input grows automatically up to about eight lines, subject to the available screen height. Use the expand button beside Send to enlarge it or return to automatic sizing. Drag the handle at the top of the card, or focus it and use Up and Down, to adjust its height. Resizing preserves the draft, selection, and recipient.
+
 The composer pastes into the target pane and checks that the input is ready before sending Enter. It checks each pane when you choose multiple recipients.
 
 | Action | Behavior |
@@ -530,7 +534,7 @@ For your first DeepSeek, dsh, or Hermes setup, follow the guide in the order bel
 1. Select a portrait under `Choose a scientist`, or leave `AUTO` selected.
 2. Under `Model`, choose from the available groups, then select a model in the middle column. The groups are Claude, Codex, Gemini (Antigravity), OpenCode Go, DeepSeek, and Local models. Local models can be searched. OpenCode Go models come from the list Go returns, and launches require a paid chat model; free models and models not meant for chat cannot be selected and show the reason.
 3. Choose a `Harness` on the right. OpenCode Go, DeepSeek, and Local offer the dsh / Hermes entries in your catalog. Unavailable entries cannot be selected. They show a preparation or compatibility explanation, such as a missing runtime or key-store reader, with a setup-guide link.
-4. Check `Helper model` and `Effort` when shown, then set the launch directory and task below. For a connection that requires an effort (such as Antigravity), New agent opens with Telemetry's default effort already selected, so you can launch right away. With an older Telemetry that reports no default, launching waits until you choose an effort. See [Standard New Agent for OpenCode Go](configuration.md#standard-new-agent-for-opencode-go) and [for DeepSeek and Local](configuration.md#standard-new-agent-for-deepseek-and-local) for details.
+4. Check `Helper model` and `Effort` when shown, then set the launch directory and task below. For a connection that requires an effort (such as Antigravity), New agent opens with Telemetry's default effort already selected, so you can launch right away. With an older Telemetry that reports no default, launching waits until you choose an effort. When a Codex model lists speeds, a button for each (such as `Fast`) sits on the same row as `Effort`. Press it to turn it on and again to turn it off. It starts off, and a faster speed can use more of your usage limit. See [Standard New Agent for OpenCode Go](configuration.md#standard-new-agent-for-opencode-go) and [for DeepSeek and Local](configuration.md#standard-new-agent-for-deepseek-and-local) for details.
 
 5. In macOS legacy mode, when the Telemetry API 53 or later catalog supplies `computer_modes`, choose **Off** (no screen tools), **View** (inspect), or **Control** (inspect and interact) under **Computer use** for Claude Code, Codex CLI, dsh, Hermes, or Antigravity CLI. Older catalogs can show a switch that uses the compatibility Cua Driver selection. **Browser** offers the available modes from Off, Temporary, My Browser (Chrome, Brave, or Edge chosen in **Settings → Browser**), and ego lite. With ego lite, then choose **No sign-in** (a public profile without logins) or **Sign in** (a login profile that acts as you). Only when there are two or more login profiles do you also pick one. When ego lite cannot be used, one line says why ([setup](computer-use.md#new-agent)). Older catalogs can show a single switch. Fresh mode hides these controls. See the [phone guide](mobile.md) for the separate mobile launch form.
 
@@ -545,7 +549,7 @@ The GIF uses the cockpit UI with a demo catalog and shows the choices before lau
 Input fields:
 
 - Identity: Auto, or Scientist + Adjective
-- Model, Harness, and Helper model / reasoning effort when shown
+- Model, Harness, and Helper model / reasoning effort / speed when shown
 - Working directory
 - Machine to launch on, with two or more computers connected
 - Computer use and Browser when available
@@ -605,6 +609,8 @@ The Mini graph starts in **Planetarium**. The view you choose with **Mini graph 
 | --- | --- | --- |
 | **View** | All | Lineage / Focus / Planetarium |
 | **Network depth** | Focus, Planetarium | 1–3 hops (2 hops by default) |
+| **Show Mail lines** | Lineage (Tree) | Keep the parent tree, place communicating top-level peers on the same shelf, and draw their communication as thin straight lines (off by default). Parent-child mail reuses the tree path. Shared with the full-screen envelope button. |
+| **Machine background** | Lineage (Tree) | Toggle the blurred machine-color background on both Lineage surfaces. |
 | **Mail links** | Focus, Planetarium | **Keep visible** (default) or **Fade after 90 seconds** |
 | **Working ring speed** | All | Speed of the working ring (48% by default; 0% stops it) |
 | **Working ring opacity**, **Working ring stroke width** | Lineage, Focus | Opacity of the working ring (90% by default) and its stroke width (1.6 px by default) |
@@ -638,7 +644,7 @@ Full-screen **Lineage** is the family tree.
 
 - Parents appear above their children, including children started on another computer. Siblings get more room than in the Mini graph.
 - Node ring and background colors identify each computer.
-- Mail travels as comets. Select the envelope button at the top right to show Mail lines.
+- Mail travels as comets. Select the envelope button at the top right to show Mail lines. This shares the Mini graph’s Show Mail lines preference.
 - Hover an agent on another computer to see the same detail card as in the Mini graph.
 
 ![Full-screen Lineage with a child on Workstation under a parent on Studio, and agents with no parent or child](../images/guides/lineage.png)

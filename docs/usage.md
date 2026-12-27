@@ -303,6 +303,8 @@ harness ごとの対応は次のとおりです。
 
 加えて、プロンプトのすぐ下に番号つきの選択肢（`1. …` `2. …`）が並び、選択中の行が1つ示されている画面は、harness を問わず同じ帯で選択肢をボタンとして出します。Claude の artifact 読み取りの2択もこの形です。全文を読めない画面や別の形では、`Open terminal to review` から同じ pane を開いて確認します。押す直前に画面が変わっていればキーを送らず、確認し直す帯に更新します。スマホのReaderでも同じ選択肢をボタンで答えます。
 
+Claude Code 形式の枠付き質問では、Claude Code の質問だと確認できる場合だけ、Reader に選択肢のボタンが出ます。誤った画面に回答を送らないよう、確認できないときは通常の番号付きメニューとして扱いません。
+
 `Response sent` はキーが届いたことを表し、処理の成功を保証しません。画面が解消するまでは再送できません。`Outcome unknown` が出た場合は自動再送せず、Terminal で確認してください。
 
 ## Effort を途中で変える
@@ -445,6 +447,8 @@ composer は、ターミナルとは別の入力欄です。ターミナルに�
 
 下書きは cockpit に 1 つだけで、送り先の agent ごとには分かれません。打つたびに保存され、reload や ORRERY.app の再起動のあとも残り、送信すると消えます。保存先はその window の `localStorage` で、他の window とは共有しません。独立の窓は、それぞれの session ごとに自分の下書きを持ちます（閉じると cockpit に戻る。[独立の窓](#独立の窓)）。
 
+入力欄は文章量に合わせて最大約 8 行まで自動で伸びます（画面の高さに応じて制限します）。送信ボタンの左にある展開ボタンで広げる・元に戻す操作ができ、入力欄の上端の取っ手をドラッグするか、取っ手を選択して上下キーを押すと高さを調整できます。入力中の文章・選択範囲・送り先は変わりません。
+
 composer は対象の pane に入力を貼り付け、送信できる状態を確認してから Enter を送ります。複数の送り先を指定した場合も、各 pane で確認します。
 
 | 操作 | 動作 |
@@ -534,7 +538,7 @@ DeepSeek・dsh / Hermesを初めて使う場合は、ガイドと同じ次の順
 1. `Choose a scientist` の肖像を選ぶか、`AUTO` のままにします。
 2. `Model` で利用できる系統を選び、中央で model を選びます。Claude・Codex・Gemini（Antigravity）・OpenCode Go・DeepSeek・Local models から選べます。Local models は検索できます。OpenCode Go の model 一覧は Go から取得し、起動には有料の会話 model が必要です。無料の model と会話用でない model は理由つきで選べません。
 3. 右の `Harness` を選びます。OpenCode Go・DeepSeek・Local では、カタログにある dsh / Hermes から選びます。利用できない候補は選択できません。アプリやキー保存先の準備不足、OS・Mail方式の非対応などの案内と、設定ガイドへのリンクが表示されます。
-4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。effort の指定が必須の接続（Antigravity など）で、Telemetry が既定の effort を返すときは、その effort を選んだ状態で開くので、そのまま起動できます。既定を返さない古い Telemetry では、effort を選ぶまで起動できません。詳しくは[OpenCode Go の標準 New Agent](configuration.md#opencode-go-の標準-new-agent)と[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
+4. 表示される場合は `Helper model` と `Effort` を確認し、その下で起動先と task を指定します。effort の指定が必須の接続（Antigravity など）で、Telemetry が既定の effort を返すときは、その effort を選んだ状態で開くので、そのまま起動できます。既定を返さない古い Telemetry では、effort を選ぶまで起動できません。Codex の model に速度の選択肢があれば、`Effort` と同じ行に速度のボタン（`Fast` など）が出ます。押すと入り、もう一度押すと切れます。最初は切れていて、速い設定は利用枠を多く使う場合があります。詳しくは[OpenCode Go の標準 New Agent](configuration.md#opencode-go-の標準-new-agent)と[DeepSeek・Local の標準 New Agent](configuration.md#deepseeklocal-の標準-new-agent)を参照してください。
 
 5. macOS の legacy 接続で Telemetry API 53 以降のカタログに `computer_modes` がある場合、**Computer use** で **Off**（画面の道具なし）、**View**（確認）、**Control**（確認と操作）を選べます。Claude Code、Codex CLI、dsh、Hermes、Antigravity CLI が対象です。旧カタログではスイッチを表示する場合があり、互換の Cua Driver 指定を使います。**Browser** は利用可能な Off・Temporary・My Browser（**Settings → Browser** で選んだ Chrome・Brave・Edge）・ego lite から選びます。ego lite では、続けて **No sign-in**（ログインしない公開用 profile）か **Sign in**（ログイン用 profile で、あなたとして操作する）を選びます。ログイン用 profile が 2 つ以上あるときだけ、使う profile も選びます。ego lite を使えないときは、理由が 1 行出ます（[準備](computer-use.md#new-agent)）。古いカタログでは単一のスイッチになる場合があります。fresh ではこの道具欄を表示しません。スマホは専用の [New agent の案内](mobile.md) を参照してください。
 
@@ -549,7 +553,7 @@ GIF は cockpit の実画面と撮影用のデモカタログを使い、起動�
 入力項目:
 
 - Auto または Scientist + Adjective の identity
-- Model、Harness、表示される場合は Helper model・reasoning effort
+- Model、Harness、表示される場合は Helper model・reasoning effort・速度
 - working directory
 - 2 台以上をつないでいる場合は起動するコンピューター
 - 利用できる場合は Computer use と Browser
@@ -609,6 +613,8 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | --- | --- | --- |
 | **View** | すべて | Lineage / Focus / Planetarium |
 | **Network depth** | Focus・Planetarium | 1〜3 hops（既定は 2 hops） |
+| **Show Mail lines** | Lineage（Tree） | 親子の木構造を維持し、通信のある最上位 agent を同じ段に配置して細い直線で接続する（既定は OFF）。親子間の通信は既存の親子線を使用し、全画面の封筒ボタンと同期します |
+| **Machine background** | Lineage（Tree） | マシンの色を表すぼかし背景の表示／非表示（全画面と共有） |
 | **Mail links** | Focus・Planetarium | **Keep visible**（既定）か **Fade after 90 seconds** |
 | **Working ring speed** | すべて | 作業中の輪の速さ（既定 48%、0% で止まる） |
 | **Working ring opacity**・**Working ring stroke width** | Lineage・Focus | 作業中の輪の濃さ（既定 90%）、線の太さ（既定 1.6 px） |
@@ -642,7 +648,7 @@ Planetarium は、すべての agent を network 図で見る全画面です。�
 
 - 親を上、子を下に置き、複数のコンピューターにまたがる親子も一つの木に表示します。Mini graph の Lineage より兄弟の間を広く取ります。
 - ノードの輪と背景の色でコンピューターを見分けられます。
-- Mail が届くと光が飛びます。Mail の線を表示するには右上の封筒ボタンを押します。
+- Mail が届くと光が飛びます。Mail の線を表示するには右上の封筒ボタンを押します。Mini graph の Graph settings にある Show Mail lines と同じ設定です。
 - 別のコンピューターの agent に mouse を乗せると、Mini graph と同じ詳細カードが出ます。
 
 ![Studio の親の下に Workstation の子が並ぶ全画面の Lineage と、親子を持たない agent](images/guides/lineage.png)
