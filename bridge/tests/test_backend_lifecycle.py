@@ -496,3 +496,87 @@ def test_restarts_only_backend_after_a_finished_checkout(lifecycle_root, monkeyp
                 child.wait()
         for command in (agents, app_tmux):
             subprocess.run([*command, "kill-server"], env=env, capture_output=True, timeout=5)
+
+
+def test_unreaped_legacy_guard_blocks_replacement_after_retirement(tmp_path, monkeypatch):
+    async def run():
+        manager = backend.SessionBridgeManager("tmux", history_dir=tmp_path)
+        state = backend.SessionState(bridge=SimpleNamespace(process=object()))
+        manager.states["stale"] = state
+        stopping = asyncio.Event()
+        finish_stop = asyncio.Event()
+        calls = []
+
+        async def empty_roster(_target):
+            return []
+
+        async def stop(record):
+            assert record is state
+            calls.append(record)
+            if len(calls) == 1:
+                stopping.set()
+                await finish_stop.wait()
+            elif len(calls) == 3:
+                record.bridge.process = None
+
+        monkeypatch.setattr(backend, "shared_session_list", empty_roster)
+        monkeypatch.setattr(manager, "_stop_bridge", stop)
+        reconcile = asyncio.create_task(manager._reconcile_sessions())
+        try:
+            await asyncio.wait_for(stopping.wait(), 2)
+            assert not manager.states
+            with pytest.raises(RuntimeError, match="guard is still retiring"):
+                await manager._ensure_bridge("stale", 2)
+            await asyncio.wait_for(manager._reconcile_sessions(), 2)
+            assert calls == [state]
+        finally:
+            finish_stop.set()
+            await asyncio.wait_for(reconcile, 2)
+        try:
+            assert manager._legacy_stale["stale"] == (state, None)
+            with pytest.raises(RuntimeError, match="guard is still running"):
+                await manager._ensure_bridge("stale", 2)
+            assert manager._legacy_stale["stale"] == (state, None)
+            assert not manager.states
+        finally:
+            await asyncio.wait_for(manager.close(), 2)
+        assert calls == [state, state, state]
+        assert state.bridge.process is None
+
+    asyncio.run(run())
+
+
+def test_shutdown_waits_for_recorders_already_retiring(tmp_path, monkeypatch):
+    """close() during the retirement of a vanished session saves every pane."""
+    async def run():
+        manager = backend.SessionBridgeManager("tmux", history_dir=tmp_path)
+        saving = asyncio.Event()
+        finish_save = asyncio.Event()
+        saved = []
+
+        async def empty_roster(_target):
+            return []
+
+        async def stop(_record):
+            for pane in ("%1", "%2"):
+                saving.set()
+                await finish_save.wait()
+                saved.append(pane)
+
+        manager.states["gone"] = backend.SessionState(bridge=SimpleNamespace(process=None))
+        monkeypatch.setattr(backend, "shared_session_list", empty_roster)
+        monkeypatch.setattr(manager, "_stop_bridge", stop)
+        roster = manager._roster_task = asyncio.create_task(manager._reconcile_sessions())
+        await asyncio.wait_for(saving.wait(), 2)
+        closing = asyncio.create_task(manager.close())
+        try:
+            await asyncio.wait_for(asyncio.gather(roster, return_exceptions=True), 2)
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not closing.done() and not saved
+        finally:
+            finish_save.set()
+            await asyncio.wait_for(closing, 2)
+        assert saved == ["%1", "%2"]
+
+    asyncio.run(run())

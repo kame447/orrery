@@ -299,6 +299,71 @@ def test_retirement_retries_before_repinning(monkeypatch, tmp_path, retirement_f
     asyncio.run(scenario())
 
 
+def test_socket_rebind_waits_for_roster_retirement_guard(monkeypatch, tmp_path):
+    async def scenario():
+        boundary = object.__new__(LegacyTargetBoundary)
+        boundary.generation = 0
+        replaced = False
+        events = []
+        stopping, release, recovery_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        def rebind():
+            events.append("rebound")
+            boundary.generation += 1
+            return True
+
+        async def stop():
+            events.append("stop")
+            if len(events) == 1:
+                stopping.set()
+                await release.wait()
+            else:
+                bridge.process = None
+
+        async def empty_roster(_target):
+            return []
+
+        monkeypatch.setattr(boundary, "socket_replaced", lambda: replaced)
+        monkeypatch.setattr(boundary, "rebind_server", rebind)
+        monkeypatch.setattr(ob, "shared_session_list", empty_roster)
+        monkeypatch.setattr(ob, "invalidate_shared_session_list", lambda _target: recovery_started.set())
+        manager = SessionBridgeManager(boundary, history_dir=tmp_path)
+        bridge = SimpleNamespace(stop=stop, process=object(), clients=set())
+        state = ob.SessionState(bridge=bridge)
+        manager.states["stale"] = state
+
+        async def retire(record):
+            assert record is state
+            await bridge.stop()
+
+        monkeypatch.setattr(manager, "_stop_bridge", retire)
+        roster = asyncio.create_task(manager._reconcile_sessions())
+        recovery = None
+        try:
+            await asyncio.wait_for(stopping.wait(), 2)
+            assert manager._legacy_stale["stale"][0] is state
+            replaced = True
+            recovery = asyncio.create_task(manager._recover_legacy_socket())
+            await asyncio.wait_for(recovery_started.wait(), 2)
+            assert boundary.generation == 0
+            assert not recovery.done()
+            with pytest.raises(TargetRefused, match="^TMUX_SOCKET_CHANGED$"):
+                await manager._ensure_bridge("stale")
+            release.set()
+            assert await asyncio.wait_for(recovery, 2)
+            await asyncio.wait_for(roster, 2)
+            assert events == ["stop", "stop", "rebound"]
+            assert not manager._legacy_stale
+            assert bridge.process is None
+        finally:
+            release.set()
+            await asyncio.gather(roster, *([recovery] if recovery is not None else []),
+                                 return_exceptions=True)
+            await manager.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("with_provenance", [False, True])
 def test_same_second_session_does_not_restore_old_server_history(default_server, with_provenance):
     binary, home, env, _, run = default_server
@@ -384,5 +449,61 @@ def test_rebound_server_replaces_shared_roster_for_all_waiters(monkeypatch, tmp_
             release.set()
             await asyncio.gather(first, second, return_exceptions=True)
             await manager.close()
+
+    asyncio.run(scenario())
+
+
+def test_failing_attach_backs_off_and_recovers_when_the_target_changes(monkeypatch, tmp_path):
+    """A persistently refused target is not retried on every roster tick (#63)."""
+    clock = [1000.0]
+    monkeypatch.setattr(ob.time, "monotonic", lambda: clock[0])
+    sessions = {f"agent-{index}": 100 + index for index in range(40)}
+    attempts: list[str] = []
+    refusing = True
+
+    async def listing(_boundary):
+        return [{"session": name, "created": created} for name, created in sessions.items()]
+
+    async def ensure(session, created=None, **_kwargs):
+        attempts.append(session)
+        if refusing:
+            raise TargetRefused("TMUX_SOCKET_CHANGED")
+
+    async def recovered():
+        return True
+
+    async def scenario():
+        nonlocal refusing
+        monkeypatch.setattr(ob, "shared_session_list", listing)
+        manager = SessionBridgeManager("tmux", history_dir=tmp_path)
+        monkeypatch.setattr(manager, "_ensure_bridge", ensure)
+        monkeypatch.setattr(manager, "_recover_legacy_socket", recovered)
+        ticks = 60
+        for _ in range(ticks):
+            await manager._reconcile_sessions()
+            clock[0] += ob.RECORDER_ROSTER_SECONDS
+        # Before: one attempt per session per tick (2400). Backoff caps at 60 s,
+        # i.e. at most one attempt per 12 ticks once saturated.
+        assert len(attempts) <= len(sessions) * 10
+        assert len(attempts) >= len(sessions) * 3          # still retried, not abandoned
+        # A replaced session (new creation time) is attempted at once.
+        attempts.clear()
+        sessions["agent-0"] = 999
+        await manager._reconcile_sessions()
+        assert "agent-0" in attempts
+        # Success clears the state; the next failure starts from the shortest delay again.
+        refusing = False
+        clock[0] += ob.RECORDER_ATTACH_BACKOFF_MAX_SECONDS * 2
+        await manager._reconcile_sessions()
+        assert not manager._attach_backoff
+        # A vanished session leaves no state behind.
+        refusing = True
+        clock[0] += 1
+        sessions["agent-1"] = 555
+        await manager._reconcile_sessions()
+        assert "agent-1" in manager._attach_backoff
+        del sessions["agent-1"]
+        await manager._reconcile_sessions()
+        assert "agent-1" not in manager._attach_backoff
 
     asyncio.run(scenario())
