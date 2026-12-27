@@ -136,6 +136,7 @@
     pathPreview(path,options){return this.pathRequest('/telemetry/conversation/path-image',{path},options);}
     imageRegion(body,options){return this.pathRequest('/telemetry/conversation/image-region',body,options);}
     mailPathPreview(path,options){return this.pathRequest('/telemetry/conversation/mail-path',{path},options);}
+    pinnedPdf(ref,options){return this.pathRequest('/telemetry/conversation/pinned-pdf',{ref},options);}
     async documentMedia({document,target,wiki,media},{signal,metadata=false,background=false}={}){
       const url='/telemetry/conversation/markdown-media?'+new URLSearchParams(media?{media}:{document,target,wiki:wiki?'1':'0'});
       const response=await this.fetcher(url,{cache:'no-store',signal,method:metadata?'HEAD':'GET',

@@ -21731,6 +21731,7 @@ const conversationView=(()=>{
           return baseSource.imageRegion(body,options);
         },
         mailPathPreview(path,options){return baseSource.mailPathPreview(path,options);},
+        pinnedPdf(ref,options){return baseSource.pinnedPdf(ref,options);},
         peerPdf:()=>Boolean(activeRemoteSourceTab()),
         pathRequest(path,body,options){
           if(activeRemoteSourceTab()&&path==='/telemetry/conversation/markdown-note')

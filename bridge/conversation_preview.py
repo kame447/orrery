@@ -1429,7 +1429,8 @@ class ReferenceStore:
                                           version=hashlib.sha256(repr(signature).encode()).hexdigest())
                     elif recorded_pdf:
                         moved=entry.get('moved')
-                        if find_renamed and path.suffix.lower()=='.pdf':
+                        if find_renamed:
+                            if path.suffix.lower()!='.pdf':raise PreviewUnavailable('preview_type_denied')
                             contents=self.shown_pdfs.get(pdf_pin_key(entry['key']))
                             state,moved=self.find_renamed_pdf(path,document_cwd,contents)
                         elif moved:self.check_renamed_pdf(path,document_cwd,*moved)
@@ -1519,6 +1520,9 @@ class ReferenceStore:
             if digest==contents:found.append((target,signature,digest))
         self.assert_missing(path)
         if len(found)!=1:return 'several' if found else 'none',None
+        # The name may lead to another file since its contents were read.
+        try:self.check_renamed_pdf(path,cwd,*found[0])
+        except PreviewUnavailable:return 'none',None
         return 'found',found[0]
 
     def assert_missing(self,path):

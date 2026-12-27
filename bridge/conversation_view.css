@@ -155,6 +155,8 @@
 .conversation-file-pin:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:6px var(--oc-pane-pad);border-bottom:1px solid var(--hair)}
 .conversation-file-pin .oc-btn--text{min-width:0;max-width:calc(100% - var(--oc-btn-s) - 4px);text-transform:none}
 .conversation-file-pin [data-demo-path]{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conversation-file-pin-choices:not(:empty){flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px}
+.conversation-file-pin-choices button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conversation-file-pin [role=status]:not(:empty){flex-basis:100%;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 11 / 13)/1.5 var(--mono)}
 .conversation-full .conversation-scroll{padding-left:var(--oc-pane-pad-wide);padding-right:var(--oc-pane-pad-wide)}
 .conversation-full .conversation-events{max-width:960px;margin:0 auto}

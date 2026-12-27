@@ -37,6 +37,8 @@ Open a file in a conversation on this computer and select the pin in the preview
 
 The pin appears when Reader can identify the file in the conversation record. Ordinary files open with their current contents. If the original record or file is unavailable, or an upload has changed, Reader explains why it cannot open the file.
 
+A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin.
+
 ## Comment on files on a computer
 
 Open a shared file, use the pencil to mark a spot and type a comment or dictate it if a microphone is available. Check the recipient and notes, then select **Send**. On desktop, a draft holds up to 256 notes and 2 MiB, including paths, headings, attachment names and references. Some connections limit each message to four notes.

@@ -278,7 +278,7 @@ function placeCrops(box,tiles){
   // nobody asked for those. From the NETWORK frame: the dashboard's actions.
   const USER_POSTS=new Set(['/telemetry/open-url','/telemetry/reveal-path','/telemetry/open-ghostty',
     '/telemetry/spawn','/api/exit','/telemetry/session-action','/telemetry/conversation/reveal','/telemetry/conversation/path-image','/telemetry/conversation/image-region','/telemetry/conversation/markdown-note',
-    '/telemetry/conversation/mail-path','/telemetry/clipboard/attachments']);
+    '/telemetry/conversation/mail-path','/telemetry/conversation/pinned-pdf','/telemetry/clipboard/attachments']);
   const FRAME_POSTS=new Set(['/api/jump','/api/kill','/api/exit','/api/annotate','/api/spawn','/api/reactivate']);
   const USER_GETS=new Set(['/telemetry/clipboard/files','/telemetry/conversation/preview','/telemetry/conversation/markdown-media']);
   function userRequest(input,init,{frame=false,origin=root.location?.origin}={}){
