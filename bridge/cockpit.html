@@ -13260,6 +13260,12 @@ if(typeof document!=='undefined')document.getElementById?.('settingsPopover')?.a
   }
 });
 let lastPeerSnapshotRaw='',peerSnapshotPending=0,peerSnapshotCurrent=false,peerSnapshotSettled=false;
+/* An unconfigured dashboard may answer poll_after_ms:60000. Only the timer
+   waits for it; every direct call still reads at once. */
+let peerPollSeq=0,peerPollUntil=0;
+function pollPeerSnapshotOnTimer(){
+  if(peerRosterWanted||Date.now()>=peerPollUntil)return pollPeerSnapshot();
+}
 async function pollPeerSnapshot({force=false}={}){
   const fixture=window.OrreryPeerFixture;
   if(!fixture)return;
@@ -13277,6 +13283,8 @@ async function pollPeerSnapshot({force=false}={}){
   if(!peerSnapshotPending)peerSnapshotSettled=peerSnapshotCurrent;
   peerSnapshotPending++;
   peerSnapshotCurrent=false;
+  const seq=++peerPollSeq,asked=Date.now();
+  peerPollUntil=0;
   try{
     const roleEpoch=peerRoleEpoch;
     const response=await fetch('/telemetry/peer-snapshot',{cache:'no-store'});
@@ -13317,6 +13325,10 @@ async function pollPeerSnapshot({force=false}={}){
       data=await response.json();
     }
     if(roleEpoch!==peerRoleEpoch)return false;
+    // Two 5 s cycles early: a tab return restarts the timer at another phase.
+    if(seq===peerPollSeq&&data?.configured===false&&data.synthetic===false&&data.poll_after_ms===60000){
+      peerPollUntil=asked+50000;
+    }
     if(data&&data.configured===true){
       peerSnapshotConfigState='configured';
       peerLatestSnapshot=data;
@@ -14569,7 +14581,8 @@ document.addEventListener('oc:peer-preview-changed',()=>{
     if(peerSnapshotConfigState!=='unconfigured'){
       window.OrreryPeerFixture?.setLiveOnly?.(true);
     }
-    if(justEnabled||peerSnapshotConfigState!=='unconfigured'){
+    // Auto-enabling fires this event while the first snapshot is already being applied.
+    if(!peerAutoEnabling&&(justEnabled||peerSnapshotConfigState!=='unconfigured')){
       void pollPeerSnapshot();
     }
   }
@@ -21062,7 +21075,7 @@ recoverHeldPrompt();
    wrong order and lose mail when the tab comes back, while a pace of 15 to
    20 s only blurs those stamps by that much. Nothing here is shown to
    anyone while the tab is hidden, and showing it asks again at once. */
-function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
+function startPoll(fn,ms,{whileHidden=false,hiddenMs=0,alignVisible,alignEarly=false}={}){
   let inFlight=null,timer=0,started=-Infinity;
   function run(){
     clearTimeout(timer);timer=0;
@@ -21073,7 +21086,16 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
       // the pace is chosen when the answer is in, so a tab that went to the
       // background mid-request slows down and one that came back speeds up
       const every=document.hidden?Math.max(ms,hiddenMs):ms;
-      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,started+every-Date.now()));
+      const now=Date.now();
+      let due=started+every;
+      if(!failed&&!document.hidden&&alignVisible?.(due)){
+        // Let independent tabs reach the bridge on the same tick and share
+        // its in-flight read. A missed tick keeps the ordinary poll deadline.
+        // alignEarly never waits longer than the period; its margin absorbs an early timer.
+        const aligned=(alignEarly?Math.floor((due+50)/ms):Math.round(due/ms))*ms;
+        if(aligned>=now)due=aligned;
+      }
+      inFlight=null;timer=setTimeout(run,failed?every:Math.max(0,due-now));
     });
     return inFlight;
   }
@@ -21092,13 +21114,22 @@ function startPoll(fn,ms,{whileHidden=false,hiddenMs=0}={}){
 }
 const KICK_FRESH_MS=1000;
 const HIDDEN_AGENTS_MS=15000,HIDDEN_GRAPH_MS=30000;
-const agentsPoll=startPoll(pollAgents,3000,{whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS});
+const agentsPoll=startPoll(pollAgents,3000,{
+  whileHidden:true,hiddenMs:HIDDEN_AGENTS_MS,
+  alignVisible:()=>!soloSession&&pendingAgentExits.size===0,
+});
 // a tab opened in the background still takes its first lineage, so the roster
 // it shows when brought forward has the right colours from the start
-const graphPoll=soloSession?null:startPoll(pollGraph,6000,{whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS});
-const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true});
+const GRAPH_POLL_MS=6000,GRAPH_MAX_EARLY_ALIGN_MS=1000;
+const graphPoll=soloSession?null:startPoll(pollGraph,GRAPH_POLL_MS,{
+  whileHidden:()=>!lineageParent.size,hiddenMs:HIDDEN_GRAPH_MS,
+  alignVisible:due=>pollGraph.phaseEligible&&!networkOverlay.classList.contains('on')&&
+    due%GRAPH_POLL_MS<=GRAPH_MAX_EARLY_ALIGN_MS,
+});
+// visible tabs ask on the same tick, so the bridge can share the read
+const mailPoll=soloSession?null:startPoll(pollMail,4000,{whileHidden:true,alignVisible:()=>true,alignEarly:true});
 const mailStallPoll=soloSession?null:startPoll(pollMailStalls,10000);
-const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshot,5000,{whileHidden:()=>peerRosterWanted}):null;
+const peerSnapshotPoll=(!soloSession&&typeof pollPeerSnapshot==='function')?startPoll(pollPeerSnapshotOnTimer,5000,{whileHidden:()=>peerRosterWanted,alignVisible:()=>true,alignEarly:true}):null;
 if(!soloSession&&typeof startDesktopNotify==='function')void startDesktopNotify();
 const backendUpdatePoll=!soloSession&&typeof appInvoke==='function'&&appInvoke()
   ?startPoll(checkBackendUpdate,15000,{whileHidden:true,hiddenMs:60000}):null;

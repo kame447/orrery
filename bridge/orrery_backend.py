@@ -2705,7 +2705,8 @@ def shared_fetch(
     does not cancel the answer the others wait for."""
     key = (url, timeout, poll_generation, annotations_generation)
     task = inflight.get(key)
-    if task is None:
+    # A completed task may still be waiting for its cleanup callback.
+    if task is None or task.done():
         task = asyncio.create_task(fetch_proxied(http_session, path, url, tmux_bin,
                                                 timeout=timeout, rotation_evidence=poll_generation is not None))
         inflight[key] = task

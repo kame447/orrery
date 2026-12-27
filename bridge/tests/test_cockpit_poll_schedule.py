@@ -71,6 +71,7 @@ let lineageParent=new Map(),lineageAnswer=[['Kid','Mom']];
 const graphStand=stand('graph');
 const pollGraph=()=>graphStand().then(ok=>{if(ok!==false)lineageParent=new Map(lineageAnswer);return ok;});
 const pollAgents=stand('agents'),pollMail=stand('mail');
+const pendingAgentExits=new Map(),networkOverlay={classList:{contains:()=>false}};
 let pollMailStalls=()=>{};
 async function answer(kind){waiting[kind].splice(0).forEach(res=>res());await flush();}
 const count=kind=>calls.filter(c=>c[0]===kind).length;
@@ -157,6 +158,59 @@ def test_quick_answers_keep_the_old_pace():
     r = run("await advance(12000);return {graph:count('graph'),agents:count('agents'),mail:count('mail')};")
     # at 0 s, then every 6 / 3 / 4 s, as the fixed intervals did
     assert r == {"graph": 3, "agents": 5, "mail": 4}
+
+
+def test_tabs_opened_apart_ask_for_mail_on_the_same_tick():
+    """Only requests in flight together are shared by the bridge (#123)."""
+    ticks = lambda opened: run("""
+      await advance(16500-now);return calls.filter(c=>c[0]==='mail').map(c=>c[1]);""",
+                               setup=f"now={opened};")
+    first, second = ticks(300), ticks(2700)
+    assert first[0] == 300 and second[0] == 2700, "the first read is not delayed"
+    assert first[1:] == second[1:] == [4000, 8000, 12000, 16000]
+    # No wait is longer than the period, so no more mail can pile up than before.
+    for opened in (0, 1, 1999, 2001, 3949, 3951, 3999):
+        times = ticks(opened)
+        assert all(0 < after - before <= 4050 for before, after in zip(times, times[1:])), times
+
+
+def test_a_graph_read_moves_to_the_shared_tick_by_a_second_at_most():
+    ticks = lambda opened, setup="": run("""
+      await advance(13500-now);return calls.filter(c=>c[0]==='graph').map(c=>c[1]);""",
+                                         setup=f"now={opened};pollGraph.phaseEligible=true;{setup}")
+    assert ticks(300) == [300, 6000, 12000]
+    assert ticks(900) == [900, 6000, 12000]
+    assert ticks(1001) == [1001, 7001, 13001]
+    assert ticks(300, "networkOverlay.classList.contains=()=>true;") == [300, 6300, 12300]
+    # An answer that holds the whole graph keeps its own pace.
+    assert ticks(300, "pollGraph.phaseEligible=false;") == [300, 6300, 12300]
+
+
+def test_visible_idle_roster_tabs_converge_on_the_same_tick():
+    result = run("""
+      const other=[];
+      await advance(900);
+      await startPoll(()=>{other.push(now);},3000,{alignVisible:()=>true}).kick();
+      await advance(7850);
+      return {first:calls.filter(c=>c[0]==='agents').map(c=>c[1]),other};
+    """, setup="now=250;")
+    assert result == {"first": [250, 3000, 6000, 9000], "other": [1150, 3000, 6000, 9000]}
+
+
+def test_a_missed_roster_tick_keeps_the_original_deadline():
+    result = run("""
+      await advance(2500);await answer('agents');await advance(500);
+      return calls.filter(c=>c[0]==='agents').map(c=>c[1]);
+    """, setup="now=1000;mode.agents='slow';")
+    assert result == [1000, 4000]
+
+
+def test_roster_polls_keep_their_own_pace_while_tracking_an_exit():
+    result = run("""
+      await advance(6000);
+      return calls.filter(c=>c[0]==='agents').map(c=>c[1]);
+    """, setup="now=250;pendingAgentExits.set('Kid',{original:{category:'finished'}});")
+    assert result == [250, 3250, 6250]
 
 
 def test_the_pace_counts_from_when_a_request_started():
@@ -508,7 +562,7 @@ def test_switching_back_within_a_second_does_not_ask_again():
       await advance(4500);return {quick,later,paced:count('agents')};""")
     assert r["quick"] == {"graph": 1, "agents": 1, "mail": 1}
     assert r["later"] == {"graph": 2, "agents": 2, "mail": 2}   # 1.5 s after the first round
-    assert r["paced"] == 3   # agents at 0, 1.5 (shown again), then 3 s from that: 4.5
+    assert r["paced"] == 3   # agents at 0, 1.5 (shown again), then the shared 6 s tick
 
 
 def test_showing_the_tab_right_after_a_hidden_poll_returns_to_the_three_second_pace():
@@ -523,3 +577,17 @@ def test_showing_the_tab_right_after_a_hidden_poll_returns_to_the_three_second_p
         times:calls.filter(c=>c[0]==='agents').map(c=>c[1]).slice(-3),at};""")
     assert r["after3"] == r["during"] + 1
     assert r["times"][-1] - r["times"][-2] == 3000
+
+
+def test_tabs_opened_apart_ask_for_the_peer_snapshot_on_the_same_tick():
+    """Only requests in flight together are shared by the bridge (#123)."""
+    ticks = lambda opened: run("""
+      await advance(20500-now);return calls.filter(c=>c[0]==='peer').map(c=>c[1]);""",
+                               setup=f"now={opened};const pollPeerSnapshot=()=>{{}},pollPeerSnapshotOnTimer=stand('peer');")
+    first, second = ticks(300), ticks(3200)
+    assert first[0] == 300 and second[0] == 3200, "the first read is not delayed"
+    assert first[1:] == second[1:] == [5000, 10000, 15000, 20000]
+    # No wait is longer than the period.
+    for opened in (0, 1, 2499, 2501, 4949, 4951, 4999):
+        times = ticks(opened)
+        assert all(0 < after - before <= 5050 for before, after in zip(times, times[1:])), times

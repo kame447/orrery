@@ -28,8 +28,96 @@ def test_backend_and_view_wiring():
     assert "/telemetry/peer-snapshot" in ob.COALESCED_ROUTES
     assert 'app.router.add_get("/telemetry/peer-snapshot", proxy_dashboard)' in BACKEND.read_text(encoding="utf-8")
     html, view = COCKPIT.read_text(encoding="utf-8"), ORRERY.read_text(encoding="utf-8")
-    assert "fetch('/telemetry/peer-snapshot'" in html and "startPoll(pollPeerSnapshot,5000," in html
+    assert "fetch('/telemetry/peer-snapshot'" in html and "startPoll(pollPeerSnapshotOnTimer,5000,{whileHidden:()=>peerRosterWanted,alignVisible:()=>true,alignEarly:true})" in html
     assert "const isLiveRemote=isRemote&&agent.synthetic===false;" in view and "filterPeerGraphByDepth(composed,focusKey,miniNetworkDepth,fixture)" in view
+
+
+def test_reenabling_peer_preview_restores_an_unchanged_snapshot():
+    html = COCKPIT.read_text(encoding="utf-8")
+    poll = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
+    start = html.index("document.addEventListener('oc:peer-preview-changed'")
+    listener = html[start:html.index("document.addEventListener('oc:prefs-changed'", start)]
+    result = run_node("""
+        globalThis.window = {OrreryPeerFixture: F};
+        globalThis.document = new EventTarget();
+        const store = new Map([[F.STORAGE_KEYS.enabled, '1']]);
+        globalThis.localStorage = {getItem: k => store.get(k), setItem: (k,v) => store.set(k,v)};
+        let peerSnapshotRev = 0;
+        function syncPeerAgentsRoster() {}
+        function renderCrewCounts() {}
+        const requests = [];
+        const raw = JSON.stringify({configured:true, machines:[{id:'a', isLocal:true}], agents:[]});
+        const fetch = async url => {
+          requests.push(url);
+          return new Response(url === '/telemetry/peer-style' ? '{}' : raw);
+        };
+    """ + poll + listener + """
+        (async () => {
+          await pollPeerSnapshot();
+          await new Promise(setImmediate);
+          const before = F.isLiveMode();
+          F.setEnabled(false);
+          const off = F.isLiveMode();
+          F.setEnabled(true);
+          await new Promise(setImmediate);
+          console.log(JSON.stringify({before, off, restored:F.isLiveMode(), requests}));
+        })();
+    """)
+    assert result == {"before": True, "off": False, "restored": True,
+                      "requests": ["/telemetry/peer-snapshot", "/telemetry/peer-style", "/telemetry/peer-snapshot"]}
+
+
+def test_timer_slows_only_while_the_dashboard_says_unconfigured():
+    html = COCKPIT.read_text(encoding="utf-8")
+    poll = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
+    result = run_node("""
+        globalThis.window = {OrreryPeerFixture: F};
+        globalThis.document = new EventTarget();
+        globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
+        let peerSnapshotRev = 0, now = 0, reply, peerRosterWanted = false;
+        Date.now = () => now;
+        function syncPeerAgentsRoster() {}
+        function renderCrewCounts() {}
+        const requests = [];
+        const fetch = async () => {
+          requests.push(now);
+          return new Response(JSON.stringify(reply), {status: reply ? 200 : 503});
+        };
+    """ + poll + """
+        const empty = {configured:false, synthetic:false, machines:[]};
+        const hinted = {...empty, poll_after_ms:60000};
+        async function run(answer, from, to) {
+          reply = answer;
+          requests.length = 0;
+          for (now = from; now < to; now += 5000) await pollPeerSnapshotOnTimer();
+          return requests.slice();
+        }
+        (async () => {
+          const out = {};
+          out.hinted = await run(hinted, 0, 120000);
+          // A Pin or a sticker that needs the roster of another machine now does not wait either.
+          requests.length = 0; now = 118000; peerRosterWanted = true; await pollPeerSnapshotOnTimer();
+          peerRosterWanted = false; now = 119000; await pollPeerSnapshotOnTimer();
+          out.wanted = requests.slice();
+          // A direct read (settings, tab toggle) does not wait for the deadline.
+          requests.length = 0; now = 120000; await pollPeerSnapshot(); now = 121000; await pollPeerSnapshot();
+          out.direct = requests.slice();
+          out.older = await run(empty, 180000, 195000);
+          out.failed = await run(null, 200000, 215000);
+          await run(hinted, 220000, 225000);
+          // Configuration added: seen at the 60 s read, then every 5 s.
+          out.added = await run({configured:true, synthetic:false, machines:[]}, 225000, 295000);
+          // Returning to the tab at 1.8 s restarts the 5 s timer off its first phase.
+          peerPollUntil = 0; reply = hinted; requests.length = 0;
+          now = 400000; await pollPeerSnapshotOnTimer();
+          for (now = 406800; now <= 470000 && requests.length < 2; now += 5000) await pollPeerSnapshotOnTimer();
+          out.restarted = requests[1] - requests[0];
+          console.log(JSON.stringify(out));
+        })();
+    """)
+    assert result == {"hinted": [0, 50000, 100000], "wanted": [118000], "direct": [120000, 121000],
+                      "older": [180000, 185000, 190000], "failed": [200000, 205000, 210000],
+                      "added": [270000, 275000, 280000, 285000, 290000], "restarted": 51800}
 
 
 def test_fixture_live_snapshot_swap_dedup_and_clear_fallback():
@@ -311,16 +399,17 @@ def test_proportional_two_machine_placement_full_local_and_empty_remote():
     assert abs(pt["wslCenter"]["y"] - pt["proCenter"]["y"]) > abs(pt["wslCenter"]["x"] - pt["proCenter"]["x"])
 
 
-def _run_cockpit_peer_poll_with_demo(responses):
+def _run_cockpit_peer_poll_with_demo(responses, *, enabled=True):
     html = COCKPIT.read_text(encoding="utf-8")
     poll_block = html[html.index("let peerAgentsRenderer=null;"):html.index("function peerHasLiveLocalAgents()")]
-    listener_block = html[html.index("function syncPeerPreviewAttr(){"):html.index("document.addEventListener('oc:prefs-changed'")]
+    start = html.index("document.addEventListener('oc:peer-preview-changed'")
+    listener_block = html[start:html.index("document.addEventListener('oc:prefs-changed'", start)]
     return run_node(
         f"""
         const vm = require('vm');
         const listeners = new Map();
         const attrs = new Map();
-        const storage = new Map([[F.STORAGE_KEYS.enabled, '1']]);
+        const storage = new Map({json.dumps(enabled)} ? [[F.STORAGE_KEYS.enabled, '1']] : []);
         globalThis.localStorage = {{
           getItem: k => storage.get(k) ?? null,
           setItem: (k, v) => storage.set(k, String(v)),
@@ -330,6 +419,7 @@ def _run_cockpit_peer_poll_with_demo(responses):
         globalThis.document = {{
           getElementById: () => null,
           documentElement: {{
+            style: {{ setProperty() {{}}, removeProperty() {{}} }},
             setAttribute: (k, v) => attrs.set(k, String(v)),
             removeAttribute: k => attrs.delete(k),
           }},
@@ -342,19 +432,26 @@ def _run_cockpit_peer_poll_with_demo(responses):
           }},
         }};
         const responses = {json.dumps(responses)};
-        let fetchCount = 0;
+        let fetchCount = 0, styleCount = 0;
         const sandbox = {{
           window: {{
             OrreryPeerFixture: F,
             OrreryDemo: {{ on: true }},
           }},
-          document: globalThis.document,
+          document: globalThis.document, localStorage: globalThis.localStorage,
           CustomEvent: globalThis.CustomEvent,
+          peerSnapshotRev: 0,
+          peekPeerSnapshot: () => F.visibleSnapshot(),
+          syncPeerAgentsRoster() {{}}, renderCrewCounts() {{}},
           currentAgents: [],
           rosterEl: null,
           rosterPast: null,
           promptRecipients: null,
-          fetch: async () => {{
+          fetch: async url => {{
+            if (url === '/telemetry/peer-style') {{
+              styleCount++;
+              return {{ ok: true, json: async () => ({{configured:true}}) }};
+            }}
             const spec = responses[Math.min(fetchCount++, responses.length - 1)];
             return {{
               status: spec.status,
@@ -368,18 +465,23 @@ def _run_cockpit_peer_poll_with_demo(responses):
         vm.createContext(sandbox);
         vm.runInContext({json.dumps(poll_block + "\n" + listener_block)}, sandbox);
         (async () => {{
-          await sandbox.pollPeerSnapshot();
+          const ok = await sandbox.pollPeerSnapshot();
+          if (ok === false && responses[0].status === 200) throw Error('peer poll failed');
+          await new Promise(r => setTimeout(r, 0));
+          const first = [fetchCount, styleCount];
           const initial = F.visibleSnapshot();
-          for (const fn of (listeners.get('oc:peer-preview-changed') || [])) fn();
+          F.setEnabled(false);
+          F.setEnabled(true);
           await new Promise(r => setTimeout(r, 0));
           const afterEvent = F.visibleSnapshot();
-          console.log(JSON.stringify({{ initial, afterEvent, fetchCount }}));
+          console.log(JSON.stringify({{ initial, afterEvent, fetchCount, first }}));
         }})();
         """
     )
 
 
-def test_demo_mode_keeps_live_peer_snapshot_when_configured():
+@pytest.mark.parametrize("enabled", [True, False], ids=["saved-on", "no-preference"])
+def test_demo_mode_keeps_live_peer_snapshot_when_configured(enabled):
     live_payload = {
         "configured": True,
         "synthetic": False,
@@ -398,8 +500,9 @@ def test_demo_mode_keeps_live_peer_snapshot_when_configured():
              "shareable": True, "running": True, "act_state": "work"},
         ],
     }
-    data = _run_cockpit_peer_poll_with_demo([{"status": 200, "body": live_payload}])
-    assert data["fetchCount"] >= 1
+    data = _run_cockpit_peer_poll_with_demo([{"status": 200, "body": live_payload}], enabled=enabled)
+    assert data["first"] == [1, 1]
+    assert data["fetchCount"] == 2  # Explicit preference changes still refresh.
     for snap in (data["initial"], data["afterEvent"]):
         assert snap["synthetic"] is False
         machines = [m["name"] for m in snap["machines"]]

@@ -432,7 +432,11 @@ def peer_reader(cockpit, kind='image', cold=False):
       openRemoteAgentTab({...agent},machine);conversationView.open();
       pinDeck.refresh();
     })()""")
-    assert js("voicePeerIdentity(activeRemoteTab())?.mail_agent_id") == (None if cold else 13)
+    if cold:
+        assert js("voicePeerIdentity(activeRemoteTab())") is None
+    else:
+        # The page's own poll of the other computers can be out at this moment.
+        wait("voicePeerIdentity(activeRemoteTab())?.mail_agent_id===13")
     wait("(cold||pinDeck.enabled())&&!!document.querySelector('.conversation-panel:not([hidden]) .conversation-files .conversation-file')")
     return js,wait,client
 
