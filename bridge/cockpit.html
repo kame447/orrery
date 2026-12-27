@@ -3264,7 +3264,10 @@ addEventListener('error',function(event){
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortRow" hidden><div id="effortChoices"></div></div>
+        <div id="effortLine" hidden>
+          <div id="effortRow" hidden><div id="effortChoices"></div></div>
+          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
+        </div>
         <div id="spawnSwitchFoot" hidden><span></span><button type="button" class="oc-btn oc-btn--primary oc-btn--m oc-btn--auto oc-btn--text" id="spawnSwitchUse" disabled>Use</button></div>
       </div>
     </section>
@@ -3445,6 +3448,7 @@ function buildSpawnPayload(values){
     ...(typeof source.url_key==='string'?{url_key:source.url_key}:{}),
     model:String(source.model||'').trim(),
     ...(String(source.effort||'').trim()?{effort:String(source.effort).trim()}:{}),
+    ...(source.service_tier?{service_tier:String(source.service_tier)}:{}),
     dir:String(source.dir||'').trim()||null,
     role:String(source.role||'').trim(),
     emoji:String(source.emoji||'').trim(),
@@ -15255,10 +15259,12 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
+const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
+const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -15414,8 +15420,8 @@ function chooseSpawnMachine(slug){
   }else{
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=true;
-    effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+    effortLine.hidden=effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15509,10 +15515,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=true;
+  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortRow.hidden=!efforts.length;
+  effortLine.hidden=effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -16657,8 +16663,29 @@ function renderHarnesses(){
   const hasHelpers=helpers.some(h=>h.id!=='same'&&h.id!==model?.id);
   spawnHelper.disabled=!hasHelpers;document.getElementById('spawnHelperField').hidden=!hasHelpers;
   if([...spawnHelper.options].some(o=>o.value===previous))spawnHelper.value=previous;
-  renderSpawnTools();renderEfforts(p);renderSpawnModelChip();updateSpawnAvailability();
+  renderSpawnTools();renderEfforts(p);renderSpawnSpeed(p);renderSpawnModelChip();updateSpawnAvailability();
   if(spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnOpenChip);
+}
+// Only tiers the catalog lists for this model. Another model, or a reopened
+// form, starts unspecified again: a faster tier is never carried over.
+function renderSpawnSpeed(provider){
+  const tiers=provider?.model_service_tiers?.[selModel]||[];
+  const key=JSON.stringify([selProvider,selModel]);
+  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
+  spawnSpeed.dataset.model=key;
+  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
+  spawnSpeed.replaceChildren(...tiers.map(tier=>{
+    const button=document.createElement('button');button.type='button';
+    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
+    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
+    button.addEventListener('click',()=>{
+      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
+      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
+    });
+    return button;
+  }));
+  spawnSpeed.hidden=!tiers.length||Boolean(spawnSwitch);effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -17362,6 +17389,7 @@ function prepareSpawnForm(raw,task=''){
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
+  delete spawnSpeed.dataset.model;
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   if(!spawnTask.value)spawnVoiceWarning.hidden=true;
   spawnRole.value=spawnDraftText(draft?.role).slice(0,spawnRole.maxLength);
@@ -17521,6 +17549,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
+    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
     dir,
   });
 }
