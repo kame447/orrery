@@ -1,4 +1,4 @@
-"""Bulk selection excludes persistent agents on peer machines.
+"""Bulk selection keeps persistent agents on peer machines selectable.
 
 Extracts the real bulk-selection functions from ``bridge/cockpit.html`` and
 runs them in Node against rows produced by ``peer_fixture.js`` and
@@ -251,7 +251,7 @@ class BulkPeerPersistentTest(unittest.TestCase):
         self.assertEqual(out["header"], [1, 1])
         self.assertEqual(out["total"], 1)
 
-    def test_persistent_peer_excluded_in_both_row_and_snapshot_shapes(self):
+    def test_persistent_peer_stays_selectable_in_both_row_and_snapshot_shapes(self):
         out = _run_node(f"""
           F.setEnabled(true);
           F.setLiveSnapshot({json.dumps(SNAPSHOT_BASE)});
@@ -280,17 +280,17 @@ class BulkPeerPersistentTest(unittest.TestCase):
         self.assertFalse(out["entryHasTopLifecycle"])
         self.assertEqual(out["entryRawLifecycle"], "persistent")
         self.assertEqual(out["snapLifecycle"], "persistent")
-        self.assertFalse(out["entrySelectable"])
-        self.assertFalse(out["entryExitEligible"])
-        self.assertFalse(out["snapSelectable"])
-        self.assertFalse(out["snapExitEligible"])
-        self.assertFalse(out["wrapperSelectable"])
-        self.assertTrue(out["rowIneligible"])
-        self.assertEqual(out["rowDisabled"], "true")
-        self.assertTrue(out["snapIneligible"])
-        self.assertEqual(out["snapDisabled"], "true")
+        self.assertTrue(out["entrySelectable"])
+        self.assertTrue(out["entryExitEligible"])
+        self.assertTrue(out["snapSelectable"])
+        self.assertTrue(out["snapExitEligible"])
+        self.assertTrue(out["wrapperSelectable"])
+        self.assertFalse(out["rowIneligible"])
+        self.assertNotEqual(out.get("rowDisabled"), "true")
+        self.assertFalse(out["snapIneligible"])
+        self.assertNotEqual(out.get("snapDisabled"), "true")
 
-    def test_toggle_and_message_plan_reject_persistent_but_keep_others(self):
+    def test_toggle_and_message_plan_keep_persistent_and_others(self):
         out = _run_node(f"""
           F.setEnabled(true);
           F.setLiveSnapshot({json.dumps(SNAPSHOT_BASE)});
@@ -319,12 +319,14 @@ class BulkPeerPersistentTest(unittest.TestCase):
             "BetaLegacy",
             "BetaNullLifecycle",
             "BetaOffline",
+            "BetaPersistent",
             "BetaWorker",
         ]
         expected_exit = [
             "BetaEmptyLifecycle",
             "BetaLegacy",
             "BetaNullLifecycle",
+            "BetaPersistent",
             "BetaWorker",
         ]
         self.assertEqual(out["selectedNames"], expected_selected)
@@ -333,7 +335,7 @@ class BulkPeerPersistentTest(unittest.TestCase):
         self.assertFalse(out["localPersistentSelectable"])
         self.assertTrue(out["localWorkerSelectable"])
 
-    def test_refresh_prunes_selected_peer_that_becomes_persistent(self):
+    def test_refresh_keeps_selected_peer_that_becomes_persistent(self):
         out = _run_node(f"""
           F.setEnabled(true);
           const initial={json.dumps(SNAPSHOT_BASE)};
@@ -364,12 +366,10 @@ class BulkPeerPersistentTest(unittest.TestCase):
           out.reconcileClearedArm=armedCleared>0&&bulkActionArmed===null;
         """)
         self.assertEqual(out["beforeSync"], ["BetaLegacy", "BetaWorker"])
-        self.assertEqual(out["afterSync"], ["BetaWorker"])
-        self.assertEqual(out["afterSyncRecipients"], ["BetaWorker"])
-        self.assertTrue(out["syncUpdatedUi"])
-        self.assertEqual(out["afterReconcile"], [])
-        self.assertEqual(out["afterReconcileRecipients"], [])
-        self.assertTrue(out["reconcileClearedArm"])
+        self.assertEqual(out["afterSync"], ["BetaLegacy", "BetaWorker"])
+        self.assertEqual(out["afterSyncRecipients"], ["BetaLegacy", "BetaWorker"])
+        self.assertEqual(out["afterReconcile"], ["BetaLegacy", "BetaWorker"])
+        self.assertEqual(out["afterReconcileRecipients"], ["BetaLegacy", "BetaWorker"])
 
 
 if __name__ == "__main__":
