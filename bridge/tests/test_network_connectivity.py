@@ -62,6 +62,9 @@ const document={hidden:false,createElementNS:(_,tag)=>new Element(tag),
 class CustomEvent{constructor(type,options={}){this.type=type;this.detail=options.detail;}}
 const networkOverlay={classList:{contains:()=>false}};
 function assignLineageHues(){}
+let scopeUpdates=0;
+function observeMailNodeScope(){scopeUpdates++;}
+async function observeMailNodeFailure(){}
 function rememberEdgeSubjects(){}
 function focusedEdgeKey(){return null;}
 function restoreEdgeFocus(){}
@@ -422,11 +425,12 @@ class NetworkConnectivityTests(unittest.TestCase):
           for(reply of [clean,{...partial,edges:[]},partial,partial,{...partial,error:'offline'},clean]){
             await pollGraph();visibility.push(!notice.hidden);
           }
-          return {writes,visibility,graph:topology()};
+          return {writes,visibility,graph:topology(),scopeUpdates};
         """)
         self.assertEqual(result["visibility"], [False, False, True, True, True, False])
         self.assertEqual(result["writes"], [False, True])
         self.assertEqual(result["graph"], {"parentOf": [], "edges": [{"source": "A", "target": "B"}], "events": 1})
+        self.assertEqual(result["scopeUpdates"], 2)
 
     def test_graph_accepts_only_usable_topology_with_bad_message_timestamps(self):
         result = run_js("""
@@ -446,11 +450,12 @@ class NetworkConnectivityTests(unittest.TestCase):
             reply={...partial,spawn:[{source:'C',target:'B'}],...change};
             await pollGraph();after.push(topology());
           }
-          return {updated,after};
+          return {updated,after,scopeUpdates};
         """)
         self.assertEqual(result["updated"], {"parentOf": [["C", "B"]],
                          "edges": [{"source": "A", "target": "C"}], "events": 2})
         self.assertEqual(result["after"], [result["updated"]] * 10)
+        self.assertEqual(result["scopeUpdates"], 1)
 
     def test_malformed_edge_rows_cannot_replace_good_topology_with_an_empty_graph(self):
         result = run_js("""

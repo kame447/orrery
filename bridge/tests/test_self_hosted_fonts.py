@@ -98,8 +98,10 @@ def test_every_local_style_sheet_a_page_links_exists():
         text = page.read_text(encoding="utf-8")
         for href in re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', text):
             assert not href.startswith(("http://", "https://", "//")), (page, href)
-            if page == BRIDGE / "cockpit.html" and href == "/telemetry/static/network_graph.css":
-                assert "network_graph.css" in orrery_backend.TELEMETRY_STATIC_FILES
+            if page == BRIDGE / "cockpit.html" and href in (
+                "/telemetry/static/network_graph.css", "/mail_node_reader.css",
+            ):
+                assert href.rsplit("/", 1)[-1] in orrery_backend.TELEMETRY_STATIC_FILES
                 continue
             # A root-absolute href is served by the backend from bridge/ (the
             # sticker window's page lives under app/ but loads from the backend).

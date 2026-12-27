@@ -74,7 +74,7 @@ def test_the_graph_is_styled_whichever_starts_first(page_first):
         # The page asks for the graph again 15 s after a failure; the test does not wait for that.
         wait("(()=>{const now=Date.now();Date.now=()=>now+16000;return OrreryRail.ensureTelemetryCore()})()")
         wait("getComputedStyle(document.documentElement).getPropertyValue('--graph')==='styled'")
-        wait("document.querySelector('link[href$=\"network_graph.css\"]').previousElementSibling.getAttribute('href')==='orrery_view.css'")
+        wait("document.querySelector('link[href$=\"network_graph.css\"]').nextElementSibling.getAttribute('href')==='/mail_node_reader.css'")
         assert asked.count(SHEET) == (2 if page_first else 1)
     finally:
         if tab:

@@ -131,8 +131,8 @@
     const needle = text(settings.query).toLocaleLowerCase();
     const list = (Array.isArray(agents) ? agents : []).filter(row =>
       row && typeof row.name === 'string' && row.name &&
-      !live.has(row.name) && row.running !== true &&
-      PAST_CATEGORIES.includes(row.category));
+      (row.node_kind==='external_mcp'||(!live.has(row.name) && row.running !== true &&
+        PAST_CATEGORIES.includes(row.category))));
     const matched = needle ? list.filter(row => searchText(row).includes(needle)) : list;
     return matched.slice().sort((a, b) =>
       activitySeconds(b) - activitySeconds(a) || a.name.localeCompare(b.name));

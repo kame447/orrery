@@ -174,6 +174,8 @@ def _start_cockpit_servers(
     local_portrait_fn=None,
     mail_recent_fn=None,
     configure_dashboard=None,
+    dashboard_agents_fn=None,
+    dashboard_graph_fn=None,
     dashboard_version_fn=None,
 ):
     from aiohttp import web
@@ -205,7 +207,9 @@ def _start_cockpit_servers(
         loop_holder["loop"] = loop
 
         async def start():
-            async def dash_agents(_r):
+            async def dash_agents(request):
+                if dashboard_agents_fn is not None:
+                    return dashboard_agents_fn(request)
                 return web.json_response({"ok": True, "agents": local_agents_fn()})
 
             async def dash_peer_snapshot(_r):
@@ -215,7 +219,9 @@ def _start_cockpit_servers(
             async def dash_peer_style(_r):
                 return web.json_response({"configured": False, "machine": None, "style": None, "auto_style": None})
 
-            async def dash_graph(_r):
+            async def dash_graph(request):
+                if dashboard_graph_fn is not None:
+                    return dashboard_graph_fn(request)
                 return web.json_response({"nodes": local_agents_fn(), "links": [], "spawn": []})
 
             async def dash_messages(_r):

@@ -68,6 +68,12 @@ def test_unlisted_files_and_directories_are_absent(monkeypatch, tmp_path):
 def test_pages_reference_only_allowed_local_assets():
     import orrery_backend as ob
 
+    allowed_assets = {
+        '/assets/anthropic.svg',
+        '/assets/openai.svg',
+        '/telemetry/static/network_graph.css',
+    } | {f'/{name}' for name in ob.MAIL_NODE_STATIC_FILES}
+
     class References(HTMLParser):
         def handle_starttag(self, tag, attrs):
             values = dict(attrs)
@@ -75,11 +81,7 @@ def test_pages_reference_only_allowed_local_assets():
                 value = values.get('src') or values.get('href', '')
                 if value and not urlsplit(value).scheme:
                     path = '/' + value.lstrip('/')
-                    assert path in ob.PUBLIC_FILES or path in {
-                        '/assets/anthropic.svg',
-                        '/assets/openai.svg',
-                        '/telemetry/static/network_graph.css',
-                    }, value
+                    assert path in ob.PUBLIC_FILES or path in allowed_assets, value
 
     for page in ('cockpit.html', 'tour.html'):
         References().feed((BRIDGE / page).read_text())
