@@ -204,3 +204,25 @@ async def test_agy_reads_config_and_both_cli_skill_roots(monkeypatch, tmp_path):
                   if item['kind'] == 'skill'}
         assert skills == {'log': 'CLI log wins.', 'only-config': 'Only config.',
                           'delegate': 'CLI delegate.'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('program,prefix', [('claude','/'), ('agy','/'), ('dsh','/'), ('hermes','/')])
+async def test_user_skills_are_listed_for_cwd_independent_harnesses(monkeypatch, tmp_path, program, prefix):
+    skills = tmp_path / 'skills'
+    for name in ('log', 'delegate'):
+        (skills / name).mkdir(parents=True)
+        (skills / name / 'SKILL.md').write_text(
+            '---\nname: %s\ndescription: Fixture %s.\n---\n' % (name, name))
+    monkeypatch.setitem(backend.SKILL_SOURCES, program, {'dir': str(skills), 'prefix': prefix, 'extra': []})
+    backend._skills_cache.clear()
+    app = web.Application()
+    app[backend.CODEX_SKILLS_KEY] = {}
+    app[backend.CODEX_SKILLS_LIMIT] = asyncio.Semaphore(2)
+    app.router.add_get('/telemetry/skills', backend.serve_skills)
+    async with TestClient(TestServer(app)) as client:
+        reply = await client.get('/telemetry/skills', params=dict(program=program))
+        assert reply.status == 200
+        body = await reply.json()
+        assert body['prefix'] == prefix
+        assert {item['name'] for item in body['skills']} >= {'log', 'delegate'}

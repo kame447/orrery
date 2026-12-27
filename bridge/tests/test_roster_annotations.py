@@ -58,14 +58,20 @@ def test_roster_proxy_reads_compatibility_annotations_only_when_needed(monkeypat
 
 
 @asynccontextmanager
-async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=200):
-    """API 37 rows omit annot; annotation reads may capture a delayed snapshot."""
+async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, inline=False):
+    """API 37 rows omit annot; annotation reads may capture a delayed snapshot. Newer rows hold it inline."""
     state = {'role': 'builder', 'annotation_reads': 0}
     started, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def upstream(request):
         if request.path == '/api/agents':
-            return web.json_response({'agents': [{'name': 'BuilderFixture', 'category': 'agent'}]})
+            row = {'name': 'BuilderFixture', 'category': 'agent'}
+            if inline:
+                row['annot'] = {key: state[key] for key in ('role', 'task') if state.get(key)} or None
+                if state.pop('hold_next_roster', False):
+                    started.set()
+                    await release.wait()
+            return web.json_response({'agents': [row]})
         if request.path == '/api/annotations':
             state['annotation_reads'] += 1
             role = state['role']
@@ -78,7 +84,8 @@ async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=
         if request.path == '/api/annotate':
             if status >= 400:
                 return web.json_response({'ok': False}, status=status)
-            state['role'] = (await request.json())['role']
+            state['saved_annotation'] = await request.json()
+            state['role'] = state['saved_annotation']['role']
             if status == 204:
                 return web.Response(status=status)
             return web.json_response({'ok': True}, status=status)
@@ -114,14 +121,13 @@ async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=
     runner, base = await start(bridge)
     try:
         async with ClientSession(timeout=ClientTimeout(total=3)) as client:
-            async def roster():
-                async with client.get(base + '/telemetry/agents') as response:
+            async def roster(live=False):
+                async with client.get(base + '/telemetry/agents' + ('?scope=live' if live else '')) as response:
                     assert response.status == 200
                     return (await response.json())['agents'][0]
-            async def save():
-                async with client.post(base + '/api/annotate', json={
-                    'name': 'BuilderFixture', 'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures',
-                }) as response:
+            async def save(*, clear_role=False):
+                fields = {'role': ''} if clear_role else {'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures'}
+                async with client.post(base + '/api/annotate', json={'name': 'BuilderFixture', **fields}) as response:
                     await response.read()
                     return response.status
             yield roster, save, state, started, release, joined
@@ -160,4 +166,53 @@ def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
             # The delayed snapshot must not poison the next cache hit either.
             assert (await roster())['annot']['role'] == 'reviewer'
             assert state['annotation_reads'] == 2
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('old_role', ['builder', None])
+def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, old_role):
+    async def scenario():
+        async with legacy_annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+            state['role'] = old_role
+            state['hold_next_roster'] = True
+            old = asyncio.create_task(roster(live=True))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                assert await save() == 200
+                current = await asyncio.wait_for(roster(live=True), 2)
+                assert not old.done()
+                assert current['annot'] == {'role': 'reviewer'}
+            finally:
+                release.set()
+                await old
+            assert (await roster(live=True))['annot'] == {'role': 'reviewer'}
+    asyncio.run(scenario())
+
+
+def test_live_poll_after_clearing_role_keeps_other_inline_annotations(monkeypatch, tmp_path):
+    monkeypatch.setenv('AGENTSTACK_HOME', str(tmp_path))
+    monkeypatch.delenv('TMUX', raising=False)
+    monkeypatch.setattr(ob, 'ANNOTATIONS_PATHS', ())
+
+    async def scenario():
+        async with legacy_annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+            state['task'] = 'fixture task'
+            assert (await roster(live=True))['annot'] == {'role': 'builder', 'task': 'fixture task'}
+            state['hold_next_roster'] = True
+            old = asyncio.create_task(roster(live=True))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                assert await save(clear_role=True) == 200
+                assert state['saved_annotation'] == {'name': 'BuilderFixture', 'role': ''}
+                row = await asyncio.wait_for(roster(live=True), 2)
+                assert not old.done()
+                assert row['name'] == 'BuilderFixture'
+                annot = row['annot']
+                assert isinstance(annot, dict)
+                assert annot.get('role', '') == ''
+                assert annot.get('task') == 'fixture task'
+            finally:
+                release.set()
+                await asyncio.gather(old, return_exceptions=True)
+            old.result()
     asyncio.run(scenario())
