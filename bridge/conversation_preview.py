@@ -75,6 +75,7 @@ RASTER_FORMATS=('PNG','JPEG','GIF','WEBP')
 COMPOSER_ATTACHMENT=re.compile(rf'@?(\./\.orrery-input-(?:images|files)/[a-f0-9]{{32}}(?:\.{FILE_SUFFIX})?)\Z')
 DOCUMENT_NOTES=re.compile(r'Read the attached document review notes and follow each instruction in order: '
                           r'@?(\./\.orrery-input-files/[a-f0-9]{32}\.txt)\s*')
+PIN_FILE=re.compile(r"Document notes: \[file: '\./\.orrery-input-files/[a-f0-9]{32}\.txt'\](?= |$)")
 PHONE_ATTACHMENT=re.compile(r"(?:\A| )\[(image|file): ('(?:[^']|'\\'')*')\]\Z")
 
 
@@ -399,6 +400,45 @@ def stored_attachment(path, cwd):
         return dict(path=str(path),kind=kind,signature=signature,label=label,extension=name[1] or '')
     except (OSError,PreviewUnavailable):
         return None
+
+
+def pin_document(body,attachments):
+    """Only the single-line formatPins packet. A file with the same name is still a normal attachment."""
+    # quoteField escapes every bar. Check a complete, numbered sequence before hiding the file.
+    fields=iter(body.split(' | '))
+    names={Path(item['path']).name for item in attachments}
+    decoder=json.JSONDecoder()
+    def read(label,*,files=False):
+        nonlocal field
+        if field is None or not field.startswith(label):return False
+        value=field[len(label):]
+        if '|' in value:raise ValueError
+        start=0
+        while True:
+            if not value.startswith('"',start):raise ValueError
+            name,end=decoder.raw_decode(value,start)
+            if not name.strip():raise ValueError
+            if files and not any(name.endswith(' ('+ref+')') for ref in names):raise ValueError
+            if end==len(value):break
+            if not files or not value.startswith(', ',end):raise ValueError
+            start=end+2
+        field=next(fields,None)
+        return True
+    field=next(fields)
+    try:
+        read('Overall: ')
+        read('Overall attachments: ',files=True)
+        for number in range(1,257):
+            if not read(f'Note {number}: File: '):return False
+            read('Heading: ')
+            if not read('Quote: '):return False
+            read('Around: ')
+            read('Instruction: ')
+            read('Attachments: ',files=True)
+            if field is None:return True
+    except ValueError:
+        return False
+    return False
 
 
 def attachment_trailer(text,cwd,uploads=None):
@@ -1218,7 +1258,16 @@ class ReferenceStore:
                 if body and body.startswith('Document notes\nFile: "'):
                     event['input_display_text']=body+suffix
             return set()
+        packet=PIN_FILE.match(text)
+        if packet and caption=='Document notes:' and attachments[0]['label']=='orrery-document-notes.txt':
+            # The composer bundles only when the inline text plus the other markers exceeds 4096 bytes.
+            size=attachments[0]['signature'][2]+len(text[packet.end():].rstrip().encode())
+            body=self.note_text(attachments[0]) if size>4096 else None
+            if body and pin_document(body,attachments[1:]):
+                caption=body
+                attachments=attachments[1:]
         event['input_display_text']=caption+suffix
+        if not attachments:return set()
         if any(attachment['kind']=='image' for attachment in attachments):event['input_images']=True
         refs=[]
         with self.lock:

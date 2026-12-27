@@ -44,6 +44,33 @@ def test_missing_note_file_only_hides_the_exact_user_instruction(cockpit):
     assert line in js("bubble('agent')")
 
 
+def test_recorded_pin_file_keeps_mixed_documents_and_both_images(cockpit):
+    from test_conversation_inline_images import prepare
+    packet="Document notes: [file: './.orrery-input-files/"+'a'*32+".txt']"
+    images=[dict(id=c*32,label=name,kind='image',input_image=True) for c,name in [('b','overview.png'),('c','detail.png')]]
+    wire=packet+''.join(f" [image: './.orrery-input-images/{img['id']}.png']" for img in images)
+    body=(f'Overall: "Review" | Overall attachments: "overview.png ({"b"*32}.png)"'
+          ' | Note 1: File: "guide.md" | Quote: "First" | Instruction: "Change"'
+          f' | Attachments: "detail.png ({"c"*32}.png)"'
+          ' | Note 2: File: "map.md" | Quote: "Second" | Instruction: "Check"'
+          ' | Note 3: File: "map.md" | Quote: "Third"'
+          ' | Note 4: File: "map.md" | Quote: "'+'x'*66000+'" | Instruction: "Final"')
+    js,wait,_=prepare(cockpit,[_event('review',wire,input_display_text=body,input_images=True,references=images)])
+    js("""window.card=document.querySelector('[data-event-id=review] .sent-notes')""")
+    assert js("!!card")
+    assert js("card.firstChild.textContent")=='4 notes'
+    for label in ('guide.md','map.md','overview.png','detail.png','+1 more','Review'):
+        assert label in js("card.innerText")
+    assert 'Final' not in js("card.innerText")
+    assert js("card.querySelector('details div').textContent")==wire
+    assert js("[...document.querySelectorAll('[data-event-id=review] .conversation-inline-image')].map(b=>b.dataset.refId)")==[im['id'] for im in images]
+    js("card.querySelector('button[aria-expanded]').click()")
+    assert 'Final' in js("card.innerText")
+    js("card.querySelector('button[aria-expanded]').click()")
+    assert 'Final' not in js("card.innerText")
+    assert js("document.querySelectorAll('[data-event-id=review] .conversation-inline-image').length")==2
+
+
 @pytest.mark.parametrize('count', [3, 4, 20])
 def test_sent_notes_disclosure(cockpit, count):
     names = ['field-notes-'*9+'guide.md', 'tides.md']

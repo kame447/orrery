@@ -115,6 +115,10 @@ def test_a_long_duplicated_passage_sends_without_around(pdf_edit):
     assert shortened and shortened['shortened'] and ' | Around: ' not in shortened['prefix']
     plain = js("OrreryDocumentQuote.formatQuote({agent:'A',path:'/x.md',text:'word',around:'x'.repeat(5000)},'Check')")
     assert plain and not plain['shortened'] and ' | Around: ' not in plain['prefix']
+    js("window.sentCard=document.querySelector('.conversation-submission .sent-notes')")
+    assert js("!!sentCard")
+    assert '1 note · note.md' in js("sentCard.innerText") and 'Check' in js("sentCard.innerText")
+    assert js("sentCard.querySelector('details div').textContent")==sent
 
 
 def test_table_copy_and_image_status_do_not_move_or_pollute_around(pdf_edit):

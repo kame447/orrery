@@ -18698,13 +18698,15 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const pinsReady=()=>valid()&&localDocumentNotesOrigin()&&currentAgentNamed(target.session)?.running===true&&
           !readerApproval?.waiting?.().has(target.session)&&!readerApproval?.question(target)&&
           readerApproval?.asked?.()?.paneId!==target.paneId;
+        let pinDisplay;
         if(options.pinReader){
           const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
           const upload=files=>OrreryPromptAttachments.upload(selection,files,()=>{
             if(!pinsReady())throw Error('Recipient changed or a question needs an answer. Draft kept.');
           });
           try{
-            desktopPlan={mode:'inline',inline:await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,cropPreviews)};
+            desktopPlan={mode:'inline',inline:await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
+              cropPreviews,null,body=>{pinDisplay=body;})};
           }catch(error){problem=error.message;continue;}
         }
         const regionValid=()=>deliveryReader===readerReply&&valid()&&largeNoteTargetReady();
@@ -18847,7 +18849,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const text=useNoteAttachment?'Read the attached document review notes and follow each instruction in order: '+references:
           inline??(formatted?formatted.prefix+body:resolvedMessage!==null?resolvedMessage:compose(body,record).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1'));
         if((formatted||inline!==null||useNoteAttachment)&&inspectPrompt(text,record.vocabulary)){problem='Invalid document reply';continue;}
-        const display=useNoteAttachment?effectiveDesktopPlan.text:inline!==null?text:formatted?formatted.prefix+record.draft:
+        const display=useNoteAttachment?effectiveDesktopPlan.text:inline!==null?(pinDisplay??text):formatted?formatted.prefix+record.draft:
           resolvedMessage!==null?resolvedMessage:compose(record.draft,record);
         receipt=trackPrompt(target,text,display,[...entries,...cropPreviews],records.length===1&&!options.pendingPrompt,readReply);
         const onLate=late=>{
@@ -20361,7 +20363,7 @@ async function peerPdfData(tab,fields,signal){
   }
   return {ok:true,kind:'pdf-source',pdf_version:version,location:ref,data:await readRemoteEntryBase64(blob)};
 }
-async function pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab=null){
+async function pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab=null,onBundle=null){
   const {formatPins}=OrreryDocumentQuote;
   const marker=(kind,path)=>"["+kind+": '"+path.replaceAll("'","'\\''")+"']";
   const check=()=>{if(!current())throw Error('Recipient changed or a question needs an answer. Draft kept.');};
@@ -20397,6 +20399,7 @@ async function pinMessage(reader,quote,summary,entries,current,upload,cropPrevie
     const [path]=await upload([{file:new File([body],name,{type:'text/plain'}),name,kind:'file',extension:'txt'}]);
     text=['Document notes:',marker('file',path),...markers].join(' ');
     if(size(text)>4096)throw Error('Too many attachment references. Draft kept.');
+    onBundle?.(body);
   }
   if(pdf&&!await pdf(current,{peerVerify:tab?(body,signal)=>peerPdfData(tab,body,signal):null}))
     throw Error('PDF changed or unavailable. Reopen it and check the notes.');

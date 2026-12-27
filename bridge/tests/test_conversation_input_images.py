@@ -259,6 +259,94 @@ def test_recorded_notes_require_the_original_private_attachment(tmp_path,monkeyp
     assert recorded() is None
 
 
+@pytest.mark.parametrize('program',['claude-code','codex'])
+def test_recorded_pin_packet_keeps_overall_and_individual_attachments(tmp_path,program):
+    from mobile_file import save_file
+    from mobile_image import save_image
+    root=tmp_path.resolve()
+    def picture(label):
+        return Path(save_image(root,base64.b64encode(png()).decode(),label=label))
+    def file(label,text):
+        return Path(save_file(root,{'format':'txt','data':base64.b64encode(text.encode()).decode()},label=label))
+    def marker(kind,path):
+        return f"[{kind}: './{path.relative_to(root)}']"
+    overall=picture('overview.png')
+    individual=picture('detail.png')
+    plain=file('draft.txt','Keep the original')
+    body=(f'Overall: "Check" | Overall attachments: "overview.png ({overall.name})", "draft.txt ({plain.name})"'
+          ' | Note 1: File: "guide.md" | Heading: "Start" | Quote: "First" | Around: "Here"'
+          f' | Instruction: "Edit" | Attachments: "detail.png ({individual.name})"'
+          ' | Note 2: File: "map.md" | Quote: "'+'x'*4100+'" | Instruction: "Check \\u007c again"')
+    packet=file('orrery-document-notes.txt',body)
+    sent=' '.join(['Document notes:',marker('file',packet),marker('image',overall),marker('file',plain),marker('image',individual)])
+    path=root/'history.jsonl'
+    path.write_bytes(line(claude('user',sent,cwd=str(root))) if program=='claude-code' else
+                     line(dict(type='session_meta',payload=dict(cwd=str(root))))+
+                     line(codex([dict(type='input_text',text=sent)])))
+    binding=row(path,program)
+    store,(event,)=decorate(binding)
+    assert event['text']==sent and event['input_display_text']==body and event['input_images']
+    refs=event['references']
+    assert [r['label'] for r in refs]==['overview.png','draft.txt','detail.png']
+    for image in (refs[0],refs[2]):
+        assert image['input_image'] and store.read(image['id'],binding,thumbnail=True)['kind']=='image'
+    assert store.read(refs[1]['id'],binding)['text']=='Keep the original'
+    # Even a well-formed packet cannot substitute references from a different send.
+    packet.write_text(body.replace(individual.name,'0'*32+'.png'))
+    event,=decorate(binding)[1]
+    assert event['input_display_text']=='Document notes:'
+    assert [r['label'] for r in event['references']]==['orrery-document-notes.txt','overview.png','draft.txt','detail.png']
+    packet.unlink()
+    event,=decorate(binding)[1]
+    assert event['input_display_text']=='Document notes: '+marker('file',packet)
+    assert [r['label'] for r in event['references']]==['overview.png','draft.txt','detail.png']
+
+
+def test_only_a_complete_local_generated_pin_file_replaces_its_chip(tmp_path):
+    from mobile_file import save_file
+    from conversation_preview import MAX_TEXT
+    root=tmp_path.resolve()
+    name='orrery-document-notes.txt'
+    body='Note 1: File: "draft.md" | Quote: "'+'あ'*1500+'" | Instruction: "Shorten"'
+    packet=Path(save_file(root,{'format':'txt','data':base64.b64encode(body.encode()).decode()},label=name))
+    label=packet.with_name(packet.name+'.label')
+    marker=f"[file: './{packet.relative_to(root)}']"
+    wire='Document notes: '+marker
+    path=root/'history.jsonl'
+    path.write_bytes(line(claude('user',wire,cwd=str(root))))
+    binding=row(path,'claude-code')
+    def recorded(text=wire,**extra):
+        event,=page(binding)['events']
+        event.update(text=text,**extra)
+        with open_reader(binding) as reader:ReferenceStore().decorate_all(binding,reader,[event])
+        assert event['text']==text
+        return event
+    event=recorded()
+    assert event['input_display_text']==body and 'references' not in event
+    for text,caption in [('See '+wire,'See Document notes:'),('Document notes: '+f"[file: '{packet}']",'Document notes:')]:
+        event=recorded(text)
+        assert event['input_display_text']==caption and event['references'][0]['label']==name
+    for options in ({'truncated':True},{'role':'assistant'}):
+        assert 'input_display_text' not in recorded(**options)
+    label.write_text('personal.txt')
+    event=recorded()
+    assert event['input_display_text']=='Document notes:' and event['references'][0]['label']=='personal.txt'
+    label.write_text(name)
+    for bad in ('Ordinary text',body.replace('あ'*1500,'Hi'),body+' | other',body+' | Note 3: File: "x" | Quote: "y"',
+                body+'x'*MAX_TEXT,body.replace('Quote: ','Unknown: ')):
+        packet.write_text(bad)
+        event=recorded()
+        assert event['input_display_text']=='Document notes:' and event['references'][0]['label']==name
+    packet.write_text(body)
+    packet.chmod(0o644)
+    event=recorded()
+    assert 'input_display_text' not in event and 'references' not in event
+    packet.chmod(0o600)
+    label.unlink()
+    event=recorded()
+    assert event['input_display_text']=='Document notes:' and event['references'][0]['kind']=='file'
+
+
 def test_attachment_trailer_keeps_arbitrary_text_and_rejects_symlinks(tmp_path):
     from conversation_preview import attachment_trailer
     from mobile_image import save_image

@@ -881,6 +881,46 @@ def test_review_last_pin_plain_text(staged):
     assert js("packets.find(p=>p.type==='submit-prompt').data")=='Plain'
 
 
+def test_pending_pin_file_keeps_the_wire_and_the_two_image_names(staged):
+    import base64
+    js,wait,_=staged
+    js("""(()=>{
+      const previous=window.fetch,bytes=Uint8Array.from(atob(__imgPayload.data),c=>c.charCodeAt(0));
+      const image=name=>new File([bytes],name,{type:'image/png'});
+      window.bundleUploads=[];
+      window.fetch=(input,options)=>{
+        if(!String(input).includes('/telemetry/prompt-attachment'))return previous(input,options);
+        const data=JSON.parse(options.body);
+        bundleUploads.push(data);
+        const path=data.kind==='file'?'./.orrery-input-files/'+'a'.repeat(32)+'.txt':
+          './.orrery-input-images/'+(data.label==='overview.png'?'b':'c').repeat(32)+'.png';
+        return Promise.resolve(Response.json({ok:true,path}));
+      };
+      pinDeck.add({agent:activeSession(),kind:'document',path:'a.md',text:'Passage '.repeat(550),
+        documentToken:'a.md',comment:'Change this',isCurrent:()=>true,
+        attachments:[{name:'detail.png',kind:'image',extension:'png',file:image('detail.png')}]},null,{append:true});
+      summary('Check both');
+      const list=new DataTransfer();list.items.add(image('overview.png'));promptFiles.add(list.files);
+    })()""")
+    wait("promptFiles.entries.length===1&&!promptSendBtn.disabled&&promptSendBtn.dataset.pins==='1'")
+    js.press()
+    wait("!promptBusy&&packets.some(p=>p.type==='submit-prompt')")
+    wire="Document notes: [file: './.orrery-input-files/"+'a'*32+".txt']"
+    wire+=''.join(" [image: './.orrery-input-images/"+c*32+".png']" for c in 'bc')
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")==[wire]
+    uploads=js("bundleUploads")
+    assert [u['label'] for u in uploads]==['overview.png','detail.png','orrery-document-notes.txt']
+    body=base64.b64decode(uploads[-1]['data']).decode()
+    assert 'Overall attachments: "overview.png (' in body and 'Attachments: "detail.png (' in body
+    js("window.pinBubble=document.querySelector('.conversation-submission .sent-notes')")
+    assert js("!!pinBubble")
+    shown=js("pinBubble.innerText")
+    assert all(s in shown for s in ('1 note · a.md','Check both','Change this','overview.png','detail.png'))
+    assert '.orrery-input-' not in shown
+    assert js("pinBubble.querySelector('details div').textContent")==wire
+    assert js("[...document.querySelectorAll('.conversation-submission .conversation-inline-image img')].map(i=>i.alt)")==['overview.png']
+
+
 def test_review_note_file_queue_only(staged):
     js,wait,_=staged
     js("""socket={readyState:WebSocket.OPEN};sessionGroups.get(activeSession()).incarnation='a'.repeat(32);

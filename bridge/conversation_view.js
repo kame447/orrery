@@ -13,7 +13,7 @@ function noteIcon(d){
 }
 function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>change()){
  if(typeof source!=='string'||!/^(?:Document notes[:\r\n]|Overall(?: attachments)?: "|(?:\r?\n)?Note 1: File: ")/.test(source))return null;
- const fromFile=legacyNoteFile(raw);
+ const fromFile=legacyNoteFile(raw)||/^Document notes: \[file: '\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt'\](?=\s|$)/.test(raw);
  if(source.length>(fromFile?2*1024*1024:65536))return null;
  const multiline=/^(?:Document notes\r?\n|\r?\n|Overall: "(?:[^"\\]|\\.)*"\r?\n|Note 1: File: "(?:[^"\\]|\\.)*"\r?\n)/.test(source);
  let s=source.replace(/\r\n/g,'\n').trimStart();
@@ -77,7 +77,8 @@ function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>
   }
   if(!(pins&&rows.length)&&!reply.trim()&&!overall.length&&!rows.some(r=>r.comment.trim()||r.files.length))return null;
  }catch{return null;}
- return noteCards({rows,reply,overall,raw,file:fromFile?path:''},expanded,identity,layout);
+ const file=fromFile&&rows.every(row=>row.path===path)?path:'';
+ return noteCards({rows,reply,overall,raw,file,fromFile},expanded,identity,layout);
 }
 function legacyNoteFile(text){
  return /^Read the attached document review notes and follow each instruction in order: @?\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt\s*$/.test(text);
@@ -94,14 +95,14 @@ function relayedNotes(event,expanded,identity,layout){
  const rows=all.map(item=>({path:file,quote:item.quote,comment:item.note,files:[]}));
  return noteCards({rows,file,count,reply:event.input_display_text,raw:event.truncated?null:event.text},expanded,identity,layout);
 }
-function noteCards({rows,reply,overall=[],raw,file,count=rows.length},expanded,identity,layout){
+function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.length},expanded,identity,layout){
  const box=document.createElement('div');box.className='sent-notes';
  function add(parent,type,value,css=''){
   const el=document.createElement(type);el.textContent=value;el.style.cssText=css;parent.append(el);return el;
  }
  const base=p=>p.split(/[\\/]/).pop();
  const attachmentName=value=>base(value.replace(/ \([^()\n]+\)$/u,''));
- if(file)add(box,'small',count+(count===1?' note':' notes')+' · '+base(file),'opacity:.76');
+ if(file||fromFile)add(box,'small',count+(count===1?' note':' notes')+(file?' · '+base(file):''),'opacity:.76');
  let previous=file,group=box;
  for(const [i,r] of rows.entries()){
   if(i===3){
