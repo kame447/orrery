@@ -1321,7 +1321,8 @@
       function addPin(){
         if(!pin)return;
         const control=iconButton('conversation-file-pin-action','pin','Pin file to this conversation',pin.click);
-        actions.insertBefore(control,closeButton);pin.attach(control);
+        actions.insertBefore(control,actions.querySelector(':scope > .conversation-reveal,:scope > .conversation-preview-pdf-speech')||closeButton);
+        pin.attach(control);
       }
       head.append(title,actions);actions.append(closeButton);
       if(noteHistory.length&&!pictureOpen){
