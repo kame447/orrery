@@ -784,10 +784,7 @@ function placeCrops(box,tiles){
     function humanPresentation(wire,shown,hasImages=false){
       const result=referenceContent(wire,shown);
       const {body,reference}=result;
-      if(!reference){
-        const sticker=stickerContent(wire,shown,hasImages);
-        if(sticker)return {reference:null,...sticker};
-      }
+      // An answered sticker stays an ordinary message here: stickerContent() is not used.
       const tag=VOICE_TAG.exec(body);
       if(!tag||!tag.index||(!reference&&shown.startsWith('Reference: ')))return result;
       const clean=body.slice(0,tag.index);
