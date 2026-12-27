@@ -4589,24 +4589,34 @@ async def proxy_mail_node_history(request: web.Request) -> web.Response:
 
 async def proxy_unpushed_work(request: web.Request) -> web.Response:
     """One local agent's unpushed work, for a page of this cockpit only."""
-    if request.method != "GET" or not mail_node_local_page(request):
+    header = "X-Orrery-Unpushed-Work"
+    referer = request.headers.get("Referer")
+    peer = request.transport.get_extra_info("peername") if request.transport else None
+    if (not isinstance(peer, tuple) or not peer or peer[0] != request.remote
+            or not mail_node_local_page(request) or request.scheme != "http"
+            or request.rel_url.raw_path != UNPUSHED_WORK or request.headers.getall(header, []) != ["1"]
+            or "X-Forwarded-Port" in request.headers or "X-Real-IP" in request.headers
+            or (referer is not None and not referer.lower().startswith(f"http://{request.host.lower()}/"))
+            or not LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL)):
         return mail_node_error(403, "local_browser_required")
-    if set(request.query) != {"name"} or len(request.query.getall("name")) != 1:
+    if request.method != "GET":
+        raise web.HTTPMethodNotAllowed(request.method, {"GET"})
+    name = request.query.get("name", "")
+    if len(request.query) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
         return mail_node_error(400, "invalid_request")
-    if LOCAL_DASHBOARD_BASE.fullmatch(DASHBOARD_URL):
-        try:
-            async with request.app[HTTP_SESSION_KEY].get(
-                DASHBOARD_URL + UNPUSHED_WORK, params=request.query,
-                timeout=ClientTimeout(total=30), allow_redirects=False,
-            ) as response:
-                if response.status == 200 and response.content_type == "application/json":
-                    return web.Response(body=await response.read(), content_type="application/json",
-                                        headers={"Cache-Control": "no-store"})
-                # An older Telemetry has no such route.
-                if response.status == 404:
-                    return mail_node_error(404, "unpushed_work_unavailable")
-        except (ClientError, OSError, asyncio.TimeoutError):
-            pass
+    # Send just the explicit opt-in, including to versions that do not require it.
+    try:
+        async with request.app[HTTP_SESSION_KEY].get(
+            DASHBOARD_URL + UNPUSHED_WORK, params={"name": name}, headers={header: "1"},
+            timeout=ClientTimeout(total=30), allow_redirects=False,
+        ) as response:
+            if response.status == 200 and response.content_type == "application/json":
+                return web.Response(body=await response.read(), content_type="application/json",
+                                    headers={"Cache-Control": "no-store"})
+            if response.status in (403, 404):
+                return mail_node_error(response.status, "unpushed_work_unavailable")
+    except (ClientError, OSError, asyncio.TimeoutError):
+        pass
     return mail_node_error(503, "unpushed_work_unavailable")
 
 
@@ -8544,7 +8554,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "theme_core.js", "theme_controller.js", "local_model_makers.js", "roster_descriptor.js", "roster_history.js", "roster_edit.js", "demo_mask.js",
     "demo_mode.js", "peer_fixture.js", "peer_agents.js", "orrery_view.js", "lineage_view.js", "mail_graph_effects.js", "mail_delivery.js", "mail_view.js", "goo_menu.js", "cockpit_tour.js",
     "cockpit_full_tour.js", "telemetry_light.js", "prompt_spring.js", "exit_dust.js", "prompt_composer.js", "model_switch.js", "prompt_recipients.js", "prompt_attachments.js",
-    "tooltip.js", "vault_notes.js",
+    "tooltip.js", "vault_notes.js", "unpushed_work.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_motion.js", "conversation_pdf_region.js", "conversation_quote_box.js",
     "conversation_document_changes.js",
