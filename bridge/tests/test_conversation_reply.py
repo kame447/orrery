@@ -77,9 +77,15 @@ def test_document_selection_uses_the_existing_composer_and_target(cockpit,progra
 
 
 # Install the synthetic path routes before the Reader captures its fetch function.
-def test_multiple_document_notes_send_one_guarded_reply(cockpit):
+@pytest.mark.parametrize('cockpit,initially_enabled',[(False,True),('disabled',False)],indirect=['cockpit'],
+                         ids=[getattr(pytest,'HIDDEN_PARAM','default'),'disabled'])
+def test_multiple_document_notes_send_one_guarded_reply(cockpit,initially_enabled):
+    js=cockpit[0]
+    assert js("conversationEnabled.checked") is initially_enabled
     js,wait,_=ready_document(cockpit)
+    assert js("conversationEnabled.checked") is True
     select_document(js,wait)
+    assert js("previewPosts.map(call=>call.payload.path)")==[DOCUMENT_PATH]
     add_quote(js,wait)
     assert js("!document.querySelector('[aria-label=\"Selected file preview\"]').hidden")
     assert js("!promptSendBtn.disabled && !packets.some(p=>p.type==='submit-prompt')")
@@ -112,6 +118,20 @@ def test_multiple_document_notes_send_one_guarded_reply(cockpit):
         f' | Note 2: File: "{DOCUMENT_PATH}" | Heading: "Before switching" | Quote: "{PASSAGE}" | Instruction: "Check the full sentence"'
     )
     assert js("document.querySelector('.pin-card').hidden")
+
+
+def test_a_release_before_the_next_frame_quotes_the_whole_document_selection(cockpit):
+    js,wait,_=ready_document(cockpit)
+    js("document.querySelector('.conversation-text a[data-local-path]').click()")
+    wait("Boolean(document.querySelector('.conversation-preview-markdown p'))")
+    js(PRESS+"""window.passage=document.querySelector('.conversation-preview-markdown p').firstChild;
+      getSelection().setBaseAndExtent(passage,0,passage,8)""")
+    js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    # The selection grows and the pointer is let go with no frame in between.
+    js("getSelection().extend(passage,passage.length);"+RELEASE)
+    add_quote(js,wait)
+    assert js("pinDeck.reader.document.quotes.map(note=>note.text)")==[PASSAGE]
+    assert not js("packets.some(p=>p.type==='submit-prompt')")
 
 
 def test_document_reply_uses_one_send_and_checks_commands_after_formatting(cockpit):
@@ -277,6 +297,27 @@ def test_message_quote_crosses_machines(cockpit,from_peer):
               f'Recorded message: quote\n> {PASSAGE}\n\nReview this')
     assert local==([['%901',expected]] if from_peer else [])
     assert remote==([] if from_peer else [['PeerFixture',expected]])
+
+
+@pytest.mark.parametrize('recipients,changed,sent', [
+    (['ReviewFixture','OtherFixture'],True,[]), (['OtherFixture','ReviewFixture'],True,[]),
+    (['ReviewFixture','OtherFixture'],False,['%901','%902']), (['OtherFixture','ThirdFixture'],True,['%902','%903'])],
+    ids=['changed', 'changed-last', 'unchanged', 'not-a-recipient'])
+def test_a_changed_conversation_stops_a_reference_to_several_agents(cockpit,recipients,changed,sent):
+    js,wait,client=ready(cockpit)
+    js("""currentAgents[0].running=true;
+          for(const [name,id] of [['OtherFixture','902'],['ThirdFixture','903']]){
+            currentAgents.push({name,running:true,program:'codex'});
+            createPane(name,{paneId:'%'+id,windowId:'@'+id,width:80,height:20});}
+          setActive('%901')""")
+    stage(js,wait,client)
+    js('promptRecipients.set('+json.dumps(recipients)+')')
+    if changed:
+        js("currentAgents[0].history_session_id='new'")
+    js("promptInput.value='Review this';packets.length=0;sendPrompt()")
+    wait('!promptBusy')
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==sent
+    assert js('[promptInput.value,readerReply.hasReference]')==(['',False] if sent else ['Review this',True])
 
 
 def test_changed_binding_blocks_same_agent_reply(cockpit):

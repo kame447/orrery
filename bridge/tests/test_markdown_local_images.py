@@ -1,9 +1,14 @@
 """Reader Markdown images use the validated local preview route."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 
 from PIL import Image
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conversation_preview import PreviewUnavailable, clicked_path
@@ -48,6 +53,10 @@ def prepare(cockpit, text, previews, *, delayed=False, report=None, document_med
         }
         return originalFixtureFetch(url,options);
       };
+    ''')
+    # A Reader disabled at startup loads Source only after the setting is turned on.
+    enable(count=1)
+    js('''
       const _origPathRequest=OrreryConversationSource.Source.prototype.pathRequest;
       OrreryConversationSource.Source.prototype.pathRequest=function(...args){
         this.fetcher=window.fetch.bind(window);
@@ -59,7 +68,6 @@ def prepare(cockpit, text, previews, *, delayed=False, report=None, document_med
         return _origDocumentMedia.apply(this,args);
       };
     ''')
-    enable(count=1)
     js('conversationView.close();window.fixtureText='+json.dumps(text)+''';
       OrreryConversationSource.Source.prototype.read=async()=>({provider:'codex',mode:'cursor',after:'tail',events:[{
         id:'markdown-image',kind:'text',role:'assistant',text:fixtureText,ts:'2026-11-23T13:00:00Z'
@@ -171,6 +179,56 @@ def test_extensionless_http_image_loads_in_the_open_markdown_document(cockpit, t
     js("document.querySelector('.conversation-text [data-local-path]').click()")
     wait("document.querySelector('.conversation-preview-markdown img')?.naturalWidth===1")
     assert js('remoteImageRequests') == [{'src':remote, 'policy':'no-referrer', 'loading':'lazy'}]
+
+
+@pytest.fixture
+def image_receiver():
+    png = io.BytesIO()
+    Image.new('RGB', (8, 8), '#83aacd').save(png, 'PNG')
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append((self.path, self.headers.get('Referer')))
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.end_headers()
+            self.wfile.write(png.getvalue())
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{server.server_port}', hits
+    server.shutdown()
+    server.server_close()
+
+
+def test_only_a_file_preview_requests_remote_images(cockpit, tmp_path, image_receiver):
+    origin, hits = image_receiver
+    report = str(tmp_path / 'report.md')
+    previews = {report: {'ok': True, 'kind': 'text',
+                         'text': f'![Shown]({origin}/preview.png)\n\n<img src="{origin}/raw.png">\n\n'
+                                 '![Video](https://www.youtube.com/watch?v=fixture)'}}
+    js, wait, client = prepare(cockpit, f'![Body]({origin}/body.png)\n\n<img src="{origin}/body-raw.png">\n\n[Report]({report})',
+                               previews, report=report)
+    client.call('Network.enable')
+    client.call('Network.setBlockedURLs', urls=['*youtube.com*'])
+    wait("Boolean(document.querySelector('.conversation-text [data-local-path]'))")
+    js("""document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{id:319,sender:'FixturePeer',
+      recipients:['ReviewFixture'],subject:'Remote picture',ts:2000000001,body_md:""" + json.dumps(f'![Mail]({origin}/mail.png)') + """}]}}));""")
+    wait("Boolean(document.querySelector('.mail-request'))")
+    js("document.querySelector('.mail-request').click()")
+    wait("Boolean(document.querySelector('.mail-md .markdown-image'))")
+    time.sleep(.5)
+    assert hits == []
+
+    js("document.querySelector('.conversation-text [data-local-path]').click()")
+    wait("document.querySelector('.conversation-preview-markdown .conversation-markdown-remote-image')?.naturalWidth===8")
+    time.sleep(.5)
+    assert hits == [('/preview.png', None)]
+    assert js("""!document.querySelector('.conversation-preview-markdown a[href*="youtube.com"] img')""")
 
 
 DOCUMENT = "document.querySelector('.conversation-preview-content')"
