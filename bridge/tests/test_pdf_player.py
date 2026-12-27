@@ -410,8 +410,8 @@ def test_pause_speed_skips_and_sentence_keys_move_in_the_audio_itself(pdf_edit):
 
 def test_mac_app_restores_and_resets_the_speed_of_local_pdfs(pdf_edit):
     js, wait, client, *_ = pdf_edit
-    js("window.__TAURI__={core:{invoke:async()=>{}}};localStorage.setItem('oc-settings-pdf-speed','16')")
-    voiced(js, wait)
+    js("localStorage.setItem('oc-settings-pdf-speed','16')")
+    mac_pdf_window(pdf_edit)
     start(js, wait, client)
     js(f"{KEY.format('Pause')}.click()")
     dial = "document.querySelector('.conversation-pdf-player-speed input')"
@@ -654,6 +654,133 @@ def silent(js, wait, message):
     wait(f"voice.audio.paused&&{STATUS}==={message!r}")
     wait("new Promise(r=>setTimeout(()=>r(true),600))")
     assert js(f"[voice.audio.paused,{STATUS}]") == [True, message]
+
+
+def install_mac_pdf_window(js, state="ready"):
+    """Use a simulated main connection for an already installed silent voice."""
+    js("voice.windowState=" + json.dumps(state))
+    js("""(()=>{
+      const v=voice;v.probes=0;v.windows=0;
+      window.__TAURI__={core:{invoke:async command=>{
+        if(command!=='pdf_reading_window')return;
+        v.probes++;
+        if(v.windowState==='older')throw Error('No such command');
+        return v.windowState==='missing'?'ready':v.windowState;
+      }}};
+      socket=Object.assign(new EventTarget(),{readyState:WebSocket.OPEN,send(raw){
+        const m=JSON.parse(raw);if(m.type!=='pdf-reading-window')return;
+        v.windows++;
+        queueMicrotask(()=>handle({...m,window:v.windowState==='missing'?null:'w'.repeat(32)}));
+      }});
+    })()""")
+
+
+def mac_pdf_window(pdf_edit, state="ready"):
+    """Stand in for the Mac window and its registered socket. All clips are silent."""
+    js, wait, client, *_ = pdf_edit
+    js(FAKE_VOICE)
+    install_mac_pdf_window(js, state)
+    js("""(()=>{
+      const v=voice,send=window.fetch,speech=OrreryPdfSpeech;
+      v.calls=[];v.accepted=0;v.held=0;
+      const pending=new Promise(resolve=>{v.release=resolve;});
+      window.fetch=async(url,options)=>{
+        if(url==='/voice/pdf/say'){
+          v.calls.push(JSON.parse(options.body));
+          if(v.block==='retry'&&v.calls.length<=2)return Response.json({error:'voice_in_use'},{status:409});
+        }
+        const response=await send(url,options);
+        // Deliberately let an old answer arrive even after cancellation.
+        if((v.block==='split'&&url==='/voice/pdf/split')||(v.block==='say'&&url==='/voice/pdf/say')){
+          v.held++;await pending;
+        }
+        return response;
+      };
+      window.OrreryPdfSpeech={...speech,makePlayer(options){
+        const player=speech.makePlayer(options);
+        return {...player,play(...args){v.accepted++;return player.play(...args);}};
+      }};
+      document.querySelector('.conversation-preview-close').click();
+      document.querySelector('.conversation-files .conversation-file').click();
+    })()""")
+    wait("!!document.querySelector('.conversation-preview-add-pdf-note')")
+    if state not in ('off', 'older'):
+        wait(f"!!{PLAY}")
+    return js, wait, client
+
+
+@pytest.mark.parametrize("state", ["off", "older", "missing", "hidden"])
+def test_mac_pdf_window_at_open(pdf_edit, state):
+    js, wait, client = mac_pdf_window(pdf_edit, state)
+    if state in ('off', 'older'):
+        js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+        wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth===600")
+        assert js(f"!{PLAY}&&!{BAR}&&!document.querySelector('.conversation-preview-content').readSelection")
+        assert js("[voice.windows,voice.calls.length]") == [0, 0]
+        return
+    press(js, client, PLAY)
+    wait(f"voice.calls.length||{PLAY}.title.includes('main window')||{STATUS}.includes('main window')")
+    assert js(f"[voice.calls.length,voice.accepted,{MARKS}.length]") == [0, 0, 0]
+
+
+@pytest.mark.parametrize("stage,change", [
+    ("split", "record"), ("selection", "pane"), ("retry", "hidden"),
+    ("say", "record"), ("say", "hidden"), ("say", "hide"), ("say", "second"), ("say", "replaced"),
+])
+def test_mac_pdf_window_changes_while_preparing(pdf_edit, stage, change):
+    js, wait, client = mac_pdf_window(pdf_edit)
+    js("voice.block=" + json.dumps('split' if stage == 'selection' else stage))
+    if stage == 'selection':
+        js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+        wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth===600")
+        pdf_edit[3](1, (800, 1300), (4700, 1300))
+        wait(f"!!{READ_SELECTION}")
+    press(js, client, READ_SELECTION if stage == 'selection' else PLAY)
+    expected = 0 if stage in ('split', 'selection') else 2
+    wait("voice.calls.length===2" if stage == 'retry' else f"voice.held==={expected or 1}")
+    assert js("[voice.calls.length,voice.accepted]") == [expected, 0]
+    js({
+        "record": "currentAgents[0].history_session_id='next';document.dispatchEvent(new Event('oc:agents'))",
+        "pane": "paneIdForSession=()=>'%902'",
+        "hidden": "voice.windowState='hidden'",
+        "hide": "document.dispatchEvent(new Event('oc:pdf-reading-retired'))",
+        "second": "handle({type:'pdf-reading-retired'})",
+        "replaced": "socket=Object.assign(new EventTarget(),{readyState:WebSocket.OPEN})",
+    }[change])
+    js("voice.release()")
+    wait(f"voice.accepted||voice.calls.length>{expected}||{STATUS}.includes('main window')")
+    assert js(f"[voice.calls.length,voice.accepted,{MARKS}.length,voice.audio.paused]") == [expected, 0, 0, True]
+    assert js("!!document.querySelector('.conversation-preview iframe')")
+    # Returning to a previous state does not renew that reading.
+    js("voice.windowState='ready';delete currentAgents[0].history_session_id")
+    press(js, client, PLAY_KEY)
+    wait("new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))")
+    assert js("[voice.calls.length,voice.accepted]") == [expected, 0]
+
+
+def test_mac_pdf_window_covered_and_buffered_resume(pdf_edit):
+    js, wait, client = mac_pdf_window(pdf_edit)
+    start(js, wait, client)
+    wait("voice.nexts>=15")
+    js("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
+    wait("new Promise(resolve=>setTimeout(()=>resolve(true),100))")
+    assert js(SOUNDING)
+    js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+    press(js, client, KEY.format("Pause"))
+    wait("voice.audio.paused")
+    js("voice.windowState='hidden'")
+    press(js, client, PLAY_KEY)
+    wait(f"!voice.audio.paused||{STATUS}.includes('main window')")
+    assert js(f"voice.audio.paused&&!{MARKS}.length&&voice.players[0].state().buffered.length===0")
+    assert js("voice.calls.every(c=>c.pdf_window==='w'.repeat(32))&&voice.most===2")
+
+
+@pytest.mark.parametrize("pdf_edit", ["notes.docx"], indirect=True)
+def test_mac_pdf_window_switch_leaves_converted_documents_alone(pdf_edit):
+    js, wait, client = mac_pdf_window(pdf_edit, "off")
+    wait(f"!!{PLAY}")
+    start(js, wait, client)
+    assert js("voice.calls.length&&!voice.probes&&!voice.windows&&voice.calls.every(c=>!('pdf_window' in c))")
 
 
 def test_reading_goes_on_behind_another_window_and_ends_with_the_reader(pdf_edit):

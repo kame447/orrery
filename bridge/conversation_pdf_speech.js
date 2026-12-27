@@ -356,10 +356,19 @@
   }
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   // While a voice conversation goes on nothing is made; the player is paused by then.
-  async function say(text,signal,voice){
+  async function say(text,signal,voice,guard){
     for(;;){
-      try{return await (await ask('say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,voice}),signal})).arrayBuffer();}
-      catch(error){if(error.message!=='voice_in_use')throw error;}
+      // Check at each actual send, including retries after voice input or a lost connection.
+      if(guard){
+        if(!await guard.check())throw Error('pdf_window_changed');
+        signal.throwIfAborted();
+      }
+      const body=JSON.stringify({text,voice,...(guard&&{pdf_window:guard.stamp})});
+      try{return await (await ask('say',{method:'POST',headers:{'Content-Type':'application/json'},body,signal})).arrayBuffer();}
+      catch(error){
+        if(error.message==='pdf_window_changed')guard?.retire();
+        if(error.message!=='voice_in_use')throw error;
+      }
       await pause(1000);signal.throwIfAborted();
     }
   }
@@ -750,7 +759,7 @@
   }
   /* Make the document from a place on: {page, at} or {page} for its beginning. `note` and `version` are
      those of the pages on screen. Ends as done, empty, stopped, changed, or with what is in the way. */
-  async function read({source,note,version,start,signal,player,onPreparing,viewer,voice='',book,onNetwork,timeline=false}){
+  async function read({source,note,version,start,signal,player,onPreparing,viewer,voice='',book,onNetwork,timeline=false,guard=null}){
     let page=start.page,pages=null,made=0,lost=0,missed=0;
     const history=[];
     // Retry the failed request, not a whole page whose first clips may already be playing.
@@ -775,6 +784,7 @@
       if(book?.ready)book=null;
       if(book&&viewer?.edition)await restore(viewer.edition(),viewer.pageCount());
       for(;;page++){
+        if(guard&&(!await guard.check()||signal.aborted))return result('pdf_window_changed');
         onPreparing({page,pages});
         const at=page===start.page?start.at:undefined;
         const text=await connected(async()=>{
@@ -802,7 +812,7 @@
         const canSkip=rest.some(c=>!repeated(c));
         const more=()=>{while(making.length<2&&rest.length){
           if(skipMargins&&canSkip&&repeated(rest[0])){rest.shift();continue;}
-          const {text,spans,part}=rest.shift(),sound=connected(()=>say(text,signal,voice));sound.catch(()=>{});
+          const {text,spans,part}=rest.shift(),sound=connected(()=>say(text,signal,voice,guard));sound.catch(()=>{});
           making.push({spans,part,sound,language:/[\u3040-\u30ff\u3400-\u9fff]/u.test(text)?'ja':'en'});}};
         for(more();making.length;more()){
           const {spans,part,sound,language}=making.shift();let wav;
@@ -812,9 +822,12 @@
             if(signal.aborted||error.message!=='speech_failed'||++lost===3)throw error;
             missed++;continue;
           }
+          // A prepared sentence can wait behind another. Check again before
+          // filling its place in the queue or handing the bytes to the player.
+          if(guard&&(!await guard.check()||signal.aborted))return result('pdf_window_changed');
           more();
           if(other(text))return result('changed');
-          if(!await player.play(wav,()=>!signal.aborted,{page,language,spans,...(part?{part}:{}),from:spans[0][0],to:spans.at(-1)[1]}))return result('stopped');
+          if(!await player.play(wav,()=>!signal.aborted&&(!guard||guard.current()),{page,language,spans,...(part?{part}:{}),from:spans[0][0],to:spans.at(-1)[1]}))return result('stopped');
           made++;
         }
         if(page>=pages)return result(made?'done':'empty');

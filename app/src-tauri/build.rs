@@ -20,6 +20,7 @@ fn main() {
         "open_tour_window",
         "close_tour_window",
         "tour_window_exists",
+        "pdf_reading_window",
         "sticker_registration_token",
         "sticker_sync",
         "sticker_answer",

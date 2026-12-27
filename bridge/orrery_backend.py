@@ -7687,6 +7687,7 @@ class StickerBridge:
         self.generation: str | None = None
         self.secret: str | None = None
         self._mains: set[WebSocketPeer] = set()
+        self._pdf_window: tuple[WebSocketPeer, str] | None = None
         self._probe_clients: set[WebSocketPeer] = set()
         self._probe: tuple[str, asyncio.Future] | None = None
         self._tokens: collections.OrderedDict[str, float] = collections.OrderedDict()
@@ -7722,6 +7723,18 @@ class StickerBridge:
     @property
     def main_count(self) -> int:
         return len(self._mains)
+
+    def pdf_window(self, peer):
+        """Bind Mac PDF speech to this single main, for this connection only."""
+        if self._closed or self._mains != {peer}:
+            return None
+        if self._pdf_window is None:
+            self._pdf_window = (peer, secrets.token_urlsafe(24))
+        return self._pdf_window[1] if self._pdf_window[0] is peer else None
+
+    def pdf_window_current(self, stamp):
+        return (not self._closed and self._pdf_window is not None
+                and self._mains == {self._pdf_window[0]} and stamp == self._pdf_window[1])
 
     def mint_token(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -7883,6 +7896,7 @@ class StickerBridge:
                 if self._closed:
                     return
                 self._sync_enabled = enabled
+                previous, self._pdf_window = self._pdf_window, None
                 self._mains.add(peer)
                 _sticker_trace("main-registered", peer=_peer_tag(peer), mains=len(self._mains))
                 if payload.get("probe") is True:
@@ -7891,6 +7905,9 @@ class StickerBridge:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(
                         peer.send_json({"type": "sticker-registered", "boot": self.boot}), 1)
+                if previous is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(previous[0].send_json({"type": "pdf-reading-retired"}), 1)
                 return
         await self._refuse(peer, "invalid")
 
@@ -7898,6 +7915,7 @@ class StickerBridge:
         if peer not in self._mains:
             return
         self._mains.discard(peer)
+        self._pdf_window = None
         _sticker_trace("main-gone", peer=_peer_tag(peer), mains=len(self._mains))
         self._probe_clients.discard(peer)
         active = self._active
@@ -8163,9 +8181,15 @@ class StickerBridge:
         for task in self._sync_tasks:
             task.cancel()
         self._mains.clear()
+        self._pdf_window = None
 
 
 STICKER_BRIDGE_KEY = web.AppKey("sticker_bridge", StickerBridge)
+
+
+def _pdf_window_current(request, stamp):
+    bridge = request.app.get(STICKER_BRIDGE_KEY)
+    return bridge is not None and local_recorded_pdf_request(request) and bridge.pdf_window_current(stamp)
 
 
 async def sticker_main_token(request: web.Request) -> web.Response:
@@ -8406,6 +8430,9 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
                     kind = payload.get('type')
                     if kind in STICKER_WS_TYPES and sticker is not None:
                         await sticker.handle_ws(peer, payload)
+                    elif kind == 'pdf-reading-window' and set(payload) == {'type', 'id'} and type(payload['id']) is int:
+                        stamp = sticker.pdf_window(peer) if sticker is not None and local_recorded_pdf_request(request) else None
+                        await peer.send_json({'type': kind, 'id': payload['id'], 'window': stamp})
                     elif kind in ('attach', 'detach', 'refresh', 'approval-inspect'):
                         if kind == 'approval-inspect':
                             await manager.handle_message(peer, attached, payload, approval_request=request)
@@ -8941,7 +8968,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_get("/voice/ws", voice.connect)
     may_watch = lambda request: _sticker_loopback_peer(request) and request_from_own_page(request, strict_same_origin=True)
     sound_output.add_to(app, may_watch)
-    pdf_reading.Pages(_pdf_note_from_local_page, may_watch, lambda: voice.busy).add_to(app)
+    pdf_reading.Pages(_pdf_note_from_local_page, may_watch, lambda: voice.busy, _pdf_window_current).add_to(app)
     app.router.add_get("/ws", websocket_handler)
     app.router.add_get("/telemetry/assets/deepseek.svg", serve_dsh_asset)
     app.router.add_get("/pdfjs/{asset:.+}", serve_pdfjs)

@@ -7961,6 +7961,8 @@ if(soloSession){
   }
   const tauriEvents=window.__TAURI__&&window.__TAURI__.event;
   if(tauriEvents&&typeof tauriEvents.listen==='function'){
+    tauriEvents.listen('orrery://pdf-reading-retired',()=>document.dispatchEvent(new Event('oc:pdf-reading-retired')))
+      .catch(()=>{});
     // Only the native editor bridge calls this. A navigation event cannot send.
     window.orreryStickerRequest=async (request,ack)=>{
       if(!/^sticker-ack-[a-f0-9]{32}$/i.test(ack))return;
@@ -8042,6 +8044,8 @@ function handle(msg){
     }
   }
   switch(msg.type){
+    case 'pdf-reading-window':
+    case 'pdf-reading-retired':socket?.dispatchEvent(new CustomEvent(msg.type,{detail:msg}));break;
     case 'sticker-probe':receiveStickerProbe(msg);break;
     case 'sticker-register-rejected':retryStickerMain(socket);break;
     case 'sticker-display':receiveStickerDisplay(msg);break;

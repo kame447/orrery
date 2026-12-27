@@ -154,8 +154,9 @@ class Pages:
     own page on this machine, `may_watch` the same for a plain read, which names no origin,
     `talking` whether a voice conversation is going on."""
 
-    def __init__(self, allowed, may_watch, talking):
+    def __init__(self, allowed, may_watch, talking, window_current=None):
         self._allowed, self._may_watch, self._talking = allowed, may_watch, talking
+        self._window_current = window_current
         self._making, self._snapshot, self._closing = asyncio.Semaphore(AT_ONCE), None, False
 
     def _gone(self, request):
@@ -203,18 +204,30 @@ class Pages:
 
     async def say(self, request):
         data = await self._payload(request)
+        # Only the Mac app's local PDFs have a window bound by the main socket.
+        def current():
+            return "pdf_window" not in data or (
+                self._window_current is not None and not self._gone(request)
+                and self._window_current(request, data["pdf_window"]))
+
+        if not current():
+            return _answer({"error": "pdf_window_changed"}, 409)
         text = data.get("text")
         if (not isinstance(text, str) or len(text) > TEXT_MAX or not any(char.isalnum() for char in text)
                 or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text)):
             return _answer({"error": "invalid_text"}, 400)
         if self._talking():
             return _answer({"error": "voice_in_use"}, 409)
-        task = asyncio.create_task(self._make(text))
+        task = asyncio.create_task(self._make(text, current))
         try:
             while not (await asyncio.wait({task}, timeout=0.25))[0]:
+                if not current():
+                    return _answer({"error": "pdf_window_changed"}, 409)
                 if self._gone(request) or self._talking():
                     return _answer({"error": "voice_in_use"}, 409)
             audio = task.result()
+            if not current():
+                return _answer({"error": "pdf_window_changed"}, 409)
         except Exception as error:
             self._snapshot = None
             print(f"voice: a text of a PDF was not read: {type(error).__name__}", file=sys.stderr)
@@ -225,14 +238,16 @@ class Pages:
             return _answer({"error": "speech_missing"}, 409)
         return web.Response(body=audio, content_type="audio/wav", headers={"Cache-Control": "no-store"})
 
-    async def _make(self, text):
+    async def _make(self, text, current):
         import voice_profiles as cache
         import voice_tts
         async with self._making:
+            if not current():
+                return None
             if self._snapshot is None:
                 # The full check, once. Every text still notices a replaced file.
                 self._snapshot = await asyncio.to_thread(voice_tts.prepare, cache, False)
-            if self._snapshot is None:
+            if self._snapshot is None or not current():
                 return None
             with tempfile.TemporaryDirectory(prefix="voice-") as cwd:
                 return await voice_tts.synthesize(cache.ROOT, cwd, self._snapshot, text)

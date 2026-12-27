@@ -1129,6 +1129,33 @@ fn spawn_backend_sidecar() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(windows))]
+fn pdf_reading_state(
+    switch: Option<&str>, label: &str, url: Option<&str>, visible: Option<bool>, minimized: Option<bool>,
+) -> &'static str {
+    if switch != Some("1") || label != "main" || url != Some(BACKEND_URL) {
+        "off"
+    } else if visible == Some(true) && minimized == Some(false) {
+        "ready"
+    } else {
+        "hidden"
+    }
+}
+
+// The frontmost window can change without hiding the cockpit.
+#[cfg(not(windows))]
+#[tauri::command]
+fn pdf_reading_window(window: WebviewWindow) -> &'static str {
+    if !cfg!(target_os = "macos") {
+        return "off";
+    }
+    pdf_reading_state(
+        std::env::var("ORRERY_ENABLE_PRIVATE_PAPER_BRIDGE").ok().as_deref(),
+        window.label(), window.url().ok().as_ref().map(Url::as_str),
+        window.is_visible().ok(), window.is_minimized().ok(),
+    )
+}
+
 fn toggle_window(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
     if event.state != ShortcutState::Pressed {
         return;
@@ -1140,6 +1167,8 @@ fn toggle_window(app: &AppHandle, _shortcut: &Shortcut, event: ShortcutEvent) {
 
     match window.is_visible() {
         Ok(true) => {
+            #[cfg(target_os = "macos")]
+            let _ = app.emit_to("main", "orrery://pdf-reading-retired", ());
             let _ = window.hide();
         }
         Ok(false) => {
@@ -1347,6 +1376,7 @@ pub fn run() {
         open_tour_window,
         close_tour_window,
         tour_window_exists,
+        pdf_reading_window,
         sticker_registration_token,
         sticker_sync,
         sticker_answer,
@@ -1360,6 +1390,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn pdf_reading_requires_the_enabled_visible_main_cockpit() {
+        let url = Some(BACKEND_URL);
+        for switch in [None, Some(""), Some("0"), Some("true"), Some("1 ")] {
+            assert_eq!(pdf_reading_state(switch, "main", url, Some(true), Some(false)), "off");
+        }
+        let on = Some("1");
+        assert_eq!(pdf_reading_state(on, "pane-1", url, Some(true), Some(false)), "off");
+        for other in [None, Some("http://localhost:8791/cockpit.html"), Some("http://127.0.0.1:8791/cockpit.html?solo=1")] {
+            assert_eq!(pdf_reading_state(on, "main", other, Some(true), Some(false)), "off");
+        }
+        for (visible, minimized) in [(None, Some(false)), (Some(false), Some(false)), (Some(true), Some(true)), (Some(true), None)] {
+            assert_eq!(pdf_reading_state(on, "main", url, visible, minimized), "hidden");
+        }
+        assert_eq!(pdf_reading_state(on, "main", url, Some(true), Some(false)), "ready");
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

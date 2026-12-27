@@ -263,6 +263,113 @@ def test_a_reading_that_is_closed_stops_what_is_being_made(monkeypatch):
     heard(monkeypatch, scenario)
 
 
+def test_mac_pdf_window_belongs_to_the_same_single_main(monkeypatch, tmp_path):
+    """Only the in-memory fixture has main windows. No desktop or Mail service."""
+    class Manager:
+        async def handle_message(self, peer, attached, payload, **kwargs):
+            await peer.send_json({"type": "unsupported"})
+
+        async def disconnect(self, *args, **kwargs):
+            pass
+
+    async def scenario():
+        app = web.Application()
+        bridge = app[backend.STICKER_BRIDGE_KEY] = backend.StickerBridge(0)
+        app[backend.TMUX_BIN_KEY] = backend.LegacyTargetBoundary("unused", home=tmp_path, environ={})
+        app[backend.BRIDGE_MANAGER_KEY] = Manager()
+        monkeypatch.setattr(backend, "shared_session_list", lambda _: asyncio.sleep(0, result=[]))
+        monkeypatch.setattr(backend, "_mail_supports_sync", lambda: asyncio.sleep(0, result=False))
+        monkeypatch.setattr(backend, "_sticker_trace", lambda *args, **kwargs: None)
+        monkeypatch.setattr(bridge, "_refresh_descriptor", lambda: None)
+        app.router.add_get("/ws", backend.websocket_handler)
+        voice = Voice(monkeypatch)
+        pages = pdf_reading.Pages(backend._pdf_note_from_local_page, lambda _: True, lambda: False)
+        pages._window_current = lambda request, stamp: backend._pdf_window_current(request, stamp)
+        pages.add_to(app)
+
+        async def register(ws):
+            fixture = bridge.mint_token()
+            await ws.send_json(dict(type="sticker-register", boot=fixture["boot"], token=fixture["token"]))
+            assert (await ws.receive_json())["type"] == "sticker-registered"
+
+        async def window(ws):
+            await ws.send_json(dict(type="pdf-reading-window", id=1))
+            answer = await ws.receive_json()
+            assert answer["type"] == "pdf-reading-window" and answer["id"] == 1
+            return answer["window"]
+
+        async with TestClient(TestServer(app, host="127.0.0.1")) as client:
+            origin = f"http://127.0.0.1:{client.port}"
+
+            async def say(stamp):
+                async with client.post("/voice/pdf/say", json=dict(text="本文。", pdf_window=stamp),
+                                       headers={"Origin": origin}) as response:
+                    return response.status
+
+            async with client.ws_connect("/ws", origin=origin) as one:
+                assert (await one.receive_json())["type"] == "sessions"
+                assert await window(one) is None
+                await register(one)
+                stamp = await window(one)
+                assert stamp and bridge.pdf_window_current(stamp)
+                assert await say(stamp) == 200
+                async with client.ws_connect("/ws", origin=origin) as two:
+                    assert (await two.receive_json())["type"] == "sessions"
+                    assert await window(two) is None
+                    await register(two)
+                    assert (await one.receive_json())["type"] == "pdf-reading-retired"
+                    assert await window(one) is None and await window(two) is None
+                    assert not bridge.pdf_window_current(stamp)
+                    assert await say(stamp) == 409
+                while bridge.main_count != 1:
+                    await asyncio.sleep(0.01)
+                renewed = await window(one)
+                assert renewed and renewed != stamp and not bridge.pdf_window_current(stamp)
+                assert await say(stamp) == 409 and await say(renewed) == 200
+                assert voice.said == ["本文。", "本文。"]
+
+    asyncio.run(asyncio.wait_for(scenario(), 5))
+
+
+@pytest.mark.parametrize("change", ["before", "preparing", "made", "unchanged"])
+def test_mac_pdf_window_checked_before_synthesis_and_delivery(monkeypatch, change):
+    async def scenario():
+        voice = Voice(monkeypatch)
+        app = web.Application()
+        pages = pdf_reading.Pages(lambda _: True, lambda _: True, lambda: False)
+        current = ["next" if change == "before" else "first"]
+        pages._window_current = lambda request, window: current[0] == window
+        pages.add_to(app)
+
+        def prepare(cache, install):
+            assert install is False
+            if change == "preparing":
+                current[0] = "next"
+            return voice.snapshot
+
+        async def synthesize(*args):
+            sound = await voice.synthesize(*args)
+            if change == "made":
+                current[0] = "next"
+            return sound
+
+        monkeypatch.setattr(voice_tts, "prepare", prepare)
+        monkeypatch.setattr(voice_tts, "synthesize", synthesize)
+        async with TestClient(TestServer(app)) as client:
+            data = dict(text="本文。", pdf_window="first")
+            async with client.post("/voice/pdf/say", json=data) as response:
+                if change == "unchanged":
+                    assert response.status == 200 and (await response.read()).startswith(b"RIFF")
+                else:
+                    assert response.status == 409 and await response.json() == {"error": "pdf_window_changed"}
+            assert voice.said == (["本文。"] if change in ("made", "unchanged") else [])
+            # A different reader has no Mac PDF window, so nothing is checked for it.
+            async with client.post("/voice/pdf/say", json=dict(text="Next.")) as response:
+                assert response.status == 200 and voice.said[-1] == "Next."
+
+    asyncio.run(asyncio.wait_for(scenario(), 5))
+
+
 def test_the_watch_tells_a_conversation_and_another_sound_output(monkeypatch):
     place = ["7.1"]
     monkeypatch.setattr(pdf_reading.sound_output, "name", lambda: place[0])

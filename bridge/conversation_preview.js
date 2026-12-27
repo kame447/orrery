@@ -9,7 +9,45 @@
       media.url===recordedPdfUrl(token);
   }
   // All Readers in this window share one playback slot.
-  let reading=null;
+  let reading=null,windowRequest=0;
+  // Only a local PDF opened in the Mac app needs its main window. Capture the
+  // connection once. A reconnect or a change of owner cannot revive this view.
+  function pdfReadingWindow(invoke,peer,owner){
+    const life=new AbortController(),{signal}=life;
+    let stamp=null;
+    const retire=()=>life.abort();
+    const current=binding=>!signal.aborted&&typeof peer?.addEventListener==='function'&&
+      peer.readyState===WebSocket.OPEN&&peer===socket&&owner?.(binding)===true;
+    const probe=async()=>{
+      try{return await invoke('pdf_reading_window');}catch{return 'off';}
+    };
+    async function enable(){
+      const state=await probe();
+      if(state!=='ready'&&state!=='hidden')return false;
+      if(!current()){retire();return true;}
+      const id=++windowRequest;
+      stamp=await new Promise(resolve=>{
+        const finish=value=>{clearTimeout(timer);peer.removeEventListener('pdf-reading-window',reply);resolve(value);};
+        const reply=event=>{if(event.detail.id===id)finish(event.detail.window);};
+        const timer=setTimeout(()=>finish(null),2000);
+        signal.addEventListener('abort',()=>finish(null),{once:true});
+        peer.addEventListener('pdf-reading-window',reply);
+        try{peer.send(JSON.stringify({type:'pdf-reading-window',id}));}catch{finish(null);}
+      });
+      if(typeof stamp!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(stamp)||!current())retire();
+      return true;
+    }
+    async function check(){
+      if(current()&&stamp&&await probe()==='ready'&&current())return true;
+      retire();return false;
+    }
+    peer?.addEventListener?.('close',retire,{signal});
+    peer?.addEventListener?.('pdf-reading-retired',retire,{signal});
+    root.addEventListener('pagehide',retire,{signal});
+    document.addEventListener('oc:pdf-reading-retired',retire,{signal});
+    document.addEventListener('visibilitychange',()=>{if(stamp)void check();},{signal});
+    return {enable,check,current,retire,signal,get stamp(){return stamp;}};
+  }
   function mount({host,source,onActivate=()=>{},onBeforeOpen=()=>{},onClose=()=>{},onReference=null,
     onDocumentReference=null,canAddDocumentNotes=()=>false,onPdfPin=null,returnFocus=null,openExternalUrl=null,mutate=fn=>fn(),capturePdfEditOwner=null,openPdfUrl=null,
     conversationKey=null,findShownPdf=()=>null,captureMailOwner=null,
@@ -19,7 +57,7 @@
     let request=null,generation=0,objectUrl=null,selected=null,sourceView=false,pdfDialog=null,pdfFull=null;
     const readingDocument=()=>reading?.owner===host;
     let pdfEditView=null,releasePdfPages=null,noticeTimer=0;
-    let linkRequest=null,nativePreview=null,pdfRegionPicker=null,imageRegionPicker=null,disposePdfSpeech=null;
+    let linkRequest=null,nativePreview=null,pdfRegionPicker=null,imageRegionPicker=null,disposePdfSpeech=null,readingWindow=null;
     // notePlace: the open note and where it is scrolled. A picture, or a PDF in full screen, opened inside it closes back to it.
     let notePlace=null,pictureOpen=false;
     // openPdf: keeps the PDF that is open the same as its saved file.
@@ -798,6 +836,10 @@
     function closePdfSpeech(){
       stopReading();
       disposePdfSpeech?.();disposePdfSpeech=null;
+      readingWindow?.retire();readingWindow=null;
+    }
+    function checkReadingOwner(binding){
+      if(readingWindow&&!readingWindow.current(binding))readingWindow.retire();
     }
 
     // Anchor both menus to this Reader, even when it shares a window with another.
@@ -836,7 +878,7 @@
         }
       };
     }
-    function attachPlayer(shownPdf,token,body,actions,closeButton,markdown=null){
+    function attachPlayer(shownPdf,token,body,actions,closeButton,markdown=null,guard=null){
       const voice=root.OrreryPdfSpeech,pdf=shownPdf?.();
       // Only local PDFs in the Mac app share its saved speed and extra stops.
       const macPdf=pdf&&!isRemoteContext()&&/\.pdf$/i.test(pdf.note.target||pdf.label)&&
@@ -872,6 +914,7 @@
       async function resume(fromStart=false){
         const own=session;
         if(!await free()||session!==own)return;
+        if(guard&&(!await guard.check()||session!==own))return;
         if(own.stopped){begin(own.stopped);return;}
         const state=own.player.state();
         // The heading starts at the beginning even if the last run began partway through.
@@ -915,10 +958,15 @@
       }
       // A move supersedes any earlier one that is still looking up its page.
       const moving=()=>{if(!session)return 0;session.seeking=false;return ++session.turn;};
-      const back=key('','speechBack','Back 10 seconds',()=>{moving();if(session&&!session.player.seekBy(-10))rewind(70);});
-      const forward=key('','speechForward','Forward 10 seconds',()=>{moving();session?.player.seekBy(10);});
-      const previous=key('','speechPrevious','Previous sentence',()=>{moving();if(session&&!session.player.step(-1))rewind(1);});
-      const next=key('','speechNext','Next sentence',()=>{moving();session?.player.step(1);});
+      const move=action=>async()=>{
+        const own=session,turn=moving();
+        if(!own||guard&&(!await guard.check()||session!==own||own.turn!==turn))return;
+        action(own.player);
+      };
+      const back=key('','speechBack','Back 10 seconds',move(player=>{if(!player.seekBy(-10))rewind(70);}));
+      const forward=key('','speechForward','Forward 10 seconds',move(player=>player.seekBy(10)));
+      const previous=key('','speechPrevious','Previous sentence',move(player=>{if(!player.step(-1))rewind(1);}));
+      const next=key('','speechNext','Next sentence',move(player=>player.step(1)));
       const seek=create('div','conversation-pdf-player-seek'),made=create('div','conversation-pdf-player-made');
       made.setAttribute('aria-hidden','true');
       const range=create('input','conversation-pdf-player-range');
@@ -980,6 +1028,7 @@
       };
       function paint(){
         const own=session;if(!own)return;
+        if(guard&&!guard.signal.aborted&&!guard.current()){guard.retire();return;}
         const state=own.player.state(),clip=state.clip;
         own.book?.update(state);
         if(!state.paused&&!own.stopped&&listening()){hold('conversation');return;}
@@ -1031,6 +1080,7 @@
       // What is asked for is given up before the next place is made.
       const TROUBLE={
         empty:'No readable text in this PDF.',
+        pdf_window_changed:'Cannot confirm the main window or conversation. Reopen this PDF there.',
         changed:'The PDF was saved again. Close reading and start it again.',
         speech_missing:'Turn on Converse once to install the voices, then press play.',
         pdf_text_unavailable:'The text of this PDF cannot be read here.'
@@ -1044,7 +1094,7 @@
           if(!live())return;
           const before=own.player.state().buffered.length;
           const {status,pages,missed}=await voice.read({source,note,version:()=>picker()?.version(),start,signal:abort.signal,player:own.player,
-            book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
+            guard,book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
             viewer:picker(),
             onPreparing:info=>{if(live()){own.target=info.page;own.pages=info.pages??own.pages;paint();}}});
           if(!live())return;
@@ -1069,6 +1119,9 @@
         own.abort?.abort();own.watching?.abort();own.watching=null;own.player.stop();picker()?.mark(null);
         own.stopped=start;own.message=message;paint();
       }
+      guard?.signal.addEventListener('abort',()=>{
+        if(session)fail(session.start,TROUBLE.pdf_window_changed);
+      },{once:true});
       // The place after the last sentence made: the same page, or the next one.
       function continueRun(){
         const own=session;if(!own||own.continuing)return;
@@ -1080,7 +1133,7 @@
           const lines=last.spans?await voice.retry(()=>picker().lines(last.page,true),abort.signal,value=>{
             if(session===own&&own.abort===abort){own.offline=value;paint();}
           }).catch(()=>null):null;
-          if(session!==own||own.abort!==abort)return;
+          if(session!==own||own.abort!==abort||abort.signal.aborted)return;
           own.continuing=false;
           if(!lines){fail({page:last.page},'Reading unavailable.');return;}
           const place=root.OrreryPdfRegionNote.speech.after(lines,last.to);
@@ -1092,6 +1145,7 @@
       // Make and play from a place that has no audio yet.
       function begin(start,options){
         const own=session;if(!own)return;
+        if(guard&&!guard.current()){guard.retire();return;}
         if(own.stopped){own.player=createPlayer();own.stopped=null;}
         own.message='';own.continuing=false;own.follow=true;own.target=start.page;
         own.start=start;own.offline=false;
@@ -1101,6 +1155,7 @@
         if(!session)return;
         const own=session,turn=moving();
         if((restart||own.held)&&!await free()||session!==own||own.turn!==turn)return;
+        if(guard&&(!await guard.check()||session!==own||own.turn!==turn))return;
         session.follow=true;session.marked=null;session.message='';
         if(start.at!==undefined&&!session.stopped&&session.player.jump(start.page,start.at)){keepWatch();paint();return;}
         begin(start);
@@ -1133,6 +1188,7 @@
         const page=Math.min(own.pages,Math.floor(value)+1),turn=++own.turn;
         const lines=await linesOf(page);
         if(session!==own||own.turn!==turn||own.held&&!await free()||own.turn!==turn)return;
+        if(guard&&(!await guard.check()||session!==own||own.turn!==turn))return;
         own.seeking=false;
         const speech=root.OrreryPdfRegionNote?.speech,length=lines?speech.length(lines):0;
         if(!length){goTo({page});return;}
@@ -1149,6 +1205,10 @@
       }
       function openBar(viewer=null,button=null,passage=null){
         if(!isCurrent())return;
+        if(guard&&!guard.current()){
+          guard.retire();
+          play.title=TROUBLE.pdf_window_changed;root.showToast?.(play.title,true);return;
+        }
         if(root.OrreryVoiceInput?.busyReason?.()){root.showToast?.('Close voice input before reading aloud.',true);return;}
         if(viewer&&!viewer.pageCount()){root.showToast?.('No readable text.',true);return;}
         // The heading replaces a finished selection with the whole document.
@@ -1223,6 +1283,10 @@
       onBeforeOpen(ref);cancel();pdfEditView=null;current=null;selected=ref;markSelected();const token=generation;
       // Whose PDF this is, taken before another conversation can take the view.
       const conversation=conversationKey?.()||null;
+      const invoke=root.__TAURI__?.core?.invoke;
+      const macApp=typeof invoke==='function'&&!isRemoteContext()&&typeof hostPlatform!=='undefined'&&
+        (hostPlatform.host==='mac'||hostPlatform.host==='unknown'&&/Mac/.test(navigator.platform));
+      const owner=macApp&&capturePdfEditOwner?.({reading:true}),peer=macApp&&typeof socket!=='undefined'?socket:null;
       // Keep the current viewer (including zoom and scroll) if its first
       // directory lookup finishes after the file opens.
       function whenReady(attach){
@@ -1547,7 +1611,17 @@
         }else throw new Error('Unsupported preview response.');
         if(ref.id?!ref.input_image&&!ref.target:ref.note&&data.kind==='pdf')addReveal();
         function finishPdf(){
-          if(setFixed&&pdfRegionPicker&&root.OrreryPdfSpeech)attachPlayer(()=>shownPdf,token,body,actions,closeButton);
+          if(setFixed&&pdfRegionPicker&&root.OrreryPdfSpeech){
+            const add=guard=>attachPlayer(()=>shownPdf,token,body,actions,closeButton,null,guard);
+            if(macApp&&/\.pdf$/i.test(shownPdf.path)){
+              const guard=readingWindow=pdfReadingWindow(invoke,peer,owner);
+              void guard.enable().then(enabled=>{
+                if(guard!==readingWindow||token!==generation||!body.isConnected)return;
+                if(enabled)add(guard);
+                else{guard.retire();readingWindow=null;}
+              });
+            }else add(null);
+          }
           if(setFixed)openPdf=followPdf({reference:()=>ref,rebind,report,token,body,location:data.location,media:data.media||data.media_ref,setFixed});
         }
         finishPdf();
@@ -1604,7 +1678,7 @@
       }
       return article;
     }
-    return Object.freeze({render,open,close,closeAfterReply,dismiss,syncInline,setVisible,resetInline,agentState,stopReading,
+    return Object.freeze({render,open,close,closeAfterReply,dismiss,syncInline,setVisible,resetInline,agentState,stopReading,checkReadingOwner,
       dispose(){markdownObserver.disconnect();resetInline();scroll.removeEventListener('scroll',schedule);close();},get selected(){return selected;}});
   }
   root.OrreryConversationPreview=Object.freeze({mount});

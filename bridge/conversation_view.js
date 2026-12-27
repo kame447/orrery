@@ -1374,15 +1374,19 @@ function placeCrops(box,tiles){
       paintActivity();
     }
     // PDF notes belong to this conversation's terminal while its page is in view.
-    function capturePdfEditOwner(){
+    function capturePdfEditOwner({reading=false}={}){
       const owner=getContext()||{},name=agent,key=contextKey,pane=owner.terminalPaneId;
       if(!opened||!presented||document.hidden||!name||!key||owner.name!==name||
-         owner.isRemote===true&&!canStagePdfRegions(name)||typeof pane!=='string'||!pane||fingerprint(owner)!==key)return null;
-      return ()=>{
+         owner.isRemote===true&&(reading||!canStagePdfRegions(name))||typeof pane!=='string'||!pane||fingerprint(owner)!==key)return null;
+      // A document may stay on screen across a model switch. The old recording
+      // and terminal must still be the ones being read, even for the same Mail name.
+      const record=documentOwner?.record;
+      return binding=>{
         const current=getContext()||{};
-        return opened&&presented&&!document.hidden&&agent===name&&current.name===name&&current.isRemote===owner.isRemote&&
+        return opened&&presented&&(reading||!document.hidden)&&agent===name&&current.name===name&&current.isRemote===owner.isRemote&&
+          (!reading||!current.switching&&(binding===undefined||record===binding))&&
           (contextKey===key&&current.terminalPaneId===pane&&fingerprint(current)===key||
-            contextKey!==key&&!!mailOwner(owner)&&mailOwner(owner)===mailOwner(current)&&canPin());
+            !reading&&contextKey!==key&&!!mailOwner(owner)&&mailOwner(owner)===mailOwner(current)&&canPin());
       };
     }
     // A model switch recreates tmux and the recording, but keeps the Mail identity.
@@ -1398,6 +1402,7 @@ function placeCrops(box,tiles){
           !!documentOwner.pane&&documentOwner.pane===root.pinDeck?.windowOwner?.());
     }
     function checkDocument(current,binding){
+      preview?.checkReadingOwner?.(binding);
       const local=root.pinDeck?.windowOwner?.();
       const owner=documentOwner||local?.draft&&local.owner;
       if(!owner||current.name!==owner.name)return;
