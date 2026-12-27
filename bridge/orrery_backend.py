@@ -4821,6 +4821,8 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
         target = "/" + tail
     else:
         target = request.path
+    if target == '/api/travel-mode':
+        return web.json_response({'ok': False, 'error': 'not_found'}, status=404)
     url = DASHBOARD_URL + target
     if request.query_string:
         url += "?" + request.query_string
