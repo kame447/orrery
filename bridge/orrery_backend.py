@@ -1075,24 +1075,30 @@ def prefs_key_ok(key: object) -> bool:
     )
 
 
-def read_prefs(path: Path = PREFS_PATH) -> dict[str, str]:
+def _read_prefs_file(path: Path | None = None, *, with_revision: bool = True) -> tuple[int, dict[str, str], list[str]]:
+    path = PREFS_PATH if path is None else path
+    revision = 0
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        with path.open(encoding="utf-8") as source:
+            if with_revision:
+                # An atomic replacement can change the path while this file is open.
+                revision = os.fstat(source.fileno()).st_mtime_ns
+            raw = json.load(source)
     except (OSError, ValueError):
-        return {}
-    prefs = raw.get("prefs") if isinstance(raw, dict) else None
-    if not isinstance(prefs, dict):
-        return {}
-    return {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)}
+        return revision, {}, []
+    prefs, removed = (raw.get("prefs"), raw.get("removed")) if isinstance(raw, dict) else (None, None)
+    return (revision,
+            {k: v for k, v in prefs.items() if prefs_key_ok(k) and isinstance(v, str)} if isinstance(prefs, dict) else {},
+            [key for key in removed if prefs_key_ok(key)] if isinstance(removed, list) else [])
 
 
-def read_removed_prefs(path: Path = PREFS_PATH) -> list[str]:
+def read_prefs(path: Path | None = None) -> dict[str, str]:
+    return _read_prefs_file(path, with_revision=False)[1]
+
+
+def read_removed_prefs(path: Path | None = None) -> list[str]:
     """Keys someone set back to the default, so other windows drop theirs too."""
-    try:
-        removed = json.loads(path.read_text(encoding="utf-8")).get("removed")
-    except (OSError, ValueError, AttributeError):
-        return []
-    return [key for key in removed if prefs_key_ok(key)] if isinstance(removed, list) else []
+    return _read_prefs_file(path, with_revision=False)[2]
 
 
 def merge_prefs(current: dict[str, str], body: object) -> dict[str, str]:
@@ -1117,14 +1123,18 @@ def merge_prefs(current: dict[str, str], body: object) -> dict[str, str]:
     return merged
 
 
-def write_prefs(prefs: dict[str, str], path: Path = PREFS_PATH) -> int:
+def write_prefs(prefs: dict[str, str], path: Path | None = None) -> int:
+    path = PREFS_PATH if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    removed = sorted({*read_removed_prefs(path), *read_prefs(path)} - set(prefs))[:PREFS_MAX_KEYS]
+    _, before, removed_before = _read_prefs_file(path, with_revision=False)
+    removed = sorted({*removed_before, *before} - set(prefs))[:PREFS_MAX_KEYS]
     tmp.write_text(json.dumps({"version": 1, "prefs": prefs, "removed": removed}, ensure_ascii=False, indent=2, sort_keys=True),
                    encoding="utf-8")
+    # Capture the staged file's revision before another writer can replace the destination.
+    revision = prefs_rev(tmp)
     os.replace(tmp, path)
-    return prefs_rev(path)
+    return revision
 
 
 def prefs_rev(path: Path = PREFS_PATH) -> int:
@@ -1134,9 +1144,13 @@ def prefs_rev(path: Path = PREFS_PATH) -> int:
         return 0
 
 
-def prefs_response(path: Path = PREFS_PATH) -> web.Response:
-    return web.json_response({"rev": prefs_rev(path), "prefs": read_prefs(path), "removed": read_removed_prefs(path)},
+def _prefs_json(revision: int, prefs: dict[str, str], removed: list[str]) -> web.Response:
+    return web.json_response({"rev": revision, "prefs": prefs, "removed": removed},
                              headers={"Cache-Control": "no-store"})
+
+
+def prefs_response(path: Path | None = None) -> web.Response:
+    return _prefs_json(*_read_prefs_file(path))
 
 
 def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
@@ -1188,17 +1202,18 @@ def migrate_prefs(prefs: dict[str, str]) -> dict[str, str]:
 
 async def serve_prefs(request: web.Request) -> web.Response:
     async with request.app[PREFS_LOCK_KEY]:
-        current = read_prefs()
+        revision, current, removed = _read_prefs_file()
         migrated = migrate_prefs(current)
         if migrated != current:
             try:
-                await asyncio.to_thread(write_prefs, migrated)
+                revision = await asyncio.to_thread(write_prefs, migrated)
             except OSError:
                 return web.json_response({"error": "write_failed"}, status=500)
+            removed = read_removed_prefs()
         rotation = request.app.get(ROTATION_KEY)
         if rotation is not None:
             rotation.configure(migrated)
-    return prefs_response()
+        return _prefs_json(revision, migrated, removed)
 
 
 async def fleet_role_setting(request: web.Request) -> web.Response:
