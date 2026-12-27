@@ -29,7 +29,7 @@ def test_empty_codex_editor_with_native_status_text(status):
     assert observed.editor == "codex" and observed.empty
 
 
-@pytest.mark.parametrize("effort", ["xhigh", "ultra"])
+@pytest.mark.parametrize("effort", ["xhigh", "ultra", "persistent"])
 def test_codex_with_context_hidden(effort):
     # Exercise the layout without a Context segment, and with an opaque label.
     status = f"  Local test model {effort}"
@@ -37,8 +37,9 @@ def test_codex_with_context_hidden(effort):
     assert frame(["› ", "", status]).empty
 
 
-def test_plain_transcript_after_a_prompt_glyph_does_not_prove_a_codex_footer():
-    assert not frame(["› ", "Some text high"]).empty
+@pytest.mark.parametrize("effort", ["high", "persistent"])
+def test_plain_transcript_after_a_prompt_glyph_does_not_prove_a_codex_footer(effort):
+    assert not frame(["› ", f"Some text {effort}"]).empty
 
 
 def test_codex_sol_ultra_uses_the_double_chevron_in_the_live_editor():

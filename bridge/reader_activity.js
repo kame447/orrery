@@ -1,8 +1,8 @@
 /* View-only native status from the already delivered terminal screen. No I/O. */
 (function(root){
   'use strict';
-  const codexPrompt=/^\s*›(?:\s|$)/u;
-  const codexFooter=/^(?:gpt-\S+\s+(?:default|low|medium|high|xhigh|max|ultra)\b|\? for shortcuts\b|(?:Context\s+)?\d{1,3}%?\s+context left\b|Context\s+\d{1,3}%\s+(?:left|used)\b)/i;
+  const codexPrompt=/^\s*[›»](?:\s|$)/u;
+  const codexFooter=/^(?:gpt-\S+\s+(?:default|low|medium|high|xhigh|max|ultra|persistent)\b|\? for shortcuts\b|(?:Context\s+)?\d{1,3}%?\s+context left\b|Context\s+\d{1,3}%\s+(?:left|used)\b)/i;
   const duration=/^(?:\d+h(?: \d+m)?(?: \d+s)?|\d+m(?: \d+s)?|\d+s)$/;
   const phase=elapsed=>({reader_phase:'compacting',reader_phase_elapsed:elapsed});
   const agyPrograms=new Set(['agy','antigravity','antigravity-cli','antigravity-agent']);
