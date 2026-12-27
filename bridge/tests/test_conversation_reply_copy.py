@@ -39,10 +39,11 @@ def test_copy_gives_the_recorded_markdown_and_says_so(cockpit):  # noqa: F811
         event("mail", "Card", kind="mail", mail=[dict(direction="received", sender="Example", subject="Card",
                                                       coverage="complete", body="Mail body")]),
         event("long", "Shortened", truncated=True), event("update", "Still checking", variant="update"),
+        event("short-update", "Shortened", variant="update", truncated=True),
         event("reply", REPLY), event("other", "Another reply")])
-    # Only the agent's own complete replies have the button; a progress update beside one does not.
+    # A recorded progress update is a complete message too.
     assert js("[...document.querySelectorAll('.conversation-reply-copy')].map(x=>x.parentElement.dataset.eventId)") == [
-        "first", "reply", "other"]
+        "first", "update", "reply", "other"]
     assert js("[key('reply').type,key('reply').getAttribute('aria-label')]") == ["button", "Copy reply"]
     # A keyboard reaches it, and the face is the code Copy's.
     js("key('reply').focus()")
@@ -57,6 +58,17 @@ def test_copy_gives_the_recorded_markdown_and_says_so(cockpit):  # noqa: F811
     assert js("key('other').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))") is False
     js("copyFails=true;key('other').focus();key('other').click()")
     wait("row('other').querySelector('.conversation-reply-copy [role=status]').textContent==='Copy unavailable'")
+    assert js("copied") == [REPLY]
+
+
+def test_a_progress_update_is_copied_whole(cockpit):  # noqa: F811
+    js, wait = open_reader(cockpit, [event("update", REPLY, variant="update"), event("reply", "Done")])
+    assert js("!!key('update')") is True
+    assert js("key('update').getBoundingClientRect().bottom<=row('reply').getBoundingClientRect().top") is True
+    x, y = js("(()=>{const r=key('update').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+    for step in ("mouseMoved", "mousePressed", "mouseReleased"):
+        cockpit[2].call("Input.dispatchMouseEvent", type=step, x=x, y=y, button="left", clickCount=1)
+    wait("copied.length===1")
     assert js("copied") == [REPLY]
 
 

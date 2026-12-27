@@ -2173,8 +2173,8 @@ function placeCrops(box,tiles){
       if(voice)markVoice(article,content,event.ts);
       if(human)showRecordedBroadcast(article,broadcasted.get(recordKey(event))||0);
       if(event.truncated){const note=document.createElement('div');note.className='conversation-truncated';note.textContent='Long message shortened in this reader.';article.appendChild(note);}
-      // Copying a shortened record would look complete, so it gets no button.
-      else if(assistantText(event)&&root.OrreryConversationMarkdown){
+      // A recorded progress update can be copied in full. A shortened record cannot.
+      else if(event.kind==='text'&&event.role==='assistant'&&root.OrreryConversationMarkdown){
         const holder=document.createElement('div'),copy=document.createElement('button');holder.className='conversation-reply-copy';
         copy.type='button';copy.className='cockpit-control';copy.textContent='Copy';copy.setAttribute('aria-label','Copy reply');
         holder.append(copy);article.append(holder);
