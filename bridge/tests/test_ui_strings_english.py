@@ -163,8 +163,6 @@ ALLOWED = {
             "const comma=words.search(/[,、]/);",
             "const key=address.replace(/さん$/,'').trim().toLowerCase();",
             "const names=/^[ァ-ヴー・ 　]+$/.test(key)?event.address_names??[]:[];",
-            # For a person who speaks Japanese while another language is chosen.
-            "const SOUNDS={ja:'日本語に聞こえます',en:'Sounds like English'};",
             # Output names as a Japanese system labels them, never shown.
             "const speakers=d=>/speaker|スピーカー/i.test(d.label);",
             "return !speakers(a)||/headphone|ヘッドホン/i.test(a.label);",
