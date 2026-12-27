@@ -488,6 +488,24 @@ def parse_agy_question(text):
                 selected=selected, position=int(position) - 1, count=int(count), multiple=multiple,
                 draft=draft, control=control)
 
+
+def ask_user_frame_candidate(text):
+    """A framed Claude menu must not fall through to the plain numbered parser."""
+    if not isinstance(text, str) or len(text.encode('utf-8')) > 65536:
+        return False
+    rows = [line.rstrip() for line in SGR.sub('', text).splitlines()[-96:]]
+    while rows and not rows[-1].strip():
+        rows.pop()
+    if not rows:
+        return False
+    join_wrapped_hint(rows)
+    footer = rows[-1].strip().lower()
+    if 'enter to select' not in footer or 'esc to cancel' not in footer:
+        return False
+    return any(NUMBERED_RULE.fullmatch(row) and CHECKBOX.match(rows[i + 1].strip())
+               for i, row in enumerate(rows[:-1]))
+
+
 CLAUDE_ANSWER = 'Type something else'
 CLAUDE_ROW = re.compile(r'^  (❯| ) [1-9]\. (\[[ ✔]\] )?(.+)$')
 CLAUDE_FOOTER = re.compile(r'(?:↑/↓ to navigate · )?(?:←/→ to switch · )?enter to (?:submit|confirm)'
@@ -548,7 +566,7 @@ def parse_ask_user_question(text, harness):
     Older panels have a checkbox title and a chat row. Current panels have
     an Ask title, a final write-in row and sometimes a separate action row.
     """
-    if harness not in ('hermes', 'codex', 'dsh', 'agy', 'claude'):
+    if harness != 'claude':
         return None
     if not isinstance(text, str) or len(text.encode('utf-8')) > 65536:
         return None
@@ -636,12 +654,12 @@ def parse_ask_user_question(text, harness):
         elif NUMBERED_RULE.fullmatch(row):
             if not blocks or separator:
                 return None
-            separator = 1
+            separator = len(blocks)
         elif not blocks or len(row) - len(row.lstrip(' ')) < blocks[-1]['match'].start(3):
             return None
         else:
             blocks[-1]['extras'].append(row.strip())
-    if len(blocks) != count:
+    if len(blocks) != count or not modern and separator != count - 1:
         return None
     widths = set()
     for block in blocks:
@@ -696,6 +714,13 @@ def parse_ask_user_question(text, harness):
         elif modern and item['label'] == CLAUDE_ANSWER:
             item['other'] = True
         choices.append(item)
+    # In an older panel these are structural controls, not words that may occur in the prompt.
+    if not modern and (
+            choices[-2]['label'] != 'Type something.' or choices[-1]['label'] != 'Chat about this'
+            or choices[-2].get('description') or choices[-1].get('description')
+            or any(c.get('input') or c['label'] == 'Chat about this' for c in choices[:-2])
+            or _checkbox_before(rows, first) != frame):
+        return None
     # The prompt sits above the rows, past the dialog's indented detail lines
     # and any blank or rule line. A checkbox title can cover a statement prompt
     # that wraps across several rows.
