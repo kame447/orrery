@@ -95,18 +95,21 @@ def classify(raw_diff: bytes) -> tuple[str, str]:
     return scopes.pop(), "mapped sources and their regression tests"
 
 
+def raw_diff(revisions: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "diff", "--raw", "--no-renames", "--no-ext-diff", "--no-relative",
+         "--no-abbrev", "-z", revisions, "--"],
+    )
+
+
 def _compare_scope(base: str, head: str, separator: str) -> tuple[str, str]:
     if not all(re.fullmatch(r"[0-9a-f]{40}", sha) and sha != "0" * 40 for sha in (base, head)):
         return "all", "missing or invalid commit IDs"
     try:
-        diff = subprocess.run(
-            ["git", "diff", "--raw", "--no-renames", "--no-ext-diff", "--no-relative",
-             "--no-abbrev", "-z", f"{base}{separator}{head}", "--"],
-            check=True, stdout=subprocess.PIPE,
-        )
+        diff = raw_diff(f"{base}{separator}{head}")
     except (OSError, subprocess.CalledProcessError):
         return "all", "Git could not compare the commits"
-    return classify(diff.stdout)
+    return classify(diff)
 
 
 def pull_request_scope(base: str, head: str) -> tuple[str, str]:

@@ -11,60 +11,50 @@ on:
 permissions:
   contents: read
 
-# Only identical validation inputs share a slot. Keep completed and running
-# validation separate across commits, trigger kinds and history ranges.
+# A new push to a pull request replaces that pull request's older run, and a new
+# push to a branch replaces that branch's older push run (the newer commit
+# contains the older one). Schedule, manual dispatch and tag pushes are never
+# cancelled: identical inputs share a slot, and completed and running validation
+# stay separate across commits, trigger kinds and history ranges.
 concurrency:
   group: >-
-    ${{ github.workflow }}-ubuntu-latest-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}-${{ github.event.pull_request.base.sha || github.event.before || 'full-history' }}
-  cancel-in-progress: false
+    ${{ github.event_name == 'pull_request'
+      && format('{0}-{1}-{2}-pull-request', github.workflow, github.event_name, github.event.pull_request.number)
+      || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')
+      && format('{0}-push-{1}', github.workflow, github.ref)
+      || format('{0}-ubuntu-latest-{1}-{2}-{3}-{4}-{5}', github.workflow, github.event_name, github.ref, github.sha,
+        github.event.pull_request.base.sha || github.event.before || 'full-history',
+        vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
 
 jobs:
-  scope:
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      mode: ${{ steps.scope.outputs.mode }}
       scope: ${{ steps.scope.outputs.scope }}
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      REQUESTED_TEST_MODE: ${{ vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow' }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
           fetch-depth: 0
-          sparse-checkout: scripts/ci_test_scope.py
-          sparse-checkout-cone-mode: false
-      - name: Classify changes
+      - name: Plan test coverage
         id: scope
         shell: bash
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          scope=all
-          case "$GITHUB_EVENT_NAME" in
-            pull_request)
-              scope=$(python3 scripts/ci_test_scope.py "$PR_BASE" "$PR_HEAD") || scope=all
-              ;;
-            push)
-              scope=$(python3 scripts/ci_test_scope.py --push "$PUSH_BEFORE" "$GITHUB_SHA") || scope=all
-              if [[ "$scope" != docs ]]; then scope=all; fi
-              ;;
-          esac
-          case "$scope" in
-            docs|mini-graph|backend|transport|startup|all) ;;
-            *) scope=all ;;
-          esac
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          if [[ "$scope" == docs ]]; then
-            echo "Documentation-only run. The documentation tests will run." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            echo "Shadow selection: $scope. The full suite will also run." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Full suite: $GITHUB_EVENT_NAME" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          set -euo pipefail
+          plan=$(python3 -m scripts.ci_test_plan)
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
   bridge-shards:
-    needs: scope
-    if: needs.scope.outputs.scope != 'docs'
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -101,9 +91,48 @@ jobs:
         with:
           node-version: "22"
       - name: Install tmux
-        run: sudo apt-get update && sudo apt-get install -y tmux
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+          tmux -V
       - name: Install Python dependencies
-        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+      - name: Read the same-owner Mail Node Reader fixture assets
+        uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: a22697252ba7618bac4b61cde14245c37669ce08
+          fetch-depth: 1
+          persist-credentials: false
+          path: .mail-node-reader-fixtures
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /dashboard/mail_node_reader.js
+            /dashboard/mail_node_reader.css
+      - name: Bind the verified Mail Node Reader assets to isolated browser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout_root="$GITHUB_WORKSPACE/.mail-node-reader-fixtures"
+          fixture_tmp="$(realpath -e -- "$RUNNER_TEMP")"
+          cockpit_root="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          case "$fixture_tmp" in
+            "$cockpit_root"|"$cockpit_root"/*) exit 1 ;;
+          esac
+          source_root="$fixture_tmp/orrery-mail-node-fixtures"
+          asset_root="$fixture_tmp/orrery-mail-node-assets"
+          test ! -e "$source_root" && test ! -L "$source_root" || exit 1
+          mv -T -- "$checkout_root" "$source_root"
+          test "$(git -C "$source_root" rev-parse HEAD)" = a22697252ba7618bac4b61cde14245c37669ce08
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.js)" = 3ff69b3a29f803b9b858a1b5c8f5c124d05efa88
+          test "$(git -C "$source_root" hash-object dashboard/mail_node_reader.css)" = c4f0157a51b16ec384a8d40ad0ed75596d9a9088
+          PYTHONPATH="$GITHUB_WORKSPACE" python -c 'import shutil; from tools.browser_startup import find_chrome; chrome = find_chrome(); assert chrome and shutil.which(chrome), "isolated Chrome is unavailable"'
+          mkdir -- "$asset_root"
+          cp "$source_root/dashboard/mail_node_reader.js" "$source_root/dashboard/mail_node_reader.css" "$asset_root/"
+          printf 'ORRERY_TEST_MAIL_NODE_ASSETS=%s\n' "$asset_root" >> "$GITHUB_ENV"
       - name: Run assigned bridge files
         working-directory: bridge
         env:
@@ -127,12 +156,19 @@ jobs:
           overwrite: true
           retention-days: 7
 
+
   reader-browser:
-    name: Required browser regressions
-    needs: scope
-    if: needs.scope.outputs.scope != 'docs'
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
+    name: Required browser regressions (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -142,10 +178,16 @@ jobs:
         with:
           node-version: "22"
       - name: Install tmux
-        run: sudo apt-get update && sudo apt-get install -y tmux
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+          tmux -V
       - name: Install Python dependencies
         run: python -m pip install -r bridge/requirements.txt pytest
-      - name: Run 44 required browser tests
+      - name: Run the required browser tests
         working-directory: bridge
         shell: bash
         env:
@@ -153,20 +195,145 @@ jobs:
           ORRERY_TEST_CDP_TIMEOUT: '60'
         run: |
           set -euo pipefail
+          ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
+          export ORRERY_TEST_BROWSER_BIN
+          "$ORRERY_TEST_BROWSER_BIN" --version
           trap '../scripts/test-browser.sh stop' EXIT
           browser=$(../scripts/test-browser.sh start)
           export "$browser"
           export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
-          python ../scripts/ci_reader_browser.py "$RUNNER_TEMP/reader-browser.xml"
+          python ../scripts/ci_reader_browser.py --shard "${{ matrix.shard }}" "$RUNNER_TEMP/reader-browser-${{ matrix.shard }}.xml"
       - name: Upload required browser report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: reader-browser-report
-          path: ${{ runner.temp }}/reader-browser.xml
+          name: reader-browser-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/reader-browser-${{ matrix.shard }}.xml
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+
+  # Keys must not reach a screen that changed, or be sent twice. These checks
+  # need tmux 3.8, newer than the runner's, so build the official release.
+  submission-guards:
+    name: Send-safety regressions (tmux 3.8)
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TMUX_VERSION: '3.8'
+      TMUX_SHA256: e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tmux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libevent-dev libncurses-dev bison
+      - name: Restore the built tmux
+        id: tmux-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/tmux-pinned
+          key: tmux-ubuntu-24.04-${{ env.TMUX_VERSION }}-${{ env.TMUX_SHA256 }}
+      - name: Build the pinned tmux release
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="tmux-$TMUX_VERSION.tar.gz"
+          curl -sSfLO "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/$archive"
+          echo "$TMUX_SHA256  $archive" | sha256sum -c -
+          tar xzf "$archive"
+          cd "tmux-$TMUX_VERSION"
+          ./configure --prefix="$HOME/tmux-pinned"
+          make -j"$(nproc)"
+          make install
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio
+      - name: Run the send-safety tests
+        working-directory: bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tmux-pinned/bin:$PATH"
+          test "$(tmux -V)" = "tmux $TMUX_VERSION"
+          python ../scripts/ci_submission_guards.py "$RUNNER_TEMP/submission-guards.xml"
+      - name: Run the Hermes approval browser tests
+        working-directory: bridge
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/tmux-pinned/bin:$PATH"
+          test "$(tmux -V)" = "tmux $TMUX_VERSION"
+          ORRERY_TEST_BROWSER_BIN=$(command -v google-chrome)
+          export ORRERY_TEST_BROWSER_BIN
+          trap '../scripts/test-browser.sh stop' EXIT
+          browser=$(../scripts/test-browser.sh start)
+          export "$browser"
+          export ORRERY_CDP_URL="$ORRERY_TEST_CDP_URL"
+          python ../scripts/ci_hermes_approval.py "$RUNNER_TEMP/hermes-approval.xml"
+
+  # Screen tests that need assets and commands the contract pin does not have.
+  # The contract jobs keep their own checkout; this ref is .github/telemetry-screen-ref.
+  telemetry-screens:
+    name: Telemetry screen regressions
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.mode != 'selected'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the Telemetry ref
+        id: ref
+        run: echo "ref=$(cat .github/telemetry-screen-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: kame447/orrery-telemetry
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+          path: .telemetry-screens
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tmux
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+          tmux -V
+      - name: Place the Telemetry checkout outside the cockpit checkout
+        run: mv .telemetry-screens "$RUNNER_TEMP/telemetry-screens"
+      - name: Install Python dependencies
+        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$RUNNER_TEMP/telemetry-screens/packages/agentstack_mail"
+      - name: Run the Telemetry screen tests
+        working-directory: bridge
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+          ORRERY_TEST_CDP_TIMEOUT: '60'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/telemetry-screens"
+          export ORRERY_TELEMETRY_DIR="$root" ORRERY_TELEMETRY_ROOT="$root" ORRERY_TEST_TELEMETRY_ROOT="$root"
+          export PYTHONPATH="$root/tests"
+          ORRERY_CHROME=$(command -v google-chrome)
+          export ORRERY_CHROME
+          python ../scripts/ci_telemetry_screens.py "$RUNNER_TEMP/telemetry-screens.xml"
 
   upstream-pane-core:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -197,12 +364,21 @@ jobs:
         run: |
           mv .telemetry-pane-core-master "$RUNNER_TEMP/telemetry-pane-core-master"
           python scripts/sync_pane_submission_core.py --check-upstream "$RUNNER_TEMP/telemetry-pane-core-master"
-
   supplemental:
-    needs: scope
+    needs: plan
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
+      checkout: ${{ steps.checkout.outcome }}
+      scope: ${{ steps.scope.outcome }}
+      python: ${{ steps.python.outcome }}
+      node: ${{ steps.node.outcome }}
+      telemetry: ${{ steps.telemetry.outcome }}
+      contract: ${{ steps.contract.outcome }}
+      tmux: ${{ steps.tmux.outcome }}
+      deps: ${{ steps.deps.outcome }}
+      reports: ${{ steps.reports.outcome }}
       hygiene: ${{ steps.hygiene.outcome }}
       mini_graph: ${{ steps.mini_graph.outcome }}
       focused: ${{ steps.focused.outcome }}
@@ -210,6 +386,11 @@ jobs:
       tools: ${{ steps.tools.outcome }}
       descriptor: ${{ steps.descriptor.outcome }}
     env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      REQUESTED_TEST_MODE: ${{ vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow' }}
       # Inspect added commits for PRs and pushes, or the checked revision's history
       # for runs without a before SHA (see tools/test_no_personal_identifiers.py).
       ORRERY_HISTORY_RANGE: >-
@@ -219,27 +400,44 @@ jobs:
     steps:
       # Full history: the identifier test reads the commits this run adds.
       - uses: actions/checkout@v4
+        id: checkout
         with:
           fetch-depth: 0
 
+      - name: Plan test coverage
+        id: scope
+        shell: bash
+        env:
+          PREPLAN_RESULT: ${{ needs.plan.result }}
+          PREPLAN_MODE: ${{ needs.plan.outputs.mode }}
+          PREPLAN_SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          set -euo pipefail
+          plan=$(python3 -m scripts.ci_test_plan)
+          test "$PREPLAN_RESULT" = success
+          test "$plan" = "$(printf 'mode=%s\nscope=%s' "$PREPLAN_MODE" "$PREPLAN_SCOPE")"
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
       # Shared target contract: deploy actual Telemetry payload in fixtures.
       - uses: actions/checkout@v4
-        if: needs.scope.outputs.scope != 'docs'
+        id: telemetry
+        if: steps.scope.outputs.mode != 'selected'
         with:
           repository: gyroid-eth/orrery-telemetry
           ref: c3a13fe06dd16a2c52fcc65432ae385f988db82d
           fetch-depth: 0
           path: .telemetry-contract
       - name: Place contract fixtures outside the cockpit checkout
-        if: needs.scope.outputs.scope != 'docs'
+        id: contract
+        if: steps.scope.outputs.mode != 'selected'
         run: |
           mv .telemetry-contract "$RUNNER_TEMP/telemetry-contract"
           echo "ORRERY_TEST_TELEMETRY_ROOT=$RUNNER_TEMP/telemetry-contract" >> "$GITHUB_ENV"
 
-      # This pin is independent of the target contract fixtures above.
+      # The tools suite checks this pin in every plan, including index-only changes.
+      # It is independent of the target contract fixtures above.
       # Update it with scripts/sync_pane_submission_core.py --sync.
       - name: Check out the pinned Telemetry pane submission core
-        if: needs.scope.outputs.scope != 'docs'
         uses: actions/checkout@v4
         with:
           repository: gyroid-eth/orrery-telemetry
@@ -249,51 +447,63 @@ jobs:
           persist-credentials: false
           path: .telemetry-pane-core
       - name: Provide the pinned core to the parity test
-        if: needs.scope.outputs.scope != 'docs'
         run: |
           mv .telemetry-pane-core "$RUNNER_TEMP/telemetry-pane-core"
           echo "ORRERY_PANE_SUBMISSION_CORE_ROOT=$RUNNER_TEMP/telemetry-pane-core" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
+        id: python
         with:
           python-version: "3.12"
-          cache: ${{ needs.scope.outputs.scope != 'docs' && 'pip' || '' }}
+          cache: pip
           cache-dependency-path: bridge/requirements.txt
 
       - uses: actions/setup-node@v4
-        if: needs.scope.outputs.scope != 'docs'
+        id: node
         with:
           node-version: "22"
 
       # e2e_bridge.py drives its own tmux server (tmux -L orrery-e2e-*)
       - name: Install tmux
-        if: needs.scope.outputs.scope != 'docs'
-        run: sudo apt-get update && sudo apt-get install -y tmux
+        id: tmux
+        if: steps.scope.outputs.mode != 'selected'
+        run: |
+          set -euo pipefail
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+          tmux -V
 
       - name: Install Python dependencies
-        if: needs.scope.outputs.scope != 'docs'
-        run: python -m pip install -r bridge/requirements.txt pytest pytest-asyncio -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
-
-      - name: Install documentation test dependencies
-        if: needs.scope.outputs.scope == 'docs'
-        run: python -m pip install pytest PyYAML
+        id: deps
+        shell: bash
+        env:
+          MODE: ${{ steps.scope.outputs.mode }}
+        run: |
+          if [[ "$MODE" == selected ]]; then
+            python -m pip install pytest PyYAML
+          else
+            python -m pip install -r bridge/requirements.txt pytest pytest-asyncio PyYAML -e "$ORRERY_TEST_TELEMETRY_ROOT/packages/agentstack_mail"
+          fi
 
       - name: Prepare test reports
+        id: reports
         run: mkdir -p "$RUNNER_TEMP/ci-test-reports"
 
       - name: Check documentation and publication hygiene
         id: hygiene
-        if: needs.scope.outputs.scope != 'all'
+        if: steps.scope.outputs.mode == 'shadow' && steps.scope.outputs.scope != 'all'
         run: >-
           python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/hygiene.xml"
           tools/test_ci_test_scope.py tools/test_docs_index.py tools/test_no_personal_identifiers.py
 
       - name: Mini Graph unit and browser regressions
         id: mini_graph
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         working-directory: bridge
         env:
-          SCOPE: ${{ needs.scope.outputs.scope }}
+          SCOPE: ${{ needs.plan.outputs.scope }}
         run: |
           trap '../scripts/test-browser.sh stop' EXIT
           browser=$(../scripts/test-browser.sh start)
@@ -306,24 +516,43 @@ jobs:
           fi
           python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/mini-graph.xml" \
             tests/test_mini_decode_ring.py "${units[@]}" tests/test_mini_graph_expand.py \
-            tests/test_mini_orrery_selection.py tests/test_local_provider_badge.py tests/test_cockpit_permission_matrix.py \
-            tests/test_button_language_browser.py \
+            tests/test_mini_orrery_selection.py tests/test_local_provider_badge.py \
+            tests/test_network_connectivity_browser.py tests/test_cockpit_permission_matrix.py \
             tests/test_machine_resources_browser.py \
+            tests/test_button_language_browser.py \
             tests/test_cockpit_idle_dom.py::test_an_unchanged_roster_writes_nothing_to_the_roster \
             tests/test_cockpit_idle_dom.py::test_a_mail_event_draws_a_line_between_the_two_agents \
             tests/test_cockpit_header.py::test_header_controls_open_their_existing_surfaces \
             tests/test_goo_menu.py::test_expand_and_view_are_real_states_on_the_closed_origin \
             tests/test_goo_menu.py::test_planetarium_opens_from_goo_and_marks_the_tour_step \
             tests/test_mail_feed_avatar.py::test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient \
-            tests/test_cockpit_full_tour.py::test_dom_planetarium_and_usage_check_off_when_closed_not_when_opened
+            tests/test_cockpit_full_tour.py::test_dom_planetarium_and_usage_check_off_when_closed_not_when_opened \
+            tests/test_topology_graph_poll_browser.py::test_visible_topology_polls_share_one_dashboard_get_without_delaying_start
+
+      - name: Verify the topology browser regression was executed
+        if: steps.mini_graph.outcome == 'success'
+        run: |
+          python - "$RUNNER_TEMP/ci-test-reports/mini-graph.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          nodes = [
+              case for case in ET.parse(sys.argv[1]).iter("testcase")
+              if case.get("classname") == "tests.test_topology_graph_poll_browser"
+              and case.get("name") == "test_visible_topology_polls_share_one_dashboard_get_without_delaying_start"
+          ]
+          if len(nodes) != 1 or any(nodes[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
+              raise SystemExit("Topology browser regression must run exactly once and pass.")
+          print("Verified topology browser regression: 1 passed, 0 skipped.")
+          PY
 
       - name: Focused bridge regressions (shadow)
         id: focused
-        if: ${{ !cancelled() && contains(fromJSON('["backend","transport","startup"]'), needs.scope.outputs.scope) }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' && contains(fromJSON('["backend","transport","startup"]'), steps.scope.outputs.scope) }}
         working-directory: bridge
         shell: bash
         env:
-          SCOPE: ${{ needs.scope.outputs.scope }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
           ORRERY_E2E_V2: "1"
         run: |
           paths=$(python ../scripts/ci_test_scope.py --tests "$SCOPE")
@@ -338,7 +567,7 @@ jobs:
       - name: bridge e2e (own tmux server)
         id: bridge_e2e
         # Run even when an earlier suite failed, so one failure hides nothing.
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         working-directory: bridge
         env:
           ORRERY_E2E_V2: "1"
@@ -347,17 +576,17 @@ jobs:
       - name: tools tests
         id: tools
         # Run even when an earlier suite failed, so one failure hides nothing.
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() }}
         run: python -m pytest -q -rs --junitxml="$RUNNER_TEMP/ci-test-reports/tools.xml" tools
 
       - name: descriptor quality (node)
         id: descriptor
         # Run even when an earlier suite failed, so one failure hides nothing.
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() }}
         run: node tools/descriptor_quality_js_test.js
 
       - name: Upload supplemental reports for shadow comparison
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
         uses: actions/upload-artifact@v4
         with:
           name: supplemental-test-reports
@@ -367,39 +596,71 @@ jobs:
           retention-days: 7
 
   tests:
-    needs: [scope, bridge-shards, reader-browser, supplemental]
+    needs: [plan, bridge-shards, reader-browser, submission-guards, telemetry-screens, supplemental]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      REQUESTED_TEST_MODE: ${{ vars.ORRERY_CI_SHADOW == 'off' && 'selected' || 'shadow' }}
     steps:
+      # Recompute the coverage plan from the same event checkout.
       - uses: actions/checkout@v4
-        if: needs.scope.outputs.scope != 'docs'
+        id: checkout
+        with:
+          fetch-depth: 0
+
+      - name: Plan test coverage
+        id: scope
+        shell: bash
+        env:
+          PREPLAN_RESULT: ${{ needs.plan.result }}
+          PREPLAN_MODE: ${{ needs.plan.outputs.mode }}
+          PREPLAN_SCOPE: ${{ needs.plan.outputs.scope }}
+        run: |
+          set -euo pipefail
+          plan=$(python3 -m scripts.ci_test_plan)
+          test "$PREPLAN_RESULT" = success
+          test "$plan" = "$(printf 'mode=%s\nscope=%s' "$PREPLAN_MODE" "$PREPLAN_SCOPE")"
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-python@v5
-        if: needs.scope.outputs.scope != 'docs'
         with:
           python-version: "3.12"
 
       - name: Install bridge report verifier dependency
-        if: needs.scope.outputs.scope != 'docs'
+        if: steps.scope.outputs.mode != 'selected'
         run: python -m pip install pytest
 
+      - name: Prepare test reports
+        run: mkdir -p "$RUNNER_TEMP/ci-test-reports"
+
       - name: Download supplemental reports for shadow comparison
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
         uses: actions/download-artifact@v4
         with:
           name: supplemental-test-reports
           path: ${{ runner.temp }}/ci-test-reports
 
-      - name: Download required browser report for shadow comparison
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' }}
+      - name: Download required browser reports
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         uses: actions/download-artifact@v4
         with:
-          name: reader-browser-report
-          path: ${{ runner.temp }}/ci-test-reports
+          pattern: reader-browser-report-*
+          path: ${{ runner.temp }}/reader-browser
+
+      - name: Verify required browser coverage and merge reports
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci_reader_browser.py --merge "$RUNNER_TEMP/reader-browser" "$RUNNER_TEMP/ci-test-reports/reader-browser.xml"
 
       - name: Download bridge shard reports
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         uses: actions/download-artifact@v4
         with:
           pattern: bridge-shard-*
@@ -407,74 +668,67 @@ jobs:
 
       - name: Verify bridge shard coverage and merge reports
         id: bridge
-        if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+        if: ${{ !cancelled() && steps.scope.outputs.mode != 'selected' }}
         shell: bash
+        env:
+          SHARDS_RESULT: ${{ needs.bridge-shards.result }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ci-test-reports"
           python scripts/ci_bridge_shards.py "$RUNNER_TEMP/bridge-shards" 4 "$RUNNER_TEMP/ci-test-reports/bridge.xml"
+          test "$SHARDS_RESULT" = success
 
       - name: Compare shadow and full test outcomes
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.scope != 'docs' }}
+        id: comparison
+        if: ${{ !cancelled() && steps.scope.outputs.mode == 'shadow' }}
+        shell: bash
         env:
-          SCOPE: ${{ needs.scope.outputs.scope }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
           DESCRIPTOR: ${{ needs.supplemental.outputs.descriptor }}
         run: |
           python scripts/ci_shadow_report.py "$RUNNER_TEMP/ci-test-reports" "$SCOPE" \
-            "$DESCRIPTOR" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            "$DESCRIPTOR" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify selected test suites
+      - name: Verify test coverage and results
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          SCOPE: ${{ needs.scope.outputs.scope }}
-          SCOPE_RESULT: ${{ needs.scope.result }}
           SHARDS_RESULT: ${{ needs.bridge-shards.result }}
           READER_RESULT: ${{ needs.reader-browser.result }}
+          SUBMISSION_RESULT: ${{ needs.submission-guards.result }}
+          SCREENS_RESULT: ${{ needs.telemetry-screens.result }}
           SUPPLEMENTAL_RESULT: ${{ needs.supplemental.result }}
-          HYGIENE: ${{ needs.supplemental.outputs.hygiene }}
-          MINI_GRAPH: ${{ needs.supplemental.outputs.mini_graph }}
-          FOCUSED: ${{ needs.supplemental.outputs.focused }}
-          BRIDGE: ${{ steps.bridge.outcome }}
-          BRIDGE_E2E: ${{ needs.supplemental.outputs.bridge_e2e }}
-          TOOLS: ${{ needs.supplemental.outputs.tools }}
-          DESCRIPTOR: ${{ needs.supplemental.outputs.descriptor }}
+          MODE: ${{ steps.scope.outputs.mode }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          STEP_CHECKOUT: ${{ needs.supplemental.outputs.checkout }}
+          STEP_CLASSIFY: ${{ needs.supplemental.outputs.scope }}
+          STEP_PYTHON: ${{ needs.supplemental.outputs.python }}
+          STEP_NODE: ${{ needs.supplemental.outputs.node }}
+          STEP_TELEMETRY: ${{ needs.supplemental.outputs.telemetry }}
+          STEP_CONTRACT: ${{ needs.supplemental.outputs.contract }}
+          STEP_TMUX: ${{ needs.supplemental.outputs.tmux }}
+          STEP_DEPS: ${{ needs.supplemental.outputs.deps }}
+          STEP_REPORTS: ${{ needs.supplemental.outputs.reports }}
+          STEP_HYGIENE: ${{ needs.supplemental.outputs.hygiene }}
+          STEP_MINI_GRAPH: ${{ needs.supplemental.outputs.mini_graph }}
+          STEP_FOCUSED: ${{ needs.supplemental.outputs.focused }}
+          STEP_BRIDGE: ${{ steps.bridge.outcome }}
+          STEP_BRIDGE_E2E: ${{ needs.supplemental.outputs.bridge_e2e }}
+          STEP_TOOLS: ${{ needs.supplemental.outputs.tools }}
+          STEP_DESCRIPTOR: ${{ needs.supplemental.outputs.descriptor }}
+          STEP_COMPARISON: ${{ steps.comparison.outcome }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$SCOPE" != all &&
-                ! ( "$GITHUB_EVENT_NAME" == push && "$SCOPE" == docs ) ]]; then
-            echo "A $GITHUB_EVENT_NAME run requires full coverage"
-            exit 1
-          fi
-          full_expected=success
-          case "$SCOPE" in
-            docs) hygiene_expected=success; focused_expected=skipped; full_expected=skipped ;;
-            mini-graph) hygiene_expected=success; focused_expected=skipped ;;
-            backend|transport|startup) hygiene_expected=success; focused_expected=success ;;
-            all) hygiene_expected=skipped; focused_expected=skipped ;;
-            *) echo "Missing or invalid test scope"; exit 1 ;;
-          esac
-
-          check() {
-            local name=$1 actual=$2 expected=${3:-success}
-            if [[ "$actual" != "$expected" ]]; then
-              echo "$name: expected $expected, got ${actual:-missing}"
-              return 1
-            fi
-          }
-
-          check scope "$SCOPE_RESULT"
-          check bridge_shards "$SHARDS_RESULT" "$full_expected"
-          check reader_browser "$READER_RESULT" "$full_expected"
-          check supplemental "$SUPPLEMENTAL_RESULT"
-          check hygiene "$HYGIENE" "$hygiene_expected"
-          check mini_graph "$MINI_GRAPH" "$full_expected"
-          check focused "$FOCUSED" "$focused_expected"
-          check bridge "$BRIDGE" "$full_expected"
-          check bridge_e2e "$BRIDGE_E2E" "$full_expected"
-          check tools "$TOOLS" "$full_expected"
-          check descriptor "$DESCRIPTOR" "$full_expected"
-          if [[ "$SCOPE" == docs ]]; then
-            echo "Verified documentation tests" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 -m scripts.ci_test_plan --verify | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$SUPPLEMENTAL_RESULT" = success
+          if [[ "$MODE" == selected ]]; then
+            test "$SHARDS_RESULT" = skipped
+            test "$READER_RESULT" = skipped
+            test "$SUBMISSION_RESULT" = skipped
+            test "$SCREENS_RESULT" = skipped
           else
-            echo "Verified full suite (shadow selection: $SCOPE)" >> "$GITHUB_STEP_SUMMARY"
+            test "$SHARDS_RESULT" = success
+            test "$READER_RESULT" = success
+            test "$SUBMISSION_RESULT" = success
+            test "$SCREENS_RESULT" = success
           fi

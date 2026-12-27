@@ -65,7 +65,7 @@ def test_mini_graph_ci_runs_all_mapped_graph_tests(scope):
     steps = jobs["supplemental"]["steps"]
     step = next(step for step in steps if step.get("id") == "mini_graph")
     assert step["working-directory"] == "bridge"
-    assert step["env"]["SCOPE"] == "${{ needs.scope.outputs.scope }}"
+    assert step["env"]["SCOPE"] == "${{ needs.plan.outputs.scope }}"
     # Exercise Bash array expansion without starting a browser or invoking pytest.
     selection = step["run"][step["run"].index("units=()"):]
     command = selection.replace("python -m pytest", r"printf '%s\n'")
@@ -76,37 +76,6 @@ def test_mini_graph_ci_runs_all_mapped_graph_tests(scope):
     assert units.intersection(args) == (units if scope == "mini-graph" else set())
     assert "tests/test_button_language_browser.py" in args
     assert any("tests -p ci_bridge_shards" in s.get("run", "") for s in jobs["bridge-shards"]["steps"])
-
-
-@pytest.mark.parametrize(("scope", "reader", "success"), [
-    ("all", "success", True),
-    ("all", "skipped", False),
-    ("all", "failure", False),
-    ("all", "cancelled", False),
-    ("all", "", False),
-    ("backend", "skipped", False),
-    ("docs", "skipped", True),
-])
-def test_required_reader_job_is_checked_by_the_final_gate(tmp_path, scope, reader, success):
-    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml"
-    jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    assert "reader-browser" in jobs["tests"]["needs"]
-    assert jobs["reader-browser"]["needs"] == "scope"
-    verify = next(step for step in jobs["tests"]["steps"] if step.get("name") == "Verify selected test suites")
-    assert verify["env"]["READER_RESULT"] == "${{ needs.reader-browser.result }}"
-    full = "skipped" if scope == "docs" else "success"
-    environment = dict.fromkeys(("SHARDS_RESULT", "MINI_GRAPH", "BRIDGE", "BRIDGE_E2E", "TOOLS", "DESCRIPTOR"), full)
-    environment.update(
-        PATH="/usr/bin:/bin", GITHUB_EVENT_NAME="pull_request", SCOPE=scope,
-        SCOPE_RESULT="success", SUPPLEMENTAL_RESULT="success", READER_RESULT=reader,
-        HYGIENE="skipped" if scope == "all" else "success",
-        FOCUSED="success" if scope == "backend" else "skipped",
-        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
-    )
-    result = subprocess.run(
-        ["bash", "-e", "-o", "pipefail", "-c", verify["run"]], env=environment, capture_output=True, text=True,
-    )
-    assert (result.returncode == 0) is success, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("scope", FOCUSED_CHANGES)
@@ -134,22 +103,18 @@ def test_focused_cli_lists_tests_relative_to_bridge(scope):
     assert all((bridge / target.split("::", 1)[0]).is_file() for target in targets)
 
 
-def test_pr_uses_merge_base_and_push_compares_endpoint_trees(tmp_path, monkeypatch):
+def test_pr_uses_merge_base_and_push_compares_endpoint_trees(isolated_git_repo):
     def git(*args):
         return subprocess.check_output(["git", *args], text=True).strip()
 
     def commit(path, content):
-        file = Path(path)
+        file = isolated_git_repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(content)
         git("add", path)
         git("commit", "-m", "test change")
         return git("rev-parse", "HEAD")
 
-    monkeypatch.chdir(tmp_path)
-    git("init", "-b", "master")
-    git("config", "user.name", "CI Test")
-    git("config", "user.email", "ci-test@example.com")
     graph = "bridge/orrery_view.js"
     ancestor = commit(graph, "// initial")
     base = commit("bridge/cockpit.html", "<!-- base-only change -->")

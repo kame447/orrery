@@ -29,19 +29,44 @@ def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 
 
-def partition(nodeids, count):
+def load_profile(path):
+    """Read advisory historical durations, never a test-selection allowlist."""
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    files = profile["files"]
+    if not isinstance(files, dict):
+        raise ValueError("invalid shard timing profile")
+    for filename, values in files.items():
+        if (not isinstance(filename, str) or not isinstance(values, list)
+                or len(values) != 2 or any(type(value) is not int for value in values)
+                or values[0] < 1 or values[1] < 0):
+            raise ValueError("invalid shard timing profile entry")
+    return files
+
+
+def partition(nodeids, count, profile=None):
     groups = defaultdict(list)
-    if len(set(nodeids)) != len(nodeids):
-        raise ValueError("duplicate collected node IDs")
+    if count < 1 or len(set(nodeids)) != len(nodeids):
+        raise ValueError("invalid shard count or duplicate collected node IDs")
     for node in nodeids:
         groups[node.split("::", 1)[0]].append(node)
-    weights = {path: FILE_WEIGHTS.get(path, len(group)) for path, group in groups.items()}
     shards = [[] for _ in range(count)]
     loads = [0] * count
-    for path in sorted(groups, key=lambda path: (-weights[path], path)):
-        shard = min(range(count), key=loads.__getitem__)
-        shards[shard].extend(groups[path])
-        loads[shard] += weights[path]
+
+    def weight(path, group):
+        if profile is None:
+            return FILE_WEIGHTS.get(path, len(group))
+        if path not in profile:
+            return 150 * len(group)  # conservative estimate for unmeasured files
+        cases, milliseconds = profile[path]
+        # A changed case count is not a coverage filter. Estimate from the
+        # historical mean and retain every currently collected case.
+        return max(len(group), (milliseconds * len(group) + cases - 1) // cases)
+
+    weighted = [(weight(path, group), path, group) for path, group in groups.items()]
+    for cost, path, group in sorted(weighted, key=lambda entry: (-entry[0], -len(entry[2]), entry[1])):
+        shard = min(range(count), key=lambda index: (loads[index], len(shards[index]), index))
+        shards[shard].extend(group)
+        loads[shard] += cost
     return shards
 
 
@@ -71,7 +96,9 @@ class Evidence:
     def pytest_collection_modifyitems(self, config, items):
         nodeids = [item.nodeid for item in items]
         self.collected = sorted(digest(node) for node in nodeids)
-        allowed = set(partition(nodeids, self.count)[self.index])
+        profile_path = Path(__file__).with_name("ci_bridge_shard_profile.json")
+        profile = load_profile(profile_path) if profile_path.is_file() else None
+        allowed = set(partition(nodeids, self.count, profile)[self.index])
         selected = [item for item in items if item.nodeid in allowed]
         removed = [item for item in items if item.nodeid not in allowed]
         self.selected = sorted(digest(item.nodeid) for item in selected)
