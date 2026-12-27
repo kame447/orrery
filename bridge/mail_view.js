@@ -293,19 +293,66 @@ function titleFor(message){return message.subject||message.excerpt||'(No subject
 /* Whether a Mail's notice appeared in the recipient's terminal, as Telemetry's watcher recorded it.
    No record, an unconfirmed attempt and an older Telemetry (404) show nothing, so none of them
    looks like "not delivered". It never says that the Mail was read. */
-let terminalCheckAt=0;
+let terminalCheckAt=0,terminalVersionRequest=null,terminalEpoch=null;
+
+function pendingTerminalNames(message){
+  if(message.peer||!/^[1-9]\d{0,18}$/.test(message.key)||
+    (typeof message.id==='number'&&!Number.isSafeInteger(message.id)))return [];
+  const remote=new Set(message.recipients.filter(r=>r.isLocal===false||r.party?.isLocal===false).map(r=>r.name));
+  return recipientNames(message).filter(name=>{
+    const previous=message.terminal?.[name];
+    return /^[\w.-]+$/.test(name)&&!remote.has(name)&&previous?.state!=='shown'&&
+      !(previous?.state==='no_session'&&previous.api!==87);
+  });
+}
+
 async function readTerminalDelivery(messages=[...byId.values()]){
-  const settled=(message,name)=>['shown','no_session'].includes(message.terminal?.[name]?.state);
-  const ids=messages.filter(m=>/^\d+$/.test(m.key)&&!recipientNames(m).every(name=>settled(m,name)))
-    .sort(chronological).map(m=>m.key).slice(-500);
-  if(document.hidden||!ids.length)return;
-  const data=await fetchJson('/api/mail/terminal-delivery?ids='+ids.join(','));
+  if(document.hidden)return;
+  const pending=messages.map(m=>[m,pendingTerminalNames(m)]).filter(([,names])=>names.length)
+    .sort(([a],[b])=>chronological(a,b)).slice(-500);
+  if(!pending.length)return;
+
+  // A page can stay open through an update or rollback. Share only the in-flight version read.
+  const version=await (terminalVersionRequest??=fetchJson('/api/version').finally(()=>{terminalVersionRequest=null;}));
+  const api=version?.api;
+  if(terminalEpoch?.api!==api)terminalEpoch={api};
+  if(document.hidden||![87,88,89].includes(api))return;
+  const epoch=terminalEpoch,legacy=api===87;
+  const pairs=pending.flatMap(([m,names])=>names.map(name=>[m.key,name]));
+  const limit=legacy?100:pairs.length;
   let changed=false;
-  for(const [key,answer] of Object.entries(data?.deliveries||{})){
-    const message=byId.get(key),terminal={...message?.terminal,...answer}; // an older, empty answer can come last
-    if(!message||JSON.stringify(terminal)===JSON.stringify(message.terminal||{}))continue;
-    byId.set(key,{...message,terminal}); // a new object paints its row again
-    changed=true;
+  for(let start=0;start<pairs.length;start+=limit){
+    if(document.hidden)break;
+    const batch=pairs.slice(start,start+limit);
+    const query=legacy?new URLSearchParams(batch.map(([id,name])=>['of',name+':'+id])):
+      'ids='+[...new Set(batch.map(([id])=>id))].join(',');
+    const data=await fetchJson('/api/mail/terminal-delivery?'+query),rows=data?.deliveries;
+    if(epoch!==terminalEpoch||data?.ok!==true||!rows||typeof rows!=='object'||Array.isArray(rows)!==legacy)break;
+    const indexed=legacy?new Map(rows.filter(r=>typeof r?.recipient==='string'&&Number.isSafeInteger(r.id))
+      .map(r=>[r.recipient+':'+r.id,r])):null;
+
+    // An answer can include other recipients. Use only the requested Mail and recipient together.
+    for(const [id,name] of batch){
+      const message=byId.get(id),previous=message?.terminal?.[name];
+      if(!message||previous?.state==='shown')continue;
+      if(!legacy&&(!rows[id]||typeof rows[id]!=='object'||Array.isArray(rows[id])))continue;
+      const terminal={...message.terminal};
+      // During startup the new watcher may withhold an initial warning for this recipient.
+      if(!legacy&&previous?.api===87&&previous.state==='no_session'&&!Object.hasOwn(rows[id],name)){
+        delete terminal[name];
+      }else{
+        const entry=legacy?indexed.get(name+':'+id):rows[id][name];
+        const success=legacy?'delivered':'shown',time=entry?.ts_unix;
+        if(![success,'no_session','unconfirmed'].includes(entry?.state))continue;
+        if(!Number.isFinite(time)||time<=0||!Number.isFinite(new Date(time*1000).getTime()))continue;
+        const state=entry.state===success?'shown':entry.state;
+        if(previous?.ts_unix>time||
+          (previous?.ts_unix===time&&previous.state===state&&previous.api===api))continue;
+        terminal[name]={state,ts_unix:time,api};
+      }
+      byId.set(id,{...message,terminal}); // a new object paints its row again
+      changed=true;
+    }
   }
   if(changed)renderMail();
 }
@@ -313,7 +360,7 @@ async function readTerminalDelivery(messages=[...byId.values()]){
    Only their own Mail ends the warning, and a guessed link (possible reply) does not. */
 function undelivered(message,names){
   const terminal=byId.get(message.key)?.terminal,thread=message.thread||message.key;
-  const wroteBack=name=>[...byId.values()].some(m=>m.thread===thread&&m.sender===name&&
+  const wroteBack=name=>[...byId.values()].some(m=>!m.peer&&m.thread===thread&&m.sender===name&&
     recipientNames(m).includes(message.sender)&&chronological(m,message)>0);
   const missing=names.filter(name=>terminal?.[name]?.state==='no_session'&&!wroteBack(name));
   return missing.length?missing.join(', ')+' had no open terminal, so the notice did not appear.':'';
@@ -324,7 +371,8 @@ function undeliveredHtml(why){
 function shownHtml(message,names){
   const terminal=byId.get(message.key)?.terminal;
   if(!names.length||!names.every(name=>terminal?.[name]?.state==='shown'))return '';
-  const at=clock(Math.max(...names.map(name=>terminal[name].ts_unix)));
+  // Only API 87 gives a success time. Later versions record the last attempt.
+  const at=names.every(name=>terminal[name].api===87)&&clock(Math.max(...names.map(name=>terminal[name].ts_unix)));
   return '<span class="mail-terminal" title="'+E((at?'The notice appeared at '+at.short+'. ':'')+
     'This does not mean the Mail was read.')+'">Shown in terminal</span>';
 }
