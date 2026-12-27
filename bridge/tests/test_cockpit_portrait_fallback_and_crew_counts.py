@@ -173,6 +173,8 @@ def _start_cockpit_servers(
     relay_portrait_fn=None,
     local_portrait_fn=None,
     mail_recent_fn=None,
+    configure_dashboard=None,
+    dashboard_version_fn=None,
 ):
     from aiohttp import web
 
@@ -223,7 +225,8 @@ def _start_cockpit_servers(
                 return web.json_response({"annotations": {}})
 
             async def dash_version(_r):
-                return web.json_response({"ok": True, "api": 36})
+                return web.json_response(dashboard_version_fn() if dashboard_version_fn is not None
+                                         else {"ok": True, "api": 36})
 
             async def dash_css(_r):
                 return web.Response(text=network_graph_css, content_type="text/css")
@@ -258,6 +261,8 @@ def _start_cockpit_servers(
             dash_app.router.add_get("/network_node.js", dash_network_node)
             dash_app.router.add_get("/network_core.js", dash_network_core)
             dash_app.router.add_get("/api/peer-relay/{machine}/view/portrait", dash_relay_portrait)
+            if configure_dashboard is not None:
+                configure_dashboard(dash_app)
             dash_runner = web.AppRunner(dash_app, access_log=None)
             await dash_runner.setup()
             dash_site = web.TCPSite(dash_runner, "127.0.0.1", 0)

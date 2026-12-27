@@ -2690,7 +2690,7 @@ SPAWN_CATALOG_KEY = web.AppKey("spawn_catalog", SpawnCatalogCache)
 
 
 def shared_fetch(
-    inflight: dict[tuple[str, float | None, tuple[int, int] | None], "asyncio.Task[tuple[bytes, int, str]]"],
+    inflight: dict[tuple[str, float | None, tuple[int, int] | None, int | None], "asyncio.Task[tuple[bytes, int, str]]"],
     http_session: ClientSession,
     path: str,
     url: str,
@@ -2698,11 +2698,12 @@ def shared_fetch(
     *,
     timeout=None,
     poll_generation=None,
+    annotations_generation=None,
 ) -> "asyncio.Task[tuple[bytes, int, str]]":
     """The fetch for `url` already on its way, or a new one. The task is not
     tied to the request that started it, so a tab that closes mid-request
     does not cancel the answer the others wait for."""
-    key = (url, timeout, poll_generation)
+    key = (url, timeout, poll_generation, annotations_generation)
     task = inflight.get(key)
     if task is None:
         task = asyncio.create_task(fetch_proxied(http_session, path, url, tmux_bin,
@@ -2783,7 +2784,10 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
                     and request.headers.get("X-Orrery-Action-Check") == "1")
     rotation = None
     poll_generation = None
+    annotations_generation = None
     if request.path == "/telemetry/agents" and kept.get("scope") == "live" and not action_check:
+        # A tab polling after a save must not join a roster with the old inline annotations.
+        annotations_generation = _annotations_generation
         rotation = request.app.get(ROTATION_KEY)
         if rotation is not None:
             poll_generation = rotation.poll_generation
@@ -2808,7 +2812,8 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
                                 timeout=(ACTION_ROSTER_PROXY_TIMEOUT
                                          if (action_check or request.path == "/telemetry/peer-snapshot")
                                          else None),
-                                poll_generation=poll_generation)
+                                poll_generation=poll_generation,
+                                annotations_generation=annotations_generation)
             body, status, content_type = await asyncio.shield(task)
         elif request.path == "/telemetry/agent-history" and kept.get("include_pane_states") == "1":
             # A cold Replay can spend nearly 50 s reading pane logs. Keep
