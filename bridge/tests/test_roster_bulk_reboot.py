@@ -838,6 +838,39 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     assert js("pendingAgentExits.size===0&&!stageEl.querySelector('.terminal-action-notice')")
 
 
+@pytest.mark.parametrize("completion", ['timeout', 'replacement'])
+def test_bulk_exit_results_do_not_confirm_timeout_or_same_name_replacement(roster, completion):
+    js, wait, state = roster
+    state['failures'][('/api/exit', 'IndigoFixture')] = 'Exit was refused'
+    js("""
+      const schedule=window.setTimeout;
+      window.setTimeout=(callback,delay,...args)=>{
+        if(delay===30000&&pendingAgentExits.get('CopperFixture')?.accepted){
+          window.exitDeadline=callback;
+          window.setTimeout=schedule;
+        }
+        return schedule(callback,delay,...args);
+      };
+      tiles.get('CopperFixture').click();tiles.get('IndigoFixture').click();
+      rosterBulkExit.click();rosterBulkExit.click();
+    """)
+    wait("document.getElementById('bulkExitResults').open&&typeof exitDeadline==='function'")
+    label = "document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent"
+    assert js(label) == 'Accepted · awaiting roster'
+    if completion == 'replacement':
+        state['checks'] = [(200, [ACTIVE | {'created': ACTIVE['created'] + 1}, TOP])]
+        js("window.fetch=fixtureFetch;pollAgents()")
+        assert js(label) == 'Stop not confirmed · session changed'
+        assert js("tiles.has('CopperFixture')")
+    else:
+        js("exitDeadline()")
+        assert js(label) == 'Accepted · stop not confirmed'
+        state['checks'] = [(200, [TOP])]
+        js("window.fetch=fixtureFetch;pollAgents()")
+        assert js(label) == 'Accepted · stop not confirmed'
+    assert not js("pendingAgentExits.has('CopperFixture')")
+
+
 def test_accepted_bulk_exit_waiting_for_a_slow_roster_does_not_show_failure(roster):
     js, wait, state = roster
     js("""

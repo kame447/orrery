@@ -364,6 +364,44 @@ def test_another_computers_agent_is_asked_the_same_way(roster):
 
 
 
+@pytest.mark.parametrize("reply, suffix", [
+    ({"interrupted": "waiting"}, " · 1 declined a request"),
+    ({}, ""),  # An exit alone does not say whether the approval was declined.
+])
+def test_bulk_exit_counts_only_declines_confirmed_by_the_other_computer(roster, reply, suffix):
+    js, wait, _ = roster
+    js("""
+      window.orders=[];
+      const far={name:'FarFixture',isLocal:false,machine_slug:'peer-fixture',running:true,act_state:'ask'};
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      postPeerSession=async(machine,body)=>{
+        orders.push(body);
+        if(body.action==='view')return {can_exit:true,ticket:'t',exit_after_turn:'available'};
+        if(!body.stop_now)throw Object.assign(new Error('It asks'),{stopNow:'waiting'});
+        return {ok:true,result:'exited',stopped:true,...%s};
+      };
+      window.confirmExit=()=>{
+        setRosterSelectMode(true);
+        for(const peer of [far,{...far,name:'PrivateFixture',shareable:false}])
+          bulkSelectedPeers.set(remoteTabKeyOf(peer),peer);
+        updateRosterBulkUI();rosterBulkExit.click();
+        const label=rosterBulkExitLabel.textContent;
+        rosterBulkExit.click();return label;
+      };
+    """ % json.dumps(reply))
+    assert js("confirmExit()") == "Confirm Exit (1)"
+    wait("bulkExitResults.open&&!bulkActionBusy")
+    assert js("bulkExitResultsSummary.textContent") == "0 accepted · 1 failed or not confirmed"
+    assert js("peerExitNote(remoteTabKeyOf(far),far)") == DECLINE
+    js("bulkExitResults.close()")
+    assert js("confirmExit()") == "Confirm Exit 1 · 1 stop now"
+    wait("orders.length>=4&&!bulkActionBusy")
+    assert js("orders.map(o=>[o.action,o.name,o.stop_now])") == [
+        ["view", "FarFixture", None], ["exit", None, None],
+        ["view", "FarFixture", None], ["exit", None, "waiting"]]
+    assert js("toastEl.textContent") == "BULK EXIT · 1 accepted" + suffix
+
+
 def test_the_confirm_button_counts_what_it_stops_now(roster):
     js, wait, state = roster
     copper = ACTIVE | {"act_state": "work", "session_action_revision": START}
@@ -400,6 +438,57 @@ def test_the_confirm_button_counts_what_it_stops_now(roster):
     assert label == "Confirm Exit 4 · 3 stop now"
     wait("exitBodies.length===2&&peerSent.length===2&&!bulkActionBusy")
     assert js("[...exitBodies.map(([body])=>body),...peerSent].filter(body=>body.stop_now).length") == 3
+
+
+def test_a_bulk_exit_stops_only_what_the_person_confirmed(roster):
+    """Three go at a time. Others can begin to ask for an approval while they wait."""
+    js, wait, state = roster
+    held = {"act_state": "work", "exit_after_turn": True, "exit_stop_now": True, "session_action_revision": START}
+    names = ["CopperFixture", "IndigoFixture", "OpalFixture", "JadeFixture"]
+    rows = [ACTIVE | held | {"name": name} for name in names]
+    asks = rows[:3] + [rows[3] | {"act_state": "ask"}]
+    js("""
+      window.sent=[];window.peerSent=[];window.first=[];window.sendOther=window.fetch;
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      remoteTabForParty=agent=>({key:remoteTabKeyOf(agent),machine:'machine-b',name:agent.name});
+      remoteTabKeyOf=agent=>agent.name+'@machine-b';
+      // Telemetry declines an approval only for an Exit that names it.
+      window.answer=(body,state)=>state!=='waiting'||body.stop_now==='waiting'?
+        {ok:true,actions:['exit-sent'],result:'exited',stopped:true,interrupted:body.stop_now}:
+        {ok:false,error:'It asks',error_code:'exit_waiting',stop_now:'waiting'};
+      window.fetch=async(url,options)=>{
+        const far=String(url).includes('/view/terminal/session');
+        if(url!=='/api/exit'&&!far)return sendOther(url,options);
+        const body=JSON.parse(options.body);
+        if(body.action==='view')return new Response(JSON.stringify({ok:true,can_exit:true,ticket:'t',exit_after_turn:'waiting'}));
+        (far?peerSent:sent).push(body);
+        if(!far&&sent.length<4)await new Promise(go=>first.push(go));
+        const reply=answer(body,far||sent.length===4?'waiting':'working');
+        return new Response(JSON.stringify(reply),{status:reply.ok?200:409});
+      };
+      window.pick=()=>{
+        setRosterSelectMode(true);
+        for(const name of ['CopperFixture','IndigoFixture','OpalFixture','JadeFixture'])bulkSelectedAgents.add(name);
+        bulkSelectedPeers.set('far',{name:'FarFixture',isLocal:false,running:true,act_state:'work'});
+        updateRosterBulkUI();rosterBulkExit.click();const label=rosterBulkExitLabel.textContent;rosterBulkExit.click();return label;
+      };
+    """)
+    show(js, state, *rows)
+    js("peerExits.set('FarFixture@machine-b',{booked:true,seen:'working',at:Date.now()})")
+    assert js("pick()") == "Confirm Exit 5 · 5 stop now"
+    wait("sent.length===3")
+    show(js, state, *asks)
+    assert js("currentAgentNamed('JadeFixture').act_state") == "ask"
+    js("bulkSelectedPeers.set('far',{name:'FarFixture',isLocal:false,running:true,act_state:'ask'});first.forEach(go=>go())")
+    wait("sent.length===4&&peerSent.length===1&&!bulkActionBusy")
+    assert js("[sent[3].session,sent[3].stop_now,peerSent[0].stop_now]") == ["JadeFixture", "working", "working"]
+    # Nobody confirmed that an approval is declined, so the page asks again.
+    assert js("bulkExitResults.open&&bulkExitResultsSummary.textContent") == "3 accepted · 2 failed or not confirmed"
+    assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [DECLINE, DECLINE]
+    js("bulkExitResults.close()")
+    show(js, state, *asks)
+    assert js("exitNote(currentAgentNamed('JadeFixture'))") == DECLINE
+
 
 @pytest.mark.parametrize("reply", [
     {"ok": True, "actions": ["exit-sent"], "interrupted": "working"},

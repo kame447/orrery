@@ -62,6 +62,128 @@ def test_history_binding_while_waiting_does_not_skip_fourth_exit(roster):
     assert len([1 for path, _ in state['trace'] if path == '/api/exit']) == 4
 
 
+def test_bulk_exit_does_not_request_a_replacement_session_during_backend_wait(roster):
+    js, wait, _ = roster
+    js("""
+      const originalLookup=currentAgentNamed;
+      window.selectedExitRow={...originalLookup('CopperFixture'),
+        session_action_revision:'a'.repeat(64),mail_agent_id:17,
+        mail_instance_id:'3f2b8c1a-9d4e-4b7a-8c5f-2a6d9e0b1c7d'};
+      currentAgentNamed=name=>name==='CopperFixture'?window.selectedExitRow:originalLookup(name);
+      beginBackendOperation=()=>new Promise(resolve=>{window.allowBulkExit=()=>resolve(()=>{});});
+      window.exitRequests=[];
+      const fallbackExitFetch=window.fetch;
+      window.fetch=(url,options)=>{
+        if(url!=='/api/exit')return fallbackExitFetch(url,options);
+        exitRequests.push(JSON.parse(options.body));
+        return Promise.resolve(Response.json({ok:false,error:'Mock refusal'}, {status:409}));
+      };
+      tiles.get('CopperFixture').click();rosterBulkExit.click();rosterBulkExit.click();
+    """)
+    wait("typeof allowBulkExit==='function'")
+    js("""
+      window.selectedExitRow={...window.selectedExitRow,
+        session_action_revision:'b'.repeat(64),mail_agent_id:18};
+      allowBulkExit();
+    """)
+    wait("document.getElementById('bulkExitResults').open")
+    assert js("exitRequests") == []
+    assert js("pendingAgentExits.size") == 0
+    assert js("document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent") == 'Exit not confirmed'
+    assert 'The selected session changed' in js("document.querySelector('#bulkExitResultsList li p').textContent")
+
+
+def test_queued_exit_skips_the_replacement_and_continues_in_order(roster):
+    js, wait, _ = roster
+    js("""
+      window.sent=[];window.releases=[];
+      postBulkAgentAction=async(action,body)=>{
+        sent.push(body.session);
+        if(sent.length<=3)await new Promise(resolve=>releases.push(resolve));
+        return {ok:true};
+      };
+    """)
+    first = ['CopperFixture', 'OpalFixture', 'AmberFixture']
+    select(js, *first, 'IndigoFixture', 'QuartzFixture')
+    wait("releases.length===3")
+    js("""
+      const next=currentAgentNamed('IndigoFixture');
+      next.created++;next.exit_after_turn=true;
+      releases.forEach(done=>done());
+    """)
+    wait("!bulkActionBusy")
+    assert js("sent") == first + ['QuartzFixture']
+    assert js("!pendingAgentExits.has('IndigoFixture')&&currentAgentNamed('IndigoFixture').exit_after_turn")
+    assert js("bulkExitResults.open&&bulkExitResultsSummary.textContent") == '4 accepted · 1 failed or not confirmed'
+    assert js("bulkExitResultsList.children[3].querySelector('p').textContent") == 'The selected session changed. Choose it again.'
+
+
+def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer(roster):
+    js, wait, _ = roster
+    js("""
+      window.peers=['node-a','node-b','node-c'].map(machine_slug=>({
+        name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
+      peerRosterAgent=key=>peers.find(p=>p.party_key===key);
+      for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
+      window.posts=[];window.opened=[];
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      postPeerSession=async(machine,{action,ticket})=>{
+        posts.push([machine,action]);
+        if(action==='view')return {can_exit:true,ticket:machine,exit_after_turn:'available'};
+        if(action!=='exit'||ticket!==machine)throw Error('Unexpected fixture action');
+        if(machine==='node-c')return {ok:true,result:'booked',stopped:false};
+        return machine==='node-a'?{ok:true,stopped:true}:{ok:true,stopped:false,error:'Approval is waiting.'};
+      };
+      openRemoteAgentTab=peer=>opened.push(peer.party_key);
+      updateRosterBulkUI();rosterBulkExit.click();
+    """)
+    assert js("posts") == []
+    js("rosterBulkExit.click()")
+    wait("bulkExitResults.open")
+    assert js("posts") == [[machine, action] for machine in ('node-a', 'node-b', 'node-c') for action in ('view', 'exit')]
+    assert js("[...bulkExitResultsList.children].map(row=>[...row.querySelectorAll('strong,span,p,button')].map(e=>e.textContent))") == [
+        ['Fixture@node-a', 'Stopped'],
+        ['Fixture@node-b', 'Exit not confirmed', 'Approval is waiting.', 'Open terminal'],
+        ['Fixture@node-c', 'Closes when the work is done'],
+    ]
+    press(js, "bulkExitResults.querySelector('form button')")
+    press(js, 'rosterExitResultsBtn')
+    press(js, "bulkExitResultsList.querySelector('button')")
+    assert js("opened") == ['v1:node-b:2']
+
+
+def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
+    js, wait, _ = roster
+    js("""
+      window.peers=['CopperFixture','IndigoFixture','OpalFixture'].map((name,i)=>({
+        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,act_state:'work'}));
+      peerRosterAgent=key=>peers.find(p=>p.party_key===key);
+      for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
+      peerExits.set(remoteTabKeyOf(peers[1]),{booked:true,seen:'working',at:Date.now()});
+      beginBackendOperation=()=>new Promise(done=>{window.proceed=()=>done(()=>{});});
+      window.orders=[];
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      postPeerSession=async(machine,body)=>{
+        orders.push(body);
+        if(body.action==='view'){
+          if(body.name==='OpalFixture')peers[2].created++;
+          return {can_exit:true,ticket:'t',exit_after_turn:'waiting'};
+        }
+        if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{stopNow:'waiting'});
+        return {ok:true,stopped:true,interrupted:'waiting'};
+      };
+      updateRosterBulkUI();rosterBulkExit.click();
+    """)
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    js("rosterBulkExit.click();peers[0].created++;peers[1].act_state='ask';proceed()")
+    wait("!bulkActionBusy")
+    assert js("orders.map(o=>[o.action,o.name,o.stop_now])") == [
+        ['view', 'IndigoFixture', None], ['exit', None, 'working'], ['view', 'OpalFixture', None]]
+    changed = 'The selected session changed. Choose it again.'
+    assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
+        changed, 'Waiting for your answer. Exit again to decline it and close', changed]
+
+
 def test_open_after_compaction_and_first_mail_binding(roster):
     js, wait, state = roster
     state['failures'][('/api/exit', 'CopperFixture')] = 'Draft still open'

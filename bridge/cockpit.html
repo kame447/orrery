@@ -9720,6 +9720,7 @@ async function finishedShell(name){
     if(Array.isArray(rows))return rows.find(row=>row?.name===name&&row.category==='finished')||null;
   }catch{} // Unknown is not a confirmed departure.
 }
+const BULK_EXIT_TARGET_CHANGED='The selected session changed. Choose it again.';
 function sameBulkExitTarget(original,current){
   return current&&['name','session_action_revision','created','mail_instance_id','mail_agent_id']
     .every(key=>original[key]==null||original[key]===current[key]);
@@ -9743,7 +9744,7 @@ function showBulkExitResults(outcomes,accepted,failed){
         exitResults.close();
         const current=result.peer?peerRosterAgent(result.key):result.original.category==='finished'
           ?await finishedShell(result.label):currentAgentNamed(result.label);
-        if(!sameBulkExitTarget(result.original,current))return showToast('The selected session changed. Choose it again.',true);
+        if(!sameBulkExitTarget(result.original,current))return showToast(BULK_EXIT_TARGET_CHANGED,true);
         if(result.peer)openRemoteAgentTab(result.peer,null,event);
         else jumpToAgent(result.label);
       });
@@ -9846,7 +9847,15 @@ function postPeerSession(machine,body){
    view first (can_exit), then exit with that ticket. The relay never receives
    a bare kill; the peer decides whether the session may be exited at all. */
 const peerExitStop=agent=>exitSeen(peerExitNote(remoteTabKeyOf(agent),agent.raw||agent));
-async function exitPeerAgent(agent){
+async function exitPeerAgent(agent,confirmed){
+  function checkTarget(){
+    if(!confirmed)return;
+    // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
+    const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
+    if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
+      throw new Error(BULK_EXIT_TARGET_CHANGED);
+  }
+  checkTarget();
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const session=await acquireRemoteTerminalSession(tab);
@@ -9855,8 +9864,9 @@ async function exitPeerAgent(agent){
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Exit is unavailable for this agent');
+  checkTarget();
   // An older computer says nothing about the end of the turn, and is asked as before.
-  const after=view.exit_after_turn,seen=after&&peerExitStop(agent);
+  const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
     ...(after?{after_turn:true}:{}),...(seen&&(seen==='waiting'||after!=='available')?{stop_now:seen}:{})}).catch(error=>{
       if(!error.stopNow)throw error;
@@ -9866,11 +9876,11 @@ async function exitPeerAgent(agent){
   peerExits.delete(tab.key);
   if(result.ok===true&&result.result==='booked'){
     peerExits.set(tab.key,{booked:true,seen:result.stop_now||'',at:Date.now()});
-    return {...tab,booked:true};
+    return {...tab,booked:true,interrupted:result.interrupted};
   }
   if(result.ok!==true||result.stopped!==true)
     throw new Error(result.error||'The peer did not confirm the exit');
-  return tab;
+  return {...tab,interrupted:result.interrupted};
 }
 /* Remote reboot is the same two steps as local reboot: stop, then resume. */
 async function rebootPeerAgent(agent){
@@ -9895,14 +9905,15 @@ async function rebootPeerAgent(agent){
 }
 async function runBulkExit(){
   if(bulkActionBusy||permissionChangeBusy)return;
+  // Keep what the person confirmed, even if a queued row starts asking for approval.
   const exits=[...bulkSelectedAgents].flatMap(label=>{
     const agent=currentAgentNamed(label);
     return !pendingAgentAction(label)&&isBulkSelectableAgent(agent)&&isBulkExitEligibleAgent(agent)
-      ? [{label,original:{...agent}}]:[];
+      ? [{label,original:{...agent},stop:exitStopNow(agent,true)}]:[];
   });
   const remoteExits=[...bulkSelectedPeers].filter(([,peer])=>isBulkPeerExitEligible(peer)).map(([key,peer])=>{
     const raw=peer.raw||peer;
-    return {key,peer,original:{...raw},label:raw.name+'@'+(raw.machine_slug||raw.machine_name||'remote')};
+    return {key,peer,original:{...raw},stop:peerExitStop(peer),label:raw.name+'@'+(raw.machine_slug||raw.machine_name||'remote')};
   });
   if((!exits.length&&!remoteExits.length)||!confirmBulkAction('exit'))return;
   clearBulkActionArm();bulkActionBusy='exit';updateRosterBulkUI();
@@ -9912,23 +9923,29 @@ async function runBulkExit(){
     bulkActionBusy=null;updateRosterBulkUI();showToast(error.message,true);return;
   }
   exitResults.close();exitList.replaceChildren();lastExit.hidden=true;
-  for(const result of exits)result.action=beginAgentExit(result.label,result.original);
+  for(const result of exits){
+    if(sameBulkExitTarget(result.original,currentAgentNamed(result.label)))
+      result.action=beginAgentExit(result.label,result.original);
+  }
   let accepted=0,later=0,declined=0;
   const failures=[];
   const pending=exits.values();
   async function worker(){
     for(const result of pending){
-      const {label:name,action}=result;
+      const {label:name,original,action,stop}=result;
       try{
+        if(!sameBulkExitTarget(original,currentAgentNamed(name)))throw new Error(BULK_EXIT_TARGET_CHANGED);
         if(!action)throw new Error('The agent is unavailable or already changing');
         const answer=await postBulkAgentAction('exit',
-          {...sessionExitBody(name,action.original),...exitStopNow(action.original,true)},{Prefer:'respond-async'});
+          {...sessionExitBody(name,original),...stop},{Prefer:'respond-async'});
         exitAccepted(name,action,answer);
         if(exitWaits(answer)){later+=1;result.booked=true;}else if(answer.interrupted==='waiting')declined+=1;
         accepted+=1;
       }catch(error){
-        if(error.exitWaiting)error.message=exitWaiting(name,action,error.stopNow);
-        exitRefused(name);
+        if(action&&sameBulkExitTarget(original,currentAgentNamed(name))){
+          if(error.exitWaiting)error.message=exitWaiting(name,action,error.stopNow);
+          exitRefused(name);
+        }
         if(action)clearAgentExit(name,action);
         result.error=String(error?.message||error);
         failures.push(`${OrreryDemo.mask(name)}: ${OrreryDemo.mask(result.error)}`);
@@ -9938,9 +9955,10 @@ async function runBulkExit(){
   await Promise.all(Array.from({length:Math.min(3,exits.length)},worker)).finally(release);
   for(const result of remoteExits){
     try{
-      const tab=await exitPeerAgent(result.peer);
+      const tab=await exitPeerAgent(result.peer,result);
       if(tab.booked){later+=1;result.booked=true;}
       else if(tab?.key&&remoteTabs.has(tab.key))closeRemoteTab(tab.key);
+      if(tab.interrupted==='waiting')declined+=1;
       accepted+=1;
     }catch(error){
       result.error=String(error?.message||error);
