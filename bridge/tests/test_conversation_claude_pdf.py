@@ -8,6 +8,7 @@ import pytest
 import conversation_history as history
 from conversation_preview import PreviewUnavailable, RecordedDesktopPdfOrigin, ReferenceStore
 from test_conversation_providers import claude, line, page, row
+from test_conversation_review_regressions import cockpit, stable_roster  # noqa: F401
 
 
 TOOL = 'mcp__orrery-mail__show_files'
@@ -211,3 +212,19 @@ def test_click_rechecks_the_transcript_and_the_file(fixture, change):
     change(transcript, pdf)
     with pytest.raises(PreviewUnavailable):
         store.read(ref, bound, local_recorded_pdf=True)
+
+
+def test_another_computers_conversation_shows_the_pdf_once(cockpit):  # noqa: F811
+    """Its call and its result both carry the file."""
+    js, wait, _, _, enable = cockpit
+    stable_roster(js)
+    enable(count=1)
+    js("""localStorage.removeItem('oc-term-default-view');
+      const real=window.fetch,file={label:'report.pdf',kind:'file',ref:'3'.repeat(32)},step={id:'5'.repeat(32)};
+      window.fetch=async(url,options)=>!String(url).startsWith('/telemetry/peer-relay/peer-fixture/view/conversation')?real(url,options):
+        Response.json({ok:true,provider:'claude',before:null,has_older:false,events:[
+          {id:'1',kind:'tool',role:'assistant',text:'TOOL',shown:true,files:[file],step:{...step,phase:'call',tool:'TOOL'}},
+          {id:'2',kind:'tool',role:'assistant',text:'',files:[file],step:{...step,phase:'result',status:'done'}}]});
+      OC.peer.openRemoteAgentTab({name:'RemoteFixture',program:'claude-code',history_binding:'bound'},{slug:'peer-fixture',name:'Peer Fixture'});""".replace('TOOL', TOOL))
+    wait("document.querySelectorAll('.conversation-event').length===2")
+    assert js("[...document.querySelectorAll('.conversation-files .conversation-file')].map(chip=>chip.lastChild.textContent)") == ['report.pdf']

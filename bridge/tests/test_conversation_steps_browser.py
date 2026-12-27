@@ -211,6 +211,41 @@ def test_files_from_separate_steps_pack_and_wrap_below_the_heading(cockpit):
     wait("document.querySelector('.conversation-preview-text')?.textContent==='Recorded file.'")
 
 
+@pytest.mark.parametrize("together", [False, True], ids=["result first", "same page"])
+def test_remote_dsh_edit_shows_its_file_once_across_pages(cockpit, together):
+    js, wait, _, _, enable = cockpit
+    stable_roster(js)
+    enable(count=1)
+    js("""localStorage.removeItem('oc-term-default-view');
+      const real=window.fetch, cursor='b'.repeat(32), together=%s;
+      const step={id:'5'.repeat(32)}, file={label:'draft.md',kind:'file'};
+      // The two records of this edit have distinct references to the same file.
+      const call={id:'1',kind:'tool',role:'assistant',text:'edit',step:{...step,phase:'call',tool:'edit'},
+        files:[{...file,ref:'3'.repeat(32)}]};
+      const result={id:'2',kind:'tool_result',role:'assistant',text:'Tool result · completed',
+        step:{...step,phase:'result',status:'done'},files:[{...file,ref:'4'.repeat(32)}]};
+      window.fetch=async(url,options)=>{
+        if(!String(url).startsWith('/telemetry/peer-relay/peer-fixture/view/conversation'))return real(url,options);
+        const older=new URL(url,location.href).searchParams.get('page')===cursor;
+        return Response.json({ok:true,provider:'dsh',mode:'cursor',before:together||older?null:cursor,
+          has_older:!together&&!older,events:together?[call,result]:older?[call]:[result]});
+      };
+      OC.peer.openRemoteAgentTab({name:'RemoteFixture',program:'dsh',history_binding:'bound'},
+                                 {slug:'peer-fixture',name:'Peer Fixture'});""" % json.dumps(together))
+
+    def buttons():
+        return js("""[...document.querySelectorAll('.conversation-files .conversation-file')].map(chip=>[
+          chip.closest('[data-event-id]').dataset.eventId,chip.lastChild.textContent,chip.dataset.refId,
+          !!chip.getClientRects().length&&!chip.disabled])""")
+
+    if not together:
+        wait("document.querySelector('.conversation-older:not([hidden]):not(:disabled)')!==null")
+        assert buttons() == [["2", "draft.md", "4" * 32, True]]
+        js("document.querySelector('.conversation-older').click()")
+    wait("document.querySelectorAll('.conversation-event').length===2")
+    assert buttons() == [["1", "draft.md", "3" * 32, True]]
+
+
 def test_append_keeps_existing_row_selection_and_earlier_pair_fills_without_duplicate(cockpit):
     rows=events('claude')
     js,wait,client=prepare(cockpit,'claude',rows=rows)

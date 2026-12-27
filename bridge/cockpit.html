@@ -21727,10 +21727,12 @@ const conversationView=(()=>{
       };
       const remoteRecords=new Map(),relayFor=machine=>'/telemetry/peer-relay/'+encodeURIComponent(machine);
       const RELAY_CURSOR=/^([a-f0-9]{32}):([a-f0-9]{32})$/; // Find gives the page that ends with a message and the page after it.
-      const normalizeRemoteEvent=ev=>{
+      const normalizeRemoteEvent=(ev,provider)=>{
         if(!ev||typeof ev!=='object')return ev;
         const out={...ev};
-        if(Array.isArray(ev.files)&&!Array.isArray(ev.references)){
+        // The result of a Claude call names its PDF again, for the Reader of that computer.
+        // A dsh edit can be the first result on a page, with the call still unread.
+        if(Array.isArray(ev.files)&&!Array.isArray(ev.references)&&(ev.step?.phase!=='result'||provider==='dsh')){
           out.references=ev.files.map(f=>f&&typeof f==='object'?{...f,id:f.id||f.ref,remote:true}:f);
         }
         if(ev.step&&typeof ev.step==='object'&&ev.step.image&&typeof ev.step.image==='object'&&!ev.step.image.id&&ev.step.image.ref){
@@ -21766,10 +21768,11 @@ const conversationView=(()=>{
           }
           setRemoteTabStatus(tab,'remote','');
           if(!Array.isArray(payload.events))throw new Error('Invalid conversation response.');
+          const provider=payload.provider||remoteProgramFor(tab);
           const seen=new Set();
           const events=[];
           for(const rawEvent of payload.events){
-            const ev=normalizeRemoteEvent(rawEvent);
+            const ev=normalizeRemoteEvent(rawEvent,provider);
             if(tab.record&&ev)ev.references=[];
             if(ev&&typeof ev.id==='string'){
               if(seen.has(ev.id))continue;

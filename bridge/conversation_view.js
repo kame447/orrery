@@ -1637,10 +1637,32 @@ function placeCrops(box,tiles){
         const line=document.createElement('div');line.className='conversation-switched';line.textContent=from+' → '+to;row.before(line);
       });
     }
+    // A remote dsh edit gives the call and result separate references to the same file.
+    // Revisit just the file buttons when paging brings the call in or trims it away.
+    const resultCalls=new WeakMap();
+    function syncDshFiles(row,event,calls){
+      const step=event?.step,refs=event?.references;
+      if(!step?.id||!Array.isArray(refs)||!refs.length)return;
+      if(step.phase==='call')calls.set(step.id,row);
+      if(step.phase!=='result')return;
+      const call=calls.get(step.id),previous=resultCalls.get(row);
+      if(call===previous)return;
+      resultCalls.set(row,call);
+      const buttons=call?.querySelectorAll('.conversation-files .conversation-file')||[];
+      const shown=new Set(Array.from(buttons,chip=>chip.dataset.refId));
+      const files=call?events.get(call.dataset.eventId).references.filter(ref=>shown.has(ref?.id)):[];
+      const references=refs.filter(ref=>!files.some(file=>file.kind===ref?.kind&&file.label===ref?.label));
+      if(!previous&&references.length===refs.length)return;
+      const chips=row.querySelector('.conversation-files');
+      if(chips){keepReaderFocus(chips);chips.remove();}
+      if(references.length)preview?.render({...event,references,diff:null},row);
+      stepRowContent.delete(row);
+    }
     function regroupTools(focused=toolGroups.find(group=>group.button===document.activeElement)){
-      const rows=rawRows();
+      const rows=rawRows(),context=getContext()||{};
+      const dshCalls=providerLabel==='dsh'&&context.isRemote?new Map():null;
       const stepRows=stepView?.sync({events:[...events.values()],provider:providerLabel,mode,rows,
-        context:getContext()||{},isVisible:opened&&presented&&!document.hidden})||new Set();
+        context,isVisible:opened&&presented&&!document.hidden})||new Set();
       const previous=toolGroups,used=new Set(),groups=[];let run=[];
       const finish=()=>{
         if(!run.length)return;
@@ -1673,6 +1695,7 @@ function placeCrops(box,tiles){
       };
       for(const row of rows){
         const event=events.get(row.dataset.eventId);
+        if(dshCalls)syncDshFiles(row,event,dshCalls);
         if(event&&stepRows.has(event.id)){
           finish();
           let content=stepRowContent.get(row);
