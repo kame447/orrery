@@ -308,6 +308,7 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
                 const controls = [
                   ['Mini view', panel.querySelector('#miniViewOrrery')?.closest('.mini-appearance-control')],
                   ['Network depth', panel.querySelector('#miniNetworkDepth')?.closest('.mini-appearance-select-row')],
+                  ['Always show services', panel.querySelector('#miniPlanetariumServices')?.closest('.settings-toggle-row')],
                   ['Mail links', panel.querySelector('#miniMailLinks')?.closest('.mini-appearance-select-row')],
                   ['haloWidth', panel.querySelector('input[data-appearance="haloWidth"]')?.closest('.mini-appearance-range')],
                   ['haloOpacity', panel.querySelector('input[data-appearance="haloOpacity"]')?.closest('.mini-appearance-range')],
@@ -342,6 +343,12 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
 
               const realCoreKeys = Object.keys(window.OrreryNetworkCore.parameters);
               const telemetrySnap = inspectPanel();
+              const serviceToggle = panel.querySelector('#miniPlanetariumServices');
+              const serviceKey = 'oc-mini-planetarium-services';
+              const serviceState = () => [serviceToggle.checked, localStorage.getItem(serviceKey)];
+              const serviceDefault = serviceState();
+              serviceToggle.click();
+              const serviceOff = serviceState();
               const roleSizeEl = panel.querySelector('input[data-appearance="roleSize"]');
               roleSizeEl.value = '145';
               roleSizeEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -379,6 +386,9 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
               document.getElementById('miniViewTelemetry').click();
               await new Promise(r => requestAnimationFrame(r));
               const telemetryRoundTripSnap = inspectPanel();
+              const serviceRoundTrip = serviceState();
+              serviceToggle.click();
+              const serviceOn = serviceState();
               const roundTripState = {
                 nsizeVal: document.getElementById('telemetryParam_NSIZE').value,
                 krVal: document.getElementById('telemetryParam_KR').value,
@@ -409,6 +419,7 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
                 hierarchySnap,
                 focusSnap,
                 telemetryRoundTripSnap,
+                services: [serviceDefault, serviceOff, serviceRoundTrip, serviceOn],
                 roundTripState,
                 afterAppearanceReset,
                 afterPhysicsReset,
@@ -434,7 +445,9 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
 
         assert res["telemetrySnap"]["mode"] == "telemetry"
         assert res["telemetrySnap"]["open"] is True
-        assert res["telemetrySnap"]["visible"] == ["Mini view", "Network depth", "Mail links", "roleSize", "showRoles", "Graph physics"]
+        assert res["telemetrySnap"]["visible"] == [
+            "Mini view", "Network depth", "Always show services", "Mail links", "roleSize", "showRoles", "Graph physics",
+        ]
         assert res["telemetrySnap"]["hidden"] == ["haloWidth", "haloOpacity", "coreWidth", "opacityFloor", "nodeSize", "nameSize", "ringGap"]
         similarity = ["SIM", "SIM_SHOW"] if res["workSimilarity"] else []
         assert res["telemetrySnap"]["visiblePhysicsKeys"] == res["realCoreKeys"] + similarity
@@ -446,7 +459,7 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
         assert res["hierarchySnap"]["open"] is True
         assert res["hierarchySnap"]["visible"] == ["Mini view", "roleSize", "showRoles"]
         assert res["hierarchySnap"]["hidden"] == [
-            "Network depth", "Mail links", "haloWidth", "haloOpacity", "coreWidth",
+            "Network depth", "Always show services", "Mail links", "haloWidth", "haloOpacity", "coreWidth",
             "opacityFloor", "nodeSize", "nameSize", "ringGap", "Graph physics",
         ]
         assert res["hierarchySnap"]["visiblePhysicsKeys"] == []
@@ -457,11 +470,12 @@ def test_mini_appearance_panel_filters_controls_with_real_network_core(tmp_path,
         assert res["focusSnap"]["visible"] == [
             "Mini view", "Network depth", "Mail links", "haloWidth", "haloOpacity", "coreWidth", "opacityFloor", "nodeSize", "nameSize", "roleSize", "ringGap", "showRoles",
         ]
-        assert res["focusSnap"]["hidden"] == ["Graph physics"]
+        assert res["focusSnap"]["hidden"] == ["Always show services", "Graph physics"]
         assert res["focusSnap"]["visiblePhysicsKeys"] == []
         assert res["focusSnap"]["nodeSizeLabelCount"] == 1
 
         assert res["telemetryRoundTripSnap"]["visible"] == res["telemetrySnap"]["visible"]
+        assert res["services"] == [[True, None], [False, "0"], [False, "0"], [True, "1"]]
         assert res["roundTripState"]["nsizeVal"] == "19"
         assert res["roundTripState"]["krVal"] == "4200"
         assert res["roundTripState"]["storedNetParams"]["NSIZE"] == 19

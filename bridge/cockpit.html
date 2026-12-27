@@ -4201,7 +4201,7 @@ try{
     terminalAutoShrink=storedAutoShrink==='true';
   }
   const storedMiniView=localStorage.getItem(MINI_VIEW_STORAGE_KEY);
-  if(storedMiniView==='orrery'||storedMiniView==='network'||storedMiniView==='telemetry')miniViewMode=storedMiniView;
+  if(storedMiniView==='orrery'||storedMiniView==='network'||storedMiniView==='telemetry'||storedMiniView==='hierarchy')miniViewMode=storedMiniView;
   if(localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent')miniMailLinks='recent';
   const storedNetworkDepth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
   if([1,2,3].includes(storedNetworkDepth))miniNetworkDepth=storedNetworkDepth;
@@ -4704,7 +4704,7 @@ function announceMiniView(){
   }}));
 }
 function setMiniViewMode(mode){
-  miniViewMode=mode==='orrery'||mode==='telemetry'?mode:'network';
+  miniViewMode=['orrery','telemetry','hierarchy'].includes(mode)?mode:'network';
   try{localStorage.setItem(MINI_VIEW_STORAGE_KEY,miniViewMode);}catch(_){/* live-only preference */}
   announceMiniView();
 }
@@ -4909,7 +4909,7 @@ document.addEventListener('oc:prefs-changed',event=>{
   const keys=new Set(event.detail&&event.detail.keys||[]);
   if(keys.has(MINI_VIEW_STORAGE_KEY)||keys.has(MINI_NETWORK_DEPTH_STORAGE_KEY)||keys.has(MINI_MAIL_LINKS_STORAGE_KEY)){
     const storedMode=localStorage.getItem(MINI_VIEW_STORAGE_KEY);
-    const mode=storedMode==='orrery'||storedMode==='network'||storedMode==='telemetry'?storedMode:'telemetry';
+    const mode=['orrery','network','telemetry','hierarchy'].includes(storedMode)?storedMode:'telemetry';
     const depth=Number(localStorage.getItem(MINI_NETWORK_DEPTH_STORAGE_KEY));
     miniViewMode=mode;miniNetworkDepth=[1,2,3].includes(depth)?depth:2;
     miniMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY)==='recent'?'recent':'keep';
@@ -4934,7 +4934,7 @@ paintTerminalSettings();
 document.addEventListener('oc:mini-view',event=>{
   const detail=event?.detail||{};
   const rawMode=detail.mode;
-  const normalized=rawMode==='orrery'||rawMode==='telemetry'?rawMode:(rawMode==='network'?'network':miniViewMode);
+  const normalized=['orrery','telemetry','hierarchy'].includes(rawMode)?rawMode:(rawMode==='network'?'network':miniViewMode);
   miniViewMode=normalized;
   if(detail.depth!==undefined){
     const d=Number(detail.depth);
@@ -4953,7 +4953,7 @@ window.addEventListener('storage',event=>{
       storedMailLinks=localStorage.getItem(MINI_MAIL_LINKS_STORAGE_KEY);
     }catch(_){}
     if(!event||event.key===null||event.key===MINI_VIEW_STORAGE_KEY){
-      if(storedMode==='orrery'||storedMode==='network'||storedMode==='telemetry')miniViewMode=storedMode;
+      if(['orrery','network','telemetry','hierarchy'].includes(storedMode))miniViewMode=storedMode;
       else if(event&&event.key===MINI_VIEW_STORAGE_KEY)miniViewMode='telemetry';
     }
     if(!event||event.key===null||event.key===MINI_NETWORK_DEPTH_STORAGE_KEY){
@@ -9132,6 +9132,7 @@ function paintRosterProvider(el,agent){
 const LINEAGE_PALETTE=["#5fb3a3","#b58be0","#83b06a","#e0a45f","#6f9bd1","#cf7f9c",
                        "#7ec8b1","#bfa14a","#9d8cd0","#6fbf8f","#d09a6f","#8fb0cf"];
 const lineageHue=new Map();        // agent name -> hex (by spawn root)
+let communicationEdges=[];         // Mail pairs from the graph read, never parentage
 let lineageParent=new Map();       // child -> parent (spawn edge)
 function rootOf(n){let cur=n,g=0;const seen=new Set();
   while(lineageParent.has(cur)&&!seen.has(cur)&&g++<128){seen.add(cur);cur=lineageParent.get(cur);}return cur;}
@@ -14627,6 +14628,7 @@ window.OC=Object.freeze({
   remotePortraitUrl,localPortraitUrl,portraitUrlForParty,portraitFallbackUrlForParty,applyPortraitSource,handlePortraitError,
   lineageHue,                       // Map: agent name -> lineage hex
   get lineageParent(){return lineageParent;},  // Map: child -> parent
+  get communicationEdges(){return communicationEdges;},
   agents:()=>currentAgents,
   // Agents the Send path would actually accept, using the same checks as the
   // roster's Select/Message pair.

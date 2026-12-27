@@ -90,6 +90,26 @@ def mini_browser(tour_browser):
     yield client, evaluate
 
 
+@pytest.mark.parametrize("view", ["mini", "planet"])
+@pytest.mark.parametrize("activation", ["click", "Enter", " "])
+def test_graph_agent_activation_filters_mail_once(mini_browser, view, activation):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      if(VIEW==='planet')OrreryRail.openPlanetarium();
+      const target=document.querySelector((VIEW==='planet'?'.planet-agent':'.mini-agent')+'[data-agent="Helper"]');
+      if(!target)throw Error('agent not rendered');
+      const filters=[];
+      const record=e=>filters.push(e.detail.agent);
+      document.addEventListener('oc:filter-agent',record);
+      try{
+        if(ACT==='click')target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+        else target.dispatchEvent(new KeyboardEvent('keydown',{key:ACT,bubbles:true,cancelable:true}));
+        return {filters,selected:selectedAgent,planetOpen:OrreryRail.planetariumOpen()};
+      }finally{document.removeEventListener('oc:filter-agent',record);}
+    })()""".replace('VIEW',json.dumps(view)).replace('ACT',json.dumps(activation)))
+    assert result == {'filters':['Helper'],'selected':'Helper','planetOpen':False}
+
+
 def test_lineage_appearance_previews_and_syncs_both_surfaces(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(async()=>{
@@ -271,6 +291,311 @@ def test_lineage_surfaces_match_and_exclude_regular_mail_edges(mini_browser):
     assert result['mini']['mail'] == 0
 
 
+
+def test_lineage_mail_toggle_retains_real_links_between_independent_agents(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const svg=document.getElementById('orrery');
+      const toggle=document.getElementById('miniLineageMailLines');
+      const read=graph=>({
+        nodes:[...graph.querySelectorAll('.lineage-seat [data-agent]')].map(node=>node.dataset.agent).sort(),
+        parents:graph.querySelectorAll('.lineage-edge').length,
+        mail:[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(edge=>{
+          const a=edge.dataset.edgeFrom,b=edge.dataset.edgeTo;
+          const core=edge.querySelector('.orrery-mail-edge-core');
+          return {pair:[a,b].sort().join(':'),count:Number(edge.dataset.edgeCount),
+            visible:core.getTotalLength()>0&&getComputedStyle(core).stroke!=='none'};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair))
+      });
+      const names=['FixtureLead','FixtureAudit','FixtureReview','Independent'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,
+        act_state:'wait',parent_state:'top',provider:'openai'}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const before=read(svg);
+      const initial={checked:toggle.checked,visible:!toggle.closest('label').hidden};
+      let resolveHistory,requests=0;
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>{
+        if(url==='/telemetry/graph?days=1'){
+          requests++;
+          return new Promise(resolve=>resolveHistory=resolve);
+        }
+        return originalFetch(url,...args);
+      };
+      setMiniMailLinks('keep');
+      toggle.click();
+      const during=read(svg);
+      const edges=[
+        {source:'FixtureLead',target:'FixtureAudit',count:1},
+        {source:'FixtureAudit',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'FixtureReview',count:1},
+        {source:'FixtureReview',target:'FixtureLead',count:1},
+        {source:'FixtureLead',target:'Retired',count:4},
+      ];
+      resolveHistory(new Response(JSON.stringify({edges})));
+      for(let i=0;i<100&&read(svg).mail.length<2;i++)await new Promise(r=>setTimeout(r,20));
+      const enabled=read(svg);
+      OrreryRail.openFullGraph();
+      const planet=document.querySelector('.planetarium-svg');
+      const fullToggle=document.querySelector('.lineage-mail-toggle');
+      const full=read(planet);
+      const pressed=fullToggle.getAttribute('aria-pressed');
+      const saved=localStorage.getItem('oc-mini-lineage-mail-lines');
+      fullToggle.click();
+      const disabled={mini:read(svg),full:read(planet),checked:toggle.checked,
+        saved:localStorage.getItem('oc-mini-lineage-mail-lines')};
+      OrreryRail.closePlanetarium();
+      localStorage.setItem('oc-mini-lineage-mail-lines','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-mail-lines']}}));
+      const synced={graph:read(svg),checked:toggle.checked};
+      setMiniViewMode('network');
+      const hidden=toggle.closest('label').hidden;
+      setMiniViewMode('orrery');
+      return {before,initial,during,enabled,full,pressed,saved,disabled,synced,hidden,
+        roundTrip:read(svg),requests};
+    })()""")
+    nodes = ['FixtureAudit', 'FixtureLead', 'FixtureReview', 'Independent']
+    empty = {'nodes': nodes, 'parents': 0, 'mail': []}
+    connected = {**empty, 'mail': [
+        {'pair': 'FixtureAudit:FixtureLead', 'count': 2, 'visible': True},
+        {'pair': 'FixtureLead:FixtureReview', 'count': 2, 'visible': True},
+    ]}
+    assert result['before'] == result['during'] == empty
+    assert result['initial'] == {'checked': False, 'visible': True}
+    assert result['enabled'] == result['full'] == result['roundTrip'] == connected
+    assert result['pressed'] == 'true' and result['saved'] == '1'
+    assert result['disabled'] == {'mini': empty, 'full': empty, 'checked': False, 'saved': '0'}
+    assert result['synced'] == {'graph': connected, 'checked': True}
+    assert result['hidden'] is True and result['requests'] >= 1
+
+
+
+
+def test_lineage_background_can_be_disabled_without_losing_the_tree(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'Pilot',recipient:'Watcher',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      OrreryRail.openFullGraph();
+      const mini=document.getElementById('orrery');
+      const full=document.querySelector('.planetarium-svg');
+      const toggle=document.getElementById('miniLineageBackground');
+      const read=()=>[mini,full].map(svg=>({
+        clouds:svg.querySelectorAll('.lineage-cloud,.lineage-nebula-image').length,
+        tree:svg.querySelectorAll('.lineage-edge').length,
+        mail:svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length,
+        nodes:svg.querySelectorAll('.lineage-seat').length
+      }));
+      const on=read();
+      toggle.click();
+      // A queued raster must not reappear after turning the background off.
+      await new Promise(r=>setTimeout(r,150));
+      const off=read(),saved=localStorage.getItem('oc-mini-lineage-background');
+      localStorage.setItem('oc-mini-lineage-background','1');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-lineage-background']}}));
+      const restored=read(),checked=toggle.checked;
+      return {on,off,restored,checked,saved};
+    })()""")
+    assert all(row['clouds'] > 0 for row in result['on'])
+    assert all(row['clouds'] == 0 for row in result['off'])
+    assert all(row['clouds'] > 0 for row in result['restored'])
+    for state in ('on', 'off', 'restored'):
+        assert [{k: v for k, v in row.items() if k != 'clouds'} for row in result[state]] == [
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+            {'tree': 1, 'mail': 1, 'nodes': 3},
+        ]
+    assert result['checked'] and result['saved'] == '0'
+
+
+def test_lineage_mail_uses_straight_peer_links_and_reuses_parent_path(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const graph=document.getElementById('orrery');
+      const mode=document.getElementById('miniLineageWidthMode');
+      mode.value='fixed';mode.dispatchEvent(new Event('change',{bubbles:true}));
+      const width=document.getElementById('miniLineageWidth');
+      width.value='1.5';width.dispatchEvent(new Event('input',{bubbles:true}));
+      const names=['A','B','C','Parent','Child'];
+      currentAgents=names.map(name=>({name,running:true,category:'agent',
+        act_state:'wait',provider:'openai',parent_state:name==='Child'?'child':'top',
+        parent_agent:name==='Child'?'Parent':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C'],ts:Date.now()},
+        {sender:'Parent',recipient:'Child',ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(['A','B','C','Parent','Child'].map(name=>{
+          const n=svg.querySelector('[data-agent="'+name+'"] .orrery-hit');
+          return [name,[Number(n.getAttribute('cx')),Number(n.getAttribute('cy'))]];
+        }));
+        const tree=svg.querySelector('.lineage-edge[data-parent="Parent"][data-child="Child"]');
+        const lines=[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(group=>{
+          const core=group.querySelector('.orrery-mail-edge-core');
+          const halo=group.querySelector('.orrery-mail-edge-halo');
+          return {pair:[group.dataset.edgeFrom,group.dataset.edgeTo].sort().join(':'),
+            tree:group.classList.contains('lineage-mail-tree'),
+            d:core.getAttribute('d'),halo:getComputedStyle(halo).display,
+            width:getComputedStyle(core).strokeWidth,
+            vectorEffect:getComputedStyle(core).vectorEffect};
+        }).sort((a,b)=>a.pair.localeCompare(b.pair));
+        return {nodes,tree:tree.getAttribute('d'),lines,
+          treeWidth:getComputedStyle(tree).strokeWidth,treeVectorEffect:getComputedStyle(tree).vectorEffect};
+      };
+      const mini=read(graph);
+      // Resize the SVG viewport without changing its viewBox: the two edge
+      // types must still use the same non-scaling CSS stroke.
+      const oldWidth=graph.style.width;
+      graph.style.width='150%';
+      const zoomed=read(graph);
+      graph.style.width=oldWidth;
+      OrreryRail.openFullGraph();
+      return {mini,zoomed,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        nodes = graph['nodes']
+        assert nodes['B'][0] < nodes['A'][0] < nodes['C'][0]
+        assert nodes['A'][1] == nodes['B'][1] == nodes['C'][1]
+        assert nodes['Parent'][1] < nodes['Child'][1]
+        assert [edge['pair'] for edge in graph['lines']] == ['A:B', 'A:C', 'Child:Parent']
+        for edge in graph['lines'][:2]:
+            assert ' L ' in edge['d'] and 'Q' not in edge['d'] and 'C' not in edge['d']
+            assert edge['d'].count('M ') == 1
+            assert edge['halo'] == 'none'
+        assert graph['treeWidth'] == '1.5px'
+        assert graph['treeVectorEffect'] == 'non-scaling-stroke'
+        assert all(edge['width'] == graph['treeWidth'] and edge['vectorEffect'] == graph['treeVectorEffect']
+                   for edge in graph['lines'])
+        assert graph['lines'][2]['tree']
+        assert graph['lines'][2]['d'] == graph['tree']
+
+
+
+def test_connected_independent_roots_remain_peers_when_one_spawns_a_child(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(()=>{
+      const names=['A','B','C','Worker','Unrelated'];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:name==='Worker'?'child':'top',
+        parent_agent:name==='Worker'?'A':null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[
+        {sender:'A',recipients:['B','C','Worker'],ts:Date.now()}
+      ]}}));
+      document.getElementById('miniLineageMailLines').click();
+      const read=svg=>{
+        const nodes=Object.fromEntries(names.map(name=>{
+          const g=svg.querySelector('[data-agent="'+name+'"]');
+          const hit=g.querySelector('.orrery-hit');
+          return [name,{x:Number(hit.getAttribute('cx')),y:Number(hit.getAttribute('cy')),
+            transform:g.closest('.lineage-seat').getAttribute('transform')}];
+        }));
+        return {nodes,parents:[...svg.querySelectorAll('.lineage-edge')]
+          .map(e=>[e.dataset.parent,e.dataset.child]),
+          mail:[...svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge')].map(g=>({
+            pair:[g.dataset.edgeFrom,g.dataset.edgeTo].sort().join(':'),
+            tree:g.classList.contains('lineage-mail-tree'),
+            d:g.querySelector('.orrery-mail-edge-core').getAttribute('d')
+          })).sort((a,b)=>a.pair.localeCompare(b.pair)),
+          clouds:svg.querySelectorAll('.lineage-cloud circle').length};
+      };
+      const mini=read(document.getElementById('orrery'));
+      OrreryRail.openFullGraph();
+      return {mini,full:read(document.querySelector('.planetarium-svg'))};
+    })()""")
+    for graph in result.values():
+        n = graph['nodes']
+        assert n['B']['x'] < n['A']['x'] < n['C']['x']
+        assert n['A']['y'] == n['B']['y'] == n['C']['y'] < n['Worker']['y'] < n['Unrelated']['y']
+        assert n['A']['x'] == n['Worker']['x']
+        assert graph['parents'] == [['A','Worker']]
+        assert [edge['pair'] for edge in graph['mail']] == ['A:B','A:C','A:Worker']
+        assert not graph['mail'][0]['tree'] and not graph['mail'][1]['tree']
+        assert all(' L ' in edge['d'] and 'Q' not in edge['d'] for edge in graph['mail'][:2])
+        assert graph['mail'][2]['tree']
+        # Two real family nodes plus four points along their link, in two
+        # blur layers. Mail-only peers do not acquire a family background.
+        assert graph['clouds'] == 12
+
+
+
+def test_idle_lineage_mail_is_visible_for_all_delivered_pairs(mini_browser):
+    _, evaluate = mini_browser
+    result = evaluate("""(async()=>{
+      const mode=document.getElementById('miniLineageWidthMode');
+      mode.value='fixed';mode.dispatchEvent(new Event('change',{bubbles:true}));
+      const width=document.getElementById('miniLineageWidth');
+      width.value='1.5';width.dispatchEvent(new Event('input',{bubbles:true}));
+      const root='Coordinator',peers=['Audit','Review'],
+        workers=['WorkerA','WorkerB','WorkerC','WorkerD'],unmailed='WorkerE';
+      const names=[root,...peers,...workers,unmailed];
+      currentAgents=names.map(name=>({name,category:'agent',running:true,act_state:'wait',
+        provider:'openai',parent_state:workers.includes(name)||name===unmailed?'child':'top',
+        parent_agent:workers.includes(name)||name===unmailed?root:null}));
+      OC.lineageParent.clear();
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('orrery');
+      setMiniMailLinks('recent');
+      const originalFetch=window.fetch;
+      window.fetch=(url,...args)=>url==='/telemetry/graph?days=1'
+        ?Promise.resolve(new Response(JSON.stringify({edges:[...peers,...workers].flatMap(name=>[
+          {source:root,target:name,count:2},{source:name,target:root,count:3}
+        ])}))) : originalFetch(url,...args);
+      setMiniMailLinks('keep');
+      document.getElementById('miniLineageMailLines').click();
+      const svg=document.getElementById('orrery');
+      for(let i=0;i<100&&svg.querySelectorAll('.lineage-mail-layer .orrery-mail-edge').length<6;i++)
+        await new Promise(r=>setTimeout(r,20));
+      const read=graph=>{
+        const cores=[...graph.querySelectorAll('.lineage-mail-layer .orrery-mail-edge-core')].map(core=>{
+          const css=getComputedStyle(core);
+          return {a:core.dataset.a,b:core.dataset.b,length:core.getTotalLength(),
+            opacity:Number(css.strokeOpacity),width:css.strokeWidth,stroke:css.stroke,
+            live:core.classList.contains('mail-live')};
+        });
+        const trees=[...graph.querySelectorAll('.lineage-edge')].map(tree=>({
+          child:tree.dataset.child,mail:tree.classList.contains('has-mail'),
+          opacity:Number(getComputedStyle(tree).strokeOpacity),
+          stroke:getComputedStyle(tree).stroke, width:getComputedStyle(tree).strokeWidth
+        }));
+        return {cores,trees};
+      };
+      const mini=read(svg);
+      OrreryRail.openFullGraph();
+      const full=read(document.querySelector('.planetarium-svg'));
+      document.getElementById('miniLineageMailLines').click();
+      const hidden=read(svg);
+      return {mini,full,hidden};
+    })()""")
+    for graph in (result['mini'], result['full']):
+        assert len(graph['cores']) == 6
+        assert all(edge['length'] > 0 and edge['opacity'] >= .8 and edge['width'] == '1.5px'
+                   and not edge['live'] for edge in graph['cores'])
+        assert {name for edge in graph['cores'] for name in (edge['a'],edge['b'])} == {
+            'Coordinator','Audit','Review','WorkerA','WorkerB','WorkerC','WorkerD'}
+        assert len(graph['trees']) == 5
+        assert all(tree['mail'] and tree['opacity'] == 0 for tree in graph['trees'] if tree['child']!='WorkerE')
+        plain = next(tree for tree in graph['trees'] if tree['child']=='WorkerE')
+        assert not plain['mail'] and plain['opacity'] > 0
+        assert all(edge['stroke'] != plain['stroke'] for edge in graph['cores'])
+    assert result['hidden']['cores'] == []
+    assert all(not tree['mail'] and tree['opacity'] > 0 for tree in result['hidden']['trees'])
+
+
 def test_mini_lineage_mail_shares_toggle_and_tracks_selection_without_rebuilding(mini_browser):
     _, evaluate = mini_browser
     result = evaluate("""(()=>{
@@ -301,13 +626,16 @@ def test_mini_lineage_mail_shares_toggle_and_tracks_selection_without_rebuilding
       const after=paths().length;
       setMiniViewMode('network');
       return {before,first,next,styles,same,shared,after,count:edges.length,
-        arcs:edges.every(e=>e.getAttribute('d').includes('Q')),
+        straight:edges.filter(e=>!e.parentNode.classList.contains('lineage-mail-tree'))
+          .every(e=>e.getAttribute('d').includes(' L ')&&!e.getAttribute('d').includes('Q')),
+        family:edges.filter(e=>e.parentNode.classList.contains('lineage-mail-tree')).length,
         off:button.getAttribute('aria-pressed'),hidden:!button.getClientRects().length};
     })()""")
     assert result == {
-        'before': 0, 'first': [['Pilot', 'Watcher']], 'next': [['Helper', 'Watcher']],
-        'styles': [['1.6px', '1'], ['1px', '0.38']], 'same': True, 'shared': 'true',
-        'after': 0, 'count': 2, 'arcs': True, 'off': 'false', 'hidden': True,
+        'before': 0, 'first': [['Helper', 'Pilot'], ['Pilot', 'Watcher']],
+        'next': [['Helper', 'Pilot'], ['Helper', 'Watcher']],
+        'styles': [['1.6px', '1'], ['1.6px', '1'], ['1px', '0.82']], 'same': True, 'shared': 'true',
+        'after': 0, 'count': 3, 'straight': True, 'family': 1, 'off': 'false', 'hidden': True,
     }
 
 
@@ -846,7 +1174,7 @@ def test_orrery_model_labels_keep_the_raw_id_instead_of_shortening_it(mini_brows
     assert 'Friendly display' not in str(result)
 
 
-@pytest.mark.parametrize('mode', ['orrery', 'network'])
+@pytest.mark.parametrize('mode', ['orrery', 'network', 'hierarchy'])
 def test_graph_captions_fit_dense_layout_and_keep_the_full_name(mini_browser, mode):
     client, evaluate = mini_browser
     client.call('Emulation.setEmulatedMedia', features=[
@@ -1382,8 +1710,8 @@ def test_mini_graph_returns_to_fit_after_agent_selection_changes(mini_browser):
     _reset_mini_appearance(evaluate)
 
 
-@pytest.mark.parametrize('count', [16, 24])
-def test_focus_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(mini_browser, count):
+@pytest.mark.parametrize('mode,count', [('network', 16), ('network', 24), ('hierarchy', 24)])
+def test_focus_and_rank_graph_fit_every_agent_then_zoom_and_fit_again_after_resize(mini_browser, mode, count):
     client, evaluate = mini_browser
     client.call('Emulation.setFocusEmulationEnabled', enabled=True)
     client.call('Emulation.setEmulatedMedia', features=[
@@ -1395,7 +1723,7 @@ def test_focus_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(min
         document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-graph-height']}}));
       };
       setGraphHeight(352);
-      setMiniViewMode('network');
+      setMiniViewMode(MODE);
       const svg=document.getElementById('orrery'),scroll=svg.parentElement;
       const names=['Pilot','Helper',...Array.from({length:COUNT-2},(_,i)=>'FixtureAgent'+i)];
       currentAgents=names.map(name=>({name,provider:'openai',annot:{role:'Fixture reviewer'}}));
@@ -1420,7 +1748,7 @@ def test_focus_graph_fits_every_agent_then_zooms_and_fits_again_after_resize(min
       };
       const b=scroll.getBoundingClientRect();
       return {x:Math.round(b.left+b.width/2),y:Math.round(b.top+b.height/2)};
-    })()""".replace('COUNT', str(count)))
+    })()""".replace('MODE', json.dumps(mode)).replace('COUNT', str(count)))
     initial = evaluate('miniFitStats()')
     assert initial['count'] == initial['roles'] == count, initial
     assert initial['completeNames'] and initial['nameSize'] >= 9.85, initial
@@ -1509,10 +1837,24 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
           }
         }
       };
+      window.settledDragPoint=async selector=>{
+        // A moving edge can leave the sampled point before CDP presses it.
+        const geometry=()=>[...scroll.querySelectorAll('.mini-agent,.orrery-mail-edge path')]
+          .map(node=>[node.getAttribute('transform'),node.getAttribute('d')].join(':')).join(';');
+        let previous=geometry(),unchanged=0;
+        for(let frame=0;frame<120;frame++){
+          await new Promise(requestAnimationFrame);
+          const current=geometry();
+          unchanged=current===previous?unchanged+1:0;
+          if(unchanged===2)return dragPoint(selector);
+          previous=current;
+        }
+        throw Error('Mini Graph did not settle before targeting '+selector);
+      };
     })()""")
 
     def drag(selector=None):
-        start = evaluate(f'dragPoint({json.dumps(selector)})')
+        start = evaluate(f'settledDragPoint({json.dumps(selector)})' if selector else 'dragPoint(null)')
         assert start, selector
         end = evaluate('dragPoint(null)') if selector else {'x': start['x'] - 31, 'y': start['y'] - 25}
         assert end
@@ -1539,7 +1881,8 @@ def test_zoomed_mini_graph_drags_from_background_without_stealing_node_or_edge_c
         assert moving['cursor'] == 'grab'
 
     for selector, kind in (('.orrery-mail-edge', 'oc:filter-mail-pair'), ('.mini-agent', 'oc:filter-agent')):
-        point = evaluate(f'dragPoint({json.dumps(selector)})')
+        point = evaluate(f'settledDragPoint({json.dumps(selector)})')
+        assert point, selector
         client.call('Input.dispatchMouseEvent', type='mousePressed', **point, button='left', clickCount=1)
         client.call('Input.dispatchMouseEvent', type='mouseReleased', **point, button='left', clickCount=1)
         assert kind in evaluate('dragState().clicks')
@@ -1587,6 +1930,45 @@ def test_dense_network_centers_focus_and_puts_frequent_mail_on_the_inner_ring(mi
     })()""")
     assert result['centered'], result
     assert result['inner'] < result['outer'], result
+    assert result['enlarged'] > result['normal'] == result['restored'], result
+
+
+
+def test_dense_hierarchy_keeps_children_in_one_rank_and_preserves_zoom(mini_browser):
+    client, evaluate = mini_browser
+    client.call('Emulation.setEmulatedMedia', features=[
+        {'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+    result = evaluate("""(()=>{
+      setMailPaneWidth(380,mailPaneBounds());
+      localStorage.setItem('oc-mini-graph-height','352');
+      document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mini-graph-height']}}));
+      const peers=Array.from({length:15},(_,i)=>'Peer'+String(i).padStart(2,'0'));
+      currentAgents=['Pilot',...peers].map(name=>({name,provider:'openai'}));
+      OC.lineageParent.clear();
+      peers.forEach(name=>OC.lineageParent.set(name,'Pilot'));
+      document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
+      setMiniViewMode('hierarchy');
+      const svg=document.getElementById('orrery');
+      const nodes=()=>[...svg.querySelectorAll('.mini-agent')].map(node=>({
+        name:node.dataset.agent,rank:Number(node.dataset.rank),
+        x:Number(node.querySelector('.orrery-hit').getAttribute('cx')),
+        y:Number(node.querySelector('.orrery-hit').getAttribute('cy'))}));
+      const before=nodes();
+      communicationEdges=[{source:'Pilot',target:'Peer14'},{source:'Peer01',target:'Peer14'}];
+      document.dispatchEvent(new CustomEvent('oc:graph'));
+      const after=nodes();
+      const out=()=>OrreryRail.zoomMiniOut(),into=()=>OrreryRail.zoomMiniIn();
+      const scale=()=>svg.querySelector('[data-agent="Pilot"] .orrery-hit').getScreenCTM().a;
+      const normal=scale();into();const enlarged=scale();out();
+      return {before,after,normal,enlarged,restored:scale(),
+        bands:svg.querySelectorAll('.orrery-rank-bands text').length};
+    })()""")
+    assert result['before'] == result['after']
+    root = next(node for node in result['after'] if node['name'] == 'Pilot')
+    children = [node for node in result['after'] if node['name'] != 'Pilot']
+    assert root['rank'] == 0 and len(children) == 15
+    assert all(node['rank'] == 1 and node['y'] > root['y'] for node in children)
+    assert result['bands'] == 2
     assert result['enlarged'] > result['normal'] == result['restored'], result
 
 

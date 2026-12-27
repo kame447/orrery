@@ -63,7 +63,8 @@
 .mini-appearance-range output{color:var(--amber);text-align:right;font-variant-numeric:tabular-nums}
 .mini-graph-appearance .settings-toggle-row{margin-top:4px}
 .mini-appearance-reset{margin-top:6px;align-self:flex-start}
-.miniorrery{display:block;overflow:hidden}
+/* Its own layer: the graph costs the most to draw, and changes in the roster or Mail must not draw it again. */
+.miniorrery{display:block;overflow:hidden;will-change:transform}
 #orrery.telemetry-physics.focus,#orrery.telemetry-physics.focus .node{cursor:grabbing}
 #orrery.telemetry-physics.focus .edge-hit{pointer-events:none}
 .telemetry-ring-anchor.drag-muted{opacity:.26}
@@ -106,14 +107,20 @@
   fill:none;pointer-events:none;vector-effect:non-scaling-stroke;transition:stroke-opacity 160ms;
 }
 .orrery-mail-edge-halo{
-  stroke:var(--ink);stroke-opacity:var(--mini-edge-halo-opacity);
-  stroke-width:min(var(--mini-edge-halo-max),var(--mini-edge-volume-width,2px));
+  stroke:var(--ink,#ece5d6);stroke-opacity:var(--mini-edge-halo-opacity,.12);
+  stroke-width:2px;stroke-width:min(var(--mini-edge-halo-max,7px),var(--mini-edge-volume-width,2px));
 }
 .orrery-mail-edge > .orrery-mail-edge-core{
-  stroke:var(--ink);stroke-width:var(--mini-edge-core-width);
-  stroke-opacity:max(var(--mini-edge-opacity-floor),var(--mini-edge-core-opacity,.58));
+  stroke:var(--ink,#ece5d6);stroke-width:var(--mini-edge-core-width,1px);
+  stroke-opacity:.58;stroke-opacity:max(var(--mini-edge-opacity-floor,.5),var(--mini-edge-core-opacity,.58));
 }
-.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber)}
+.orrery-mail-edge > .orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a)}
+.hierarchy-view :is(.orrery-comm-edge,.orrery-history-edge){stroke:var(--amber,#f2b65a);stroke-dasharray:4 3}
+.hierarchy-view .orrery-mail-edge:has(>.orrery-mail-edge-core:is(.orrery-comm-edge,.orrery-history-edge))>.orrery-mail-edge-halo{stroke-dasharray:4 3}
+.orrery-rank-bands{pointer-events:none}
+.orrery-rank-bands line{stroke:var(--ink-dim);stroke-opacity:.22;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
+.orrery-rank-bands text{fill:var(--ink-dim);font:7px var(--mono);opacity:.75}
+.planetarium-svg .orrery-rank-bands text{font-size:10px}
 .orrery-mail-edge > .orrery-mail-edge-core.orrery-spawn-edge.mail-live{--mini-edge-core-opacity:.92}
 /* Preserve the standard zoom-scaled tree and Mail strokes unless a fixed
    screen-space width is explicitly selected. Background opacity also applies
@@ -123,6 +130,18 @@
 [data-lineage][data-lineage-width-mode="fixed"] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
   stroke-width:var(--lineage-link-width,1.5px);vector-effect:non-scaling-stroke;
 }
+[data-lineage] .lineage-mail-layer .orrery-mail-edge-halo{display:none}
+/* Delivered Mail remains distinguishable from a plain parent link when idle.
+   Use one visible path for a parent/child pair: the Mail path replaces the
+   ink of the structural path, not its geometry or semantics. */
+[data-lineage] .lineage-edge.has-mail{stroke-opacity:0}
+[data-lineage] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{
+  stroke:var(--amber);stroke-opacity:.82;stroke-linecap:round;stroke-dasharray:none;
+}
+[data-lineage] .lineage-mail-layer .orrery-mail-edge:is(.mail-live,:has(.mail-live),:hover,:focus-visible,.is-incident,.is-selected-mail)>.orrery-mail-edge-core{
+  stroke-opacity:1;
+}
+
 .orrery-mail-edge-hit{
   fill:none;stroke:transparent;stroke-width:14px;vector-effect:non-scaling-stroke;pointer-events:stroke;
 }
@@ -134,11 +153,11 @@
 }
 .mini-edge-subject:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 .miniorrery.has-node-edge-highlight .orrery-mail-edge:not(.is-incident,:hover,:focus-visible)>.orrery-mail-edge-core{
-  stroke-opacity:var(--mini-edge-opacity-floor);
+  stroke-opacity:var(--mini-edge-opacity-floor,.5);
 }
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-core{stroke-opacity:.98}
 .orrery-mail-edge:is(:hover,:focus-visible,.is-incident)>.orrery-mail-edge-halo{
-  stroke-opacity:calc(var(--mini-edge-halo-opacity) * 1.3);
+  stroke-opacity:calc(var(--mini-edge-halo-opacity,.12) * 1.3);
 }
 /* Keep family links legible even when no agent is selected. */
 #orrery .lineage-mail-layer .orrery-mail-edge-halo{stroke-opacity:0}
@@ -146,6 +165,10 @@
 #orrery .lineage-mail-layer :is(.is-selected-mail,:hover,:focus-visible)>.orrery-mail-edge-core{
   stroke-width:1.6px;stroke-opacity:1;
 }
+/* Keep every delivered pair visible in Lineage, with selected paths emphasized. */
+#orrery[data-lineage] .lineage-mail-layer .orrery-mail-edge-core{stroke-opacity:.82}
+#orrery[data-lineage] .lineage-mail-layer :is(.is-selected-mail,:hover,:focus-visible,.is-incident,.mail-live)>.orrery-mail-edge-core{stroke-opacity:1}
+#orrery[data-lineage][data-lineage-width-mode="fixed"] .lineage-mail-layer .orrery-mail-edge>.orrery-mail-edge-core{stroke-width:var(--lineage-link-width,1.5px);vector-effect:non-scaling-stroke}
 .orrery-agent{cursor:pointer;outline:none}
 .orrery-hit{fill:transparent;stroke:none}
 .mini-portrait-fallback{fill:#24282f}
