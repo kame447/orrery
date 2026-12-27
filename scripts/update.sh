@@ -27,6 +27,11 @@ mail_explicit=false
 # A version chosen with the two --*-commit options; empty for the latest.
 telemetry_commit=""
 cockpit_commit=""
+# fleet_sync.py also names the remotes: the versions are then looked for on their
+# master, and a refusal before any change is 3, so that it can try again later.
+telemetry_remote=""
+cockpit_remote=""
+refusal=1
 
 usage() {
   cat <<'EOF'
@@ -50,6 +55,9 @@ Options:
              Update to these versions instead of the latest, for example to
              match another machine. Both are needed. Each must be on the
              branch its checkout pulls from, and not older than the checkout.
+  --telemetry-remote NAME --cockpit-remote NAME
+             With a chosen version: look for it on the master of these remotes
+             instead of the branch each checkout pulls from. Both are needed.
   --dry-run  Show what would be done; change nothing (not even git fetch).
   -h, --help Show this help text.
 
@@ -70,6 +78,11 @@ while [ $# -gt 0 ]; do
       [[ "${2:-}" =~ ^[0-9a-f]{7,40}$ ]] || { printf '%s needs a commit (7 to 40 of 0-9 a-f)\n' "$1" >&2; exit 2; }
       if [ "$1" = --cockpit-commit ]; then cockpit_commit="$2"; else telemetry_commit="$2"; fi
       shift ;;
+    --telemetry-remote | --cockpit-remote)
+      [[ "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf '%s needs the name of a remote\n' "$1" >&2; exit 2; }
+      if [ "$1" = --cockpit-remote ]; then cockpit_remote="$2"; else telemetry_remote="$2"; fi
+      refusal=3
+      shift ;;
     -h | --help) usage; exit 0 ;;
     *)
       printf 'Unknown option: %s\n\n' "$1" >&2
@@ -89,6 +102,10 @@ if [ "${telemetry_commit:+chosen}" != "${cockpit_commit:+chosen}" ]; then
   printf 'Use --telemetry-commit and --cockpit-commit together\n' >&2
   exit 2
 fi
+if [ "$refusal" = 3 ] && { [ -z "$cockpit_commit" ] || [ -z "$telemetry_remote" ] || [ -z "$cockpit_remote" ]; }; then
+  printf 'Use --telemetry-remote and --cockpit-remote together, with a chosen version\n' >&2
+  exit 2
+fi
 # An environment keep is a deliberate choice, not this script's default. Only
 # the dry-run preflight uses this distinction; the real run keeps its behavior.
 case "${AGENTSTACK_MAIL_UPDATE:-}" in
@@ -105,7 +122,7 @@ fail() {
   for line in "$@"; do
     printf '        %s\n' "$line"
   done
-  exit 1
+  exit "$refusal"
 }
 # Show a command, then run it unless this is a dry run.
 run() {
@@ -169,7 +186,7 @@ check_clean() { # $1 = label, $2 = checkout
   else
     printf '        Commit or discard them, then run this again.\n'
   fi
-  exit 1
+  exit "$refusal"
 }
 # Read-only recovery advice for the documented origin/master history rewrite.
 # Divergence alone is not proof: local commits can produce the same graph.
@@ -197,8 +214,10 @@ cockpit_non_ff_help() { # $1 = checkout
   printf '        git -C %s fetch origin master\n' "$quoted_cockpit"
   printf '        git -C %s reset --hard origin/master\n' "$quoted_cockpit"
 }
-check_upstream() { # $1 = label, $2 = checkout
-  if ! git -C "$2" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+check_upstream() { # $1 = label, $2 = checkout, $3 = chosen remote, or empty for the branch's own
+  if [ -n "$3" ]; then
+    git -C "$2" remote | grep -Fxq -- "$3" || fail "$1 (${2}) has no remote named $3; nothing was updated."
+  elif ! git -C "$2" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
     printf -v quoted_checkout '%q' "$2"
     fail "$1 (${2}) is on a branch with nothing to pull from; nothing was updated." \
       "Switch it back to the branch you cloned, then run this again. For master:" \
@@ -207,19 +226,20 @@ check_upstream() { # $1 = label, $2 = checkout
 }
 check_clean orrery-telemetry "$telemetry_root"
 check_clean cockpit "$COCKPIT_ROOT"
-check_upstream orrery-telemetry "$telemetry_root"
-check_upstream cockpit "$COCKPIT_ROOT"
+check_upstream orrery-telemetry "$telemetry_root" "$telemetry_remote"
+check_upstream cockpit "$COCKPIT_ROOT" "$cockpit_remote"
 
 # What the remote has, without changing anything in a dry run.
-remote_head() { # $1 = checkout; prints the remote's commit for the upstream branch
-  upstream="$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{u}')"
+remote_head() { # $1 = checkout, $2 = chosen remote, or empty; prints the remote's commit for the upstream branch
+  upstream="${2:+$2/master}"
+  [ -n "$upstream" ] || upstream="$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{u}')"
   remote="${upstream%%/*}"
   branch="${upstream#*/}"
   git -C "$1" ls-remote --exit-code "$remote" "refs/heads/${branch}" 2>/dev/null | cut -f1
 }
-fetch() { # $1 = label, $2 = checkout, $3 = chosen commit, or empty for the latest
+fetch() { # $1 = label, $2 = checkout, $3 = chosen commit, or empty for the latest, $4 = chosen remote, or empty
   if [ "$dry_run" = true ]; then
-    head="$(remote_head "$2")" || head=""
+    head="$(remote_head "$2" "$4")" || head=""
     [ -n "$head" ] || fail "could not reach the remote of $1 (${2}); nothing was updated." \
       "Check the network connection, then run this again."
     if [ -n "$3" ]; then
@@ -233,10 +253,12 @@ fetch() { # $1 = label, $2 = checkout, $3 = chosen commit, or empty for the late
     fi
     return 0
   fi
-  git -C "$2" fetch --quiet 2>/dev/null \
+  git -C "$2" fetch --quiet ${4:+"$4" refs/heads/master} 2>/dev/null \
     || fail "could not reach the remote of $1 (${2}); nothing was updated." \
       "Check the network connection, then run this again."
-  target='@{u}'
+  latest='@{u}'
+  [ -z "$4" ] || latest=FETCH_HEAD
+  target="$latest"
   if [ -n "$3" ]; then
     # Only commits count: a file or a folder can have the same number, and a tag the same name.
     target="$(git -C "$2" rev-parse --disambiguate="$3" \
@@ -245,7 +267,7 @@ fetch() { # $1 = label, $2 = checkout, $3 = chosen commit, or empty for the late
       *$'\n'*) fail "$1 (${2}) has more than one commit that starts with $3; nothing was updated." \
         "Give more of its digits, then run this again." ;;
     esac
-    [ -n "$target" ] && git -C "$2" merge-base --is-ancestor "$target" '@{u}' \
+    [ -n "$target" ] && git -C "$2" merge-base --is-ancestor "$target" "$latest" \
       || fail "$1 (${2}) has no commit $3 on the branch it pulls from; nothing was updated."
     git -C "$2" merge-base --is-ancestor HEAD "$target" \
       || fail "$1 (${2}) cannot be fast-forwarded to $3; nothing was updated."
@@ -288,7 +310,7 @@ PY
     printf '        In %s:\n' "$2"
     printf '%s\n' "$blocking" | sed 's/^/          /'
     printf '        Move or rename them, then run this again.\n'
-    exit 1
+    exit "$refusal"
   fi
   behind="$(git -C "$2" rev-list --count "HEAD..$target")"
   if [ "$behind" = 0 ]; then
@@ -297,8 +319,8 @@ PY
     note "$1: ${behind} new commit(s)"
   fi
 }
-fetch orrery-telemetry "$telemetry_root" "$telemetry_commit"
-fetch cockpit "$COCKPIT_ROOT" "$cockpit_commit"
+fetch orrery-telemetry "$telemetry_root" "$telemetry_commit" "$telemetry_remote"
+fetch cockpit "$COCKPIT_ROOT" "$cockpit_commit" "$cockpit_remote"
 
 update_checkout() { # $1 = checkout, $2 = chosen commit, or empty for the latest
   if [ -n "$2" ]; then
@@ -369,6 +391,7 @@ fi
 # ---------------------------------------------------------------- orrery-telemetry
 say ""
 say "Updating orrery-telemetry ..."
+refusal=1
 update_checkout "$telemetry_root" "$telemetry_commit" \
   || fail "git pull of orrery-telemetry failed (see above); nothing else was changed."
 # install.sh keeps the previous settings (project key, ports, Mail) and
