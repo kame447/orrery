@@ -323,7 +323,7 @@ PROXY_ROUTES = {
     "/telemetry/agent-history": ("/api/agent-history", ("names", "include_pane_states")),
     "/telemetry/agents": ("/api/agents", ("scope", "days", "name")),
     "/telemetry/messages": ("/api/messages-since", ("since", "limit")),
-    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "similarity")),
+    "/telemetry/graph": ("/api/graph", ("all", "days", "spawn_only", "topology_only", "similarity")),
     SPAWN_CATALOG_ROUTE: ("/api/spawn-names", ()),
     "/telemetry/model-load": ("/api/model-load", ("name",)),
     "/telemetry/connections": ("/api/connections", ()),
