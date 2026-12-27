@@ -21542,8 +21542,8 @@ const conversationView=(()=>{
     document.documentElement.toggleAttribute('data-pdf-edit-chat-left',side==='left');
   }
   function afterSending(){
-    let value=null;try{value=localStorage.getItem(afterSendingKey);}catch(_){}
-    return value==='keep'?value:'latest';
+    let value;try{value=localStorage.getItem(afterSendingKey);}catch(_){return 'latest';}
+    return value===null||value==='keep'?'keep':'latest';
   }
   function syncAfterSending(){afterSendingSetting.value=afterSending();}
   async function ensure(){

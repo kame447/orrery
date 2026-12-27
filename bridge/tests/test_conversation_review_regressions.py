@@ -683,9 +683,48 @@ def test_disabling_split_readers_aborts_each_request_and_removes_local_controls(
 
 
 @pytest.mark.parametrize('mode', ['cursor', 'snapshot'])
+def test_submitted_prompt_keeps_older_position(cockpit, mode):
+    js, wait, client, requests, enable = cockpit
+    stable_roster(js)
+    enable(mode=mode)
+    js("document.querySelector('.conversation-expand').click()")
+    wait("(()=>{const p=document.querySelector('.conversation-panel:not([hidden])'),s=p?.querySelector('.conversation-scroll');return !!s&&p.dataset.conversationLayout!=='pending'&&s.scrollHeight-s.clientHeight>165})()")
+    js("(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120})()")
+    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop>45})()")
+    js("promptInput.value='Generated prompt for follow regression';sendPrompt()")
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    wait("pageNumber>=2")
+    assert abs(js("document.querySelector('.conversation-scroll').scrollTop")-120) < 1
+    assert not js("document.querySelector('.conversation-bottom').hidden")
+
+
+def test_submitted_prompt_keeps_reader_paused_until_latest(cockpit):
+    js, wait, client, requests, enable = cockpit
+    stable_roster(js)
+    enable(count=180, text_size=12000)
+    time.sleep(.2)
+    js("(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120})();conversationView.refresh()")
+    wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
+    old_page = js('pageNumber')
+    js("promptInput.value='Generated prompt after reader limit';sendPrompt()")
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    time.sleep(.4)
+    assert js('pageNumber') == old_page
+    assert abs(js("document.querySelector('.conversation-scroll').scrollTop")-120) < 1
+    assert 'resume' in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
+    js("document.querySelector('.conversation-latest').click()")
+    wait('pageNumber>'+str(old_page))
+    wait("document.querySelector('.conversation-latest').getAttribute('aria-label')==='Latest'")
+    assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
+    assert js("document.querySelectorAll('.conversation-event').length>0")
+    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+
+
+@pytest.mark.parametrize('mode', ['cursor', 'snapshot'])
 def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
+    js("readerAfterSending.value='latest';readerAfterSending.dispatchEvent(new Event('change'))")
     enable(mode=mode)
     js("document.querySelector('.conversation-expand').click()")
     time.sleep(.2)
@@ -701,6 +740,7 @@ def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
 def test_submitted_prompt_resumes_reader_paused_at_retention_limit(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
+    js("readerAfterSending.value='latest';readerAfterSending.dispatchEvent(new Event('change'))")
     enable(count=180, text_size=12000)
     time.sleep(.2)
     js("document.querySelector('.conversation-scroll').scrollTop=120;conversationView.refresh()")
@@ -987,16 +1027,16 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
     js("document.querySelectorAll('.split-history-toggle').forEach(button=>button.click())")
     wait("[...document.querySelectorAll('.split-cell')].every(cell=>cell.querySelectorAll('.conversation-event').length===80)")
     time.sleep(.2)
-    js("""document.querySelectorAll('.split-cell .conversation-scroll').forEach(s=>{
-        s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop=120;s.dispatchEvent(new Event('scroll'));
-      });
+    # The first history is at its newest message; the second is read further up.
+    js("""{const second=document.querySelectorAll('.split-cell .conversation-scroll')[1];
+      second.dispatchEvent(new WheelEvent('wheel'));second.scrollTop=120;second.dispatchEvent(new Event('scroll'));}
       focusSplitSession('ReviewFixture');packets.length=0;promptInput.value='Generated split send';sendPrompt();
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
     assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [['%901', 'Generated split send']]
     assert js("packets.filter(p=>p.type==='input')") == []
-    assert js("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+    wait("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
 
 

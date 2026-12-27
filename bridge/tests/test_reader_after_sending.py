@@ -58,12 +58,14 @@ def read_earlier(js, gap=2000, back=0):
 
 
 @pytest.mark.parametrize('cockpit', ['shipped-default'], indirect=True)
-def test_the_choice_is_saved_and_anything_else_means_go_to_latest(cockpit):
+def test_the_choice_is_saved_and_only_an_unset_value_defaults_to_keep(cockpit):
     js, _, client, *_ = cockpit
     below = "agentDefaultView.closest('.settings-row').nextElementSibling"
     assert js(below + ".querySelector('.settings-row-name').textContent") == 'After sending in Reader'
     assert js(below + ".contains(readerAfterSending)&&[...readerAfterSending.options].map(o=>o.textContent)") == ['Go to latest', 'Keep my place']
-    assert js("[localStorage.getItem('oc-term-after-sending'),readerAfterSending.value]") == [None, 'latest']
+    assert js("[localStorage.getItem('oc-term-after-sending'),readerAfterSending.value]") == [None, 'keep']
+    choose(js, 'latest')
+    assert js("localStorage.getItem('oc-term-after-sending')") == 'latest'
     choose(js, 'keep')
     assert js("localStorage.getItem('oc-term-after-sending')") == 'keep' and js("OrreryPrefs.synced('oc-term-after-sending')")
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
@@ -73,6 +75,27 @@ def test_the_choice_is_saved_and_anything_else_means_go_to_latest(cockpit):
     # Another window of the cockpit chose it.
     js("localStorage.setItem('oc-term-after-sending','keep');window.dispatchEvent(new StorageEvent('storage',{key:'oc-term-after-sending'}))")
     assert js('readerAfterSending.value') == 'keep'
+    js("localStorage.removeItem('oc-term-after-sending');window.dispatchEvent(new StorageEvent('storage',{key:null}))")
+    assert js("[localStorage.getItem('oc-term-after-sending'),readerAfterSending.value]") == [None, 'keep']
+
+
+def test_unreadable_and_unwritable_preferences_keep_their_fallbacks(cockpit):
+    js, *_ = cockpit
+    choose(js, 'latest')
+    assert js("""(()=>{const key='oc-term-after-sending',set=Storage.prototype.setItem;
+      try{
+        Storage.prototype.setItem=function(k,v){if(k===key)throw new Error('full');return set.call(this,k,v)};
+        readerAfterSending.value='keep';readerAfterSending.dispatchEvent(new Event('change'));
+        return [localStorage.getItem(key),readerAfterSending.value];
+      }finally{Storage.prototype.setItem=set}})()""") == ['latest', 'latest']
+    choose(js, 'keep')
+    assert js("""(()=>{const key='oc-term-after-sending',get=Storage.prototype.getItem;
+      try{
+        Storage.prototype.getItem=function(k){if(k===key)throw new Error('blocked');return get.call(this,k)};
+        window.dispatchEvent(new StorageEvent('storage',{key}));
+        return readerAfterSending.value;
+      }finally{Storage.prototype.getItem=get}})()""") == 'latest'
+    assert js("localStorage.getItem('oc-term-after-sending')") == 'keep'
 
 
 # Latest adds 38 px below the text. 100 up and 60 back leaves 78, and the emptied composer brings that under 45.
