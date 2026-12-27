@@ -190,8 +190,10 @@ CODEX_EFFORT_FOOTER = _core.CODEX_EFFORT_FOOTER
 CODEX_SCROLL_ARROW = _core.CODEX_SCROLL_ARROW
 NOTICE_TRAILER = re.compile(
     r'\s*(?:\.{3}\s+)?(?:'
-    r'(?:Fetch inbox|Call the ORRERY Mail fetch_inbox tool) to read the rest\.'
-    r'|Please call (?:fetch_inbox|the ORRERY Mail fetch_inbox tool) to read it\.)$')
+    r'(?:Fetch inbox to read the rest'
+    r'|Call the ORRERY Mail fetch_inbox tool to read the rest(?:\s*\(pass include_bodies=true[^)]*\))?)\.'
+    r'|Please call (?:fetch_inbox to read it'
+    r'|the ORRERY Mail fetch_inbox tool to read it(?:\s*\(pass include_bodies=true[^)]*\))?)\.)$')
 NOTICE_HEADER = re.compile(r'\AORRERY Mail notification: message (?:#[0-9]+ )?from ')
 
 
