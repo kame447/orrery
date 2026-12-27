@@ -2299,7 +2299,8 @@ function placeCrops(box,tiles){
       // A recorded progress update can be copied in full. A shortened record cannot.
       else if(root.OrreryConversationMarkdown){
         // Another computer may send only some of the notes, so their words are not all there to copy.
-        const words=human&&!command&&!event.notes&&myMessage(event,markers,presentation,noteParts);
+        const words=human&&!command&&!event.notes&&myMessage(event,markers,
+          !ref&&stickerContent(wireBody,markers.body,hasImages)||presentation,noteParts);
         if(words||event.kind==='text'&&event.role==='assistant'){
           const holder=document.createElement('div'),copy=document.createElement('button');
           holder.className=words?'conversation-message-copy':'conversation-reply-copy';
