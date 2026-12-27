@@ -425,8 +425,7 @@
   // Without new speech, Enter sends as fast as it always did.
   const canHold=session=>dictates(session)&&session.finish&&!promptBusy&&!promptFiles.pending;
 
-  // The composer is shared. Its own Enter must also respect the original
-  // destination after a terminal click has cancelled the global shortcut.
+  // The composer is shared. Its Enter must respect the original destination.
   // A reconnect does not change the recipient. Keep the stricter draftPlace
   // check for a send that is already waiting for recognition.
   const voicePlace=()=>({session:activeSession(),revision:promptRecipientRevision});
@@ -556,7 +555,6 @@
     const held=takeHeld(session);
     if(!held)return;
     if(held.place!==draftPlace())recipientMoved();
-    else if(held.wordless)showToast('Not sent · No words heard',true);
     else sendNow(held.opts);
   }
 
@@ -572,24 +570,16 @@
     });
   }
 
-  // Dictated text can arrive while the focus is elsewhere, and the focus stays
-  // there. The next plain Enter sends it, as if pressed in the editor. Using a
-  // terminal or another field after the speech gives Enter back to it.
-  let dictated=null,used=-Infinity,voiced=0;
-  const TERMINALS='.xterm,.remote-terminal-output';
-  const FIELDS='input,textarea,select,[contenteditable]:not([contenteditable="false"])';
-  const DIALOGS='.overlay,dialog,[popover],[role="dialog"],[role="menu"],[role="listbox"],.sendguard,.prompt-send-menu,.reader-approval';
+  // Words belong to the pane they were said at. The sound of typing, or of a
+  // click, is not speech.
+  let used=-Infinity;
 
   // A peer may close on an unknown message. Only use the local gateway's marks.
   const marksPanes=session=>session.finish&&!session.machine;
   const unknownPlace=()=>({session:undefined,revision:promptRecipientRevision});
-  // Speech counts before its text arrives: Enter then waits for the words. The
-  // sound of typing, or of a click, does not take Enter from the terminal.
   function speechHeard(session,sound){
     if(session.commentSink)return;
-    // Only consecutive speech away from a key or click may take Enter.
     const recent=performance.now()-used<=1000;
-    voiced=sound&&!recent?voiced+1:0;
     // Turns counts all voiced frames up to END or a finish request.
     if(!sound){
       if(session.turn&&++session.turn.quiet>=50)session.turn=null;
@@ -633,9 +623,6 @@
       if(place.session===undefined)last.place=place;
       else last.place.session=place.session;
     }
-    if(voiced<3)return;
-    if(!dictated&&!session.held&&canHold(session))dictated={focus:document.activeElement,wordless:true,place:session.said[0].place};
-    if(dictated?.wordless)dictated.at=performance.now();
   }
 
   function takeSaid(session,mark){
@@ -652,47 +639,6 @@
       return unknownPlace();
     }
     return place;
-  }
-
-  function dictatedPointer(event){
-    used=performance.now();
-    if(event.target===promptInput){claimDraft();return;}
-    if(!dictated)return;
-    if(event.target?.closest?.(TERMINALS+','+FIELDS+','+DIALOGS))dictated=null;
-    else dictated.pointer=event.target;
-  }
-
-  function dictatedKey(event){
-    used=performance.now();
-    if(!dictated||globalThis.promptCovered?.())return false;
-    const {target,key}=event;
-    // Once it is sent, what the person types next is not dictation.
-    if(target===promptInput){
-      if(key==='Enter'||!promptInput.value)dictated=null;
-      return false;
-    }
-    if(event.metaKey||['Shift','Control','Alt','Meta','CapsLock'].includes(key))return false;
-    if(!live||live.commentSink||live.talk||live.target||live.startupTarget||
-       dictated.place.session!==activeSession()||dictated.place.revision!==promptRecipientRevision||
-       (dictated.wordless?!canHold(live)||performance.now()-dictated.at>HOLD_MS:!promptInput.value.trim())||!promptInput.getClientRects().length){
-      dictated=null;
-      return false;
-    }
-    const page=!target||target===document.body||target===document.documentElement||target===document;
-    if(key!=='Enter'||event.shiftKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229){
-      if(!page&&!target.closest?.('.conversation-panel'))dictated=null;
-      return false;
-    }
-    if(event.repeat||document.querySelector('.overlay.on'))return false;
-    if(!page&&!target.closest(TERMINALS)&&(target.closest(FIELDS+','+DIALOGS)||
-       // A control that took the focus since then is asking for this Enter.
-       target!==dictated.focus&&!target.contains(dictated.pointer??null)))return false;
-    event.preventDefault();event.stopImmediatePropagation();
-    const {wordless}=dictated;
-    promptInput.focus({preventScroll:true});
-    promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
-    if(live?.held)live.held.wordless=wordless;
-    return true;
   }
 
   function boundary(session,event,captured=false){
@@ -1886,9 +1832,7 @@
       const draft=promptInput.value;
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
       addSpoken(text,place,space?' ':'');
-      // Text that Enter already waits for needs no second Enter.
-      if(session.held){session.held.wordless=false;session.held.draft=promptInput.value;}
-      if(sendNow&&!session.held)dictated={focus:document.activeElement,place:promptInput.spokenDraft};
+      if(session.held)session.held.draft=promptInput.value;
       if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
@@ -2360,10 +2304,14 @@
     else close();
   };
   dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))live.paused||live.resting?void goOn(live):interrupt(live);};
-  window.addEventListener('pointerdown',dictatedPointer,true);
+  window.addEventListener('pointerdown',event=>{
+    used=performance.now();
+    // A click into the editor gives the draft to the agent now in front.
+    if(event.target===promptInput)claimDraft();
+  },true);
   window.addEventListener('keydown',event=>{
     if(dictating&&event.key==='Enter'&&event.target?.closest?.('#voiceDetails,#voicePicker,#voiceAuto'))return;
-    if(dictatedKey(event))return;
+    used=performance.now();
     if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true],.conversation-pdf-region-editor:not([hidden])'))return;
     if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||
        (event.target&&event.target===promptInput&&promptComposing)))return;
