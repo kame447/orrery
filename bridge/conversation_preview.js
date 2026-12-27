@@ -880,9 +880,12 @@
     }
     function attachPlayer(shownPdf,token,body,actions,closeButton,markdown=null,guard=null){
       const voice=root.OrreryPdfSpeech,pdf=shownPdf?.();
+      const localMac=pdf&&!isRemoteContext()&&typeof hostPlatform!=='undefined'&&
+        hostPlatform.host==='mac'&&typeof root.__TAURI__?.core?.invoke==='function';
       // Only local PDFs in the Mac app share its saved speed and extra stops.
-      const macPdf=pdf&&!isRemoteContext()&&/\.pdf$/i.test(pdf.note.target||pdf.label)&&
-        typeof hostPlatform!=='undefined'&&hostPlatform.host==='mac'&&typeof root.__TAURI__?.core?.invoke==='function';
+      const macPdf=localMac&&/\.pdf$/i.test(pdf.note.target||pdf.label);
+      // A PDF opened through a note must still be linked when reading starts.
+      const checkLink=localMac&&pdf.note.document&&/\.pdf$/i.test(pdf.path);
       const speeds=macPdf?[...voice.SPEEDS,6,8,12,16]:voice.SPEEDS;
       // Another window in front does not end the reading.
       const isCurrent=()=>body.isConnected&&(!actions||token===generation&&!host.hidden)&&(visible||behind);
@@ -1082,6 +1085,7 @@
         empty:'No readable text in this PDF.',
         pdf_window_changed:'Cannot confirm the main window or conversation. Reopen this PDF there.',
         changed:'The PDF was saved again. Close reading and start it again.',
+        pdf_link_unavailable:'Could not confirm the link to this PDF. Open it again from the note.',
         speech_missing:'Turn on Converse once to install the voices, then press play.',
         pdf_text_unavailable:'The text of this PDF cannot be read here.'
       };
@@ -1094,6 +1098,7 @@
           if(!live())return;
           const before=own.player.state().buffered.length;
           const {status,pages,missed}=await voice.read({source,note,version:()=>picker()?.version(),start,signal:abort.signal,player:own.player,
+            readLink:checkLink?{...note(),pdf_read_link:shownPdf().location}:null,
             guard,book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
             viewer:picker(),
             onPreparing:info=>{if(live()){own.target=info.page;own.pages=info.pages??own.pages;paint();}}});

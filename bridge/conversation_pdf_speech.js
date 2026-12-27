@@ -759,7 +759,7 @@
   }
   /* Make the document from a place on: {page, at} or {page} for its beginning. `note` and `version` are
      those of the pages on screen. Ends as done, empty, stopped, changed, or with what is in the way. */
-  async function read({source,note,version,start,signal,player,onPreparing,viewer,voice='',book,onNetwork,timeline=false,guard=null}){
+  async function read({source,note,version,start,signal,player,onPreparing,viewer,voice='',book,onNetwork,timeline=false,guard=null,readLink=null}){
     let page=start.page,pages=null,made=0,lost=0,missed=0;
     const history=[];
     // Retry the failed request, not a whole page whose first clips may already be playing.
@@ -793,6 +793,11 @@
         });
         if(other(text))return result('changed');
         if(book&&await restore(text.pdf_version,text.pages)){page--;continue;}
+        // Check the original link before making sound, including for text already on screen.
+        if(readLink&&text.clips.length){
+          const verified=await connected(()=>source.pathRequest(PATH,readLink,{signal})).catch(()=>null);
+          if(verified?.ok!==true)return result('pdf_link_unavailable');
+        }
         pages=text.pages;if(text.skipped)missed++;
         // Two at a time stay ahead of fast listening.
         const making=[],rest=[...text.clips];

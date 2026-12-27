@@ -209,6 +209,116 @@ def test_a_pdf_from_a_note_is_read_from_the_page_of_its_link(pdf_edit, relative)
     assert js("voice.audio.paused")
 
 
+@pytest.mark.parametrize('route,change', [
+    ('page', 'kept'), ('page', 'removed'), ('page', 'moved'),
+    ('native', 'kept'), ('native', 'removed'), ('selection', 'kept'), ('selection', 'removed'),
+    ('page', 'speed16'), ('page', 'hide-during-check'),
+])
+def test_mac_checks_the_notes_link_before_reading_a_pdf(pdf_edit, tmp_path, route, change):
+    """Keep the displayed PDF and its bytes unchanged while checking its link and window."""
+    import asyncio
+    from test_conversation_pdf_page import served
+    from test_conversation_show_files_pdf import PDF, ReferenceStore
+    from test_pdf_player import READ_SELECTION, STATUS, install_mac_pdf_window
+
+    js, wait, client, drag, _ = pdf_edit
+    relative = route == 'selection'
+    (tmp_path / '.obsidian').mkdir()
+    note, pdf = tmp_path / 'note.md', tmp_path / 'report.pdf'
+    note.write_text('[report](report.pdf#page=2)' if relative else '[[report.pdf#page=2]]')
+    pdf.write_bytes(PDF)
+    store = ReferenceStore(workspace_roots=[tmp_path])
+    document = store.document_preview(note, store.read_file(note))['document']
+    preview = store.read_document_link(document, pdf.name, wiki=not relative)
+    open_note_pdf(js, wait, relative, response=preview)
+    js("document.querySelector('.conversation-preview-back').click()")
+    wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
+    js(FAKE_VOICE)
+    install_mac_pdf_window(js)
+    combined = change in ('speed16', 'hide-during-check')
+    if combined:
+        js("localStorage.setItem('oc-settings-pdf-speed','16')")
+    if route == 'native':
+        js("""editPages[1].lines=Array.from({length:2001},(_,i)=>({
+          text:'A',start:i,x:[500],box:[500,500,520,700]}))""")
+    js("""(()=>{
+      const s=OrreryConversationSource.Source.prototype,request=s.pathRequest,send=window.fetch;
+      voice.calls=0;voice.stamps=[];
+      window.fetch=(url,...args)=>{
+        if(url==='/voice/pdf/voices')return Response.json({ja:['Curie'],en:['Curie']});
+        if(url==='/voice/pdf/say'){voice.calls++;voice.stamps.push(JSON.parse(args[0].body).pdf_window);}
+        return send(url,...args);
+      };
+      s.pathRequest=async(path,body,...args)=>{
+        if(body.pdf_speech){
+          voice.native=body.pdf_speech;
+          return {pdf_version:'c'.repeat(64),pages:2,clips:[{text:'Native.',spans:[[0,1]]}]};
+        }
+        if(!('pdf_read_link' in body))return request(path,body,...args);
+        voice.check={path,body};
+        return new Promise((resolve,reject)=>{voice.finish=r=>r.ok?resolve(r):reject(Object.assign(Error(),r));});
+      };
+      document.querySelector('.conversation-preview-markdown a').click();
+    })()""")
+    wait(f"!!{PENCIL}&&!!{PLAY}")
+    js(PENCIL + '.click()')
+    wait("document.querySelector('[data-page=\"2\"] img')?.naturalWidth===600")
+    if route == 'selection':
+        drag(2, (800, 1300), (4700, 1300))
+        wait(f"!!{READ_SELECTION}")
+    assert js('!voice.check && !voice.calls')
+    if change == 'removed':
+        note.write_text('report.pdf')
+    elif change == 'moved':
+        (tmp_path / 'attachments').mkdir()
+        pdf.rename(tmp_path / 'attachments' / pdf.name)
+        assert store.read_document_link(document, pdf.name)['location'] != preview['location']
+
+    press(js, client, READ_SELECTION if route == 'selection' else PLAY)
+    wait('!!voice.check || voice.calls>0')
+    if route == 'native':
+        assert js('voice.native') == 2
+    check = js('voice.check || null')
+    if combined:
+        assert js('voice.windows===1 && voice.probes>0')
+        assert check is not None
+    if check:
+        assert js('voice.calls') == 0
+        assert check['path'] == '/telemetry/conversation/markdown-note'
+        body = check['body']
+        assert body['document'] == 'd' * 32 and body['target'] == pdf.name and body.get('wiki', True) == (not relative)
+        assert body['pdf_read_link'] == preview['location']
+
+        async def verify():
+            async with served(store) as ask:
+                return await ask(dict(body, document=document))
+
+        status, reply = asyncio.run(verify())
+        if change == 'kept' or combined:
+            assert (status, reply) == (200, {'ok': True})
+        else:
+            reason = 'preview_changed' if change == 'moved' else 'preview_path_denied'
+            assert (status, reply) == (400, {'ok': False, 'error': reason})
+        if change == 'hide-during-check':
+            js("voice.windowState='hidden'")
+        js(f"voice.finish({json.dumps(reply)})")
+    if change == 'hide-during-check':
+        wait(f"voice.calls>0 || {STATUS}.includes('main window')")
+        assert js(f"!voice.calls && voice.audio.paused && !{HOST}.hidden && !{MARKS}.length")
+    elif change in ('kept', 'speed16'):
+        wait('voice.said.length>0')
+        if change == 'speed16':
+            wait('voice.audio.playbackRate===16')
+            assert js("voice.stamps.length>0 && voice.stamps.every(w=>w==='w'.repeat(32))")
+        if route == 'native':
+            assert js('voice.said[0]') == 'Native.'
+    else:
+        wait(f"voice.calls>0 || {STATUS}.includes('link')")
+        assert js('voice.calls') == 0
+        assert js(f"{STATUS}.includes('link') && !{HOST}.hidden && !{MARKS}.length")
+    js(SHUT + '.click()')
+
+
 INSIDE = "document.querySelector('.conversation-markdown-expand')"
 TEXT = "document.querySelector('.conversation-preview-content')"
 IN_FULL = HOST + ".matches(':popover-open')"

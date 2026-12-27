@@ -4387,7 +4387,7 @@ async def preview_markdown_note(request: web.Request) -> web.Response:
         if set(request.query)-{'mobile'} or mobile not in ([],['1']) or not isinstance(payload,dict):
             raise PreviewUnavailable('invalid_query')
         document=payload.get('document')
-        pdf_keys = set(payload) & {"pdf_page", "pdf_version", "pdf_speech", "pdf_source"}
+        pdf_keys = set(payload) & {"pdf_page", "pdf_version", "pdf_speech", "pdf_source", "pdf_read_link"}
         media_pdf = bool(pdf_keys) and "media" in payload
         if not media_pdf and (not isinstance(document,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}',document)):
             raise PreviewUnavailable('invalid_query')
@@ -4409,6 +4409,14 @@ async def preview_markdown_note(request: web.Request) -> web.Response:
                   or not isinstance(target, str) or not 0 < len(target) <= 2000
                   or type(wiki) is not bool):
                 raise PreviewUnavailable("invalid_query")
+            if "pdf_read_link" in pdf_keys:
+                expected = payload["pdf_read_link"]
+                if media_pdf or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                    raise PreviewUnavailable("invalid_query")
+                path = await asyncio.to_thread(store.linked_pdf_path, document, target, wiki=wiki)
+                if location_of(path).get("location") != expected:
+                    raise PreviewUnavailable("preview_changed")
+                return web.json_response({"ok": True}, headers=headers)
             if "pdf_source" in pdf_keys:
                 if payload["pdf_source"] is not True or not PDFJS_FILES:
                     raise PreviewUnavailable("invalid_query")
