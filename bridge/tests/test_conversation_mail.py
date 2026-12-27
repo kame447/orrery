@@ -6,6 +6,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import conversation_history as history
 from conversation_mail import received,received_queued
 from test_conversation_providers import claude,dsh,line,row,make_db
+from tools.browser_startup import throwaway_chrome_argv  # noqa: E402
 
 NOTICE='ORRERY Mail notification: message from ParentFixture [high]: Review ready. Body (complete; no inbox fetch needed): Generated full message\nSecond line.'
 PREVIEW='ORRERY Mail notification: message from ParentFixture [normal]: Short preview. Body preview: Generated excerpt ... Fetch inbox to read the rest.'
@@ -535,11 +536,12 @@ document.getElementById('out').textContent = JSON.stringify({{
 </html>"""
     html_file = tmp_path / 'mail_peer_style_check.html'
     html_file.write_text(html_doc, encoding='utf-8')
-    res = subprocess.run(
-        [chromium, '--headless=new', '--use-mock-keychain', '--password-store=basic',
-         '--disable-gpu', '--no-sandbox', '--dump-dom', html_file.as_uri()],
-        text=True, capture_output=True, timeout=20,
-    )
+    profile = tmp_path / 'chrome-mail-peer-style'
+    command = throwaway_chrome_argv(chromium, profile, '--headless=new', '--disable-gpu',
+                                    '--no-sandbox', '--dump-dom', html_file.as_uri())
+    assert '--use-mock-keychain' in command and '--password-store=basic' in command
+    assert f'--user-data-dir={profile}' in command
+    res = subprocess.run(command, text=True, capture_output=True, timeout=20)
     assert res.returncode == 0, res.stderr
     out_match = re.search(r'<pre id="out">(.*?)</pre>', res.stdout, re.S)
     assert out_match, res.stdout
