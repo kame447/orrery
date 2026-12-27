@@ -2,7 +2,7 @@
    with the cockpit because they bind to a particular live pane. */
 (function(root){
   'use strict';
-  function mount({input,button,getDestination,submit,interrupt,onHeightSettled}){
+  function mount({input,button,expandButton,resizeHandle,getDestination,submit,interrupt,onHeightSettled}){
     const host=input.closest('.promptbar'),screen=host.closest('.screen');
     const card=input.closest('.prompt-card');
     const arrow=button.querySelector('.prompt-arrow');
@@ -12,15 +12,56 @@
     const glyph={value:0,target:0,velocity:0,stiffness:520,damping:30};
     const springs=[field,glyph];
     let frame=0,last=0,stopping=false,width=0,hostHeight=0,resizing=false;
-    let lastMeasureValue=null,lastMeasureWidth=-1,maxHeight=280;
+    let lastMeasureValue=null,lastMeasureWidth=-1;
     let measureFrame=0;
     let lastHeight='',lastOverflow='',lastArrow='',lastSquare='';
+    const MIN_HEIGHT=32;
+    let maxHeight=280,autoHeight=280,manualHeight=null,drag=null;
+    const clampHeight=(value,limit=maxHeight)=>Math.max(MIN_HEIGHT,Math.min(limit,Math.round(value)));
+    function updateBounds(){
+      // Upstream's automatic cap is independent of the fork's manual expansion.
+      const automatic=Math.max(MIN_HEIGHT,Math.min(280,Math.floor(root.innerHeight*35/100)));
+      let next=automatic;
+      if(expandButton){
+        const height=screen.clientHeight;
+        if(height){
+          const viewport=root.innerWidth<=600&&root.visualViewport
+            ?Math.min(height,root.visualViewport.height-94):height;
+          const overhead=Math.max(76,Math.round(host.getBoundingClientRect().height-input.getBoundingClientRect().height));
+          next=Math.max(MIN_HEIGHT,Math.floor(viewport-overhead-130));
+        }
+      }
+      const auto=Math.min(automatic,next);
+      if(next===maxHeight&&auto===autoHeight)return false;
+      maxHeight=next;autoHeight=auto;
+      lastMeasureValue=null;
+      resizeHandle?.setAttribute('aria-valuemax',String(maxHeight));
+      return true;
+    }
+    function syncControls(){
+      if(!expandButton)return;
+      const expanded=manualHeight!==null;
+      const title=expanded?'Collapse message input':'Expand message input';
+      expandButton.setAttribute('aria-expanded',String(expanded));
+      expandButton.setAttribute('aria-label',title);
+      expandButton.title=title;
+      resizeHandle?.setAttribute('aria-valuenow',String(clampHeight(field.value)));
+    }
+    function setManualHeight(value,{immediate=false}={}){
+      manualHeight=value===null?null:clampHeight(value);
+      lastMeasureValue=null;
+      syncControls();
+      if(immediate&&manualHeight!==null){
+        field.target=field.value=manualHeight;field.velocity=0;
+        paint();trackHeight();
+      }else requestMeasure();
+    }
     const moving=()=>!document.hidden&&!reduced.matches;
     const unsettled=state=>Math.abs(state.value-state.target)>.04||Math.abs(state.velocity)>.06;
     function paint(){
-      const h=Math.min(maxHeight,Math.max(32,field.value))+'px';
-      if(h!==lastHeight){input.style.height=h;lastHeight=h;}
-      const ov=field.target===maxHeight?'auto':'hidden';
+      const h=clampHeight(field.value)+'px';
+      if(h!==lastHeight){input.style.height=h;lastHeight=h;resizeHandle?.setAttribute('aria-valuenow',String(clampHeight(field.value)));}
+      const ov=manualHeight!==null||field.target>=autoHeight?'auto':'hidden';
       if(ov!==lastOverflow){input.style.overflowY=ov;lastOverflow=ov;}
       const progress=Math.max(0,Math.min(1.15,glyph.value));
       const a=`rotate(${progress*90}deg) scale(${Math.max(0,1-progress)})`;
@@ -29,7 +70,7 @@
       if(s!==lastSquare){square.style.transform=s;lastSquare=s;}
     }
     function trackHeight(){
-      const active=moving()&&unsettled(field);
+      const active=drag!==null||moving()&&unsettled(field);
       if(active===resizing)return;
       resizing=active;
       if(!active)onHeightSettled();
@@ -60,26 +101,28 @@
     function measureHeight(){
       measureFrame=0;
       const value=input.value;
-      // Keep the cap in whole pixels, like scrollHeight, even on a height-only resize.
-      const limit=Math.max(32,Math.min(280,Math.floor(root.innerHeight*35/100)));
-      if(value===lastMeasureValue&&width===lastMeasureWidth&&limit===maxHeight)return;
-      maxHeight=limit;
+      updateBounds();
+      if(value===lastMeasureValue&&width===lastMeasureWidth)return;
       lastMeasureValue=value;
       lastMeasureWidth=width;
-      const atMinimum=field.target===32&&lastHeight==='32px';
+      if(manualHeight!==null){
+        field.target=clampHeight(manualHeight);
+        paint();animate();return;
+      }
+      const atMinimum=field.target===MIN_HEIGHT&&lastHeight==='32px';
       let height;
       if(atMinimum){
         // Hidden overflow keeps the usable width the same as at 0px.
         height=input.scrollHeight;
-        if(height<=32)return;
-      }else if(field.target===maxHeight&&lastHeight===maxHeight+'px'&&input.scrollHeight>maxHeight)return;
+        if(height<=MIN_HEIGHT)return;
+      }else if(field.target===autoHeight&&lastHeight===autoHeight+'px'&&input.scrollHeight>autoHeight)return;
       const scroll=input.scrollTop;
       if(!atMinimum){
         input.style.height='0px';
         lastHeight='0px';
         height=input.scrollHeight;
       }
-      field.target=Math.min(maxHeight,Math.max(32,height));
+      field.target=clampHeight(height,autoHeight);
       paint();
       input.scrollTop=scroll;
       animate();
@@ -111,17 +154,77 @@
       animate();
     }
     button.addEventListener('click',()=>stopping?interrupt():submit());
+    if(expandButton){
+      // One textarea, one draft. Resizing does not dispatch input, replace the
+      // DOM node, change the caret, or run any delivery code.
+      expandButton.addEventListener('mousedown',event=>{
+        if(document.activeElement===input)event.preventDefault();
+      });
+      expandButton.addEventListener('click',()=>{
+        updateBounds();
+        setManualHeight(manualHeight===null
+          ?Math.min(maxHeight,Math.max(autoHeight,screen.clientHeight*.66)):null);
+      });
+      resizeHandle?.addEventListener('pointerdown',event=>{
+        if(drag||event.button!==0)return;
+        event.preventDefault();updateBounds();
+        drag={id:event.pointerId,y:event.clientY,height:input.getBoundingClientRect().height};
+        // The handle moves as the editor grows. Listen at document level
+        // for the captured pointer, including WebViews that lose capture.
+        document.addEventListener('pointermove',moveDrag,true);
+        document.addEventListener('pointerup',endDrag,true);
+        document.addEventListener('pointercancel',endDrag,true);
+        root.addEventListener('blur',cancelDrag);
+        try{resizeHandle.setPointerCapture(event.pointerId);}catch(_){}
+        host.setAttribute('data-resizing','');
+        trackHeight();
+      });
+      function moveDrag(event){
+        if(!drag||drag.id!==event.pointerId)return;
+        setManualHeight(drag.height+drag.y-event.clientY,{immediate:true});
+      }
+      function cancelDrag(){
+        if(!drag)return;
+        const id=drag.id;
+        drag=null;host.removeAttribute('data-resizing');
+        document.removeEventListener('pointermove',moveDrag,true);
+        document.removeEventListener('pointerup',endDrag,true);
+        document.removeEventListener('pointercancel',endDrag,true);
+        root.removeEventListener('blur',cancelDrag);
+        try{if(resizeHandle.hasPointerCapture(id))resizeHandle.releasePointerCapture(id);}catch(_){}
+        trackHeight();
+      }
+      function endDrag(event){
+        if(drag&&drag.id===event.pointerId)cancelDrag();
+      }
+      resizeHandle?.addEventListener('keydown',event=>{
+        if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+        event.preventDefault();updateBounds();
+        const current=input.getBoundingClientRect().height;
+        setManualHeight(event.key==='Home'?MIN_HEIGHT:event.key==='End'?maxHeight:
+          current+(event.key==='ArrowUp'?28:-28));
+      });
+      updateBounds();syncControls();
+      root.visualViewport?.addEventListener('resize',()=>{
+        if(updateBounds())requestMeasure();
+      });
+    }
+    root.addEventListener('resize',()=>{if(updateBounds())requestMeasure();});
     reduced.addEventListener('change',animate);
     document.addEventListener('visibilitychange',animate);
-    new ResizeObserver(()=>{
+    const observer=new ResizeObserver(()=>{
       const height=Math.ceil(host.getBoundingClientRect().height);
       const next=card.clientWidth;
       if(height&&height!==hostHeight){
         hostHeight=height;
         screen.style.setProperty('--prompt-height',height+'px');
+        if(!resizing)onHeightSettled();
       }
-      if(next!==width){width=next;refresh();}
-    }).observe(host,{box:"border-box"});
+      const changed=updateBounds();
+      if(next!==width||changed){width=next;refresh();}
+    });
+    observer.observe(host,{box:"border-box"});
+    if(expandButton)observer.observe(screen,{box:"border-box"});
     refresh();snap();
     return {refresh,requestMeasure,get resizing(){return resizing;}};
   }

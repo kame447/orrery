@@ -1407,9 +1407,18 @@ addEventListener('error',function(event){
     border:1px solid var(--hair)}
   html[data-color-theme="light"] .prompt-ava-ini{background:var(--panel-2)}
   .prompt-ava-ini[hidden]{display:none}
-  #promptInput{display:block;resize:none;width:100%;height:32px;overflow:auto;
+  #promptInput{display:block;resize:none;flex:none;width:100%;height:32px;overflow:auto;
     border:0;border-radius:4px;background:transparent;color:var(--ink);padding:0 1px;
     font:15px/28px var(--rail-sans);outline:none}
+  .prompt-resize-handle{position:absolute;z-index:1;top:0;left:50%;transform:translateX(-50%);
+    display:grid;place-items:center;width:72px;height:14px;cursor:ns-resize;touch-action:none;outline:none}
+  .prompt-resize-handle::after{content:"";width:34px;height:3px;border-radius:2px;background:var(--prompt-strong)}
+  .prompt-resize-handle:is(:hover,:focus-visible)::after,.promptbar[data-resizing] .prompt-resize-handle::after{background:var(--amber)}
+  .prompt-resize-handle:focus-visible{outline:1px solid var(--amber);border-radius:4px}
+  #promptExpand{flex:none;margin-right:1px}
+  #promptExpand .prompt-collapse-icon,#promptExpand[aria-expanded="true"] .prompt-expand-icon{display:none}
+  #promptExpand[aria-expanded="true"] .prompt-collapse-icon{display:block}
+  #promptExpand[aria-expanded="true"]{color:var(--amber)}
   #promptInput::placeholder{color:var(--ink-dim);opacity:1}
   .screen:has(.conversation-panel:not([hidden]) .conversation-submission[data-state="sending"])
     .promptbar.reader-send-pending #promptInput{opacity:0}
@@ -1424,6 +1433,9 @@ addEventListener('error',function(event){
   .prompt-footer:has(#voiceDock:not([hidden])) #voiceStart{display:none}
   .prompt-footer:has(#voiceDock[data-folded]) .prompt-send-actions:not(:has(#promptSend[data-ready])){display:none}
   @container(min-width:611px){
+    /* The hidden actions also hold the expand button. Keep its room (button, margin
+       and gap) so Stop stays where it is. In two rows Stop is on the other row. */
+    .prompt-footer:has(#voiceDock[data-folded]):has(#promptExpand.oc-btn:not([hidden])):not(:has(#promptSend[data-ready])) #voiceFold{margin-left:30px}
     #voiceDock:not([hidden]):has(#voiceSession:not([hidden])) + .prompt-send-actions{margin-left:0}
   }
   @media(prefers-reduced-motion:no-preference){
@@ -2552,6 +2564,10 @@ addEventListener('error',function(event){
         <div class="promptbar">
           <div class="prompt-card">
             <div class="prompt-reading" id="promptReading" role="status">This conversation is read only</div>
+            <div class="prompt-resize-handle" id="promptResizeHandle" role="separator" tabindex="0"
+                 aria-label="Resize message input" aria-orientation="horizontal" aria-controls="promptInput"
+                 aria-valuemin="32" aria-valuemax="224" aria-valuenow="32"
+                 title="Drag to resize message input, or use the Up and Down arrow keys"></div>
             <textarea id="promptInput" rows="1" placeholder="Write a message" aria-label="Message draft" title="Enter to send. Shift+Enter for a new line. Up for history. / for skills. @ for recipients. Esc to stop."></textarea>
             <ul class="prompt-attachments" id="promptFiles" aria-label="Attachments" hidden></ul>
             <div class="prompt-footer">
@@ -2625,6 +2641,11 @@ addEventListener('error',function(event){
                 </div>
               </div>
               <div class="prompt-send-actions">
+                <button class="oc-btn oc-btn--quiet oc-btn--s" id="promptExpand" type="button"
+                        title="Expand message input" aria-label="Expand message input" aria-expanded="false" aria-controls="promptInput">
+                  <svg class="oc-icon prompt-expand-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <svg class="oc-icon prompt-collapse-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4V4m12 4h-4V4M8 20v-4H4m12 4v-4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
                 <button class="oc-btn oc-btn--l" id="promptSendOptions" type="button"
                         title="Send options" aria-label="Send options" aria-expanded="false" aria-controls="promptSendMenu" hidden>
                   <span class="prompt-send-chevron" aria-hidden="true"></span>
@@ -20964,6 +20985,7 @@ const modelSwitch=OrreryModelSwitch.mount({
 });
 const promptCard=OrreryPromptComposer.mount({
   input:promptInput,button:promptSendBtn,
+  expandButton:document.getElementById('promptExpand'),resizeHandle:document.getElementById('promptResizeHandle'),
   getDestination:()=>{
     const pane=panes.get(activeId);
     const remote=activeRemoteTab();
