@@ -34,7 +34,7 @@
       // Without a pin the conversation gains no row or hidden buttons. A row in
       // place never moves, because one of its buttons may hold the focus.
       if(!saved)bar.remove();else if(!bar.parentNode)scroll.before(bar);
-      label.textContent=show.dataset.demoPathValue=saved?.label||'';
+      label.textContent=show.dataset.demoPathValue=reason.dataset.demoPathValue=saved?.label||'';
       show.title=saved?'Open '+saved.label:'Open pinned file';show.setAttribute('aria-label',show.title);
       if(!action?.control)return;
       const pressed=same(action.pin,saved),control=action.control;
@@ -130,7 +130,7 @@
     function choose(pin){
       const choice=document.createElement('button');
       choice.type='button';choice.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
-      choice.dataset.demoPath='';choice.textContent=choice.title=pin.label;
+      choice.dataset.demoPath='';choice.textContent=choice.title=choice.dataset.demoPathValue=pin.label;
       choice.addEventListener('click',()=>{if(save(pin))void reopen('PDF pinned.');});
       return choice;
     }

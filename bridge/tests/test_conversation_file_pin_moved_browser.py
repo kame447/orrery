@@ -173,6 +173,21 @@ def test_a_search_that_ends_in_another_conversation_opens_nothing(gone):
     assert js(STORED) == before
 
 
+def test_hiding_locations_also_hides_the_offered_and_the_new_name(gone):
+    js, wait = gone
+    js("""localStorage.setItem('orrery.demo-mode.v1','1');localStorage.setItem('orrery.demo-mask-locations.v1','1');
+        const real=window.fetch;window.fetch=(url,options)=>url==='/telemetry/identity'
+          ?Promise.resolve(Response.json({hosts:['fixture-host']})):real(url,options);
+        document.head.append(Object.assign(document.createElement('script'),{src:'demo_mode.js'}));""")
+    wait('OrreryDemo.on&&OrreryDemo.known')
+    js(f"show(3,'Final.pdf','{'7' * 64}')")
+    js.press(OPEN)
+    wait(f"document.querySelector('{CHOICE}')?.title==='[path]'")
+    js("files.folder={state:'found',ref:'z'.repeat(32),label:'Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)}")
+    js.press(OPEN)
+    wait(STATUS + "==='The pinned PDF is now named [path].'")
+
+
 @pytest.fixture
 def note_reader(pdf_reader):
     """The message has two notes; the second one links to the PDF."""
