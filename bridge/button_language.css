@@ -64,7 +64,7 @@
 .oc-btn--text{font-size:11px;letter-spacing:.02em;text-transform:none;white-space:nowrap}
 .usage-pill{min-height:var(--oc-btn-m);height:var(--oc-btn-m);padding:0 5px;gap:13px}
 .oc-btn:hover{color:var(--ink);background:var(--oc-hover)}
-.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))}
+.oc-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--theme-focus-ring,var(--amber))!important}
 .oc-btn:disabled{opacity:.42;cursor:default}
 .oc-btn:active{transform:var(--oc-press-transform)}
 .oc-btn[aria-pressed="true"]{background:var(--oc-selected);border-color:transparent;color:var(--amber)}

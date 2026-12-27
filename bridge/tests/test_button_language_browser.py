@@ -234,3 +234,29 @@ def test_quiet_keys_stay_flat_and_selected_keys_get_the_amber_wash_in_both_theme
         assert selected['border'] == transparent, (theme, selected)
         numbers = [int(value) for value in re.findall(r'\d+', selected['background'])[:3]]
         assert numbers[0] > numbers[1] > numbers[2], (theme, selected)  # warm amber, not grey
+
+
+@pytest.mark.parametrize('theme', ['dark', 'light'])
+@pytest.mark.parametrize('pressed', [False, True])
+def test_standalone_reader_key_retains_keyboard_focus_ring(page, theme, pressed):
+    client, evaluate, _ = page
+    state = evaluate("""(() => {
+      const root=document.documentElement;
+      root.dataset.colorTheme=%s;
+      root.style.setProperty('--theme-focus-ring','#ff00ff');
+      const button=document.getElementById('conversationToggle').cloneNode(true);
+      button.id='standaloneExpand';button.setAttribute('aria-pressed',%s);
+      document.body.append(button);
+      button.style.transition='none';
+      return {ringBefore:getComputedStyle(button).boxShadow};
+    })()""" % (json.dumps(theme), json.dumps(str(pressed).lower())))
+    client.call('Input.dispatchKeyEvent', type='keyDown', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+    client.call('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab', windowsVirtualKeyCode=9)
+    state = evaluate("""(() => {
+      const button=document.getElementById('standaloneExpand');
+      button.focus();
+      const s=getComputedStyle(button);
+      return {focus:button.matches(':focus-visible'),shadow:s.boxShadow,outline:s.outlineStyle};
+    })()""")
+    assert state['focus'], state
+    assert 'rgb(255, 0, 255)' in state['shadow'], state
