@@ -162,13 +162,13 @@ every frame before copying a file.
 
 ## Voice and similar work
 
-Use `--group voice` with `--guide-board` for three files in
+Use `--group voice` with `--guide-board` for two files in
 `cockpit/docs/images/guides/`. Install `ffmpeg` and `gifsicle` first.
 `--voice-scene` captures one part.
 
 | `--voice-scene` | Files |
 | --- | --- |
-| `stills` | `voice-options.png`, `scientist-voices.png` |
+| `stills` | `voice-options.png` |
 | `similarity` | `mini-similarity.gif` |
 
 The page is the real cockpit. The microphone, the sound, the speech service, the

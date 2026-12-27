@@ -197,21 +197,19 @@ class Pages:
         return _answer({"clips": await asyncio.to_thread(clips, text, runs)})
 
     async def voices(self, request):
+        """A phone asks which voices it may offer besides the default one: none."""
         await self._payload(request)
-        import voice_scientists as voices
-        return _answer(await asyncio.to_thread(lambda: {"ja": voices.names(), "en": voices.english.names()}))
+        return _answer({"ja": [], "en": []})
 
     async def say(self, request):
         data = await self._payload(request)
-        text, voice = data.get("text"), data.get("voice", "")
-        if not isinstance(voice, str) or voice and not re.fullmatch("[A-Za-z]{2,32}", voice):
-            return _answer({"error": "invalid_voice"}, 400)
+        text = data.get("text")
         if (not isinstance(text, str) or len(text) > TEXT_MAX or not any(char.isalnum() for char in text)
                 or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text)):
             return _answer({"error": "invalid_text"}, 400)
         if self._talking():
             return _answer({"error": "voice_in_use"}, 409)
-        task = asyncio.create_task(self._make(text, "Preston+" + voice if voice else "Preston"))
+        task = asyncio.create_task(self._make(text))
         try:
             while not (await asyncio.wait({task}, timeout=0.25))[0]:
                 if self._gone(request) or self._talking():
@@ -227,7 +225,7 @@ class Pages:
             return _answer({"error": "speech_missing"}, 409)
         return web.Response(body=audio, content_type="audio/wav", headers={"Cache-Control": "no-store"})
 
-    async def _make(self, text, key):
+    async def _make(self, text):
         import voice_profiles as cache
         import voice_tts
         async with self._making:
@@ -237,7 +235,7 @@ class Pages:
             if self._snapshot is None:
                 return None
             with tempfile.TemporaryDirectory(prefix="voice-") as cwd:
-                return await voice_tts.synthesize(cache.ROOT, cwd, self._snapshot, text, key)
+                return await voice_tts.synthesize(cache.ROOT, cwd, self._snapshot, text)
 
     async def watch(self, request):
         """Why reading has to pause: a conversation began, or the sound goes elsewhere than `now`.

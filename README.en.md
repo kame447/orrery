@@ -30,7 +30,7 @@ Claude Code, Codex, dsh, Hermes or Antigravity can each run as a top-level orche
   <em>90-second overview (Japanese, with visual diagrams): see how workflows change when AI agents talk directly to each other—across PCs, from a phone, and with desktop stickers you can answer on the spot or when you return.</em>
 </p>
 
-<p align="center">Watch the introduction videos, including the 50 scientist voices, in the <a href="https://gyroid-eth.github.io/orrery/?lang=en">video gallery</a>.</p>
+<p align="center">Watch the introduction videos in the <a href="https://gyroid-eth.github.io/orrery/?lang=en">video gallery</a>.</p>
 
 ---
 
@@ -82,7 +82,7 @@ Click any image to open it full size.
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/guides/voice-converse.en.gif"><img src="docs/images/guides/voice-converse.en.gif" alt="Call an agent from a phone, speak over its reply to interrupt it, and hang up. Then talk with it in Converse on a computer (waits are shortened)"></a><br>
-      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Choose Converse from the microphone settings. Speech recognition and synthesis run on your computer by default. Interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off. The 50 scientist voices speak Japanese and English.
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Choose Converse from the microphone settings. Speech recognition and synthesis run on your computer by default. Interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.en.gif"><img src="docs/images/guides/switch-model.en.gif" alt="Choose another provider from the model name above the conversation, check the Next line above the composer and send; the new model’s reply continues below the earlier conversation"></a><br>
@@ -268,7 +268,6 @@ See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/m
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, press `Esc` to interrupt).
 - **Japanese and English speech** runs locally by default. Japanese is recognized with Kanaria (ORRERY asks once before the ~350 MB download the first time you speak Japanese) and English with Whisper. Playback uses chibi-tts for Japanese and Phonon for English. Switch Japanese recognition back to Whisper in Settings → Voice. Selecting another Voice machine sends microphone audio and original reply text to that computer.
 - **Talk to the agent in view**: Converse follows the center pane, and reads replies from other panes in order, each after the agent’s name.
-- **50 scientist voices (optional, Japanese & English)**: Agents with names such as `BoldDarwin` each speak in their own invented synthetic voice in Japanese and English (downloaded per language; [how to turn them on](docs/en/voice.md#use-the-scientist-voices-optional)).
 - **Call an agent from your phone**: With recognition and playback set up in cockpit, Dictation and the phone-call **Converse** (`Call`) work from Reader on a phone or iPad. You can send text and images during a call. In the [Android app](docs/en/android.md), the conversation continues with the screen off.
 - **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
 - **A composer that stays out of the way**: While in Converse mode, the composer folds down cleanly and expands the moment you start typing or attach files. Reader hides raw voice tags and marks spoken turns with a subtle microphone badge.

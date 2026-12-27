@@ -871,7 +871,6 @@
         if(own.stopped){begin(own.stopped);return;}
         const state=own.player.state();
         // The heading starts at the beginning even if the last run began partway through.
-        if(own.newVoice){begin({page:1,at:0},{fresh:true});return;}
         if(state.ended&&(fromStart||!state.first)){goTo({page:1,at:0});return;}
         own.player.setPaused(false);keepWatch();
       }
@@ -936,28 +935,19 @@
       follow.hidden=true;
       const shut=key('conversation-pdf-player-close','speechStop','Close reading',()=>{close();(play||body).focus({preventScroll:true});});
       const status=create('div','conversation-pdf-player-status');status.setAttribute('role','status');
-      const controls=voice.controls(bar,{restart:()=>goTo({page:1,at:0},true),change:async name=>{
-        const own=session;if(!own)return;
-        const turn=moving();
-        own.voice=name;own.newVoice=true;
-        if(own.player.state().ended||own.stopped)return;
-        if(!own.player.state().paused)await free();
-        if(session!==own||own.turn!==turn)return;
-        const state=own.player.state(),clip=state.clip||state.heard;
-        if(!state.ended)begin(clip?{page:clip.page,at:clip.from}:own.start,{fresh:true,hold:state.paused});
-      }});
+      const {first}=voice.controls(bar,{restart:()=>goTo({page:1,at:0},true)});
       const more=key('reading-more','speechMore','More playback controls',null);
       const menu=create('div','reading-menu reading-actions'),row=create('div','reading-steps');
       menu.popover='auto';menu.setAttribute('role','group');menu.setAttribute('aria-label','Playback controls');
       more.popoverTargetElement=menu;toggle.popoverTargetAction='show';
       menu.onbeforetoggle=e=>{toggle.popoverTargetElement=e.newState==='open'?menu:null;};
-      row.append(controls.first,previous,back,forward,next,shut);
+      row.append(first,previous,back,forward,next,shut);
       const settings=create('div','reading-rate');
       settings.append(rate,key('','close','Close controls',()=>menu.hidePopover()));
       menu.append(seek,row,settings);
       const margins=shownPdf&&voice.marginSwitch?.(menu);
-      bar.append(controls.voice,toggle,more,follow,status,controls.menu,menu);
-      const layout=readingLayout(body,bar,status,[controls.menu,menu],()=>{
+      bar.append(toggle,more,follow,status,menu);
+      const layout=readingLayout(body,bar,status,[menu],()=>{
         if(session?.follow&&session.marked)picker()?.mark(session.marked,true);
       });
       // The page view closes on Escape elsewhere; keys here stay with the bar.
@@ -984,7 +974,7 @@
       function paint(){
         const own=session;if(!own)return;
         const state=own.player.state(),clip=state.clip;
-        own.book?.update(state);controls.update(clip);
+        own.book?.update(state);
         if(!state.paused&&!own.stopped&&listening()){hold('conversation');return;}
         if(state.paused){own.watching?.abort();own.watching=null;}
         const held=state.paused||Boolean(own.stopped);
@@ -1047,7 +1037,7 @@
           if(!live())return;
           const before=own.player.state().buffered.length;
           const {status,pages,missed}=await voice.read({source,note,version:()=>picker()?.version(),start,signal:abort.signal,player:own.player,
-            voice:own.voice,book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
+            book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
             viewer:picker(),
             onPreparing:info=>{if(live()){own.target=info.page;own.pages=info.pages??own.pages;paint();}}});
           if(!live())return;
@@ -1097,7 +1087,6 @@
         const own=session;if(!own)return;
         if(own.stopped){own.player=createPlayer();own.stopped=null;}
         own.message='';own.continuing=false;own.follow=true;own.target=start.page;
-        if(own.newVoice){options={...options,fresh:true};own.newVoice=false;}
         own.start=start;own.offline=false;
         own.player.newRun(options);produce(start);keepWatch();paint();
       }
@@ -1106,7 +1095,7 @@
         const own=session,turn=moving();
         if((restart||own.held)&&!await free()||session!==own||own.turn!==turn)return;
         session.follow=true;session.marked=null;session.message='';
-        if(start.at!==undefined&&!session.stopped&&!own.newVoice&&session.player.jump(start.page,start.at)){keepWatch();paint();return;}
+        if(start.at!==undefined&&!session.stopped&&session.player.jump(start.page,start.at)){keepWatch();paint();return;}
         begin(start);
       }
       // Before the first sentence made: start again further up the page.
@@ -1162,7 +1151,6 @@
         // The player is made inside the click so that the browser lets it sound.
         session={viewer,button,passage,player:createPlayer(),lengths:new Map(),follow:true,target:from.page,pages:0,missed:false,message:'',held:'',turn:0};
         if(margins)margins.hidden=!!viewer;
-        session.voice=controls.open();
         if(!button)session.book=voice.bookmark();
         reading={owner:play?host:scroll,stop};
         if(!bar.isConnected)body.after(bar);
