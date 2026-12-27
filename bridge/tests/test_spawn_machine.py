@@ -658,6 +658,112 @@ def test_remote_choices_leave_the_local_form_unchanged(tour_browser):
     assert result['localSelection']['provider'] == 'claude' and result['localSelection']['tools'] is not None
 
 
+def test_remote_picker_shares_provider_tabs_search_and_overflow_without_changing_launch_index(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate(r'''(async()=>{
+      const route=(id)=>({id,key:id,label:id,default:true,efforts:['low','high'],default_effort:'high'});
+      const item=(provider,model,extra={})=>({provider,provider_label:provider,model,
+        harnesses:[route(provider==='claude'?'claude-code':provider==='codex'?'codex':'hermes')],...extra});
+      const models=[
+        item('claude','claude-opus-5-5',{default:true}),
+        item('codex','gpt-6.3-astra'),
+        item('claude','claude-opus-5'),
+        ...Array.from({length:7},(_,i)=>item('codex','gpt-fixture-'+i)),
+        item('gemini','gemini-fixture',{harnesses:[route('antigravity')]}),
+        item('strata-a','same-local',{locality:'local',url_index:0}),
+        item('strata-b','same-local',{locality:'local',url_index:1}),
+      ];
+      const catalog={catalog:'e'.repeat(32),configurable:true,launch_choices:1,models,
+        directories:[{path:'/remote/work',label:'work'}]};
+      const localCatalog={providers:[{id:'claude',label:'Claude',models:[{id:'local-only',default:true,
+        harnesses:[{id:'claude-code',available:true,default:true}]}]}],
+        naming:{scientists:['Tesla'],adjectives:['Bold'],taken:[]},dirs:[{path:'/local/work',label:'work'}]};
+      peerLatestSnapshot={configured:true,machines:[
+        {id:'inst-a',name:'Alpha',slug:'alpha',isLocal:true,shareable:true},
+        {id:'inst-b',name:'Beta',slug:'beta',peer_label:'beta',isLocal:false,shareable:true,connection:{state:'connected'}}],
+        agents:[],messages:[]};
+      peerSnapshotConfigState='configured';
+      const posts=[],reply=data=>({ok:true,status:200,json:async()=>data});
+      window.fetch=async(url,options={})=>{
+        if(url==='/telemetry/spawn-catalog')return reply(localCatalog);
+        if(url.startsWith('/telemetry/fs/dirs'))return reply({path:'/local/work',home:'/home/u',dirs:[]});
+        if(url==='/telemetry/peer-relay/beta/view/spawn'){
+          if(options.method==='POST'){posts.push(JSON.parse(options.body));return reply({state:'ready',name:'RemoteCurie'});}
+          return reply(catalog);
+        }
+        throw Error('unexpected '+url);
+      };
+      openRemoteAgentTab=()=>{};
+      openSpawnModal();await new Promise(r=>setTimeout(r,150));
+      chooseSpawnMachine('beta');await new Promise(r=>setTimeout(r,150));
+      spawnModelButton.click();
+      const tab=id=>providerTabs.querySelector('button[data-family="'+id+'"]');
+      const names=()=>[...modelChoices.querySelectorAll('.model-choice-name')].map(el=>el.textContent);
+      const selected=()=>providerTabs.querySelector('[aria-pressed=true]')?.dataset.family;
+      const first={family:selected(),families:[...providerTabs.querySelectorAll('button:enabled')].map(el=>el.dataset.family),
+        fold:modelChoices.querySelector('summary')?.textContent,foldOpen:modelChoices.querySelector('details')?.open,
+        icon:!spawnModelMark.hidden};
+      tab('codex').click();
+      const codex={family:selected(),search:!spawnModelSearch.hidden,names:names()};
+      spawnModelSearch.value='fixture-6';spawnModelSearch.dispatchEvent(new Event('input'));
+      const search=names();
+      modelChoices.querySelector('input').click();
+      const codexIndex=spawnRemoteModel;
+      tab('local').click();
+      const local={family:selected(),search:!spawnModelSearch.hidden,names:names(),
+        notes:[...modelChoices.querySelectorAll('.model-choice-note')].map(el=>el.textContent)};
+      const second=[...modelChoices.querySelectorAll('input')][1];second.click();
+      const chosen=spawnRemoteModel;
+      spawnTask.value='fixture task';spawnTask.dispatchEvent(new Event('input'));
+      await submitSpawn(new Event('submit',{cancelable:true}));
+      return {first,codex,search,codexIndex,local,chosen,posted:posts[0]};
+    })()''')
+    assert result['first'] == {
+        'family': 'claude', 'families': ['claude', 'codex', 'gemini', 'local'],
+        'fold': 'More models (1)', 'foldOpen': False, 'icon': True,
+    }
+    assert result['codex']['family'] == 'codex'
+    assert result['codex']['search'] is True
+    assert len(result['codex']['names']) == 8
+    assert result['search'] == ['gpt-fixture-6']
+    assert result['codexIndex'] == 9
+    assert result['local']['family'] == 'local'
+    assert result['local']['search'] is True
+    assert result['local']['names'] == ['same-local', 'same-local']
+    assert result['local']['notes'] == ['strata-a · URL 1', 'strata-b · URL 2']
+    assert result['chosen'] == 12
+    assert result['posted']['model'] == 12
+    assert result['posted']['harness'] == 'hermes'
+
+
+def test_returning_from_a_peer_restores_the_local_filter_without_browser_history(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
+      // The current form still exists when viewer history is unavailable.
+      spawnViewerStorage=null;
+      localCatalog.providers=[{id:'workshop',label:'Workshop',locality:'local',dynamic_models:true,
+        models:['juniper','sable'].map((id,index)=>({id,display_name:id,url_index:index,
+          url_key:(index?'b':'a').repeat(64),harnesses:[{id:'dsh',available:true,default:true}]}))}];
+      openSpawnModal();await wait(200);
+      const filter=term=>{spawnModelSearch.value=term;spawnModelSearch.dispatchEvent(new Event('input'));};
+      const local=()=>[spawnModelSearch.value,[...modelChoices.querySelectorAll('input')].map(i=>i.value),
+        selProvider,selModel,selUrlIndex];
+      spawnModelButton.click();
+      filter('sabl');modelChoices.querySelector('input[value=sable]').click();
+      const before=local();
+      await chooseMachine('beta');
+      const away=spawnModelSearch.value;
+      await chooseMachine('');
+      spawnModelButton.click();
+      return {before,away,back:local(),posts:state.posts};
+    })()''')
+    expected = ['sabl', ['sable'], 'workshop', 'sable', 1]
+    assert result['before'] == expected
+    assert result['away'] == ''
+    assert result['back'] == expected
+    assert result['posts'] == []
+
+
 def test_remote_tool_choices_stay_on_one_machine(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{

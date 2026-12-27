@@ -5,7 +5,7 @@
   const UNDO='<svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
   const ALERT='<svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>';
   const LOSS={no_approval:'No approval prompts',no_sandbox:'No sandbox'},RELOADED='oc-switch-reloaded';
-  const doing=(agent,...states)=>agent?.running===true&&states.includes(agent.act_state);
+  const doing=(agent,...states)=>agent?.running===true&&!limited(agent)&&states.includes(agent.act_state);
   const working=agent=>doing(agent,'work','ask','question'),asking=agent=>doing(agent,'ask','question');
   const limited=agent=>agent?.running===true&&agent.stall_reason_code==='usage_limit';
   const clock=since=>{const seconds=Math.floor((Date.now()-since)/1000);return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');};

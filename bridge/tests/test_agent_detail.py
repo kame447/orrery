@@ -412,11 +412,12 @@ def test_pending_effort_survives_stale_roster_for_same_launch():
   const snapshot=[state.requested,state.value,state.source];
   await choose('high');
   now+=3000;
-  console.log(JSON.stringify({calls,snapshot,expired:roster().requested}));
+  console.log(JSON.stringify({calls,snapshot,expired:roster().requested,toast:toasts[0]}));
 """)
     assert result["calls"] == ["high"]
     assert result["snapshot"] == ["high", "high", "pending"]
     assert result["expired"] == "medium"
+    assert result["toast"] == "A: effort change requested (high). Not yet confirmed."
 
 
 def test_pending_effort_accepts_confirmation_other_changes_and_new_launch():
@@ -749,3 +750,179 @@ def test_native_approval_uses_launch_labels_and_requires_verified_live_controls(
         for mode, label in [("local", "Local terminal"), ("inherit", "Follows profile")]:
             card = render(dict(agent, harness_kind="hermes", approval_mode=mode), api=83, mini=mini)
             assert label in card and "limits are not verified" in card and "data-native-approval" not in card
+
+
+def test_effort_stale_refresh_and_rate_limit():
+    # Telemetry accepts an effort change only for a launch it can name.
+    helper = COMMIT_HELPER.split("async function postBulkAgentAction")[0]
+    script = helper.replace("effort_live:true}", "effort_live:true,session_action_revision:'first'}") + """
+const OrreryDemo={mask:x=>x};
+const messages=[];
+function showToast(msg){messages.push(msg);}
+function syncEffortViews(){}
+let now=10000;
+const performance={now:()=>now};
+let limited=false,retryAfter='5';
+async function fetch(url,options){
+  const value=JSON.parse(options.body).value;
+  calls.push(value);
+  return {ok:!limited,status:limited?429:200,headers:{get:()=>retryAfter},
+    json:async()=>limited?{error:'Too Many Requests'}:{ok:true,pending:true,value}};
+}
+"""
+    for name in ("postBulkAgentAction","effortInfoOf","effortController","effortExpected","commitEffort"):
+        start = SOURCE.index("function "+name+"(")
+        script += SOURCE[SOURCE.rfind("\n",0,start):SOURCE.index("\n}",start)+2]+"\n"
+    script += """
+(async()=>{
+  const row=currentAgentNamed();
+  const unknown={...row,effort:null,effort_source:'unknown'};
+  const initial=effortController(unknown);
+  limited=true;
+  initial.value=null;
+  await commitEffort('A',null);
+  const refused=initial.value===undefined;
+  initial.value=null;
+  await commitEffort('A',null);
+  const throttled=initial.value===undefined;
+  now+=5100;
+  limited=false;
+  await commitEffort('A',null);
+  now+=17000;
+  effortController(unknown);
+  await commitEffort('A',null);
+  const reset={refused,throttled,calls,unobserved:initial.value===undefined};
+  calls=[];
+  effortController({...unknown,effort_source:'default'});
+  const state=effortController(row);
+  await commitEffort('A','high');
+  now+=17000;
+  effortController(row);
+  await commitEffort('A','high');
+  const afterRefresh=calls.length;
+  limited=true;
+  await commitEffort('A','low');
+  const rollback=state.value;
+  await commitEffort('A','low');
+  const afterRetry=calls.length;
+  now+=5100;
+  limited=false;
+  await commitEffort('A','low');
+  effortController({...row,effort:'low'});
+  await commitEffort('A','medium');
+  now+=21000;
+  const expired=effortController({...row,effort:'low'}).requested;
+  await commitEffort('A','high');
+  const relaunched=effortController({...row,effort:'low',session_action_revision:'next'}).requested;
+  const sent=calls.slice();
+  limited=true;retryAfter='invalid';
+  await commitEffort('A','high');
+  const unreadable=messages.at(-1);
+  await commitEffort('A','high');
+  const resent=calls.length-sent.length;
+  console.log(JSON.stringify({reset,afterRefresh,rollback,afterRetry,calls:sent,messages,expired,relaunched,unreadable,resent}));
+})();
+"""
+    result = json.loads(subprocess.run(["node","-e",script],check=True,capture_output=True,
+                                       text=True,timeout=10).stdout)
+    assert result["reset"] == dict(refused=True, throttled=True, calls=[None, None], unobserved=False), result
+    assert result["afterRefresh"] == 1, result
+    assert result["rollback"] == "high"
+    assert result["afterRetry"] == 2
+    assert result["calls"] == ["high","low","low","medium","high"]
+    assert result["expired"] == result["relaunched"] == "low"
+    assert any("Too Many Requests" in msg and "5s" in msg for msg in result["messages"])
+    assert (result["unreadable"], result["resent"]) == ("Too Many Requests", 2)
+
+
+def test_effort_card_distinguishes_unobserved_from_an_explicit_default():
+    slider = Path(__file__).resolve().parents[1] / "effort_slider.js"
+    info = "function effortInfoOf(" + SOURCE.split("function effortInfoOf(", 1)[1].split(
+        "\nfunction ", 1)[0]
+    mock_dom = r"""
+globalThis.window = globalThis;
+function node(tag) {
+  return {tag, children:[], attributes:{}, handlers:{}, style:{setProperty(){}},
+    classList:{toggle(){}}, setAttribute(k,v){this.attributes[k]=v},getAttribute(k){return this.attributes[k]??null},
+    append(...items){this.children.push(...items)}, replaceChildren(){this.children=[]},
+    hasAttribute(k){return Object.hasOwn(this.attributes,k)},focus(){},
+    addEventListener(type,fn){this.handlers[type]=fn},click(){if(!this.disabled)this.handlers.click?.()}};
+}
+globalThis.document = {createElement:node};
+function descendants(parent){return [parent,...parent.children.flatMap(descendants)];}
+"""
+    probe = r"""
+function label(source, effort, useCard = true, live = true) {
+  const host = node('div');
+  const data = {efforts:['low','high'], effort, effort_source:source, effort_default:'low', effort_live:live};
+  const options = useCard ? effortInfoOf(data) : {levels:data.efforts, value:effort, fallback:'low'};
+  const events=[];
+  EffortSlider.mount(host, {...options, unobserved:options.value===undefined, compact:true, disabled:!live,
+    onChange:value=>events.push(['change',value]),onCommit:value=>events.push(['commit',value])});
+  const control = descendants(host).find(x=>x.tag==='input');
+  const word = descendants(host).find(x=>x.className==='effort-compact-word');
+  const reset=descendants(host).find(x=>x.className==='effort-reset');
+  const rendered=[word.textContent,control.attributes['aria-valuetext'],reset.disabled];
+  if(effort===null)reset.click();
+  return [...rendered,events];
+}
+process.stdout.write(JSON.stringify([
+  label(undefined,null), label('config',null), label('default',null),
+  label('pending',null), label('applied',null), label('observed','high'),
+  label(undefined,null,false),label(undefined,null,true,false),
+]));
+"""
+    script = mock_dom + slider.read_text(encoding="utf-8") + "\n" + info + "\n" + probe
+    output = subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                            text=True, timeout=10).stdout
+    assert json.loads(output) == [
+        ["unknown", "Not observed", False, [["change", None], ["commit", None]]],
+        ["unknown", "Not observed", False, [["change", None], ["commit", None]]],
+        ["default", "Default (low)", True, []], ["default", "Default (low)", True, []],
+        ["default", "Default (low)", True, []], ["high", "high", False, []],
+        ["default", "Default (low)", True, []], ["unknown", "Not observed", True, []],
+    ]
+
+
+def test_effort_unknown_reset_requires_confirmation_but_dedupes_known_or_queued_default():
+    handlers = "\n".join(
+        marker + SOURCE.split(marker, 1)[1].split("\nfunction ", 1)[0]
+        for marker in ("function effortController(", "async function commitEffort(")
+    )
+    script = r"""
+const effortControllers=new Map(),effortBusy=new Set();
+const currentAgentNamed=name=>({name});
+const effortInfoOf=a=>({value:a.unknown?undefined:null,live:true,source:a.unknown?'unknown':'default'});
+const Ore={mask:x=>x},OrreryDemo=Ore, syncEffortViews=()=>{},showToast=()=>{};
+const permissionApi=99,effortChangeAvailable=async()=>true,effortExpected=()=>({});
+let calls=0,mode='ok';
+async function postBulkAgentAction(_path, request){
+  if(request.action!=='effort'||request.value!==null)throw Error('unexpected request');
+  calls++;
+  if(mode==='reject')throw Error('denied');
+  return {value:null,pending:mode==='pending'};
+}
+""" + handlers + r"""
+(async()=>{
+  const out=[];
+  for(const [name,unknown,result] of [['known',false,'ok'],['unknown',true,'ok'],
+      ['queued',true,'pending'],['rejected',true,'reject']]){
+    mode=result; calls=0;
+    const state=effortController({name,unknown});
+    state.value=null;
+    await commitEffort(name,null);
+    const first=[calls,state.value===undefined];
+    if(result==='reject') mode='ok';
+    state.value=null;
+    await commitEffort(name,null);
+    out.push([first,[calls,state.value===undefined]]);
+  }
+  process.stdout.write(JSON.stringify(out));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    output = subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                            text=True, timeout=10).stdout
+    assert json.loads(output) == [
+        [[0, False], [0, False]], [[1, False], [1, False]],
+        [[1, False], [1, False]], [[1, True], [2, False]],
+    ]

@@ -1054,3 +1054,4 @@ def test_peer_relay_spawn_allowlist_and_timeout():
     assert ob.peer_relay_timeout("GET", "view/spawn") == 35
     assert ob.peer_relay_timeout("POST", "view/spawn/status") == 35
     assert ob.peer_relay_timeout("POST", "view/terminal/commit") == 35
+    assert ob.peer_relay_timeout("GET", "api/machine-resources") == 5

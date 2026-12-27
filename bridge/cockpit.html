@@ -11598,9 +11598,12 @@ async function effortChangeAvailable(){
 }
 function effortInfoOf(agent){
   const levels=Array.isArray(agent?.efforts)&&agent.efforts.length?agent.efforts:null;
-  return {levels,value:typeof agent?.effort==='string'?agent.effort:null,
+  const info={levels,value:typeof agent?.effort==='string'?agent.effort:null,
     fallback:typeof agent?.effort_default==='string'?agent.effort_default:null,
     live:agent?.effort_live===true,source:typeof agent?.effort_source==='string'?agent.effort_source:'unknown'};
+  // null is the adapter default; undefined is an effort nobody has reported yet.
+  if(info.value===null&&!['default','pending','applied'].includes(info.source))info.value=undefined;
+  return info;
 }
 function effortController(agent){
   const info=effortInfoOf(agent);
@@ -11636,7 +11639,7 @@ function syncEffortViews(name){
   const state=effortControllers.get(name);if(!state)return;
   for(const view of state.views){
     if(!view.host.isConnected){state.views.delete(view);continue;}
-    view.setValue(state.value);
+    view.setValue(state.value,state.value===undefined);
     view.setDisabled(!state.live,effortReason(state));
   }
 }
@@ -11644,7 +11647,7 @@ function mountEffort(host,agent,compact){
   const state=effortController(agent);
   state.peer=agent.peerModel||null;
   const view=EffortSlider.mount(host,{levels:state.levels,value:state.value,fallback:state.fallback,
-    compact,disabled:!state.live,reason:effortReason(state),
+    compact,disabled:!state.live,reason:effortReason(state),unobserved:state.value===undefined,
     onChange:value=>{state.value=value;state.editingUntil=performance.now()+2500;syncEffortViews(state.name);},
     onCommit:value=>commitEffort(state.name,value)});
   if(!view)return null;
@@ -11699,10 +11702,9 @@ async function commitEffort(name,value){
     }
     syncEffortViews(name);
     const label=OrreryDemo.mask(name);
-    const pending=result.pending===true?' (pending — applied from the next request)':'';
     const effective=result.value??null;
-    showToast(effective!==null?`${label} will use ${effective} from the next request.${pending}`
-      :`${label} will use the adapter default from the next request.${pending}`,false);
+    const choice=effective!==null?effective:'adapter default';
+    showToast(`${label}: effort change requested (${choice}). Not yet confirmed.`,false);
   }catch(error){
     let reason=String(error?.message||error).replace(/\s+/g,' ').trim();
     if(error?.retryAfterMs){
@@ -15039,7 +15041,7 @@ function spawnRemoteNaming(){
 function spawnLocalToolState(){
   return {computerMode:spawnComputerMode,computerChosen:spawnComputerChosen,browserMode:spawnBrowserMode,
     browserChosen:spawnBrowserChosen,browserAuth:spawnBrowserAuth,browserProfile:spawnBrowserProfile,
-    route:spawnToolsRoute,selection:spawnDraftSelection()};
+    route:spawnToolsRoute,selection:spawnDraftSelection(),modelSearch:spawnModelSearch.value};
 }
 function spawnMachineEntry(slug=spawnMachineSlug){
   return spawnMachines.find(item=>item.slug===slug)||null;
@@ -15131,6 +15133,7 @@ function chooseSpawnMachine(slug){
       spawnComputerMode=saved.computerMode;spawnComputerChosen=saved.computerChosen;
       spawnBrowserMode=saved.browserMode;spawnBrowserChosen=saved.browserChosen;
       spawnBrowserAuth=saved.browserAuth;spawnBrowserProfile=saved.browserProfile;spawnToolsRoute=saved.route;
+      spawnModelSearch.value=saved.modelSearch;
     }
     spawnHarnesses.replaceChildren(spawnHarnessMarker);
     for(const [,button] of spawnBrowserChoices)paintSpawnModeReason(button,'');

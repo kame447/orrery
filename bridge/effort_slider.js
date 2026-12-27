@@ -2,7 +2,7 @@
    share a position. That distinction is required by some launch routes. */
 window.EffortSlider={
   mount(host,{levels,value,fallback,onChange,onCommit,disabled=false,reason='',compact=false,named=false,
-    label='Effort',name='spawnEffort',resetLabel='Use default effort'}){
+    label='Effort',name='spawnEffort',resetLabel='Use default effort',unobserved=false}){
     host.replaceChildren();
     const choices=[...new Set((levels||[]).filter(v=>typeof v==='string'&&v))];
     if(!choices.length)return;
@@ -34,15 +34,17 @@ window.EffortSlider={
     if(compactWord){control.append(compactWord);}
     host.append(control);
     function paint(){
-      const index=selected===null?defaultIndex:choices.indexOf(selected);
-      input.value=index<0?Math.floor(choices.length/2):index;
-      input.setAttribute('aria-valuetext',selected===null?(fallback?'Default ('+fallback+')':'Default'):selected);
+      const unknown=selected===null&&unobserved;
+      const selectedIndex=selected===null?defaultIndex:choices.indexOf(selected);
+      input.value=selectedIndex<0?Math.floor(choices.length/2):selectedIndex;
+      const index=unknown?-1:selectedIndex;
+      input.setAttribute('aria-valuetext',unknown?'Not observed':selected===null?(fallback?'Default ('+fallback+')':'Default'):selected);
       output.textContent=input.getAttribute('aria-valuetext');
-      if(compactWord)compactWord.textContent=named?output.textContent:selected===null?'default':selected;
-      track.style.setProperty('--effort-pos',(index<0&&!named?50:position(Number(input.value)))+'%');
+      if(compactWord)compactWord.textContent=unknown?'unknown':named?output.textContent:selected??'default';
+      track.style.setProperty('--effort-pos',(index<0&&(unknown||!named)?50:position(Number(input.value)))+'%');
       track.style.setProperty('--effort-fill',(index<0?0:position(index))+'%');
       ticks.forEach((tick,i)=>tick.classList.toggle('on',i<=index));
-      reset.disabled=selected===null||disabled;
+      reset.disabled=disabled||(selected===null&&!unobserved);
     }
     function choose(){
       const next=choices[Number(input.value)];
@@ -88,14 +90,14 @@ window.EffortSlider={
     });
     reset.addEventListener('click',()=>{
       if(control.hasAttribute('data-effort-cancelled'))return;
-      selected=null;paint();onChange(null);if(onCommit)onCommit(null);
+      selected=null;unobserved=false;paint();onChange(null);if(onCommit)onCommit(null);
       input.focus({preventScroll:true});
     });
-    function setValue(next){selected=choices.includes(next)?next:null;paint();}
+    function setValue(next,isUnobserved=false){selected=choices.includes(next)?next:null;unobserved=isUnobserved;paint();}
     function setDisabled(next,why){
       disabled=next===true;reason=typeof why==='string'?why:'';
       input.disabled=disabled;control.classList.toggle('is-disabled',disabled);
-      control.title=reason;reset.disabled=disabled||selected===null;paint();
+      control.title=reason;paint();
     }
     if(disabled)setDisabled(true,reason);
     paint();

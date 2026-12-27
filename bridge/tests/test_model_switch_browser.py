@@ -816,6 +816,63 @@ def test_an_answer_to_a_question_is_not_a_switch(page):
     assert js("S.length") == 1
 
 
+def test_an_agent_at_its_usage_limit_menu_switches_at_once(page):
+    js, wait = page
+    js("currentAgentNamed(activeSession()).stall_reason_code='usage_limit';act('ask');pick()")
+    assert js("said()").startswith("Next gpt-6.2-sol Last 32 of 41")
+    js("type('Go on');sendPrompt();0")
+    wait("S.length===2")
+    assert js("S[1].message==='Go on'&&said().startsWith('Switching to gpt-6.2-sol')")
+
+
+def test_a_queued_switch_continues_once_when_a_usage_limit_stops_the_reply(page):
+    js, wait = page
+    js("act('work');pick()")
+    js("type('Continue');sendPrompt();act('ask');0")
+    assert js("S.length") == 1
+    js("currentAgentNamed(activeSession()).stall_reason_code='usage_limit';act('ask');act('ask');0")
+    wait("S.length===2")
+    assert js("S.map(a=>[!!a.check_only,a.message,a.seen])") == [[True, None, None], [False, 'Continue', 's1']]
+
+
+def test_remote_usage_limit_switch_keeps_the_selected_local_connection(page):
+    js, wait = page
+    js("""window.peerActions=[];
+      loadSpawnMachines=async()=>{};
+      acquireRemoteTerminalSession=async()=>({epoch:'fixture'});
+      postPeerSession=async(machine,body)=>{
+        peerActions.push({machine,...body});
+        if(body.action==='view')return {ticket:'check-'+peerActions.length};
+        if(body.action==='switch'&&body.value.check_only)return answer;
+        return new Promise(()=>{});
+      };
+      {const real=window.fetch;window.fetch=async(url,...args)=>String(url)==='/telemetry/peer-relay/pine/view/spawn'?
+        Response.json({ok:true,configurable:true,launch_choices:1,models:[0,1].map(url_index=>({
+          provider:'pine-local',provider_label:'Workshop',locality:'local',model:'juniper',url_index,
+          harnesses:[{id:'dsh',available:true,default:true,efforts:[]}]})),
+          directories:[{path:'/workspace',exists:true}]}):real(url,...args);}
+      openRemoteAgentTab({name:'FarFixture',program:'antigravity',provider:'google',model:'gemini-fixture',
+        model_id:'gemini-fixture',running:true,act_state:'ask',stall_reason_code:'usage_limit',
+        isLocal:false,history_binding:'bound'},{slug:'pine',name:'Fixture Pine'});0""")
+    wait("activeRemoteSession!==null&&remoteTabs.has(activeRemoteSession)")
+    js("modelSwitch.observe({});document.querySelector('.switch-choose').click();0")
+    wait("!spawnModelSheet.hidden&&!!document.querySelector('#modelChoices input[value=\"1\"]')")
+    js("document.querySelector('#modelChoices input[value=\"1\"]').click();document.getElementById('spawnSwitchUse').click();0")
+    wait("said().startsWith('Next juniper')&&!said().includes('…')")
+    assert js("S.length===0&&peerActions.length===2&&!said().includes('After this reply')")
+    js("type('Go on');sendPrompt();0")
+    wait("peerActions.length===4")
+    assert js("S.length") == 0
+    assert js("peerActions.map(p=>[p.machine,p.epoch,p.action,p.ticket])") == [
+        ['pine','fixture','view',None], ['pine','fixture','switch','check-1'],
+        ['pine','fixture','view',None], ['pine','fixture','switch','check-3'],
+    ]
+    assert js("peerActions[0].name===peerActions[2].name&&peerActions[0].name==='FarFixture'")
+    target = dict(provider='pine-local', model='juniper', harness='dsh', url_index=1)
+    assert js("peerActions[1].value") == dict(target, check_only=True)
+    assert js("peerActions[3].value") == dict(target, seen='s1', message='Go on')
+
+
 def test_a_reload_returns_each_message_to_its_own_agent(page):
     js, _ = page
     js("act('work');pick()")
