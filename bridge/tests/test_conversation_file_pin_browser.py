@@ -67,6 +67,9 @@ def wait_preview(js, wait, ready):
         return
     message = "document.querySelector('.conversation-preview-content')?.textContent"
     wait(f"{ready}||/unavailable|invalid|failed|unsupported/i.test({message})")
+    # Only the 3D view says this, on a machine without WebGL 2.
+    if js(message) == 'WebGL 2 unavailable.':
+        pytest.skip('WebGL 2 unavailable in this browser')
     assert js(ready), js(message)
 
 
@@ -194,3 +197,17 @@ def test_same_pin_on_document_and_media_previews(cockpit, tmp_path, label, visib
     assert js("document.querySelector('.conversation-preview-title').textContent") == label
     js.press('.conversation-preview-close')
     js('if(files.media)URL.revokeObjectURL(files.media)')
+
+
+def test_hiding_locations_also_hides_the_pinned_name_in_its_tooltip(cockpit):
+    js, wait = reader(cockpit)
+    js("""localStorage.setItem('orrery.demo-mode.v1','1');localStorage.setItem('orrery.demo-mask-locations.v1','1');
+        const real=window.fetch;window.fetch=(url,options)=>url==='/telemetry/identity'
+          ?Promise.resolve(Response.json({hosts:['fixture-host']})):real(url,options);
+        document.head.append(Object.assign(document.createElement('script'),{src:'demo_mode.js'}));""")
+    wait('OrreryDemo.on&&OrreryDemo.known')
+    for index in range(2):
+        pin(js, wait, index)
+        assert js("""(()=>{const open=document.querySelector('.conversation-file-pin button');
+            return [open.textContent,open.title,open.getAttribute('aria-label')];})()""") == [
+            '[path]', 'Open [path]', 'Open [path]']

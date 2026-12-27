@@ -34,7 +34,7 @@
       // Without a pin the conversation gains no row or hidden buttons. A row in
       // place never moves, because one of its buttons may hold the focus.
       if(!saved)bar.remove();else if(!bar.parentNode)scroll.before(bar);
-      label.textContent=saved?.label||'';
+      label.textContent=show.dataset.demoPathValue=saved?.label||'';
       show.title=saved?'Open '+saved.label:'Open pinned file';show.setAttribute('aria-label',show.title);
       if(!action?.control)return;
       const pressed=same(action.pin,saved),control=action.control;
