@@ -2561,7 +2561,7 @@ addEventListener('error',function(event){
             <svg class="notice-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5v.01"/></svg>
             <span class="sg-msg" id="promptUnconfirmedMsg" role="status"></span>
             <button class="oc-btn oc-btn--primary oc-btn--s oc-btn--auto oc-btn--text modal-btn primary" id="promptUnconfirmedAgain" type="button"
-                    title="Send the same prompt again" aria-label="Send the same prompt again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg></button>
+                    title="Back to draft: nothing is sent" aria-label="Back to draft: nothing is sent"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
             <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text modal-btn" id="promptUnconfirmedDismiss" type="button"
                     title="Dismiss: the prompt did not arrive" aria-label="Dismiss: the prompt did not arrive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg></button>
           </div>
@@ -18300,15 +18300,49 @@ function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,recei
   // A late answer may already have proven delivery and emptied the composer.
   if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
   unconfirmedSend={text,steerTarget,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
+  paintUnconfirmedSend();
+}
+function paintUnconfirmedSend(){
+  const {names,documentNotes}=unconfirmedSend;
   // The toast already names the recipient; the composer keeps one word and
   // puts the sentence behind hover, like the refusal label next to it.
-  const detail=`The prompt may already be in the terminal of ${unconfirmedSend.names.join(', ')}. `+
-    (documentNotes?'Check the terminal, then dismiss this notice before sending the notes again.':'Check it, then send again or dismiss.');
+  const detail=`The prompt may already be in the terminal of ${names.join(', ')}. `+
+    (documentNotes?'Check the terminal, then dismiss this notice before sending the notes again.':'Check it, then return to the draft or dismiss.');
   promptUnconfirmedAgain.hidden=documentNotes;
   promptUnconfirmedMsg.textContent='Not confirmed';
   promptUnconfirmed.title=detail;
   promptUnconfirmed.setAttribute('aria-label',detail);
   promptUnconfirmed.hidden=false;
+}
+// Tells later whether the composer still holds exactly what it holds now.
+function snapshotDraft(draft,entries){
+  const reader=readerReply,version=readerReply?.version??0,revision=promptDraftRevision,recipients=promptRecipientRevision;
+  return ()=>{
+    const files=promptFiles.entries;
+    return promptInput.value===draft&&promptDraftRevision===revision&&readerReply===reader&&(readerReply?.version??0)===version&&
+      promptRecipientRevision===recipients&&files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
+  };
+}
+// A receipt can arrive after the wait ended. Drop that recipient from the notice;
+// when it was the last one, finish as a normal send. `sentOnly` is false when the
+// person already changed the draft during the send: that part was never sent.
+function watchLateDelivery(attempt,draft,entries,sentOnly){
+  const notice=unconfirmedSend,addressed=promptRecipients.selectedParties().length>0;
+  let untouched=snapshotDraft(draft,entries);
+  attempt.settle=name=>{
+    if(notice&&unconfirmedSend===notice){
+      notice.names=notice.names.filter(value=>value!==name);
+      if(notice.names.length)paintUnconfirmedSend();else hideUnconfirmedSend();
+    }
+    if(!sentOnly||!untouched()||!addressed&&activeSession()!==name){
+      if(promptInput.value||readerReply?.hasReference||promptFiles.entries.length)showToast(`${name} received the earlier prompt. Draft kept.`);
+      return;
+    }
+    const left=promptRecipients.selectedParties().filter(party=>party.isLocal===false||party.name!==name);
+    promptRecipients.set(left);untouched=snapshotDraft(draft,entries);
+    if(left.length)keepAddressees(entries);
+    else clearSentDraft(draft);
+  };
 }
 // Comments on quoted passages and files can go out without a message.
 function commentsOnly(){
@@ -18595,8 +18629,9 @@ function sameHeldDestination({name,paneId,tmuxSessionId,tmuxSessionCreated}){
   return p?.session===name&&p.paneId===paneId&&p.tmuxSessionId===tmuxSessionId&&p.tmuxSessionCreated===tmuxSessionCreated;
 }
 function clearHeldPrompt(held,delivered=false){
-  if(heldPrompt!==held)return;
+  if(heldPrompt!==held&&!held.returned)return;
   if(delivered&&held.restoredRevision===promptDraftRevision&&promptInput.value===held.text&&sameHeldDestination(held)){promptInput.value='';saveDraft();}
+  if(heldPrompt!==held)return;
   heldPrompt=null;
   try{sessionStorage.removeItem(pendingPromptKey);}catch(_){/* storage disabled */}
   if(unconfirmedSend?.held===held)hideUnconfirmedSend();
@@ -18638,6 +18673,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   const documentNotes=Array.isArray(documentQuote?.quotes);
   let desktopPlan=options.desktopDocumentPlan;
   const deliveryReader=options.pinReader||readerReply,pdfRegionPreflight=options.pdfRegionPreflight,imageRegionPreflight=options.imageRegionPreflight;
+  const attempt=options.attempt||(manageDraft?{accepted:new Set(),settle:null}:null);
   const draftRevision=promptDraftRevision,referenceVersion=readerReply?.version??0;
   const recipientRevision=promptRecipientRevision;
   const recipientsUnchanged=()=>promptRecipientRevision===recipientRevision;
@@ -18859,14 +18895,14 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           }
           if(options.onPinLate){options.onPinLate(late.status);return;}
           if(options.pendingPrompt){options.pendingPrompt(late);return;}
-          if(!manageDraft)return;
-          if(records.length!==1||(late.status!=='accepted'&&late.status!=='sent'))return;
+          if(!attempt||(late.status!=='accepted'&&late.status!=='sent'))return;
           if(steerTarget){
             const names=promptRecipients.names;
             const current=names.length===1?namedComposerTarget(names[0]):names.length?null:captureComposerTarget();
             if(!sameSteerTarget(steerTarget,current))return;
           }
-          clearDeliveredDraft(record.name,draft,ownsDraft);
+          if(manageDraft&&records.length===1&&clearDeliveredDraft(record.name,draft,ownsDraft))return;
+          if(attempt.settle)attempt.settle(record.name);else attempt.accepted.add(record.name);
         };
         const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text};
         const native=NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program);
@@ -18922,6 +18958,9 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         releaseComposerTarget(record.name,connection);
       }
     }
+    // Another recipient's wait can outlast a late receipt.
+    for(const result of results)if(result.status==='unknown'&&attempt?.accepted.has(result.name))
+      Object.assign(result,{status:'accepted',receipt:null});
     const sent=results.filter(result=>result.status==='accepted');
     const refused=results.filter(result=>result.status==='refused');
     const unknown=results.filter(result=>result.status==='unknown');
@@ -18940,7 +18979,8 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
       // Read the composer before the refusal pins the recipients below, which
       // advances the recipient revision and would make ownsDraft() false.
       const steerRefused=refused.filter(record=>record.steer);
-      const canQueue=steerRefused.length===1&&steerRefused[0].name===activeSession()&&ownsDraft();
+      const sentOnly=ownsDraft();
+      const canQueue=steerRefused.length===1&&steerRefused[0].name===activeSession()&&sentOnly;
       if(manageDraft&&explicit&&recipientsUnchanged()){
         promptRecipients.set(results.filter(record=>record.status!=='accepted').map(record=>record.name));
         keepAddressees(entries);
@@ -18954,6 +18994,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
         markUnconfirmedSend(draft,unknown,steerTarget,[],null,
           records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
+        watchLateDelivery(attempt,draft,entries,sentOnly);
       }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
     }else if(manageDraft){
@@ -20215,8 +20256,9 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
       const planned=plannedFor(tab);
       return planned===null?'The quote and input do not fit. Not sent.':remoteTextRefusal(planned);
     };
+    const attempt={accepted:new Set(),settle:null},untouched=snapshotDraft(draft,entries);
     const localSend=records.length?sendPreparedPrompt(records,draft,makeCompose(tabs.map(tab=>tab.key)),
-      stillValid,entries,true,documentQuote,null,{quiet:true,manageDraft:false,holdBusy:true}).catch(()=>
+      stillValid,entries,true,documentQuote,null,{quiet:true,manageDraft:false,holdBusy:true,attempt}).catch(()=>
         records.map(record=>({name:record.name,status:'unknown',problem:'Local send stopped before its receipt was available'}))):[];
     const remoteSend=sendSynthetic?sendSynthetic():(()=>{
       const sendable=[],refused=[];
@@ -20230,8 +20272,12 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
         .then(results=>[...refused,...results]);
     })();
     const [localResults,remoteResults]=await Promise.all([localSend,remoteSend]);
+    for(const result of localResults)if(result.status==='unknown'&&attempt.accepted.has(result.name))
+      Object.assign(result,{status:'accepted',receipt:null});
+    const sentOnly=untouched();
     finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic),
       (readerReply?.version??0)===referenceVersion);
+    watchLateDelivery(attempt,draft,entries,sentOnly);
   }finally{
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
   }
@@ -20962,21 +21008,17 @@ promptUnconfirmedAgain.addEventListener('click',()=>{
   if(unconfirmedSend?.documentNotes){
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
-  const held=unconfirmedSend?.held;
-  if(held){
-    if(promptBusy)return;
-    if(!sameHeldDestination(held)||promptInput.value&&promptInput.value!==held.text){showToast(`Select ${held.name} and recall the draft before retrying.`,true);return;}
-    clearHeldPrompt(held);promptInput.value=held.text;saveDraft();sendPrompt({fromEnter:true});return;
+  // This button never sends. The person checks who is selected and presses Send.
+  if(!unconfirmedSend||promptBusy)return;
+  const {text,held}=unconfirmedSend;
+  if(!promptInput.value){
+    promptInput.value=text;promptDraftRevision++;saveDraft();
+    if(held)held.restoredRevision=promptDraftRevision;
+  }else if(promptInput.value.trim()!==text.trim()){
+    pushPromptHistory(text);showToast('The composer has another draft. ↑ recalls the earlier one.');
   }
-  const {names=[],text,steerTarget:expectedSteerTarget}=unconfirmedSend||{};
-  // Without chosen recipients the composer follows the open pane, and that may be another agent by now.
-  const parties=promptRecipients.selectedParties();
-  const to=parties.length?parties.map(party=>party.isLocal===false?remoteTabKeyOf(party):party.name):[activeSession()];
-  if(!names.every(name=>to.includes(name))){showToast(`Select ${names.join(', ')} before sending again.`,true);return;}
-  hideUnconfirmedSend();
-  if(text&&!promptInput.value.trim())promptInput.value=text;
-  saveDraft();
-  sendPrompt({delivery:expectedSteerTarget?'steer':'queue',expectedSteerTarget,fromSendButton:true});
+  if(held){held.returned=true;clearHeldPrompt(held);}
+  hideUnconfirmedSend();promptInput.focus();
 });
 promptUnconfirmedDismiss.addEventListener('click',()=>{
   if(unconfirmedSend?.held)clearHeldPrompt(unconfirmedSend.held);

@@ -260,7 +260,7 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     assert js("promptUnconfirmed.title.includes('ReviewFixture')")
     assert js("promptUnconfirmed.getAttribute('aria-label')===promptUnconfirmed.title")
     assert js("promptUnconfirmedAgain.textContent.trim()") == ''
-    assert js('promptUnconfirmedAgain.title') == 'Send the same prompt again'
+    assert js('promptUnconfirmedAgain.title') == 'Back to draft: nothing is sent'
     assert js("promptUnconfirmedDismiss.getAttribute('aria-label')") == 'Dismiss: the prompt did not arrive'
     assert js('diag') == [{'recipient': 'ReviewFixture', 'reason': 'delivery-unconfirmed'}]
     js('packets.length=0;sendPrompt()')
@@ -268,6 +268,11 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     assert js("packets.filter(packet=>packet.type==='submit-prompt')") == []
     assert js("toastEl.textContent.includes('Delivery unconfirmed')")
     js('promptUnconfirmedAgain.click()')
+    time.sleep(.3)
+    assert js("packets.filter(packet=>packet.type==='submit-prompt')") == []
+    assert js('promptUnconfirmed.hidden&&document.activeElement===promptInput')
+    assert js('promptInput.value') == 'Generated unconfirmed prompt'
+    js('sendPrompt()')
     wait("!promptBusy&&packets.filter(packet=>packet.type==='submit-prompt').length===1")
     assert js('promptInput.value') == ''
     assert js('promptUnconfirmed.hidden')
@@ -286,7 +291,7 @@ SUBMITTED = "packets.filter(packet=>packet.type==='submit-prompt').map(packet=>p
 
 @pytest.mark.parametrize('change', ['switched', 'closed'])
 def test_send_again_does_not_reach_the_agent_shown_meanwhile(cockpit, change):
-    """Without chosen recipients the composer follows the open pane."""
+    """The button beside the notice sends nothing. The next normal Send follows the open pane."""
     js, wait, _ = terminal(cockpit)
     js(TWO_AGENTS + 'sendPrompt()')
     wait('!promptBusy&&!promptUnconfirmed.hidden')
@@ -296,13 +301,9 @@ def test_send_again_does_not_reach_the_agent_shown_meanwhile(cockpit, change):
     js('promptUnconfirmedAgain.click()')
     time.sleep(.3)
     assert js(SUBMITTED) == ['%901']
-    assert js('[promptInput.value,promptUnconfirmed.hidden,toastEl.textContent]') == [
-        'Generated unconfirmed prompt', False, 'Select ReviewFixture before sending again.']
-    if change == 'switched':
-        js("setActive('%901');promptUnconfirmedAgain.click()")
-    else:
-        # Dismissed, the draft is an ordinary one for the agent on screen.
-        js('promptUnconfirmedDismiss.click();sendPrompt()')
+    # Back in the composer, the draft is an ordinary one for the agent on screen.
+    assert js('[promptInput.value,promptUnconfirmed.hidden]') == ['Generated unconfirmed prompt', True]
+    js("setActive('%901');sendPrompt()" if change == 'switched' else 'sendPrompt()')
     wait("!promptBusy&&promptInput.value===''")
     assert js(SUBMITTED) == ['%901', '%901' if change == 'switched' else '%902']
 
@@ -318,8 +319,7 @@ def test_send_again_does_not_move_a_prompt_for_another_machine_to_a_local_agent(
     js("setActive('%901');promptUnconfirmedAgain.click()")
     time.sleep(.3)
     assert js(f'[commits,{SUBMITTED}]') == [1, []]
-    assert js('toastEl.textContent') == 'Select PeerFixture@node-b before sending again.'
-    js('openPeer();promptUnconfirmedAgain.click()')
+    js('openPeer();sendPrompt()')
     wait("!promptBusy&&promptInput.value===''")
     assert js(f'[commits,{SUBMITTED}]') == [2, []]
 
@@ -329,6 +329,9 @@ def test_send_again_still_reaches_every_chosen_recipient_left(cockpit):
     js(TWO_AGENTS + """answers.push('refused');promptRecipients.set(['ReviewFixture','OtherFixture']);sendPrompt()""")
     wait('!promptBusy&&!promptUnconfirmed.hidden')
     js('promptUnconfirmedAgain.click()')
+    time.sleep(.3)
+    assert js(SUBMITTED) == ['%901', '%902']
+    js('sendPrompt()')
     wait("!promptBusy&&promptInput.value===''")
     assert js(SUBMITTED) == ['%901', '%902'] * 2
 
