@@ -8310,7 +8310,11 @@ OrreryDemo.ready.then(connect);
 function tick(){const d=new Date();
   document.getElementById('clock').textContent=
     [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');}
-if(!soloSession){tick();setInterval(tick,1000);}
+if(!soloSession){
+  tick();
+  // Expire roster indicators even when its HTTP response is unchanged.
+  setInterval(()=>{tick();if(!document.hidden)tickRosterClock(Date.now());},1000);
+}
 
 /* ── usage pill (account windows; /telemetry/usage) ── */
 const USAGE_BALANCE_LOW=5;
@@ -9237,8 +9241,17 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 /* Floor the argument as well as the clock: observed_active comes from
    time.time() and carries a fraction, which rendered as
    "11.976186990737915s ago" beside rows reading "3h ago". */
-function relTime(ts){if(!ts)return'';const d=Math.max(0,Math.floor(Date.now()/1000)-Math.floor(ts));
-  if(d<60)return d+'s';if(d<3600)return Math.floor(d/60)+'m';if(d<86400)return Math.floor(d/3600)+'h';return Math.floor(d/86400)+'d';}
+function relTime(ts,now=Date.now()){
+  if(!ts)return'';
+  const d=Math.max(0,Math.floor(now/1000)-Math.floor(ts));
+  if(d<60)return d+'s';
+  if(d<3600)return Math.floor(d/60)+'m';
+  if(d<86400)return Math.floor(d/3600)+'h';
+  return Math.floor(d/86400)+'d';
+}
+function rosterActivityLabel(ts,now){
+  return Number.isFinite(ts)&&ts>0?relTime(ts,now)+' ago':'—';
+}
 function svgEl(tag,attrs){const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
   for(const k in attrs)e.setAttribute(k,attrs[k]);return e;}
 
@@ -11617,6 +11630,12 @@ function setHidden(node,hidden){hidden=!!hidden;if(node.hidden!==hidden)node.hid
 function setTitle(node,value){value=String(value);if(node.title!==value)node.title=value;}
 function setBox(node,name,value){value=String(value);if(node.style.getPropertyValue(name)!==value)node.style.setProperty(name,value);}
 
+function paintRosterActivityTime(dot,ts,now){
+  const status=dot.getAttribute('aria-label');
+  const age=rosterActivityLabel(ts,now);
+  setTitle(dot,age==='—'?status:status+' · '+age);
+}
+
 function tileFor(a){
   let el=tiles.get(a.name);
   if(!el){
@@ -11638,6 +11657,7 @@ function tileFor(a){
       </div>
       <span class="agent-status" role="img"></span>
       <span class="bulk-check" aria-hidden="true"></span>`;
+    el.statusDot=el.querySelector('.agent-status');
     el.onclick=event=>handleRosterTileClick(a.name,event);
     el.dataset.agent=a.name;
     el.querySelector('.pin-toggle').onclick=event=>handlePinToggle(a.name,event);
@@ -11674,10 +11694,10 @@ function paintTile(el,a){
   const stall=el.querySelector('.roster-stall');
   setHidden(stall,!(a.running&&a.act_state==='stalled'));
   setTitle(stall,a.stall_reason||'Stalled');
-  const dot=el.querySelector('.agent-status');
+  const dot=el.statusDot;
   dot.toggleAttribute('data-pending-action',Boolean(action||starting));
   setAttr(dot,'aria-label',status);
-  setTitle(dot,status);
+  paintRosterActivityTime(dot,a.last_active);
   const portraitService=window.OrreryLineage?.serviceRootKind?.(a);
   el.classList.toggle('service-portrait-color',portraitService==='dot'||portraitService==='muse');
   paintAgentPortrait(el.querySelector('.face'),a.name);
@@ -12136,7 +12156,8 @@ function rosterOrder(agents,reveal,peerModel){
       children.get(parent).push(item);
     }
   }
-  const visited=new Set(),rows=[],recent=Date.now()-60000;
+  const activityWindow=60_000;
+  const visited=new Set(),rows=[],recent=Date.now()-activityWindow;
   const visit=(item,depth,isPinned,hidden=false)=>{
     const {key,name,element,remote,agent,working,needsInput}=item;
     if(visited.has(key))return null;
@@ -12144,19 +12165,23 @@ function rosterOrder(agents,reveal,peerModel){
     const folded=!reveal&&item.folded;
     const row={name,element,remote,depth,isPinned,hidden,index:rows.length};
     rows.push(row);
-    let activity=0,hasWorkingChild=false;
+    let activity=0,hasWorkingChild=false,activityUntil=0;
     for(const child of children.get(key)||[]){
       const branch=visit(child,depth+1,isPinned,hidden||folded);
       if(!branch)continue;
       activity=Math.max(activity,branch.activity);
       hasWorkingChild||=branch.working;
+      activityUntil=Math.max(activityUntil,branch.activityUntil);
     }
     row.end=rows.length;
     row.folded=folded&&row.end>row.index+1;
     row.activity=activity;
     row.foldedWorking=row.folded&&hasWorkingChild;
-    const ownActivity=agent.running&&(working||(remote?serverActivity(agent):activityOf(agent))>recent)?1:0;
-    return {activity:Math.max(activity,needsInput?2:ownActivity),working:working||hasWorkingChild};
+    row.activityUntil=activityUntil;
+    const at=agent.running?(remote?serverActivity(agent):activityOf(agent)):0;
+    const ownActivity=agent.running&&(working||at>recent)?1:0;
+    return {activity:Math.max(activity,needsInput?2:ownActivity),working:working||hasWorkingChild,
+      activityUntil:Math.max(activityUntil,ownActivity&&!working?at+activityWindow:0)};
   };
   for(const a of pinned)visit(a,0,true);
   for(const a of roots)visit(a,0,false);
@@ -12184,6 +12209,15 @@ function paintRosterFold(el,row,reveal){
     setTitle(button,label);
   }
   setText(button.querySelector('.roster-fold-count'),row.folded?count:'');
+}
+function tickRosterClock(now){
+  for(const agent of liveRosterAgents){
+    const tile=tiles.get(agent.name);
+    if(tile&&!tile.matches('.folded-out,.filtered-out'))
+      paintRosterActivityTime(tile.statusDot,agent.last_active,now);
+  }
+  if(rosterRows.some(row=>row.folded&&row.activity===1&&!row.foldedWorking&&row.activityUntil<=now))
+    reorderRoster(currentAgents);
 }
 function isPersonalRosterAgent(agent){
   if(!agent||agent.isLocal===false||agent.synthetic===true||agent.terminal!==false||
@@ -12648,6 +12682,7 @@ function finishSharedPermissionRestart(name,operation,result){
   const restart=permissionRestarts.get(name);
   if(!restart?.shared||restart.accepted||restart.operation&&restart.operation!==operation)return;
   if(result==='restarted'||restart.held){ // A model that cannot start brings the earlier conversation back.
+    clearTimeout(restart.timer);
     restart.accepted=true;
     permissionRefusals.delete(permissionRefusalKey(restart.original));
     reconnectPermissionRestartTab(name,restart);
@@ -12664,12 +12699,24 @@ function observeSharedSessionActions(progress,liveByName){
     }
   }
   for(const [name,restart] of permissionRestarts){
-    if(!restart.shared||restart.accepted||active[name]==='restarting')continue;
+    if(!restart.shared||restart.accepted)continue;
+    if(active[name]==='restarting'){
+      clearTimeout(restart.timer);
+      restart.timer=null;
+      continue;
+    }
     const outcome=outcomes[name];
     if(!restart.operation||outcome?.operation===restart.operation){
       finishSharedPermissionRestart(name,outcome?.operation,outcome?.result);
-    }else if(performance.now()-restart.startedAt>240000){
-      finishPermissionRestart(name,{failed:true});
+    }else{
+      // The last roster could not confirm this operation. Its deadline must
+      // still run when subsequent polls reuse that result without rendering.
+      const remaining=240000-(performance.now()-restart.startedAt);
+      if(remaining<0)finishPermissionRestart(name,{failed:true});
+      else if(!restart.timer)restart.timer=setTimeout(()=>{
+        if(permissionRestarts.get(name)===restart&&!restart.accepted)
+          finishPermissionRestart(name,{failed:true});
+      },Math.ceil(remaining)+1);
     }
   }
   // A fast POST can finish between roster updates in another window.
@@ -12737,7 +12784,8 @@ async function pollAgents(){
   const annotationEpoch=rosterAnnotationEpoch;
   // A poll already in flight when Resume returned can still describe the old launch.
   const asked=performance.now();
-  const acceptedRestarts=[...permissionRestarts].filter(([,restart])=>restart.accepted);
+  const restarts=[...permissionRestarts];
+  const acceptedRestarts=restarts.filter(([,restart])=>restart.accepted);
   const finishedExits=new Map();
   pendingAgentExits.forEach((action,name)=>{
     if(action.original.category==='finished')finishedExits.set(name,action);
@@ -12766,6 +12814,7 @@ async function pollAgents(){
     const stateSig=[
       annotationEpoch,lineageRevision,availableSessions.size,
       pendingAgentExits.size,acceptedRestarts.length,finishedExits.size,[...finishedNames].join(),
+      JSON.stringify(restarts.filter(([,restart])=>restart.operation).map(([name,restart])=>[name,restart.operation])),
       spawnLaunching?1:0,rosterGrouping,needOnly?1:0,peerSnapshotRev,
       window.OrreryPeerFixture?.isEnabled?.()?1:0,pinnedAgents.size,
       rosterSelectMode?1:0,bulkSelectedPeers.size,rosterFilter?.value||'',
