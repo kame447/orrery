@@ -520,12 +520,13 @@ def test_another_machines_conversation_shows_its_notes(cockpit):
     events=[{**sent,'truncated':True,'input_display_text':'','notes':{'file':'plan.md','count':5,'shown':[
                 {'quote':'Alpha step.','note':'Do alpha first.'},{'quote':'Beta step.','note':''},
                 {'quote':'Gamma step.','note':'Do gamma last.'}]}},
-            {**sent,'id':'few','input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
+            {**sent,'id':'few','truncated':False,'input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
                 {'quote':'Only step.','note':'Do it now.'}]}}]
     events.append({**events[0], 'id': 'complete', 'more_notes': [
         {'quote': 'Delta step.', 'note': 'Inspect it.'}, {'quote': 'Final step.', 'note': ''}]})
     events.append({**events[0], 'id':'partial', 'more_notes':[{'quote':'Incomplete','note':'Do not infer the rest'}]})
-    events.append({**sent,'id':'plain','text':'Plain text','notes':{'file':'broken','count':4,'shown':[]}})
+    events.append({**sent,'id':'plain','truncated':False,'text':'Plain text','notes':{'file':'broken','count':4,'shown':[]}})
+    events.append({**message('mine','My own words'),'role':'user','truncated':False})
     js("window.peerEvents="+json.dumps(events)+""";const original=window.fetch;
         window.fetch=(url,options)=>String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation')
           ?Promise.resolve(Response.json({ok:true,events:peerEvents,after:'end'})):original(url,options);
@@ -543,6 +544,8 @@ def test_another_machines_conversation_shows_its_notes(cockpit):
     assert 'Go ahead.' in js("noteBox('few').innerText")
     assert 'Only step.' in js("noteBox('few').innerText")
     assert js("noteBox('plain')===null&&document.querySelector('[data-event-id=plain]').innerText.includes('Plain text')")
+    # It may send only some notes, so only a message without notes offers its words for copying.
+    assert js("[...document.querySelectorAll('[aria-label=\"Copy my message\"]')].map(b=>b.closest('[data-event-id]').dataset.eventId)")==['mine']
     js("toggleNotes('complete').click()")
     shown=js("noteBox('complete').innerText")
     assert 'Delta step.' in shown and 'Inspect it.' in shown and 'Final step.' in shown
