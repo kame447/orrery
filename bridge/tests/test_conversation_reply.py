@@ -320,6 +320,43 @@ def test_a_changed_conversation_stops_a_reference_to_several_agents(cockpit,reci
     assert js('[promptInput.value,readerReply.hasReference]')==(['',False] if sent else ['Review this',True])
 
 
+def test_another_machines_conversation_shows_its_notes(cockpit):
+    js,wait,_=prepare(cockpit,[message('local','Ready.')])
+    # That machine has read the notes already: it sends the first three, their count and the message sent with them.
+    sent={**message('many','Document notes: "PeerFixture" | File: "/workspace/docs/plan.md" | Note 1: Quote: "Alpha step."'),'role':'user'}
+    events=[{**sent,'truncated':True,'input_display_text':'','notes':{'file':'plan.md','count':5,'shown':[
+                {'quote':'Alpha step.','note':'Do alpha first.'},{'quote':'Beta step.','note':''},
+                {'quote':'Gamma step.','note':'Do gamma last.'}]}},
+            {**sent,'id':'few','input_display_text':'Go ahead.','notes':{'file':'plan.md','count':1,'shown':[
+                {'quote':'Only step.','note':'Do it now.'}]}}]
+    events.append({**events[0], 'id': 'complete', 'more_notes': [
+        {'quote': 'Delta step.', 'note': 'Inspect it.'}, {'quote': 'Final step.', 'note': ''}]})
+    events.append({**events[0], 'id':'partial', 'more_notes':[{'quote':'Incomplete','note':'Do not infer the rest'}]})
+    events.append({**sent,'id':'plain','text':'Plain text','notes':{'file':'broken','count':4,'shown':[]}})
+    js("window.peerEvents="+json.dumps(events)+""";const original=window.fetch;
+        window.fetch=(url,options)=>String(url).startsWith('/telemetry/peer-relay/node-b/view/conversation')
+          ?Promise.resolve(Response.json({ok:true,events:peerEvents,after:'end'})):original(url,options);
+        openRemoteAgentTab({name:'PeerFixture',program:'codex',running:true,history_binding:'bound'},
+          {slug:'node-b',name:'node-b'});conversationView.open()""")
+    wait("Boolean(document.querySelector('[data-event-id=few]'))")
+    js("""window.noteBox=id=>document.querySelector('[data-event-id='+id+'] .sent-notes');
+        window.toggleNotes=id=>noteBox(id).querySelector('button[aria-expanded]')""")
+    for ident in ('many','partial'):
+        text=js(f"noteBox('{ident}').innerText")
+        for part in ('5 notes · plan.md','Alpha step.','Do alpha first.','Beta step.','Do gamma last.','+2 more'):
+            assert part in text
+        assert 'Incomplete' not in text
+        assert js(f"toggleNotes('{ident}')===null&&noteBox('{ident}').querySelector('details')===null")
+    assert 'Go ahead.' in js("noteBox('few').innerText")
+    assert 'Only step.' in js("noteBox('few').innerText")
+    assert js("noteBox('plain')===null&&document.querySelector('[data-event-id=plain]').innerText.includes('Plain text')")
+    js("toggleNotes('complete').click()")
+    shown=js("noteBox('complete').innerText")
+    assert 'Delta step.' in shown and 'Inspect it.' in shown and 'Final step.' in shown
+    js("toggleNotes('complete').click()")
+    assert js("noteBox('complete').innerText===noteBox('many').innerText")
+
+
 def test_changed_binding_blocks_same_agent_reply(cockpit):
     js,wait,client=ready(cockpit);stage(js,wait,client)
     js("promptInput.value='Preserve this draft';currentAgents[0].history_session_id='new';packets.length=0;sendPrompt()")

@@ -73,6 +73,8 @@ TEXT_EXT=MARKDOWN_EXT | {'.txt','.py','.js','.mjs','.cjs','.ts','.tsx','.jsx','.
           '.rs','.go','.c','.h','.cpp','.hpp','.java','.kt','.sql','.diff','.patch','.log','.rst'}
 RASTER_FORMATS=('PNG','JPEG','GIF','WEBP')
 COMPOSER_ATTACHMENT=re.compile(rf'@?(\./\.orrery-input-(?:images|files)/[a-f0-9]{{32}}(?:\.{FILE_SUFFIX})?)\Z')
+DOCUMENT_NOTES=re.compile(r'Read the attached document review notes and follow each instruction in order: '
+                          r'@?(\./\.orrery-input-files/[a-f0-9]{32}\.txt)\s*')
 PHONE_ATTACHMENT=re.compile(r"(?:\A| )\[(image|file): ('(?:[^']|'\\'')*')\]\Z")
 
 
@@ -1178,11 +1180,24 @@ class ReferenceStore:
     def image_key(image):
         return hashlib.sha256(json.dumps(image,sort_keys=True).encode()).digest()
 
+    def note_text(self,attachment):
+        """Read only a composer attachment admitted for this recorded user turn."""
+        path=Path(attachment['path'])
+        try:
+            text=self.read_file(path)['text']
+        except (OSError,PreviewUnavailable):
+            return None
+        if stored_attachment(path,path.parent.parent)==attachment:
+            return text
+        return None
+
     def decorate_attachments(self,row,stream,event,digest,cwd):
         if event.get('truncated'):return set()
         text=event['text'];suffix=''
         if event.get('input_image_marker')=='suffix' and text.endswith('\n[image attachment]'):
             suffix='\n[image attachment]';text=text.removesuffix(suffix)
+        notes=DOCUMENT_NOTES.fullmatch(text)
+        if notes:text=notes[1]
         if cwd is None:
             # Only the composer's private .orrery-input-* trailers may resolve
             # inside $HOME; arbitrary home files stay outside root_path().
@@ -1196,6 +1211,13 @@ class ReferenceStore:
                 uploads={value:path for (agent,value),path in self.uploads.items() if agent==row.get('name')}
         caption,attachments=attachment_trailer(text,cwd,uploads)
         if not attachments:return set()
+        if notes:
+            # Old uploads may lack a label. The generated file is not a user attachment.
+            if attachments[0]['label'] in ('','orrery-document-notes.txt'):
+                body=self.note_text(attachments[0])
+                if body and body.startswith('Document notes\nFile: "'):
+                    event['input_display_text']=body+suffix
+            return set()
         event['input_display_text']=caption+suffix
         if any(attachment['kind']=='image' for attachment in attachments):event['input_images']=True
         refs=[]

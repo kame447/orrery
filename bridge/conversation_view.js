@@ -12,7 +12,9 @@ function noteIcon(d){
  path.setAttribute('d',d);svg.append(path);return svg;
 }
 function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>change()){
- if(typeof source!=='string'||!/^(?:Document notes[:\r\n]|Overall(?: attachments)?: "|(?:\r?\n)?Note 1: File: ")/.test(source)||source.length>65536)return null;
+ if(typeof source!=='string'||!/^(?:Document notes[:\r\n]|Overall(?: attachments)?: "|(?:\r?\n)?Note 1: File: ")/.test(source))return null;
+ const fromFile=legacyNoteFile(raw);
+ if(source.length>(fromFile?2*1024*1024:65536))return null;
  const multiline=/^(?:Document notes\r?\n|\r?\n|Overall: "(?:[^"\\]|\\.)*"\r?\n|Note 1: File: "(?:[^"\\]|\\.)*"\r?\n)/.test(source);
  let s=source.replace(/\r\n/g,'\n').trimStart();
  if(pinsTrailer(s))s=s.slice(0,s.lastIndexOf('\n\n'));
@@ -75,13 +77,32 @@ function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>
   }
   if(!(pins&&rows.length)&&!reply.trim()&&!overall.length&&!rows.some(r=>r.comment.trim()||r.files.length))return null;
  }catch{return null;}
+ return noteCards({rows,reply,overall,raw,file:fromFile?path:''},expanded,identity,layout);
+}
+function legacyNoteFile(text){
+ return /^Read the attached document review notes and follow each instruction in order: @?\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt\s*$/.test(text);
+}
+function relayedNotes(event,expanded,identity,layout){
+ const {file,count,shown}=event.notes;
+ const pair=item=>typeof item?.quote==='string'&&typeof item.note==='string';
+ if(typeof file!=='string'||!file||!Number.isInteger(count)||count<1||count>256||
+    !Array.isArray(shown)||shown.length!==Math.min(count,3)||!shown.every(pair)||
+    typeof event.input_display_text!=='string')return null;
+ // Older relays provide just the first three. Never request or invent the rest.
+ const extra=event.more_notes;
+ const all=Array.isArray(extra)&&extra.length===count-shown.length&&extra.every(pair)?shown.concat(extra):shown;
+ const rows=all.map(item=>({path:file,quote:item.quote,comment:item.note,files:[]}));
+ return noteCards({rows,file,count,reply:event.input_display_text,raw:event.truncated?null:event.text},expanded,identity,layout);
+}
+function noteCards({rows,reply,overall=[],raw,file,count=rows.length},expanded,identity,layout){
  const box=document.createElement('div');box.className='sent-notes';
  function add(parent,type,value,css=''){
   const el=document.createElement(type);el.textContent=value;el.style.cssText=css;parent.append(el);return el;
  }
  const base=p=>p.split(/[\\/]/).pop();
  const attachmentName=value=>base(value.replace(/ \([^()\n]+\)$/u,''));
- let previous='',group=box;
+ if(file)add(box,'small',count+(count===1?' note':' notes')+' · '+base(file),'opacity:.76');
+ let previous=file,group=box;
  for(const [i,r] of rows.entries()){
   if(i===3){
    const key=JSON.stringify(identity);
@@ -120,8 +141,11 @@ function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>
   if(r.comment)add(body,'div',r.comment);
   for(const f of r.files)add(body,'small',attachmentName(f),'display:block');
  }
+ if(count>rows.length)add(box,'small','+'+(count-rows.length)+' more','opacity:.76');
  if(reply)add(box,'div',reply,'margin-top:12px;padding-top:8px;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);white-space:pre-wrap;overflow-wrap:anywhere');
  for(const file of overall)add(box,'small',attachmentName(file),'display:block');
+ box.placeCrops=tiles=>{if(!overall.length&&!rows.some(r=>r.files.length))placeCrops(box,tiles);};
+ if(typeof raw!=='string')return box;
  const originalKey='original:'+JSON.stringify(identity);
  const details=add(box,'details','');
  const toggle=add(details,'summary','');
@@ -139,7 +163,6 @@ function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>
  const label=add(copy,'span','Copy');
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(raw);label.textContent='Copied';}catch{label.textContent='Select text below';}};
  add(details,'div',raw,'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text');
- box.placeCrops=tiles=>{if(!overall.length&&!rows.some(r=>r.files.length))placeCrops(box,tiles);};
  return box;
 }
 // Carry already decoded local previews across the receipt transition.
@@ -2155,8 +2178,11 @@ function placeCrops(box,tiles){
             const span=document.createElement('span');span.dataset.inputImageMarker=slot;
             span.textContent=copy;text.append(span);
           };
-          const notes=human&&!event.truncated&&!ref&&sentNotes(body,event.text,expandedNotes,[event.id,event.ts],changeTail);
+          const notes=human&&!ref&&(
+            event.notes&&getContext()?.isRemote===true&&relayedNotes(event,expandedNotes,[event.id,event.ts],changeTail)||
+            !event.truncated&&sentNotes(body,event.text,expandedNotes,[event.id,event.ts],changeTail));
           if(notes)text.append(notes);
+          else if(human&&!ref&&!event.truncated&&legacyNoteFile(body))text.textContent='Document notes';
           else{
           markers.prefix.forEach((copy,index)=>marker(copy,index+1));
           if(root.OrreryConversationMarkdown){

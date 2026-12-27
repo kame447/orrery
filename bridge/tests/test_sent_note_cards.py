@@ -8,6 +8,42 @@ from test_conversation_review_regressions import cockpit
 from test_sticker_reply_row import _event, _open_events
 
 
+def test_recorded_note_files_keep_original_and_independent_disclosure(cockpit):
+    wire='Read the attached document review notes and follow each instruction in order: ./.orrery-input-files/'+'b'*32+'.txt'
+    def sent(ident,count):
+        notes='Document notes\nFile: "/example/guide.md"\n'+''.join(
+            f'\nNote {n}:\nQuote: "Section {n}"\nInstruction: "Review {n}"\n' for n in range(1,count+1))
+        if ident=='many':
+            notes=notes.replace('Section 1"', 'Section 1'+'x'*66000+'"')
+        return _event(ident,wire,input_display_text=notes+'\nReply: "Keep this reply."\n')
+    js,wait=_open_events(cockpit,[sent('one',1),sent('three',3),sent('many',20),sent('other',20)])
+    js("""window.noteBox=id=>document.querySelector('[data-event-id='+id+'] .sent-notes');
+        window.cards=id=>[...noteBox(id).querySelectorAll('b')].filter(b=>b.getClientRects().length).length;
+        window.more=noteBox('many')?.querySelector('button[aria-expanded]')""")
+    assert js("!!more")
+    assert js("['one','three','many','other'].map(cards)")==[1,3,3,3]
+    assert js("noteBox('one').innerText.includes('1 note · guide.md')")
+    assert js("noteBox('many').querySelector('details div').textContent")==wire
+    assert js("more.textContent==='+17 more'&&!noteBox('many').innerText.includes('Read the attached')")
+    js("more.focus();more.click()")
+    assert js("cards('many')===20&&cards('other')===3&&more.getAttribute('aria-expanded')==='true'")
+    assert js("noteBox('many').innerText.includes('Review 20')&&noteBox('many').innerText.includes('Keep this reply.')")
+    js("more.click()")
+    assert js("cards('many')===3&&document.activeElement===more&&more.textContent==='+17 more'")
+
+
+def test_missing_note_file_only_hides_the_exact_user_instruction(cockpit):
+    line='Read the attached document review notes and follow each instruction in order: @./.orrery-input-files/'+'a'*32+'.txt'
+    js,_=_open_events(cockpit,[_event('gone',line+' '),_event('tail',line+' and more'),_event('prefix','See '+line),
+        _event('cut',line,truncated=True),_event('agent',line,role='assistant')])
+    js("""window.bubble=id=>document.querySelector('[data-event-id='+id+'] .conversation-text').textContent""")
+    assert js("bubble('gone')")=='Document notes'
+    assert js("bubble('tail')")==line+' and more'
+    assert js("bubble('prefix')")=='See '+line
+    assert js("bubble('cut')")==line
+    assert line in js("bubble('agent')")
+
+
 @pytest.mark.parametrize('count', [3, 4, 20])
 def test_sent_notes_disclosure(cockpit, count):
     names = ['field-notes-'*9+'guide.md', 'tides.md']

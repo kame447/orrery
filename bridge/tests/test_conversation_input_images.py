@@ -195,6 +195,70 @@ def test_attached_video_uses_private_media_grant(tmp_path,mobile,monkeypatch):
     with pytest.raises(PreviewUnavailable,match='preview_type_denied'):store.read(ref,binding,mobile=mobile)
 
 
+@pytest.mark.parametrize('program',['claude-code','codex'])
+def test_the_notes_in_a_sent_file_take_the_place_of_the_sentence_for_the_agent(tmp_path,program):
+    from mobile_file import save_file
+    workspace=tmp_path.resolve()
+    notes='Document notes\nFile: "docs/plan.md"\n\nNote 1:\nQuote: "First line"\nInstruction: "確認して"\n'
+    saved=Path(save_file(workspace,{'format':'txt','data':base64.b64encode(notes.encode()).decode()},
+                         label='orrery-document-notes.txt'))
+    claude_code=program=='claude-code'
+    sent=('Read the attached document review notes and follow each instruction in order: '
+          +'@'*claude_code+'./'+str(saved.relative_to(workspace))+' '*claude_code)
+    path=tmp_path/'history.jsonl'
+    path.write_bytes(line(claude('user',sent,cwd=str(workspace))) if claude_code else
+                     line(dict(type='session_meta',payload=dict(cwd=str(workspace))))+
+                     line(codex([dict(type='input_text',text=sent)])))
+    binding=row(path,program)
+    event,=decorate(binding)[1]
+    assert event['text'].rstrip()==sent.rstrip() and event['input_display_text']==notes
+    # It is no file of the person's own, so it gets no chip to press.
+    assert 'references' not in event
+    saved.unlink()
+    event,=decorate(binding)[1]
+    assert event['text'].rstrip()==sent.rstrip() and 'input_display_text' not in event
+
+
+def test_recorded_notes_require_the_original_private_attachment(tmp_path,monkeypatch):
+    from mobile_file import save_file
+    from conversation_preview import MAX_TEXT
+    root=tmp_path.resolve()
+    other=root/'other';other.mkdir()
+    notes='Document notes\nFile: "book.md"\n\nNote 1:\nQuote: "A"\nInstruction: "B"\n'
+    saved=Path(save_file(root,{'format':'txt','data':base64.b64encode(notes.encode()).decode()},
+                         label='orrery-document-notes.txt'))
+    relative='./'+str(saved.relative_to(root))
+    sent='Read the attached document review notes and follow each instruction in order: '+relative
+    path=root/'history.jsonl'
+    path.write_bytes(line(claude('user',sent,cwd=str(other))))
+    binding=row(path,'claude-code')
+    store=ReferenceStore()
+    def recorded():
+        event,=page(binding)['events']
+        with open_reader(binding) as reader:store.decorate_all(binding,reader,[event])
+        assert event['text']==sent and 'references' not in event
+        return event.get('input_display_text')
+    store.remember_upload('OtherAgent',relative,saved)
+    assert recorded() is None
+    store.remember_upload(binding['name'],relative,saved)
+    assert recorded()==notes
+    saved.chmod(0o644)
+    assert recorded() is None
+    saved.chmod(0o600)
+    saved.write_text(notes+'x'*MAX_TEXT)
+    assert recorded() is None
+    saved.write_text('Arbitrary attachment text')
+    assert recorded() is None
+    saved.write_text(notes)
+    read=store.read_file
+    def changed(path):
+        result=read(path)
+        path.write_text('Changed during the read')
+        return result
+    monkeypatch.setattr(store,'read_file',changed)
+    assert recorded() is None
+
+
 def test_attachment_trailer_keeps_arbitrary_text_and_rejects_symlinks(tmp_path):
     from conversation_preview import attachment_trailer
     from mobile_image import save_image
