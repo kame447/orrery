@@ -351,7 +351,7 @@ function renderMini(){
         'ChatGPT', 'no badge',  # its portrait is the logo
     ]
     assert terminal == ['Same', None, 'Codex (OpenAI)', logo]
-    assert dot == ['Dot', None, 'orrery-dot', None]
+    assert dot == ['Dot', None, 'OpenAI dot', 'cockpit-assets/dot.svg']
     assert [(target['mail_agent_id'], label, href) for _, target, label, href in (generic, unknown)] == [
         (8, 'agent', None), (9, 'agent', None),
     ]

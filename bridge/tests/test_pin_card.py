@@ -193,10 +193,13 @@ def test_pdf_card_closed(pdf_edit):
 @pytest.fixture
 def staged(cockpit):
     js, wait, client = _setup_image_reader(cockpit, _img_payload(400,300))
+    js.route_uploads()
     js("""Object.assign(currentAgents[0],{mail_instance_id:'test',mail_agent_id:33,act_state:'wait',running:true});
       pinDeck.refresh();conversationView.close();conversationView.open();
       window.note=(comment='Review')=>pinDeck.add({agent:activeSession(),kind:'document',path:'a.md',text:'Passage',
         documentToken:'a.md',comment,isCurrent:()=>true},null,{append:true});
+      window.quote=comment=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
+        text:'The plan',comment,isCurrent:()=>true},()=>{});
       window.summary=text=>{const f=promptInput;
         f.value=text;f.dispatchEvent(new Event('input'))};
       window.readDraft=async()=>new Promise(resolve=>{
@@ -205,6 +208,108 @@ def staged(cockpit):
           get.onsuccess=()=>{db.close();resolve(get.result)}}});""")
     wait("pinDeck.enabled()&&!!document.querySelector('.conversation-inline-image')")
     return js,wait,client
+
+
+@pytest.mark.parametrize('state', ['question', 'approval'])
+def test_pin_to_selected_agent_while_owner_waits(staged, state):
+    js, wait, _ = staged
+    js("""currentAgents.push({...currentAgents[0],name:'SecondFixture',mail_agent_id:34});
+      createPane('SecondFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
+      setActive('%901');window.sentNotes=[];
+      requestComposerInput=async(target,request)=>{
+        sentNotes.push([target.session,request.data]);return {status:'accepted'};
+      };
+      note('Use this');summary('Review elsewhere');promptRecipients.set(['SecondFixture'])""")
+    if state == 'question':
+        js("readerApproval={question:t=>t.session==='ReviewFixture',asked:()=>null,waiting:()=>new Set()}")
+    else:
+        js("readerApproval={question:()=>false,asked:()=>null,waiting:()=>new Set(['ReviewFixture'])}")
+    js.press()
+    wait("sentNotes.length===1&&!promptBusy")
+    assert js("sentNotes[0][0]==='SecondFixture'&&sentNotes[0][1].includes('Use this')&&sentNotes[0][1].includes('Review elsewhere')")
+    assert js("!pinDeck.reader.hasReference")
+
+
+def test_note_batch_retries_only_the_refused_agent(staged):
+    js, wait, _ = staged
+    js("""currentAgents.push({...currentAgents[0],name:'SecondFixture',mail_agent_id:34});
+      createPane('SecondFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
+      setActive('%901');window.sentNotes=[];
+      requestComposerInput=async(target,request)=>{
+        sentNotes.push([target.session,request.data]);
+        return {status:sentNotes.length===2?'refused':'accepted'};
+      };
+      note('Use this');summary('Review both');promptRecipients.set(['ReviewFixture','SecondFixture'])""")
+    assert js("!document.querySelector('.prompt-party-list').hidden")
+    js("modelSwitch.observe({switching:{SecondFixture:'switching'}});void sendPrompt({fromSendButton:true})")
+    wait("!pinDeck.pending&&toastEl.textContent.includes('SecondFixture')")
+    assert js("sentNotes.length===0&&pinDeck.reader.hasReference")
+    js("modelSwitch.observe({})")
+    js.press()
+    wait("sentNotes.length===2&&!promptBusy&&!pinDeck.pending")
+    assert js("promptRecipients.names") == ['SecondFixture']
+    assert js("sentNotes[0][1]===sentNotes[1][1]&&sentNotes[0][1].includes('Use this')&&sentNotes[0][1].includes('Review both')")
+    js.press()
+    wait("sentNotes.length===3&&!pinDeck.reader.hasReference")
+    assert js("sentNotes.map(n=>n[0])") == ['ReviewFixture', 'SecondFixture', 'SecondFixture']
+
+
+def test_note_batch_switch_after_first_acceptance(staged):
+    js, wait, _ = staged
+    js("""for(const [i,name] of ['FirstTarget','LastTarget'].entries()){
+          currentAgents.push({...currentAgents[0],name,mail_agent_id:34+i});
+          createPane(name,{paneId:'%'+(902+i),windowId:'@'+(902+i),width:80,height:20},{render:false});
+        }
+        window.sentNotes=[];
+        const resolve=resolveComposerTarget;
+        resolveComposerTarget=async(...args)=>{
+          if(args[0].name==='LastTarget'&&sentNotes.length===1&&!window.moved){
+            window.moved=true;setActive('%902');
+          }
+          return resolve(...args);
+        };
+        requestComposerInput=async target=>{sentNotes.push(target.session);return {status:'accepted'}};
+        note();summary('Keep this');promptRecipients.set(['FirstTarget','LastTarget'])""")
+    js.press()
+    wait("window.moved&&!promptBusy")
+    assert js("sentNotes") == ['FirstTarget']
+    js("setActive('%901');conversationView.open()")
+    wait("pinDeck.enabled()&&pinDeck.reader.hasReference")
+    assert js("promptRecipients.names") == ['LastTarget']
+    wait("""(()=>{const r=promptSendBtn.getBoundingClientRect();
+        return !promptSendBtn.disabled&&promptSendBtn.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()""")
+    js.press()
+    wait("!promptBusy&&!pinDeck.reader.hasReference")
+    assert js("sentNotes") == ['FirstTarget', 'LastTarget']
+
+
+@pytest.mark.parametrize('addressed,edited', [(True, False), (True, True), (False, False)])
+def test_pin_acceptance_after_switch_clears_only_sent_text(staged, addressed, edited):
+    js, wait, _ = staged
+    js("""currentAgents.push({...currentAgents[0],name:'SecondFixture',mail_agent_id:34});
+        createPane('SecondFixture',{paneId:'%902',windowId:'@902',width:80,height:20},{render:false});
+        requestComposerInput=async(target,request)=>{
+          window.delivery=[target.session,request.data];
+          return new Promise(resolve=>window.accept=()=>resolve({status:'accepted'}));
+        };
+        note('One note');summary('Sent text');quote('Add a date')""")
+    if addressed:
+        js("promptRecipients.set(['SecondFixture'])")
+    js.press()
+    wait("!!window.accept")
+    js("setActive('%902')")
+    if edited:
+        js("summary('New draft')")
+    js("accept()")
+    wait("!promptBusy&&!promptRecipients.names.length")
+    assert js("delivery[0]") == ('SecondFixture' if addressed else 'ReviewFixture')
+    assert js("delivery[1].includes('Sent text')&&delivery[1].includes('Add a date')")
+    # The composer is shared: the comment would go with the next prompt to this agent.
+    assert not js("readerReply.hasReference")
+    js("setActive('%901');conversationView.open()")
+    wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
+    assert js("promptInput.value") == ('New draft' if edited else '')
+    assert js("promptRecipients.names") == []
 
 
 def test_fix_1_return_after_unknown(staged):
@@ -343,6 +448,24 @@ def test_last_pin_keeps_overall_attachment(staged):
     wait("readDraft().then(d=>!d)")
     assert js("promptFiles.entries[0].name")=='overall.txt'
     assert js("promptFiles.entries[0].file.text()")=='text'
+
+
+def test_pin_attachment_failure_then_send(staged):
+    js,wait,_=staged
+    js("""note();summary('Together');
+      const original=fetch;window.uploadCount=0;
+      window.fetch=(url,options)=>url==='/telemetry/prompt-attachment'&&++uploadCount===1?
+        Promise.resolve(Response.json({error:'image_folder_full'},{status:403})):original(url,options);
+      promptFiles.add([new File(['picture'],'example.png',{type:'image/png'})])""")
+    wait("!promptSendBtn.disabled&&promptSendBtn.dataset.pins==='1'")
+    js.press()
+    wait("!pinDeck.pending&&!promptBusy&&!!document.querySelector('#promptFiles .prompt-upload-note.failed')")
+    assert js("pinDeck.reader.hasReference&&promptInput.value==='Together'&&!packets.some(p=>p.type==='submit-prompt')")
+    js.press()
+    wait('!promptBusy&&!pinDeck.reader.hasReference')
+    sent=js("packets.filter(p=>p.type==='submit-prompt')")
+    assert js('uploadCount')==2 and len(sent)==1
+    assert 'Together' in sent[0]['data'] and 'Note 1:' in sent[0]['data'] and sent[0]['data'].count('[image:')==1
 
 
 def test_pin_is_never_an_approval_answer(staged):
@@ -648,9 +771,13 @@ def test_one_composer(staged,mode):
     assert js("!promptInput.value&&!promptFiles.entries.length")
 
 
-def test_one_composer_command(staged):
+@pytest.mark.parametrize('hidden', [False, True])
+def test_one_composer_command(staged, hidden):
     js,wait,client=staged
     js("note();promptInput.value='/compact';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if hidden:
+        js("document.querySelector('.pin-card').style.visibility='hidden'")
+        assert not js("pinDeck.visible")
     js.press()
     wait("packets.some(p=>p.type==='submit-prompt')")
     assert js("packets.find(p=>p.type==='submit-prompt').data")=="/compact"
@@ -677,7 +804,7 @@ def test_one_composer_old_draft(staged):
     assert js("promptInput.value==='Other text'&&promptFiles.entries[0]?.name==='other.txt'")
     js.press('.pin-head [title="Collapse"]')
     wait("readDraft().then(d=>d?.collapsed&&d.summary==='Old draft'&&d.attachments.length===1)")
-    js.press('.pin-head [title="Expand"]')
+    js.press('.pin-head [aria-label="Expand"]')
     js("currentAgents[0].mail_agent_id=34;pinDeck.refresh()")
     wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
     js("summary('');promptFiles.clear();currentAgents[0].mail_agent_id=33;pinDeck.refresh()")
@@ -798,17 +925,40 @@ def test_message_comments_with_overall(reader,mixed):
     js("conversationView.followLatest?.();new Promise(r=>setTimeout(r,800))")
 
 
-@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
-def test_words_dictated_while_notes_are_sent_stay(staged,late):
-    js,wait,_=staged
-    js("""note('Shorter');readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
-            text:'The plan',comment:'Add a date',isCurrent:()=>true},()=>{});
-          summary('Review both');const real=window.setTimeout;
+def press_without_receipt(js,wait):
+    """Send, but hold the receipt for receipt() and the 6.5-second limit for giveUp()."""
+    js("""const real=window.setTimeout;
           window.setTimeout=(run,ms,...rest)=>ms===6500?(window.giveUp=run,-1):real(run,ms,...rest);
           send=p=>{packets.push(p);if(p.type==='submit-prompt')
             window.receipt=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true}""")
     js.press()
     wait('Boolean(window.receipt)')
+
+
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_a_comment_added_while_notes_are_sent_stays(staged,late):
+    js,wait,_=staged
+    js("note('Shorter');summary('Review both')")
+    press_without_receipt(js,wait)
+    if late:
+        js('giveUp()')
+        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
+    js("quote('Add a date')")
+    js('receipt()')
+    wait('!promptBusy&&!pinDeck.pending')
+    assert js('[promptInput.value,readerReply.messages.map(item=>item.comment)]')==['',['Add a date']]
+    js('void sendPrompt()')
+    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
+    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
+    assert 'Shorter' in first and 'Review both' in first and 'Add a date' not in first
+    assert 'Add a date' in second and 'Shorter' not in second and 'Review both' not in second
+
+
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_words_dictated_while_notes_are_sent_stay(staged,late):
+    js,wait,_=staged
+    js("note('Shorter');quote('Add a date');summary('Review both')")
+    press_without_receipt(js,wait)
     # Dictation adds its words to the box although nobody can type in it now.
     assert js('promptInput.readOnly')
     js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")

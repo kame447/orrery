@@ -9,7 +9,7 @@ const TARGETS=`
  .conversation-pdf-region-editor,.conversation-pdf-player,.conversation-pdf-player-follow,
  .conversation-panel,.conversation-notices,.conversation-toolbar,
  iframe,.miniorrery,#orrery,#spawnDiscardDraft,.spawn-name-copy,.backend-update,.roster-fold,.up-p,
- #voiceDock,#voiceSession,.prompt-visibility`;
+ #voiceDock,#voiceSession,.prompt-visibility,#promptFiles`;
 function sync(element){
   if(element.matches(TARGETS))element.toggleAttribute('data-off',element.hasAttribute('hidden'));
 }

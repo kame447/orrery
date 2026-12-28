@@ -14,7 +14,7 @@ STATUS = BAR + ".querySelector('[role=status]').textContent"
 CHOICE = '.conversation-file-pin-choices button'
 CHOICES = f"[...document.querySelectorAll('{CHOICE}')].map(item=>item.textContent)"
 PRESSED = "document.querySelector('.conversation-file-pin-action')?.getAttribute('aria-pressed')"
-STORED = "JSON.parse(localStorage.getItem('oc-pinned-file:'+files.scope))"
+STORED = "JSON.parse(localStorage.getItem('oc-pinned-file:'+files.scope))?.[0]"
 PDF = "document.querySelector('.conversation-preview-content > .conversation-markdown-pdf')!==null"
 CLOSED = "document.querySelector('.conversation-preview').hidden"
 LABELS = "[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].map(b=>b.getAttribute('aria-label'))"
@@ -69,9 +69,12 @@ def pdf_reader(cockpit):
     js('URL.revokeObjectURL(files.media)')
 
 
-def pin(js, wait):
+def pin(js, wait, place='button:first-child'):
     wait(PDF + '&&' + PRESSED + "==='false'")
     js.press('.conversation-file-pin-action')
+    # A PDF that a note leads to has only the conversation as its place.
+    if js("!!document.querySelector('.file-pin-menu:popover-open')"):
+        js.press('.file-pin-menu:popover-open ' + place)
     wait(PRESSED + "==='true'")
 
 
@@ -192,6 +195,19 @@ def test_hiding_locations_also_hides_the_offered_and_the_new_name(gone):
     wait(STATUS + "==='The pinned PDF is now named [path].'")
 
 
+def test_names_shown_before_locations_are_hidden_are_hidden_too(pdf_reader):
+    js, wait = pdf_reader
+    js("document.querySelector('.conversation-files .conversation-file').click()")
+    pin(js, wait)
+    js.press('.conversation-file-pin-action')
+    js.press('.file-pin-menu:popover-open [aria-label=Tab]')
+    names = """[...document.querySelectorAll('.conversation-file-pins button:first-child,.file-tab button:first-of-type')]
+        .map(b=>[b.title,b.getAttribute('aria-label'),b.innerText.trim()])"""
+    assert js(names) == [['paper.pdf'] * 3] * 2
+    hide_locations(js, wait)
+    assert js(names) == [['[path]'] * 3] * 2
+
+
 def test_a_new_name_that_could_not_be_saved_is_not_shown(gone):
     js, wait = gone
     hide_locations(js, wait)
@@ -205,6 +221,44 @@ def test_a_new_name_that_could_not_be_saved_is_not_shown(gone):
     js('new Promise(done=>setTimeout(done,500))')
     assert js(STATUS) == '' and js(STORED) == before
     assert 'Final' not in js('document.body.innerText')
+
+
+TAB = "document.querySelector('.file-tab [data-demo-path]').textContent"
+TABS = "JSON.parse(localStorage.getItem('oc-file-tabs-v1')).map(({row,label})=>[row,label])"
+SHEET = "document.querySelector('.file-sheet .conversation-markdown-pdf')!==null"
+
+
+@pytest.fixture
+def gone_tab(pdf_reader):
+    """As `gone`, with the PDF kept in a tab of its own instead."""
+    js, wait = pdf_reader
+    js("document.querySelector('.conversation-files .conversation-file').click()")
+    pin(js, wait, '[aria-label=Tab]')
+    js.press('.conversation-preview-close')
+    js("files.missing.push('P'.repeat(32));files.opened=[]")
+    return js, wait
+
+
+def test_a_tab_follows_a_renamed_pdf(gone_tab):
+    js, wait = gone_tab
+    js("files.folder={state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)}")
+    js.press('.file-tab button')
+    wait(SHEET)
+    assert js('files.opened') == ['z' * 32]
+    assert js(TAB) == js("document.querySelector('.file-tab button').title") == '[A] - Final.pdf'
+    assert js(TABS) == [['120', '[A] - Final.pdf']]
+
+
+def test_a_tab_offers_the_rebuilt_pdfs(gone_tab):
+    js, wait = gone_tab
+    js(f"show(3,'[A] - Final.pdf','{'7' * 64}')")
+    js.press('.file-tab button')
+    wait("document.querySelector('.file-sheet-status .oc-btn--text')?.textContent==='[A] - Final.pdf'")
+    assert js("document.querySelector('.file-sheet-status').textContent").startswith(MISSING + NONE_SAME + CHOOSE)
+    assert js(TABS) == [['120', 'paper.pdf']] and not js(SHEET)
+    js.press('.file-sheet-status .oc-btn--text')
+    wait(SHEET)
+    assert js(TABS) == [['203', '[A] - Final.pdf']] and js(TAB) == '[A] - Final.pdf'
 
 
 @pytest.fixture

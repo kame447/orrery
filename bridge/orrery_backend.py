@@ -79,7 +79,7 @@ import conversation_find
 import past_conversations
 import sound_output
 from conversation_preview import (LinkedDesktopPdfOrigin, RecordedDesktopPdfOrigin, ReferenceStore, PreviewUnavailable,
-                                  clicked_path, crop_image_region, location_of, media_signature, open_file,
+                                  PDF_FILES, clicked_path, crop_image_region, location_of, media_signature, open_file,
                                   resolve_clicked_path)
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
@@ -2899,7 +2899,16 @@ async def proxy_dashboard(request: web.Request) -> web.Response:
     http_session = request.app[HTTP_SESSION_KEY]
     headers = {"Cache-Control": "no-store"}
     try:
-        if request.path == SPAWN_CATALOG_ROUTE:
+        if (request.path == SPAWN_CATALOG_ROUTE and "view" in request.query
+                and request.query.getall("view", []) == ["models"]
+                and request.query.getall("refresh", []) == ["1"]):
+            # This read can ask the selected CLI for its models. Its reply omits
+            # names and folders, so never replace the full picker snapshot with it.
+            if not request_from_own_page(request, allow_navigation=False, strict_same_origin=True):
+                return web.json_response({"ok": False, "error": "request_denied"}, status=403)
+            body, status, content_type = await fetch_proxied(
+                http_session, request.path, url + "?view=models&refresh=1", request.app[TMUX_BIN_KEY])
+        elif request.path == SPAWN_CATALOG_ROUTE:
             (body, status, content_type), catalog_state = await request.app[SPAWN_CATALOG_KEY].read(
                 fresh=request.query.get("refresh") == "1")
             if catalog_state:
@@ -3799,7 +3808,8 @@ async def conversation_html(request: web.Request) -> web.Response:
                 raise PreviewUnavailable('invalid_reference')
             name = store.owner(ref)
             row = await conversation_bound_row(request,name)
-            path = await asyncio.to_thread(store.read,ref,row,reveal=True,html=True)
+            path = await asyncio.to_thread(store.read,ref,row,reveal=True,html=True,
+                                           phone_html='edit' not in payload and 'Origin' not in request.headers)
             if conversation_binding(row)!=conversation_binding(await conversation_bound_row(request,name)):
                 raise PreviewUnavailable('reference_expired')
             if 'image' in payload:
@@ -3864,6 +3874,26 @@ async def reveal_conversation_reference(request: web.Request) -> web.Response:
     return await conversation_reference(request,reveal=True)
 
 
+async def mobile_sticker_document(request,store,payload):
+    """Forward the relay's signed lookup. Only the dashboard supplies the path."""
+    key,proof=payload['sticker'],payload['proof']
+    if (not store or _is_direct_loopback(request) is None or 'Origin' in request.headers
+            or 'Sec-Fetch-Site' in request.headers or not isinstance(key,str)
+            or not re.fullmatch('[0-9a-f]{32}',key) or not isinstance(proof,str)
+            or not re.fullmatch(r'[0-9a-f]{32}\.r\.\d{1,12}\.[0-9a-f]{64}\.[0-9a-f]{64}',proof)
+            or not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost):[0-9]{1,5}',DASHBOARD_URL)):
+        raise PreviewUnavailable('invalid_query')
+    body=json.dumps(dict(action='file',key=key),separators=(',',':')).encode()
+    headers={'Content-Type':'application/json','X-Orrery-Stickers':proof}
+    url=DASHBOARD_URL.replace('localhost','127.0.0.1')+'/api/mobile-stickers'
+    async with request.app[HTTP_SESSION_KEY].post(url,
+            data=body,headers=headers,allow_redirects=False,timeout=ClientTimeout(total=3)) as response:
+        if response.status!=200:raise PreviewUnavailable('preview_unavailable')
+        path=(await response.json()).get('file')
+    if not path:raise PreviewUnavailable('reference_expired')
+    return await asyncio.to_thread(store.sticker_document,path)
+
+
 async def preview_clicked_path(request: web.Request) -> web.Response:
     """Own-page JSON POST only: preview a clicked local path."""
     headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
@@ -3875,11 +3905,37 @@ async def preview_clicked_path(request: web.Request) -> web.Response:
             raise PreviewUnavailable('invalid_query')
         store=request.app.get(CONVERSATION_REFERENCES_KEY)
         options={'store':store} if store is not None else {}
+        if not mobile and set(payload)=={'path','agent','event'}:
+            name=payload['agent']
+            if (not local_recorded_pdf_request(request) or not isinstance(name,str)
+                    or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,95}',name)):
+                raise PreviewUnavailable('invalid_query')
+            value=payload['path']
+            try:
+                row=await conversation_bound_row(request,name)
+                ref=await asyncio.to_thread(store.clicked_reference,row,payload['event'],value)
+            except (ValueError,OSError,RuntimeError,OverflowError,ClientError):
+                # Match an already shown PDF by location only. No new read or grant.
+                if not isinstance(value,str) or Path(value).suffix.lower() not in PDF_FILES:raise
+                _,path=await asyncio.to_thread(resolve_clicked_path,value)
+                if path.suffix.lower() not in PDF_FILES:raise
+                return web.json_response(dict(ok=True,kind='pdf',**location_of(path)),headers=headers)
+            return web.json_response(dict(ok=True,reference=ref),headers=headers)
         if mobile:
-            if set(payload)=={'name','path'}:
+            if set(payload)=={'sticker','proof'}:
+                result=await mobile_sticker_document(request,store,payload)
+                return web.json_response(dict(result,ok=True),headers=headers)
+            if set(payload) in ({'name','path'},{'name','path','event'}):
                 name=payload['name']
                 if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,95}',name):
                     raise PreviewUnavailable('invalid_query')
+                if 'event' in payload:
+                    if (_is_direct_loopback(request) is None or 'Origin' in request.headers
+                            or 'Sec-Fetch-Site' in request.headers):
+                        raise PreviewUnavailable('invalid_query')
+                    row=await phone_document_row(request,name)
+                    ref=await asyncio.to_thread(store.clicked_reference,row,payload['event'],payload['path'],mobile=True)
+                    return web.json_response(dict(ok=True,ref=ref['id']),headers=headers)
                 options['row']=await phone_document_row(request,name)
             elif set(payload)!={'path'}:
                 raise PreviewUnavailable('invalid_query')
@@ -3890,6 +3946,8 @@ async def preview_clicked_path(request: web.Request) -> web.Response:
         return web.json_response(dict(result,ok=True),headers=headers)
     except PreviewUnavailable as exc:
         return web.json_response({'ok':False,'error':str(exc)},status=400,headers=headers)
+    except (HistoryUnavailable,ClientError,asyncio.TimeoutError,OSError,RuntimeError,OverflowError):
+        return web.json_response({'ok':False,'error':'reference_expired'},status=400,headers=headers)
     except (ValueError,TypeError):
         return web.json_response({'ok':False,'error':'invalid_query'},status=400,headers=headers)
 
@@ -3924,9 +3982,13 @@ async def preview_mail_path(request: web.Request) -> web.Response:
              'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}
     try:
         payload=await request.json()
-        if request.query or not isinstance(payload,dict) or set(payload)!={'path'}:
+        if request.query or not isinstance(payload,dict):
             raise PreviewUnavailable('invalid_query')
         store=request.app[CONVERSATION_REFERENCES_KEY]
+        if set(payload)=={'path','refs'} and local_recorded_pdf_request(request):
+            ref=await asyncio.to_thread(store.shown_ref,payload['path'],payload['refs'])
+            return web.json_response(dict(ok=True,ref=ref),headers=headers)
+        if set(payload)!={'path'}:raise PreviewUnavailable('invalid_query')
         result=await asyncio.to_thread(store.read_mail_path,payload['path'])
         return web.json_response(dict(result,ok=True),headers=headers)
     except PreviewUnavailable as exc:
@@ -8646,7 +8708,8 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "tooltip.css",
     "cockpit_tour.css", "telemetry_light.css", "button_language.css",
     "button_language.js", "icons.js",
-    "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "hidden_mirror.js", "screen_record.js", "prefs_sync.js", "phone_qr.js", "phone_settings.js", "settings_rail.js",
+    "spawn_picker.js", "effort_slider.js", "spawn_catalog_loader.js", "spawn_speed.js",
+    "hidden_mirror.js", "screen_record.js", "prefs_sync.js", "phone_qr.js", "phone_settings.js", "settings_rail.js",
     "protected_folders.js", "context_rotation.js",
     "unpushed_work.js",
     "machine_resources.js", "machine_resources.css",
@@ -8656,8 +8719,9 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "tooltip.js", "vault_notes.js",
     "conversation_source.js", "far_rows.js", "conversation_view.js", "conversation_view.css", "conversation_preview.js", "conversation_reply.js",
     "conversation_file_pin.js",
+    "file_tabs.js",
     "conversation_mesh.js", "conversation_mesh_worker.js",
-    "conversation_motion.js", "conversation_comment_tools.js", "conversation_pdf_region.js", "conversation_image_region.js", "conversation_video_region.js", "conversation_pdf_speech.js", "conversation_quote_box.js",
+    "conversation_motion.js", "conversation_comment_tools.js", "conversation_pdf_region.js", "conversation_ink.js", "conversation_image_region.js", "conversation_video_region.js", "conversation_pdf_speech.js", "conversation_quote_box.js",
     "conversation_document_changes.js", "conversation_workbook.js", "conversation_pdfjs.mjs", "conversation_html.js",
     "conversation_steps.js", "conversation_steps.css", "model_load.js",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
@@ -8668,7 +8732,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "vendor/addon-web-links-0.11.0/addon-web-links.js",
 )}
 PUBLIC_FILES.update({"/cockpit-assets/" + name: "assets/" + name for name in (
-    "anthropic.svg", "openai.svg", "google.svg", "dsh.svg", "hermes.png",
+    "anthropic.svg", "openai.svg", "dot.svg", "muse.svg", "chatgpt.svg", "google.svg", "dsh.svg", "hermes.png",
     "opencode-go-dark.svg", "opencode-go-light.svg", *LOCAL_MAKER_ASSETS,
 )})
 # The web fonts ship with the checkout (bridge/fonts/): a font host that hangs

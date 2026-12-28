@@ -1,60 +1,144 @@
-/* One recorded file per local conversation. Never save a path or a live grant. */
+/* Recorded files pinned in a local conversation. Never save a path or a live grant. */
 (function(root){
   'use strict';
   const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
   const position=value=>typeof value==='string'&&/^\d{1,20}(?::\d{1,20}:\d{1,20})?$/.test(value);
   const prefix=page=>/^([0-9a-f]{24}):/.exec(page?.after)?.[1];
   const items=event=>[...(event.references||[]),...(event.markdown_images||[]),event.step?.image].filter(Boolean);
-  const same=(a,b)=>a?.key===b?.key&&a?.link===b?.link;
   // A PDF opened from a recorded note is that note and one of its links. Only a digest of the link is kept.
+  const id=pin=>pin.link===undefined?pin.key:pin.key+':'+pin.link;
   async function linkKey({target,wiki}){
     const bytes=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([target,wiki!==false])));
     return [...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
   }
+  // A recorded PDF that is gone. The server knows what it held when it was last open, and names a
+  // PDF in the same folder only when that is the single one with these contents. Otherwise the PDFs
+  // that this conversation showed from that folder since then are for the person to choose from.
+  async function findMoved(source,name,pin,item,signal){
+    if(!digest(item.pdf_folder)||!/\.pdf$/i.test(item.label))return;
+    try{await source.reference(item.id,{signal});return;}
+    catch(error){if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))throw error;}
+    const folder=await source.pinnedPdf(item.id,{signal}).catch(()=>({}));
+    if(folder.state==='found')return {ref:{...item,id:folder.ref,label:folder.label,pdf_location:folder.location}};
+    const shown=new Map(),files=[];
+    let before=null,complete=!folder.contents;
+    for(let pages=0;pages<8&&!complete;pages++){
+      const page=await source.read(name,{signal,before,limit:200});
+      for(const event of page.events.slice().reverse()){
+        // Filter before any file is requested.
+        for(const ref of items(event))
+          if(ref.pdf_folder===item.pdf_folder&&ref.pdf_location!==item.pdf_location&&/\.pdf$/i.test(ref.label)&&
+             digest(ref.file_pin_key)&&!shown.has(ref.pdf_location))shown.set(ref.pdf_location,{ref,row:event.id});
+        if(event.id===pin.row){complete=true;break;}
+      }
+      complete||=!page.has_older||page.before===before;before=page.before;
+    }
+    for(const {ref,row} of [...shown.values()].slice(0,24)){
+      const data=await source.reference(ref.id,{signal}).catch(()=>null);
+      if(data)files.push({same:data.pdf_contents===folder.contents,pin:{row,key:ref.file_pin_key,label:ref.label}});
+    }
+    const copies=files.filter(file=>file.same),pins=(copies.length?copies:files).map(file=>file.pin);
+    const why={several:' More than one PDF has the same contents, so none was opened.',
+      none:' No PDF with the same contents was found, so none was opened.'}[folder.state]||'';
+    return {pins,reason:'The pinned PDF could not be opened. It may have been moved, renamed or deleted.'+why+(pins.length?
+      ' Choose the PDF to pin instead, from those this conversation showed'+(complete&&shown.size<=24?':':' recently:'):
+      ' Open the PDF again and pin it, or unpin this one.')};
+  }
+  function choice(pin,click){
+    const node=document.createElement('button');
+    node.type='button';node.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
+    node.dataset.demoPath='';node.textContent=node.title=node.dataset.demoPathValue=pin.label;
+    node.addEventListener('click',click);return node;
+  }
   function mount({scroll,source,current,events,open,listen}){
-    let scope,file,snapshot,saved,action,request;
-    const bar=document.createElement('div'),label=document.createElement('span'),reason=document.createElement('span');
+    let scope,file,snapshot,saved=[],action,request;
+    const bar=document.createElement('div'),list=document.createElement('div'),reason=document.createElement('span');
     const choices=document.createElement('div');choices.className='conversation-file-pin-choices';
     bar.className='conversation-file-pin';
     function button(icon,title,click){
       const node=document.createElement('button');
       node.type='button';node.className='oc-btn oc-btn--quiet oc-btn--s';
       node.innerHTML=root.OrreryIcons.markup(icon);node.title=title;node.setAttribute('aria-label',title);
-      node.addEventListener('click',click);bar.append(node);return node;
+      node.addEventListener('click',click);return node;
     }
-    const show=button('pin','Open pinned file',()=>void reopen());
-    show.classList.add('oc-btn--auto','oc-btn--text');label.dataset.demoPath='';show.append(label);
-    show.removeAttribute('aria-label');  // The file name it shows is its name.
-    button('close','Unpin file',()=>{if(save(null))scroll.focus({preventScroll:true});});
-    reason.setAttribute('role','status');bar.append(reason,choices);
+    const nodes=new Map();
+    list.className='conversation-file-pins';
+    reason.setAttribute('role','status');bar.append(list,reason,choices);
     const key=()=>'oc-pinned-file:'+scope;
+    const valid=p=>digest(p?.key)&&position(p.row)&&typeof p.label==='string'&&p.label&&p.label.length<=160&&
+      (p.link===undefined||digest(p.link));
+    const caption=name=>name.length<=22?name:name.slice(0,10)+'…'+name.slice(-10);
     function cancel(){
-      request?.abort();request=null;show.disabled=false;reason.textContent='';choices.replaceChildren();
+      request?.abort();request=null;reason.textContent='';choices.replaceChildren();
+      for(const node of nodes.values()){
+        node.show.disabled=false;node.show.removeAttribute('aria-current');
+      }
+    }
+    function make(pin){
+      const pair=document.createElement('div'),label=document.createElement('span'),order=document.createElement('small');
+      const show=button('pin','',e=>{
+        const agent=current();
+        if(agent&&root.fileTabs&&pin.link===undefined&&(e.ctrlKey||e.metaKey))
+          return root.fileTabs.splitRecord({kind:'record',agent,scope,...pin});
+        reopen(pin,show);
+      });
+      show.classList.add('oc-btn--auto','oc-btn--text');
+      label.dataset.demoPath='';
+      function remove(){
+        const index=saved.findIndex(p=>id(p)===id(pin));
+        if(index<0||!save(saved.filter(p=>id(p)!==id(pin))))return;
+        const next=saved[index]||saved[index-1];
+        if(next)nodes.get(id(next)).show.focus();else scroll.focus({preventScroll:true});
+      }
+      show.onkeydown=e=>{if(e.key==='Delete'){e.preventDefault();remove();}};
+      show.append(label,order);pair.append(show,button('close','Unpin file',remove));
+      let shown;
+      function name(value){
+        pin=value;
+        const hidden=root.OrreryDemo?.on,title=hidden?'Open pinned file':pin.label;
+        if(shown===pin.label&&show.title===title)return;
+        show.title=title;show.setAttribute('aria-label',title);
+        // If Demo starts later, it finds the name here.
+        if(hidden)delete show.dataset.demoPathValue;else show.dataset.demoPathValue=pin.label;
+        label.textContent=caption(shown=pin.label);
+      }
+      name(pin);return {pair,show,order,name};
     }
     function paint(){
-      // Without a pin the conversation gains no row or hidden buttons. A row in
-      // place never moves, because one of its buttons may hold the focus.
-      if(!saved)bar.remove();else if(!bar.parentNode)scroll.before(bar);
-      label.textContent=reason.dataset.demoPathValue=saved?.label||'';
+      const keep=new Set(saved.map(id)),counts=new Map();
+      for(const [key,node] of nodes)if(!keep.has(key)){node.pair.remove();nodes.delete(key);}
+      if(!saved.length)bar.remove();else if(!bar.parentNode)scroll.before(bar);
+      for(const pin of saved){const name=caption(pin.label);counts.set(name,(counts.get(name)||0)+1);}
+      saved.forEach((pin,i)=>{
+        let node=nodes.get(id(pin));
+        if(!node)nodes.set(id(pin),node=make(pin));else node.name(pin);
+        if(list.children[i]!==node.pair)list.insertBefore(node.pair,list.children[i]||null);
+        node.order.textContent=counts.get(caption(pin.label))>1?'#'+(i+1):'';
+        if(action&&id(action.pin)===id(pin))node.show.setAttribute('aria-current','true');
+        else node.show.removeAttribute('aria-current');
+      });
       if(!action?.control)return;
-      const pressed=same(action.pin,saved),control=action.control;
-      control.title=pressed?'Unpin file':saved?'Replace pinned file':'Pin file to this conversation';
+      const pressed=keep.has(id(action.pin)),control=action.control;
+      control.dataset.conversationPinned=String(pressed);
+      if(control.updateFilePin){control.updateFilePin();return;}
+      control.title=pressed?'Unpin file':'Pin file to this conversation';
       control.setAttribute('aria-label',control.title);control.setAttribute('aria-pressed',String(pressed));
     }
     function restore(){
-      cancel();saved=null;
+      cancel();saved=[];
       try{
-        const pin=scope&&JSON.parse(localStorage.getItem(key()));
-        if(digest(pin?.key)&&position(pin.row)&&typeof pin.label==='string'&&pin.label&&pin.label.length<=160&&
-           (pin.link===undefined||digest(pin.link)))saved=pin;
+        const value=scope&&JSON.parse(localStorage.getItem(key()));
+        // Read the original one-pin object without rewriting it on load.
+        const pins=(Array.isArray(value)?value:[value]).filter(valid);
+        saved=[...new Map(pins.map(p=>[id(p),p])).values()];
       }catch(_){}
       paint();
     }
-    function save(pin){
+    function save(pins){
       if(!scope||!current())return false;
-      try{if(pin)localStorage.setItem(key(),JSON.stringify(pin));else localStorage.removeItem(key());}
+      try{if(pins.length)localStorage.setItem(key(),JSON.stringify(pins));else localStorage.removeItem(key());}
       catch(_){root.showToast?.('Could not save the file pin. Check device storage.',true);return false;}
-      cancel();saved=pin;paint();return true;
+      cancel();saved=pins;paint();return true;
     }
     listen(root,'storage',event=>{if(scope&&(!event.key||event.key===key()))restore();});
     function bind(page){
@@ -77,7 +161,11 @@
       const pin={row:event.id,key:item.file_pin_key,label:ref.label.split('/').pop().slice(0,160)};
       if(via)pin.link=''; // Until its digest is known.
       const entry=action={pin,
-        click(){if(action===entry&&pin.link!=='')save(same(pin,saved)?null:pin);},
+        click(){
+          if(action!==entry||pin.link==='')return;
+          if(nodes.has(id(pin)))save(saved.filter(p=>id(p)!==id(pin)));
+          else if(save([...saved,pin]))list.scrollLeft=list.scrollWidth;
+        },
         attach(control){if(action!==entry){control.remove();return;}entry.control=control;paint();},
       };
       if(via)void linkKey(ref.note).then(link=>{pin.link=link;if(action===entry)paint();},()=>{});
@@ -95,50 +183,17 @@
           return {label:at.target,via:note,from:data.document_path,note:{document:data.document,target:at.target,wiki:at.wiki}};
       }
     }
-    // A recorded PDF that is gone. The server knows what it held when it was last open, and names a
-    // PDF in the same folder only when that is the single one with these contents. Otherwise the PDFs
-    // that this conversation showed from that folder since then are for the person to choose from.
-    async function findMoved(name,pin,item,signal){
-      try{await source.reference(item.id,{signal});return;}
-      catch(error){if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))throw error;}
-      const folder=await source.pinnedPdf(item.id,{signal}).catch(()=>({}));
-      if(folder.state==='found')return {ref:{...item,id:folder.ref,label:folder.label,pdf_location:folder.location}};
-      const shown=new Map(),files=[];
-      let before=null,complete=!folder.contents;
-      for(let pages=0;pages<8&&!complete;pages++){
-        const page=await source.read(name,{signal,before,limit:200});
-        for(const event of page.events.slice().reverse()){
-          // Filter before any file is requested.
-          for(const ref of items(event))
-            if(ref.pdf_folder===item.pdf_folder&&ref.pdf_location!==item.pdf_location&&/\.pdf$/i.test(ref.label)&&
-               digest(ref.file_pin_key)&&!shown.has(ref.pdf_location))shown.set(ref.pdf_location,{ref,row:event.id});
-          if(event.id===pin.row){complete=true;break;}
-        }
-        complete||=!page.has_older||page.before===before;before=page.before;
-      }
-      for(const {ref,row} of [...shown.values()].slice(0,24)){
-        const data=await source.reference(ref.id,{signal}).catch(()=>null);
-        if(data)files.push({same:data.pdf_contents===folder.contents,pin:{row,key:ref.file_pin_key,label:ref.label}});
-      }
-      const copies=files.filter(file=>file.same),pins=(copies.length?copies:files).map(file=>file.pin);
-      const why={several:' More than one PDF has the same contents, so none was opened.',
-        none:' No PDF with the same contents was found, so none was opened.'}[folder.state]||'';
-      return {pins,reason:'The pinned PDF could not be opened. It may have been moved, renamed or deleted.'+why+(pins.length?
-        ' Choose the PDF to pin instead, from those this conversation showed'+(complete&&shown.size<=24?':':' recently:'):
-        ' Open the PDF again and pin it, or unpin this one.')};
+    function replace(old,pin){
+      const at=saved.findIndex(p=>id(p)===id(old));
+      if(at<0||!save(saved.flatMap((p,i)=>i===at?[pin]:id(p)===id(pin)?[]:[p])))return;
+      void reopen(pin,nodes.get(id(pin)).show,'PDF pinned.');
     }
-    function choose(pin){
-      const choice=document.createElement('button');
-      choice.type='button';choice.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
-      choice.dataset.demoPath='';choice.textContent=choice.title=choice.dataset.demoPathValue=pin.label;
-      choice.addEventListener('click',()=>{if(save(pin))void reopen('PDF pinned.');});
-      return choice;
-    }
-    async function reopen(said=''){
-      const name=current(),pin=saved;
-      if(!name||!pin||!file||request)return;
+    async function reopen(pin,show,said=''){
+      const name=current();
+      if(!name||!file)return;
+      cancel();
       const mine=request=new AbortController();
-      show.disabled=true;reason.textContent='';choices.replaceChildren();
+      show.disabled=true;reason.textContent='';
       try{
         // A new launch can change the cursor prefix. Use the current record
         // and match the original row and item, even outside the loaded window.
@@ -150,25 +205,39 @@
           reason.textContent='The original message or file is no longer available in this conversation.';return;
         }
         let ref=item.label?item:{...item,kind:'image',label:item.target.split('/').pop()},origin=event;
-        const moved=!pin.link&&digest(item.pdf_folder)&&/\.pdf$/i.test(item.label)?await findMoved(name,pin,item,mine.signal):null;
+        const moved=pin.link?null:await findMoved(source,name,pin,item,mine.signal);
         if(pin.link)ref=await findLinked(item,pin.link,mine.signal);
         if(mine!==request||current()!==name)return;
-        if(moved?.reason){reason.textContent=moved.reason;choices.replaceChildren(...moved.pins.map(choose));return;}
+        if(moved?.reason){
+          reason.textContent=moved.reason;
+          choices.replaceChildren(...moved.pins.map(next=>choice(next,()=>replace(pin,next))));return;
+        }
         if(!ref){reason.textContent='The note no longer has a link to this PDF.';return;}
         if(moved){
           // Its message still names the old file, so the pin stays there and only the name follows.
           ref=moved.ref;origin={...event,references:[ref]};
-          if(save({...pin,label:ref.label}))said='The pinned PDF is now named '+ref.label+'.';
+          if(save(saved.map(p=>id(p)===id(pin)?{...p,label:ref.label}:p))){
+            reason.dataset.demoPathValue=ref.label;said='The pinned PDF is now named '+ref.label+'.';
+          }
         }
         await open(ref,origin);
-        if(said&&same(pin,saved)&&current()===name&&!request)reason.textContent=said;
+        if(said&&nodes.has(id(pin))&&current()===name&&!request)reason.textContent=said;
       }catch(error){
         if(mine===request&&current()===name)reason.textContent=error.message||'Could not read the original message.';
       }finally{
         if(mine===request){request=null;show.disabled=false;}
       }
     }
-    return {bind,preview,cancel};
+    function pinAction(ref,event){
+      const local=preview(ref,event),agent=current();
+      if(!root.fileTabs||!agent)return local;
+      if(ref.mailPath||ref.localSticker)return root.fileTabs.mailPin(ref);
+      // A tab reopens a recorded file by itself. A PDF that a note leads to stays with the conversation.
+      if(local)return local.pin.link===undefined?root.fileTabs.choose({kind:'record',agent,scope,...local.pin},local,agent):local;
+      if(ref.path&&!ref.note&&!ref.media&&!ref.remote)
+        return root.fileTabs.choose({kind:'path',path:ref.path,label:ref.label},null,agent);
+    }
+    return {bind,preview:pinAction,cancel(){action=null;cancel();}};
   }
-  root.OrreryConversationFilePin=Object.freeze({mount});
+  root.OrreryConversationFilePin=Object.freeze({mount,findMoved,choice});
 })(window);

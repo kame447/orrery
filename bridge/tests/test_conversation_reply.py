@@ -48,6 +48,7 @@ def test_document_selection_uses_the_existing_composer_and_target(cockpit,progra
     assert js('promptInput.value')==DOCUMENT_REPLY
     assert path in js("document.querySelector('.pin-number').title")
     assert js("document.querySelector('.pin-number').title").endswith(PASSAGE)
+    assert js("pinDeck.visible&&!!document.querySelector('.file-notes .pin-card')?.offsetHeight")
     js("saveDraft()")
     assert js('localStorage.getItem(PROMPT_DRAFT_KEY)')==DOCUMENT_REPLY
     if program=='codex':
@@ -292,6 +293,7 @@ def change_first(js,**values):
 @pytest.mark.parametrize('change', ['same', 'closed', 'switched', 'replaced', 'new-conversation'])
 def test_back_to_draft_sends_nothing_and_a_normal_send_reaches_the_shown_agent(cockpit,change,content):
     js,wait,client=ready(cockpit)
+    js.route_uploads()
     two_agents(js)
     js("""const priorFetch=fetch;window.fetch=(url,options)=>String(url).startsWith('/telemetry/prompt-attachment')?
           Promise.resolve(Response.json({ok:true,path:'./.orrery-input-files/'+'a'.repeat(32)+'.txt'})):priorFetch(url,options)""")
