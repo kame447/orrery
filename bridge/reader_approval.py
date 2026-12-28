@@ -67,6 +67,8 @@ PERMISSION_HEADING = re.compile(
     r'|Plan approval|Plan|Do you trust the files in this folder\?)\s*$')
 
 
+# Claude asks for a file change in these words, with Yes first and No last.
+EDIT_PROMPT = re.compile(r'(?:^| )Do you want to (?:make this edit to|create|overwrite) \S.*\?$')
 OPTION_START = re.compile(r'^\s*(?:[›❯>] )?[1-9]\. \S')
 HERMES_APPROVAL_BOX = re.compile(r'^╭─{8,}╮$')
 HERMES_APPROVAL_HEADING = re.compile(r'^⚠\ufe0f? +(.+)$')
@@ -107,7 +109,18 @@ def _tool_permission(text, harness):
     if first == end:
         return False
     window = [line.strip() for line in rows[max(0, first - 12):first] if line.strip()]
-    return any(PERMISSION_HEADING.match(line) for line in window)
+    if any(PERMISSION_HEADING.match(line) for line in window):
+        return True
+    # A long diff puts the heading out of reach, or off the screen. The prompt may wrap.
+    prompt = []
+    for line in (line.strip() for line in reversed(rows[:first])):
+        if line and not PERMISSION_RULE.fullmatch(line):
+            prompt.insert(0, line)
+        elif prompt:
+            break
+    labels = [NUMBERED_ROW.fullmatch(line)[3] for line in (rows[first], rows[end - 1])]
+    return (labels[0] == 'Yes' and labels[1].startswith('No')
+            and bool(EDIT_PROMPT.search(' '.join(prompt))))
 
 
 def _cut_text(value):
