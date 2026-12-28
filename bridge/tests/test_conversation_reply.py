@@ -428,6 +428,48 @@ def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):
     assert js('[promptInput.value,promptRecipients.names,promptUnconfirmed.hidden]')==['',[],True]
 
 
+@pytest.mark.parametrize('local', [None, 'first', 'late'], ids=['peer-only', 'both', 'both-with-a-late-receipt'])
+def test_words_dictated_while_another_machine_answers_stay(cockpit,local):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            window.receipt=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true};
+          const peers={configured:true,messages:[],machines:[{id:'a',slug:'node-a',name:'node-a',isLocal:true,shareable:true},
+              {id:'b',slug:'node-b',name:'node-b',isLocal:false,shareable:true}],
+            agents:[{name:'PeerFixture',agent_id:2,mail_agent_id:2,mail_instance_id:'b',machine_id:'b',isLocal:false,
+              shareable:true,program:'codex',running:true,act_state:'wait'}]};
+          const relay={'terminal':{epoch:'e',supported:'fresh-managed-pane'},'terminal/targets':{targets:[{choice:'c'}]},
+            'terminal/preview':{target:{revision:'r'},text:''},'terminal/prepare':{intent:'i',confirmation:'ok'}};
+          const original=window.fetch;
+          window.fetch=async(url,options)=>{
+            if(String(url).startsWith('/telemetry/peer-snapshot'))return Response.json(peers);
+            const tail=String(url).split('/telemetry/peer-relay/node-b/view/')[1];
+            if(tail===undefined)return original(url,options);
+            if(tail==='terminal/commit')await new Promise(done=>{window.peerAnswers=done;});
+            return Response.json(relay[tail]||{ok:true,state:'accepted',events:[]});};
+          OrreryPeerFixture.setLiveSnapshot(peers);OrreryPeerFixture.setEnabled(true);
+          promptRecipients.set(["""+("'ReviewFixture'," if local else '')+"""
+            OrreryPromptRecipients.buildCandidates(currentAgents,OrreryPeerFixture).find(a=>a.name==='PeerFixture')]);
+          promptInput.value='Review this';void sendPrompt()""")
+    wait('Boolean(window.peerAnswers)'+('&&Boolean(window.receipt)' if local else ''))
+    # Dictation adds its words to the box although nobody can type in it now.
+    assert js('promptInput.readOnly')
+    js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if local=='late':
+        js('slowTimers.shift()()')
+    if local:
+        js('receipt()')
+    js('peerAnswers()')
+    wait('!promptBusy')
+    names=['ReviewFixture'] if local else []
+    assert js('toastEl.textContent')=='Sent to '+', '.join([*names,'PeerFixture@node-b'])
+    assert js('[promptInput.value,promptRecipients.names]')==['Review this and add the results',[*names,'PeerFixture']]
+
+
 @pytest.mark.parametrize('switched', [False, True])
 def test_back_to_draft_for_another_machine(cockpit,switched):
     js,wait,client=ready(cockpit)

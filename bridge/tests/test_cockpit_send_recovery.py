@@ -303,17 +303,16 @@ def test_remote_attachment_terminates_claude_file_completion():
 
 def test_remote_send_freezes_the_reference_before_terminal_lookup():
     run_node(functions('sendRemoteTabPrompt', 'withReference', 'sendLivePrompt', 'relayRemoteBatch',
-                       'relayRemotePrompt', 'finishLiveSend', constants=('NATIVE_QUEUE_PROGRAMS',)) + r"""
-    const watchLateDelivery=()=>{},snapshotDraft=()=>()=>true;
-    const none=()=>{},tab={key:'Alpha@host-b',name:'Alpha',machine:'host-b',agent:{}};
+                       'relayRemotePrompt', 'finishLiveSend', 'snapshotDraft', constants=('NATIVE_QUEUE_PROGRAMS',)) + r"""
+    const none=()=>{},watchLateDelivery=none,tab={key:'Alpha@host-b',name:'Alpha',machine:'host-b',agent:{}};
     const activeRemoteSession=tab.key,remoteTabForParty=()=>tab,programForRecord=()=>'codex';
     const document={getElementById:()=>({})},promptCard={refresh:none},promptRecipients={close:none,set:none};
-    const promptInput={value:'Draft'},promptFiles={entries:[]},promptDraftRevision=0;
+    const promptInput={value:'Draft'},promptFiles={entries:[]},promptDraftRevision=0,promptRecipientRevision=0;
     const composerVocabulary=()=>({}),remoteVocabulary=composerVocabulary,inspectPrompt=none,remoteTextRefusal=none;
     const closeSlashMenu=none,hideRefusalNotice=none,hideUnconfirmedSend=none,setRemoteTabStatus=none;
     const conversationView={refresh:none},refreshRemoteTerminal=none,trackPrompt=()=>({publish:none});
     let promptBusy=false,promptSteerPending=false,quote,notice;
-    const readerReply={version:0,guard:()=>()=>true,compose:()=>quote};
+    let readerReply={version:0,guard:()=>()=>true,compose:()=>quote};
     const clearSentDraft=()=>{quote='';},showToast=text=>{notice=text;};
     const acquireRemoteTerminalSession=async()=>({mode:'mobile_input'});
     const sent=[];
@@ -333,6 +332,13 @@ def test_remote_send_freezes_the_reference_before_terminal_lookup():
         assert.equal(quote,after);
         assert.equal(notice,'Sent to '+tab.key);
       }
+      // Opening the Reader for the first time during the send changes nothing in the draft.
+      const reader={...readerReply,version:0};
+      quote='A\n';readerReply=null;
+      const pending=sendLivePrompt({draft:'Draft',entries:[],remoteDraft:'Draft',remoteParties:[tab.agent]});
+      readerReply=reader;
+      await pending;
+      assert.equal(quote,'');
     })().catch(error=>{console.error(error);process.exitCode=1;});
     """)
 

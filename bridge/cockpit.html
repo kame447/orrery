@@ -18323,10 +18323,10 @@ function paintUnconfirmedSend(){
 }
 // Tells later whether the composer still holds exactly what it holds now.
 function snapshotDraft(draft,entries){
-  const reader=readerReply,version=readerReply?.version??0,revision=promptDraftRevision,recipients=promptRecipientRevision;
+  const version=readerReply?.version??0,revision=promptDraftRevision,recipients=promptRecipientRevision;
   return ()=>{
     const files=promptFiles.entries;
-    return promptInput.value===draft&&promptDraftRevision===revision&&readerReply===reader&&(readerReply?.version??0)===version&&
+    return promptInput.value===draft&&promptDraftRevision===revision&&(readerReply?.version??0)===version&&
       promptRecipientRevision===recipients&&files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
   };
 }
@@ -20214,8 +20214,8 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
       {preserveReplyContext:synthetic});
     keepAddressees(entries);
     saveDraft();
-  }else{
-    if(ownsDraft)clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
+  }else if(ownsDraft){
+    clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
     promptRecipients.set([]);
   }
   remoteResults.filter(result=>result.ok).forEach(result=>result.receipt?.publish(1,result.queueAction));
@@ -20251,7 +20251,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
   promptBusy=true;promptSteerPending=false;promptInput.readOnly=true;clip.disabled=true;promptCard.refresh();
   promptRecipients.close();closeSlashMenu();hideRefusalNotice();
   try{
-    const referencePrefix=readerReply?.compose('')||'',referenceVersion=readerReply?.version??0;
+    const referencePrefix=readerReply?.compose('')||'';
     const references=entries.map(()=>'./.orrery-input-files/0.txt').join('\n');
     const plannedFor=tab=>{
       const raw=[draftForTab(tab),references].filter(Boolean).join('\n\n');
@@ -20282,8 +20282,7 @@ async function sendLivePrompt({draft,remoteDraft,remoteDrafts=null,entries,docum
     for(const result of localResults)if(result.status==='unknown'&&attempt.accepted.has(result.name))
       Object.assign(result,{status:'accepted',receipt:null});
     const sentOnly=untouched();
-    finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic),
-      (readerReply?.version??0)===referenceVersion);
+    finishLiveSend(draft,localResults,remoteResults,records.map(record=>record.name),entries,Boolean(sendSynthetic),sentOnly);
     watchLateDelivery(attempt,draft,entries,sentOnly);
   }finally{
     promptBusy=false;promptSteerPending=false;promptInput.readOnly=false;clip.disabled=false;promptCard.refresh();
