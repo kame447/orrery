@@ -224,12 +224,20 @@ final class StickerReplies {
         }
     }
 
-    // The file of a sticker from another computer. The cockpit finds its name, or shows it there.
-    static func attachment(_ note:Note, open:Bool, completion:@escaping Completion) {
-        guard let path = StickerLink.receiver(), let peer = note.forwardedFrom, let sync = note.sync,
+    // Local cards already carry the file. Peer cards ask the cockpit for it by ledger key.
+    static func attachment(_ note:Note, sender:String?, open:Bool, completion:@escaping Completion) {
+        guard let path = StickerLink.receiver() else { completion(["status":"unavailable"]); return }
+        let socket = (path as NSString).deletingPathExtension + ".reply"
+        if open, let file = note.file, note.forwardedFrom == nil {
+            var request = ["file":file,"open":"preview"]
+            request["session"] = sender
+            request["senderId"] = note.sync.map { String($0.key.sender_id) }
+            exchangeRequest(socket,request,completion)
+            return
+        }
+        guard let peer = note.forwardedFrom, let sync = note.sync,
               let raw = try? JSONEncoder().encode(sync) else { completion(["status":"none"]); return }
-        exchangeRequest((path as NSString).deletingPathExtension + ".reply",
-                        ["attachment":String(decoding:raw,as:UTF8.self),"peerSender":peer,"open":open],completion)
+        exchangeRequest(socket,["attachment":String(decoding:raw,as:UTF8.self),"peerSender":peer,"open":open],completion)
     }
 
     private static func request(_ path:String, _ data:Data, seconds:Int = 32,
@@ -709,7 +717,9 @@ final class StickerReply: NSView, NSTextViewDelegate {
                 if self.pick?.many != true { self.picked = [] }
                 let reasons = ["busy":"Another message is being sent", "approval":"Review approval in Reader",
                                "changed":"Recipient changed. Check Reader.", "invalid":"Check the reply and files"]
-                self.refresh(self.channel.reason ?? reasons[status] ?? "Couldn’t send. Draft kept.")
+                let retry = status == "unavailable" && self.channel.peerRequest != nil
+                    ? "Check both computers or reply in Reader." : "Couldn’t send. Draft kept."
+                self.refresh(self.channel.reason ?? reasons[status] ?? retry)
             case "screen-changed-before-key":
                 self.refresh("Key withheld. Check terminal draft.")
             default:

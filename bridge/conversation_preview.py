@@ -723,6 +723,43 @@ class ReferenceStore:
                 self.documents.popitem(last=False)
         return dict(result,document=token)
 
+    def clicked_reference(self,row,event_id,value,*,mobile=False):
+        """Bind an explicit Reader click to its original message, like a file chip."""
+        if (not isinstance(value,str) or len(value)>2000 or not value.startswith(('/','~/'))
+                or not isinstance(event_id,str) or not 0<len(event_id)<=160):
+            raise PreviewUnavailable('invalid_query')
+        path=Path(value).expanduser()
+        suffix=path.suffix.lower()
+        if suffix not in PDF_FILES | READER_FILES | {'.xlsx'} and not (mobile and suffix=='.html'):
+            raise PreviewUnavailable('preview_type_denied')
+        with open_reader(row) as stream:
+            offset=int(event_id) if stream.provider=='codex' else event_id
+            event,digest=record_at(stream,offset,normalized=True)
+            text=event.get('text','') if event else ''
+            if path.name not in text:
+                raise PreviewUnavailable('reference_expired')
+            path=self.policy(str(path),None,show_files=True,mobile=mobile,document_media=suffix in PDF_FILES)
+            owner,inode=binding(row),identity(stream)
+            stream.assert_identity()
+        key=(owner,inode,event_id,digest,'click',mobile,str(path))
+        with self.lock:
+            ref=self.by_key.get(key) or secrets.token_urlsafe(24)
+            self.by_key[key]=ref
+            self.refs[ref]=dict(key=key,row=owner,inode=inode,offset=offset,digest=digest,clicked=str(path),mobile=mobile)
+            self.refs.move_to_end(ref)
+            self.prune()
+        return dict(id=ref,label=path.name[:160],kind='file',**location_of(path))
+
+    def shown_ref(self,value,refs):
+        """Match only the Reader's existing show_files chips, newest first."""
+        if not isinstance(refs,list) or not isinstance(value,str) or not value.startswith('/'):
+            raise PreviewUnavailable('invalid_query')
+        path=str(Path(value).resolve())
+        with self.lock:
+            for ref in refs:
+                if isinstance(ref,str) and self.refs.get(ref,{}).get('shown_path')==path:
+                    return ref
+
     def read_mail_path(self,value):
         """An explicit Mail click can preview a supported file under the local home."""
         if not isinstance(value,str) or len(value)>2000 or not value.startswith(('/','~/')):
@@ -876,6 +913,28 @@ class ReferenceStore:
         if suffix not in MEDIA_MIME or kind!=('pdf' if suffix=='.pdf' else 'video'):
             raise PreviewUnavailable('preview_type_denied')
         return self.grant_media(path,origin=context.origin,include_path=True)
+
+    def sticker_document(self,value):
+        path=self.policy(value,None,mobile=True,show_files=True)
+        suffix=path.suffix.lower()
+        if suffix in office_preview.EXT:return self.grant_media(path,mobile=True)
+        if suffix=='.xlsx':return self.read_workbook(path)
+        if suffix in ('.stl','.obj'):return self.read_visual(path,{},True,False,None)
+        raise PreviewUnavailable('preview_type_denied')
+
+    @staticmethod
+    def read_workbook(path):
+        with open_file(path) as (fd,info):
+            if info.st_size>office_preview.LIMIT:raise PreviewUnavailable('preview_too_large')
+            if os.pread(fd,4,0)==b'\xd0\xcf\x11\xe0':raise PreviewUnavailable('office_locked')
+            signature=media_signature(info)
+            try:result=workbook.read(fd,signature)
+            except ValueError as exc:raise PreviewUnavailable(str(exc)) from None
+            with open_file(path) as (_,current):
+                if signature!=media_signature(current):raise PreviewUnavailable('preview_changed')
+            result.update(label=path.name[:160],document_path=str(path),
+                          version=hashlib.sha256(repr(signature).encode()).hexdigest())
+        return result
 
     def grant_media(self,path,*,origin=None,mobile=False,include_path=False):
         suffix=path.suffix.lower()
@@ -1147,6 +1206,7 @@ class ReferenceStore:
                 self.by_key[key]=ref
                 self.refs[ref]=dict(key=key,row=binding(row),inode=identity(stream),offset=offset,digest=digest,
                                     index=index,step_image=step_image,result_id=proof)
+                if shown and not step_image:self.refs[ref]['shown_path']=str(path)
                 self.refs.move_to_end(ref)
                 reference=dict(id=ref,label=path.name[:160],kind='image' if path.suffix.lower() in IMAGE_EXT else 'file')
                 if pdf:
@@ -1348,7 +1408,7 @@ class ReferenceStore:
     def read_image_bytes(self,ref,row):
         return self.read(ref,row,raw_image=True)
 
-    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,local_recorded_pdf=False,
+    def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,phone_html=False,local_recorded_pdf=False,
              find_renamed=False,raw_image=False,mesh=None):
         recorded_pdf=False
         with self.lock:
@@ -1391,7 +1451,15 @@ class ReferenceStore:
                     result=self.read_input(images[entry['index']],stream,thumbnail=thumbnail,mobile=mobile,raw_image=raw_image)
                     if not raw_image:result=dict(result,label=f"Input image {entry['index']+1}.png",notice='Recorded input image')
                 else:
-                    if entry.get('step_image'):
+                    clicked=entry.get('clicked')
+                    if clicked:
+                        if entry['mobile'] and phone_html and reveal and html:mobile=True
+                        if (mobile!=entry['mobile'] or thumbnail or raw_image or find_renamed
+                                or not mobile and (not local_recorded_pdf or html)):
+                            raise PreviewUnavailable('preview_type_denied')
+                        value=clicked
+                        options=dict(show_files=True)
+                    elif entry.get('step_image'):
                         value=step_image_path(item)
                         if value is None:raise PreviewUnavailable('reference_expired')
                         options=dict(shown=True,show_files=True)
@@ -1403,11 +1471,11 @@ class ReferenceStore:
                                      show_files=value in projection.get('show_files_paths',()))
                     recorded_pdf=(not mobile and not entry.get('step_image') and options['show_files']
                                   and Path(value).suffix.lower() in PDF_FILES
-                                  and recorded_show_files_pdf_call(stream,item,entry['offset'],entry.get('result_id')))
+                                  and (bool(clicked) or recorded_show_files_pdf_call(stream,item,entry['offset'],entry.get('result_id'))))
                     if recorded_pdf:
                         if not local_recorded_pdf or thumbnail or html:
                             raise PreviewUnavailable('preview_type_denied')
-                        options=recorded_pdf_options(stream)
+                        options=dict(show_files=True,document_media=True) if clicked else recorded_pdf_options(stream)
                     document_cwd=workspace(stream)
                     path=self.policy(value,document_cwd,mobile=mobile,**options)
                     if str(path)!=entry['key'][-1]:raise PreviewUnavailable('reference_expired')
@@ -1415,18 +1483,9 @@ class ReferenceStore:
                     if path.suffix.lower()=='.xlsx':
                         if not options.get('show_files') or thumbnail or mesh or entry.get('step_image'):
                             raise PreviewUnavailable('preview_type_denied')
-                        if not mobile and (not local_recorded_pdf or not recorded_show_files_pdf_call(stream,item,entry['offset'])):
+                        if not mobile and not clicked and (not local_recorded_pdf or not recorded_show_files_pdf_call(stream,item,entry['offset'])):
                             raise PreviewUnavailable('reference_expired')
-                        with open_file(path) as (fd,info):
-                            if info.st_size>office_preview.LIMIT:raise PreviewUnavailable('preview_too_large')
-                            if os.pread(fd,4,0)==b'\xd0\xcf\x11\xe0':raise PreviewUnavailable('office_locked')
-                            signature=media_signature(info)
-                            try:result=workbook.read(fd,signature)
-                            except ValueError as exc:raise PreviewUnavailable(str(exc)) from None
-                            with open_file(path) as (_,current):
-                                if signature!=media_signature(current):raise PreviewUnavailable('preview_changed')
-                            result.update(label=path.name[:160],document_path=str(path),
-                                          version=hashlib.sha256(repr(signature).encode()).hexdigest())
+                        result=self.read_workbook(path)
                     elif recorded_pdf:
                         moved=entry.get('moved')
                         if find_renamed:
@@ -1466,7 +1525,7 @@ class ReferenceStore:
                 if moved:
                     if signature!=moved[1]:raise PreviewUnavailable('preview_changed')
                     return dict(result,pdf_contents=moved[2])
-                if signature[2]>PDF_SEARCH_BYTES:return result
+                if clicked or signature[2]>PDF_SEARCH_BYTES:return result
                 contents=self.read_pdf_contents(target,signature)
                 if path.suffix.lower()=='.pdf':self.shown_pdfs.remember(pdf_pin_key(entry['key']),contents)
                 return dict(result,pdf_contents=contents)

@@ -33,6 +33,7 @@ addEventListener('error',function(event){
 <script src="spawn_picker.js"></script>
 <script src="effort_slider.js"></script>
 <script src="spawn_catalog_loader.js"></script>
+<script src="spawn_speed.js"></script>
 <script src="prefs_sync.js"></script>
 <script src="theme_core.js"></script>
 <script src="theme_controller.js"></script>
@@ -997,6 +998,28 @@ addEventListener('error',function(event){
     overflow-x:auto;overflow-y:hidden;height:var(--head-h);margin-bottom:-1px;scroll-behavior:smooth;scrollbar-width:none;
   }
   .tabs::-webkit-scrollbar{display:none}
+  .file-tabs{display:flex;order:1;flex:none;gap:2px;align-items:end;max-width:55%;overflow-x:auto;scrollbar-width:none}
+  .file-tabs:empty,.tabs:has(.file-tab)>.empty{display:none}
+  .file-tab.session-label{flex:none;gap:2px;height:calc(var(--head-h) - 5px);padding-inline:5px}
+  .file-tab .oc-btn--text{color:inherit;text-transform:none}
+  .file-tab span{max-width:20ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file-pin-menu{position:fixed;inset:auto;margin:0;padding:4px;background:var(--panel);color:var(--ink);border:1px solid var(--hair);border-radius:10px}
+  .file-pin-menu:popover-open{display:flex;flex-direction:column}
+  .file-pin-menu button{justify-content:flex-start;min-height:44px;min-width:130px;max-width:80vw;text-transform:none}
+  .file-pin-menu button[aria-pressed=true]{background:var(--amber-glow);color:var(--amber)}
+  .conversation-file-pin-action{position:relative}
+  .pin-locations{position:absolute;bottom:-1px;right:-1px;display:flex;color:var(--amber);pointer-events:none}
+  .conversation-file-pin-action .pin-locations .oc-icon{width:14px;height:14px;background:var(--panel)}
+  .screen>.conversation-panel.file-sheet{inset:0 0 var(--prompt-height,80px);width:auto;height:auto;z-index:7;border:0}
+  .screen:has(>.file-sheet)>.promptbar{right:0}
+  .file-sheet .conversation-preview{width:100%;border:0}
+  .file-sheet-body{display:flex;flex:1;min-width:0;min-height:0}
+  .file-cell>.conversation-panel.file-sheet{position:absolute;inset:0;width:auto;height:auto;border:0;z-index:2}
+  .file-cell .conversation-preview-title{cursor:grab;touch-action:none}
+  .file-notes{max-height:32%;overflow-y:auto;flex:none}
+  .file-notes:empty{display:none}
+  .screen:has(>.file-sheet)>.termstage,.screen:has(>.file-sheet)>.scr-head{visibility:hidden}
+  .file-sheet-status{margin:auto;padding:20px;font:13px var(--mono);color:var(--ink-dim)}
   .split-chip{align-self:center;flex:0 0 auto;margin:0 2px 0 0}
   .split-chip.active{color:var(--amber)}
   .layout-chip[aria-expanded="true"]{color:var(--amber)}
@@ -1449,6 +1472,13 @@ addEventListener('error',function(event){
   .prompt-file-preview{width:24px;height:19px;object-fit:cover;border-radius:3px;flex:none}
   .prompt-file-icon{width:14px;height:16px;color:var(--ink-dim);flex:none}
   .prompt-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--rail-sans)}
+  #promptFiles .prompt-attachment{max-width:min(340px,100%);height:30px}
+  .prompt-upload-track{appearance:none;width:78px;min-width:36px;height:4px;border:0;border-radius:4px;background:var(--hair);overflow:hidden}
+  .prompt-upload-track::-webkit-progress-bar{background:transparent}
+  .prompt-upload-track::-webkit-progress-value{background:var(--amber)}
+  .prompt-upload-track::-moz-progress-bar{background:var(--amber)}
+  .prompt-upload-note{flex:none;font:12px var(--rail-sans);color:var(--ink-dim)}
+  .prompt-upload-note.failed{color:var(--amber);font-weight:600}
   .prompt-file-remove{width:19px;height:19px;border-radius:4px;font:15px/1 var(--rail-sans)}
   .promptbar[data-dragging] .prompt-card{background:var(--prompt-middle)}
   /* ── slash-skill autocomplete (composer-local; the TUI can't see keystrokes
@@ -1993,6 +2023,8 @@ addEventListener('error',function(event){
     opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .2s,transform .2s;
   }
   .toast.on{opacity:1;transform:none}
+  /* Keep Send and the file controls reachable after an upload failure. */
+  body:has(#promptFiles:not([data-off])) .toast.on.error{top:60px;bottom:auto}
   .toast.on.multiline{white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow:auto;pointer-events:auto}
   /* A path to open by hand: wrap it anywhere and let it be selected. */
   .toast.on.selectable{pointer-events:auto;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere}
@@ -3138,9 +3170,12 @@ addEventListener('error',function(event){
         <div id="spawnHelperField" hidden>
           <select class="spawn-helper" id="spawnHelper" aria-label="Helper model" title="Helper model"><option value="same">Same as main</option></select>
         </div>
-        <div id="effortLine" hidden>
+        <div id="effortLine">
           <div id="effortRow" hidden><div id="effortChoices"></div></div>
-          <div id="spawnSpeed" role="group" aria-label="Speed" hidden></div>
+          <div id="spawnSpeedRow" hidden>
+            <label class="oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text"><input type="checkbox" id="spawnFast" aria-describedby="spawnSpeedHint">Fast</label>
+            <span class="sr-only" id="spawnSpeedHint" role="status"></span>
+          </div>
         </div>
         <div id="spawnSwitchFoot" hidden><span></span><button type="button" class="oc-btn oc-btn--primary oc-btn--m oc-btn--auto oc-btn--text" id="spawnSwitchUse" disabled>Use</button></div>
       </div>
@@ -3321,8 +3356,8 @@ function buildSpawnPayload(values){
     ...(Number.isInteger(source.url_index)?{url_index:source.url_index}:{}),
     ...(typeof source.url_key==='string'?{url_key:source.url_key}:{}),
     model:String(source.model||'').trim(),
+    ...(source.provider==='codex'&&(source.speed==='fast'||source.speed==='standard')?{speed:source.speed}:{}),
     ...(String(source.effort||'').trim()?{effort:String(source.effort).trim()}:{}),
-    ...(source.service_tier?{service_tier:String(source.service_tier)}:{}),
     dir:String(source.dir||'').trim()||null,
     role:String(source.role||'').trim(),
     emoji:String(source.emoji||'').trim(),
@@ -3984,6 +4019,22 @@ const permissionRestarts=new Map();
 const pendingAgentExits=new Map();
 const claimedSessions=new Set();
 const splitSessions=[];
+// Keep files out of terminal attachment, reader ownership and session persistence.
+const splitFiles=[];
+function splitCount(){return splitSessions.length+splitFiles.length;}
+function splitMembers(){
+  const members=splitSessions.slice();
+  for(const entry of splitFiles)members.splice(entry.slot,0,entry);
+  return members;
+}
+function swapStageCells(a,b){
+  const list=splitMembers(),i=list.indexOf(a),j=list.indexOf(b);
+  if(i<0||j<0)return;
+  [list[i],list[j]]=[list[j],list[i]];
+  replaceSplitSessions(list.filter(item=>typeof item==='string'));
+  splitFiles.length=0;
+  list.forEach((item,index)=>{if(typeof item!=='string'){item.slot=index;splitFiles.push(item);}});
+}
 const selectedPaneBySession=new Map();
 const splitCells=new Map();
 const splitPresetByCount=new Map();
@@ -4942,22 +4993,22 @@ function resetHead(){
 }
 function refreshHeaderStats(){
   if(paneCountEl)paneCountEl.textContent=panes.size;
-  stageEmpty.style.display=(paneWindowSelection||pendingStageSession||activeRemoteSession||(!terminalLessAgent&&(panes.size||(splitVisible&&splitSessions.length))))?'none':'grid';
-  tabsEmpty.style.display=sessionGroups.size?'none':'block';
+  stageEmpty.style.display=(paneWindowSelection||pendingStageSession||activeRemoteSession||(!terminalLessAgent&&(panes.size||(splitVisible&&splitCount()))))?'none':'grid';
+  tabsEmpty.style.display=sessionGroups.size||tabsEl.querySelector('.file-tab')?'none':'block';
   if(sessChip&&!activeId)sessChip.textContent=`${attachedSessions.size}/${availableSessions.size}`;
-  splitChip.hidden=!splitSessions.length;
+  splitChip.hidden=!splitCount();
   splitChip.classList.toggle('active',splitVisible);
-  splitChip.textContent=`SPLIT ${splitSessions.length}`;
-  splitChip.title=splitSessions.length
-    ?`restore ${splitSessions.length}-session split`
+  splitChip.textContent=`SPLIT ${splitCount()}`;
+  splitChip.title=splitCount()
+    ?`restore ${splitCount()}-session split`
     :'no split sessions';
   const preset=currentSplitPreset();
-  layoutChip.hidden=!splitVisible||splitPresetsForCount(splitSessions.length).length<2;
+  layoutChip.hidden=!splitVisible||splitPresetsForCount(splitCount()).length<2;
   layoutChip.textContent=splitPresetLabel(preset);
-  layoutChip.title=`choose ${splitSessions.length}-session layout · ${splitPresetLabel(preset)}`;
+  layoutChip.title=`choose ${splitCount()}-session layout · ${splitPresetLabel(preset)}`;
   if(layoutChip.hidden)closeLayoutPicker();
   else if(!layoutPicker.hidden&&(
-    layoutPicker.dataset.count!==String(splitSessions.length)||
+    layoutPicker.dataset.count!==String(splitCount())||
     layoutPicker.dataset.preset!==preset
   )){
     renderLayoutPicker();positionLayoutPicker();
@@ -4965,7 +5016,7 @@ function refreshHeaderStats(){
   queueTabOverflow();
 }
 function refreshSplitDecorations(){
-  const selected=activeSession()||pendingStageSession;
+  const selected=window.fileTabs?.active?null:activeSession()||pendingStageSession;
   sessionGroups.forEach((group,session)=>{
     const member=splitSessions.includes(session);
     group.label.classList.toggle('active-session',session===selected);
@@ -5053,7 +5104,7 @@ function sortSessionGroups(sessionNames){
   queueTabOverflow();
 }
 
-function currentSplitPreset(count=splitSessions.length){
+function currentSplitPreset(count=splitCount()){
   if(count<2)return normalizeSplitPreset(count);
   if(splitPresetByCount.has(count))return normalizeSplitPreset(count,splitPresetByCount.get(count));
   let stored=null;
@@ -5093,7 +5144,7 @@ function layoutPreviewFor(count,preset){
   return preview;
 }
 function renderLayoutPicker(){
-  const count=splitSessions.length,current=currentSplitPreset(count);
+  const count=splitCount(),current=currentSplitPreset(count);
   layoutPicker.replaceChildren();
   const title=document.createElement('div');title.className='layout-picker-title';
   title.textContent=`${count} pane layout`;layoutPicker.appendChild(title);
@@ -5122,7 +5173,7 @@ function toggleLayoutPicker(){
   closeLayoutPicker();return false;
 }
 function selectSplitPreset(preset){
-  const count=splitSessions.length,next=normalizeSplitPreset(count,preset);
+  const count=splitCount(),next=normalizeSplitPreset(count,preset);
   if(!splitPresetsForCount(count).includes(next))return false;
   const changed=next!==currentSplitPreset(count);
   persistSplitPreset(count,next);closeLayoutPicker();
@@ -5239,7 +5290,7 @@ function beginDividerDrag(event,divider,track){
   if(event.button!==0)return;
   event.preventDefault();
   cancelStageFit();
-  const count=splitSessions.length,preset=currentSplitPreset(count);
+  const count=splitCount(),preset=currentSplitPreset(count);
   const rect=stageEl.getBoundingClientRect();
   const size=Math.max(1,track.axis==='col'?rect.width:rect.height);
   const ratios=splitTrackRatiosFor(count,preset);
@@ -5269,7 +5320,7 @@ function renderSplitDividers(plan){
     divider.addEventListener('pointerup',event=>finishDividerDrag(event,divider));
     divider.addEventListener('pointercancel',event=>finishDividerDrag(event,divider));
     if(track.grid)divider.addEventListener('dblclick',event=>{
-      const count=splitSessions.length,preset=currentSplitPreset(count);
+      const count=splitCount(),preset=currentSplitPreset(count);
       event.preventDefault();resetSplitMultiRatios(count,preset);renderStage();
       showToast(`SPLIT ${splitPresetLabel(preset)} ${count} · RESET`);
     });
@@ -5858,7 +5909,7 @@ function eventTargetsXtermScrollbar(event){
 function splitCellAtPoint(clientX,clientY){
   const element=document.elementFromPoint(clientX,clientY);
   const cell=element&&element.closest?element.closest('.split-cell'):null;
-  return cell&&stageEl.contains(cell)&&splitSessions.includes(cell.dataset.session)?cell:null;
+  return cell&&stageEl.contains(cell)&&(cell.fileEntry||splitSessions.includes(cell.dataset.session))?cell:null;
 }
 function positionSplitDragGhost(drag,clientX,clientY){
   if(!drag||!drag.ghost)return;
@@ -5868,7 +5919,7 @@ function paintSplitDropTarget(drag,cell){
   if(drag.targetCell===cell)return;
   if(drag.targetCell)drag.targetCell.classList.remove('drop-target');
   drag.targetCell=cell;
-  if(cell&&cell.dataset.session!==drag.session)cell.classList.add('drop-target');
+  if(cell&&(cell.fileEntry||cell.dataset.session)!==drag.session)cell.classList.add('drop-target');
 }
 function startSplitLabelDrag(drag,event){
   drag.started=true;drag.label.classList.add('drag-source');
@@ -5896,7 +5947,7 @@ function finishSplitLabelDrag(event,{cancel=false}={}){
   if(event&&event.preventDefault)event.preventDefault();
   if(event&&event.stopPropagation)event.stopPropagation();
   if(!cancel&&event&&event.type==='pointerup')updateSplitLabelDrag(event);
-  const targetSession=drag.started&&drag.targetCell?drag.targetCell.dataset.session:null;
+  const targetSession=drag.started&&drag.targetCell?drag.targetCell.fileEntry||drag.targetCell.dataset.session:null;
   const shouldSwap=!cancel&&drag.started&&targetSession&&targetSession!==drag.session;
   if(drag.targetCell)drag.targetCell.classList.remove('drop-target');
   drag.label.classList.remove('drag-source');stageEl.classList.remove('split-reordering');
@@ -5904,12 +5955,15 @@ function finishSplitLabelDrag(event,{cancel=false}={}){
   try{drag.label.releasePointerCapture(drag.pointerId);}catch(_){}
   splitLabelDrag=null;
   if(shouldSwap){
-    replaceSplitSessions(swapSplitMembers(splitSessions,drag.session,targetSession));
-    renderStage();showToast(`SPLIT · ${drag.session} ↔ ${targetSession}`);
+    if(splitFiles.length)swapStageCells(drag.session,targetSession);
+    else replaceSplitSessions(swapSplitMembers(splitSessions,drag.session,targetSession));
+    renderStage();
+    if(!splitFiles.length)showToast(`SPLIT · ${drag.session} ↔ ${targetSession}`);
     emitFullTourAction('full-drag');
     return true;
   }
   if(!cancel&&!drag.started&&event&&event.type==='pointerup'){
+    if(splitFiles.includes(drag.session))return true;
     const paneId=paneIdForSession(drag.session);
     if(paneId&&activeId===paneId&&focusedSplitSession===drag.session){
       jumpPaneToBottom(paneId);
@@ -5922,7 +5976,7 @@ function finishSplitLabelDrag(event,{cancel=false}={}){
 }
 function beginSplitLabelPointer(event,session,label){
   if(event.button!==0||event.target.closest('.scl-close'))return;
-  if(!splitVisible||!splitSessions.includes(session))return;
+  if(!splitVisible||!splitMembers().includes(session))return;
   if(splitLabelDrag)finishSplitLabelDrag(null,{cancel:true});
   event.preventDefault();event.stopPropagation();
   splitLabelDrag={
@@ -5992,8 +6046,8 @@ function emitFullTourAction(id){
 }
 function renderStage({fit=true}={}){
   if(window.spawnDictation&&!window.spawnDictation.canAccept())stopSpawnDictation();
-  window.pinDeck?.refresh();
-  const members=splitVisible?splitSessions.slice():[];
+  const members=splitVisible?splitMembers():[];
+  window.fileTabs?.sync(members);
   document.querySelector('.screen').classList.toggle('split-pane-headers',members.length>1);
   const oldCountClasses=[...stageEl.classList].filter(name=>name.startsWith('split-count-'));
   stageEl.classList.remove('split-grid',...oldCountClasses);
@@ -6005,14 +6059,14 @@ function renderStage({fit=true}={}){
       moveHostPreservingScroll(p.host,stageEl);
       movePaneBottomJump(p,stageEl);
       syncPaneVisibilityState(p,id===activeId);
-      p.tab.classList.toggle('on',id===activeId);
+      p.tab.classList.toggle('on',!window.fileTabs?.active&&id===activeId);
     });
   }else{
     const count=members.length,preset=currentSplitPreset(count);
     const plan=splitTrackPlan(count,preset,splitTrackRatiosFor(count,preset));
     stageEl.classList.add('split-grid',`split-count-${count}`);
     applySplitTrackStyles(plan);
-    focusedSplitSession=preferredSplitSession(members,focusedSplitSession,members[0]);
+    focusedSplitSession=preferredSplitSession(splitSessions,focusedSplitSession,splitSessions[0]);
     splitCells.forEach((cell,session)=>{
       if(members.includes(session))return;
       [...cell.querySelectorAll(':scope > .termhost,:scope > .remote-termhost')].forEach(host=>moveHostPreservingScroll(host,stageEl));
@@ -6020,7 +6074,8 @@ function renderStage({fit=true}={}){
     });
     const visible=new Set();
     members.forEach((session,index)=>{
-      const cell=ensureSplitCell(session);
+      const file=typeof session!=='string';
+      const cell=file?session.cell:ensureSplitCell(session);
       cell.classList.toggle('focused',session===focusedSplitSession);
       cell.classList.toggle('bottom-span',plan.bottomSpan&&index===2);
       cell.classList.toggle('main-span',plan.mainSpan&&index===0);
@@ -6029,6 +6084,7 @@ function renderStage({fit=true}={}){
       // and let Grid order reflect splitSessions instead.
       cell.style.order=String(index);
       if(cell.parentElement!==stageEl)stageEl.appendChild(cell);
+      if(file)return;
       const paneId=paneIdForSession(session);
       const remote=remoteTabs.get(session);
       cell._close.hidden=!paneId&&!remote;cell._close.disabled=!paneId&&!remote;
@@ -6087,6 +6143,8 @@ function renderStage({fit=true}={}){
   }
   // Includes the empty-center paths, which do not emit oc:focus-agent.
   document.dispatchEvent(new CustomEvent('oc:stage-agent',{detail:{name:activeSession()||''}}));
+  // The Reader is attached again only after the stage change.
+  window.pinDeck?.refresh();
   if(typeof syncRemoteTerminalPoll==='function')syncRemoteTerminalPoll();
 }
 function paintPendingSession(session){
@@ -6121,7 +6179,8 @@ function focusSplitSession(session,preferredPaneId=null,{forceFocus=false}={}){
   return false;
 }
 function restoreSplit(){
-  if(!splitSessions.length)return false;
+  if(!splitCount())return false;
+  window.fileTabs?.leave();
   splitVisible=true;
   splitSessions.filter(session=>!remoteTabs.has(session)).forEach(session=>requestAttach(session,true));
   const target=preferredSplitSession(
@@ -6139,12 +6198,13 @@ function removeSplitSessionState(session){
   if(focusedSplitSession===session){
     focusedSplitSession=preferredSplitSession(splitSessions,null,splitSessions[0]);
   }
-  if(!splitSessions.length)splitVisible=false;
+  if(!splitCount())splitVisible=false;
   return true;
 }
 function closeSplitCellPane(session){
   if(remoteTabs.has(session)){
     const lostActive=activeRemoteSession===session;closeRemoteTab(session);
+    if(splitFiles.length){renderStage();return true;}
     if(splitSessions.length!==1)return true;
     const collapsed=splitSessions[0];replaceSplitSessions([]);splitVisible=false;focusedSplitSession=null;
     const paneId=paneIdForSession(collapsed);
@@ -6161,7 +6221,7 @@ function closeSplitCellPane(session){
   const lostActive=activeId===paneIdForSession(session);
   detachSession(session,true);
   let collapsedSession=null;
-  if(splitSessions.length===1){
+  if(!splitFiles.length&&splitSessions.length===1){
     collapsedSession=splitSessions[0];
     replaceSplitSessions([]);splitVisible=false;focusedSplitSession=null;
   }
@@ -6193,7 +6253,7 @@ function pruneSplitSessions(availableNames){
   if(next.length===splitSessions.length)return false;
   replaceSplitSessions(next);
   focusedSplitSession=preferredSplitSession(splitSessions,focusedSplitSession,splitSessions[0]);
-  if(!splitSessions.length)splitVisible=false;
+  if(!splitCount())splitVisible=false;
   return true;
 }
 function toggleSplitSession(session,{forceFocus=false}={}){
@@ -6205,7 +6265,8 @@ function toggleSplitSession(session,{forceFocus=false}={}){
   if(!splitSessions.includes(session)&&!canAdd){
     showOfflineHint(session);showToast(`SPLIT UNAVAILABLE · ${session}`,true);return false;
   }
-  const result=toggleSplitMembership(splitSessions,session,MAX_SPLIT_SESSIONS);
+  window.fileTabs?.startSplit();
+  const result=toggleSplitMembership(splitSessions,session,MAX_SPLIT_SESSIONS-splitFiles.length);
   if(result.refused){
     showToast(`SPLIT LIMITED TO ${MAX_SPLIT_SESSIONS} SESSIONS`,true);return false;
   }
@@ -6232,6 +6293,7 @@ function toggleSplitSession(session,{forceFocus=false}={}){
         focusedSplitSession=next;focusSplitSession(next,null,{forceFocus});
       }else renderStage();
     }else{
+      if(splitVisible&&splitFiles.length){focusedSplitSession=null;renderStage();return true;}
       if(!splitSessions.length){splitVisible=false;focusedSplitSession=null;}
       if(activeId&&panes.has(activeId))setActive(activeId,'single');else renderStage();
     }
@@ -6561,6 +6623,7 @@ function paintHead(meta){
 }
 function setActive(paneId,mode='auto',{forceFocus=false}={}){
   const p=panes.get(paneId);if(!p)return false;
+  window.fileTabs?.leave();
   if(forceFocus){
     const group=sessionGroups.get(p.session);
     if(group)delete group.reloadFallback;
@@ -6640,6 +6703,7 @@ function closeDesktopPane(){
   // The parent document sees the iframe while its terminal has focus.
   const floating=document.activeElement?.closest('.pane-float');
   if(floating){returnPaneSession(floating.dataset.session);return true;}
+  if(window.fileTabs?.closeCurrent())return true;
   if(splitVisible&&focusedSplitSession)return closeSplitCellPane(focusedSplitSession);
   if(activeRemoteSession)return closeRemoteTab(activeRemoteSession);
   const pane=panes.get(activeId);if(!pane)return false;
@@ -6653,7 +6717,8 @@ function closeDesktopPane(){
   return true;
 }
 function closeAllDesktopPanes(){
-  if(!sessionGroups.size&&!paneWindows.size&&!remoteTabs.size&&!splitSessions.length&&!pendingJump)return;
+  const closedFiles=window.fileTabs?.closeAll();
+  if(!closedFiles&&!sessionGroups.size&&!paneWindows.size&&!remoteTabs.size&&!splitSessions.length&&!pendingJump)return;
   // Clear split and pending focus first so removing a tab cannot attach the next one.
   replaceSplitSessions([]);splitVisible=false;focusedSplitSession=null;
   pendingJump=null;pendingJumpReader=false;
@@ -7053,6 +7118,7 @@ async function openStickerReader(target){
   if(stickerDestinationAvailable(name))jumpToSessionTarget(name,{reader:target});
 }
 function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
+  window.fileTabs?.leave();
   activeRemoteSession=null;
   if(scrMachine)scrMachine.hidden=true;
   if(paneWindows.has(name)){
@@ -7128,7 +7194,7 @@ function jumpToSessionTarget(name,{forceFocus=false,reader=false}={}){
 // Peer rosters carry the program even when they omit the terminal flag.
 // Other runtimes without a terminal can still have a readable conversation.
 function openMailOnlyAgent(agent,remote=false){
-  if(agent?.program!=='orrery-dot'&&agent?.program!=='orrery-muse')return false;
+  if(!['orrery-dot','orrery-muse','orrery-chatgpt'].includes(agent?.program))return false;
   if(agent.terminal===true)return false;
   const detail={agent:agent.name,openMail:true};
   if(remote)detail.party=agent.party||agent;
@@ -7970,6 +8036,7 @@ if(soloSession){
       try{
         if(Object.hasOwn(request,'sync'))result={status:await stickerSync(request.action,request.sync,request.operation_id)};
         else if(Object.hasOwn(request,'attachment'))result=await peerStickerFile(request);
+        else if(Object.hasOwn(request,'file'))result=await localStickerFile(request);
         else if(Object.hasOwn(request,'note'))result={status:await OrreryVaultNotes.sticker(request.note,request.open)};
         else result=Object.hasOwn(request,'peerSender')?await macPeerStickerReply(request):await sendStickerReply(request);
       }catch{}
@@ -8920,6 +8987,9 @@ const ENG={
 // Resolve the provider independently of the process label: harnesses can
 // run models from another vendor. Explicit provider wins, then model, then program.
 const ROSTER_PROVIDER={
+  dot:{asset:'dot',label:'OpenAI dot'},
+  muse:{asset:'muse',label:'Meta Muse'},
+  chatgpt:{asset:'chatgpt',label:'ChatGPT'},
   anthropic:{asset:'anthropic',label:'Claude'},
   openai:{asset:'openai',label:'Codex (OpenAI)'},
   google:{asset:'google',label:'Gemini'},
@@ -8932,7 +9002,8 @@ function rosterIsLocal(agent){
   return provider==='local'||provider==='strata'||String(agent.locality||'').trim().toLowerCase()==='local';
 }
 function rosterProviderKey(agent){
-  const alias={anthropic:'anthropic',claude:'anthropic','claude-code':'anthropic',
+  const alias={dot:'dot',muse:'muse',chatgpt:'chatgpt',
+    'orrery-dot':'dot','orrery-muse':'muse','orrery-chatgpt':'chatgpt',anthropic:'anthropic',claude:'anthropic','claude-code':'anthropic',
     openai:'openai',codex:'openai','codex-cli':'openai',google:'google',gemini:'google',antigravity:'google',
     deepseek:'deepseek',dsh:'deepseek','dsh-tui':'deepseek',alibaba:'qwen',zai:'glm','opencode-go':'opencode-go'};
   const provider=String(agent.provider||'').trim().toLowerCase();
@@ -14449,6 +14520,7 @@ async function sendRemoteTerminalKeys(tab){
   }
 }
 function focusRemoteTab(key,{forceFocus=false,openReader=false,keepSplit=false}={}){
+  window.fileTabs?.leave();
   const tab=remoteTabs.get(key);
   if(!tab)return false;
   if(activeRemoteSession!==key||activeId!==null)closePromptSendMenu();
@@ -15223,12 +15295,19 @@ const spawnNameCopy=document.getElementById('spawnNameCopy');
 const ncRole=document.getElementById('ncRole');
 const providerTabs=document.getElementById('providerTabs');
 const modelChoices=document.getElementById('modelChoices');
-const effortLine=document.getElementById('effortLine');
 const effortRow=document.getElementById('effortRow');
 const effortChoices=document.getElementById('effortChoices');
+const spawnSpeed=createSpawnSpeed(document.getElementById('spawnSpeedRow'),
+  document.getElementById('spawnFast'),document.getElementById('spawnSpeedHint'));
+document.getElementById('spawnFast').addEventListener('change',()=>{
+  spawnProblem='';updateSpawnAvailability();
+});
+function spawnSpeedModel(){
+  return !spawnSwitch&&!spawnRemoteMode()&&selProvider==='codex'&&SpawnPicker.harnessKey(selHarness)==='codex'
+    ?selModel:null;
+}
 const spawnModelSearch=document.getElementById('spawnModelSearch');
 const spawnHelper=document.getElementById('spawnHelper');
-const spawnSpeed=document.getElementById('spawnSpeed');
 const spawnHarnesses=document.getElementById('spawnHarnesses');
 const spawnHarnessHelp=document.getElementById('spawnHarnessHelp');
 const spawnHarnessNotice=document.getElementById('spawnHarnessNotice');
@@ -15344,6 +15423,7 @@ function paintSpawnMachines(){
 function chooseSpawnMachine(slug){
   if(spawnFormIsBusy())return;
   if(slug===spawnMachineSlug)return;
+  spawnSpeed.reset();
   if(!spawnMachineSlug&&slug){spawnLocalDir=spawnDirPath;spawnLocalChoices=spawnLocalToolState();}
   if(spawnMachineMenu.matches(':popover-open'))spawnMachineMenu.hidePopover();
   for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
@@ -15384,8 +15464,8 @@ function chooseSpawnMachine(slug){
   }else{
     spawnTools.hidden=true;spawnBrowserSettings.hidden=true;
     providerTabs.hidden=true;spawnHarnesses.hidden=true;spawnHarnessBar.hidden=true;
-    document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
-    effortLine.hidden=effortRow.hidden=true;
+    document.getElementById('spawnHelperField').hidden=true;
+    effortRow.hidden=true;
     renderSpawnModelChip();
     spawnRemoteBusyText='Loading '+spawnMachineEntry()?.name+'…';
     loadRemoteSpawnCatalog();
@@ -15479,10 +15559,10 @@ function renderRemoteModels(searchOnly=false){
 function renderRemoteSpawnForm(refreshModels=true){
   spawnNameButton.hidden=!spawnRemoteChoices();
   renderRemoteSpawnHarnesses();
-  document.getElementById('spawnHelperField').hidden=spawnSpeed.hidden=true;
+  document.getElementById('spawnHelperField').hidden=true;
   if(refreshModels)renderRemoteModels();
   const route=remoteSpawnRoute(),efforts=Array.isArray(route?.efforts)?route.efforts:[];
-  effortLine.hidden=effortRow.hidden=!efforts.length;
+  effortRow.hidden=!efforts.length;
   if(!efforts.length)spawnRemoteEffort=null;
   if(efforts.length){
     if(!efforts.includes(spawnRemoteEffort))pickRemoteSpawnRoute();
@@ -15834,6 +15914,9 @@ const spawnCatalogLoader=SpawnCatalogLoader.create({
     if(typeof spawnRemoteMode==='function'&&spawnRemoteMode())return;
     const data=catalog||{providers:[],dirs:[],naming:{adjectives:[],scientists:[],taken:[]}};
     spawnCatalog={...data,stale:status==='stale',loading:status==='loading',unavailable:status==='unavailable'};
+    if(!spawnSwitch&&spawnOverlay.classList.contains('on')){
+      spawnSpeed.refresh(status==='ready'?providerById('codex'):null);
+    }
     const signature=(catalog?'':status)+JSON.stringify(data);
     if(signature===spawnCatalogSignature){updateSpawnAvailability();return;}
     const refreshing=spawnCatalogSignature!==null;
@@ -16627,29 +16710,9 @@ function renderHarnesses(){
   const hasHelpers=helpers.some(h=>h.id!=='same'&&h.id!==model?.id);
   spawnHelper.disabled=!hasHelpers;document.getElementById('spawnHelperField').hidden=!hasHelpers;
   if([...spawnHelper.options].some(o=>o.value===previous))spawnHelper.value=previous;
-  renderSpawnTools();renderEfforts(p);renderSpawnSpeed(p);renderSpawnModelChip();updateSpawnAvailability();
+  spawnSpeed.select(spawnSpeedModel());
+  renderSpawnTools();renderEfforts(p);renderSpawnModelChip();updateSpawnAvailability();
   if(spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnOpenChip);
-}
-// Only tiers the catalog lists for this model. Another model, or a reopened
-// form, starts unspecified again: a faster tier is never carried over.
-function renderSpawnSpeed(provider){
-  const tiers=provider?.model_service_tiers?.[selModel]||[];
-  const key=JSON.stringify([selProvider,selModel]);
-  const previous=spawnSpeed.dataset.model===key?spawnSpeed.dataset.tier:'';
-  spawnSpeed.dataset.model=key;
-  spawnSpeed.dataset.tier=tiers.some(tier=>tier.id===previous)?previous:'';
-  spawnSpeed.replaceChildren(...tiers.map(tier=>{
-    const button=document.createElement('button');button.type='button';
-    button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text';
-    button.textContent=tier.name;button.value=tier.id;button.title='Faster tiers can use more of your usage limit.';
-    button.setAttribute('aria-pressed',String(tier.id===spawnSpeed.dataset.tier));
-    button.addEventListener('click',()=>{
-      spawnSpeed.dataset.tier=spawnSpeed.dataset.tier===tier.id?'':tier.id;
-      for(const other of spawnSpeed.children)other.setAttribute('aria-pressed',String(other.value===spawnSpeed.dataset.tier));
-    });
-    return button;
-  }));
-  spawnSpeed.hidden=!tiers.length||Boolean(spawnSwitch);effortLine.hidden=effortRow.hidden&&spawnSpeed.hidden;
 }
 function compactSpawnModelLabel(name){
   const label=name.split('/').at(-1).trim()||name;
@@ -17351,6 +17414,7 @@ function restoreSpawnSelection(){
   }
 }
 function prepareSpawnForm(raw,task=''){
+  spawnSpeed.select(null);
   let draft=null;
   try{draft=JSON.parse(raw);}catch(_){/* an old or corrupt draft cannot block the form */}
   const saved=draft?.selection;
@@ -17371,7 +17435,6 @@ function prepareSpawnForm(raw,task=''){
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
-  delete spawnSpeed.dataset.model;
   document.getElementById('spawnCodexAccount').value='';
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   if(!spawnTask.value)spawnVoiceWarning.hidden=true;
@@ -17503,6 +17566,7 @@ function closeSpawnModal(){
   if(spawnComputerMenu.matches(':popover-open'))spawnComputerMenu.hidePopover();
   if(spawnBrowserMenu.matches(':popover-open'))spawnBrowserMenu.hidePopover();
   if(spawnMachineMenu.matches(':popover-open'))spawnMachineMenu.hidePopover();
+  spawnSpeed.reset();
   spawnCatalogLoader.stop();++spawnDirDefaultEpoch;
   dismissSpawnSheet();
   if(!spawnOverlay.classList.contains('on'))return;
@@ -17534,7 +17598,7 @@ function spawnPayloadFromForm(){
     url_index:selectedSpawnModel()?.url_index,
     url_key:selectedSpawnModel()?.url_key,
     effort:effectiveSpawnEffort(providerById(selProvider),selModel),
-    service_tier:spawnSpeed.hidden?null:spawnSpeed.dataset.tier,
+    speed:spawnSpeed.value(spawnSpeedModel()),
     dir,
   });
 }
@@ -17679,6 +17743,10 @@ async function submitSpawn(event){
     updateSpawnAvailability();return;
   }
   const payload=spawnPayloadFromForm();
+  if(spawnSpeed.needsReview()){
+    spawnProblem='Speed options changed. Choose again or reopen New agent to use the default.';
+    updateSpawnAvailability();return;
+  }
   const validationError=validateSpawnPayload(payload,spawnTaken);
   if(validationError){
     spawnProblem=payload.name&&spawnTaken.has(payload.name.toLowerCase())?`${validationError}. Roll another name.`:
@@ -17697,7 +17765,14 @@ async function submitSpawn(event){
     });
     result={};
     try{result=await response.json();}catch(_){/* HTTP status is still useful */}
-    if(!response.ok||!result.ok)throw new Error(spawnFailureReason(result,`HTTP ${response.status}`));
+    if(!response.ok||!result.ok){
+      const code=result?.failure?.code||result?.error_code;
+      if(attempt.revision===spawnFormRevision&&payload.speed&&
+         ['speed_catalog_stale','speed_catalog_unavailable','speed_not_declared'].includes(code)){
+        spawnSpeed.clear('Reopen New agent to refresh speed options.');
+      }
+      throw new Error(spawnFailureReason(result,`HTTP ${response.status}`));
+    }
   }catch(error){
     spawnLaunching=false;spawnLaunchName='';
     if(attempt.revision===spawnFormRevision){
@@ -18739,6 +18814,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         }
         const cropPreviews=[];
         const pinsReady=()=>valid()&&localDocumentNotesOrigin()&&currentAgentNamed(target.session)?.running===true&&
+          !modelSwitch.holds(target.session)&&!modelSwitch.switching(target.session)&&
           !readerApproval?.waiting?.().has(target.session)&&!readerApproval?.question(target)&&
           readerApproval?.asked?.()?.paneId!==target.paneId;
         let pinDisplay;
@@ -18859,7 +18935,9 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
                 if(!valid())throw new Error('Terminal or recipient changed');
                 paths.push(...await OrreryPromptAttachments.upload({...selection,sourceVersion:entry.sourceVersion},[entry]));
               }
-            }else paths=await OrreryPromptAttachments.upload(selection,entries);
+            }else paths=await OrreryPromptAttachments.upload(selection,entries,()=>{
+              if(!valid())throw Error('Recipient changed. Draft kept.');
+            });
           }catch(error){
             logUnroutedPrompt(record.name,'attachment-failed');
             problem=error.message||'Attachment unavailable';
@@ -18999,7 +19077,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const current=readerReply===deliveryReader?readerReply?.document:null;
         const protectNotes=Boolean((desktopPlan?.expanded||pdfRegionPreflight||imageRegionPreflight)&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
-        markUnconfirmedSend(draft,unknown,steerTarget,[],null,
+        markUnconfirmedSend(draft,unknown,steerTarget,entries,null,
           records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
         watchLateDelivery(attempt,draft,entries,sentOnly);
       }
@@ -19260,8 +19338,19 @@ async function deliverPeerSticker(record,text,files){
     return refuse(result.message);
   }finally{record.sending=false;}
 }
-// A Windows sticker of this computer: show its file in Explorer, or its note in Obsidian.
-async function localStickerFile({file,open}){
+// A local file can still be read when its sender has gone away.
+async function localStickerFile({file,open,session,senderId}){
+  if(open==='preview'){
+    const press=++stickerFilePress,isCurrent=()=>press===stickerFilePress;
+    try{
+      await openMailFilePreview(file,{signal:AbortSignal.timeout(19000),isCurrent,session,senderId});
+      if(isCurrent())await showPeerReaderWindow();
+      return {status:'opened'};
+    }catch(error){
+      if(!isCurrent())return {status:'opened'};
+      return {status:'failed',reason:STICKER_FILE_REASONS[error.code]||'Couldn’t open the file'};
+    }
+  }
   if(open!=='explorer')return {status:await OrreryVaultNotes.sticker(file,open)};
   const response=await fetch('/telemetry/reveal-path',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({path:file,literal:true,reveal:true})});
@@ -19328,13 +19417,34 @@ async function peerStickerFile({attachment,peerSender,open}){
   }catch{return none();}
 }
 async function macPeerStickerReply(p){
-  const record=stickerRecords.get(p.requestId);
+  // The native editor keeps the question. Bind its exact display to the pin.
+  let tag;
+  try{
+    const bytes=new TextEncoder().encode(JSON.stringify([p.requestId,p.peerSender,p.question]));
+    tag=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))));
+  }catch{} // The live card needs no storage.
+  let record=stickerRecords.get(p.requestId);
+  if(!record&&tag){
+    const saved=macStickerBindings()?.get(p.requestId);
+    if(saved?.tag!==tag||!saved.peerPin?.pin)return {status:'unavailable'};
+    record={...saved,requestId:p.requestId,verifiedPeer:true,peerSender:p.peerSender,
+      question:saved.original??p.question,displayQuestion:p.question};
+    stickerRecords.set(p.requestId,record);
+  }
   if(!record?.verifiedPeer||!record.peerSender||record.peerSender!==p.peerSender||
      (record.displayQuestion??record.question)!==p.question)return {status:'unavailable'};
   const original=await record.peerPin;
-  if(!original)return {status:'unavailable'};
+  if(!original||stickerRecords.get(p.requestId)!==record)return {status:'unavailable'};
   // An app or cockpit without this field keeps the paperclip hidden.
-  if(p.pin===undefined)return {status:'ready',pin:original.pin,route:original.pin,attachments:'1'};
+  if(p.pin===undefined){
+    if(tag&&!record.tag){
+      const {senderId,syncOrigin,syncKey,question}=record;
+      const peerPin={identity:original.identity,pin:original.pin};
+      macStickerBindings(rows=>rows.set(p.requestId,{tag,senderId,syncOrigin,syncKey,
+        original:question===p.question?undefined:question,peerPin}));
+    }
+    return {status:'ready',pin:original.pin,route:original.pin,attachments:'1'};
+  }
   if(p.pin!==original.pin)return {status:'changed'};
   const status=await sendPeerSticker(record,p.text,p.files);
   if(record.finished)forgetSticker(record.requestId);
@@ -19345,6 +19455,7 @@ const stickerRecords=new Map();
 // for this WebView session only. Never probe a new pin on reply.
 const stickerStorageKey=id=>'orrery.sticker.v1.'+id;
 function forgetSticker(id){
+  if(stickerRecords.get(id)?.verifiedPeer)macStickerBindings(rows=>rows.delete(id));
   stickerRecords.delete(id);
   try{sessionStorage.removeItem(stickerStorageKey(id));}catch{}
 }
@@ -19372,6 +19483,15 @@ async function receiveStickerProbe({nonce}){
 }
 // Keep Int64 values as JSON text across the webview boundary.
 const stickerChecks=new Map(),closedStickerKeys=new Set();
+// A Mac card can outlive the cockpit. Keep the same limit as live displays.
+function macStickerBindings(change){
+  try{
+    const key='orrery.peerStickers.v1';
+    const rows=new Map(JSON.parse(localStorage.getItem(key)||'[]'));
+    if(change?.(rows))localStorage.setItem(key,JSON.stringify([...rows].slice(-256)));
+    return rows;
+  }catch{} // Storage unavailable: the live display still works.
+}
 // Cards last checked as pending. A close hint can be lost, so ask again later.
 const watchedStickers=new Map();
 let stickerRecheck=null,stickerRecheckTimer=null,stickerRecheckAt=0,stickerFocusArmed=false;
@@ -19380,6 +19500,14 @@ function stickerKeyId(json){
   const parts=['origin_instance','sender_id','request_id'].map(name=>
     new RegExp('"'+name+'":("[A-Za-z0-9_-]+"|[0-9]+)').exec(json)?.[1]);
   return parts.every(Boolean)?parts.join():null;
+}
+function forgetMacStickerBindings(sync){
+  const key=stickerKeyId(sync);
+  if(key)macStickerBindings(rows=>{
+    const count=rows.size;
+    for(const [id,row] of rows)if(stickerKeyId(row.syncKey)===key)rows.delete(id);
+    return count!==rows.size;
+  });
 }
 function watchSticker(sync){
   const key=typeof sync==='string'?/"key":(\{[^{}]*\})/.exec(sync)?.[1]:null;
@@ -19423,6 +19551,7 @@ function stickerSync(action,sync,operation_id){
       clearTimeout(timer);
       stickerChecks.delete(ticket);
       const result=target===socket?status:'unknown';
+      if(result==='closed')forgetMacStickerBindings(sync);
       if(result==='pending')watchSticker(sync);
       else if(result==='closed'&&action!=='check'){
         unwatchSticker(sync);
@@ -19473,6 +19602,7 @@ function stickerTrace(stage,key,result,ms){
 async function closeSyncedSticker(key){
   stickerTrace('close-enter',key);
   closedStickerKeys.add(key);
+  forgetMacStickerBindings(key);
   for(const record of stickerRecords.values()){
     if(record.syncKey===key)forgetSticker(record.requestId);
   }
@@ -19717,9 +19847,14 @@ async function receiveStickerDisplay(msg){
     // socket. Neither display acknowledgment waits for the peer.
     if(verifiedPeer&&shown.windowLabel){
       void record.peerPin.then(proof=>{
-        if(proof&&target===socket&&stickerRecords.get(internalId)===record&&
-           peerStickerRoute(record.peerSender,record.senderId)?.identity===proof.identity)
-          return invoke('sticker_peer_ready',{requestId:internalId});
+        if(!proof||target!==socket||stickerRecords.get(internalId)!==record||
+           peerStickerRoute(record.peerSender,record.senderId)?.identity!==proof.identity)return;
+        // The Windows card survives a main page reload. Leave it Reader-only
+        // if we cannot retain the original proof for that WebView session.
+        const {requestId,mailRequest,nonce,peerSender,senderId,syncOrigin,syncKey,question}=record;
+        sessionStorage.setItem(stickerStorageKey(internalId),JSON.stringify({
+          requestId,mailRequest,nonce,peerSender,senderId,syncOrigin,syncKey,question,peerPin:proof,verifiedPeer:true}));
+        return invoke('sticker_peer_ready',{requestId:internalId});
       }).catch(()=>{}); // A closed card must never be recreated.
     }
   }else{
@@ -19733,6 +19868,11 @@ function stickerReplyRecord(payload){
   if(typeof id!=='string'||!/^s[0-9a-f]{32}$/.test(id))return null;
   try{
     const saved=JSON.parse(sessionStorage.getItem(stickerStorageKey(id)));
+    if(saved?.requestId===id&&saved.verifiedPeer===true&&typeof saved.question==='string'&&
+       saved.peerPin?.pin&&saved.peerPin.identity&&!closedStickerKeys.has(saved.syncKey)){
+      stickerRecords.set(id,saved); // Concurrent submissions share the sending flag.
+      return saved;
+    }
     if(saved?.requestId===id&&typeof saved.agent==='string'&&typeof saved.question==='string'&&
        typeof saved.pin==='string')return saved;
   }catch{}
@@ -19757,6 +19897,7 @@ async function receiveStickerReply(payload){
     if(record.verifiedPeer){
       if(stickerRecords.get(p.requestId)===record&&p.id===p.requestId)
         status=await sendPeerSticker(record,text,files);
+      if(record.finished)forgetSticker(record.requestId);
     }else if(typeof record.pin!=='string')status='unavailable';
     else{
       try{
@@ -19904,10 +20045,17 @@ function remoteAttachmentRefusal(code,op,label){
 }
 async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
-  const paths=[];
-  for(const entry of entries){
+  const keyFor=s=>JSON.stringify([tab.machine,tab.name,s.mode,s.epoch,s.revision,s.instance,s.signedAgentId]);
+  const key=keyFor(session);
+  async function save(entry,request){
     if(!entry.file)throw new Error('Local drag-and-drop paths cannot be uploaded to a remote machine; use the file picker.');
     const encoded=await readRemoteEntryBase64(entry.file);
+    if(!signal&&session.expiresAt<=Date.now()+1500){
+      const {identity,pins,signedAgentId}=session;
+      const fresh=await acquireRemoteTerminalSession(tab,false,undefined,{identity,pins,signedAgentId});
+      if(keyFor(fresh)!==key)throw Error('Recipient changed. Draft kept.');
+      Object.assign(session,fresh);
+    }
     const op=entry.kind==='image'?'image':'file';
     const label=entry.name.slice(0,256);
     const body=session.mode==='mobile_input'
@@ -19917,7 +20065,7 @@ async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
       :(op==='image'
         ?{agent:tab.name,image:encoded,label}
         :{agent:tab.name,file:{format:entry.extension||'txt',data:encoded},label});
-    const response=await fetch(base+'/view/terminal/'+op,{
+    const response=await request(base+'/view/terminal/'+op,{
       method:'POST',
       headers:{'Content-Type':'application/json','X-ORRERY-Attachment-Label':encodeURIComponent(label)},
       body:JSON.stringify(body),
@@ -19931,8 +20079,11 @@ async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
       if(refusal)throw new Error(entry.name+': '+refusal);
       throw new Error(remoteRelayErrorMessage(code,response.status,tab,payload));
     }
-    paths.push(payload.path);
+    return payload.path;
   }
+  if(!signal&&globalThis.OrreryPromptAttachments?.transfer)return OrreryPromptAttachments.transfer(entries,key,save);
+  const paths=[];
+  for(const entry of entries)paths.push(await save(entry,fetch));
   return paths;
 }
 function remoteQueueRequest(base,session,action,text){
@@ -20490,16 +20641,28 @@ async function sendPeerPins(tab,reader,quote,summary,entries,valid){
   }
   finally{promptBusy=false;promptCard.refresh();}
 }
-function composerPins(draft){
+function composerPins(draft,forSubmit=false){
   const deck=window.pinDeck;
   if(globalThis.promptCovered?.()||!deck?.reader.hasReference||deck.collapsed||document.getElementById('voiceDock')?.hasAttribute('data-converse')||
-     readerReply?.hasReference&&!readerReply.hasComment||!conversationView.openState(activeSession())||
-     /^[\x2f!$>]/u.test(draft.trimStart())||promptRecipients.names.length||promptRecipients.hasRemote()||
-     modelSwitch.holds(activeSession()))return null;
+     readerReply?.hasReference&&!readerReply.hasComment||/^[\x2f!$>]/u.test(draft.trimStart()))return null;
+  if(!deck.visible&&!(forSubmit&&(conversationView.openState(activeSession())||document.querySelector('.file-sheet'))))return null;
+  // Explicit recipients are checked individually by sendPins.
+  if(promptRecipients.names.length||promptRecipients.hasRemote())return deck;
+  if(modelSwitch.holds(activeSession()))return null;
   const target=captureComposerTarget();
   if(!activeRemoteTab()&&target&&(readerApproval?.question(target)||readerApproval?.asked?.()?.paneId===target.paneId||
      readerApproval?.waiting?.().has(target.session)))return null;
   return deck;
+}
+function finishPinBatch(parties,results){
+  const key=party=>OrreryPromptRecipients.partyKeyOf(party,window.OrreryPeerFixture);
+  const sent=new Set(parties.filter((_,i)=>results[i]?.status==='accepted').map(key));
+  const uncertain=results.length!==parties.length||results.some(r=>r.status!=='accepted'&&r.status!=='refused');
+  // A conversation change invalidates the draft but cannot undo a delivery.
+  // Subtract only confirmed recipients, preserving any new selection.
+  if(sent.size)promptRecipients.set(promptRecipients.selectedParties().filter(p=>!sent.has(key(p))));
+  if(uncertain)return 'unknown';
+  return sent.size===parties.length?'accepted':'refused';
 }
 async function sendPins(reader,draft,entries,valid,onPinLate){
   const documentQuote=reader.document,name=documentQuote.agent,target=namedComposerTarget(name);
@@ -20507,6 +20670,18 @@ async function sendPins(reader,draft,entries,valid,onPinLate){
   if(promptBusy||!valid()||activeSession()!==name||!canAddDocumentNotes(name))return refuse('Wait for the original conversation.');
   if(reader.hasStaleImageNotes)return refuse('Document changed. Redraw the marked note.');
   if(reader.lostQuotes.length)return refuse('The file changed. Select the place again for quote '+reader.lostQuotes.join(', ')+'. Draft kept.');
+  const parties=promptRecipients.selectedParties();
+  if(parties.length){
+    if(activeRemoteTab()||promptRecipients.hasRemote())return refuse('This selection requires a cross-computer attachment transfer. Draft kept.');
+    const records=parties.map(({name})=>({...promptRecipientPins.get(name),name,
+      target:namedComposerTarget(name),vocabulary:composerVocabulary(name),draft}));
+    const unavailable=records.filter(record=>!sameRecipient(record,record.target)||
+      modelSwitch.holds(record.name)||modelSwitch.switching(record.name));
+    if(unavailable.length)return refuse('Check recipients: '+unavailable.map(r=>r.name).join(', ')+'. Draft kept.');
+    const results=await sendPreparedPrompt(records,draft,text=>text,valid,entries,true,documentQuote,null,
+      {manageDraft:false,pinReader:reader});
+    return finishPinBatch(parties,results||[]);
+  }
   if(activeRemoteTab())return sendPeerPins(activeRemoteTab(),reader,documentQuote,draft,entries,valid);
   const record={name,target,singlePane:true,vocabulary:composerVocabulary(name),draft};
   const results=await sendPreparedPrompt([record],draft,text=>text,valid,entries,false,documentQuote,null,
@@ -20543,7 +20718,10 @@ function sendPrompt(opts={}){
     promptUnconfirmed.hidden=false;
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
-  const pins=globalThis.pinDeck&&composerPins(draft);
+  const pins=globalThis.pinDeck&&composerPins(draft,true);
+  if(pins&&!pins.visible){
+    showToast('Review your document notes before sending. Draft kept.',true);return;
+  }
   const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
   const switching=!promptRecipients.names.length&&!promptRecipients.hasRemote()&&modelSwitch.holds(activeSession())&&(draft.trim()||bare||entries.length||documentNotes||modelSwitch.empty(activeSession()));
   const instant=opts.fromEnter&&!heldPrompt&&!entries.length&&!readerReply?.hasReference&&
@@ -20581,26 +20759,6 @@ function sendPrompt(opts={}){
     showToast(`Delivery unconfirmed for ${unconfirmedSend.names.join(', ')} — check the terminal before sending it again`,true);
     return;
   }
-  if(pins){
-    if(opts.delivery==='steer'||(!opts.delivery&&selectedSteerTarget)){
-      showToast('Document notes require Queue (normal send).',true);return;
-    }
-    const replyVersion=readerReply?.version;
-    if(readerReply?.hasComment){
-      const name=activeSession();
-      if(readerReply.messages.some(item=>item.agent!==name)||
-        !readerReply.guard([name])(activeRemoteTab()?.replyTarget||captureComposerTarget())){
-        showToast('Select the original conversation for these comments.',true);return;
-      }
-    }
-    const untouched=snapshotDraft(draft,entries);
-    return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
-      ()=>valid()&&readerReply?.version===replyVersion&&composerPins(text)===pins,late),()=>{
-      if(untouched())clearSentDraft(draft,{recordHistory:Boolean(draft.trim())});
-      // Words dictated during the send stay. The comments went with the notes.
-      else if(readerReply?.version===replyVersion)readerReply?.clear();
-    });
-  }
   const hasCommentFiles=readerReply?.hasNoteAttachments===true;
   if(hasCommentFiles){
     const rawNames=mixed?localParties.map(party=>party.name).filter(Boolean):promptRecipients.names;
@@ -20610,6 +20768,24 @@ function sendPrompt(opts={}){
       ?'Comment attachments require their original local conversation terminal without model switch, steer, or other recipients. Draft kept.'
       :readerReply.checkNoteAttachments(rawTarget,rawNames);
     if(ownerRefusal){showToast(ownerRefusal,true);return;}
+  }
+  if(pins){
+    if(opts.delivery==='steer'||(!opts.delivery&&selectedSteerTarget)){
+      showToast('Document notes require Queue (normal send).',true);return;
+    }
+    const replyVersion=readerReply?.version,recipientVersion=promptRecipientRevision;
+    if(readerReply?.hasComment){
+      const name=activeSession();
+      if(readerReply.messages.some(item=>item.agent!==name)||
+        !readerReply.guard([name])(activeRemoteTab()?.replyTarget||captureComposerTarget())){
+        showToast('Select the original conversation for these comments.',true);return;
+      }
+    }
+    return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
+      ()=>valid()&&readerReply?.version===replyVersion&&recipientVersion===promptRecipientRevision&&
+        promptInput.value===text&&composerPins(text)===pins,late),
+      // Words dictated during the send stay. The comments went with the notes.
+      ()=>{if(readerReply?.version===replyVersion)readerReply?.clear();});
   }
   if(switching){
     if(entries.length){showToast('Files cannot go with a model switch. Send them after it.',true);return;}
@@ -20835,6 +21011,7 @@ const promptRecipients=OrreryPromptRecipients.mount({
   onText:saveDraft,
 });
 const promptFiles=OrreryPromptAttachments.mount({
+  destination:()=>JSON.stringify([promptRecipientRevision,activeSession(),activeRemoteSession,activeId]),
   host:promptInput.closest('.promptbar'),clip:document.getElementById('promptClip'),
   picker:document.getElementById('promptFilePicker'),list:document.getElementById('promptFiles'),
   onChange:()=>{hideSendGuard();promptRecipients?.clearPendingConfirm?.();promptCard.refresh();},
@@ -21504,6 +21681,24 @@ function loadCockpitMarkdown(){
     loadCockpitAsset('script','src','conversation_document_quote.js'),
     loadCockpitAsset('script','src','conversation_document.js')]);
 }
+function localHtmlActions(source,isRemote=()=>false){
+  return {
+    htmlDocument(ref,edit,signal,image){
+      if(isRemote())throw new Error('HTML preview requires a local file.');
+      return source.pathRequest('/telemetry/conversation/html-document',
+        ref.path?{path:ref.path}:{ref:ref.id,...(edit?{edit}:image?{image}:{})},{signal});
+    },
+    async openHtml(ref){
+      if(isRemote())return false;
+      try{
+        const path=ref.path||(await source.pathRequest('/telemetry/conversation/reveal',{ref:ref.id,html:true})).path;
+        if(typeof path!=='string')throw new Error('HTML opening requires an updated cockpit backend.');
+        await revealLocalPath(path,{literal:true});
+      }catch(error){showToast(error.message,true);}
+      return true;
+    },
+  };
+}
 const {openMailFilePreview,openStickerFilePreview}=(()=>{
   let viewer=null,panel=null,returnFocus=null;
   async function show(ref,data,{source,signal,media=null,isCurrent=()=>true,opener=null}){
@@ -21517,14 +21712,14 @@ const {openMailFilePreview,openStickerFilePreview}=(()=>{
       const host=document.createElement('aside');host.className='conversation-preview';host.hidden=true;
       body.append(scroll,host);panel.append(body);
       document.querySelector('.screen').append(panel);
-      viewer=OrreryConversationPreview.mount({host,source,openExternalUrl,
+      viewer=OrreryConversationPreview.mount({host,source,openExternalUrl,onFilePin:ref=>window.fileTabs?.mailPin(ref),
         onClose:()=>{panel.hidden=true;},returnFocus:()=>returnFocus?.()||promptInput});
     }
     if(viewer.selected)viewer.close();
     returnFocus=opener;panel.hidden=false;viewer.setVisible(true);
     const abort=()=>viewer.close();
     signal?.addEventListener('abort',abort,{once:true});
-    try{await viewer.open(ref,{saved:{data,media}});}
+    try{await viewer.open(ref.path?{...ref,mailPath:true}:ref,{saved:{data,media}});}
     finally{signal?.removeEventListener('abort',abort);}
   }
   return {
@@ -21532,8 +21727,37 @@ const {openMailFilePreview,openStickerFilePreview}=(()=>{
       await loadCockpitMarkdown();
       if(!options.isCurrent())return;
       const source=new OrreryConversationSource.Source();
-      const data=await source.mailPathPreview(path,{signal:options.signal});
-      await show({path,label:data.label||path.split('/').pop()},data,{...options,source});
+      let pending;
+      const mail=()=>pending??=source.mailPathPreview(path,{signal:options.signal});
+      const fileRef=data=>({path,label:data.label||path.split('/').pop()});
+      const {session,senderId,isCurrent}=options;
+      const available=()=>{
+        if(!session||!isCurrent()||!conversationView.enabled()||paneWindows.has(session)||
+           !stickerDestinationAvailable(session)||!panesInSession(session).length)return false;
+        const agent=currentAgentNamed(session);
+        return !senderId||String(agent?.mail_agent_id??agent?.agent_id)===senderId;
+      };
+      const inReader=async()=>{
+        if(!available())return false;
+        const view=await conversationView.ready();
+        if(!view||!available())return false;
+        const refs=view.stickerRefs(session);
+        const match=refs.length&&await source.pathRequest('/telemetry/conversation/mail-path',
+          {path,refs},{signal:options.signal}).catch(()=>null);
+        const data=match?.ref?null:await mail();
+        if(!available())return false;
+        const ref=match?.ref?{id:match.ref}:fileRef(data);
+        jumpToSessionTarget(session);
+        if(activeSession()!==session||!available())return false;
+        view.open();
+        return view.openState(session)&&view.previewSticker(session,ref,data);
+      };
+      if(await inReader().catch(()=>false)){
+        if(isCurrent()&&viewer?.selected)viewer.close();
+        return;
+      }
+      const data=await mail();
+      await show(fileRef(data),data,{...options,source});
     },
     async openStickerFilePreview(label,data,media,isCurrent){
       await loadCockpitMarkdown();
@@ -21542,6 +21766,7 @@ const {openMailFilePreview,openStickerFilePreview}=(()=>{
   };
 })();
 </script>
+<script src="file_tabs.js"></script>
 <script src="vault_notes.js"></script>
 <script src="mail_graph_effects.js"></script>
 <script src="lineage_view.js"></script>
@@ -21614,6 +21839,7 @@ const conversationView=(()=>{
       await asset('script','src','conversation_html.js');
       await asset('script','src','conversation_comment_tools.js');
       if(PDF_REGION_DELIVERY_ENABLED)try{await asset('script','src','conversation_pdf_region.js');await asset('script','src','conversation_pdf_speech.js');}catch(_){}
+      try{await asset('script','src','conversation_ink.js');}catch(_){}
       try{await asset('script','src','conversation_image_region.js');}catch(_){}
       try{await asset('script','src','conversation_video_region.js');}catch(_){}
       try{await asset('script','src','conversation_mesh.js');}catch(_){}
@@ -21819,20 +22045,7 @@ const conversationView=(()=>{
           if(activeRemoteSourceTab())throw new Error('Revealing local paths is only available on local agents.');
           return baseSource.revealPath(path,options);
         },
-        htmlDocument(ref,edit,signal,image){
-          if(activeRemoteSourceTab())throw new Error('HTML preview requires a local file.');
-          return baseSource.pathRequest('/telemetry/conversation/html-document',
-            ref.path?{path:ref.path}:{ref:ref.id,...(edit?{edit}:image?{image}:{})},{signal});
-        },
-        async openHtml(ref){
-          if(activeRemoteSourceTab())return false;
-          try{
-            const path=ref.path||(await baseSource.pathRequest('/telemetry/conversation/reveal',{ref:ref.id,html:true})).path;
-            if(typeof path!=='string')throw new Error('HTML opening requires an updated cockpit backend.');
-            await revealLocalPath(path,{literal:true});
-          }catch(error){showToast(error.message,true);}
-          return true;
-        },
+        ...localHtmlActions(baseSource,activeRemoteSourceTab),
       };
       readerReply=OrreryConversationReply.mount({host:promptInput.closest('.promptbar'),input:promptInput,
         getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),
@@ -21848,7 +22061,8 @@ const conversationView=(()=>{
         onError:text=>showToast(text,true)});
       window.pinDeck=OrreryConversationReply.pinDeck?.({host:promptInput.closest('.promptbar'),identity:pinIdentity,windowOwner:pinWindow,
         session:activeSession,getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onError:text=>showToast(text,true),
-        input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft});
+        input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft,
+        draftRevision:()=>promptDraftRevision,accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim())})});
       window.pinDeck?.refresh();
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,
@@ -21926,6 +22140,7 @@ const conversationView=(()=>{
           const paneId=paneIdForSession(name);
           const agent=currentAgents.find(a=>a.name===name)||{name};
           return {...agent,localModel:rosterIsLocal(agent),switching:keepsView(name),terminalPaneId:paneId,...readerActivity.current(panes.get(paneId))};},
+        filesOnly:()=>Boolean(window.fileTabs?.active||splitVisible&&splitFiles.length&&!splitSessions.length),
         getSlots:()=>splitVisible?splitSessions.map(name=>({name,host:splitCells.get(name),controlHost:splitCells.get(name)?._actions})).filter(slot=>slot.host?.isConnected):[],
         getOwner:name=>remoteTabs.has(name)?'remote:'+name:panes.get(paneIdForSession(name))?.readerOwner,
         activate:name=>focusSplitSession(name),
