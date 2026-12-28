@@ -607,6 +607,7 @@
     if(refused)showRefusal(true);
     const generation=++session.generation;
     // The gateway forgets unfinished speech here.
+    voiced=sounding=0;
     if(session.follow)session.follow.hearing=null;
     session.confirming=captured;
     const rawLatency=captured?session.context?.outputLatency:undefined;
@@ -1992,6 +1993,7 @@
   }
 
   async function begin(cpu=false,commentSink=null){
+    voiced=sounding=0;  // The last recording may have closed in the middle of a sound.
     const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,said:[],mark:0,levels:new Float32Array(22),commentSink};
     start.setAttribute('aria-pressed','true');
     describe(start,'Close voice');

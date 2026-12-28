@@ -1187,6 +1187,21 @@ def test_the_sound_of_a_click_may_go_on_during_the_switch(machine):
     """, json.dumps({"oc-voice-machine": machine}))
 
 
+@pytest.mark.parametrize("machine", ["", "peer"], ids=["local", "peer"])
+@pytest.mark.parametrize("start", [
+    DICTATION + "say(6);click('Close');now+=3000;click('Start');await settle();emit({ready:'MLX'});from=0;",
+    "say(6);" + DICTATION,
+], ids=["a new recording", "Dictation after Converse"])
+def test_speech_before_a_restart_does_not_go_on_after_it(start, machine):
+    run("speech before a restart", start + """
+      pointer(button);say(2);front='SunnyEuler';quiet(4);say(20);quiet();
+      recognize('Yours.').forEach(emit);front='QuietCurie';press();
+      assert.deepEqual([submitted,promptInput.value,notice()],[[],'Yours.',moved('SunnyEuler','QuietCurie')]);
+      front='SunnyEuler';press();
+      assert.deepEqual(submitted,[['SunnyEuler','Yours.']]);
+    """, json.dumps({"oc-voice-machine": machine}))
+
+
 @pytest.mark.parametrize("texts", ["'','For the first pane.'", "'これの','For the first pane.'"],
                          ids=["no words", "unfinished"])
 def test_an_earlier_sentence_with_the_same_mark_does_not_hide_the_change(texts):
