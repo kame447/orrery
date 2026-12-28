@@ -9149,8 +9149,12 @@ function clearMailNodeScope(){
   mailNodeReader?.clear();
   document.dispatchEvent(new Event('oc:mail-node-scope'));
 }
-function observeMailNodeFailure(response){
-  if(response.status===401||response.status===403)clearMailNodeScope();
+// A lost or busy Telemetry answers 502 or 503 too. Only this error refuses the Mail instance.
+async function observeMailNodeFailure(response){
+  const refused=response.status===401||response.status===403||response.status===503&&
+    (await response.clone().json().catch(()=>null))?.error==='mail_instance_scope_unavailable';
+  if(refused)clearMailNodeScope();
+  return refused;
 }
 function observeMailNodeScope(data){
   let changed=false;
@@ -9167,7 +9171,10 @@ async function mailNodeVersion(signal){
   const version=response.ok?await response.json():null;
   if(signal?.aborted)return false;
   // Use the Reader's offline path when the bridge cannot reach Telemetry.
-  if(response.status>=500)throw new TypeError('Telemetry unavailable');
+  if(response.status>=500){
+    if(await observeMailNodeFailure(response))return false;
+    throw new TypeError('Telemetry unavailable');
+  }
   if(!response.ok)observeMailNodeFailure(response);
   if(version){
     const mode=version.runtime_mode||'legacy';
@@ -12757,8 +12764,8 @@ async function pollAgents(){
     if(!response.ok){
       lastAgentsRawText='';
       document.dispatchEvent(new CustomEvent('oc:context-rotation',{detail:null}));
+      observeMailNodeFailure(response); // It reads a copy, so call it before the body is used.
       const why=await response.json().catch(()=>({}));
-      observeMailNodeFailure(response);
       if(why&&(why.error==='dashboard slow'||why.error==='busy')){
         rosterTag.hidden=false;rosterTag.textContent='dashboard slow';return false;}
       throw new Error(String(response.status));

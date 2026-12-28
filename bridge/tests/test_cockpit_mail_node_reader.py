@@ -25,6 +25,9 @@ EXTERNAL = {
 }
 TERMINAL = {"name": EXTERNAL["name"], "running": True, "category": "agent", "program": "codex"}
 BODY = "<img src='/private-fixture-marker'> Text shown as plain Mail"
+FORBIDDEN = 403, {"ok": False, "error": "mail_reader_forbidden"}
+# Telemetry refuses another Mail instance with 503, the status of a lost connection too.
+WRONG_INSTANCE = 503, {"error": "mail_instance_scope_unavailable"}
 CHROME_READER = pytest.mark.skipif(not CHROMIUM or not os.environ.get("ORRERY_TEST_MAIL_NODE_ASSETS"),
     reason="supply isolated Chrome and Telemetry's shared Mail Node Reader assets")
 
@@ -33,7 +36,7 @@ CHROME_READER = pytest.mark.skipif(not CHROMIUM or not os.environ.get("ORRERY_TE
 def cockpit_mail(tmp_path, monkeypatch):
     assets = os.environ.get("ORRERY_TEST_MAIL_NODE_ASSETS")
     hits = []
-    state = {"allow": True, "capability": True, "project": "first-project", "denied": set()}
+    state = {"allow": True, "capability": True, "project": "first-project", "denied": set(), "refusal": FORBIDDEN}
 
     async def history(request):
         hits.append((request.path, dict(request.query)))
@@ -78,10 +81,17 @@ def cockpit_mail(tmp_path, monkeypatch):
         app.router.add_get("/api/mail/node-history", history)
         app.router.add_get(r"/{name:mail_node_reader\.js|mail_node_reader\.css}", asset)
         app.router.add_get("/", embed)
+        app.middlewares.append(refuse_version)
+
+    @web.middleware
+    async def refuse_version(request, handler):
+        return observation("version", {}) if (
+            request.path == "/api/version" and "version" in state["denied"]) else await handler(request)
 
     def observation(path, payload):
         if path in state["denied"]:
-            return web.json_response({"ok": False, "error": "mail_reader_forbidden"}, status=403)
+            status, error = state["refusal"]
+            return web.json_response(error, status=status)
         return web.json_response({**payload, "project_key": state["project"], "scope_mode": "project"})
 
     def graph(request):
@@ -361,14 +371,23 @@ def test_cockpit_external_nodes_open_mail_without_terminal_actions(cockpit_mail,
 
 
 @CHROME_READER
-@pytest.mark.parametrize("denied", ["agents", "graph"])
-def test_a_refused_poll_closes_the_open_mail(cockpit_mail, tmp_path, denied):
+@pytest.mark.parametrize("denied, refusal", [
+    pytest.param("agents", FORBIDDEN, id="agents"), pytest.param("graph", FORBIDDEN, id="graph"),
+    pytest.param("agents", WRONG_INSTANCE, id="agents-instance"),
+    pytest.param("graph", WRONG_INSTANCE, id="graph-instance"),
+    pytest.param("version", WRONG_INSTANCE, id="reopened-instance"),
+])
+def test_a_refused_poll_closes_the_open_mail(cockpit_mail, tmp_path, denied, refusal):
     port, hits, state = cockpit_mail
+    state["refusal"] = refusal
     with _launch_chromium(str(tmp_path)) as page:
         external = open_past_mail(page, port)
         calls = len(hits)
+        if denied == "version":
+            page.eval("document.querySelector('#mail-node-reader .mail-node-header button').click();true")
         state["denied"].add(denied)
-        page.eval("pollAgents();true" if denied == "agents" else "pollGraph();true")
+        page.eval({"agents": "pollAgents();true", "graph": "pollGraph();true",
+                   "version": f"{external}.click();true"}[denied])
         wait(page, "!document.querySelector('#mail-node-reader[open]') && !document.querySelector('.mail-node-body')")
 
         page.eval("Object.defineProperty(navigator,'onLine',{configurable:true,value:false});true")
