@@ -199,8 +199,11 @@ def test_same_pin_on_document_and_media_previews(cockpit, tmp_path, label, visib
     js('if(files.media)URL.revokeObjectURL(files.media)')
 
 
-def test_hiding_locations_also_hides_the_pinned_name_in_its_tooltip(cockpit):
+def test_hiding_locations_hides_each_pinned_name_and_never_brings_one_back(cockpit):
     js, wait = reader(cockpit)
+    # The second name reads like the mask of the first one, on the same button.
+    js("conversationView.close();files.refs[1].label='[path]';conversationView.open()")
+    wait("document.querySelectorAll('.conversation-files .conversation-file').length===2")
     js("""localStorage.setItem('orrery.demo-mode.v1','1');localStorage.setItem('orrery.demo-mask-locations.v1','1');
         const real=window.fetch;window.fetch=(url,options)=>url==='/telemetry/identity'
           ?Promise.resolve(Response.json({hosts:['fixture-host']})):real(url,options);
@@ -210,4 +213,7 @@ def test_hiding_locations_also_hides_the_pinned_name_in_its_tooltip(cockpit):
         pin(js, wait, index)
         assert js("""(()=>{const open=document.querySelector('.conversation-file-pin button');
             return [open.textContent,open.title,open.getAttribute('aria-label')];})()""") == [
-            '[path]', 'Open [path]', 'Open [path]']
+            '[path]', 'Open pinned file', None]
+        # Only the row's status keeps the name, to hide it in "is now named". Nothing shows that copy.
+        assert js("""(()=>{const row=document.querySelector('.conversation-file-pin').cloneNode(true);
+            delete row.querySelector('[role=status]').dataset.demoPathValue;return row.outerHTML.includes('Research');})()""") is False

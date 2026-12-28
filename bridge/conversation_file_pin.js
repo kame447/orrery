@@ -24,6 +24,7 @@
     }
     const show=button('pin','Open pinned file',()=>void reopen());
     show.classList.add('oc-btn--auto','oc-btn--text');label.dataset.demoPath='';show.append(label);
+    show.removeAttribute('aria-label');  // The file name it shows is its name.
     button('close','Unpin file',()=>{if(save(null))scroll.focus({preventScroll:true});});
     reason.setAttribute('role','status');bar.append(reason,choices);
     const key=()=>'oc-pinned-file:'+scope;
@@ -34,8 +35,7 @@
       // Without a pin the conversation gains no row or hidden buttons. A row in
       // place never moves, because one of its buttons may hold the focus.
       if(!saved)bar.remove();else if(!bar.parentNode)scroll.before(bar);
-      label.textContent=show.dataset.demoPathValue=reason.dataset.demoPathValue=saved?.label||'';
-      show.title=saved?'Open '+saved.label:'Open pinned file';show.setAttribute('aria-label',show.title);
+      label.textContent=reason.dataset.demoPathValue=saved?.label||'';
       if(!action?.control)return;
       const pressed=same(action.pin,saved),control=action.control;
       control.title=pressed?'Unpin file':saved?'Replace pinned file':'Pin file to this conversation';
