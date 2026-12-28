@@ -157,8 +157,8 @@
         if(!ref){reason.textContent='The note no longer has a link to this PDF.';return;}
         if(moved){
           // Its message still names the old file, so the pin stays there and only the name follows.
-          ref=moved.ref;origin={...event,references:[ref]};said='The pinned PDF is now named '+ref.label+'.';
-          save({...pin,label:ref.label});
+          ref=moved.ref;origin={...event,references:[ref]};
+          if(save({...pin,label:ref.label}))said='The pinned PDF is now named '+ref.label+'.';
         }
         await open(ref,origin);
         if(said&&same(pin,saved)&&current()===name&&!request)reason.textContent=said;

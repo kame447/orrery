@@ -173,19 +173,38 @@ def test_a_search_that_ends_in_another_conversation_opens_nothing(gone):
     assert js(STORED) == before
 
 
-def test_hiding_locations_also_hides_the_offered_and_the_new_name(gone):
-    js, wait = gone
+def hide_locations(js, wait):
     js("""localStorage.setItem('orrery.demo-mode.v1','1');localStorage.setItem('orrery.demo-mask-locations.v1','1');
         const real=window.fetch;window.fetch=(url,options)=>url==='/telemetry/identity'
           ?Promise.resolve(Response.json({hosts:['fixture-host']})):real(url,options);
         document.head.append(Object.assign(document.createElement('script'),{src:'demo_mode.js'}));""")
     wait('OrreryDemo.on&&OrreryDemo.known')
+
+
+def test_hiding_locations_also_hides_the_offered_and_the_new_name(gone):
+    js, wait = gone
+    hide_locations(js, wait)
     js(f"show(3,'Final.pdf','{'7' * 64}')")
     js.press(OPEN)
     wait(f"document.querySelector('{CHOICE}')?.title==='[path]'")
     js("files.folder={state:'found',ref:'z'.repeat(32),label:'Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)}")
     js.press(OPEN)
     wait(STATUS + "==='The pinned PDF is now named [path].'")
+
+
+def test_a_new_name_that_could_not_be_saved_is_not_shown(gone):
+    js, wait = gone
+    hide_locations(js, wait)
+    before = js(STORED)
+    js("""files.folder={state:'found',ref:'z'.repeat(32),label:'Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)};
+        const set=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){
+          if(key.startsWith('oc-pinned-file:'))throw new DOMException('Full','QuotaExceededError');
+          return set.call(this,key,value);};""")
+    js.press(OPEN)
+    wait(PDF)
+    js('new Promise(done=>setTimeout(done,500))')
+    assert js(STATUS) == '' and js(STORED) == before
+    assert 'Final' not in js('document.body.innerText')
 
 
 @pytest.fixture
