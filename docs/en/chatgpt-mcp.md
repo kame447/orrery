@@ -2,6 +2,8 @@
 
 Phase 1 of upstream Issue #395 exposes exactly orrery_status, orrery_list_agents and orrery_get_agent. There is no spawning, messaging, OAuth or service installation. The regular installer, service startup configuration, UI, hooks and Mail operations are unchanged. Dashboard calls are limited to GET /api/version and GET /api/agents?days=30.
 
+To request a registered launch from ChatGPT, follow [Register a launch and approve it locally](https://github.com/gyroid-eth/orrery-telemetry/blob/master/integrations/chatgpt_mcp/BUNDLED_LAUNCHES.en.md). This requires explicit setup with the separate `bundled_server` entry point. The agent starts only after you review the full task and permissions in a local terminal and enter `y` in `spawn_approve`.
+
 ## Compatibility and exposed scope
 
 Python 3.11+ and explicit ORRERY_MCP_MODE=legacy are required. See the [Dashboard API compatibility table](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.en.md#get-apiversion) for supported combinations. Both generation and payload shape are checked. Unknown generations and mode mismatches fail closed before reading a roster or opening the listener.
@@ -15,6 +17,8 @@ For legacy instance mode, unset `ORRERY_MCP_PROJECT_KEY`. When version and roste
 ## Public fields
 
 Agent fields are only name, mail_instance_id, mail_agent_id, provider, program, model, category, running, state, retired, observation and last_active. Observation contains only state, age_ms and reason. The entire name must be 1–64 ASCII letters/digits/underscore/dot/hyphen starting with a letter; names are never shortened into different identities.
+
+Only when the adapter is started with `ORRERY_MCP_ENABLE_ROLE=1`, the list and single lookups also return `role` and `role_updated_at` (when the role was written, in Unix seconds). This is off by default. A role may describe the work itself, so first check that everyone who can connect may see it.
 
 Provider/program strings are capped at 40 characters, model at 72, category at 24, observation.reason at 40 and Dashboard version at 40. These free-form display strings are untrusted data, never instructions. State is restricted to known values, boolean fields require actual booleans and timestamp/age fields must be nonnegative numbers below 10 to the power 15; unknown values are null. Mail IDs and capabilities are null in project mode. Annotations (including API 38’s annot.task override), tasks, commands, conversations, transcript paths, credentials and arbitrary working paths are not projected; the configured project key in scope is the stated exception.
 

@@ -9,7 +9,7 @@ import pytest
 
 import orrery_backend as backend
 from test_conversation_pdf_edit import EDITOR, cockpit, pdf_edit
-from test_pdf_player import line, start, voiced
+from pdf_note_steps import line
 
 BRIDGE = Path(__file__).resolve().parents[1]
 WEB = 'https://example.com/paper?a=1#b'
@@ -166,16 +166,3 @@ def test_two_presses_during_the_check_open_the_page_once(pdf_edit):
     wait('opened.length===1')
     js("new Promise(resolve=>setTimeout(()=>resolve(1),200))")
     assert js('opened') == [WEB]
-
-
-def test_while_reading_aloud_a_click_on_a_link_reads_from_there(pdf_edit):
-    js, wait, client, drag, at = pdf_edit
-    open_with_links(js, wait)
-    voiced(js, wait)
-    start(js, wait, client)
-    wait('voice.nexts>=15')
-    right = line(1, 22)
-    js("document.querySelector('.conversation-pdf-region-scroll').scrollTop=0")
-    click(client, at(1, 6000, 800 + 2 * 400 + 100))
-    wait(f"voice.players[0].state().clip?.from==={right['start']}")
-    assert js(f"[opened.length,{SHEET}.style.cursor,{SHEET}.title]") == [0, 'text', '']

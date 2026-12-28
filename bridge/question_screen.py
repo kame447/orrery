@@ -488,6 +488,7 @@ def parse_agy_question(text):
                 selected=selected, position=int(position) - 1, count=int(count), multiple=multiple,
                 draft=draft, control=control)
 
+
 def ask_user_frame_candidate(text):
     """A framed Claude menu must not fall through to the plain numbered parser."""
     if not isinstance(text, str) or len(text.encode('utf-8')) > 65536:

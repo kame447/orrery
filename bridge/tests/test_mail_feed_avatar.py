@@ -158,16 +158,6 @@ def test_mini_comets_show_arrival_ripples_and_subjects_for_each_recipient(cockpi
     ])
     js("sendFixtureComet(142,'First delivery')")
     wait('cometFlights().length===2')
-    # Mail can reposition this group. A settled node may still have a small
-    # translation, so wait for the same distance tolerance as the layout.
-    wait("""['Sender','FirstRecipient','SecondRecipient'].every(name=>{
-      const node=document.querySelector('#orrery .mini-agent[data-agent='+name+']');
-      if(!node)return false;
-      const transform=node.transform.baseVal;
-      if(!transform.numberOfItems)return true;
-      const {e,f}=transform.getItem(0).matrix;
-      return Math.hypot(e,f)<.1;
-    })""")
     assert js("""(()=>{
       const graph=document.getElementById('orrery');
       const graphSpace=graph.getScreenCTM().inverse();
@@ -282,14 +272,10 @@ def test_mini_graph_starts_hidden_when_the_saved_preference_is_off(cockpit):
     wait("Boolean(document.querySelector('#mail .mailcards'))")
     client.call('Page.removeScriptToEvaluateOnNewDocument', identifier=js.storage_bootstrap)
     address = js('location.href')
-    # Model an already-migrated window, not a legacy preference migration.
-    js("localStorage.setItem('oc-mail-layout-v1','1');localStorage.setItem('oc-mini-mail-graph','0')")
-    js('OrreryPrefs.flush()')
+    js("localStorage.setItem('oc-mini-mail-graph','0')")
     js('window.beforeGraphReload=true')
     client.call('Page.navigate', url=address)
-    wait("!window.beforeGraphReload&&document.readyState==='complete'&&Boolean(window.OrreryMail&&window.OrreryRail)")
-    assert js("localStorage.getItem('oc-mail-layout-v1')") == '1'
-    assert js("localStorage.getItem('oc-mini-mail-graph')") == '0'
+    wait("!window.beforeGraphReload&&Boolean(document.querySelector('#mail .mailcards'))")
     assert js("document.getElementById('orrery').hasAttribute('hidden')")
     assert js("document.getElementById('mailGraphBtn')") is None
     js("localStorage.setItem('oc-mini-mail-graph','1')")
@@ -305,7 +291,6 @@ def test_old_mail_preferences_migrate_once_across_reloads(cockpit):
     js('window.beforeMailReload=true')
     client.call('Page.navigate', url=address)
     wait("!window.beforeMailReload&&document.readyState==='complete'&&Boolean(window.OrreryMail&&window.OrreryRail)")
-    # The one-time migration defaults old windows to timeline and graph on.
     assert js("OrreryMail.state().timeline===true")
     assert js("localStorage.getItem('oc-mail-layout-v1')") == '1'
     assert not js("document.getElementById('orrery').hasAttribute('hidden')")

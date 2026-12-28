@@ -3,7 +3,6 @@ import json
 
 import pytest
 
-from test_markdown_local_images import FOLLOW_STUBBED_FETCH
 from test_conversation_review_regressions import cockpit, stable_roster
 
 
@@ -36,7 +35,6 @@ def test_mail_body_renders_safe_markdown_and_scrolls_wide_tables(cockpit, view):
           mailPathHits.push(text);return text===MAIL_PATH?{shown:text,path:text}:null;
         })}))):originalMailFetch(url,options);
       window.MAIL_PATH=""" + json.dumps(PATH) + ';window.mailText=' + json.dumps(BODY))
-    js(FOLLOW_STUBBED_FETCH)
     if view == 'reader':
         enable(count=1)
         js("""conversationView.close();
@@ -103,6 +101,32 @@ def open_mail_paths(js,wait,paths):
 
 def click_mail_path(js,label):
     js("[...document.querySelectorAll('.mail-md [data-local-path]')].find(x=>x.textContent==="+json.dumps(label)+").click()")
+
+
+@pytest.mark.parametrize('cockpit,reader',[('disabled',False),(False,True)],indirect=['cockpit'])
+def test_narrow_mail_file_is_in_front_and_closes_back_to_its_link(cockpit,reader):
+    js,wait,client,_,enable=cockpit
+    if reader:
+        stable_roster(js)
+        enable(count=1)
+        js("if(!document.querySelector('.screen.conversation-full'))document.querySelector('.conversation-expand').click()")
+        wait("!!document.querySelector('.screen.conversation-open.conversation-full')")
+    client.call('Emulation.setDeviceMetricsOverride',width=988,height=760,deviceScaleFactor=1,mobile=False)
+    js("""document.dispatchEvent(new CustomEvent('oc:filter-agent',{detail:{agent:'FixturePeer',openMail:true}}));
+      const original=window.fetch;
+      window.fetch=(url,options)=>url==='/telemetry/conversation/path-probe'
+        ?Promise.resolve(Response.json({ok:true,paths:[{shown:'/fixture/report.md',path:'/fixture/report.md'}]}))
+        :url==='/telemetry/conversation/mail-path'
+        ?Promise.resolve(Response.json({ok:true,kind:'text',label:'report.md',text:'# Report'})):original(url,options)""")
+    wait("!!document.querySelector('#mailRail.mail-phone-open')")
+    open_mail_paths(js,wait,{'Report':'/fixture/report.md'})
+    wait("""(()=>{const link=document.querySelector('.mail-md [data-local-path]'),r=link.getBoundingClientRect();
+      return link.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()""")
+    js.press('.mail-md [data-local-path]')
+    wait("!!document.querySelector('.mail-file-panel h1')")
+    assert js("document.querySelector('.mail-file-panel').getBoundingClientRect().bottom") == js("innerHeight")
+    js.press('.mail-file-panel .conversation-preview-close')
+    wait("document.querySelector('.mail-file-panel').hidden && document.activeElement.matches('#mailRail.mail-phone-open .mail-md [data-local-path]')")
 
 
 @pytest.mark.parametrize('cockpit',['disabled'],indirect=True)

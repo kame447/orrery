@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import io
 import json
-import math
 import subprocess
 import tempfile
 import time
@@ -55,12 +54,6 @@ FAKE_VOICE = """
   const nextFetch=window.fetch;
   window.fetch=async(url,...rest)=>{
     const address=new URL(String(url?.url??url),location.href);
-    if(address.pathname==='/voice/scientists')return Response.json({languages:[
-      {language:'Japanese',installed:false,count:50,size:3178112,version:'1.0.0',
-        source:'https://github.com/gyroid-eth/orrery/releases/download/voices-scientists-v1/voices.gguf'},
-      {language:'English',installed:true,count:50,size:42342400,version:'1.0.0',source:''}],
-      voices:OrreryVoices.names,ready:OrreryVoices.names,notice:''});
-    if(address.pathname==='/voice/scientists/sample')return new Response(new ArrayBuffer(8));
     if(address.pathname==='/voice/session')return Response.json({ticket:'fixture'});
     if(address.pathname==='/telemetry/conversation'&&talks[address.searchParams.get('agent')]){
       const agent=address.searchParams.get('agent'),after=address.searchParams.get('after');
@@ -294,40 +287,6 @@ def composer_view(camera, width, size=SIZE):
     left, top, right, bottom = camera.rect(".promptbar")
     height = width * size[1] / size[0]
     return (left + right - width) / 2, bottom + 10 - height, width
-
-
-def save_voice_stills(camera, gallery, url):
-    """The options behind the gear, and the scientist voices in Settings."""
-    open_voice(camera, url)
-    film = Recorder(camera)
-    film.click("#voiceStart")
-    film.until("voiceStatus.textContent==='Listening'")
-    film.click("#voiceLanguage")
-    film.until("!voiceDetails.hidden")
-    film.move((700, 300), .1)
-    film.js("void speak('',30)")
-    film.drain(1.5)
-    left, _, right, bottom = camera.rect(".promptbar")
-    top = camera.rect("#voiceDetails")[1]
-    camera.shot().crop(tuple(round(v * 2) for v in (right - 660, top - 24, right + 12, bottom + 12))).save(
-        still_path(gallery, "voice-options.png"), optimize=True)
-    film.click("#voiceClose")
-    camera.resize(VIEWPORT[0], 840)
-    film.js("[...document.querySelectorAll('button')].find(b=>b.id==='settingsBtn'||/^Settings/.test(b.ariaLabel||b.title||''))?.click();"
-            "if(!settingsPopover.matches(':popover-open'))settingsPopover.showPopover();"
-            "[...document.querySelectorAll('.settings-rail-item')].find(b=>b.textContent.trim()==='Voice').click()")
-    film.until("!scientistBody.hidden")
-    film.js("document.querySelector('#scientistFaces [data-name=Curie]').click();scientistRow.scrollIntoView({block:'start'})")
-    film.until("[...document.querySelectorAll('#scientistFaces img')].filter(i=>i.complete&&i.naturalWidth).length>30")
-    film.drain(1)
-    area = camera.rect("#settingsPopover")
-    camera.shot().crop(tuple(round(v * 2) for v in area)).save(still_path(gallery, "scientist-voices.png"), optimize=True)
-
-
-def still_path(gallery, name):
-    output = gallery.root / GUIDES / name
-    output.parent.mkdir(parents=True, exist_ok=True)
-    return output
 
 
 # Made-up scores between 0 and 1 for the work of the dragged agent.

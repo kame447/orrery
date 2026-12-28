@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pdf-reading-macos",
+  "description": "Let the Mac main cockpit check its own window before reading a local PDF.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "local": false,
+  "permissions": ["allow-pdf-reading-window"],
+  "remote": { "urls": ["http://127.0.0.1:8791/"] }
+}

@@ -196,7 +196,7 @@ def test_the_box_fits_a_phone_and_needs_no_pointer(reader):
     client.call('Input.insertText', text='A long comment that needs more than one line on a phone. ' * 3)
     js(SETTLE)
     assert inside(js) and js(INPUT + '.offsetHeight') > 40
-    for name in ('Cancel', 'Add quote'):
+    for name in ('Attach files', 'Start voice input', 'Read selection', 'Cancel', 'Add quote'):
         key('Tab', 9)
         assert js('document.activeElement.getAttribute("aria-label")') == name
     key('Enter', 13, text='\r')

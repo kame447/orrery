@@ -35,6 +35,12 @@ def test_selected_order_and_exact_workshop_rules_are_present():
         assert requirement in result['prompt']
 
 
+def test_telemetry_steps_name_only_the_view_that_exists():
+    # Telemetry has one view, Network: no Deck to look for and nothing to switch to.
+    steps = run("console.log(JSON.stringify(tour.STEPS.map(s=>[s.id,s.title+' '+s.copy])));")
+    assert [i for i, words in steps if re.search(r'\bdeck\b|switch to network', words, re.I)] == []
+
+
 @pytest.mark.parametrize('program', ['claude-code', 'claude', None, 'unknown'])
 def test_claude_and_unknown_program_keep_the_original_prompt_bytes(program):
     result = run("console.log(JSON.stringify({prompt:tour.getShiritoriPrompt(PROGRAM),legacy:tour.SHIRITORI_PROMPT}));"
@@ -205,17 +211,18 @@ def test_dom_full_tour_is_separate_and_restart_preserves_first_flight(tour_brows
                       'empty': True, 'firstClosed': True, 'fullOpen': True}
 
 
-def test_network_button_starts_in_graph_view_and_preserves_focus(tour_browser):
+def test_opening_the_network_view_takes_the_keys_from_the_terminal(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
-      openNetwork({focus:'Pilot'});
-      const src=new URL(networkFrame.getAttribute('src'),location.origin);
-      return {path:src.pathname,embed:src.searchParams.get('embed'),
-        view:src.searchParams.get('view'),focus:src.searchParams.get('focus'),
+      let blurred=0;
+      panes.set('fixture',{term:{blur(){blurred++;}}});
+      openNetwork();
+      panes.delete('fixture');
+      return {blurred,active:document.activeElement.id,src:networkFrame.getAttribute('src'),
         visible:networkOverlay.classList.contains('on')};
     })()""")
-    assert result == {'path': '/network/', 'embed': '1', 'view': 'net',
-                      'focus': 'Pilot', 'visible': True}
+    assert result == {'blurred': 1, 'active': 'networkClose',
+                      'src': '/network/?embed=1&view=net', 'visible': True}
 
 
 def test_dom_completed_closed_tours_restart_polling_only_while_shown(tour_browser):

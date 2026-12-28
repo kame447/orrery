@@ -39,20 +39,20 @@ def test_lifecycle(pdf_edit,act):
         if act=='send':send(js,wait,1)
         if act=='chip-remove':js("document.querySelector('[aria-label=\"Remove document note 1\"]').click()")
         if act in ('remove','remove-closed','send-with-edit','update-reopened'):
-            js("document.querySelector('.conversation-reply-chip').click()");wait(f"!{EDITOR}.hidden")
+            js("document.querySelector('.pin-number').click()");wait(f"!{EDITOR}.hidden")
             js(f"{TYPE}.value='{MARK}';{TYPE}.dispatchEvent(new Event('input',{{bubbles:true}}))")
             if act=='remove':js(EDITOR+".querySelector('.conversation-pdf-region-remove-note').click()")
             if act=='send-with-edit':
                 reply=send(js,wait,1)
-                log('sent saved version', ['saved-comment' in str(reply),MARK in str(reply),snap(js)])
-                assert 'saved-comment' in str(reply) and MARK not in str(reply)
-                assert snap(js)['value']==MARK
+                log('sent live edit', ['saved-comment' in str(reply),MARK in str(reply),snap(js)])
+                assert MARK in str(reply) and 'saved-comment' not in str(reply)
+                assert js(NOTES)==0
             if act=='update-reopened':
                 js(CLOSE);goto(js,wait,'document')
                 log('reopened-edited',snap(js))
                 js(ADD);time.sleep(.14)
-                js('promptSendBtn.click()');time.sleep(.45)
-                log('edited send',js("[edit.sends,readerReply.document?.quotes?.[0]?.comment,document.querySelector('.conversation-reply-chip')?.title]"))
+                js.press();time.sleep(.45)
+                log('edited send',js("[edit.sends,pinDeck.reader.document?.quotes?.[0]?.comment,document.querySelector('.pin-number')?.title]"))
     js(CLOSE)
     if act=='remove-closed':
         js("document.querySelector('[aria-label=\"Remove document note 1\"]').click()")
@@ -62,11 +62,7 @@ def test_lifecycle(pdf_edit,act):
     after=snap(js)
     log(act,[before,initial,after,check(js)])
     if act not in ('send','update-reopened','send-with-edit'):assert check(js)==[[],False]
-    if act=='send-with-edit':
-        # The text that was still being written is not lost with the send.
-        assert after.get('value')==MARK and after.get('shown')
-    else:
-        assert not after.get('value') and not after.get('shown')
+    assert not after.get('value') and not after.get('shown')
     if act=='update-reopened':assert js("edit.sends===1")
     # Nothing opens by itself for a note removed from the reply box.
     if act=='remove-closed':assert initial.get('pressed')!='true'

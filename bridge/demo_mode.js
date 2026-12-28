@@ -34,7 +34,6 @@
   const STORAGE_KEY='orrery.demo-mode.v1';
   const WORDS_KEY='orrery.demo-mask-words.v1';
   const LOCATIONS_KEY='orrery.demo-mask-locations.v1';
-  const SHARED_KEY='orrery.demo.shared.v1';
   const bootstrap=window.OrreryDemoBootstrap||null;
   const ATTRIBUTES=['title','aria-label','aria-description','alt','placeholder','data-tip','data-tooltip','data-title'];
   const SKIP=new Set(['SCRIPT','STYLE','NOSCRIPT','TEXTAREA']);
@@ -60,18 +59,18 @@
     if(value==='0'||value==='false')return false;
     return stored();
   }
-  function publish(value){
-    if(bootstrap||!window.OrreryPrefs?.flush)return Promise.resolve(true);
-    const encoded=JSON.stringify({version:1,on:value,words:value?words(location.search):[],
-      ...(value&&storedLocations()?{hideLocations:true}:{})});
-    try{localStorage.setItem(SHARED_KEY,encoded);}catch(_){return Promise.resolve(false);}
-    return window.OrreryPrefs.flush().then(data=>data?.prefs?.[SHARED_KEY]===encoded);
+  function publish(change){
+    if(bootstrap)return Promise.resolve(true);
+    return window.OrreryPrefs?.saveDemo?.(change)??Promise.resolve(false);
   }
-  function syncedReload(reload){
-    return publish(api.on).then(ok=>{
-      if(ok){reload();return true;}
+  async function saveMask(change,key,encoded,reload=true){
+    if(api.on&&!await publish(change)){
       window.showToast?.('Could not sync Demo mode. Try again.',true);return false;
-    });
+    }
+    try{localStorage.setItem(key,encoded);}
+    catch(_){window.showToast?.('Could not save this Demo mode setting.',true);return false;}
+    if(api.on&&reload)location.reload();
+    return true;
   }
   let resolveReady=null;
   const unchanged=text=>({text,ranges:[]});
@@ -82,6 +81,7 @@
     mask:text=>text,
     project:unchanged,
     terminalMask:text=>text,
+    realText:(node,from=0,to=node?.nodeValue?.length||0)=>node?.nodeType===3?node.nodeValue.slice(from,to):'',
     /* The real text of a DOM selection or a masked string that came from a
        text node on this page (see realSelectionText). */
     stored,
@@ -94,12 +94,11 @@
     /* The switch reloads: terminals then redraw from the backend with (or
        without) the mask, instead of keeping what they already painted. */
     reloadFor(value){
-      api.setStored(value);
       const url=new URL(location.href);url.searchParams.delete('demo');
-      return publish(value).then(ok=>{
-        if(ok){location.replace(url.toString());return true;}
-        api.setStored(api.on);window.showToast?.('Could not sync Demo mode. Try again.',true);
-        const toggle=document.getElementById('demoModeToggle');if(toggle)toggle.checked=api.on;
+      return publish({version:1,on:value,words:value?storedWords():[],
+        ...(value&&storedLocations()?{hideLocations:true}:{})}).then(ok=>{
+        if(ok){api.setStored(value);location.replace(url.toString());return true;}
+        window.showToast?.('Could not sync Demo mode. Try again.',true);
         return false;
       });
     },
@@ -109,15 +108,12 @@
     storedWords,
     storedLocations,
     setLocations(value){
-      try{localStorage.setItem(LOCATIONS_KEY,value?'1':'0');}
-      catch(_){window.showToast?.('Could not save this Demo mode setting.',true);return false;}
-      if(api.on)location.reload();
-      return true;
+      return saveMask({hideLocations:value},LOCATIONS_KEY,value?'1':'0');
     },
     /* Saved words; demo mode reloads to redraw the terminals with them. */
     setWords(list,{reload=true}={}){
-      try{localStorage.setItem(WORDS_KEY,JSON.stringify(parseWords((list||[]).join(','))));}catch(_){/* not kept */}
-      if(reload&&api.on)return syncedReload(()=>location.reload());
+      const words=parseWords((list||[]).join(','));
+      return saveMask({words},WORDS_KEY,JSON.stringify(words),reload);
     },
   };
   window.OrreryDemo=api;
@@ -190,6 +186,7 @@
   const attributeOriginals=new WeakMap();
   let remasking=false;
   function maskText(node){
+    if(node.parentElement?.htmlTokenEditor)return;
     // Native operation labels are UI chrome, not paths/commands/recipients.
     // Only this app-created leaf is exempt; its target remains normal text.
     if(node.parentElement?.classList.contains('conversation-step-tool'))return;
@@ -209,6 +206,12 @@
     else{originals.delete(node);if(node.nodeValue!==value)node.nodeValue=value;}
   }
   function maskAttributes(element){
+    // Phone Reader may enable Demo after rendering or reattach an older bubble.
+    // Restore the unsplit run before the walker reaches its text.
+    if(api.on&&element.classList?.contains('conversation-wrap')){
+      element.classList.remove('conversation-wrap');
+      element.textContent=element.textContent;
+    }
     let kept=attributeOriginals.get(element);
     if(!kept){kept=new Map();attributeOriginals.set(element,kept);}
     for(const name of ATTRIBUTES){
@@ -281,6 +284,14 @@
      is followed in document order, masked or not, so a run is restored at its
      own place: a "****" the user typed earlier in the selection stays.
      (A terminal's selection is xterm's own and copies from its real buffer.) */
+  function realSlice(node,from=0,to=node?.nodeValue?.length||0){
+    if(!node||node.nodeType!==3)return '';
+    const value=node.nodeValue,kept=originals.get(node);
+    if(!kept||kept.masked!==value)return value.slice(from,to);
+    const offset=window.OrreryDemoMask.originalOffset;
+    return kept.original.slice(offset(from,kept.ranges),offset(to,kept.ranges,true));
+  }
+  api.realText=realSlice;
   function realSelectionText(selection){
     const shown=String(selection);
     if(!shown||!selection.rangeCount)return shown;
@@ -294,14 +305,12 @@
       for(;node;node=walker.nextNode()){
         if(!range.intersectsNode(node))continue;
         // Voice turns copy the displayed transcript, including Demo redactions.
-        const kept=!node.parentElement?.closest?.('[data-demo-copy-masked]')&&originals.get(node);
+        const keepMasked=node.parentElement?.closest?.('[data-demo-copy-masked]');
         const from=node===range.startContainer?range.startOffset:0;
         const to=node===range.endContainer?range.endOffset:node.nodeValue.length;
         if(to<=from)continue;
         const shownPart=node.nodeValue.slice(from,to);
-        const offset=window.OrreryDemoMask.originalOffset;
-        const realPart=kept&&kept.masked===node.nodeValue
-          ?kept.original.slice(offset(from,kept.ranges),offset(to,kept.ranges,true)):shownPart;
+        const realPart=keepMasked?shownPart:realSlice(node,from,to);
         pieces.push({masked:shownPart,original:realPart});
       }
     }
@@ -325,7 +334,7 @@
     'paddingTop','paddingRight','paddingBottom','paddingLeft',
     'borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','borderStyle','color'];
   function isTextField(el){
-    if(!el||el.nodeType!==1)return false;
+    if(!el||el.nodeType!==1||el.htmlTokenEditor||el.style?.webkitTextSecurity==='disc')return false;
     if(el.nodeName==='TEXTAREA')return true;
     return el.nodeName==='INPUT'&&/^(text|search|url|email|tel|)$/i.test(el.getAttribute('type')||'');
   }
@@ -485,13 +494,11 @@
   function load(){
     const abort=typeof AbortController==='function'?new AbortController():null;
     const timer=setTimeout(()=>abort&&abort.abort(),IDENTITY_TIMEOUT_MS);
-    (bootstrap?Promise.resolve(bootstrap.identity):publish(true).then(ok=>{
-      if(!ok)throw new Error('Demo mode could not be synced');
-      return fetch('/telemetry/identity',{cache:'no-store',signal:abort?abort.signal:undefined}).then(response=>{
+    (bootstrap?Promise.resolve(bootstrap.identity):
+      fetch('/telemetry/identity',{cache:'no-store',signal:abort?abort.signal:undefined}).then(response=>{
         if(!response.ok)throw new Error(`the backend answered ${response.status}`);
         return response.json();
-      });
-    }))
+      }))
       .then(identity=>{
         clearTimeout(timer);
         const masker=window.OrreryDemoMask.create({...(identity||{}),words:words(location.search),hideLocations:storedLocations()});

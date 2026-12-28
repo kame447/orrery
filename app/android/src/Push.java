@@ -62,9 +62,13 @@ public class Push extends BroadcastReceiver {
 
     /** The computer drops an address that no longer exists by itself. */
     static void unsubscribe(Context c) {
-        if (subscription(c) == null) return;
-        ask(c, true, 0, (address, error) -> { });
+        if (subscription(c) != null) ask(c, true, 0, (address, error) -> { });
         kept(c).edit().clear().apply();
+    }
+
+    static String place(Context c, Intent intent) {
+        return Computers.matches(kept(c).getString("name", null), intent.getStringExtra("registration"))
+                ? intent.getStringExtra("place") : null;
     }
 
     /** Once a day: is the address still the same? If not, nothing would arrive, and nobody would notice. */
@@ -122,7 +126,10 @@ public class Push extends BroadcastReceiver {
                 busy = false;
                 try { c.unbindService(this); } catch (IllegalArgumentException ignored) { }
                 // A phone that has just started, or was never used, answers a minute later.
-                if (address == null && tried < 3 && LATER.contains(error)) main.postDelayed(() -> ask(c, delete, tried + 1, done), 5000L << 2 * tried);
+                if (!name.equals(kept(c).getString("name", null))) return;
+                if (address == null && tried < 3 && LATER.contains(error)) main.postDelayed(() -> {
+                    if (name.equals(kept(c).getString("name", null))) ask(c, delete, tried + 1, done);
+                }, 5000L << 2 * tried);
                 else done.accept(address, error);
             }
         }.start();
@@ -141,15 +148,18 @@ public class Push extends BroadcastReceiver {
 
     /** The same rules as the page's push-sw.js. */
     private static void show(Context c, JSONObject value) {
-        String title = value.optString("title"), body = value.optString("body"), tag = value.optString("tag"), agent = value.optString("agent");
-        String place = "sticker".equals(value.optString("kind")) ? "#stickers" : "#notify=" + agent;
+        String title = value.optString("title"), body = value.optString("body"), tag = value.optString("tag"), agent = value.optString("agent"),
+                machine = value.optString("machine");  // Empty for this computer's own agents.
+        // Older apps use the sticker deck as a safe fallback for a remote agent.
+        String place = machine.isEmpty() && "sticker".equals(value.optString("kind")) ? "#stickers" : "#notify=" + agent + (machine.isEmpty() ? "" : "@" + machine);
         if (title.length() > 320 || body.length() > 1200 || !tag.matches("[a-f0-9]{32}") || !place.matches(Main.PLACES)) return;
         NotificationManager notes = c.getSystemService(NotificationManager.class);
         notes.createNotificationChannel(new NotificationChannel("agents", "Agents", NotificationManager.IMPORTANCE_HIGH));
         notes.notify(tag, 2, new Notification.Builder(c, "agents").setSmallIcon(R.drawable.mark).setColor(0xfff2b65a)
                 .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true).setOnlyAlertOnce(true)
-                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, Main.class).setIdentifier(tag).putExtra("place", place),
+                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, Main.class).setIdentifier(tag)
+                        .putExtra("registration", kept(c).getString("name", null)).putExtra("place", place),
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
     }
 }

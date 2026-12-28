@@ -883,6 +883,7 @@ process.stdout.write(JSON.stringify([
         ["default", "Default (low)", True, []], ["unknown", "Not observed", True, []],
     ]
 
+
 def test_effort_unknown_reset_requires_confirmation_but_dedupes_known_or_queued_default():
     handlers = "\n".join(
         marker + SOURCE.split(marker, 1)[1].split("\nfunction ", 1)[0]

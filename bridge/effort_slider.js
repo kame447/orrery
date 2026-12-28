@@ -1,8 +1,8 @@
 /* Keep the catalog default separate from an explicit detent, even when they
    share a position. That distinction is required by some launch routes. */
 window.EffortSlider={
-  mount(host,{levels,value,fallback,onChange,onCommit,disabled=false,reason='',compact=false,unobserved=false,
-    label='Effort',name='spawnEffort',resetLabel='Use default effort',named=false}){
+  mount(host,{levels,value,fallback,onChange,onCommit,disabled=false,reason='',compact=false,named=false,
+    label='Effort',name='spawnEffort',resetLabel='Use default effort',unobserved=false}){
     host.replaceChildren();
     const choices=[...new Set((levels||[]).filter(v=>typeof v==='string'&&v))];
     if(!choices.length)return;

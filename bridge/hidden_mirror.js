@@ -4,9 +4,10 @@
 // A new element tested by `:has()` belongs in TARGETS.
 (function(){
 const TARGETS=`
- .oc-btn,.conversation-step-diff,.conversation-bottom,[data-input-image-marker],
- .conversation-preview,.conversation-preview-pdf,.conversation-preview-notice,.conversation-pdf-region,.conversation-pdf-region-fill,.conversation-pdf-edit,
- .conversation-preview-pdf-speech,.conversation-panel,.conversation-notices,.conversation-toolbar,
+ .oc-btn,.conversation-step-diff,.conversation-bottom,[data-input-image-marker],.conversation-find-list,.pin-restore,
+ .conversation-preview,.conversation-preview-pdf,.conversation-preview-notice,.conversation-pdf-edit,
+ .conversation-pdf-region-editor,.conversation-pdf-player,.conversation-pdf-player-follow,
+ .conversation-panel,.conversation-notices,.conversation-toolbar,
  iframe,.miniorrery,#orrery,#spawnDiscardDraft,.spawn-name-copy,.backend-update,.roster-fold,.up-p,
  #voiceDock,#voiceSession,.prompt-visibility`;
 function sync(element){

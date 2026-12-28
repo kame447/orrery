@@ -507,13 +507,12 @@ def test_picker_opens_on_every_providers_tab_dot_and_choice(page):
         provider:'local',locality:'local',program:'dsh',model_id:'local-dsh-model'});
       openModelSwitch(activeSession(),document.querySelector('.scr-head .pane-heading'));0""")
     wait("!spawnModelSheet.hidden&&document.querySelector('#providerTabs button[aria-pressed=\"true\"]')?.dataset.family==='local'&&selModel==='local-dsh-model'")
-    js("document.querySelector('#modelChoices input[value=local-hermes-model]').click();0")
     js("document.getElementById('spawnSwitchUse').click();0")
     wait("S.length===1")
-    assert js("S[0].provider==='epyc'&&S[0].model==='local-hermes-model'") is True
+    assert js("S[0].provider==='epyc'&&S[0].model==='local-dsh-model'") is True
     js("type('go');sendPrompt();0")
     wait("S.length===2")
-    assert js("S[1].provider==='epyc'&&S[1].model==='local-hermes-model'") is True
+    assert js("S[1].provider==='epyc'&&S[1].model==='local-dsh-model'") is True
 
 
 @pytest.mark.parametrize("now, shown", [("low", "low"), ("default", None), ("ultra", None), (None, None)])
@@ -636,9 +635,9 @@ def test_missing_provider_waits_unselected_until_it_arrives_and_respects_user_ta
     before = js("""({tab:document.querySelector('#providerTabs button[aria-pressed="true"]')?.dataset.family||null,
       selFamily,selModel,choice:switchChoice(),useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
     assert before == {"tab": "local", "selFamily": "local", "selModel": None, "choice": None, "useDisabled": True}, before
-    # When Local arrives, it selects Local.
+    # When Local arrives, it selects Local and enables Use for Local.
     js("window.__replies.shift()(window.__withLocal);0")
-    wait("selModel==='local-dsh-model'")
+    wait("selModel==='local-dsh-model'&&!document.getElementById('spawnSwitchUse').disabled")
     after = js("""({tab:document.querySelector('#providerTabs button[aria-pressed="true"]')?.dataset.family||null,
       checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       provider:switchChoice()?.value?.provider||null,model:switchChoice()?.value?.model||null})""")
@@ -682,7 +681,7 @@ def test_saved_local_search_does_not_hide_switch_choice_and_filtered_out_disable
       checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       provider:switchChoice()?.value?.provider||null,model:switchChoice()?.value?.model||null,
       useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
-    assert opened == {"search": "", "checked": "local-dsh-model", "provider": "epyc", "model": "local-dsh-model", "useDisabled": True}, opened
+    assert opened == {"search": "", "checked": "local-dsh-model", "provider": "epyc", "model": "local-dsh-model", "useDisabled": False}, opened
 
     # Typing a query that hides the selected row disables Use (never sends a hidden model) and keeps New agent's saved search.
     js("spawnModelSearch.value='hermes';spawnModelSearch.dispatchEvent(new Event('input',{bubbles:true}));0")
@@ -729,7 +728,7 @@ def test_remote_search_hiding_selected_model_disables_use(page):
     wait("!spawnModelSheet.hidden&&spawnRemoteCatalog!==null&&!spawnModelSearchField.hidden")
     initial = js("""({checked:document.querySelector('#modelChoices input[name="spawnModel"]:checked')?.value||null,
       model:switchChoice()?.value?.model||null,useDisabled:document.getElementById('spawnSwitchUse').disabled})""")
-    assert initial == {"checked": "0", "model": "local-a", "useDisabled": True}, initial
+    assert initial == {"checked": "0", "model": "local-a", "useDisabled": False}, initial
 
     # Filtering to B hides A's row: Use must disable instead of sending hidden A.
     js("spawnModelSearch.value='local-b';spawnModelSearch.dispatchEvent(new Event('input',{bubbles:true}));0")
@@ -824,6 +823,54 @@ def test_an_agent_at_its_usage_limit_menu_switches_at_once(page):
     js("type('Go on');sendPrompt();0")
     wait("S.length===2")
     assert js("S[1].message==='Go on'&&said().startsWith('Switching to gpt-6.2-sol')")
+
+
+def test_a_queued_switch_continues_once_when_a_usage_limit_stops_the_reply(page):
+    js, wait = page
+    js("act('work');pick()")
+    js("type('Continue');sendPrompt();act('ask');0")
+    assert js("S.length") == 1
+    js("currentAgentNamed(activeSession()).stall_reason_code='usage_limit';act('ask');act('ask');0")
+    wait("S.length===2")
+    assert js("S.map(a=>[!!a.check_only,a.message,a.seen])") == [[True, None, None], [False, 'Continue', 's1']]
+
+
+def test_remote_usage_limit_switch_keeps_the_selected_local_connection(page):
+    js, wait = page
+    js("""window.peerActions=[];
+      loadSpawnMachines=async()=>{};
+      acquireRemoteTerminalSession=async()=>({epoch:'fixture'});
+      postPeerSession=async(machine,body)=>{
+        peerActions.push({machine,...body});
+        if(body.action==='view')return {ticket:'check-'+peerActions.length};
+        if(body.action==='switch'&&body.value.check_only)return answer;
+        return new Promise(()=>{});
+      };
+      {const real=window.fetch;window.fetch=async(url,...args)=>String(url)==='/telemetry/peer-relay/pine/view/spawn'?
+        Response.json({ok:true,configurable:true,launch_choices:1,models:[0,1].map(url_index=>({
+          provider:'pine-local',provider_label:'Workshop',locality:'local',model:'juniper',url_index,
+          harnesses:[{id:'dsh',available:true,default:true,efforts:[]}]})),
+          directories:[{path:'/workspace',exists:true}]}):real(url,...args);}
+      openRemoteAgentTab({name:'FarFixture',program:'antigravity',provider:'google',model:'gemini-fixture',
+        model_id:'gemini-fixture',running:true,act_state:'ask',stall_reason_code:'usage_limit',
+        isLocal:false,history_binding:'bound'},{slug:'pine',name:'Fixture Pine'});0""")
+    wait("activeRemoteSession!==null&&remoteTabs.has(activeRemoteSession)")
+    js("modelSwitch.observe({});document.querySelector('.switch-choose').click();0")
+    wait("!spawnModelSheet.hidden&&!!document.querySelector('#modelChoices input[value=\"1\"]')")
+    js("document.querySelector('#modelChoices input[value=\"1\"]').click();document.getElementById('spawnSwitchUse').click();0")
+    wait("said().startsWith('Next juniper')&&!said().includes('…')")
+    assert js("S.length===0&&peerActions.length===2&&!said().includes('After this reply')")
+    js("type('Go on');sendPrompt();0")
+    wait("peerActions.length===4")
+    assert js("S.length") == 0
+    assert js("peerActions.map(p=>[p.machine,p.epoch,p.action,p.ticket])") == [
+        ['pine','fixture','view',None], ['pine','fixture','switch','check-1'],
+        ['pine','fixture','view',None], ['pine','fixture','switch','check-3'],
+    ]
+    assert js("peerActions[0].name===peerActions[2].name&&peerActions[0].name==='FarFixture'")
+    target = dict(provider='pine-local', model='juniper', harness='dsh', url_index=1)
+    assert js("peerActions[1].value") == dict(target, check_only=True)
+    assert js("peerActions[3].value") == dict(target, seen='s1', message='Go on')
 
 
 def test_a_reload_returns_each_message_to_its_own_agent(page):

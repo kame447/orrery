@@ -55,6 +55,7 @@ function pruneRetiredPins(answer){return new Set(answer.retired||[]);}
 function prepareRosterRow(agent){return agent;}
 function refreshAgentActionDisplay(){}
 function renderRoster(){currentAgents=liveRosterAgents;}
+function noteLapsedExits(){}
 function finishAgentExits(){}
 const modelSwitch={observe(){}};
 function maybeFinishPermissionRestart(){}

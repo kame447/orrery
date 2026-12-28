@@ -2100,7 +2100,7 @@ class TmuxControlBridge:
                     and (view.running or (view.agy_queued_spinner and mobile_admission is None
                                           and mode is None and one_line)))
 
-        async def capture_with_metadata(*, preserve_spaces=False, agy_page=False):
+        async def capture_with_metadata(*, preserve_spaces=False):
             nonlocal last_view, last_input_state
             last_view = last_input_state = None
             steer_options = {'steer': True} if steer or native else {}
@@ -2143,7 +2143,7 @@ class TmuxControlBridge:
                     if len(fields) > 6 and fields[6].isdigit():
                         last_input_state['cursor_column'] = int(fields[6])
                 lines = submission.agy_spinner_screen(exact.lines, screen.lines, cursor, text=text) if exact is not None else None
-                return view, meta.lines[0], current.revision, screen.lines if agy_page else lines
+                return view, meta.lines[0], current.revision, lines
             return None, None, None, None
 
         async def capture():
@@ -2272,9 +2272,9 @@ class TmuxControlBridge:
                 return screen.lines
             return None
 
-        async def begin_observed_key(view, key, observation, *, repeat=None):
+        async def begin_observed_key(view, key, observation):
             nonlocal enter_attempted
-            args = submission.observed_key_command(pane_id, view, key, **({'repeat': repeat} if repeat is not None else {}))
+            args = submission.observed_key_command(pane_id, view, key)
             if args is None:
                 raise KeyNotSent('completion-generation-unavailable')
             fd, incarnation, generation = observation
@@ -2301,102 +2301,6 @@ class TmuxControlBridge:
                 if key == 'C-m' or mode == 'queue' and key == 'Tab':
                     enter_attempted = False
                 raise
-
-        async def verify_scrolled_agy():
-            """Prove an acknowledged host paste by reading all native pages.
-
-            Hold both existing input locks. Cursor movement is guarded by
-            tmux's output generation and the local control-stream revision.
-            Never use this path for an unrelated draft, a busy turn, a picker,
-            a remote deadline, a slash command or an older tmux.
-            """
-            nonlocal enter_attempted
-            layout = self._approval_layout_revision
-
-            def stable_target(view):
-                fields = view.key_state.split(':')
-                return fields[1:6] + fields[8:]
-
-            async def read_page():
-                async with authorized():
-                    view, _, revision, lines = await capture_with_metadata(agy_page=True)
-                if (view is None or view.identity != before.identity
-                        or view.foreground_command != before.foreground_command
-                        or revision is None or revision[1] != layout):
-                    return None
-                return view, revision, submission.agy_draft_page(view, lines)
-
-            async def move(current, key, count, target):
-                view, revision, page = current
-                async with authorized():
-                    await begin_observed_key(view, key,
-                        (self.master_fd, self._incarnation, revision), repeat=count)
-                result = await complete_command()
-                if not result.ok or result.overflow or result.lines:
-                    return None
-                # The command ACK precedes the terminal's repaint. Read until
-                # the verified cursor reaches its expected visual row.
-                stop = min(deadline, time.monotonic() + submission.REDRAW_GRACE)
-                while time.monotonic() < stop:
-                    updated = await read_page()
-                    if updated is None:
-                        return None
-                    new_view, _, new_page = updated
-                    if (not new_view.has_output_generation
-                            or stable_target(new_view) != stable_target(view)):
-                        return None
-                    if new_page is None:
-                        # A repaint can temporarily hide the input frame.
-                        # Read only; no further key is authorized by this view.
-                        await asyncio.sleep(submission.POLL)
-                        continue
-                    if new_page.total != page.total:
-                        return None
-                    if new_page.cursor == target and new_view.key_state != view.key_state:
-                        return updated
-                    await asyncio.sleep(submission.POLL)
-                return None
-
-            current = await read_page()
-            if current is None:
-                return None
-            view, _, page = current
-            if (page is None or view.editor != 'agy' or not page.above or not page.at_end
-                    or not view.scrolled or view.draft_continues
-                    or not ''.join(text.split()).endswith(''.join(''.join(page.rows).split()))):
-                return None
-            proof_rows = submission.AgyDraftProof(page, text)
-            if not proof_rows.add(page):
-                return None
-            for _ in range(submission.AGY_DRAFT_MAX_PAGES):
-                action = proof_rows.next_move()
-                if action is None:
-                    break
-                if action[1] is not None and action[1] <= 0:
-                    return None
-                current = await move(current, *action)
-                if current is None or not proof_rows.add(current[2]):
-                    return None
-            if not proof_rows.complete() or proof_rows.last.above:
-                return None
-            current = await move(current, 'C-End', None, proof_rows.total-1)
-            if (current is None or not current[2].at_end or current[2] != proof_rows.initial
-                    or not proof_rows.add(current[2])):
-                return None
-            view, revision, _ = current
-            if view.editor != 'agy' or not view.scrolled or view.draft_continues:
-                return None
-            # No automatic Enter retry: any intervening change invalidates
-            # this multi-page proof. A fresh paste must never follow it.
-            async with authorized():
-                await begin_observed_key(view, 'C-m',
-                    (self.master_fd, self._incarnation, revision))
-            result = await complete_command()
-            if result.ok and not result.overflow and result.lines == [submission.KEY_REFUSED]:
-                enter_attempted = False
-            if not result.ok or result.overflow or result.lines:
-                return None
-            return view
 
         async def foreground(view):
             if view is not None and view.editor and view.steer_editor and view.running:
@@ -2445,8 +2349,15 @@ class TmuxControlBridge:
 
         async def begin_submit_key(view, metadata, observation, lines):
             screen_lines = None
+            # Phone commits cannot resume a draft. For a fresh multiline reply
+            # ready() checks the visible tail and the number of hidden rows.
+            phone_scroll = (mobile_admission is not None and normal_prompt and multiline
+                            and view.scrolled and view.running and not view.selected
+                            and not text.lstrip().startswith(('/', '!', '$', '>'))
+                            and lines is not None and submission.AGY_SPINNER_NORMALIZED in lines)
             retry_agy = (lines is not None and agy_spinner_retry(view)
-                         and not (view.slash_view or view.scrolled or view.draft_continues
+                         and (not view.scrolled or phone_scroll or repeated_redraws(view, lines))
+                         and not (view.slash_view or view.draft_continues
                                   or view.redrawing or view.mcp_preparing)
                          and submission.ready(view, text, operator=True))
             if retry_agy:
@@ -2456,18 +2367,28 @@ class TmuxControlBridge:
             try:
                 await begin_observed_key(view, submit_key(view), observation)
             except RedrawBeforeWrite:
+                if retry_agy and phone_scroll:
+                    # Leave the current admission before finish_submit_key
+                    # verifies the recipient and the entire screen again.
+                    return view, screen_lines
                 if strict_mobile:
                     raise KeyNotSent('screen-changed-before-key') from None
-                if retry_agy and repeated_redraws(screen_lines):
+                if retry_agy and repeated_redraws(view, screen_lines):
                     return view, screen_lines
                 # No key was sent. Require a fresh, matching screen and keep
                 # both the local revision check and tmux's server-side guard.
                 return await retry_key(view, submit_key(view), screen_lines, observation), None
             return view, screen_lines if retry_agy else None
 
-        def repeated_redraws(lines):
-            # Unlike upstream, also for a slash command and a prompt of several lines.
-            return mobile_admission is None and mode is None and submission.AGY_SPINNER_NORMALIZED in lines
+        def repeated_redraws(view, lines):
+            if (mobile_admission is not None or mode is not None or view.selected
+                    or submission.AGY_SPINNER_NORMALIZED not in lines):
+                return False
+            if view.scrolled:
+                # Only retry a fresh paste. A resumed draft could have changed above the viewport.
+                return (view.running and not resume_only and multiline
+                        and not text.lstrip().startswith(('/', '!', '$', '>')))
+            return one_line
 
         async def finish_submit_key(view, lines, observation):
             nonlocal enter_attempted
@@ -2476,7 +2397,7 @@ class TmuxControlBridge:
                 return view, result
             # Only unsent keys can retry: no bytes written locally, or tmux
             # explicitly ran its refusal branch. Never retry an uncertain ACK.
-            retries = 4 if repeated_redraws(lines) else 1
+            retries = 4 if repeated_redraws(view, lines) else 1
             for attempt in range(retries):
                 if result is not None:
                     if not result.ok or result.overflow or result.lines != [submission.KEY_REFUSED]:
@@ -2512,21 +2433,15 @@ class TmuxControlBridge:
         draft_revision = None
 
         def recorded_draft(view):
+            # A previous paste cannot vouch for edits above the visible rows.
             if (lock is None or loaded or mobile_admission is not None or text.lstrip().startswith(('/', '$'))
-                    or not view.draft):
+                    or (view.editor == 'agy' and view.scrolled)
+                    or not view.draft or not submission.ready(view, text, operator=True)):
                 return False
             digest = submission.operator_paste_digest(view, text)
-            same_paste = False
             with contextlib.suppress(OSError):
-                same_paste = os.pread(lock, len(digest) + 1, 0) == digest
-            if not same_paste:
-                return False
-            # A matching record admits a stopped scrolled paste to the full-page
-            # proof below; the visible suffix alone never authorizes Enter.
-            return (submission.ready(view, text, operator=True)
-                    or (ordinary_deadline and view.editor == 'agy'
-                        and not view.running and view.has_output_generation
-                        and submission.agy_scrolled_prompt_candidate(view, text)))
+                return os.pread(lock, len(digest) + 1, 0) == digest
+            return False
 
         def check_draft(view, metadata, *, preparing=False):
             nonlocal first_editor, resume_only
@@ -2598,15 +2513,20 @@ class TmuxControlBridge:
                         or view.selected or view.waiting or view.scrolled or view.mcp_preparing):
                     return False
                 if recalled:
-                    return view.running and view.draft == text and view.queued_prompt != text
+                    # The turn can end after the recall. Enter then starts a new one.
+                    return view.draft == text and view.queued_prompt != text
                 return view.empty and view.queued_prompt == text and (view.running or view.editor == 'agy')
 
             async def effect(key, *, recalled=False):
                 nonlocal claimed, wrote
                 for _ in range(3):
                     async with authorized():
+                        # Codex redraws every 33 ms while it works. Read the
+                        # screen last, so that the key can follow in time.
+                        if await asyncio.to_thread(submission.steer_process, before) != process:
+                            return 'refused'
                         view, _, generation, _ = await capture_with_metadata()
-                        if not matches(view, recalled=recalled) or await asyncio.to_thread(submission.steer_process, view) != process:
+                        if not matches(view, recalled=recalled):
                             return 'refused'
                         if mode == 'queue-status':
                             return 'accepted'
@@ -2697,7 +2617,10 @@ class TmuxControlBridge:
                 if before.mcp_preparing:
                     return outcome('refused', 'antigravity-mcp-preparing')
                 if mode in {'queue-status', 'promote'}:
-                    if before.queued_prompt != text or not before.empty:
+                    # Codex and dsh drop the space after a recalled prompt, so @name (or
+                    # $skill in Codex) opens a completion and the text stays unsent.
+                    if (before.queued_prompt != text or not before.empty
+                            or set({'codex': '@$', 'dsh': '@'}.get(before.editor, '')) & set(re.split(r'\s', text)[-1])):
                         return outcome('refused', 'native-queue-changed')
                     process = await asyncio.to_thread(submission.steer_process, before)
                     if process is None:
@@ -2801,10 +2724,6 @@ class TmuxControlBridge:
                             return outcome('refused', 'steer-state-changed')
                         if not current.empty or (claim is not None and not claim()):
                             return outcome('refused', 'editor-changed' if not current.empty else 'input_busy')
-                        # Give a verified desktop Antigravity paste its own
-                        # observation window; mobile deadlines stay bounded.
-                        if ordinary_deadline and before.editor == 'agy':
-                            deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
                         wrote = True
                         if mobile_admission is not None and diagnostics is not None:
                             diagnostics['paste_attempted'] = True
@@ -2939,22 +2858,6 @@ class TmuxControlBridge:
                             previous = None
                         await asyncio.sleep(submission.POLL)
                         continue
-                    if (mode is None and ordinary_deadline and mobile_admission is None
-                            and paste_acknowledged and before.editor == 'agy' and not before.running
-                            and view is not None and view.identity == before.identity
-                            and view.editor == 'agy' and view.scrolled and view.has_output_generation
-                            and not (view.running or view.waiting or view.selected or view.redrawing
-                                     or view.draft_continues or view.mcp_preparing or view.slash_view)
-                            and not text.lstrip().startswith('/')
-                            and not submission.MULTILINE_CONTROLS.search(text)
-                            and not submission.ready(view, text, operator=True)):
-                        # Give bounded cursor-only verification its own window.
-                        deadline = max(deadline, time.monotonic() + 8.0)
-                        entered_from = await verify_scrolled_agy()
-                        if entered_from is None:
-                            return outcome('unknown', 'enter-unconfirmed' if enter_attempted else 'draft-unconfirmed')
-                        deadline = max(deadline, time.monotonic() + submission.TIMEOUT)
-                        break
                     problem = submission.completion_problem(view, text, operator=True)
                     is_ready = menu_wait.ready(view, picker_verified=navigated is not None)
                     observed_key = submission.picker_key(view, text, operator=True, navigating=navigated is not None)
@@ -3491,8 +3394,6 @@ def main(argv: list[str]) -> int:
         raise SystemExit("This control-mode bridge is restricted to 127.0.0.1.")
 
     session = args.session or DEFAULT_TEST_SESSION
-    if os.environ.get('AGENTSTACK_RUNTIME_MODE') == 'fresh':
-        raise TargetRefused('FRESH_HOST_PREPARATION_REQUIRED')
     target = LegacyTargetBoundary(args.tmux_bin)
     ensure_tmux_session(target, session, create=args.session is None)
     config = ControlConfig(

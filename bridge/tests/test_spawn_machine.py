@@ -699,7 +699,6 @@ def test_remote_picker_shares_provider_tabs_search_and_overflow_without_changing
       spawnModelButton.click();
       const tab=id=>providerTabs.querySelector('button[data-family="'+id+'"]');
       const names=()=>[...modelChoices.querySelectorAll('.model-choice-name')].map(el=>el.textContent);
-      const visible=()=>[...modelChoices.querySelectorAll('.model-choice-name')].filter(el=>el.getClientRects().length).map(el=>el.textContent);
       const selected=()=>providerTabs.querySelector('[aria-pressed=true]')?.dataset.family;
       const first={family:selected(),families:[...providerTabs.querySelectorAll('button:enabled')].map(el=>el.dataset.family),
         fold:modelChoices.querySelector('summary')?.textContent,foldOpen:modelChoices.querySelector('details')?.open,
@@ -735,6 +734,35 @@ def test_remote_picker_shares_provider_tabs_search_and_overflow_without_changing
     assert result['chosen'] == 12
     assert result['posted']['model'] == 12
     assert result['posted']['harness'] == 'hermes'
+
+
+def test_returning_from_a_peer_restores_the_local_filter_without_browser_history(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate(r'''(async()=>{''' + CHOICES_SETUP + r'''
+      // The current form still exists when viewer history is unavailable.
+      spawnViewerStorage=null;
+      localCatalog.providers=[{id:'workshop',label:'Workshop',locality:'local',dynamic_models:true,
+        models:['juniper','sable'].map((id,index)=>({id,display_name:id,url_index:index,
+          url_key:(index?'b':'a').repeat(64),harnesses:[{id:'dsh',available:true,default:true}]}))}];
+      openSpawnModal();await wait(200);
+      const filter=term=>{spawnModelSearch.value=term;spawnModelSearch.dispatchEvent(new Event('input'));};
+      const local=()=>[spawnModelSearch.value,[...modelChoices.querySelectorAll('input')].map(i=>i.value),
+        selProvider,selModel,selUrlIndex];
+      spawnModelButton.click();
+      filter('sabl');modelChoices.querySelector('input[value=sable]').click();
+      const before=local();
+      await chooseMachine('beta');
+      const away=spawnModelSearch.value;
+      await chooseMachine('');
+      spawnModelButton.click();
+      return {before,away,back:local(),posts:state.posts};
+    })()''')
+    expected = ['sabl', ['sable'], 'workshop', 'sable', 1]
+    assert result['before'] == expected
+    assert result['away'] == ''
+    assert result['back'] == expected
+    assert result['posts'] == []
+
 
 def test_remote_tool_choices_stay_on_one_machine(tour_browser):
     _, evaluate = tour_browser

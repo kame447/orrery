@@ -9,7 +9,7 @@ from test_conversation_pdf_edit import add_note,NOTES
 MARK='fixture_DRAFT_for_A'
 def log(kind,x):print('ISO',kind,json.dumps(x,ensure_ascii=False),flush=True)
 def snap(js,prefix='document'):
-    return js("""(()=>{const root="""+prefix+""",e=root.querySelector('.conversation-pdf-region-editor'),t=e?.querySelector('textarea'),edit=root.querySelector('.conversation-preview-add-pdf-note');return {session:activeSession(),value:t?.value,shown:e&&!e.hidden&&getComputedStyle(e).visibility==='visible',notes:document.querySelectorAll('.conversation-reply-note').length,pressed:edit?.getAttribute('aria-pressed'),focus:document.activeElement===t,uploads:window.edit.uploads.length,sends:packets.filter(p=>p.type==='submit-prompt').length};})()""")
+    return js("""(()=>{const root="""+prefix+""",e=root.querySelector('.conversation-pdf-region-editor'),t=e?.querySelector('textarea'),edit=root.querySelector('.conversation-preview-add-pdf-note');return {session:activeSession(),value:t?.value,shown:e&&!e.hidden&&getComputedStyle(e).visibility==='visible',notes:document.querySelectorAll('.pin-line').length,pressed:edit?.getAttribute('aria-pressed'),focus:document.activeElement===t,uploads:window.edit.uploads.length,sends:packets.filter(p=>p.type==='submit-prompt').length};})()""")
 def goto(js,wait,root,number=0,openedit=True):
     js(f"{root}.querySelectorAll('.conversation-files .conversation-file')[{number}].click()")
     wait(f"{root}.querySelector('.conversation-preview-add-pdf-note')!==null")
@@ -58,8 +58,8 @@ def test_other_pdf(pdf_edit,context,same):
     if context!='two_files' and post.get('value')==MARK:
         js("cell(1).querySelector('.conversation-pdf-region-add').click()")
         time.sleep(.2)
-        log('after Add',js("[readerReply.document?.agent,readerReply.document?.quotes?.[0]?.comment,promptTarget.textContent,promptSendBtn.disabled]"))
-        js("promptSendBtn.click()")
+        log('after Add',js("[pinDeck.reader.document?.agent,pinDeck.reader.document?.quotes?.[0]?.comment,promptTarget.textContent,promptSendBtn.disabled]"))
+        js.press()
         time.sleep(.5)
         log('after explicit send',js("""[packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data.includes('fixture_DRAFT_for_A')]),edit.uploads.map(x=>atob(x.data).includes('fixture_DRAFT_for_A'))]"""))
     assert post.get('value','')=='' and post['sends']==0
@@ -71,7 +71,7 @@ def test_change_pdf_while_editing_then_delete_old(pdf_edit):
     js,wait,client,drag,at=pdf_edit
     write_note(js,wait,drag,'old')
     add_note(js,wait,'old',1)
-    js("document.querySelector('.conversation-reply-chip').click()")
+    js("document.querySelector('.pin-number').click()")
     wait(f"!{EDITOR}.hidden")
     js(f"{TYPE}.value='{MARK}';{TYPE}.dispatchEvent(new Event('input',{{bubbles:true}}))")
     js(CLOSE)

@@ -35,7 +35,7 @@ const current={state:'current',boot:'2-8',running_commit:commit,installed_commit
 const rolledBack={...current,running_commit:stale.running_commit,installed_commit:stale.running_commit};
 let phase='checkout', status=stale, reloads=0, hide;
 const context={
-  document:{getElementById:()=>notice,querySelectorAll:()=>[],addEventListener(){},dispatchEvent(event){reloadEvents.push(event.type);}},
+  document:{getElementById:()=>notice,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){},dispatchEvent(event){reloadEvents.push(event.type);}},
   Event,location:{reload(){reloads++;}},
   saveBackendTabs(){reloadEvents.push('save tabs');},
   sessionStorage:{getItem:key=>store.get(key)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
@@ -60,12 +60,16 @@ const context={
   await context.checkBackendUpdate();
   assert.equal(restartCalls.length,0);
   context.promptBusy=false;
+  context.pendingAgentExits.set('session',true);
+  await context.checkBackendUpdate();
+  assert.equal(restartCalls.length,0);
+  context.pendingAgentExits.clear();
   await context.checkBackendUpdate();
   assert.equal(notice.dataset.state,'waiting');
   assert.match(text.textContent,/checkout/);
   phase='failed';
   await context.checkBackendUpdate();
-  assert.deepEqual(restartCalls.at(-1).waited,['send','checkout','batch send']);
+  assert.deepEqual(restartCalls.at(-1).waited,['send','exit','checkout','batch send']);
   assert.equal(notice.dataset.state,'failed');
   assert.equal(text.title,'The updated backend did not become ready.');
   assert.equal(button.hidden,false);

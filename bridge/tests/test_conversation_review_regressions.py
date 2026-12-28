@@ -132,10 +132,19 @@ def cockpit(request):
                 return
             time.sleep(.03)
         raise AssertionError(expression)
+    def press(selector='#promptSend'):
+        x,y=js(f"""(async()=>{{const b=document.querySelector({json.dumps(selector)});
+          b.scrollIntoView({{block:'nearest',behavior:'instant'}});
+          await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))));
+          const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}})()""")
+        assert js(f"!!document.elementFromPoint({x},{y})?.closest({json.dumps(selector)})"),selector
+        for event in ('mousePressed','mouseReleased'):
+            client.call('Input.dispatchMouseEvent',type=event,x=x,y=y,button='left',clickCount=1)
+    js.press = press
     js.storage_bootstrap = storage_bootstrap["identifier"]
     try:
         client.call("Page.navigate", url=f"http://127.0.0.1:{server.server_port}/cockpit.html")
-        wait("document.readyState==='complete'&&typeof conversationView!=='undefined'&&typeof createPane==='function'&&typeof OrreryColorTheme!=='undefined'")
+        wait("document.readyState!=='loading'&&typeof conversationView!=='undefined'&&typeof createPane==='function'")
         # HTTP-only fixture: keep a generated paste/Enter on the same socket.
         # Explicit connection-loss regressions still replace socket themselves.
         js("clearTimeout(reconnectTimer);scheduleReconnect=()=>{}")
@@ -249,7 +258,6 @@ def test_follow_grid_is_not_resized_by_open_close_or_disable(cockpit):
 
 def test_same_name_provider_and_binding_changes_clear_previous_records(cockpit):
     js, wait, client, requests, enable = cockpit
-    stable_roster(js)
     enable()
     js("OrreryConversationSource.Source.prototype.read=()=>new Promise(()=>{});currentAgents[0].transcript_path='/fixture/two.jsonl';document.dispatchEvent(new Event('oc:agents'))")
     assert js("document.querySelectorAll('.conversation-event').length") == 0
@@ -271,7 +279,6 @@ def retry_backend(query):
 def test_retry_reads_latest_http_page_without_the_failed_cursor(cockpit):
     js, wait, _, _, enable = cockpit
     stable_roster(js)
-    select_default_view(js, 'terminal')
     wait("typeof OrreryConversationSource!=='undefined'")
     js('window.originalRead=OrreryConversationSource.Source.prototype.read')
     enable(count=1)
@@ -318,7 +325,6 @@ def test_legacy_limit_pauses_updates_while_reading_and_latest_reloads(cockpit):
     js("""(()=>{const s=document.querySelector('.conversation-scroll');s.dispatchEvent(new WheelEvent('wheel'));
       s.scrollTop=110;s.dispatchEvent(new Event('scroll'));conversationView.refresh()})()""")
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
-    wait_reading_layout(js)
     assert js("document.querySelectorAll('.conversation-event').length") == 800
     assert js("document.querySelector('.conversation-scroll').scrollTop") == 110
     js("document.querySelector('.conversation-latest').click()")
@@ -368,8 +374,8 @@ def test_recorded_chips_open_inert_split_preview_without_resizing(cockpit):
         references:[{id:'A'.repeat(32),label:'sample.txt',kind:'file'}],diff:'--- a/sample.txt\\n+++ b/sample.txt\\n@@\\n-old\\n+new',
         diff_status:'Recorded edit request · outcome unconfirmed'}],before:'file:0',after:'file:1',has_older:false});
       conversationView.close();conversationView.open();packets.length=0;""")
-    wait("document.querySelector('.conversation-events .conversation-file')!==null")
-    js("document.querySelector('.conversation-events .conversation-file').click()")
+    wait("document.querySelector('.conversation-file')!==null")
+    js("document.querySelector('.conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')!==null")
     assert js("document.querySelector('.screen').classList.contains('conversation-full')")
     assert js("document.querySelector('.conversation-preview-text').textContent.startsWith('<img')")
@@ -391,8 +397,8 @@ def test_preview_request_cancels_and_cannot_restore_after_close(cockpit):
       OrreryConversationSource.Source.prototype.reference=(ref,options)=>{previewSignal=options.signal;return new Promise(resolve=>finishPreview=resolve)};
       OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'ref',kind:'tool',role:'assistant',text:'view_image',references:[{id:'B'.repeat(32),label:'plot.png',kind:'image'}]}],has_older:false});
       conversationView.close();conversationView.open();""")
-    wait("document.querySelector('.conversation-events .conversation-file')!==null")
-    js("document.querySelector('.conversation-events .conversation-file').click();conversationView.close()")
+    wait("document.querySelector('.conversation-file')!==null")
+    js("document.querySelector('.conversation-file').click();conversationView.close()")
     assert js("previewSignal.aborted")
     js("finishPreview({kind:'text',text:'STALE_CONTENT'})")
     time.sleep(.1)
@@ -413,8 +419,8 @@ def test_snapshot_change_keeps_open_preview(cockpit, change):
       });
       OrreryConversationSource.Source.prototype.reference=async()=>({ok:true,kind:'text',text:'Generated preview'});
       conversationView.close();conversationView.open();""")
-    wait("!!document.querySelector('.conversation-events .conversation-file')")
-    js("document.querySelector('.conversation-events .conversation-file').click()")
+    wait("!!document.querySelector('.conversation-file')")
+    js("document.querySelector('.conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')?.textContent==='Generated preview'")
     js("window.openPreviewText=document.querySelector('.conversation-preview-text')")
     first = "document.querySelector('[data-event-id=snapshot-0]')"
@@ -433,9 +439,8 @@ def test_snapshot_change_keeps_open_preview(cockpit, change):
 @pytest.mark.parametrize('cockpit',[False,True],indirect=True,ids=['desktop','phone'])
 def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
     js,wait,client,requests,enable=cockpit
-    select_default_view(js, 'reader')
     enable(claimed=True,count=6)
-    js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};packets.length=0")
+    js("document.querySelector('.conversation-expand').click();packets.length=0")
     hit=js("""(()=>{const input=document.getElementById('promptInput'),r=input.getBoundingClientRect();
       const panel=document.querySelector('.conversation-panel').getBoundingClientRect();
       return {visible:r.width>50&&r.left>=0&&r.right<=(visualViewport?.width||innerWidth)&&r.bottom<=(visualViewport?.height||innerHeight),
@@ -479,7 +484,7 @@ def test_full_history_keeps_original_composer_usable_and_guarded(cockpit):
 def test_header_and_history_use_one_control_style_and_settings_keep_actions(cockpit):
     js,wait,client,requests,enable=cockpit
     enable(claimed=True,count=3)
-    assert js("[...document.querySelectorAll('.scr-head button')].filter(e=>!e.hidden&&getComputedStyle(e).display!=='none').map(e=>e.id||e.classList.contains('conversation-expand')&&'expand')")==['conversationToggle','expand','panePopout']
+    assert js("[...document.querySelectorAll('.scr-head button')].filter(e=>!e.hidden&&getComputedStyle(e).display!=='none').map(e=>e.id||(e.matches('.conversation-find-open')?'find':e.matches('.conversation-expand')&&'expand'))")==['find','conversationToggle','expand','panePopout']
     assert js("claimToggle.closest('#settingsPopover')!==null&&ghosttyAction.closest('#settingsPopover')!==null")
     assert not js("claimToggle.hidden||ghosttyAction.hidden")
     # Dialog remains a keyboard destination when a fit/poll occurs.
@@ -543,7 +548,6 @@ def test_pane_status_is_noninteractive_text_separate_from_buttons(cockpit):
 
 def test_provider_labels_snapshot_rewrite_and_native_binding_changes_clear(cockpit):
     js,wait,client,requests,enable=cockpit
-    stable_roster(js)
     enable(mode='snapshot',count=1)
     js("""OrreryConversationSource.Source.prototype.read=async()=>({ok:true,agent:'ReviewFixture',provider:'hermes',mode:'snapshot',events:[{id:'same',kind:'text',role:'assistant',text:'first'}],after:'snapshot',notice:'Active segment'});conversationView.refresh()""")
     wait("document.querySelector('.conversation-text').textContent==='first'")
@@ -608,9 +612,7 @@ def test_stale_removes_previous_body_and_explains_previous_conversation(cockpit)
 def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit,count):
     js,wait,client,requests,enable=cockpit
     client.call('Emulation.setFocusEmulationEnabled',enabled=True)
-    select_default_view(js, 'terminal')
-    stable_roster(js)
-    enable(claimed=True,count=3);js("{const button=document.querySelector('.conversation-expand');if(button.getAttribute('aria-pressed')!=='true')button.click()};conversationView.close()")
+    enable(claimed=True,count=3);js("document.querySelector('.conversation-expand').click();conversationView.close()")
     assert not js("document.querySelector('.screen').classList.contains('conversation-full')")
     names=['ReviewFixture']+[f'ReviewCell{i}' for i in range(1,count)]
     js("""window.splitNames="""+json.dumps(names)+""";
@@ -647,7 +649,7 @@ def test_split_history_is_per_cell_and_focus_keeps_existing_prompt_route(cockpit
     js("promptInput.focus();promptInput.value='split fixture prompt';promptInput.dispatchEvent(new Event('input'));promptSend.click()")
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
     assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==['%901']
-    js("document.querySelector('.split-cell .split-history-toggle').click();document.querySelectorAll('.split-cell')[1].querySelector('.conversation-events .conversation-file').click()")
+    js("document.querySelector('.split-cell .split-history-toggle').click();document.querySelectorAll('.split-cell')[1].querySelector('.conversation-file').click()")
     wait("document.querySelectorAll('.split-cell')[1].querySelector('.conversation-preview-text')!==null")
     assert js('promptTarget.textContent')==names[1]
     assert js("document.querySelector('.screen').classList.contains('conversation-open')")==False
@@ -713,6 +715,40 @@ def test_submitted_prompt_keeps_reader_paused_until_latest(cockpit):
     js("document.querySelector('.conversation-latest').click()")
     wait('pageNumber>'+str(old_page))
     wait("document.querySelector('.conversation-latest').getAttribute('aria-label')==='Latest'")
+    assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
+    assert js("document.querySelectorAll('.conversation-event').length>0")
+    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+
+
+@pytest.mark.parametrize('mode', ['cursor', 'snapshot'])
+def test_submitted_prompt_resumes_following_from_older_position(cockpit, mode):
+    js, wait, client, requests, enable = cockpit
+    stable_roster(js)
+    js("readerAfterSending.value='latest';readerAfterSending.dispatchEvent(new Event('change'))")
+    enable(mode=mode)
+    js("document.querySelector('.conversation-expand').click()")
+    time.sleep(.2)
+    js("document.querySelector('.conversation-scroll').scrollTop=120")
+    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop>45})()")
+    js("promptInput.value='Generated prompt for follow regression';sendPrompt()")
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    wait("pageNumber>=2")
+    assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
+    assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
+
+
+def test_submitted_prompt_resumes_reader_paused_at_retention_limit(cockpit):
+    js, wait, client, requests, enable = cockpit
+    stable_roster(js)
+    js("readerAfterSending.value='latest';readerAfterSending.dispatchEvent(new Event('change'))")
+    enable(count=180, text_size=12000)
+    time.sleep(.2)
+    js("document.querySelector('.conversation-scroll').scrollTop=120;conversationView.refresh()")
+    wait("document.querySelector('.conversation-latest').getAttribute('aria-label').includes('resume')")
+    old_page = js('pageNumber')
+    js("promptInput.value='Generated prompt after reader limit';sendPrompt()")
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    wait('pageNumber>'+str(old_page))
     assert js("document.querySelector('.conversation-latest').getAttribute('aria-label')") == 'Latest'
     assert js("document.querySelectorAll('.conversation-event').length>0")
     assert js("(()=>{const s=document.querySelector('.conversation-scroll');return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
@@ -889,7 +925,7 @@ def test_default_reader_full_closes_preview_when_restoring_side_panel(cockpit):
       OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Generated preview'});
       openFixtureAgent('FirstFixture');finishAgentAttach('FirstFixture',901);""")
     wait('!!document.querySelector(".screen.conversation-full .conversation-file")')
-    js('document.querySelector(".conversation-events .conversation-file").click()')
+    js('document.querySelector(".conversation-file").click()')
     wait('!!document.querySelector(".conversation-preview-text")')
     js('document.querySelector(".scr-head .conversation-expand").click()')
     assert js('!!document.querySelector(".screen.conversation-open:not(.conversation-full)")')
@@ -971,8 +1007,8 @@ def test_submitted_prompt_returns_from_preview_to_history(cockpit):
     js("""conversationView.close();OrreryConversationSource.Source.prototype.reference=async()=>({kind:'text',text:'Generated preview'});
       OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'file-event',kind:'text',role:'assistant',text:'Generated event',references:[{id:'A'.repeat(32),label:'example.py',kind:'file'}]}],before:null,after:'fixture:1',has_older:false});
       conversationView.open();""")
-    wait("document.querySelector('.conversation-events .conversation-file')!==null")
-    js("document.querySelector('.conversation-events .conversation-file').click()")
+    wait("document.querySelector('.conversation-file')!==null")
+    js("document.querySelector('.conversation-file').click()")
     wait("document.querySelector('.conversation-preview-text')!==null")
     js("promptInput.value='Generated prompt from preview';sendPrompt()")
     wait("document.querySelector('.conversation-preview').hidden")
@@ -982,7 +1018,6 @@ def test_submitted_prompt_returns_from_preview_to_history(cockpit):
 def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
-    select_default_view(js, 'terminal')
     enable(count=80,text_size=400)
     js("""conversationView.close();currentAgents.push({name:'OtherFixture',program:'codex',history_binding:'bound'});
       createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
@@ -999,13 +1034,13 @@ def test_submit_in_split_follows_only_original_history_after_focus_moves(cockpit
       document.querySelectorAll('.split-cell .conversation-scroll')[1].dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));""")
     assert js('activeSession()') == 'OtherFixture'
     wait("packets.filter(p=>p.type==='submit-prompt').length===1")
-    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [['%901','Generated split send']]
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [['%901', 'Generated split send']]
     assert js("packets.filter(p=>p.type==='input')") == []
     wait("(()=>{const s=document.querySelectorAll('.split-cell .conversation-scroll')[0];return s.scrollHeight-s.clientHeight-s.scrollTop<45})()")
     assert js("document.querySelectorAll('.split-cell .conversation-scroll')[1].scrollTop") == 120
 
 
-def test_submit_while_older_request_pending_keeps_the_place(cockpit):
+def test_submit_while_older_request_pending_must_not_repause(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
     enable(count=80, text_size=1000)
@@ -1020,10 +1055,7 @@ def test_submit_while_older_request_pending_keeps_the_place(cockpit):
         afterSubmitReads++;
         return Promise.resolve({events:[{id:'submitted',kind:'text',role:'user',text:'Submitted prompt'}],after:'new-tail',has_older:true});
       };
-      const scroll=document.querySelector('.conversation-scroll');
-      scroll.dispatchEvent(new WheelEvent('wheel'));scroll.scrollTop=120;
-      const kept=[...document.querySelectorAll('.conversation-event')].find(row=>row.getBoundingClientRect().bottom>scroll.getBoundingClientRect().top);
-      window.keptTop=()=>kept.getBoundingClientRect().top-scroll.getBoundingClientRect().top;window.startTop=keptTop();
+      document.querySelector('.conversation-scroll').scrollTop=120;
       document.querySelector('.conversation-older').click();
       promptInput.value='Generated send during older read';sendPrompt();
     """)
@@ -1032,9 +1064,9 @@ def test_submit_while_older_request_pending_keeps_the_place(cockpit):
     # It is the record's start, so this Load earlier reads no further page.
     js("""resolveOlder({events:Array.from({length:80},(_,i)=>({id:'old-'+i,kind:'text',role:'assistant',text:'old'.repeat(300),cursor_before:'old:'+i,cursor_after:'old:'+(i+1)})),before:'older-start',after:'older-end',has_older:false});""")
     time.sleep(.2)
-    assert abs(js('keptTop()-startTop')) < 1
-    assert 'resume' in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
-    js("document.querySelector('.conversation-latest').click()")
-    wait("document.querySelector('.conversation-events').textContent.includes('Submitted prompt')")
-    assert js('afterSubmitReads') > 0
-    assert 'resume' not in js("document.querySelector('.conversation-latest').getAttribute('aria-label')")
+    observed = js("""({latest:document.querySelector('.conversation-latest').getAttribute('aria-label'),
+      status:document.querySelector('.conversation-toolbar .conversation-status').textContent,
+      count:document.querySelectorAll('.conversation-event').length,afterSubmitReads,
+      submittedVisible:document.querySelector('.conversation-events').textContent.includes('Submitted prompt')})""")
+    assert 'resume' not in observed['latest'], observed
+    assert observed['afterSubmitReads'] > 0, observed

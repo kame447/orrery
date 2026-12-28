@@ -194,7 +194,7 @@ def test_hundred_pdf_notes_one_attachment_and_ack(pdf_cockpit, cockpit):
         blank, number, heading, quote, comment = lines[2+5*(i-1):2+5*i]
         assert (blank, number) == ('', f'Note {i}:')
         assert heading.startswith('Heading: ') and quote.startswith('Quote: ') and comment.startswith('Instruction: ')
-        assert json.loads(heading[len('Heading: '):]) == f'PDF text · page {(i-1)%3+1} · TeX location unverified'
+        assert json.loads(heading[len('Heading: '):]) == f'PDF text · page {(i-1)%3+1}'
         assert json.loads(quote[len('Quote: '):]) == f'合成引用 {i}：図📄 の説明。'
         assert json.loads(comment[len('Instruction: '):]) == f'  指示 {i}：根拠を残す 📄 | 注\n二行目に補足。  '
     sent = js("packets.filter(p=>['submit-prompt','steer-prompt','input','interrupt'].includes(p.type))")
@@ -205,6 +205,27 @@ def test_hundred_pdf_notes_one_attachment_and_ack(pdf_cockpit, cockpit):
     assert packet.get('inputAck') and 'mode' not in packet
     assert packet['data'] == ('Read the attached document review notes and follow each instruction in order: '
                               './.orrery-input-files/' + 'a'*32 + '.txt')
+    # The display can use the generated notes, but the receipt still matches the wire text.
+    js("""window.sentBubble=selector=>document.querySelector(selector+' .sent-notes');
+        window.visibleCards=selector=>[...sentBubble(selector).querySelectorAll('b')].filter(n=>n.getClientRects().length).length""")
+    wait("!!document.querySelector('.conversation-submission')")
+    assert js("!!sentBubble('.conversation-submission')")
+    before=js("sentBubble('.conversation-submission').innerText")
+    assert '100 notes · report.pdf' in before and '+97 more' in before and 'Read the attached' not in before
+    assert js("visibleCards('.conversation-submission')")==3
+    js("sentBubble('.conversation-submission').querySelector('button[aria-expanded]').click()")
+    assert js("visibleCards('.conversation-submission')")==100
+    js("""(({data},notes)=>{
+      const source=OrreryConversationSource.Source.prototype,read=source.read;
+      source.read=async(...args)=>{const page=await read(...args);return {...page,after:'sent',events:[...page.events,
+        {id:'sent',kind:'text',role:'user',text:data,input_display_text:notes,ts:new Date().toISOString()}]};};
+      conversationView.refresh();})(packets.find(p=>p.type==='submit-prompt'),""" + json.dumps(raw.decode()) + ")")
+    wait("document.querySelector('[data-event-id=sent]')&&!document.querySelector('.conversation-submission')")
+    assert js("visibleCards('[data-event-id=sent]')")==100
+    assert '指示 100' in js("sentBubble('[data-event-id=sent]').innerText")
+    js("sentBubble('[data-event-id=sent]').querySelector('button[aria-expanded]').click()")
+    assert js("sentBubble('[data-event-id=sent]').innerText")==before
+    assert js("sentBubble('[data-event-id=sent]').querySelector('details div').textContent")==packet['data']
     wait("document.querySelector('.conversation-reply-reference').hidden&&!readerReply.hasReference")
     result = js(r"""(() => {
       const frame=document.querySelector('.conversation-preview iframe');

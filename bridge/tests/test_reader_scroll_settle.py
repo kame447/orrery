@@ -83,3 +83,12 @@ def test_text_added_above_is_not_a_move_down(cockpit):
       readerScroll.scrollTop+=row.getBoundingClientRect().top-top;})()""")
     assert moved_after_stop(js) < 1
     assert gap(js) >= 5
+
+
+def test_a_message_sent_from_just_above_the_end_is_shown_at_once(cockpit):
+    js, client = open_at_end(cockpit)
+    wheel(js, client, 10, -3)
+    js("""document.dispatchEvent(new CustomEvent('oc:prompt-sending',{detail:{name:'ReviewFixture',attemptId:'one',
+      text:'Generated follow-up',startedAt:Date.now()}}));new Promise(r=>setTimeout(r,400))""")
+    assert js("reader.querySelector('.conversation-submission').textContent").count('Generated follow-up') == 1
+    assert gap(js) <= 1

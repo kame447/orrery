@@ -40,7 +40,7 @@ def note_pages():
 
 
 @pytest.fixture
-def pdf_edit(cockpit):
+def pdf_edit(cockpit, request):
     js, wait, client, _, enable = cockpit
     client.call('Page.bringToFront')
     # The fixture clears storage in every new document. In the PDF frame, which has
@@ -51,6 +51,7 @@ def pdf_edit(cockpit):
     enable(count=1)
     js("conversationView.close()")
     js("window.editPages=" + json.dumps(note_pages()))
+    js("(async()=>{await hostPlatformReady;hostPlatform={...hostPlatform,host:'mac'};})()")
     js("""(() => {
       rosterAnnotationEpoch++;
       const agent={name:'ReviewFixture',program:'codex',provider:'openai',running:true,
@@ -73,7 +74,7 @@ def pdf_edit(cockpit):
       const source=OrreryConversationSource.Source.prototype,media='m'.repeat(32);
       source.read=async()=>({ok:true,agent:'ReviewFixture',mode:'cursor',before:'start',after:'end',
         events:[{id:'pdf',kind:'text',role:'assistant',text:'Paper',
-          references:[{id:'a'.repeat(32),label:'paper.pdf',kind:'file'}]}]});
+          references:[{id:'a'.repeat(32),label:'paper.pdf',kind:'file',pdf_location:'1'.repeat(64)}]}]});
       source.reference=async()=>({ok:true,kind:'pdf',mime:'application/pdf',media,label:'paper.pdf',location:'1'.repeat(64)});
       source.documentMedia=async()=>({url:'/telemetry/conversation/markdown-media?media='+media,mime:'application/pdf'});
       source.pathRequest=async(path,body)=>{
@@ -82,7 +83,7 @@ def pdf_edit(cockpit):
         if(body.pdf_version)return {ok:body.pdf_version==='c'.repeat(64)};
         return editPages[body.pdf_page-1];
       };
-    })()""")
+    })()""".replace("paper.pdf", getattr(request, "param", "paper.pdf")))
     js("conversationView.open()")
     wait("document.querySelector('.conversation-files .conversation-file') !== null")
     js("document.querySelector('.conversation-files .conversation-file').click()")
@@ -114,7 +115,7 @@ def pdf_edit(cockpit):
 
 
 EDITOR = "document.querySelector('.conversation-pdf-region-editor')"
-NOTES = "document.querySelectorAll('.conversation-reply-note').length"
+NOTES = "document.querySelectorAll('.pin-line').length"
 
 
 def add_note(js, wait, comment, count):
@@ -126,18 +127,19 @@ def add_note(js, wait, comment, count):
 def send(js, wait, count):
     """Send with the ordinary button; return what the test agent receives."""
     uploads = js('edit.uploads.length')
-    wait('!promptSendBtn.disabled && !document.hidden')
-    js('promptSendBtn.click()')
+    wait("!promptSendBtn.disabled && !document.hidden")
+    js.press()
     wait(f'!promptBusy && edit.sends==={count}')
-    wait("document.querySelector('.conversation-reply-reference').hidden&&!readerReply.hasReference")
+    wait("document.querySelector('.pin-card').hidden&&!pinDeck.reader.hasReference")
     packets = js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
     assert len(packets) == count
     if js('edit.uploads.length') > uploads:
-        return base64.b64decode(js('edit.uploads.at(-1).data')).decode().split('\n')
+        return base64.b64decode(js('edit.uploads.at(-1).data')).decode().split(' | ')
     return packets[-1].replace(' | ', '\n').replace(': Heading: ', ':\nHeading: ').split('\n')
 
 
 def notes_in(lines):
+    lines=' | '.join(lines).split(' | ')
     return [tuple(json.loads(line.split(': ', 1)[1]) for line in lines[i + 1:i + 4])
             for i, line in enumerate(lines) if line.startswith('Note ')]
 
@@ -186,7 +188,7 @@ def test_select_text_comment_above_it_and_send_twice_without_losing_the_page(pdf
     assert before['zoom'] == '125%' and before['pressed'] == 'true' and before['frame']
     add_note(js, wait, '短く書き直す', 1)
     first = notes_in(send(js, wait, 1))
-    assert first == [('PDF text · page 1 · TeX location unverified', '左段の03行目1頁の本文。', '短く書き直す')]
+    assert first == [('PDF text · page 1', '左段の03行目1頁の本文。', '短く書き直す')]
     assert view_state(js) == before
     # Again on the same open page, this time a drawn figure area.
     drag(1, (5200, 650), (9000, 2400))
@@ -211,22 +213,24 @@ def test_numbered_notes_stay_on_the_page_and_open_to_edit_or_remove(pdf_edit):
     tags = """[...document.querySelectorAll('button.conversation-pdf-region-tag')].map(tag=>{
       const r=tag.getBoundingClientRect(),page=tag.closest('.conversation-pdf-region-surface').getBoundingClientRect();
       return [tag.textContent,Math.round((r.left-page.left)/page.width*100),Math.round((r.bottom-page.top)/page.height*100)];})"""
-    chips = "[...document.querySelectorAll('.conversation-reply-chip')].map(c=>c.textContent)"
+    chips = "[...document.querySelectorAll('.pin-number')].map((c,i)=>c.textContent+' · '+pinDeck.reader.document.quotes[i].text)"
     for i, row in enumerate((0, 2)):
         drag(1, (800, 900 + row * 400), (4700, 900 + row * 400))
         wait(f"!{EDITOR}.hidden")
-        assert js("document.querySelector('span.conversation-pdf-region-tag').textContent") == str(i + 1)
+        assert js("[...document.querySelectorAll('button.conversation-pdf-region-tag')].at(-1).textContent") == str(i + 1)
         add_note(js, wait, f'指示{i + 1}', i + 1)
     # The number sits at the end of its text, on the line's upper edge.
     assert js(tags) == [['1', 48, 8], ['2', 48, 16]]
     assert js(chips) == ['1 · 左段の01行目1頁の本文。', '2 · 左段の03行目1頁の本文。']
-    assert js("getComputedStyle(document.querySelector('.conversation-reply-note textarea')).display") == 'none'
-    # An empty comment is not added; Escape drops the selection.
+    assert js("getComputedStyle(document.querySelector('.pin-line textarea')).display") != 'none'
+    # Even the empty frame is saved. The individual trash removes just that frame.
     drag(1, (5200, 900), (9400, 900))
     wait(f"!{EDITOR}.hidden")
     js(f"{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
-    assert js(NOTES) == 2 and not js(f"{EDITOR}.hidden")
+    assert js(NOTES) == 3 and not js(f"{EDITOR}.hidden")
     js(f"{EDITOR}.querySelector('.conversation-pdf-region-cancel-note').click()")
+    js("document.querySelectorAll('.pin-remove')[2].click()")
+    assert js(NOTES) == 2
     # Its number opens the note; Enter saves the new comment.
     x, y = js("(()=>{const r=document.querySelectorAll('button.conversation-pdf-region-tag')[1].getBoundingClientRect();"
               "return [r.left+r.width/2,r.top+r.height/2]})()")
@@ -238,13 +242,13 @@ def test_numbered_notes_stay_on_the_page_and_open_to_edit_or_remove(pdf_edit):
     client.call('Input.dispatchKeyEvent', type='keyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13)
     wait(f"{EDITOR}.hidden")
     # A chip opens its note too. Removing the first renumbers the rest.
-    js("document.querySelector('.conversation-reply-chip').click()")
+    js("document.querySelector('.pin-number').click()")
     wait(f"!{EDITOR}.hidden")
     js(f"{EDITOR}.querySelector('.conversation-pdf-region-remove-note').click()")
     wait(f"{NOTES}===1")
     assert js(tags) == [['1', 48, 16]]
     assert notes_in(send(js, wait, 1)) == [
-        ('PDF text · page 1 · TeX location unverified', '左段の03行目1頁の本文。', '直した指示')]
+        ('PDF text · page 1', '左段の03行目1頁の本文。', '直した指示')]
     assert js(tags) == [] and js("document.querySelectorAll('.conversation-pdf-region-highlight').length") == 0
 
 
@@ -252,8 +256,8 @@ def test_numbered_notes_stay_on_the_page_and_open_to_edit_or_remove(pdf_edit):
 def test_a_chip_opens_its_note_on_the_page_while_the_pages_are_closed(pdf_edit, reopened):
     js, wait, client, drag, at = pdf_edit
     pencil = "document.querySelector('.conversation-preview-add-pdf-note')"
-    chip = "document.querySelectorAll('.conversation-reply-chip')[1]"
-    short = "document.querySelectorAll('.conversation-reply-note-chip').length===2"
+    chip = "document.querySelectorAll('.pin-number')[1]"
+    short = "document.querySelectorAll('.pin-line').length===2"
     for i, page in enumerate((1, 2)):
         js(f"document.querySelector('.conversation-pdf-region-scroll').scrollTop=document.querySelector('[data-page=\"{page}\"]').offsetTop")
         wait(f"document.querySelector('[data-page=\"{page}\"] img').naturalWidth===" + str(WIDTH))
@@ -262,13 +266,9 @@ def test_a_chip_opens_its_note_on_the_page_while_the_pages_are_closed(pdf_edit, 
         add_note(js, wait, f'指示{i + 1}', i + 1)
     if reopened:   # The same PDF opened again, its pages not opened yet.
         js("document.querySelector('.conversation-preview-close').click()")
-        # Without the PDF the note opens above the reply box, as before.
         js(f"{chip}.click()")
-        wait(f"!({short})")
-        js(f"{chip}.click()")
-        wait(short)
-        js("document.querySelector('.conversation-files .conversation-file').click()")
-        wait(f"{pencil}!==null")
+        wait(f"{EDITOR}&&!{EDITOR}.hidden&&{EDITOR}.querySelector('textarea').value==='指示2'")
+        js(f"{pencil}.click()")
     else:
         js(f"{pencil}.click()")
     assert js("document.querySelector('.conversation-pdf-edit').hidden") is True
@@ -280,6 +280,7 @@ def test_a_chip_opens_its_note_on_the_page_while_the_pages_are_closed(pdf_edit, 
     assert [note[2] for note in notes_in(send(js, wait, 1))] == ['指示1', '直した指示']
 
 
+@pytest.mark.parametrize('pdf_edit', ['paper.pdf', 'brief.docx', 'slides.pptx'], indirect=True)
 def test_a_selection_across_columns_is_quoted_and_read_in_reading_order(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     js("document.querySelector('[data-page=\"1\"]').parentElement.style.width='50%'")
@@ -309,15 +310,15 @@ def test_one_hundred_and_twenty_text_notes_are_sent_together_and_leave_nothing_b
 
 def test_the_257th_note_is_refused_and_nothing_written_is_lost(pdf_edit):
     js, wait, client, drag, at = pdf_edit
-    js("""(() => {const real=readerReply;
-      readerReply=Object.create(real,{add:{value:(value,...rest)=>{window.staged=value;return real.add(value,...rest);}}});})()""")
+    js("""(() => {const real=pinDeck;
+      window.pinDeck=Object.create(real,{add:{value:(value,...rest)=>{window.staged=value;return real.add(value,...rest);}}});})()""")
     drag(1, (800, 900), (4700, 900))
     wait(f"!{EDITOR}.hidden")
     add_note(js, wait, '指示 1', 1)
     # The next ones go straight to the reply box: selecting each on the page would take half a minute.
     assert js("""(() => {for(let i=2;i<=256;i++)
-      if(readerReply.add({...staged,text:'引用 '+i,comment:'指示 '+i},()=>{},{append:true})!==true)return i;})()""") is None
-    draft = '[readerReply.version,JSON.stringify(readerReply.document)]'
+      if(pinDeck.add({...staged,text:'引用 '+i,comment:'指示 '+i},()=>{},{append:true})!==true)return i;})()""") is None
+    draft = '[pinDeck.reader.version,JSON.stringify(pinDeck.reader.document)]'
     before = js(draft)
     drag(1, (800, 1300), (4700, 1300))
     wait(f"!{EDITOR}.hidden")
@@ -333,20 +334,21 @@ def test_a_note_is_not_sent_once_its_pdf_was_replaced(pdf_edit, replaced):
     drag(1, (800, 900), (4700, 900))
     wait(f"!{EDITOR}.hidden")
     add_note(js, wait, 'ここを直す', 1)
-    wait('!promptSendBtn.disabled && !document.hidden')
+    wait("!promptSendBtn.disabled && !document.hidden")
     if replaced == 'saved-file':
         js("""(() => {const s=OrreryConversationSource.Source.prototype,ask=s.pathRequest;window.putBack=()=>{s.pathRequest=ask;};
           s.pathRequest=async(path,body)=>body.pdf_version?{ok:false}:ask(path,body);})()""")
-        told = 'The PDF version or original terminal could not be verified. Draft kept.'
+        told = 'PDF changed or unavailable. Reopen it and check the notes.'
     else:
         js("""(() => {const src=edit.frame.getAttribute('src');window.putBack=()=>{edit.frame.setAttribute('src',src);};
           edit.frame.setAttribute('src',src.replace('m'.repeat(32),'x'.repeat(32)));})()""")
-        told = 'Reference belongs to ReviewFixture'
-    js('promptSendBtn.click()')
+        told = 'PDF changed or unavailable. Reopen it and check the notes.'
+    js.press()
     wait(f'!promptBusy&&toastEl.textContent.includes({json.dumps(told)})')
     assert js("edit.sends===0&&!packets.some(packet=>packet.type==='submit-prompt')")
-    assert js('readerReply.document.quotes.map(note=>note.comment)') == ['ここを直す']
+    assert js('pinDeck.reader.document.quotes.map(note=>note.comment)') == ['ここを直す']
     js('putBack()')
+    wait("!toastEl.classList.contains('on')")
     assert [comment for *_, comment in notes_in(send(js, wait, 1))] == ['ここを直す']
 
 
@@ -382,6 +384,48 @@ def test_the_pages_have_no_tool_row_and_a_drag_from_blank_paper_draws_an_area(pd
     drag(1, (5200, 650), (9000, 2400))
     wait(f"!{EDITOR}.hidden")
     assert js("document.querySelectorAll('.conversation-pdf-region-marker').length") == 1
+
+
+def test_a_pdf_named_in_the_text_opens_as_its_chip_does(pdf_edit):
+    js, wait, client, drag, at = pdf_edit
+    js("""(() => {
+      const source=OrreryConversationSource.Source.prototype,chip={id:'a'.repeat(32),label:'paper.pdf',kind:'file',pdf_location:'1'.repeat(64)};
+      const text='See /fixture/work/paper.pdf\\n\\nand /fixture/away/other.pdf';
+      source.read=async()=>({ok:true,agent:'ReviewFixture',mode:'cursor',before:'start',after:'named',events:[
+        {id:'pdf',kind:'text',role:'assistant',text:'Paper',references:[chip]},{id:'named',kind:'text',role:'assistant',text}]});
+      source.probePaths=async texts=>texts.map(text=>({shown:text,path:text}));
+      source.pathPreview=async path=>({ok:true,kind:'pdf',label:path.split('/').pop(),location:(path.includes('/work/')?'1':'2').repeat(64)});
+      document.querySelector('.conversation-preview-close').click();conversationView.close();conversationView.open();
+    })()""")
+    links = "document.querySelectorAll('[data-event-id=named] a[data-local-path]')"
+    wait(f"{links}.length===2")
+    js(f"{links}[1].click()")
+    notice = "document.querySelector('.conversation-preview-notice').textContent"
+    wait(f"document.querySelector('.conversation-preview-notice')&&{notice}==='Ask the agent to share this file with show_files, then open it from the conversation.'")
+    assert js("document.querySelector('.conversation-preview iframe')===null")
+    js(f"{links}[0].click()")
+    wait("document.querySelector('.conversation-preview iframe')!==null")
+    assert js("document.querySelector('.conversation-file').getAttribute('aria-pressed')") == 'true'
+    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
+    wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth===" + str(WIDTH))
+
+
+def test_a_confirmation_lies_over_the_page_and_does_not_move_it(pdf_edit):
+    js, wait, client, drag, at = pdf_edit
+    said = "document.querySelector('.conversation-pdf-region-said')"
+    before = at(1, 0, 0)
+    drag(1, (800, 1700), (4700, 1700))
+    wait(f"!{EDITOR}.hidden && {EDITOR}.style.visibility==='visible'")
+    add_note(js, wait, '短く', 1)
+    assert js(f"{said}.textContent") == 'Note updated.'
+    assert at(1, 0, 0) == before
+    inside = js(f"""(() => {{
+      const box=({said}).getBoundingClientRect(),page=document.querySelector('.conversation-pdf-region-scroll').getBoundingClientRect();
+      return box.height>0&&box.top>=page.top&&box.left>=page.left&&box.right<=page.right;
+    }})()""")
+    assert inside
+    wait(f"{said}.textContent===''")
+    assert at(1, 0, 0) == before and js(f"getComputedStyle({said}).display") == 'none'
 
 
 def test_without_text_positions_the_page_says_so_and_areas_still_work(pdf_edit):
@@ -431,47 +475,23 @@ def test_a_typed_page_shows_when_the_page_count_is_unknown(pdf_edit):
     wait("document.querySelector('.conversation-pdf-region-surface[data-page=\"1\"] img')?.naturalWidth>0")
 
 
-def test_reading_goes_on_behind_another_window_and_ends_with_the_reader(pdf_edit):
-    """The voice is a stand-in; the app test covers the native one."""
+@pytest.mark.parametrize('above', [True, False])
+def test_comment_keeps_side_when_wrapping_in_short_window(pdf_edit, above):
     js, wait, client, drag, at = pdf_edit
-    js("""(() => {
-      edit.reads=[];
-      const lease={current:()=>true,createPlayer:rate=>({newRun(){},listen(){},release(){},resume(){},stop(){},
-          complete(){edit.completed=true;},
-          state:()=>({clip:null,time:0,paused:false,waiting:true,rate,ended:false,made:true,complete:false,
-            first:null,last:null,buffered:[]})}),
-        readDocument:options=>new Promise(resolve=>{
-          edit.reads.push(options.start);edit.signal=options.signal;options.onPreparing({page:options.start.page,pageCount:3});
-          options.signal.addEventListener('abort',()=>resolve({status:'stopped'}));})};
-      Object.defineProperty(paperReaderSpeech,'ready',{configurable:true,value:true});
-      paperReaderSpeech.prepareRecorded=async()=>({preview:{ok:true,kind:'pdf',mime:'application/pdf',media:'m'.repeat(32),label:'paper.pdf'}});
-      paperReaderSpeech.openView=async()=>true;paperReaderSpeech.leaseForView=()=>lease;
-      document.querySelector('.conversation-preview-close').click();
-      document.querySelector('.conversation-files .conversation-file').click();
-    })()""")
-    read = "document.querySelector('.conversation-preview-pdf-speech')"
-    # The state is told in the playback bar, not above the preview.
-    status = "document.querySelector('[aria-label=\"PDF reading\"] [role=status]').textContent"
-    wait(f"{read}!==null")
-    js(f"{read}.click()")
-    wait("edit.reads.length===1")
-    assert js("edit.reads[0]") == dict(page=1) and js(status) == 'Preparing page 1…'
-    js("""window.cover=value=>{
-      Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});
-      document.dispatchEvent(new Event('visibilitychange'));};cover(true)""")
-    assert js("edit.signal.aborted") is False
-    js("cover(false)")
-    # The same key closes the reading and the pages it opened. With the pages open for
-    # notes, a selection says where to start again.
-    js(f"{read}.click()")
-    assert js("edit.signal.aborted&&document.querySelector('.conversation-pdf-edit').hidden") is True
-    js("document.querySelector('.conversation-preview-add-pdf-note').click()")
-    wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth>0")
-    drag(1, (5200, 900), (9400, 900))
-    wait(f"!{EDITOR}.hidden")
-    js(f"{read}.click()")
-    wait("edit.reads.length===2")
-    first_right = page_text(1)[20]
-    assert js("edit.reads[1]") == dict(page=1, at=first_right['start'], text=first_right['text'])
-    js("conversationView.close()")
-    assert js("edit.signal.aborted") is True
+    client.call('Emulation.setDeviceMetricsOverride', width=993, height=575, deviceScaleFactor=1, mobile=False)
+    js(f"""window.scrollBox=document.querySelector('.conversation-pdf-region-scroll');
+        window.commentBox={EDITOR};window.field=commentBox.querySelector('textarea');
+        window.lineTop=()=>{{const r=document.querySelector('.conversation-pdf-region-surface[data-page="1"]').getBoundingClientRect();
+          return r.top+r.height*.4}};
+        scrollBox.scrollTop+=lineTop()-scrollBox.getBoundingClientRect().top-{110 if above else 60}""")
+    drag(1, (800, 4100), (4700, 4100))
+    wait("!commentBox.hidden && commentBox.style.visibility==='visible'")
+    side = "commentBox.getBoundingClientRect().bottom<=lineTop()" if above else "commentBox.getBoundingClientRect().top>lineTop()"
+    assert js(side)
+    for text in ['one\ntwo', 'more\n' * 12, 'short']:
+        js(f"""(async()=>{{field.value={json.dumps(text)};field.dispatchEvent(new Event('input'));
+             await new Promise(requestAnimationFrame)}})()""")
+        assert js(side)
+        assert js("commentBox.getBoundingClientRect().top>=scrollBox.getBoundingClientRect().top-1")
+        if len(text) > 20:
+            assert js("field.scrollHeight>field.clientHeight")

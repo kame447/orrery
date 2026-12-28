@@ -71,11 +71,24 @@ let lineageParent=new Map(),lineageAnswer=[['Kid','Mom']];
 const graphStand=stand('graph');
 const pollGraph=()=>graphStand().then(ok=>{if(ok!==false)lineageParent=new Map(lineageAnswer);return ok;});
 const pollAgents=stand('agents'),pollMail=stand('mail');
-const pendingAgentExits=new Map();
+const pendingAgentExits=new Map(),networkOverlay={classList:{contains:()=>false}};
 let pollMailStalls=()=>{};
 async function answer(kind){waiting[kind].splice(0).forEach(res=>res());await flush();}
 const count=kind=>calls.filter(c=>c[0]===kind).length;
 """
+
+
+def test_native_tick_skips_recent_checks_and_replaces_a_suspended_timer():
+    assert run("""
+        await advance(14000);
+        await globalThis.orreryCheckBackendIfDue();
+        const recent=count('backend');
+        document.hidden=true;
+        now+=60000; // WebKit didn't run any page timers.
+        await globalThis.orreryCheckBackendIfDue();
+        await advance(1);
+        return [recent,count('backend')];
+    """, setup="const appInvoke=()=>true,checkBackendUpdate=stand('backend');") == [1, 2]
 
 
 def run(steps: str, *, setup: str = "", solo: bool = False):
@@ -211,6 +224,18 @@ def test_tabs_opened_apart_ask_for_mail_on_the_same_tick():
     for opened in (0, 1, 1999, 2001, 3949, 3951, 3999):
         times = ticks(opened)
         assert all(0 < after - before <= 4050 for before, after in zip(times, times[1:])), times
+
+
+def test_a_graph_read_moves_to_the_shared_tick_by_a_second_at_most():
+    ticks = lambda opened, setup="": run("""
+      await advance(13500-now);return calls.filter(c=>c[0]==='graph').map(c=>c[1]);""",
+                                         setup=f"now={opened};pollGraph.phaseEligible=true;{setup}")
+    assert ticks(300) == [300, 6000, 12000]
+    assert ticks(900) == [900, 6000, 12000]
+    assert ticks(1001) == [1001, 7001, 13001]
+    assert ticks(300, "networkOverlay.classList.contains=()=>true;") == [300, 6300, 12300]
+    # An answer that holds the whole graph keeps its own pace.
+    assert ticks(300, "pollGraph.phaseEligible=false;") == [300, 6300, 12300]
 
 
 def test_visible_idle_roster_tabs_converge_on_the_same_tick():

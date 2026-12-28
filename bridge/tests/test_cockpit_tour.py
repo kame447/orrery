@@ -19,7 +19,6 @@ NODE = shutil.which('node')
 def node(script):
     if not NODE:
         pytest.skip('node not installed')
-    # Linux takes at most 128 KiB in one argument, and the send path is longer than that.
     result = subprocess.run([NODE, '-'], input=script, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -315,7 +314,7 @@ def prompt(connected=True, pane=True, text='Hello', guarded=False, restarting=Fa
                 "const promptSteerFallbackSend=noticeEl(),promptSteerFallbackDismiss=noticeEl();"
                 "function composerVocabulary(){return {program:'claude'};}"
                 # Only the tour step counts here; the receipt events are for the Reader.
-                "const document={getElementById:()=>({}),addEventListener(){},"
+                "const document={getElementById:()=>({getClientRects:()=>[]}),addEventListener(){},"
                 "dispatchEvent:e=>{if(e.type==='oc:tour-action')events.push(e.detail.id);}};"
                 "class CustomEvent{constructor(type,v){this.type=type;this.detail=v.detail;}}"
                 "function send(p){if(socket.readyState!==WebSocket.OPEN)return false;packet=p;return true;}"
@@ -409,13 +408,6 @@ def tour_browser(request):
 
         def log_message(self, *_):
             pass
-
-        def translate_path(self, path):
-            # The backend serves these from bridge/assets.
-            if path.startswith('/cockpit-assets/'):
-                name = path.split('?', 1)[0].rsplit('/', 1)[1]
-                return str(BRIDGE / 'assets' / name)
-            return super().translate_path(path)
 
         def do_GET(self):
             if self.path in fixture_responses:

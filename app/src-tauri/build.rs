@@ -20,17 +20,11 @@ fn main() {
         "open_tour_window",
         "close_tour_window",
         "tour_window_exists",
+        "pdf_reading_window",
         "sticker_registration_token",
         "sticker_sync",
         "sticker_answer",
         "sticker_show",
-    ];
-    // Added to BASE_COMMANDS on macOS.
-    const MACOS_COMMANDS: &[&str] = &[
-        "paper_speech_enabled",
-        "paper_speech_open",
-        "paper_speech_next",
-        "paper_speech_cancel",
     ];
     const WINDOWS_COMMANDS: &[&str] = &[
         "retry_backend",
@@ -61,10 +55,10 @@ fn main() {
         "sticker_ui",
         "sticker_demo",
     ];
-    let commands: &'static [&'static str] = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("windows") => WINDOWS_COMMANDS,
-        Ok("macos") => [BASE_COMMANDS, MACOS_COMMANDS].concat().leak(),
-        _ => BASE_COMMANDS,
+    let commands: &'static [&'static str] = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        WINDOWS_COMMANDS
+    } else {
+        BASE_COMMANDS
     };
     tauri_build::try_build(
         tauri_build::Attributes::new()

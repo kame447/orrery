@@ -8,8 +8,8 @@ import pytest
 
 from test_conversation_pdf_edit import EDITOR, HEIGHT, NOTES, WIDTH, add_note, notes_in, page_text, pdf_edit, send
 from test_conversation_review_regressions import cockpit
-from test_pdf_everywhere import open_note_pdf, voice_for_notes
-from test_pdf_player import KEY, PLAY, press, start, voiced
+from test_pdf_everywhere import open_note_pdf
+from pdf_note_steps import press
 
 EDIT = "document.querySelector('.conversation-preview-add-pdf-note')"
 SCROLL = "document.querySelector('.conversation-pdf-region-scroll')"
@@ -51,7 +51,7 @@ DISK = """(()=>{
     return disk.pages[body.pdf_page-1];
   };
   source.read=async()=>({ok:true,agent:'ReviewFixture',mode:'cursor',before:'start',after:'end'+disk.cards.length,events:[
-    {id:'pdf',kind:'text',role:'assistant',text:'Paper',references:[{id:'a'.repeat(32),label:'paper.pdf',kind:'file'}]},...disk.cards]});
+    {id:'pdf',kind:'text',role:'assistant',text:'Paper',references:[{id:'a'.repeat(32),label:'paper.pdf',kind:'file',pdf_location:'1'.repeat(64)}]},...disk.cards]});
   window.colour=page=>{
     const image=document.querySelector('.conversation-pdf-region-surface[data-page="'+page+'"] img');
     if(!image||image.hidden||!image.complete||!image.naturalWidth)return null;
@@ -223,24 +223,6 @@ def test_a_file_that_became_shorter_is_still_followed(paper, column):
         assert js("document.querySelectorAll('.conversation-pdf-region-thumb').length") == 4
 
 
-def test_reading_aloud_is_not_interrupted(paper):
-    js, wait, client, *_ = paper
-    voiced(js, wait)
-    js("""paperReaderSpeech.prepareRecorded=async()=>({preview:await OrreryConversationSource.Source.prototype.reference()})""")
-    start(js, wait, client)
-    rebuild(js)
-    work_ends(js)
-    js("new Promise(resolve=>setTimeout(resolve,400))")
-    assert js('disk.log') == [] and js(shows(1, OLD))
-    js(KEY.format('Close reading') + '.click()')
-    wait(f"{FRAMES}.at(-1).getAttribute('src').includes('d'.repeat(32))")
-    # The same key reads the new file.
-    wait("document.querySelector('.conversation-preview-pdf-speech')!==null")
-    js('window.voice.audio=null')
-    start(js, wait, client)
-    assert js(shows(1, NEW))
-
-
 def test_the_plain_view_keeps_its_place_and_everything_opened_from_it_is_new(paper):
     js, wait, client, *_ = paper
     js(EDIT + '.click()')
@@ -365,44 +347,6 @@ def test_a_pdf_opened_from_a_note_follows_its_file_with_its_comment(paper):
     assert notes_in(send(js, wait, 1))[0][1:] == ('左段の06行目2頁の本文。', 'ここを直す')
 
 
-def test_a_pdf_from_a_note_that_is_read_aloud_follows_its_file_and_reads_the_new_one(paper):
-    js, wait, client, *_ = paper
-    voice_for_notes(js, wait, False)
-    js("rebuild('c',editPages)")
-    open_note_pdf(js, wait)
-    js(NOTE_DISK)
-    # As the server: what is shown has the grant that is read, and it ends with its file. The pages go by the link.
-    js("""(()=>{
-      const source=OrreryConversationSource.Source.prototype,plain=source.documentMedia;
-      source.documentMedia=async(ref,options)=>{
-        if(!ref.media)return plain(ref,options);
-        disk.log.push('look');if(ref.media!==disk.media)throw Error('changed');
-        return {url:'/telemetry/conversation/markdown-media?media='+ref.media,mime:'application/pdf'};
-      };
-      paperReaderClient.prepareLinked=async note=>{asked.push(note);
-        return {preview:{kind:'pdf',mime:'application/pdf',media:disk.media,label:'report.pdf',location:place}};};
-      document.querySelector('.conversation-preview-back').click();
-    })()""")
-    wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
-    js("asked.length=0;document.querySelector('.conversation-preview-markdown a').click()")
-    wait(f"{PLAY}!==null&&{FRAMES}[0].getAttribute('src').includes('media='+'c'.repeat(32))")
-    js(EDIT + '.click()')
-    wait(shows(2, OLD))
-    # The same file: one look at its grant.
-    js('disk.log=[]')
-    work_ends(js)
-    wait('disk.log.length>0')
-    js("new Promise(resolve=>setTimeout(resolve,300))")
-    assert js("disk.log.filter(item=>!item.startsWith('page'))") == ['look'] and js('asked.length') == 1
-    rebuild(js)
-    work_ends(js)
-    wait(shows(2, NEW))
-    wait(f"{PLAY}!==null&&{FRAMES}.length===1&&{FRAMES}[0].getAttribute('src').includes('media='+'d'.repeat(32))")
-    assert js('asked.length') == 2
-    start(js, wait, client)
-    assert js(shows(2, NEW)) and js('asked.length') == 2
-
-
 def test_a_note_that_now_leads_to_another_file_changes_nothing(paper):
     js, wait, *_ = paper
     note_pdf(js, wait)
@@ -494,7 +438,7 @@ def test_an_unsent_comment_goes_to_its_words_in_the_new_file_and_is_sent(paper, 
     assert js(f"{TAG.format(1)}.closest('.conversation-pdf-region-marks').querySelector('.conversation-pdf-region-highlight').style.top") == f'{top / 100:g}%'
     assert abs(top_of(js, 1) - before) <= 1 and js(EDITOR + '.hidden')
     heading, text, comment = notes_in(send(js, wait, 1))[0]
-    assert (heading, text, comment) == (f'PDF text · page {page} · TeX location unverified', SENTENCE, '短くして')
+    assert (heading, text, comment) == (f'PDF text · page {page}', SENTENCE, '短くして')
 
 
 def test_equal_words_are_told_apart_by_what_is_around_them(paper):
@@ -591,7 +535,7 @@ def test_a_comment_finds_its_own_among_words_that_stood_in_one_place_before(pape
     assert on_page(js, wait, 1)[0] == place[0]
     assert js(f"{TAG.format(1)}.closest('.conversation-pdf-region-marks').querySelector('.conversation-pdf-region-highlight').style.top") == f'{place[1] / 100:g}%'
     heading, text, _comment = notes_in(send(js, wait, 1))[0]
-    assert heading.startswith(f'PDF text · page {place[0]} ') and text == '温度は5度です'
+    assert heading == f'PDF text · page {place[0]}' and text == '温度は5度です'
 
 
 def test_a_comment_does_not_move_when_a_page_of_the_old_file_was_never_read(paper):
@@ -675,7 +619,7 @@ def test_a_lost_comment_opens_again_from_the_reply_box_and_can_be_removed(paper)
     wait(f"!{EDITOR}.hidden&&{TEXT}.value==='ひとつめ'")
     js(EDITOR + ".querySelector('.conversation-pdf-region-cancel-note').click()")
     assert js(f'[{EDITOR}.hidden,{NOTES}]') == [True, 2]
-    js("document.querySelector('[aria-label=\"Open document note 2\"]').click()")
+    js("document.querySelector('.pin-number[aria-label=\"Open note 2\"]').click()")
     wait(f"!{EDITOR}.hidden&&{TEXT}.value==='ふたつめ'")
     js("document.querySelector('[aria-label=\"Remove document note 2\"]').click()")
     # The other one asks next.
@@ -699,7 +643,9 @@ def test_a_drawn_area_stays_only_where_the_lines_beside_it_do(paper, kept):
         page, top = on_page(js, wait, 1)
         assert page == 1 and abs(top - 1480) <= 15
         heading, text, comment = notes_in(send(js, wait, 1))[0]
-        assert heading.startswith('PDF area · page 1') and text.endswith('; saved PDF SHA-256 ' + 'd' * 64 + '.')
+        assert heading.startswith('PDF area · page 1') and '; saved PDF SHA-256 ' + 'd' * 64 + '. left ' in text
+        assert '%, top ' in text and '%. PDF text wholly inside: 左段の03' in text
+        assert 'あああ' in text and '左段の04' not in text
     else:
         wait(f'{STATUS}==={json.dumps(LOST)}')
         assert js(f'[{TEXT}.value,{NOTES}]') == ['図を大きく', 1]
@@ -710,7 +656,11 @@ def test_a_comment_being_written_while_the_file_is_saved_is_added_to_the_new_one
     js, wait, client, drag, at = paper
     drag(1, (800, 2900), (4790, 2900))
     wait(f'!{EDITOR}.hidden')
-    js(f"{TEXT}.value='書いている途中'")
+    # Selecting a passage creates a pin. Typing updates it before the editor closes.
+    wait(f"document.activeElement==={TEXT}")
+    client.call('Input.insertText', text='書いている途中')
+    card = "document.querySelector('.pin-line .pin-text').value"
+    assert js(f"[{NOTES},{card}]") == [1, '書いている途中']
     rebuild(js, change=lambda page, lines: [line for line in lines if not (gone and line['text'].startswith('左段の06'))])
     work_ends(js)
     js('new Promise(resolve=>setTimeout(resolve,300))')
@@ -719,12 +669,15 @@ def test_a_comment_being_written_while_the_file_is_saved_is_added_to_the_new_one
     wait(shows(1, NEW))
     if gone:
         wait(f'{STATUS}==={json.dumps(LOST)}')
-        assert js(f'[{TEXT}.value,{NOTES}]') == ['書いている途中', 0]
+        assert js(f'[{TEXT}.value,{NOTES},{card},{ADD}.disabled]') == ['書いている途中', 1, '書いている途中', True]
+        assert js(TAG.format(1)) is None
         drag(1, (800, 3300), (4790, 3300))
         wait(f'!{ADD}.disabled')
         js(f'{ADD}.click()')
     wait(f'{NOTES}===1&&{EDITOR}.hidden')
-    assert notes_in(send(js, wait, 1))[0][1:] == (('左段の07' if gone else '左段の06') + '行目1頁の本文。', '書いている途中')
+    sent = notes_in(send(js, wait, 1))
+    assert len(sent) == 1
+    assert sent[0][1:] == (('左段の07' if gone else '左段の06') + '行目1頁の本文。', '書いている途中')
 
 
 def test_comments_follow_when_the_file_changed_while_the_pdf_was_closed(paper):

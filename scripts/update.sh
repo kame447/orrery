@@ -24,13 +24,13 @@ dry_run=false
 # ORRERY Mail on this update; always passed to install.sh explicitly.
 mail_mode=keep
 mail_explicit=false
-cockpit_commit=""
+# A version chosen with the two --*-commit options; empty for the latest.
 telemetry_commit=""
-cockpit_remote=origin
-telemetry_remote=origin
-pinned=false
-# Exit status of a refusal made before either checkout changes. A pinned update
-# uses 3, so fleet_sync.py can try again later instead of waiting for review.
+cockpit_commit=""
+# fleet_sync.py also names the remotes: the versions are then looked for on their
+# master, and a refusal before any change is 3, so that it can try again later.
+telemetry_remote=""
+cockpit_remote=""
 refusal=1
 
 usage() {
@@ -51,12 +51,13 @@ Options:
              orrery-telemetry's build, or auto (update when it is safe).
              Passed to install.sh as --mail (older ones: --update-mail, or
              AGENTSTACK_MAIL_UPDATE for keep / auto).
-  --cockpit-commit SHA --telemetry-commit SHA
-             Update to an exact pair of full commit IDs, not the branch tips.
-             Both must be reachable from their selected remote's master.
-             The current checkouts must be ancestors of both commits.
-  --cockpit-remote NAME --telemetry-remote NAME
-             Select configured remotes for a pinned update (default: origin).
+  --telemetry-commit COMMIT --cockpit-commit COMMIT
+             Update to these versions instead of the latest, for example to
+             match another machine. Both are needed. Each must be on the
+             branch its checkout pulls from, and not older than the checkout.
+  --telemetry-remote NAME --cockpit-remote NAME
+             With a chosen version: look for it on the master of these remotes
+             instead of the branch each checkout pulls from. Both are needed.
   --dry-run  Show what would be done; change nothing (not even git fetch).
   -h, --help Show this help text.
 
@@ -68,23 +69,20 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=true ;;
-    --cockpit-commit|--telemetry-commit|--cockpit-remote|--telemetry-remote)
-      # Naming any of these asks for a pinned update, even with an empty value:
-      # it must never fall back to taking the branch tips.
-      pinned=true
-      refusal=3
-      [ $# -ge 2 ] || { printf 'Missing value for %s\n' "$1" >&2; exit 3; }
-      case "$1" in
-        --cockpit-commit) cockpit_commit="$2" ;;
-        --telemetry-commit) telemetry_commit="$2" ;;
-        --cockpit-remote) cockpit_remote="$2" ;;
-        --telemetry-remote) telemetry_remote="$2" ;;
-      esac
-      shift ;;
     --mail)
       [ $# -ge 2 ] || { printf 'Missing value for --mail (auto|update|keep)\n' >&2; exit 2; }
       mail_mode="$2"; mail_explicit=true; shift ;;
     --mail=*) mail_mode="${1#*=}"; mail_explicit=true ;;
+    --telemetry-commit | --cockpit-commit)
+      # An empty value must not fall back to the latest version.
+      [[ "${2:-}" =~ ^[0-9a-f]{7,40}$ ]] || { printf '%s needs a commit (7 to 40 of 0-9 a-f)\n' "$1" >&2; exit 2; }
+      if [ "$1" = --cockpit-commit ]; then cockpit_commit="$2"; else telemetry_commit="$2"; fi
+      shift ;;
+    --telemetry-remote | --cockpit-remote)
+      [[ "${2:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf '%s needs the name of a remote\n' "$1" >&2; exit 2; }
+      if [ "$1" = --cockpit-remote ]; then cockpit_remote="$2"; else telemetry_remote="$2"; fi
+      refusal=3
+      shift ;;
     -h | --help) usage; exit 0 ;;
     *)
       printf 'Unknown option: %s\n\n' "$1" >&2
@@ -99,15 +97,15 @@ case "$mail_mode" in
   auto | update | keep) ;;
   *) printf 'Unknown --mail value: %s (auto|update|keep)\n' "$mail_mode" >&2; exit 2 ;;
 esac
-if [ "$pinned" = true ]; then
-  for sha in "$cockpit_commit" "$telemetry_commit"; do
-    if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-      printf 'Pinned updates require two full 40-character commit IDs; nothing was updated.\n' >&2
-      exit 3
-    fi
-  done
+# The cockpit is built for its orrery-telemetry, so a version is always a pair.
+if [ "${telemetry_commit:+chosen}" != "${cockpit_commit:+chosen}" ]; then
+  printf 'Use --telemetry-commit and --cockpit-commit together\n' >&2
+  exit 2
 fi
-
+if [ "$refusal" = 3 ] && { [ -z "$cockpit_commit" ] || [ -z "$telemetry_remote" ] || [ -z "$cockpit_remote" ]; }; then
+  printf 'Use --telemetry-remote and --cockpit-remote together, with a chosen version\n' >&2
+  exit 2
+fi
 # An environment keep is a deliberate choice, not this script's default. Only
 # the dry-run preflight uses this distinction; the real run keeps its behavior.
 case "${AGENTSTACK_MAIL_UPDATE:-}" in
@@ -155,20 +153,15 @@ PY
 )"
 [ -n "$telemetry_root" ] || fail "${INSTALL_STATE} does not say where orrery-telemetry was installed from." \
   "Run ./scripts/install.sh once in your orrery-telemetry checkout, then run this again."
-# Preserve the installed footprint. The installer defaults to Tier1, which
-# is not the same as updating a dashboard-only or scoped installation.
-# Records predating the tier field used the original default (Tier1).
-tier_arg="$("$python_bin" - "$INSTALL_STATE" <<'PY_TIER'
+# Without this option install.sh would turn a dashboard-only or scoped install
+# into the standard one.
+tier_option="$("$python_bin" - "$INSTALL_STATE" <<'PY' 2>/dev/null
 import json, sys
-with open(sys.argv[1], encoding="utf-8") as stream:
-    tier = json.load(stream).get("tier", "tier1")
-flags = {"tier0": "--dashboard-only", "tier1": "", "tier2": "--scoped"}
-if not isinstance(tier, str) or tier not in flags:
-    sys.exit(1)
-print(flags[tier])
-PY_TIER
-)" || fail "Unknown installation tier in ${INSTALL_STATE}; nothing was updated." \
-  "Check the install record before updating; no new installation tier is selected automatically."
+tier = json.load(open(sys.argv[1], encoding="utf-8")).get("tier", "tier1")
+print({"tier0": "--dashboard-only", "tier1": "", "tier2": "--scoped"}[tier])
+PY
+)" || fail "${INSTALL_STATE} has an unknown installation tier; nothing was updated." \
+  "Run ./scripts/install.sh with the options you want in your orrery-telemetry checkout, then run this again."
 # Ask git, so a linked worktree (whose .git is a file) counts as a checkout.
 telemetry_top="$(git -C "$telemetry_root" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$telemetry_top" ] || [ ! -x "${telemetry_root}/scripts/install.sh" ] \
@@ -221,8 +214,10 @@ cockpit_non_ff_help() { # $1 = checkout
   printf '        git -C %s fetch origin master\n' "$quoted_cockpit"
   printf '        git -C %s reset --hard origin/master\n' "$quoted_cockpit"
 }
-check_upstream() { # $1 = label, $2 = checkout
-  if ! git -C "$2" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+check_upstream() { # $1 = label, $2 = checkout, $3 = chosen remote, or empty for the branch's own
+  if [ -n "$3" ]; then
+    git -C "$2" remote | grep -Fxq -- "$3" || fail "$1 (${2}) has no remote named $3; nothing was updated."
+  elif ! git -C "$2" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
     printf -v quoted_checkout '%q' "$2"
     fail "$1 (${2}) is on a branch with nothing to pull from; nothing was updated." \
       "Switch it back to the branch you cloned, then run this again. For master:" \
@@ -231,40 +226,26 @@ check_upstream() { # $1 = label, $2 = checkout
 }
 check_clean orrery-telemetry "$telemetry_root"
 check_clean cockpit "$COCKPIT_ROOT"
-if [ "$pinned" = true ]; then
-  check_remote() {
-    [[ "$3" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] &&
-      git -C "$2" remote | grep -Fxq -- "$3" ||
-      fail "$1 has no configured remote named $3; nothing was updated."
-  }
-  check_remote orrery-telemetry "$telemetry_root" "$telemetry_remote"
-  check_remote cockpit "$COCKPIT_ROOT" "$cockpit_remote"
-else
-  check_upstream orrery-telemetry "$telemetry_root"
-  check_upstream cockpit "$COCKPIT_ROOT"
-fi
+check_upstream orrery-telemetry "$telemetry_root" "$telemetry_remote"
+check_upstream cockpit "$COCKPIT_ROOT" "$cockpit_remote"
 
 # What the remote has, without changing anything in a dry run.
-remote_head() { # $1 = checkout; prints the remote's commit for the upstream branch
-  upstream="$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{u}')"
+remote_head() { # $1 = checkout, $2 = chosen remote, or empty; prints the remote's commit for the upstream branch
+  upstream="${2:+$2/master}"
+  [ -n "$upstream" ] || upstream="$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{u}')"
   remote="${upstream%%/*}"
   branch="${upstream#*/}"
   git -C "$1" ls-remote --exit-code "$remote" "refs/heads/${branch}" 2>/dev/null | cut -f1
 }
-fetch() { # $1 = label, $2 = checkout, $3 = pinned target, $4 = pinned remote
-  target="@{u}"
-  if [ "$pinned" = true ]; then target="$3"; fi
+fetch() { # $1 = label, $2 = checkout, $3 = chosen commit, or empty for the latest, $4 = chosen remote, or empty
   if [ "$dry_run" = true ]; then
-    if [ "$pinned" = true ]; then
-      head="$(git -C "$2" ls-remote --exit-code "$4" refs/heads/master 2>/dev/null | cut -f1)" || head=""
-      [ -n "$head" ] || fail "could not reach the selected remote of $1."
-      note "$1: requested pinned commit $target (ancestry is checked when applying)"
-      return 0
-    fi
-    head="$(remote_head "$2")" || head=""
+    head="$(remote_head "$2" "$4")" || head=""
     [ -n "$head" ] || fail "could not reach the remote of $1 (${2}); nothing was updated." \
       "Check the network connection, then run this again."
-    if [ "$head" = "$(git -C "$2" rev-parse HEAD)" ]; then
+    if [ -n "$3" ]; then
+      note "$1 would be updated to $3 (the dry run does not fetch, so whether it can be"
+      note "      is checked only by the real run, before anything is changed)"
+    elif [ "$head" = "$(git -C "$2" rev-parse HEAD)" ]; then
       ok "$1 is up to date"
     else
       note "$1 has new commits on its remote (the dry run does not fetch them, so whether they"
@@ -272,23 +253,31 @@ fetch() { # $1 = label, $2 = checkout, $3 = pinned target, $4 = pinned remote
     fi
     return 0
   fi
-  if [ "$pinned" = true ]; then
-    git -C "$2" fetch --quiet "$4" refs/heads/master 2>/dev/null ||
-      fail "could not reach the selected remote of $1; nothing was updated."
-    # A tag object also names a commit, but HEAD would never equal its ID.
-    [ "$(git -C "$2" cat-file -t "$target" 2>/dev/null)" = commit ] ||
-      fail "$1 pinned ID is not a commit on $4/master; nothing was updated."
-    git -C "$2" merge-base --is-ancestor "$target" FETCH_HEAD 2>/dev/null ||
-      fail "$1 pinned commit is not reachable from $4/master; nothing was updated."
-  else
-    git -C "$2" fetch --quiet 2>/dev/null \
-      || fail "could not reach the remote of $1 (${2}); nothing was updated." \
-        "Check the network connection, then run this again."
+  git -C "$2" fetch --quiet ${4:+"$4" refs/heads/master} 2>/dev/null \
+    || fail "could not reach the remote of $1 (${2}); nothing was updated." \
+      "Check the network connection, then run this again."
+  latest='@{u}'
+  [ -z "$4" ] || latest=FETCH_HEAD
+  target="$latest"
+  if [ -n "$3" ]; then
+    # Only commits count: a file or a folder can have the same number, and a tag the same name.
+    target="$(git -C "$2" rev-parse --disambiguate="$3" \
+      | git -C "$2" cat-file --batch-check='%(objecttype) %(objectname)' | sed -n 's/^commit //p')"
+    case "$target" in
+      *$'\n'*) fail "$1 (${2}) has more than one commit that starts with $3; nothing was updated." \
+        "Give more of its digits, then run this again." ;;
+    esac
+    [ -n "$target" ] && git -C "$2" merge-base --is-ancestor "$target" "$latest" \
+      || fail "$1 (${2}) has no commit $3 on the branch it pulls from; nothing was updated."
+    git -C "$2" merge-base --is-ancestor HEAD "$target" \
+      || fail "$1 (${2}) cannot be fast-forwarded to $3; nothing was updated."
+    # The update itself uses the full number checked here.
+    if [ "$1" = cockpit ]; then cockpit_commit="$target"; else telemetry_commit="$target"; fi
   fi
   ancestry=0
   git -C "$2" merge-base --is-ancestor HEAD "$target" || ancestry=$?
   if [ "$ancestry" = 1 ]; then
-    [ "$pinned" = true ] || [ "$1" != cockpit ] || cockpit_non_ff_help "$2"
+    [ "$1" != cockpit ] || cockpit_non_ff_help "$2"
     printf -v quoted_checkout '%q' "$2"
     fail "$1 (${2}) cannot be fast-forwarded; nothing was updated." \
       "Look at them with: git -C $quoted_checkout log @{u}..HEAD"
@@ -333,10 +322,9 @@ PY
 fetch orrery-telemetry "$telemetry_root" "$telemetry_commit" "$telemetry_remote"
 fetch cockpit "$COCKPIT_ROOT" "$cockpit_commit" "$cockpit_remote"
 
-update_checkout() {
-  if [ "$pinned" = true ]; then
-    run git -C "$1" merge --ff-only --quiet "$2" || return 1
-    [ "$dry_run" = true ] || [ "$(git -C "$1" rev-parse HEAD)" = "$2" ]
+update_checkout() { # $1 = checkout, $2 = chosen commit, or empty for the latest
+  if [ -n "$2" ]; then
+    run git -C "$1" merge --ff-only --quiet "$2"
   else
     run git -C "$1" pull --ff-only --quiet
   fi
@@ -456,22 +444,19 @@ telemetry_install() {
         eval "export ${name}=\"\${saved_${name}}\""
       done
     fi
-    # Forward only a fixed, validated tier flag; never interpolate record data.
-    set --
-    [ -z "$tier_arg" ] || set -- "$tier_arg"
     # The Mail choice, in the form this install.sh understands.
     # (Read from the file, not by running it.)
     if grep -q -- '--mail auto|update|keep' ./scripts/install.sh 2>/dev/null; then
-      exec ./scripts/install.sh "$@" --mail "$mail_mode"
+      exec ./scripts/install.sh $tier_option --mail "$mail_mode"
     fi
     case "$mail_mode" in
-      update) exec ./scripts/install.sh "$@" --update-mail ;;
-      *) export AGENTSTACK_MAIL_UPDATE="$mail_mode"; exec ./scripts/install.sh "$@" ;;
+      update) exec ./scripts/install.sh $tier_option --update-mail ;;
+      *) export AGENTSTACK_MAIL_UPDATE="$mail_mode"; exec ./scripts/install.sh $tier_option ;;
     esac
   )
 }
 printf '  run   cd %s && ./scripts/install.sh %s--mail %s   (with the saved settings in %s/env.sh)\n' \
-  "$telemetry_root" "${tier_arg:+$tier_arg }" "$mail_mode" "$AGENTSTACK_DIR"
+  "$telemetry_root" "${tier_option:+$tier_option }" "$mail_mode" "$AGENTSTACK_DIR"
 if [ "$dry_run" != true ] && ! telemetry_install; then
   fail "orrery-telemetry's install.sh failed (see its output above); the cockpit was not updated." \
     "Fix what it reports, then run this again."

@@ -17,6 +17,8 @@ Codex App integration is an optional feature that associates **root tasks / suba
 | Use only Codex CLI through `agent-start-codex` | Unnecessary. The core installer's launcher and child MCP proxy are sufficient |
 | Use only Claude Code and the dashboard | Unnecessary |
 
+Conversations of Codex CLI sessions launched by ORRERY cannot currently be opened from the Codex app or from another computer through `codex remote-control`. Continue them from the ORRERY cockpit or the phone view.
+
 ## Capabilities
 
 - Send Codex Desktop `SessionStart`, `SubagentStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, and `SubagentStop` events to the Bridge and maintain per-root / per-subagent runtime state
@@ -127,6 +129,8 @@ Add `--dry-run` to perform only the read-only preflight. Refresh rebuilds the sn
 
 This path does not reconfigure env, plist, service, or install-state. **A full installer run with `--no-service` is not a substitute for a pure plugin refresh.** After refresh, open `/hooks` in Codex and review/approve the AgentStack hooks (six lifecycle hooks and three PreToolUse hooks), then verify the SessionStart ID mapping in a new Codex process/thread. It does not promise to refire SessionStart in an already-running child.
 
+**After an update, quit the Codex app and open it again.** Conversations left open keep using the integration process that started before the update, so part of a fix does not take effect there.
+
 To run a `--no-service` installation in the foreground, execute the generated runner.
 
 ```bash
@@ -197,6 +201,7 @@ Delivery paths differ between an active turn and a stopped task.
 | --- | --- |
 | `working` | Do not start cold wake; mark it `pending` and report the count after the next `PostToolUse` |
 | root `waiting / dormant` | After two seconds of coalescing, acquire a delivery lease and run `codex exec resume` |
+| Root task left open in the Codex app | The app holds the conversation, so it cannot be woken from outside and stays at `mail delayed`. Your next message there tells the agent how many messages are unread. To keep it from reading them, say so in that message |
 | subagent | Do not cold-wake; report `subagent_cold_wake_unsupported`. Address durable work to the root task |
 | `blocked` | Do not retry automatically; repair the cause and explicitly requeue |
 

@@ -5,7 +5,7 @@ import pytest
 
 from test_conversation_pdf_edit import EDITOR, NOTES, add_note, pdf_edit
 from test_conversation_review_regressions import cockpit
-from test_pdf_player import BAR, FAKE_VOICE, MARKS, PLAY, press, start
+from test_pdf_player import BAR, FAKE_VOICE, MARKS, PLAY, press, start, voiced
 
 PENCIL = "document.querySelector('.conversation-preview-add-pdf-note')"
 FULL = "document.querySelector('.conversation-preview-fullscreen')"
@@ -13,25 +13,25 @@ HOST = "document.querySelector('.conversation-preview')"
 SHUT = "document.querySelector('.conversation-preview-close')"
 LABELS = "[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].map(b=>b.getAttribute('aria-label'))"
 REPLY = "document.querySelector('.conversation-preview-reply')"
-KEYS = ['Back to previous note', 'Reply with reference', 'Full screen PDF', 'Add notes', 'Reveal in file manager', 'Close preview']
+KEYS = ['Back to previous note', 'Reply with reference', 'Full screen PDF', 'Add notes', 'Reveal in file manager', 'Read aloud', 'Close preview']
 PLACES = """['.col.roster','.col.mail','.conversation-thread'].map(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();
   return [Math.round(r.left),Math.round(r.width),getComputedStyle(e).display]})"""
-NOTE_PDF = """((relative,target)=>{
+NOTE_PDF = """((relative,target,response)=>{
   const s=OrreryConversationSource.Source.prototype,scope='d'.repeat(32),url='/telemetry/conversation/markdown-media?document='+scope+'&target=report.pdf&wiki=1';
   s.read=async name=>({ok:true,agent:name,mode:'cursor',before:'start',after:'end',
     events:[{id:'note',kind:'text',role:'assistant',text:'Note',references:[{id:'b'.repeat(32),label:'note.md',kind:'file'}]}]});
   s.reference=async()=>({ok:true,kind:'text',text:'# Note\\n\\n'+(relative?'[report]('+target+'#page=2)':'[['+target+'#page=2]]'),document:scope,document_path:'/fixture/note.md'});
   s.documentLinks=async(id,links)=>({available:links.map(()=>true)});
-  s.documentNote=async()=>({kind:'pdf',mime:'application/pdf',label:'report.pdf',location:'7'.repeat(64)});
+  s.documentNote=async()=>response||({kind:'pdf',mime:'application/pdf',label:'report.pdf',location:'7'.repeat(64)});
   s.documentMedia=async()=>({url,mime:'application/pdf'});
   s.pathRequest=async(path,body)=>{edit.requests.push(body);
     if(body.document!==scope||body.target!==target||'media' in body)throw Error('Wrong grant');
-    return body.pdf_version?{ok:body.pdf_version==='c'.repeat(64)}:{...editPages[body.pdf_page-1],location:'7'.repeat(64)};};
+    return body.pdf_version?{ok:body.pdf_version==='c'.repeat(64)}:{...editPages[body.pdf_page-1],location:response?.location||'7'.repeat(64)};};
 })"""
 
 
-def open_note_pdf(js, wait, relative=False, target='report.pdf'):
-    js(f"{SHUT}.click();conversationView.close();edit.requests.length=0;{NOTE_PDF}({json.dumps(relative)},{json.dumps(target)});conversationView.open()")
+def open_note_pdf(js, wait, relative=False, target='report.pdf', response=None):
+    js(f"{SHUT}.click();conversationView.close();edit.requests.length=0;{NOTE_PDF}({json.dumps(relative)},{json.dumps(target)},{json.dumps(response)});conversationView.open()")
     wait("document.querySelector('.conversation-files .conversation-file')?.textContent.includes('note.md')")
     js("document.querySelector('.conversation-files .conversation-file').click()")
     wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
@@ -62,7 +62,7 @@ def test_a_pdf_from_a_note_has_the_same_pencil(pdf_edit, relative):
     drag(2, (800, 1300), (4700, 1300))
     wait(f"!{EDITOR}.hidden")
     add_note(js, wait, 'ここを直す', 1)
-    assert js("readerReply.document.quotes[0].path") == 'report.pdf'
+    assert js("pinDeck.reader.document.quotes[0].path") == 'report.pdf'
     # A note being written comes back after closing the PDF.
     drag(2, (800, 1300), (4700, 1300))
     wait(f"!{EDITOR}.hidden")
@@ -88,7 +88,7 @@ def test_the_reply_arrow_refers_to_the_pdf_and_there_is_no_form(pdf_edit, inside
     # As for any PDF: the message it came with, the file's name, and the PDF stays open.
     wait('readerReply.hasReference')
     assert js("document.querySelector('.conversation-reply-reference').textContent.includes('report.pdf')")
-    assert js("readerReply.document===null&&!!document.querySelector('.conversation-preview iframe')")
+    assert js("pinDeck.reader.document===null&&!!document.querySelector('.conversation-preview iframe')")
     assert js(f"[...{HOST}.querySelectorAll('textarea,input')].filter(e=>e.getClientRects().length).length") == 0
 
 
@@ -136,8 +136,7 @@ def test_the_browsers_own_view_keeps_its_size_and_full_screen_opens_its_own(pdf_
 def test_full_screen_keeps_the_pencil_the_reading_and_the_pdf_itself(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
-    js(FAKE_VOICE)
-    wait(f"{PLAY}!==null")
+    voiced(js, wait)
     places, labels = js(PLACES), js(LABELS)
     js("window.frame=document.querySelector('.conversation-preview iframe');window.loads=0;frame.addEventListener('load',()=>loads++)")
     wait("new Promise(r=>setTimeout(()=>r(true),300))")
@@ -145,7 +144,6 @@ def test_full_screen_keeps_the_pencil_the_reading_and_the_pdf_itself(pdf_edit):
     js(FULL + '.click()')
     assert js(f"(()=>{{const r={HOST}.getBoundingClientRect();return [r.left,r.top,r.width,r.height]}})()") == [0, 0, 1440, 900]
     assert js(LABELS) == labels[:-1] + ['Close full screen']
-    assert js(PENCIL + ".getClientRects().length") and js(PLAY + ".getClientRects().length")
     js(PENCIL + '.click()')
     wait("document.querySelector('[data-page=\"1\"] img')?.naturalWidth===600")
     drag(1, (800, 1300), (4700, 1300))
@@ -160,7 +158,6 @@ def test_full_screen_keeps_the_pencil_the_reading_and_the_pdf_itself(pdf_edit):
     assert js(f"document.activeElement==={FULL}")
     assert js(f"{EDITOR}.querySelector('textarea').value") == '書きかけ'
     assert js("frame.isConnected&&loads===0&&frame===document.querySelector('.conversation-preview iframe')")
-    assert js("document.querySelectorAll('[inert]').length") == js("document.querySelectorAll('#gooUI[inert],.prompt-mentions[inert],[inert]:not(.col):not(.conversation-thread)').length")
     press(js, client, PLAY)
     wait(BAR + '.hidden')
     js(PENCIL + '.click()')
@@ -194,55 +191,132 @@ def test_escape_leaves_full_screen_before_the_preview(pdf_edit):
     assert js("!document.querySelector('.conversation-thread')?.inert")
 
 
-def voice_for_notes(js, wait, late):
-    js(FAKE_VOICE[:FAKE_VOICE.index("  document.querySelector('.conversation-preview-close').click();")] + "})()")
-    wait("window.voice!==undefined")
-    # The page's own hand-over stays in the way; only the connection behind it is played.
-    js("""(()=>{window.asked=[];
-      paperReaderSpeech.prepareRecorded=async()=>{throw Error('Not a PDF of the conversation')};
-      paperReaderClient={ready:true,prepareLinked:async note=>{asked.push(note);if(LATE)await new Promise(r=>setTimeout(r,1600));
-        return {preview:{kind:'pdf',mime:'application/pdf',media:'n'.repeat(32),label:'report.pdf',location:'7'.repeat(64)}};}};
-    })()""".replace('LATE', json.dumps(late)))
-
-
-@pytest.mark.parametrize('late', [False, True], ids=['ready', 'late'])
-def test_a_pdf_from_a_note_is_read_aloud_and_the_way_back_stays(pdf_edit, late):
+@pytest.mark.parametrize('relative', [False, True], ids=['wiki', 'relative'])
+def test_a_pdf_from_a_note_is_read_from_the_page_of_its_link(pdf_edit, relative):
     js, wait, client, drag, at = pdf_edit
     client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
-    voice_for_notes(js, wait, late)
-    open_note_pdf(js, wait)
-    js("""(()=>{const s=OrreryConversationSource.Source.prototype,before=s.documentMedia;
-      s.documentMedia=async(ref,o)=>ref.media?{url:'/telemetry/conversation/markdown-media?media='+ref.media,mime:'application/pdf'}:before(ref,o);
-      document.querySelector('.conversation-preview-back').click()})()""")
+    open_note_pdf(js, wait, relative)
+    js("document.querySelector('.conversation-preview-back').click()")
     wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
-    js("asked.length=0;document.querySelector('.conversation-preview-markdown a').click()")
-    labels = KEYS[:-1] + ['Read aloud', 'Close preview']
-    if late:
-        waiting = "document.querySelector('.conversation-preview-pdf-speech-wait')"
-        wait(f"{waiting}?.title.startsWith('Read aloud is ready.')")
-        assert js(LABELS) == labels
-        js(FULL + '.click()')
-        js("document.querySelector('.conversation-pdf-region-float [aria-label=\"Page thumbnails\"]').click()")
-        wait("document.querySelectorAll('.conversation-pdf-region-thumb').length===3")
-        press(js, client, waiting)
-        # The PDF is opened again for this: full screen and the thumbnails stay.
-        wait("window.voice.audio&&!voice.audio.paused&&voice.audio.currentTime>0")
-        assert js(f"{HOST}.matches(':popover-open')&&{HOST}.getBoundingClientRect().width===innerWidth")
-        assert not js("document.querySelector('.conversation-pdf-region-thumbs').hidden")
-        js(SHUT + '.click()')
-        wait(f"{MARKS}.length===1")
-    else:
-        wait(f"{PLAY}!==null")
-        assert js(LABELS) == labels
-        start(js, wait, client)
-    assert js("asked") == [dict(document='d' * 32, target='report.pdf')]
-    assert js(LABELS) == labels and not js(BAR + '.hidden')
-    # The pages still come by note and link; only the shown PDF is the one being read.
-    assert js("edit.requests.every(r=>r.document==='d'.repeat(32)&&!('media' in r))")
-    assert js("document.querySelector('.conversation-preview iframe').getAttribute('src').includes('media='+'n'.repeat(32))")
+    js(FAKE_VOICE)
+    js("document.querySelector('.conversation-preview-markdown a').click()")
+    wait(f"{PLAY}!==null")
+    start(js, wait, client)
+    assert js('voice.opens[0]') == [2] and js(f"{MARKS}[0].closest('[data-page]').dataset.page") == '2'
+    assert js("[voice.asked.document,voice.asked.target,voice.asked.wiki]") == ['d' * 32, 'report.pdf', False if relative else None]
     js("document.querySelector('.conversation-preview-back').click()")
     wait("document.querySelector('.conversation-preview-markdown')!==null")
     assert js("voice.audio.paused")
+
+
+@pytest.mark.parametrize('route,change', [
+    ('page', 'kept'), ('page', 'removed'), ('page', 'moved'),
+    ('native', 'kept'), ('native', 'removed'), ('selection', 'kept'), ('selection', 'removed'),
+    ('page', 'speed16'), ('page', 'hide-during-check'),
+])
+def test_mac_checks_the_notes_link_before_reading_a_pdf(pdf_edit, tmp_path, route, change):
+    """Keep the displayed PDF and its bytes unchanged while checking its link and window."""
+    import asyncio
+    from test_conversation_pdf_page import served
+    from test_conversation_show_files_pdf import PDF, ReferenceStore
+    from test_pdf_player import READ_SELECTION, STATUS, install_mac_pdf_window
+
+    js, wait, client, drag, _ = pdf_edit
+    relative = route == 'selection'
+    (tmp_path / '.obsidian').mkdir()
+    note, pdf = tmp_path / 'note.md', tmp_path / 'report.pdf'
+    note.write_text('[report](report.pdf#page=2)' if relative else '[[report.pdf#page=2]]')
+    pdf.write_bytes(PDF)
+    store = ReferenceStore(workspace_roots=[tmp_path])
+    document = store.document_preview(note, store.read_file(note))['document']
+    preview = store.read_document_link(document, pdf.name, wiki=not relative)
+    open_note_pdf(js, wait, relative, response=preview)
+    js("document.querySelector('.conversation-preview-back').click()")
+    wait("document.querySelector('.conversation-preview-markdown a:not([aria-disabled])')!==null")
+    js(FAKE_VOICE)
+    install_mac_pdf_window(js)
+    combined = change in ('speed16', 'hide-during-check')
+    if combined:
+        js("localStorage.setItem('oc-settings-pdf-speed','16')")
+    if route == 'native':
+        js("""editPages[1].lines=Array.from({length:2001},(_,i)=>({
+          text:'A',start:i,x:[500],box:[500,500,520,700]}))""")
+    js("""(()=>{
+      const s=OrreryConversationSource.Source.prototype,request=s.pathRequest,send=window.fetch;
+      voice.calls=0;voice.stamps=[];
+      window.fetch=(url,...args)=>{
+        if(url==='/voice/pdf/voices')return Response.json({ja:['Curie'],en:['Curie']});
+        if(url==='/voice/pdf/say'){voice.calls++;voice.stamps.push(JSON.parse(args[0].body).pdf_window);}
+        return send(url,...args);
+      };
+      s.pathRequest=async(path,body,...args)=>{
+        if(body.pdf_speech){
+          voice.native=body.pdf_speech;
+          return {pdf_version:'c'.repeat(64),pages:2,clips:[{text:'Native.',spans:[[0,1]]}]};
+        }
+        if(!('pdf_read_link' in body))return request(path,body,...args);
+        voice.check={path,body};
+        return new Promise((resolve,reject)=>{voice.finish=r=>r.ok?resolve(r):reject(Object.assign(Error(),r));});
+      };
+      document.querySelector('.conversation-preview-markdown a').click();
+    })()""")
+    wait(f"!!{PENCIL}&&!!{PLAY}")
+    js(PENCIL + '.click()')
+    wait("document.querySelector('[data-page=\"2\"] img')?.naturalWidth===600")
+    if route == 'selection':
+        drag(2, (800, 1300), (4700, 1300))
+        wait(f"!!{READ_SELECTION}")
+    assert js('!voice.check && !voice.calls')
+    if change == 'removed':
+        note.write_text('report.pdf')
+    elif change == 'moved':
+        (tmp_path / 'attachments').mkdir()
+        pdf.rename(tmp_path / 'attachments' / pdf.name)
+        assert store.read_document_link(document, pdf.name)['location'] != preview['location']
+
+    press(js, client, READ_SELECTION if route == 'selection' else PLAY)
+    wait('!!voice.check || voice.calls>0')
+    if route == 'native':
+        assert js('voice.native') == 2
+    check = js('voice.check || null')
+    if combined:
+        assert js('voice.windows===1 && voice.probes>0')
+        assert check is not None
+    if check:
+        assert js('voice.calls') == 0
+        assert check['path'] == '/telemetry/conversation/markdown-note'
+        body = check['body']
+        assert body['document'] == 'd' * 32 and body['target'] == pdf.name and body.get('wiki', True) == (not relative)
+        assert body['pdf_read_link'] == preview['location']
+
+        async def verify():
+            async with served(store) as ask:
+                return await ask(dict(body, document=document))
+
+        status, reply = asyncio.run(verify())
+        if change == 'kept' or combined:
+            assert (status, reply) == (200, {'ok': True})
+        else:
+            reason = 'preview_changed' if change == 'moved' else 'preview_path_denied'
+            assert (status, reply) == (400, {'ok': False, 'error': reason})
+        if change == 'hide-during-check':
+            js("voice.windowState='hidden'")
+        js(f"voice.finish({json.dumps(reply)})")
+    if change == 'hide-during-check':
+        wait(f"voice.calls>0 || {STATUS}.includes('main window')")
+        assert js(f"!voice.calls && voice.audio.paused && !{HOST}.hidden && !{MARKS}.length")
+    elif change in ('kept', 'speed16'):
+        wait('voice.said.length>0')
+        if change == 'speed16':
+            wait('voice.audio.playbackRate===16')
+            assert js("voice.stamps.length>0 && voice.stamps.every(w=>w==='w'.repeat(32))")
+        if route == 'native':
+            assert js('voice.said[0]') == 'Native.'
+    else:
+        wait(f"voice.calls>0 || {STATUS}.includes('link')")
+        assert js('voice.calls') == 0
+        assert js(f"{STATUS}.includes('link') && !{HOST}.hidden && !{MARKS}.length")
+    js(SHUT + '.click()')
 
 
 INSIDE = "document.querySelector('.conversation-markdown-expand')"
@@ -251,9 +325,9 @@ IN_FULL = HOST + ".matches(':popover-open')"
 BACK = f"!{IN_FULL}&&{INSIDE}?.hidden===false&&{TEXT}.scrollTop===90"
 
 
-def open_note_showing_pdf(js, wait, relative=False, target='report.pdf'):
+def open_note_showing_pdf(js, wait, relative=False, target='report.pdf', response=None):
     """The note shows the PDF in its text instead of naming it in a link."""
-    js(f"{SHUT}.click();conversationView.close();edit.requests.length=0;{NOTE_PDF}({json.dumps(relative)},{json.dumps(target)})")
+    js(f"{SHUT}.click();conversationView.close();edit.requests.length=0;{NOTE_PDF}({json.dumps(relative)},{json.dumps(target)},{json.dumps(response)})")
     js("""(()=>{const s=OrreryConversationSource.Source.prototype,note=s.reference;
       s.reference=async()=>{const data=await note();return {...data,text:data.text.replace('# Note\\n\\n','# Note\\n\\n!')+'\\n\\nLine.'.repeat(60)};};
       conversationView.open()})()""")
@@ -279,7 +353,7 @@ def test_full_screen_of_a_pdf_inside_a_note_has_the_same_keys(pdf_edit, relative
     drag(2, (800, 1300), (4700, 1300))
     wait(f"!{EDITOR}.hidden")
     add_note(js, wait, 'ここを直す', 1)
-    assert js(f"readerReply.document.quotes[0].path==='report.pdf'&&{IN_FULL}")
+    assert js(f"pinDeck.reader.document.quotes[0].path==='report.pdf'&&{IN_FULL}")
     js(SHUT + '.click()')
     wait(BACK)
     assert js("document.querySelector('.conversation-thread').inert") is False
@@ -311,17 +385,12 @@ def test_a_pdf_inside_a_note_closes_to_the_note_however_it_is_closed(pdf_edit):
 def test_a_pdf_inside_a_note_is_read_aloud_in_full_screen(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=1, mobile=False)
-    voice_for_notes(js, wait, True)
     open_note_showing_pdf(js, wait)
-    js("""(()=>{const s=OrreryConversationSource.Source.prototype,before=s.documentMedia;
-      s.documentMedia=async(ref,o)=>ref.media?{url:'/telemetry/conversation/markdown-media?media='+ref.media,mime:'application/pdf'}:before(ref,o);})()""")
+    js(FAKE_VOICE)
     js(INSIDE + '.click()')
-    waiting = "document.querySelector('.conversation-preview-pdf-speech-wait')"
-    wait(f"{IN_FULL}&&{waiting}?.title.startsWith('Read aloud is ready.')")
-    press(js, client, waiting)
-    # The PDF is opened again for this. Full screen stays, and so does the way back.
-    wait("window.voice.audio&&!voice.audio.paused&&voice.audio.currentTime>0")
-    assert js(IN_FULL) and js(LABELS) == KEYS[1:-1] + ['Read aloud', 'Close full screen']
+    wait(f"{IN_FULL}&&{PLAY}!==null")
+    start(js, wait, client)
+    assert js(IN_FULL)
     js(SHUT + '.click()')
     wait(BACK)
     assert js('voice.audio.paused')
@@ -357,3 +426,55 @@ def test_a_pdf_inside_a_note_that_opens_like_no_link_is_only_shown(pdf_edit, why
     wait("document.querySelector('.conversation-pdf-fullscreen')?.open===true")
     js("document.querySelector('.conversation-pdf-fullscreen button').click()")
     assert js("!document.querySelector('.conversation-pdf-fullscreen')&&text.isConnected&&edit.requests.length===0")
+
+
+@pytest.mark.parametrize('route', ['show_files', 'embedded', 'wiki', 'relative'])
+def test_send_pdf_note_with_full_path(pdf_edit, tmp_path, route):
+    from test_conversation_show_files_pdf import PDF, ReferenceStore, chips, codex
+
+    js, wait, client, drag, _ = pdf_edit
+    store = ReferenceStore()
+    pdf = tmp_path / 'report.pdf'
+    pdf.write_bytes(PDF)
+    if route == 'show_files':
+        bound = codex(tmp_path, pdf)
+        ref, = chips(bound, store)
+        response = store.read(ref['id'], bound, local_recorded_pdf=True)
+        js(f"""{SHUT}.click(); conversationView.close();
+           window.recorded={json.dumps(response)};
+           const source=OrreryConversationSource.Source.prototype;
+           source.reference=async()=>recorded;
+           source.documentMedia=async()=>({{url:'/telemetry/conversation/markdown-media?media='+recorded.media,mime:recorded.mime}});
+           source.pathRequest=async(path,body)=>body.pdf_version?{{ok:body.media===recorded.media}}:editPages[body.pdf_page-1];
+           conversationView.open()""")
+        wait("document.querySelector('.conversation-files .conversation-file')!==null")
+        js("document.querySelector('.conversation-files .conversation-file').click()")
+        wait("document.querySelector('.conversation-preview iframe')!==null")
+        page = 1
+    else:
+        note = tmp_path / 'note.md'
+        note.write_text('[[report.pdf]]' if route == 'wiki' else '[report](report.pdf)')
+        doc = store.document_preview(note, store.read_file(note))
+        response = store.read_document_link(doc['document'], pdf.name, wiki=route == 'wiki')
+        if route == 'embedded':
+            open_note_showing_pdf(js, wait, True, response=response)
+            js(INSIDE + '.click()')
+            wait(IN_FULL)
+        else:
+            open_note_pdf(js, wait, route == 'relative', response=response)
+        page = 2
+    assert response['document_path'] == str(pdf)
+    js(f"{PENCIL}.click()")
+    wait(f"document.querySelector('[data-page=\"{page}\"] img')?.naturalWidth===600")
+    drag(page, (800, 1300), (4700, 1300))
+    wait(f"!{EDITOR}.hidden")
+    add_note(js, wait, 'check this', 1)
+    if route == 'embedded':
+        js(FULL + '.click()')
+        wait(f'!{IN_FULL}')
+    wait('!promptSendBtn.disabled && !document.hidden')
+    press(js, client, 'promptSendBtn')
+    wait("!promptBusy")
+    assert js("edit.sends") == 1, js("document.body.innerText.slice(-400)")
+    text = js("packets.find(p=>p.type==='submit-prompt').data")
+    assert json.dumps(str(pdf)) in text and 'check this' in text

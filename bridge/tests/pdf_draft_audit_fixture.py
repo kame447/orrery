@@ -52,6 +52,7 @@ def pdf_edit(cockpit):
     client.call("Emulation.setDeviceMetricsOverride",width=1800,height=1050,deviceScaleFactor=1,mobile=False)
     js("conversationView.close()")
     js("window.editPages=" + json.dumps(note_pages()))
+    js("(async()=>{await hostPlatformReady;hostPlatform={...hostPlatform,host:'mac'};})()")
     js("""(() => {
       rosterAnnotationEpoch++;
       const agent={name:'ReviewFixture',program:'codex',provider:'openai',running:true,
@@ -74,7 +75,7 @@ def pdf_edit(cockpit):
       const source=OrreryConversationSource.Source.prototype,media='m'.repeat(32);
       source.read=async(name)=>({ok:true,agent:name,mode:'cursor',before:'start',after:'end',
         events:[{id:'pdf',kind:'text',role:'assistant',text:'Paper',
-          references:name==='OtherFixture'?[{id:'b'.repeat(32),label:'paper.pdf',kind:'file'}]:Array.from({length:window.docN||2},(_,i)=>({id:String.fromCharCode(97+(i?i+1:0)).repeat(32),label:i===0||i===1&&!window.differentName?'paper.pdf':'other'+i+'.pdf',kind:'file'}))}]});
+          references:name==='OtherFixture'?[{id:'b'.repeat(32),label:'paper.pdf',kind:'file',pdf_location:'b'.repeat(64)}]:Array.from({length:window.docN||2},(_,i)=>({id:String.fromCharCode(97+(i?i+1:0)).repeat(32),label:i===0||i===1&&!window.differentName?'paper.pdf':'other'+i+'.pdf',kind:'file',pdf_location:String.fromCharCode(97+(i?i+1:0)).repeat(64)}))}]});
       source.reference=async(id)=>({ok:true,kind:'pdf',mime:'application/pdf',media:id,location:id[0].repeat(64),label:id[0]==='a'||id[0]==='b'||id[0]==='c'&&!window.differentName?'paper.pdf':'other'+(id.charCodeAt(0)-98)+'.pdf'});
       source.documentMedia=async(token)=>({url:'/telemetry/conversation/markdown-media?media='+token.media,mime:'application/pdf'});
       source.pathRequest=async(path,body)=>{

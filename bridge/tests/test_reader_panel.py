@@ -15,8 +15,6 @@ def open_remote_in_the_shipped_view(js):
 def opened(cockpit):
     js, wait, client, requests, enable = cockpit
     stable_roster(js)
-    # These tests start from the side panel, not the reader-full default.
-    js("localStorage.setItem('oc-term-default-view','reader')")
     enable(count=80)
     return js, wait, client
 

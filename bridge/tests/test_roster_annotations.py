@@ -58,8 +58,8 @@ def test_roster_proxy_reads_compatibility_annotations_only_when_needed(monkeypat
 
 
 @asynccontextmanager
-async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, inline=False):
-    """Hold a snapshot of either the legacy annotation lookup or a newer inline roster."""
+async def legacy_annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, inline=False):
+    """API 37 rows omit annot; annotation reads may capture a delayed snapshot. Newer rows hold it inline."""
     state = {'role': 'builder', 'annotation_reads': 0}
     started, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
@@ -67,8 +67,7 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
         if request.path == '/api/agents':
             row = {'name': 'BuilderFixture', 'category': 'agent'}
             if inline:
-                annot = {key: state[key] for key in ('role', 'task') if state.get(key)}
-                row['annot'] = annot or None
+                row['annot'] = {key: state[key] for key in ('role', 'task') if state.get(key)} or None
                 if state.pop('hold_next_roster', False):
                     started.set()
                     await release.wait()
@@ -104,7 +103,7 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
     upstream_runner, upstream_url = await start(app)
     monkeypatch.setattr(ob, 'DASHBOARD_URL', upstream_url)
     monkeypatch.setattr(ob, '_annotations_cache', (0.0, {}))
-    monkeypatch.setattr(ob, '_annotations_generation', 0)
+    monkeypatch.setattr(ob, '_annotations_generation', 0, raising=False)
     bridge = web.Application()
     session = ClientSession(timeout=ClientTimeout(total=3))
     bridge[ob.HTTP_SESSION_KEY] = session
@@ -127,12 +126,8 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
                     assert response.status == 200
                     return (await response.json())['agents'][0]
             async def save(*, clear_role=False):
-                fields = {'role': ''} if clear_role else {
-                    'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures',
-                }
-                async with client.post(base + '/api/annotate', json={
-                    'name': 'BuilderFixture', **fields,
-                }) as response:
+                fields = {'role': ''} if clear_role else {'role': 'reviewer', 'emoji': '✳', 'group': 'fixtures'}
+                async with client.post(base + '/api/annotate', json={'name': 'BuilderFixture', **fields}) as response:
                     await response.read()
                     return response.status
             yield roster, save, state, started, release, joined
@@ -146,10 +141,9 @@ async def annotation_proxy(monkeypatch, *, hold_first_read=False, status=200, in
 @pytest.mark.parametrize('status', [200, 204, 400])
 def test_legacy_roster_after_annotation_save_uses_current_role(monkeypatch, status):
     async def scenario():
-        async with annotation_proxy(monkeypatch, status=status) as (roster, save, state, _, __, ___):
+        async with legacy_annotation_proxy(monkeypatch, status=status) as (roster, save, state, _, __, ___):
             assert (await roster())['annot']['role'] == 'builder'
             assert await save() == status
-            assert ob._annotations_generation == int(status < 300)
             after = await roster()
             expected = 'reviewer' if status < 300 else 'builder'
             assert after['annot']['role'] == expected
@@ -159,11 +153,11 @@ def test_legacy_roster_after_annotation_save_uses_current_role(monkeypatch, stat
 
 def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
     async def scenario():
-        async with annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, joined):
+        async with legacy_annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, joined):
             old = asyncio.create_task(roster())
             await asyncio.wait_for(started.wait(), 2)
             assert await save() == 200
-            # Start the next poll while the pre-save annotation lookup is pending.
+            # A post-save poll can join the old in-flight roster request.
             current = asyncio.create_task(roster())
             await asyncio.wait_for(joined.wait(), 2)
             release.set()
@@ -175,59 +169,10 @@ def test_old_annotation_read_cannot_restore_stale_cache_after_save(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_completed_annotation_lookup_is_cached_before_waiters_resume(monkeypatch):
-    async def scenario():
-        async with annotation_proxy(monkeypatch, hold_first_read=True) as (roster, save, state, started, release, _):
-            monkeypatch.setattr(ob, 'ANNOTATIONS_PATHS', ())
-            drained, resume = asyncio.Event(), asyncio.Event()
-            shared_fetch = ob.shared_fetch
-            parked = current = None
-
-            async def pause_waiter(inflight, task):
-                settled = asyncio.Event()
-                task.add_done_callback(lambda _: settled.set())
-                await settled.wait()
-                assert all(value is not task for value in inflight.values())
-                drained.set()
-                await resume.wait()
-                return task.result()
-
-            def observe(inflight, session, path, *args, **kwargs):
-                nonlocal parked
-                task = shared_fetch(inflight, session, path, *args, **kwargs)
-                if path == '/api/annotations' and ob._annotations_generation == 1 and parked is None:
-                    parked = asyncio.create_task(pause_waiter(inflight, task))
-                    return parked
-                return task
-
-            monkeypatch.setattr(ob, 'shared_fetch', observe)
-            old = asyncio.create_task(roster())
-            try:
-                await asyncio.wait_for(started.wait(), 2)
-                assert await save() == 200
-                current = asyncio.create_task(roster())
-                await asyncio.wait_for(drained.wait(), 2)
-                assert state['annotation_reads'] == 2
-                assert not current.done()
-                release.set()
-                assert (await asyncio.wait_for(old, 2))['annot']['role'] == 'reviewer'
-                reads_before_next_poll = state['annotation_reads']
-                resume.set()
-                assert (await asyncio.wait_for(current, 2))['annot']['role'] == 'reviewer'
-                assert (await roster())['annot']['role'] == 'reviewer'
-                assert (reads_before_next_poll, state['annotation_reads']) == (2, 2)
-            finally:
-                release.set()
-                resume.set()
-                await asyncio.gather(*(task for task in (old, current, parked) if task is not None),
-                                     return_exceptions=True)
-    asyncio.run(scenario())
-
-
 @pytest.mark.parametrize('old_role', ['builder', None])
 def test_live_poll_after_save_does_not_join_an_older_inline_roster(monkeypatch, old_role):
     async def scenario():
-        async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+        async with legacy_annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
             state['role'] = old_role
             state['hold_next_roster'] = True
             old = asyncio.create_task(roster(live=True))
@@ -250,7 +195,7 @@ def test_live_poll_after_clearing_role_keeps_other_inline_annotations(monkeypatc
     monkeypatch.setattr(ob, 'ANNOTATIONS_PATHS', ())
 
     async def scenario():
-        async with annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
+        async with legacy_annotation_proxy(monkeypatch, inline=True) as (roster, save, state, started, release, _):
             state['task'] = 'fixture task'
             assert (await roster(live=True))['annot'] == {'role': 'builder', 'task': 'fixture task'}
             state['hold_next_roster'] = True

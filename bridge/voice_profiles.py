@@ -18,6 +18,7 @@ import tempfile
 import time
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 import wave
 
@@ -30,8 +31,6 @@ KANARIA = "Kanaria"
 KANARIA_LICENSE = "Apache-2.0 (ModernBERT-Ja-70M: MIT)"
 PROFILES = ("MLX", "CPU-Light", "CUDA")
 MODEL_CHOICES = ("auto", "whisper", "kanaria")
-# This fork listens with Whisper only. Kanaria is never offered, downloaded or run.
-KANARIA_OFFERED = False
 WARM_COMMANDS = {b"warm\n": "auto", **{f"warm {name}\n".encode(): name for name in MODEL_CHOICES[1:]}}
 MANIFEST = {
     "MLX": ("mlx-community/whisper-large-v3-turbo", "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb", {
@@ -362,6 +361,17 @@ def decoded(segments):
              for name in names} for segment in segments]
 
 
+# Short breaths can be transcribed as just one of these words.
+BREATH_WORDS = frozenset({"ふ", "ふっ"})
+
+
+def breath(text):
+    """Whether the whole text, ignoring punctuation and spaces, is a short breath."""
+    normalized = unicodedata.normalize("NFC", text)
+    stripped = "".join(c for c in normalized if not c.isspace() and unicodedata.category(c)[0] not in ("P", "Z"))
+    return stripped in BREATH_WORDS
+
+
 def transcript(segments, voiced):
     """Return the text to keep and the reasons for anything dropped."""
     parts, dropped = [], []
@@ -379,6 +389,9 @@ def transcript(segments, voiced):
     # sentence from a click goes, without a list of banned phrases.
     if voiced < SHORT_VOICED and sum(map(str.isalnum, text)) > voiced:
         dropped.append("too_fast")
+        text = ""
+    elif breath(text):
+        dropped.append("breath")
         text = ""
     return text, dropped
 
@@ -401,7 +414,7 @@ def confidence(segments):
 
 
 def use_kanaria(profile, model_choice, language):
-    return KANARIA_OFFERED and language == "ja" and model_choice != "whisper"
+    return language == "ja" and model_choice != "whisper"
 
 
 def validated_kanaria():
@@ -565,7 +578,7 @@ def recognizer(profile, model_choice="auto"):
 
     def transcribe(pcm, language, voiced):
         nonlocal kanaria, recent
-        transcribe.capture = None
+        transcribe.capture, transcribe.note = None, {}
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         noise = "click" if click(pcm, voiced) else "faint" if faint(pcm, voiced) else None
         if use_kanaria(profile, model_choice, language) and kanaria is not False:
@@ -585,6 +598,12 @@ def recognizer(profile, model_choice="auto"):
                 # Missing, corrupt or failing Kanaria falls back to the profile's Whisper model.
                 kanaria = False
             else:
+                if breath(text):
+                    # "text" in a capture stays what Kanaria wrote.
+                    transcribe.capture = _save_capture(
+                        pcm, language, voiced, {"language": "ja", "initial_prompt": None},
+                        text, engine="kanaria", profile=profile, corrected_text="", dropped=["breath"])
+                    return ""
                 result, extra = listen_again(text, samples, language, voiced)
                 result = voice_terms.spelled(voice_terms.digits(result))
                 if result != text:
@@ -619,6 +638,8 @@ def recognizer(profile, model_choice="auto"):
                         segments, text, dropped = retry, retry_text, retry_dropped
                 elif not brief and text:
                     recent = detected
+            if not text and not brief and "low_confidence" in dropped and "breath" not in dropped:
+                transcribe.note = {"unheard": True}
         transcribe.capture = _save_capture(
             pcm, language, voiced, options, text, engine="whisper", profile=profile,
             dropped=dropped, segments=segments, **extra)
@@ -686,9 +707,9 @@ class InstallTimeout(TimeoutError):
 
 def provision(profile, interactive, model_choice="auto", *, remote=False, language="auto"):
     folder = setup.environment(ROOT, profile)
-    want_ja_env = KANARIA_OFFERED and (model_choice == "kanaria" or (
+    want_ja_env = model_choice == "kanaria" or (
         model_choice == "auto" and (language == "ja" or not interactive)
-    ))
+    )
     ja_folder = setup.environment(ROOT, KANARIA) if want_ja_env else None
     declined = ROOT / ".kanaria-declined"
 
@@ -827,7 +848,8 @@ def _handle_turn(line, transcribe):
     pcm = sys.stdin.buffer.read(int(length))
     text = transcribe(pcm, language, int(voiced))
     capture = getattr(transcribe, "capture", None)
-    emit(generation=int(generation), text=text, **({"capture": capture} if capture else {}))
+    emit(generation=int(generation), text=text, **({"capture": capture} if capture else {}),
+         **getattr(transcribe, "note", {}))
 
 
 def worker(profile, model_choice="auto"):

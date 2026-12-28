@@ -2,7 +2,7 @@
 import json
 
 from test_conversation_pdf_edit import EDITOR, cockpit, pdf_edit
-from test_pdf_player import TYPE, write_note
+from pdf_note_steps import TYPE, write_note
 
 FIND = "document.querySelector('.conversation-pdf-region-find')"
 QUERY = FIND + ".querySelector('input')"
@@ -110,7 +110,7 @@ def test_thumbnails_show_every_page_and_lead_to_it(pdf_edit):
     assert js(f"{THUMBS}.map(item=>item.hasAttribute('aria-current'))") == [False, False, True]
     # In a narrow pane the page keeps most of the room, also without the playback bar.
     client.call('Emulation.setDeviceMetricsOverride', width=900, height=900, deviceScaleFactor=1, mobile=False)
-    assert js("document.querySelector('.conversation-pdf-player')===null&&"
+    assert js("document.querySelector('.conversation-pdf-player').hidden&&"
               "document.querySelector('.conversation-pdf-region-thumbs').getBoundingClientRect().width") == 62
     js(KEY.format('Page thumbnails') + '.click()')
     assert js("document.querySelector('.conversation-pdf-region-thumbs').hidden")

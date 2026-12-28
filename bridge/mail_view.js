@@ -141,8 +141,18 @@ function chronological(a,b){
 function recipientNames(message){
   return [...new Set(message.recipients.map(recipient=>recipient.name))];
 }
+function partyMatchesQualifiedName(party,name){
+  const at=typeof name==='string'?name.indexOf('@'):-1;
+  if(at<=0||at>=name.length-1||!party)return false;
+  const base=name.slice(0,at),machine=name.slice(at+1).trim().toLowerCase();
+  return text(party.name).replace(/@[^@\s]+$/,'')===base&&
+    [party.machine_slug,party.peer_label,party.machine_name,party.machine_id,party.mail_instance_id]
+      .some(value=>typeof value==='string'&&value.trim().toLowerCase()===machine);
+}
 function includesAgent(message,name){
-  return message.sender===name||message.recipients.some(r=>r.name===name);
+  if(message.sender===name||message.recipients.some(r=>r.name===name))return true;
+  return Boolean(partyMatchesQualifiedName(message.senderParty,name)||
+    message.recipients.some(recipient=>partyMatchesQualifiedName(recipient,name)));
 }
 /* ── mail pair matching helpers ─────────────────────────────────────────
    A graph edge knows both party keys; a direct Mail record carries only the
@@ -280,6 +290,93 @@ function timeHtml(ts){
   return time?'<time title="'+E(time.full)+'">'+E(time.short)+'</time>':'';
 }
 function titleFor(message){return message.subject||message.excerpt||'(No subject)';}
+
+/* Whether a Mail's notice appeared in the recipient's terminal, as Telemetry's watcher recorded it.
+   No record, an unconfirmed attempt and an older Telemetry (404) show nothing, so none of them
+   looks like "not delivered". It never says that the Mail was read. */
+let terminalCheckAt=0,terminalVersionRequest=null,terminalEpoch=null;
+
+function pendingTerminalNames(message){
+  if(message.peer||!/^[1-9]\d{0,18}$/.test(message.key)||
+    (typeof message.id==='number'&&!Number.isSafeInteger(message.id)))return [];
+  const remote=new Set(message.recipients.filter(r=>r.isLocal===false||r.party?.isLocal===false).map(r=>r.name));
+  return recipientNames(message).filter(name=>{
+    const previous=message.terminal?.[name];
+    return /^[\w.-]+$/.test(name)&&!remote.has(name)&&previous?.state!=='shown'&&
+      !(previous?.state==='no_session'&&previous.api!==87);
+  });
+}
+
+async function readTerminalDelivery(messages=[...byId.values()]){
+  if(document.hidden)return;
+  const pending=messages.map(m=>[m,pendingTerminalNames(m)]).filter(([,names])=>names.length)
+    .sort(([a],[b])=>chronological(a,b)).slice(-500);
+  if(!pending.length)return;
+
+  // A page can stay open through an update or rollback. Share only the in-flight version read.
+  const version=await (terminalVersionRequest??=fetchJson('/api/version').finally(()=>{terminalVersionRequest=null;}));
+  const api=version?.api;
+  if(terminalEpoch?.api!==api)terminalEpoch={api};
+  if(document.hidden||![87,88,89].includes(api))return;
+  const epoch=terminalEpoch,legacy=api===87;
+  const pairs=pending.flatMap(([m,names])=>names.map(name=>[m.key,name]));
+  const limit=legacy?100:pairs.length;
+  let changed=false;
+  for(let start=0;start<pairs.length;start+=limit){
+    if(document.hidden)break;
+    const batch=pairs.slice(start,start+limit);
+    const query=legacy?new URLSearchParams(batch.map(([id,name])=>['of',name+':'+id])):
+      'ids='+[...new Set(batch.map(([id])=>id))].join(',');
+    const data=await fetchJson('/api/mail/terminal-delivery?'+query),rows=data?.deliveries;
+    if(epoch!==terminalEpoch||data?.ok!==true||!rows||typeof rows!=='object'||Array.isArray(rows)!==legacy)break;
+    const indexed=legacy?new Map(rows.filter(r=>typeof r?.recipient==='string'&&Number.isSafeInteger(r.id))
+      .map(r=>[r.recipient+':'+r.id,r])):null;
+
+    // An answer can include other recipients. Use only the requested Mail and recipient together.
+    for(const [id,name] of batch){
+      const message=byId.get(id),previous=message?.terminal?.[name];
+      if(!message||previous?.state==='shown')continue;
+      if(!legacy&&(!rows[id]||typeof rows[id]!=='object'||Array.isArray(rows[id])))continue;
+      const terminal={...message.terminal};
+      // During startup the new watcher may withhold an initial warning for this recipient.
+      if(!legacy&&previous?.api===87&&previous.state==='no_session'&&!Object.hasOwn(rows[id],name)){
+        delete terminal[name];
+      }else{
+        const entry=legacy?indexed.get(name+':'+id):rows[id][name];
+        const success=legacy?'delivered':'shown',time=entry?.ts_unix;
+        if(![success,'no_session','unconfirmed'].includes(entry?.state))continue;
+        if(!Number.isFinite(time)||time<=0||!Number.isFinite(new Date(time*1000).getTime()))continue;
+        const state=entry.state===success?'shown':entry.state;
+        if(previous?.ts_unix>time||
+          (previous?.ts_unix===time&&previous.state===state&&previous.api===api))continue;
+        terminal[name]={state,ts_unix:time,api};
+      }
+      byId.set(id,{...message,terminal}); // a new object paints its row again
+      changed=true;
+    }
+  }
+  if(changed)renderMail();
+}
+/* Names the recipients who had no terminal and have not written back in the thread since, or says nothing.
+   Only their own Mail ends the warning, and a guessed link (possible reply) does not. */
+function undelivered(message,names){
+  const terminal=byId.get(message.key)?.terminal,thread=message.thread||message.key;
+  const wroteBack=name=>[...byId.values()].some(m=>!m.peer&&m.thread===thread&&m.sender===name&&
+    recipientNames(m).includes(message.sender)&&chronological(m,message)>0);
+  const missing=names.filter(name=>terminal?.[name]?.state==='no_session'&&!wroteBack(name));
+  return missing.length?missing.join(', ')+' had no open terminal, so the notice did not appear.':'';
+}
+function undeliveredHtml(why){
+  return why&&'<span class="mail-terminal is-missing" title="'+E(why)+'">Not delivered</span>';
+}
+function shownHtml(message,names){
+  const terminal=byId.get(message.key)?.terminal;
+  if(!names.length||!names.every(name=>terminal?.[name]?.state==='shown'))return '';
+  // Only API 87 gives a success time. Later versions record the last attempt.
+  const at=names.every(name=>terminal[name].api===87)&&clock(Math.max(...names.map(name=>terminal[name].ts_unix)));
+  return '<span class="mail-terminal" title="'+E((at?'The notice appeared at '+at.short+'. ':'')+
+    'This does not mean the Mail was read.')+'">Shown in terminal</span>';
+}
 
 /* ── peer Mail presentation helpers ─────────────────────────────────────
    Kept free of layout state so the delivery-state contract can be exercised
@@ -959,9 +1056,11 @@ phoneClose.title='Close ORRERY Mail';
 phoneClose.setAttribute('aria-label','Close ORRERY Mail');
 if(mailHead)mailHead.insertBefore(phoneClose,filterEl);
 function mailPhoneOpen(){return Boolean(mailRail&&mailRail.classList.contains('mail-phone-open'));}
+let phoneOpener=null;
 function setMailPhone(open,{focus=true}={}){
-  const next=Boolean(open&&peerEnabled()&&phoneMedia.matches);
+  const next=Boolean(open&&phoneMedia.matches);
   const wasOpen=mailPhoneOpen();
+  if(next&&!wasOpen)phoneOpener=document.activeElement;
   if(mailRail)mailRail.classList.toggle('mail-phone-open',next);
   document.body.classList.toggle('mail-phone-sheet',next);
   phoneLauncher.setAttribute('aria-expanded',String(next));
@@ -969,7 +1068,8 @@ function setMailPhone(open,{focus=true}={}){
   if(next!==wasOpen){
     document.dispatchEvent(new CustomEvent('oc:mail-phone-sheet',{detail:{open:next}}));
   }
-  if(focus)(next?phoneClose:phoneLauncher).focus({preventScroll:true});
+  if(focus)(next?phoneClose:phoneLauncher.hidden?phoneOpener:phoneLauncher)?.focus({preventScroll:true});
+  if(!next)phoneOpener=null;
   return next!==wasOpen;
 }
 function syncMailPhone(){
@@ -980,7 +1080,7 @@ function syncMailPhone(){
   const label='Open ORRERY Mail'+(count?' ('+count+' need attention)':'');
   phoneLauncher.title=label;
   phoneLauncher.setAttribute('aria-label',label);
-  if(!available&&mailPhoneOpen())setMailPhone(false,{focus:false});
+  if(!phoneMedia.matches&&mailPhoneOpen())setMailPhone(false,{focus:false});
 }
 phoneLauncher.addEventListener('click',()=>{
   if(setMailPhone(true)&&paneWindow)renderMail();
@@ -1014,18 +1114,24 @@ async function loadAgentMail(agent,limit=40){
   }
   await requestedAgents.get(key);
 }
-async function selectMailFilter(agent,{requireExisting=false}={}){
+async function selectMailFilter(agent,{requireExisting=false,openMail=false}={}){
   const request=++filterRequest,next=text(agent);
+  if(openMail){
+    waitingOnly=false;
+    setFilterOpen(false);
+    if(phoneMedia.matches&&!mailPhoneOpen())setMailPhone(true,{focus:false});
+  }
   const known=()=>[...byId.values()].some(m=>includesAgent(m,next));
   const missing=next&&!known();
   if(missing&&requireExisting)await loadAgentMail(next);
   if(request!==filterRequest||(requireExisting&&!known()))return false;
-  if(activeFilter!==next||activePair||activePairParties||activePeerParty||attentionOnly){
+  if(openMail||activeFilter!==next||activePair||activePairParties||activePeerParty||attentionOnly){
     activeFilter=next;
     activePair=null;
     activePairParties=null;
     activePeerParty=null;
     attentionOnly=false;
+    if(openMail&&listEl)listEl.scrollTop=0;
     renderMail({animate:true});
   }
   if(missing&&!requireExisting)await loadAgentMail(next);
@@ -1070,7 +1176,12 @@ function mountPortrait(slot,avatar,name){
     return;
   }
   slot.classList.remove('mail-peer-initials');
-  slot.replaceChildren(avatar.cloneNode(true));
+  // cloneNode drops handlers, and a detached card's errors never reach the list.
+  const clone=avatar.cloneNode(true);
+  for(const img of clone.querySelectorAll('img')){
+    img.onerror=()=>OC.handlePortraitError(img);
+  }
+  slot.replaceChildren(clone);
 }
 function configureRemoteMailButton(button,name,party){
   button.type='button';
@@ -1166,21 +1277,6 @@ function refreshPeerAvatars(){
       if(changed.has(name))mountPortrait(slot,peerAvatars.get(name),name);
     }
   }
-}
-for(const host of [mailEl,selectedGraph]){
-  host.addEventListener('error',event=>{
-    const img=event.target;
-    if(img?.closest?.('.mail-peer-avatar')&&img.tagName==='IMG'){
-      if(OC.handlePortraitError?.(img)){
-        event.stopPropagation();
-        return;
-      }
-      img.style.display='none';
-      img.hidden=true;
-      img.setAttribute('hidden','');
-      img.removeAttribute('src');
-    }
-  },true);
 }
 function paintGraph(){
   const route=selectedRoute();
@@ -1318,8 +1414,8 @@ function paintRow(row,assignment){
   row.assignment=assignment;
   const {request,replies}=assignment;
   const latest=latestReply(assignment),received=Boolean(replies.length),awaitsReply=expectsReply(assignment);
-  const direct=assignmentRoute(assignment).recipients,to=direct.length?direct:recipientNames(request);
-  const missing=OrreryMailDelivery.missing(request,to);
+  const direct=assignmentRoute(assignment).recipients;
+  const missing=undelivered(request,direct.length?direct:recipientNames(request));
   if(row.request.markup&&request===previous.request&&latest===latestReply(previous)&&
     received===Boolean(previous.replies.length)&&missing===row.missing&&
     sameItems(assignment.deliveries,previous.deliveries))return;
@@ -1342,8 +1438,7 @@ function paintRow(row,assignment){
   const title=action+'. '+state+(missing&&'. '+missing); // the button lies over the word
   if(row.request.title!==title)row.request.title=title;
   const parties=routePeople(request.sender,targets,true,request.senderParty);
-  const word=OrreryMailDelivery.word(request,{to,list:true});
-  const senderLine='<span class="mail-requester">'+parties+word+timeHtml(request.ts)+'</span>';
+  const senderLine='<span class="mail-requester">'+parties+timeHtml(request.ts)+'</span>'+undeliveredHtml(missing);
   const delivery=timeline?'<span class="mail-timeline-start">'+senderLine+
     (request.excerpt?'<span class="thread-excerpt">'+E(request.excerpt)+'</span>':'')+'</span>':senderLine;
   const status=peerDeliveryRow(peerStatusInfo(request),request);
@@ -1498,7 +1593,7 @@ function renderMail({animate=false,fresh=new Set()}={}){
     if(motion.matches)revealed.forEach(node=>node.classList.add('mail-arrival-still'));
     else OC.railRevealRows(revealed,listEl);
   }
-  if(drawer)OrreryMailDelivery.show(drawerBody,drawer.message||drawer.request||drawer.assignment.request);
+  if(drawer)paintDrawerTerminal();
   document.dispatchEvent(new CustomEvent('oc:mail-state',{detail:{
     filterActive:!filterSummary.hidden,filterOpen:!filterEl.hidden,timeline,
     peerEnabled:peerEnabled(),attentionOnly,attentionCount}}));
@@ -1512,7 +1607,9 @@ function ingest(list,{live=false}={}){
     mergeMessage(next);
   }
   renderMail({animate:fresh.size>0,fresh});
-  OrreryMailDelivery.listed();
+  // The record follows a Mail within seconds: ask now for the Mail before it, and once more on a later roster tick.
+  terminalCheckAt=Date.now()+10000;
+  void readTerminalDelivery();
 }
 function rebuildPeerParties(snapshot){
   peerAgentsCache=Array.isArray(snapshot&&snapshot.agents)
@@ -1564,7 +1661,7 @@ function syncPeerMail(snapshot=null){
     const hadPeerFilter=Boolean(activePeerParty||activePairParties||attentionOnly||
       (activeFilter&&peerNames.has(activeFilter)&&![...byId.values()].some(m=>!m.peer&&includesAgent(m,activeFilter))));
     const hadPeerState=Boolean(peerMessages.size||peerAgentsCache.length||hadPeerFilter||
-      hadPeerFilterMenu||confirmingPeers.size||peerActionNotices.size||mailPhoneOpen());
+      hadPeerFilterMenu||confirmingPeers.size||peerActionNotices.size);
     lastPeerSignature='';
     lastPeerLocalMachine='';
     lastPeerData=null;
@@ -1587,7 +1684,6 @@ function syncPeerMail(snapshot=null){
     attentionOnly=false;
     confirmingPeers.clear();
     peerActionNotices.clear();
-    if(mailPhoneOpen())setMailPhone(false,{focus:false});
     if(hadOpenFilter){
       renderFilterChoices();
       if(hadPeerState)setFilterOpen(false);
@@ -1862,6 +1958,13 @@ function drawerLinkSource(assignment,message=null){
   return threaded?linkMark('Linked by thread','thread','drawer-link-source'):'';
 }
 
+// Kept out of the body's markup, so a word that comes later does not draw the text again.
+function paintDrawerTerminal(){
+  const {message,request,assignment}=drawer,shown=message||request||assignment.request,names=recipientNames(shown);
+  drawerBody.querySelector('.mail-terminal')?.remove();
+  drawerBody.querySelector('.drawer-route')?.insertAdjacentHTML('afterend',
+    undeliveredHtml(undelivered(shown,names))||shownHtml(shown,names));
+}
 function renderDrawer({initial=false}={}){
   const state=drawer;
   if(!state)return;
@@ -1879,7 +1982,8 @@ function renderDrawer({initial=false}={}){
     (state.failed?'<p class="drawer-empty" role="status">Could not load the full message. Reopen it to retry.</p>':'');
   const previousBody=paintedBody;
   paintPeerMarkup(drawerBody,body);
-  OrreryMailDelivery.show(drawerBody,shown,{opened:initial});
+  paintDrawerTerminal();
+  if(initial)void readTerminalDelivery([shown]);
   renderDrawerBody(shown);
   if(previousBody!==paintedBody)cancelPathPreview();
   drawerChain.hidden=Boolean(message||!entries.length);
@@ -2188,6 +2292,10 @@ document.addEventListener('oc:agents',event=>{
   }
   if(peerEnabled())syncPeerMail();
   refreshMailPeople();
+  if(terminalCheckAt&&Date.now()>=terminalCheckAt&&!document.hidden){
+    terminalCheckAt=0;
+    void readTerminalDelivery();
+  }
 });
 document.addEventListener('oc:prefs-changed',event=>{
   refreshMailPeople();
@@ -2199,7 +2307,7 @@ document.addEventListener('oc:filter-agent',event=>{
   const party=event.detail?.party;
   if(party&&peerEnabled()&&openPeerMail(party))return;
   clearedAgent='';
-  selectMailFilter(event.detail?.agent);
+  selectMailFilter(event.detail?.agent,{openMail:event.detail?.openMail===true});
 });
 document.addEventListener('oc:peer-open-mail',event=>{openPeerMail(event.detail?.party);});
 document.addEventListener('oc:peer-compose-mail',()=>{if(mailPhoneOpen())setMailPhone(false,{focus:false});});
@@ -2248,6 +2356,10 @@ document.addEventListener('oc:focus-agent',event=>{
   const name=event.detail?.name;
   // A pane can finish attaching after its roster selection was cleared.
   if(activePair||activePairParties||name===clearedAgent)return;
+  if(activePeerParty){
+    const party=peerPartyByKey(activePeerParty.key)||activePeerParty.party;
+    if(party&&partyMatchesQualifiedName(party.name?party:{...party,name:activePeerParty.name},name))return;
+  }
   clearedAgent='';
   selectMailFilter(name,{requireExisting:true});
 });
@@ -2270,11 +2382,6 @@ window.OrreryMail=Object.freeze({
   toggleGraph,
 });
 paintGraph();
-OrreryMailDelivery.attach({messages:()=>byId.values(),chronological,repaint(keys){
-  for(const key of keys)if(byId.has(key))byId.set(key,{...byId.get(key)}); // a new object paints its row again
-  renderMail();
-  if(drawer)renderDrawer();
-}});
 ingest(OC.mailBacklog());
 syncPeerMail();
 fetchJson('/telemetry/mail/recent?limit=40').then(data=>{

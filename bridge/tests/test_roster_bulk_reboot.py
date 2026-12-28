@@ -4,17 +4,14 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler
-from urllib.parse import urlsplit
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from asset_server import AssetServer
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -97,7 +94,12 @@ def roster(request, monkeypatch):
                     rows = history if state['finished_shell_present'] else [
                         row for row in history if row['name'] != STOPPED['name']
                     ]
-                    self.answer({'agents': [*live, *rows]})
+                    asked = parse_qs(path.query).get('name')
+                    state.setdefault('reads', []).append(asked[0] if asked else 'everyone')
+                    if asked and state.get('one_agent_fails'):
+                        self.answer({'error': 'dashboard slow'}, 502)
+                        return
+                    self.answer({'agents': [row for row in [*live, *rows] if not asked or row['name'] == asked[0]]})
                     return
                 status, rows = state['checks'].pop(0) if state['checks'] else (200, live)
                 state['trace'].append(('roster', status, [row['category'] for row in rows]))
@@ -139,7 +141,7 @@ def roster(request, monkeypatch):
                 nonlocal exited
                 if path == '/api/version':
                     return {'api': state['api']}
-                if path == '/api/agents':
+                if path == '/api/agents?name=' + body['session']:
                     if not body['expected']['running'] and not exited:
                         overrides = state.get('history_view_overrides', {})
                         return {'agents': live + [{**row, **overrides.get(row['name'], {})} for row in history]}
@@ -161,7 +163,7 @@ def roster(request, monkeypatch):
                                  api=body['api'], desktop_expected=body['expected']))
             self.answer(result, 200 if result['ok'] else 409)
 
-    server = AssetServer(('127.0.0.1', 0), Handler)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     request = urllib.request.Request(cdp + '/json/new?about:blank', method='PUT')
@@ -198,7 +200,7 @@ def roster(request, monkeypatch):
         # Keep the incidental roster poll out of the trace. Reboot's reads carry an abort signal.
         js("""const fixtureFetch=window.fetch;
             window.fetch=(url,options)=>{
-                if(url==='/telemetry/agents?scope=live'&&!options?.signal)return new Promise(()=>{});
+                if(url==='/telemetry/agents?scope=live'&&!options?.signal&&!window.fixturePollsAnswer)return new Promise(()=>{});
                 if(url==='/telemetry/agents'&&options?.signal&&permissionChangeBusy){
                     options={...options,headers:{'X-Fixture-Stop-Check':'1'}};
                 }
@@ -343,7 +345,7 @@ def test_a_timeout_and_resume_failure_each_get_a_line_and_do_not_stop_the_queue(
     assert state['trace'][1:] == [jump('QuartzFixture')]
     assert js("toastEl.textContent").splitlines() == [
         'Reboot · 0 succeeded · 2 failed',
-        'CopperFixture: The roster did not confirm that the session stopped',
+        'CopperFixture: Exit was sent, but the stop could not be confirmed. The agent may already be stopped. If it is, use Resume to continue.',
         'QuartzFixture: Resume unavailable Check session history',
     ]
 
@@ -535,7 +537,7 @@ def test_permission_exit_timeout_displays_progress_and_never_resumes(roster):
     js('permissionApply.click()')
     wait("permissionChangeBusy&&pendingAgentAction('CopperFixture')==='Restarting'")
     assert js('rosterBulkReboot.disabled')
-    wait("toastEl.textContent.includes('the roster did not confirm')")
+    wait("toastEl.textContent.includes('the stop could not be confirmed')")
     assert not js('permissionChangeBusy')
     assert all(entry[0] == 'roster' for entry in state['trace'][2:])
 
@@ -796,8 +798,7 @@ def test_permission_restart_reattaches_the_open_tab_to_the_new_pane(roster, clos
 
 def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(roster):
     js, wait, state = roster
-    reason = 'An unsent input is still present. Save or clear it manually, then try Exit again.'
-    state['failures'][('/api/exit', 'IndigoFixture')] = reason
+    state['failures'][('/api/exit', 'IndigoFixture')] = 'Exit was refused'
     js("""
       socket=null;clearTimeout(reconnectTimer);
       send=()=>true;
@@ -805,45 +806,27 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
       handle({type:'reset',session:'CopperFixture',incarnation:'old',panes:[
        {paneId:'%141',width:80,height:24,currentCommand:'codex',active:true}]});
       setActive('%141');
-      const exitFetch=window.fetch, exitGates=new Map(), exitRequests=[];
-      Object.assign(currentAgentNamed('CopperFixture'),{
-        session_action_revision:'a'.repeat(64),mail_instance_id:'3f2b8c1a-9d4e-4b7a-8c5f-2a6d9e0b1c7d',mail_agent_id:17,
-      });
+      const exitFetch=window.fetch;
       window.fetch=async (url,opts)=>{
         if(url==='/api/exit'){
-          const body=JSON.parse(opts.body);
-          exitRequests.push({body,prefer:opts.headers.Prefer});
-          await new Promise(resolve=>exitGates.set(body.session,resolve));
+          const target=JSON.parse(opts.body).session;
+          if(target==='CopperFixture')await new Promise(resolve=>{window.allowBulkExit=resolve;});
+          if(target==='IndigoFixture')await new Promise(resolve=>{window.allowRefusedExit=resolve;});
         }
         return exitFetch(url,opts);
       };
       tiles.get('CopperFixture').click();tiles.get('IndigoFixture').click();rosterBulkExit.click();
     """)
     assert js("pendingAgentExits.size") == 0
-    assert js("exitRequests.length") == 0
     js("rosterBulkExit.click()")
-    wait("exitGates.size===2")
+    wait("typeof allowBulkExit==='function'&&typeof allowRefusedExit==='function'")
     assert js("Array.from(pendingAgentExits.keys())") == ['CopperFixture', 'IndigoFixture']
     assert js("stageEl.querySelector('.terminal-action-notice').ariaLabel") == 'Exiting CopperFixture…'
     assert js("tiles.get('IndigoFixture').querySelector('.cname.terminal-action-wave').textContent") == 'Exiting IndigoFixture…'
-    assert js("exitRequests") == [
-        {'body': {'session': 'CopperFixture', 'expected_start': 'a' * 64,
-                  'mail_instance_id': MAIL_INSTANCE, 'mail_agent_id': 17}, 'prefer': 'respond-async'},
-        {'body': {'session': 'IndigoFixture'}, 'prefer': 'respond-async'},
-    ]
-    js("exitGates.get('IndigoFixture')()")
-    wait("!pendingAgentExits.has('IndigoFixture')")
-    assert not js("Boolean(document.getElementById('bulkExitResults')?.open)")
-    js("exitGates.get('CopperFixture')()")
-    wait("!rosterSelectMode")
-    assert js("Boolean(document.getElementById('bulkExitResults')?.open)")
-    assert js("Array.from(document.querySelectorAll('#bulkExitResultsList li strong'), e=>e.textContent)") == [
-        'CopperFixture', 'IndigoFixture']
-    assert js("Array.from(document.querySelectorAll('#bulkExitResultsList li .bulk-exit-result-head span'), e=>e.textContent)") == [
-        'Accepted · awaiting roster', 'Exit not confirmed']
-    assert js("document.querySelector('#bulkExitResultsList li p').textContent") == reason
+    js("allowRefusedExit();allowBulkExit()")
+    wait("toastEl.textContent.includes('Exit was refused')")
     assert js("Array.from(pendingAgentExits.keys())") == ['CopperFixture']
-    assert js("!tiles.get('IndigoFixture').querySelector('.terminal-action-wave')&&!rosterSelectMode")
+    assert js("!tiles.get('IndigoFixture').querySelector('.terminal-action-wave')")
     js("""
       const rosterFetch=window.fetch;
       window.fetch=(url,opts)=>url==='/telemetry/agents?scope=live'?
@@ -853,126 +836,6 @@ def test_confirmed_bulk_exit_marks_each_agent_until_disappearance_or_failure(ros
     """)
     wait("!tiles.has('CopperFixture')")
     assert js("pendingAgentExits.size===0&&!stageEl.querySelector('.terminal-action-notice')")
-    assert js("document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent") == 'Exited'
-    js("window.exitResultJump=null;jumpToAgent=name=>{window.exitResultJump=name};document.querySelector('#bulkExitResultsList li button').click()")
-    assert js("window.exitResultJump") == 'IndigoFixture'
-    assert not js("Boolean(document.getElementById('bulkExitResults')?.open)")
-    js("document.getElementById('rosterExitResultsBtn').click()")
-    assert js("document.getElementById('bulkExitResults').open")
-    assert js("document.querySelector('#bulkExitResultsList li p').textContent") == reason
-    js("""
-      const previousLookup=currentAgentNamed;
-      const replacement={...previousLookup('IndigoFixture'),created:999999};
-      currentAgentNamed=name=>name==='IndigoFixture'?replacement:previousLookup(name);
-      window.exitResultJump=null;
-      document.querySelector('#bulkExitResultsList li button').click();
-    """)
-    assert js("window.exitResultJump") is None
-    assert js("document.getElementById('bulkExitResults').open")
-    assert 'The selected session changed' in js("toastEl.textContent")
-
-
-def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not installed")
-    html = (ROOT / "bridge" / "cockpit.html").read_text(encoding="utf-8")
-
-    def section(start):
-        index = html.index(start)
-        return html[index:html.index("\n}", index) + 2]
-
-    functions = "\n".join(section(name) for name in (
-        "function showBulkExitResults(", "async function exitPeerAgent(", "async function runBulkExit(",
-    ))
-    fixture = r'''
-      class Element {
-        constructor(tag){this.tag=tag;this.children=[];}
-        append(...children){this.children.push(...children);}
-        replaceChildren(){this.children=[];}
-        addEventListener(name,callback){this[name]=callback;}
-        showModal(){this.open=true;}
-        close(){this.open=false;}
-      }
-      const ids=['bulkExitResults','bulkExitResultsList','bulkExitResultsSummary','rosterExitResultsBtn'];
-      const dom=Object.fromEntries(ids.map(id=>[id,new Element(id)]));
-      const document={createElement:tag=>new Element(tag),getElementById:id=>dom[id]};
-      const peer=id=>({name:'Fixture',machine_slug:id,party_key:'v1:'+id+':2'});
-      const stopped=peer('node-a'), refused=peer('node-b');
-      const bulkSelectedAgents=new Set(), remoteTabs=new Map(), posts=[];
-      const bulkSelectedPeers=new Map([stopped,refused].map(p=>[p.party_key,p]));
-      let bulkActionBusy=null,permissionChangeBusy=false,confirmed=false,opened=null;
-      const OrreryDemo={mask:value=>value},toastEl={classList:{add(){}}};
-      const isBulkPeerExitEligible=()=>true,confirmBulkAction=()=>confirmed;
-      const clearBulkActionArm=()=>{},updateRosterBulkUI=()=>{},setRosterSelectMode=()=>{};
-      const beginBackendOperation=async()=>()=>{},syncPeerAgentsRoster=()=>{},showToast=()=>{};
-      const remoteTabForParty=p=>({name:p.name,machine:p.machine_slug,key:p.party_key});
-      const acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'fixture'});
-      const reason='Approval is waiting.';
-      async function postPeerSession(machine,{action,ticket}){
-        posts.push([machine,action]);
-        if(action==='view')return {can_exit:true,ticket:machine};
-        if(action!=='exit'||ticket!==machine)throw Error('Unexpected fixture action');
-        return machine===stopped.machine_slug ? {ok:true,stopped:true} : {ok:true,stopped:false,error:reason};
-      }
-      const openRemoteAgentTab=p=>{opened=p.party_key;};
-    '''
-    exercise = r'''
-      (async()=>{
-        await runBulkExit();
-        const beforeConfirmation=posts.length;
-        confirmed=true;
-        await runBulkExit();
-        const rows=dom.bulkExitResultsList.children;
-        const wasOpen=dom.bulkExitResults.open;
-        const visible=rows.map(row=>row.children.flatMap(el=>
-          el.children.length ? el.children.map(child=>child.textContent) : [el.textContent]));
-        rows[1].children.find(el=>el.tag==='button').click({});
-        console.log(JSON.stringify({beforeConfirmation,posts,visible,wasOpen,opened}));
-      })().catch(error=>{console.error(error);process.exitCode=1;});
-    '''
-    result = subprocess.run([node, "-e", fixture + "\n" + functions + "\n" + exercise],
-                            capture_output=True, text=True, timeout=15)
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "beforeConfirmation": 0,
-        "posts": [["node-a", "view"], ["node-a", "exit"], ["node-b", "view"], ["node-b", "exit"]],
-        "visible": [["Fixture@node-a", "Stopped"],
-                    ["Fixture@node-b", "Exit not confirmed", "Approval is waiting.", "Open terminal"]],
-        "wasOpen": True,
-        "opened": "v1:node-b:2",
-    }
-
-
-def test_bulk_exit_does_not_request_a_replacement_session_during_backend_wait(roster):
-    js, wait, _ = roster
-    js("""
-      const originalLookup=currentAgentNamed;
-      window.selectedExitRow={...originalLookup('CopperFixture'),
-        session_action_revision:'a'.repeat(64),mail_agent_id:17,
-        mail_instance_id:'3f2b8c1a-9d4e-4b7a-8c5f-2a6d9e0b1c7d'};
-      currentAgentNamed=name=>name==='CopperFixture'?window.selectedExitRow:originalLookup(name);
-      beginBackendOperation=()=>new Promise(resolve=>{window.allowBulkExit=()=>resolve(()=>{});});
-      window.exitRequests=[];
-      const fallbackExitFetch=window.fetch;
-      window.fetch=(url,options)=>{
-        if(url!=='/api/exit')return fallbackExitFetch(url,options);
-        exitRequests.push(JSON.parse(options.body));
-        return Promise.resolve(Response.json({ok:false,error:'Mock refusal'}, {status:409}));
-      };
-      tiles.get('CopperFixture').click();rosterBulkExit.click();rosterBulkExit.click();
-    """)
-    wait("typeof allowBulkExit==='function'")
-    js("""
-      window.selectedExitRow={...window.selectedExitRow,
-        session_action_revision:'b'.repeat(64),mail_agent_id:18};
-      allowBulkExit();
-    """)
-    wait("document.getElementById('bulkExitResults').open")
-    assert js("exitRequests") == []
-    assert js("pendingAgentExits.size") == 0
-    assert js("document.querySelector('#bulkExitResultsList li .bulk-exit-result-head span').textContent") == 'Exit not confirmed'
-    assert 'The selected session changed' in js("document.querySelector('#bulkExitResultsList li p').textContent")
 
 
 @pytest.mark.parametrize("completion", ['timeout', 'replacement'])
@@ -1049,6 +912,7 @@ def test_bulk_exit_keeps_both_dust_sources_until_the_finished_shell_disappears(r
       setMiniViewMode('orrery');
       const nextFrame=window.requestAnimationFrame;
       window.requestAnimationFrame=callback=>callback.name==='animateDust'?0:nextFrame(callback);
+      window.fixturePollsAnswer=true;
       tiles.get('QuartzFixture').click();rosterBulkExit.click();rosterBulkExit.click();
     """)
     wait("!rosterSelectMode&&pendingAgentExits.get('QuartzFixture')?.accepted")
@@ -1057,7 +921,14 @@ def test_bulk_exit_keeps_both_dust_sources_until_the_finished_shell_disappears(r
       !!document.querySelector('#orrery [data-agent=QuartzFixture]')&&!document.querySelector('canvas.exit-dust')""")
 
     state['finished_shell_present'] = False
+    state['one_agent_fails'] = True  # No answer is not a closed terminal.
     js('pollAgents()')
+    assert js("pendingAgentExits.has('QuartzFixture')&&tiles.has('QuartzFixture')")
+
+    state['one_agent_fails'] = False
+    state['reads'].clear()
+    js('pollAgents()')
+    assert set(state['reads']) == {'QuartzFixture'}
     assert js("""!pendingAgentExits.has('QuartzFixture')&&!tiles.has('QuartzFixture')&&
       !document.querySelector('#orrery [data-agent=QuartzFixture]')""")
     assert js("""[...document.querySelectorAll('canvas.exit-dust')].map(

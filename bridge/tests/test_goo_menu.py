@@ -312,26 +312,8 @@ def _shape(evaluate):
     })()""")
 
 
-def _wait_for_droplet_style_transition(evaluate):
-    # Flush style after pseudo-state changes and await actual transitions.
-    assert evaluate("""new Promise(resolve=>{
-      const b=document.querySelector('#gooUI .goo-bubble');
-      void getComputedStyle(b).boxShadow;
-      const start=performance.now();let idleFrames=0;
-      function sample(now){
-        void getComputedStyle(b).boxShadow;
-        const active=b.getAnimations().some(a=>
-          a.transitionProperty==='box-shadow'&&a.playState!=='finished');
-        idleFrames=active?0:idleFrames+1;
-        if(idleFrames>=2)resolve(true);
-        else if(now-start>=6000)resolve(false);
-        else requestAnimationFrame(sample);
-      }requestAnimationFrame(sample);
-    })""")
-
-
-def test_droplets_are_circles_without_the_button_frame(tour_browser):
-    """#345's shared key surface must not paint a square frame over a droplet."""
+def test_bubbles_are_circles_with_a_visible_focus_ring(tour_browser):
+    """The standalone circles keep their geometry and keyboard focus ring."""
     client, evaluate = tour_browser
     evaluate("OrreryGoo.open()")
     assert wait(evaluate, "!document.getElementById('gooUI').getAnimations({subtree:true}).length")
@@ -348,7 +330,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
                        selector='#gooUI .goo-bubble')['nodeId']
     try:
         client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=['hover'])
-        _wait_for_droplet_style_transition(evaluate)
+        time.sleep(.2)
         hover = _shape(evaluate)
         assert hover['radius'] == base['radius']
         assert hover['border'] == ['0px'] * 4
@@ -356,7 +338,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
 
         client.call('CSS.forcePseudoState', nodeId=node,
                     forcedPseudoClasses=['hover', 'focus', 'focus-visible'])
-        _wait_for_droplet_style_transition(evaluate)
+        time.sleep(.2)
         focus = _shape(evaluate)
         assert focus['radius'] == base['radius']
         assert focus['border'] == ['0px'] * 4
@@ -367,7 +349,7 @@ def test_droplets_are_circles_without_the_button_frame(tour_browser):
         client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=[])
     evaluate("""(()=>{const b=document.querySelector('#gooUI .goo-bubble');
       b.classList.add('is-on');b.setAttribute('aria-checked','true');})()""")
-    _wait_for_droplet_style_transition(evaluate)
+    time.sleep(.2)
     checked = _shape(evaluate)
     assert checked['radius'] == base['radius']
     assert checked['border'] == ['0px'] * 4
@@ -688,3 +670,65 @@ def test_real_mouse_graph_input_does_not_close_the_zoom_row(tour_browser):
         client.call('Input.dispatchKeyEvent', type='keyUp', key='Tab', code='Tab',
                     windowsVirtualKeyCode=9)
     assert wait(evaluate, "!OrreryGoo.isOpen()")
+
+
+def _wait_for_droplet_style_transition(evaluate):
+    # Flush style after pseudo-state changes and await actual transitions.
+    assert evaluate("""new Promise(resolve=>{
+      const b=document.querySelector('#gooUI .goo-bubble');
+      void getComputedStyle(b).boxShadow;
+      const start=performance.now();let idleFrames=0;
+      function sample(now){
+        void getComputedStyle(b).boxShadow;
+        const active=b.getAnimations().some(a=>
+          a.transitionProperty==='box-shadow'&&a.playState!=='finished');
+        idleFrames=active?0:idleFrames+1;
+        if(idleFrames>=2)resolve(true);
+        else if(now-start>=6000)resolve(false);
+        else requestAnimationFrame(sample);
+      }requestAnimationFrame(sample);
+    })""")
+
+
+def test_droplets_are_circles_without_the_button_frame(tour_browser):
+    """#345's shared key surface must not paint a square frame over a droplet."""
+    client, evaluate = tour_browser
+    evaluate("OrreryGoo.open()")
+    assert wait(evaluate, "!document.getElementById('gooUI').getAnimations({subtree:true}).length")
+    base = _shape(evaluate)
+    assert base['w'] == base['h'] == 38
+    assert base['radius'] == '50%'
+    assert base['border'] == ['0px'] * 4
+    assert base['shadow'] != 'none'
+
+    client.call('DOM.enable')
+    client.call('CSS.enable')
+    root = client.call('DOM.getDocument')['root']['nodeId']
+    node = client.call('DOM.querySelector', nodeId=root,
+                       selector='#gooUI .goo-bubble')['nodeId']
+    try:
+        client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=['hover'])
+        _wait_for_droplet_style_transition(evaluate)
+        hover = _shape(evaluate)
+        assert hover['radius'] == base['radius']
+        assert hover['border'] == ['0px'] * 4
+        assert 'inset' in hover['shadow']
+
+        client.call('CSS.forcePseudoState', nodeId=node,
+                    forcedPseudoClasses=['hover', 'focus', 'focus-visible'])
+        _wait_for_droplet_style_transition(evaluate)
+        focus = _shape(evaluate)
+        assert focus['radius'] == base['radius']
+        assert focus['border'] == ['0px'] * 4
+        assert focus['shadow'] != 'none'
+        spread = float(focus['shadow'].rsplit(' ', 1)[-1].removesuffix('px'))
+        assert spread == pytest.approx(2, abs=.05)
+    finally:
+        client.call('CSS.forcePseudoState', nodeId=node, forcedPseudoClasses=[])
+    evaluate("""(()=>{const b=document.querySelector('#gooUI .goo-bubble');
+      b.classList.add('is-on');b.setAttribute('aria-checked','true');})()""")
+    _wait_for_droplet_style_transition(evaluate)
+    checked = _shape(evaluate)
+    assert checked['radius'] == base['radius']
+    assert checked['border'] == ['0px'] * 4
+    assert checked['shadow'] == base['shadow']

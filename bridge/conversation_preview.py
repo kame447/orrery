@@ -16,6 +16,7 @@ import secrets
 import shlex
 import stat
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -25,7 +26,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
+import office_preview
+import workbook
 from conversation_artifacts import SHOW_FILES, completed_show_files, extract_artifacts, result_error
 from conversation_document_media import (
     MARKDOWN_EXT, MEDIA_EXT, MEDIA_MIME, VaultFileIndex, attachment_directory, document_scope, media_header_matches, note_links_to, open_directory, target_path, wiki_candidates,
@@ -39,6 +42,7 @@ import conversation_step_detail as step_detail
 from terminal_display import terminal_display
 from mobile_attachment_store import ATTACHMENT_NAME, DIRECTORIES, FILE_SUFFIX, attachment_label, valid_extension
 
+PDF_FILES = {'.pdf'} | office_preview.EXT
 MAX_RECORD=1024*1024
 MAX_TEXT=128*1024
 MAX_HTML=8*1024*1024
@@ -51,9 +55,16 @@ MAX_IMAGE_PIXELS=16_000_000
 MAX_IMAGE=8*1024*1024
 MAX_GIF_FRAMES=300
 MAX_GIF_PIXELS=64_000_000
+# Decoding costs far less than scaling and encoding. Longer GIFs skip frames.
+MAX_GIF_DECODE_PIXELS=256_000_000
 VIDEO_EXT={ext for ext,mime in MEDIA_MIME.items() if mime.startswith('video/')}
-READER_MEDIA=IMAGE_EXT | VIDEO_EXT
+MESH_EXT={'.stl','.obj','.step','.stp'}
+READER_FILES=VIDEO_EXT | MESH_EXT
+READER_MEDIA=IMAGE_EXT | READER_FILES
+MAX_MESH=80*1024*1024
 MAX_VIDEO=512*1024*1024
+# Matches the 16 MiB peer-relay response limit and bounds phone memory/data.
+MAX_PDF=16*1024*1024
 # The phone relay independently checks these bounds on the PNG it publishes.
 MOBILE_IMAGE_BYTES=4*1024*1024
 MOBILE_IMAGE_PIXELS=8_000_000
@@ -62,12 +73,15 @@ TEXT_EXT=MARKDOWN_EXT | {'.txt','.py','.js','.mjs','.cjs','.ts','.tsx','.jsx','.
           '.rs','.go','.c','.h','.cpp','.hpp','.java','.kt','.sql','.diff','.patch','.log','.rst'}
 RASTER_FORMATS=('PNG','JPEG','GIF','WEBP')
 COMPOSER_ATTACHMENT=re.compile(rf'@?(\./\.orrery-input-(?:images|files)/[a-f0-9]{{32}}(?:\.{FILE_SUFFIX})?)\Z')
+DOCUMENT_NOTES=re.compile(r'Read the attached document review notes and follow each instruction in order: '
+                          r'@?(\./\.orrery-input-files/[a-f0-9]{32}\.txt)\s*')
+PIN_FILE=re.compile(r"Document notes: \[file: '\./\.orrery-input-files/[a-f0-9]{32}\.txt'\](?= |$)")
 PHONE_ATTACHMENT=re.compile(r"(?:\A| )\[(image|file): ('(?:[^']|'\\'')*')\]\Z")
 
 
 def location_of(path):
-    """Tells two PDFs apart by where they are, on which machine, without naming the path."""
-    if path.suffix.lower()!='.pdf':return {}
+    """Tell documents apart by where they are, on which machine, without naming the path."""
+    if path.suffix.lower() not in PDF_FILES | {'.html'}:return {}
     return dict(location=hashlib.sha256(f'{platform.node()}\0{path}'.encode('utf-8','surrogateescape')).hexdigest())
 
 
@@ -146,11 +160,20 @@ def resolve_clicked_path(value):
 def clicked_path(value, store=None, *, row=None, mobile=False):
     """Explicit local path click, independent of record grants."""
     original,path=resolve_clicked_path(value)
+    # The page opens the same PDF among those shown in the conversation. This reads and grants nothing.
+    if path.suffix.lower() in PDF_FILES and not mobile:return dict(kind='pdf',label=path.name[:160],**location_of(path))
     try:
+        if mobile and store is not None and path.suffix.lower() in MEDIA_MIME:
+            if original.suffix.lower()!=path.suffix.lower() and original.suffix.lower() not in MEDIA_MIME:
+                raise PreviewUnavailable('preview_type_denied')
+            origin=PhonePathOrigin(binding(row),path,None) if row is not None else None
+            result=store.grant_media(path,origin=origin,mobile=True)
+            if original.resolve(strict=True)!=path:raise PreviewUnavailable('preview_changed')
+            return result
         result=(store or ReferenceStore()).read_file(path,mobile=mobile)
         if original.resolve(strict=True)!=path:raise PreviewUnavailable('preview_changed')
         result.pop('notice',None)
-        if store and path.suffix.lower() in MARKDOWN_EXT:
+        if store and path.suffix.lower() in MARKDOWN_EXT | IMAGE_EXT:
             try:
                 # An explicit file preview may follow a symlink. Derive a
                 # document scope only from the file itself, never its alias.
@@ -158,8 +181,11 @@ def clicked_path(value, store=None, *, row=None, mobile=False):
                     if row is not None:
                         _,vault=document_scope(path)
                         if vault is None:return result
+                        if path.suffix.lower() in IMAGE_EXT:return dict(result,document_path=str(path))
                         origin=PhonePathOrigin(binding(row),path,vault)
                         return store.document_preview(path,result,origin=origin,boundary=vault)
+                    if path.suffix.lower() in IMAGE_EXT:
+                        return result if mobile else dict(result,document_path=str(path))
                     return store.document_preview(path,result)
             except PreviewUnavailable:
                 pass
@@ -174,7 +200,7 @@ class PreviewUnavailable(ValueError): pass
 
 def reader_targets(event):
     # Keep the existing image budget independent of the video chip budget.
-    return markdown_image_targets(event)+markdown_image_targets(event,extensions=VIDEO_EXT)
+    return markdown_image_targets(event)+markdown_image_targets(event,extensions=READER_FILES)
 
 
 def gif_frame_count(data,max_pixels):
@@ -214,7 +240,7 @@ def gif_frame_count(data,max_pixels):
             count+=1
             has_delay=has_delay or delay>0
             delay=0
-            if count>MAX_GIF_FRAMES or (count>1 and count*area>MAX_GIF_PIXELS):
+            if count>MAX_GIF_FRAMES or (count>1 and (area>MAX_GIF_PIXELS//2 or count*area>MAX_GIF_DECODE_PIXELS)):
                 raise PreviewUnavailable('preview_too_large')
             pos+=9+palette_size(packed)
             if pos>=len(data) or not 2<=data[pos]<=8:raise PreviewUnavailable(invalid)
@@ -376,20 +402,63 @@ def stored_attachment(path, cwd):
         return None
 
 
+def pin_document(body,attachments):
+    """Only the single-line formatPins packet. A file with the same name is still a normal attachment."""
+    # quoteField escapes every bar. Check a complete, numbered sequence before hiding the file.
+    fields=iter(body.split(' | '))
+    names={Path(item['path']).name for item in attachments}
+    decoder=json.JSONDecoder()
+    def read(label,*,files=False):
+        nonlocal field
+        if field is None or not field.startswith(label):return False
+        value=field[len(label):]
+        if '|' in value:raise ValueError
+        start=0
+        while True:
+            if not value.startswith('"',start):raise ValueError
+            name,end=decoder.raw_decode(value,start)
+            if not name.strip():raise ValueError
+            if files and not any(name.endswith(' ('+ref+')') for ref in names):raise ValueError
+            if end==len(value):break
+            if not files or not value.startswith(', ',end):raise ValueError
+            start=end+2
+        field=next(fields,None)
+        return True
+    field=next(fields)
+    try:
+        read('Overall: ')
+        read('Overall attachments: ',files=True)
+        for number in range(1,257):
+            if not read(f'Note {number}: File: '):return False
+            read('Heading: ')
+            if not read('Quote: '):return False
+            read('Around: ')
+            read('Instruction: ')
+            read('Attachments: ',files=True)
+            if field is None:return True
+    except ValueError:
+        return False
+    return False
+
+
 def attachment_trailer(text,cwd,uploads=None):
     """Validate only the suffix emitted by the desktop or phone composer."""
     if cwd is None and not uploads:return text,[]
+    def relative_attachment(value):
+        # Both desktop spellings share the same exact store-relative grammar.
+        # A verified upload belongs to this agent even after a directory change.
+        key=value.removeprefix('./')
+        uploaded=(uploads or {}).get(key)
+        if uploaded is not None:
+            return stored_attachment(uploaded,uploaded.parent.parent)
+        return stored_attachment(cwd/key,cwd) if cwd is not None else None
+
     parts=text.rstrip().rsplit('\n\n',1)
     lines=parts[-1].splitlines()
     if 0<len(lines)<=8 and all(COMPOSER_ATTACHMENT.fullmatch(line) for line in lines):
         displayed=[];attachments=[]
         for line in lines:
-            value=COMPOSER_ATTACHMENT.fullmatch(line)[1].removeprefix('./')
-            uploaded=(uploads or {}).get(value)
-            if uploaded is not None:
-                attachment=stored_attachment(uploaded,uploaded.parent.parent)
-            else:
-                attachment=stored_attachment(cwd/value,cwd) if cwd is not None else None
+            attachment=relative_attachment(COMPOSER_ATTACHMENT.fullmatch(line)[1])
             if attachment:attachments.append(attachment)
             else:displayed.append(line)
         caption='\n\n'.join([*parts[:-1],*(['\n'.join(displayed)] if displayed else [])]) if attachments else text
@@ -401,10 +470,30 @@ def attachment_trailer(text,cwd,uploads=None):
         try:paths=shlex.split(marker[2])
         except ValueError:break
         if len(paths)!=1:break
-        attachment=stored_attachment(Path(paths[0]),cwd)
+        value=paths[0]
+        if value.startswith('./') and COMPOSER_ATTACHMENT.fullmatch(value):
+            attachment=relative_attachment(value)
+        elif Path(value).is_absolute():
+            attachment=stored_attachment(Path(value),cwd)
+        else:break
         if not attachment or attachment['kind']!=marker[1]:break
         attachments.append(attachment);remaining=remaining[:marker.start()]
+    # Never project the last eight crops into the first eight slots.
+    if len(attachments)==8 and PHONE_ATTACHMENT.search(remaining):return text,[]
     return (remaining,attachments[::-1]) if attachments else (text,[])
+
+
+def halve_frames(frames, durations):
+    """Drop every other frame and keep the length of the animation."""
+    return frames[::2],[min(65535,sum(durations[at:at+2])) for at in range(0,len(durations),2)]
+
+
+def shared_palette(frames):
+    """One palette for the whole animation: a quarter of the RGBA bytes."""
+    sheet=Image.new('RGB',(160,100*len(frames)))
+    for at,frame in enumerate(frames):sheet.paste(frame.resize((160,100),Image.Resampling.NEAREST),(0,100*at))
+    palette=sheet.quantize(256)
+    return [frame.convert('RGB').quantize(palette=palette,dither=Image.Dither.NONE) for frame in frames]
 
 
 def resize_to_pixels(image, limit):
@@ -418,16 +507,16 @@ def resize_to_pixels(image, limit):
 
 @dataclass(frozen=True)
 class PhonePathOrigin:
-    """An explicit click has no transcript record. Recheck its binding and vault."""
+    """An explicit click has no transcript record. Recheck its binding and optional vault."""
     owner: tuple
     path: Path
-    vault: Path
+    vault: Path | None = None
 
     def verify(self,row):
         if row is None or binding(row)!=self.owner:
             raise PreviewUnavailable('reference_expired')
         with open_file(self.path):
-            if document_scope(self.path)[1]!=self.vault:
+            if self.vault is not None and document_scope(self.path)[1]!=self.vault:
                 raise PreviewUnavailable('reference_expired')
 
 
@@ -477,10 +566,18 @@ def claude_show_files_succeeded(stream, event_id):
     return False
 
 
-def recorded_show_files_pdf_call(stream, item, event_id):
-    """A verified completion or a direct, recorded AGY request. Neither grants a new root."""
+def recorded_show_files_pdf_call(stream, item, event_id, result_id=None, records=None):
+    """A verified completion or a direct AGY request. No sibling paths are granted."""
     if getattr(stream,'provider',None)=='claude':
         return claude_show_files_succeeded(stream,event_id)
+    if getattr(stream,'provider',None) in {'dsh','hermes'}:
+        if not result_id or tuple(map(int,event_id.split(':')))>=tuple(map(int,result_id.split(':'))):
+            return False
+        call=record_at(stream,event_id,records,normalized=True)[0].get('step',{})
+        result=record_at(stream,result_id,records,normalized=True)[0].get('step',{})
+        return (call.get('phase')=='call' and SHOW_FILES.fullmatch(str(call.get('tool')))
+                and result.get('phase')=='result' and result.get('status')=='done'
+                and result.get('id')==call['id'])
     if completed_show_files(item) is not None:
         return True
     if getattr(stream,'provider',None)!='antigravity' or item.get('type')!='response_item':
@@ -488,6 +585,11 @@ def recorded_show_files_pdf_call(stream, item, event_id):
     payload=item.get('payload')
     return (isinstance(payload,dict) and payload.get('type')=='function_call'
             and payload.get('name') in ('mcp__orrery_mail__show_files','mcp__agentstack__show_files'))
+
+
+def recorded_pdf_options(stream):
+    # AGY records the request only. Only confirmed completions grant an outside path.
+    return dict(document_media=True,show_files=stream.provider in {'claude','codex','dsh','hermes'})
 
 
 class RecordedDesktopPdfOrigin(PhoneDocumentOrigin):
@@ -517,6 +619,7 @@ class DocumentMedia:
     path: Path
     signature: tuple
     origin: PhoneDocumentOrigin | PhonePathOrigin | LinkedDesktopPdfOrigin | None
+    projection: office_preview.Projection | None = None
 
 
 def media_signature(info):
@@ -559,7 +662,7 @@ class ReferenceStore:
             _,oldest=self.refs.popitem(last=False)
             self.by_key.pop(oldest['key'],None)
 
-    def policy(self,value,cwd,*,shown=False,show_files=False,document_media=False):
+    def policy(self,value,cwd,*,shown=False,show_files=False,document_media=False,mobile=False):
         if (not isinstance(value,str) or re.search(r'[\x00-\x1f\x7f]|://|^~',value)
                 or '..' in Path(value).parts):raise PreviewUnavailable('preview_path_denied')
         if not os.path.isabs(value):
@@ -585,7 +688,8 @@ class ReferenceStore:
         # delivery calls grant their raster images, as before.
         if not allowed and is_image:allowed=shown or any(path.is_relative_to(root) for root in self.image_roots)
         if not allowed:raise PreviewUnavailable('preview_path_denied')
-        allowed_types=TEXT_EXT | (MEDIA_EXT if document_media else VIDEO_EXT)
+        allowed_types=TEXT_EXT | (MESH_EXT if not document_media and (not mobile or show_files) else set()) | (MEDIA_EXT | office_preview.EXT if document_media else VIDEO_EXT | (PDF_FILES if show_files and mobile else set()))
+        if show_files:allowed_types=allowed_types | {'.xlsx'}
         if not is_image and path.suffix.lower() not in allowed_types and path.name not in {'Makefile','Dockerfile','LICENSE'}:
             raise PreviewUnavailable('preview_type_denied')
         return path
@@ -653,40 +757,6 @@ class ReferenceStore:
     def media_context(self,token):
         return self._fixed_grant(self.document_media,token)
 
-    def read_saved_pdf_for_speech(self, token, *, current, sealed_desktop_grant=None):
-        """Private adapter only: current() is an app-owned main-window lease.
-        The caller must recheck it before releasing audio from a worker.
-        """
-        if (not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', token)
-                or not callable(current) or current() is not True):
-            raise PreviewUnavailable('reference_expired')
-        grant = self.media_context(token)
-        if current() is not True:
-            raise PreviewUnavailable('reference_expired')
-        if (grant.origin is not None or sealed_desktop_grant is not None) and (
-                sealed_desktop_grant is not grant
-                or type(grant.origin) not in (RecordedDesktopPdfOrigin, LinkedDesktopPdfOrigin)):
-            raise PreviewUnavailable('reference_expired')
-        if grant.path.suffix.lower() != '.pdf':
-            raise PreviewUnavailable('preview_type_denied')
-        with open_file(grant.path) as (fd, info):
-            if media_signature(info) != grant.signature or current() is not True:
-                raise PreviewUnavailable('preview_changed')
-            size = info.st_size
-            if not 0 < size <= 16 * 1024 * 1024:
-                raise PreviewUnavailable('preview_too_large')
-            data = os.pread(fd, size, 0)
-            if len(data) != size or media_signature(os.fstat(fd)) != grant.signature:
-                raise PreviewUnavailable('preview_changed')
-            if not media_header_matches('.pdf', data[:64]):
-                raise PreviewUnavailable('preview_type_denied')
-            # An atomic path replacement can leave the old descriptor readable.
-            with open_file(grant.path) as (_, saved):
-                if media_signature(saved) != grant.signature:
-                    raise PreviewUnavailable('preview_changed')
-            if self.media_context(token) is not grant or current() is not True:
-                raise PreviewUnavailable('reference_expired')
-            return data
 
     def open_phone_media(self,token,row):
         grant=self.media_context(token)
@@ -763,11 +833,6 @@ class ReferenceStore:
     def document_media_path(self,token,target,*,wiki):
         return self.resolve_document_attachment(self.document_context(token),target,wiki=wiki)
 
-    def grant_linked_pdf(self,token,target,*,wiki):
-        """Fix the PDF an open note links to, for reading it aloud on this Mac."""
-        origin=LinkedDesktopPdfOrigin(token,target,wiki,self.document_context(token))
-        path=self._linked_pdf_path(origin,listed=True)
-        return self.grant_media(path,origin=origin)
 
     def linked_pdf_path(self,token,target,*,wiki):
         """Where the PDF an open note links to is, for showing it in the file manager."""
@@ -806,20 +871,36 @@ class ReferenceStore:
         context=self.document_context(token,mobile=True,row=row)
         path=self.resolve_document_attachment(context,target,wiki=wiki)
         if kind=='image' and path.suffix.lower() in IMAGE_EXT:
-            return self.read_file(path,mobile=True)
+            return dict(self.read_file(path,mobile=True),document_path=str(path))
         suffix=path.suffix.lower()
         if suffix not in MEDIA_MIME or kind!=('pdf' if suffix=='.pdf' else 'video'):
             raise PreviewUnavailable('preview_type_denied')
-        return self.grant_media(path,origin=context.origin)
+        return self.grant_media(path,origin=context.origin,include_path=True)
 
-    def grant_media(self,path,*,origin=None):
+    def grant_media(self,path,*,origin=None,mobile=False,include_path=False):
         suffix=path.suffix.lower()
         with open_file(path) as (fd,info):
+            if (suffix=='.pdf' and (mobile or origin is not None)
+                    and not isinstance(origin,(RecordedDesktopPdfOrigin,LinkedDesktopPdfOrigin)) and info.st_size>MAX_PDF):
+                raise PreviewUnavailable('preview_too_large')
             if suffix in VIDEO_EXT and info.st_size>MAX_VIDEO:
                 raise PreviewUnavailable('preview_too_large')
-            if not media_header_matches(suffix,os.pread(fd,64,0)):
+            signature=media_signature(info)
+            projection=None
+            if suffix in office_preview.EXT:
+                if info.st_size>office_preview.LIMIT:raise PreviewUnavailable('preview_too_large')
+                header=os.pread(fd,8,0)
+                if header.startswith(b'\xd0\xcf\x11\xe0'):raise PreviewUnavailable('office_locked')
+                if not header.startswith(b'PK\x03\x04'):raise PreviewUnavailable('preview_type_denied')
+                try:projection=office_preview.projection(fd,signature,suffix)
+                except ValueError as exc:raise PreviewUnavailable(str(exc)) from None
+                except (OSError,subprocess.SubprocessError):raise PreviewUnavailable('office_failed') from None
+                with open_file(path) as (_,saved):
+                    if media_signature(saved)!=signature:raise PreviewUnavailable('preview_changed')
+                suffix='.pdf'
+            elif not media_header_matches(suffix,os.pread(fd,64,0)):
                 raise PreviewUnavailable('preview_type_denied')
-            grant=DocumentMedia(path,media_signature(info),origin)
+            grant=DocumentMedia(path,signature,origin,projection)
         token=secrets.token_urlsafe(24)
         # Listening to a paper or collecting notes on it takes longer than the usual
         # lifetime. Every use still rechecks the conversation, its record and the file.
@@ -828,7 +909,10 @@ class ReferenceStore:
             self.document_media[token]=(self.clock()+ttl,grant)
             while len(self.document_media)>256:self.document_media.popitem(last=False)
         return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],
-                    label=path.name[:160],media=token,**location_of(path))
+                    label=path.name[:160],media=token,**location_of(path),
+                    **(dict(video_version=hashlib.sha256(repr(grant.signature).encode()).hexdigest())
+                       if suffix in VIDEO_EXT and origin is None else {}),
+                    **(dict(document_path=str(path)) if include_path else {}))
 
     def document_link_path(self,context,target,*,wiki):
         try:
@@ -857,9 +941,10 @@ class ReferenceStore:
         if path is None:raise PreviewUnavailable('preview_not_found')
         suffix=path.suffix.lower()
         if suffix in MEDIA_MIME:
-            if mobile:return self.grant_media(path,origin=context.origin)
-            return dict(kind='pdf' if suffix=='.pdf' else 'video',mime=MEDIA_MIME[suffix],label=path.name[:160],
-                        **location_of(path))
+            if mobile or suffix in VIDEO_EXT:
+                return self.grant_media(path,origin=context.origin if mobile else None,include_path=True)
+            return dict(kind='pdf',mime=MEDIA_MIME[suffix],label=path.name[:160],
+                        **location_of(path),document_path=str(path))
         return self.document_preview(path,self.read_file(path,mobile=mobile),parent=context)
 
     def decorate_all(self,row,stream,events,*,local_recorded_pdf=False):
@@ -898,7 +983,28 @@ class ReferenceStore:
                           records=records,images=images,failed=failed,local_recorded_pdf=local_recorded_pdf)
         if provider=='claude' and local_recorded_pdf:
             self.decorate_claude_pdf_results(row,stream,events,cwd,records)
-        self.decorate_step_details(row,stream,events,records)
+        self.decorate_step_details(row,stream,events,records,cwd,local_recorded_pdf)
+        if local_recorded_pdf:
+            return self.file_pins(row,events)
+
+    def file_pins(self,row,events):
+        """Match a bookmark to a fresh grant. Neither digest authorizes a read."""
+        session=row.get('history_session_id') or row.get('native_session_id') or row['transcript_path']
+        conversation=(platform.node(),row.get('project_key'),row['name'],row.get('program'),session)
+        scope=hashlib.sha256(ascii(conversation).encode()).hexdigest()
+        owner=binding(row)
+        with self.lock:
+            for event in events:
+                refs=[*event.get('references',()),*event.get('markdown_images',())]
+                if image:=event.get('step',{}).get('image'):refs.append(image)
+                for ref in refs:
+                    entry=self.refs.get(ref['id'])
+                    if not entry or entry['row']!=owner:continue
+                    # The grant includes the launch. Keep the transcript identity,
+                    # record digest and exact item across a restart of that session.
+                    key=(scope,event['id'],entry['key'][1:])
+                    ref['file_pin_key']=hashlib.sha256(ascii(key).encode()).hexdigest()
+        return scope
 
     def decorate_claude_pdf_results(self,row,stream,events,cwd,records):
         """Claude records success after the call, often on a later page or poll.
@@ -922,7 +1028,7 @@ class ReferenceStore:
             refs=[ref for ref in call.get('references',()) if 'pdf_pin_key' in ref]
             if refs:event['references']=refs
 
-    def decorate_step_details(self,row,stream,events,records):
+    def decorate_step_details(self,row,stream,events,records,cwd,local_recorded_pdf):
         provider=getattr(stream,'provider',None)
         supported=lambda tool:step_detail.supported_tool(provider,tool)
         calls={}
@@ -949,6 +1055,14 @@ class ReferenceStore:
                 match=calls.get(step.get('id'))
                 if match is None:continue
                 call,tool=match
+                # Reuse the native result-to-call lookup, including calls on an earlier page.
+                if (local_recorded_pdf and provider in {'dsh','hermes'} and step.get('status')=='done'
+                        and SHOW_FILES.fullmatch(str(tool))):
+                    source=dict(id=call,kind='tool_result')
+                    self.decorate(row,stream,source,cwd=cwd,records=records,local_recorded_pdf=True,
+                                  result_id=event['id'])
+                    refs=[ref for ref in source.get('references',()) if 'pdf_pin_key' in ref]
+                    if refs:event.setdefault('references',[]).extend(refs)
             elif not (provider=='dsh' and phase=='call' and step['id'] not in results or not paired and phase=='complete'):
                 continue
             if not native_mcp and not supported(tool):continue
@@ -975,7 +1089,7 @@ class ReferenceStore:
             self.prune()
 
     def decorate(self,row,stream,event,*,cwd=False,attachment_cwd=False,records=None,images=None,failed=None,
-                 local_recorded_pdf=False):
+                 local_recorded_pdf=False,result_id=None):
         """Only called on selected events from an already pinned bound transcript."""
         try:
             offset=event['id'] if hasattr(stream,'provider') and stream.provider!='codex' else int(event['id'])
@@ -1007,8 +1121,8 @@ class ReferenceStore:
         claude_call_row=getattr(stream,'provider',None)=='claude' and event.get('kind')!='tool_result'
         try:
             completed_pdf=(local_recorded_pdf and not failed_show_files and not claude_call_row
-                           and any(value.lower().endswith('.pdf') for value in projection.get('show_files_paths',()))
-                           and recorded_show_files_pdf_call(stream,item,event['id']))
+                           and any(Path(value).suffix.lower() in PDF_FILES for value in projection.get('show_files_paths',()))
+                           and recorded_show_files_pdf_call(stream,item,event['id'],result_id,records))
         except (OSError,ValueError):completed_pdf=False
         paths=[] if failed_show_files else [(value,False) for value in projection['paths']]
         if image is not None:paths.append((image,True))
@@ -1018,18 +1132,21 @@ class ReferenceStore:
             for index,(value,step_image) in enumerate(paths):
                 try:
                     shown=value in projection.get('show_files_paths',())
-                    pdf=completed_pdf and not step_image and shown and Path(value).suffix.lower()=='.pdf'
+                    pdf=completed_pdf and not step_image and shown and Path(value).suffix.lower() in PDF_FILES
                     path=(self.available_step_image(value,cwd) if step_image else
+                          self.policy(value,cwd,**recorded_pdf_options(stream)) if pdf else
                           self.policy(value,cwd,shown=value in projection['shown_paths'],
-                                      show_files=shown and not pdf,document_media=pdf))
+                                      show_files=shown,mobile=not local_recorded_pdf))
                     if path is None:continue
                 except (OSError,ValueError):continue
                 key=(binding(row),identity(stream),event['id'],digest,index,step_image,str(path))
                 ref=self.by_key.get(key)
                 if ref not in self.refs or self.refs[ref]['key']!=key:ref=secrets.token_urlsafe(24)
+                # The phone registers the same call without its desktop result.
+                proof=result_id if pdf else self.refs.get(ref,{}).get('result_id')
                 self.by_key[key]=ref
                 self.refs[ref]=dict(key=key,row=binding(row),inode=identity(stream),offset=offset,digest=digest,
-                                    index=index,step_image=step_image)
+                                    index=index,step_image=step_image,result_id=proof)
                 self.refs.move_to_end(ref)
                 reference=dict(id=ref,label=path.name[:160],kind='image' if path.suffix.lower() in IMAGE_EXT else 'file')
                 if pdf:
@@ -1039,7 +1156,8 @@ class ReferenceStore:
                     reference['pdf_location']=location_of(path)['location']
                     reference['pdf_folder']=hashlib.sha256(
                         f'{platform.node()}\0{path.parent}'.encode('utf-8','surrogateescape')).hexdigest()
-                if path.suffix.lower()=='.html':reference['format']='html'
+                if path.suffix.lower()=='.html':
+                    reference.update(format='html',html_location=location_of(path)['location'])
                 if path.suffix.lower()=='.md':reference['file']=str(path)
                 if step_image:event['step']=dict(step,image=reference)
                 else:refs.append(reference)
@@ -1095,7 +1213,7 @@ class ReferenceStore:
             if target not in allowed:continue
             if target not in images:
                 try:
-                    if Path(target).suffix.lower() in VIDEO_EXT:
+                    if Path(target).suffix.lower() in READER_FILES:
                         images[target]=self.policy(str(Path(target).expanduser()),workspace(stream))
                     else:images[target]=self.markdown_image_path(target)
                 except (OSError,ValueError,RuntimeError):images[target]=None
@@ -1113,7 +1231,7 @@ class ReferenceStore:
                 self.refs[ref]=dict(key=key,row=owner,inode=inode,offset=offset,digest=digest,
                                     markdown_image=target)
                 self.refs.move_to_end(ref)
-                if path.suffix.lower() in VIDEO_EXT:
+                if path.suffix.lower() in READER_FILES:
                     event.setdefault('references',[]).append(dict(id=ref,label=path.name[:160],kind='file',target=target))
                 else:refs.append(dict(target=target,id=ref))
             self.prune()
@@ -1123,11 +1241,24 @@ class ReferenceStore:
     def image_key(image):
         return hashlib.sha256(json.dumps(image,sort_keys=True).encode()).digest()
 
+    def note_text(self,attachment):
+        """Read only a composer attachment admitted for this recorded user turn."""
+        path=Path(attachment['path'])
+        try:
+            text=self.read_file(path)['text']
+        except (OSError,PreviewUnavailable):
+            return None
+        if stored_attachment(path,path.parent.parent)==attachment:
+            return text
+        return None
+
     def decorate_attachments(self,row,stream,event,digest,cwd):
         if event.get('truncated'):return set()
         text=event['text'];suffix=''
         if event.get('input_image_marker')=='suffix' and text.endswith('\n[image attachment]'):
             suffix='\n[image attachment]';text=text.removesuffix(suffix)
+        notes=DOCUMENT_NOTES.fullmatch(text)
+        if notes:text=notes[1]
         if cwd is None:
             # Only the composer's private .orrery-input-* trailers may resolve
             # inside $HOME; arbitrary home files stay outside root_path().
@@ -1136,12 +1267,28 @@ class ReferenceStore:
         # Most records use their bound native workspace, including after a
         # bridge restart. The small upload cache also covers agy and cd'd panes.
         uploads={}
-        if COMPOSER_ATTACHMENT.fullmatch(text.rstrip().rsplit('\n',1)[-1]):
+        if './.orrery-input-' in text:
             with self.lock:
                 uploads={value:path for (agent,value),path in self.uploads.items() if agent==row.get('name')}
         caption,attachments=attachment_trailer(text,cwd,uploads)
         if not attachments:return set()
+        if notes:
+            # Old uploads may lack a label. The generated file is not a user attachment.
+            if attachments[0]['label'] in ('','orrery-document-notes.txt'):
+                body=self.note_text(attachments[0])
+                if body and body.startswith('Document notes\nFile: "'):
+                    event['input_display_text']=body+suffix
+            return set()
+        packet=PIN_FILE.match(text)
+        if packet and caption=='Document notes:' and attachments[0]['label']=='orrery-document-notes.txt':
+            # The composer bundles only when the inline text plus the other markers exceeds 4096 bytes.
+            size=attachments[0]['signature'][2]+len(text[packet.end():].rstrip().encode())
+            body=self.note_text(attachments[0]) if size>4096 else None
+            if body and pin_document(body,attachments[1:]):
+                caption=body
+                attachments=attachments[1:]
         event['input_display_text']=caption+suffix
+        if not attachments:return set()
         if any(attachment['kind']=='image' for attachment in attachments):event['input_images']=True
         refs=[]
         with self.lock:
@@ -1183,23 +1330,26 @@ class ReferenceStore:
             self.prune()
         if refs:event['references']=(refs+event.get('references',[]))[:8];event['input_images']=True
 
-    def read_input(self,image,stream,*,thumbnail=False,mobile=False):
+    def read_input(self,image,stream,*,thumbnail=False,mobile=False,raw_image=False):
         if image['kind']=='data':
             data=base64.b64decode(image['url'].split(',',1)[1],validate=True)
             if len(data)>MAX_IMAGE_INPUT:raise PreviewUnavailable('preview_too_large')
-            return self.raster(data,thumbnail=thumbnail,mobile=mobile)
+            return data if raw_image else self.raster(data,thumbnail=thumbnail,mobile=mobile)
         if image['kind']=='dsh':
             path=dsh_image_path(stream.path,image['digest'])
             if path is None:raise PreviewUnavailable('preview_unavailable')
-            return self.read_file(path,thumbnail=thumbnail,mobile=mobile,image_digest=image['digest'])
+            return self.read_file(path,thumbnail=thumbnail,mobile=mobile,image_digest=image['digest'],raw_image=raw_image)
         path=saved_path(image['path'])
         if path is None:raise PreviewUnavailable('reference_expired')
-        result=self.read_file(path,thumbnail=thumbnail,mobile=mobile)
-        if result['kind']!='image' or saved_path(image['path'])!=path:raise PreviewUnavailable('reference_expired')
+        result=self.read_file(path,thumbnail=thumbnail,mobile=mobile,raw_image=raw_image)
+        if (not raw_image and result['kind']!='image') or saved_path(image['path'])!=path:raise PreviewUnavailable('reference_expired')
         return result
 
+    def read_image_bytes(self,ref,row):
+        return self.read(ref,row,raw_image=True)
+
     def read(self,ref,row,*,reveal=False,thumbnail=False,mobile=False,html=False,local_recorded_pdf=False,
-             find_renamed=False):
+             find_renamed=False,raw_image=False,mesh=None):
         recorded_pdf=False
         with self.lock:
             self.prune();entry=self.refs.get(ref)
@@ -1220,22 +1370,26 @@ class ReferenceStore:
                     original,path=resolve_clicked_path(markdown)
                     if str(path)!=entry['key'][-1] or path.suffix.lower() not in READER_MEDIA:
                         raise PreviewUnavailable('reference_expired')
-                    if path.suffix.lower() in VIDEO_EXT:
+                    if path.suffix.lower() in READER_FILES:
+                        if raw_image:raise PreviewUnavailable('preview_type_denied')
                         if self.policy(str(original),workspace(stream))!=path:raise PreviewUnavailable('reference_expired')
-                        result=self.read_video(path,entry,mobile,thumbnail)
-                    else:result=self.read_file(path,thumbnail=thumbnail,mobile=mobile)
+                        result=self.read_visual(path,entry,mobile,thumbnail,mesh)
+                    else:result=self.read_file(path,thumbnail=thumbnail,mobile=mobile,raw_image=raw_image)
                 elif attachment:
                     path=Path(attachment['path'])
                     cwd=path.parent.parent  # Already admitted when this bound reference was issued.
                     if reveal or stored_attachment(path,cwd)!=attachment:raise PreviewUnavailable('reference_expired')
-                    result=self.read_file(path,thumbnail=thumbnail,mobile=mobile)
-                    result=dict(result,label=entry['label'],notice='Recorded input attachment')
+                    if path.suffix.lower() in VIDEO_EXT and not raw_image:
+                        result=self.read_visual(path,entry,mobile,thumbnail,mesh)
+                    else:
+                        result=self.read_file(path,thumbnail=thumbnail,mobile=mobile,raw_image=raw_image)
+                    if not raw_image:result=dict(result,label=entry['label'],notice='Recorded input attachment')
                 elif entry.get('input_image'):
                     if reveal:raise PreviewUnavailable('preview_unavailable')
                     images=input_images(item)
                     if entry['index']>=len(images) or self.image_key(images[entry['index']])!=entry['key'][-1]:raise PreviewUnavailable('reference_expired')
-                    result=self.read_input(images[entry['index']],stream,thumbnail=thumbnail,mobile=mobile)
-                    result=dict(result,label=f"Input image {entry['index']+1}.png",notice='Recorded input image')
+                    result=self.read_input(images[entry['index']],stream,thumbnail=thumbnail,mobile=mobile,raw_image=raw_image)
+                    if not raw_image:result=dict(result,label=f"Input image {entry['index']+1}.png",notice='Recorded input image')
                 else:
                     if entry.get('step_image'):
                         value=step_image_path(item)
@@ -1247,32 +1401,48 @@ class ReferenceStore:
                         value=paths[entry['index']]
                         options=dict(shown=value in projection['shown_paths'],
                                      show_files=value in projection.get('show_files_paths',()))
-                    recorded_pdf=(not entry.get('step_image') and options['show_files']
-                                  and Path(value).suffix.lower()=='.pdf'
-                                  and recorded_show_files_pdf_call(stream,item,entry['offset']))
+                    recorded_pdf=(not mobile and not entry.get('step_image') and options['show_files']
+                                  and Path(value).suffix.lower() in PDF_FILES
+                                  and recorded_show_files_pdf_call(stream,item,entry['offset'],entry.get('result_id')))
                     if recorded_pdf:
-                        if not local_recorded_pdf or thumbnail or mobile or html:
+                        if not local_recorded_pdf or thumbnail or html:
                             raise PreviewUnavailable('preview_type_denied')
-                        # Unlike image delivery, PDF review must stay within the existing document roots.
-                        options=dict(document_media=True)
+                        options=recorded_pdf_options(stream)
                     document_cwd=workspace(stream)
-                    path=self.policy(value,document_cwd,**options)
+                    path=self.policy(value,document_cwd,mobile=mobile,**options)
                     if str(path)!=entry['key'][-1]:raise PreviewUnavailable('reference_expired')
                     if html and path.suffix.lower()!='.html':raise PreviewUnavailable('preview_type_denied')
-                    if recorded_pdf:
+                    if path.suffix.lower()=='.xlsx':
+                        if not options.get('show_files') or thumbnail or mesh or entry.get('step_image'):
+                            raise PreviewUnavailable('preview_type_denied')
+                        if not mobile and (not local_recorded_pdf or not recorded_show_files_pdf_call(stream,item,entry['offset'])):
+                            raise PreviewUnavailable('reference_expired')
+                        with open_file(path) as (fd,info):
+                            if info.st_size>office_preview.LIMIT:raise PreviewUnavailable('preview_too_large')
+                            if os.pread(fd,4,0)==b'\xd0\xcf\x11\xe0':raise PreviewUnavailable('office_locked')
+                            signature=media_signature(info)
+                            try:result=workbook.read(fd,signature)
+                            except ValueError as exc:raise PreviewUnavailable(str(exc)) from None
+                            with open_file(path) as (_,current):
+                                if signature!=media_signature(current):raise PreviewUnavailable('preview_changed')
+                            result.update(label=path.name[:160],document_path=str(path),
+                                          version=hashlib.sha256(repr(signature).encode()).hexdigest())
+                    elif recorded_pdf:
                         moved=entry.get('moved')
                         if find_renamed:
+                            if path.suffix.lower()!='.pdf':raise PreviewUnavailable('preview_type_denied')
                             contents=self.shown_pdfs.get(pdf_pin_key(entry['key']))
                             state,moved=self.find_renamed_pdf(path,document_cwd,contents)
                         elif moved:self.check_renamed_pdf(path,document_cwd,*moved)
                         target=moved[0] if moved else path
                         if reveal:
                             with open_file(target):pass
-                    elif path.suffix.lower() in VIDEO_EXT:
-                        result=self.read_video(path,entry,mobile,thumbnail)
+                    elif path.suffix.lower() in READER_FILES or (mobile and path.suffix.lower() in PDF_FILES):
+                        if raw_image:raise PreviewUnavailable('preview_type_denied')
+                        result=self.read_visual(path,entry,mobile,thumbnail,mesh)
                     elif html and reveal:
                         with open_file(path):pass
-                    else:result=self.read_file(path,thumbnail=thumbnail,mobile=mobile,html=html)
+                    else:result=self.read_file(path,thumbnail=thumbnail,mobile=mobile,html=html,raw_image=raw_image)
                 # Revalidate both the source record and file descriptor identity
                 # before publishing; append-only transcript growth is allowed.
                 if record_at(stream,entry['offset'])[1]!=entry['digest']:raise PreviewUnavailable('reference_expired')
@@ -1280,25 +1450,37 @@ class ReferenceStore:
                     if original.resolve(strict=True)!=path:raise PreviewUnavailable('reference_expired')
                 elif attachment:
                     if stored_attachment(path,cwd)!=attachment:raise PreviewUnavailable('reference_expired')
-                elif not entry.get('input_image') and self.policy(value,workspace(stream),**options)!=path:raise PreviewUnavailable('reference_expired')
+                elif not entry.get('input_image') and self.policy(value,workspace(stream),mobile=mobile,**options)!=path:raise PreviewUnavailable('reference_expired')
                 stream.assert_identity()
+            if raw_image:
+                if recorded_pdf or html or not isinstance(result,bytes):raise PreviewUnavailable('preview_type_denied')
+                return result
             if find_renamed:
                 if not recorded_pdf:raise PreviewUnavailable('preview_type_denied')
                 return dict(self.renamed_reference(entry,moved) if moved else {},state=state,contents=contents or '')
             if reveal:return target if recorded_pdf else path
             if recorded_pdf:
                 origin=RecordedDesktopPdfOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])
-                result=self.grant_media(target,origin=origin)
+                result=self.grant_media(target,origin=origin,include_path=True)
                 signature=self.media_context(result['media']).signature
                 if moved:
                     if signature!=moved[1]:raise PreviewUnavailable('preview_changed')
                     return dict(result,pdf_contents=moved[2])
                 if signature[2]>PDF_SEARCH_BYTES:return result
                 contents=self.read_pdf_contents(target,signature)
-                self.shown_pdfs.remember(pdf_pin_key(entry['key']),contents)
+                if path.suffix.lower()=='.pdf':self.shown_pdfs.remember(pdf_pin_key(entry['key']),contents)
                 return dict(result,pdf_contents=contents)
+            if mesh is not None:
+                if not isinstance(result,bytes):raise PreviewUnavailable('preview_type_denied')
+                return result
             if html:return result
             if not thumbnail and not entry.get('input_image'):
+                # A standalone media line also uses a Markdown reference. Echo
+                # only the exact absolute path already present in the record,
+                # never the expanded home directory or a symlink destination.
+                expose_path=result['kind']=='image' or (not mobile and result['kind']=='video')
+                if expose_path and not attachment and (not markdown or markdown==str(path)):
+                    return dict(result,document_path=str(path))
                 origin=(PhoneDocumentOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest'])
                         if mobile and result['kind']=='text' and path.suffix.lower() in MARKDOWN_EXT else None)
                 return self.document_preview(path,result,origin=origin)
@@ -1338,6 +1520,9 @@ class ReferenceStore:
             if digest==contents:found.append((target,signature,digest))
         self.assert_missing(path)
         if len(found)!=1:return 'several' if found else 'none',None
+        # The name may lead to another file since its contents were read.
+        try:self.check_renamed_pdf(path,cwd,*found[0])
+        except PreviewUnavailable:return 'none',None
         return 'found',found[0]
 
     def assert_missing(self,path):
@@ -1363,10 +1548,34 @@ class ReferenceStore:
             self.prune()
         return dict(ref=ref,label=target.name[:160],**location_of(target))
 
-    def read_video(self,path,entry,mobile,thumbnail):
+    def read_visual(self,path,entry,mobile,thumbnail,mesh):
+        suffix=path.suffix.lower()
+        if suffix in MESH_EXT:
+            if thumbnail or (mobile and (mesh is not None or entry.get('markdown_image'))):
+                raise PreviewUnavailable('preview_type_denied')
+            with open_file(path) as (fd,info):
+                if suffix in {'.step','.stp'}:raise PreviewUnavailable('mesh_step')
+                if info.st_size>(4*1024*1024 if mobile else MAX_MESH):raise PreviewUnavailable('preview_too_large')
+                signature=media_signature(info)
+                version=hashlib.sha256(str(signature).encode()).hexdigest()
+                if mesh is None and not mobile:
+                    return dict(kind='mesh',format=suffix[1:],mesh_version=version,
+                                label=path.name[:160],document_path=str(path))
+                if not mobile and version!=mesh:raise PreviewUnavailable('preview_changed')
+                with os.fdopen(fd,'rb',closefd=False) as stream:
+                    data=stream.read(info.st_size)
+                if len(data)!=info.st_size or media_signature(os.fstat(fd))!=signature:
+                    raise PreviewUnavailable('preview_changed')
+                if mobile:
+                    return dict(kind='mesh',format=suffix[1:],mesh_version=version,
+                                label=path.name[:160],document_path=str(path),data=base64.b64encode(data).decode('ascii'))
+                return data
+        if mesh is not None:raise PreviewUnavailable('preview_type_denied')
         if thumbnail:raise PreviewUnavailable('preview_type_denied')
         origin=PhoneDocumentOrigin(entry['row'],entry['inode'],entry['offset'],entry['digest']) if mobile else None
-        return self.grant_media(path,origin=origin)
+        recorded=entry.get('markdown_image')
+        return self.grant_media(path,origin=origin,include_path=mobile and not entry.get('attachment')
+                                and (not recorded or recorded==str(path)))
 
     def read_step_diff(self,ref,row):
         return self.read_step(ref,row,'step_diff')
@@ -1403,8 +1612,9 @@ class ReferenceStore:
             if not entry:raise PreviewUnavailable('reference_expired')
             return entry['row'][0]
 
-    def read_file(self,path,*,thumbnail=False,mobile=False,image_digest=None,html=False):
+    def read_file(self,path,*,thumbnail=False,mobile=False,image_digest=None,html=False,raw_image=False):
         is_image=image_digest is not None or path.suffix.lower() in IMAGE_EXT
+        if raw_image and not is_image:raise PreviewUnavailable('preview_type_denied')
         maximum=MAX_IMAGE_INPUT if is_image else MAX_HTML if html else MAX_TEXT*4
         too_large='preview_too_large' if is_image or html else 'preview_text_too_large'
         with open_file(path) as (fd,info):
@@ -1412,7 +1622,8 @@ class ReferenceStore:
             data=os.read(fd,maximum+1)
             if len(data)>maximum:raise PreviewUnavailable(too_large)
             if image_digest is not None and hashlib.sha256(data).hexdigest()!=image_digest:raise PreviewUnavailable('preview_changed')
-            if is_image:result=self.raster(data,thumbnail=thumbnail,mobile=mobile)
+            if raw_image:result=data
+            elif is_image:result=self.raster(data,thumbnail=thumbnail,mobile=mobile)
             else:
                 try:text=data.decode('utf-8')
                 except UnicodeError:raise PreviewUnavailable('preview_not_text') from None
@@ -1423,13 +1634,16 @@ class ReferenceStore:
             with open_file(path) as (_,current):
                 signature=lambda st:(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
                 if signature(info)!=signature(after) or signature(info)!=signature(current):raise PreviewUnavailable('preview_changed')
+        if raw_image:return result
         return dict(result,label=path.name[:160],notice='Current file · may differ from the recorded edit')
 
-    def animation(self,image,mobile,count):
+    def animation(self,image,mobile,count,*,image_version=None):
         """Rebuild composited GIF frames as PNG for the existing phone relay."""
         limit=MOBILE_IMAGE_BYTES if mobile else MAX_IMAGE
+        # Above the pixel limit, scale and keep only every step-th frame.
+        step=-(-count*image.width*image.height//MAX_GIF_PIXELS)
         # Bound all retained RGBA frames together before Pillow copies them.
-        budget=MAX_IMAGE_PIXELS//count
+        budget=MAX_IMAGE_PIXELS//-(-count//step)
         frames=[];durations=[]
         loop=image.info.get('loop')
         width,height=image.size
@@ -1437,23 +1651,39 @@ class ReferenceStore:
             image.seek(index)
             if image.size!=(width,height):raise PreviewUnavailable('preview_type_denied')
             image.load()
+            duration=min(65535,image.info.get('duration',100))
+            if index%step:
+                durations[-1]=min(65535,durations[-1]+duration)
+                continue
             frame=image.convert('RGBA')
             frame.info.clear()
             frames.append(resize_to_pixels(frame,budget))
             del frame
-            durations.append(min(65535,image.info.get('duration',100)))
+            durations.append(duration)
         image.close()
-        # Retry once with room for RGBA, row filters and per-frame chunks.
-        for attempt in range(2):
-            if attempt:
-                frames=[resize_to_pixels(frame,limit//(6*count)) for frame in frames]
+        # Keep a readable size: first fewer colors, then half the frames. The last
+        # retry has room for RGBA, row filters and per-frame chunks.
+        attempts=['rgba','shrink']
+        if all(frame.getextrema()[3][0]==255 for frame in frames):
+            attempts=['rgba']*(step==1)+['palette']+['halve']*(len(frames)>8)+['shrink']
+        size=0
+        for attempt in attempts:
+            # Skip a retry that cannot save enough.
+            if size>limit*{'palette':8,'halve':2}.get(attempt,size):continue
+            if attempt=='halve':frames,durations=halve_frames(frames,durations)
+            if attempt=='shrink':frames=[resize_to_pixels(frame,limit//(6*len(frames))) for frame in frames]
+            shown=shared_palette(frames) if attempt in ('palette','halve') else frames
             output=io.BytesIO()
-            frames[0].save(output,format='PNG',save_all=True,append_images=frames[1:],
+            shown[0].save(output,format='PNG',save_all=True,append_images=shown[1:],
                            duration=durations,loop=1 if loop is None else loop+1 if loop else 0)
-            if output.tell()<=limit:break
+            size=output.tell()
+            if size<=limit:break
         else:raise PreviewUnavailable('preview_too_large')
-        return dict(kind='image',mime='image/png',data=base64.b64encode(output.getvalue()).decode('ascii'),
-                    width=frames[0].width,height=frames[0].height)
+        result=dict(kind='image',mime='image/png',data=base64.b64encode(output.getvalue()).decode('ascii'),
+                    width=frames[0].width,height=frames[0].height,orig_width=width,orig_height=height,
+                    animated=True,frames=count)
+        if image_version:result['image_version']=image_version
+        return result
 
     def raster(self,data,*,thumbnail=False,mobile=False):
         with _RASTER_SLOT:
@@ -1462,40 +1692,116 @@ class ReferenceStore:
     def _raster(self,data,thumbnail,mobile):
         try:
             count=gif_frame_count(data,self.max_pixels) if data[:6] in (b'GIF87a',b'GIF89a') else 0
+            version=None if thumbnail else hashlib.sha256(data).hexdigest()
             with warnings.catch_warnings():
                 warnings.simplefilter('error',Image.DecompressionBombWarning)
-                with Image.open(io.BytesIO(data)) as image:
-                    if image.format not in RASTER_FORMATS:raise PreviewUnavailable('preview_type_denied')
-                    width,height=image.size
-                    if max(width,height)>MAX_INPUT_SIDE or width*height>self.max_pixels:raise PreviewUnavailable('preview_too_large')
-                    if not thumbnail and image.format=='GIF' and count>1:
-                        return self.animation(image,mobile,count)
-                    image.seek(0)
-                    # Ask JPEG to decode at reduced resolution before loading.
-                    if thumbnail:
-                        image.draft(None,(320,200))
-                        image.thumbnail((320,200),Image.Resampling.LANCZOS)
-                    image.load()
-                    budget=MOBILE_IMAGE_PIXELS if mobile else MAX_IMAGE_PIXELS
-                    if image.mode in ('RGBA','P') or 'transparency' not in image.info:
-                        pixels=resize_to_pixels(image,budget)
-                    else:
-                        pixels=resize_to_pixels(image.convert('RGBA'),budget)
-                    if pixels.mode!='RGBA':pixels=pixels.convert('RGBA')
-                    if pixels is not image:image.close()
-                    pixels.info.clear()
-                    limit=MOBILE_IMAGE_BYTES if mobile else MAX_IMAGE
-                    output=io.BytesIO();pixels.save(output,format='PNG')
-                    if output.tell()>limit:
-                        # Allow for four RGBA bytes per pixel, PNG row filters
-                        # and compression overhead even for noisy images.
-                        pixels=resize_to_pixels(pixels,limit//5)
-                        output=io.BytesIO();pixels.save(output,format='PNG')
-                    if output.tell()>limit:raise PreviewUnavailable('preview_too_large')
-                    # The relay checks its reported dimensions against the PNG header.
-                    if mobile or not thumbnail:width,height=pixels.size
-            return dict(kind='image',mime='image/png',data=base64.b64encode(output.getvalue()).decode('ascii'),width=width,height=height)
+                if not thumbnail and data[:6] in (b'GIF87a',b'GIF89a') and count>1:
+                    with Image.open(io.BytesIO(data)) as image:
+                        return self.animation(image,mobile,count,image_version=version)
+                oriented,orig_w,orig_h=_open_oriented_image(data,self.max_pixels,thumbnail=thumbnail)
+                png,pw,ph=_encode_png_bounded(
+                    oriented,
+                    MOBILE_IMAGE_BYTES if mobile else MAX_IMAGE,
+                    MOBILE_IMAGE_PIXELS if mobile else MAX_IMAGE_PIXELS,
+                    force_rgba=True,
+                )
+            width,height=(pw,ph) if (mobile or not thumbnail) else (orig_w,orig_h)
+            result=dict(kind='image',mime='image/png',data=base64.b64encode(png).decode('ascii'),
+                        width=width,height=height,orig_width=orig_w,orig_height=orig_h)
+            if version:result['image_version']=version
+            return result
         except PreviewUnavailable:
             raise
         except (EOFError,OSError,ValueError,struct.error,OverflowError,Image.DecompressionBombError,Image.DecompressionBombWarning):
             raise PreviewUnavailable('preview_type_denied') from None
+
+
+def _open_oriented_image(data, max_pixels, *, thumbnail=False):
+    """Open, bound-check, load frame 0, and EXIF-transpose any supported raster format."""
+    with Image.open(io.BytesIO(data)) as image:
+        if image.format not in RASTER_FORMATS:
+            raise PreviewUnavailable('preview_type_denied')
+        w, h = image.size
+        if max(w, h) > MAX_INPUT_SIDE or w * h > max_pixels:
+            raise PreviewUnavailable('preview_too_large')
+        image.seek(0)
+        orig_w, orig_h = w, h
+        if thumbnail:
+            try:
+                if image.getexif().get(274) in (5, 6, 7, 8):
+                    orig_w, orig_h = orig_h, orig_w
+            except Exception:
+                pass
+            image.draft(None, (320, 200))
+            image.thumbnail((320, 200), Image.Resampling.LANCZOS)
+        image.load()
+        oriented = ImageOps.exif_transpose(image)
+        if oriented is None or oriented is image:
+            oriented = image.copy()
+        if not thumbnail:
+            orig_w, orig_h = oriented.size
+        return oriented, orig_w, orig_h
+
+
+def _encode_png_bounded(image, byte_limit, pixel_limit, *, force_rgba=False):
+    """Resize and encode PNG within byte/pixel budgets, preserving transparency."""
+    if force_rgba or image.mode in ('RGBA', 'P') or 'transparency' in image.info:
+        target_mode = 'RGBA'
+    else:
+        target_mode = 'RGB'
+    pixels = resize_to_pixels(image.convert(target_mode) if image.mode != target_mode else image, pixel_limit)
+    if pixels is not image:
+        image.close()
+    pixels.info.clear()
+    output = io.BytesIO()
+    pixels.save(output, format='PNG')
+    if output.tell() > byte_limit:
+        pixels = resize_to_pixels(pixels, byte_limit // 5)
+        output = io.BytesIO()
+        pixels.save(output, format='PNG')
+    if output.tell() > byte_limit:
+        raise PreviewUnavailable('preview_too_large')
+    size = pixels.size
+    pixels.close()
+    return output.getvalue(), size[0], size[1]
+
+
+def crop_image_region(data, *, expected_version, box=None, max_pixels=MAX_INPUT_PIXELS, mobile=False):
+    """Verify raw image bytes against SHA-256 and optionally crop normalized [0..10000] box."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise PreviewUnavailable('preview_unavailable')
+    digest = hashlib.sha256(data).hexdigest()
+    if not isinstance(expected_version, str) or digest != expected_version:
+        raise PreviewUnavailable('preview_changed')
+    if box is None:
+        return {}
+    if (not isinstance(box, (list, tuple)) or len(box) != 4
+            or any(type(v) is not int or not 0 <= v <= 10000 for v in box)
+            or box[0] >= box[2] or box[1] >= box[3]):
+        raise PreviewUnavailable('invalid_query')
+    with _RASTER_SLOT:
+        try:
+            if data[:6] in (b'GIF87a', b'GIF89a') and gif_frame_count(data, max_pixels) > 1:
+                raise PreviewUnavailable('image_animated')
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', Image.DecompressionBombWarning)
+                oriented, orig_w, orig_h = _open_oriented_image(data, max_pixels)
+                px0 = min(orig_w - 1, max(0, round(box[0] * orig_w / 10000)))
+                py0 = min(orig_h - 1, max(0, round(box[1] * orig_h / 10000)))
+                px1 = max(px0 + 1, min(orig_w, round(box[2] * orig_w / 10000)))
+                py1 = max(py0 + 1, min(orig_h, round(box[3] * orig_h / 10000)))
+                cropped = oriented.crop((px0, py0, px1, py1))
+                oriented.close()
+                png, cw, ch = _encode_png_bounded(
+                    cropped,
+                    MOBILE_IMAGE_BYTES if mobile else MAX_IMAGE,
+                    MOBILE_IMAGE_PIXELS if mobile else MAX_IMAGE_PIXELS,
+                )
+        except PreviewUnavailable:
+            raise
+        except (EOFError, OSError, ValueError, struct.error, OverflowError,
+                Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise PreviewUnavailable('preview_type_denied') from None
+    return dict(kind='image-crop', mime='image/png', data=base64.b64encode(png).decode('ascii'),
+                crop_width=cw, crop_height=ch, pixels=[px0, py0, px1, py1],
+                orig_width=orig_w, orig_height=orig_h, image_version=digest)

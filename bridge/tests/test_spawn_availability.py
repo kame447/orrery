@@ -117,3 +117,25 @@ def test_codex_account_picker_keeps_explicit_selection_and_blocks_removed_accoun
     })()''')
     assert result['first']=='lab' and result['visible'] and result['blocked'] and result['selected']=='lab'
     assert 'codex_account' not in result['defaultPayload'] and 'codex_account' not in result['other']
+
+
+def test_a_removed_codex_account_stops_the_launch_itself(tour_browser):
+    # The disabled button is the first stop. A submit that does not come from it must not use the account either.
+    _, evaluate = tour_browser
+    assert evaluate('''(async()=>{
+      const original=window.fetch,sent=[];
+      window.fetch=async(url,options)=>{
+        if(url!=='/telemetry/spawn')return original(url,options);
+        sent.push(JSON.parse(options.body).codex_account);return Response.json({ok:false,error:'Fixture failure'});
+      };
+      try{
+        spawnOverlay.classList.add('on');prepareSpawnForm(null,'Fixture task');spawnDirPath='/fixture/repo';
+        spawnCatalog={providers:[{id:'codex',label:'Codex',models:[{id:'gpt-fixture',default:true}],
+          harnesses:[{id:'codex-cli',available:true,default:true}]}],codex_accounts:['sample'],naming:{},dirs:[]};
+        renderProviderTabs();document.getElementById('spawnCodexAccount').value='sample';
+        await submitSpawn(new Event('submit',{cancelable:true}));
+        spawnCatalog.codex_accounts=[];
+        await submitSpawn(new Event('submit',{cancelable:true}));
+        return sent;
+      }finally{window.fetch=original;}
+    })()''') == ['sample']

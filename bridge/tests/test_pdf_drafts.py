@@ -106,7 +106,7 @@ def test_a_draft_stays_with_its_conversation(pdf_edit):
 def edit_a_staged_note(js, wait, drag):
     write_note(js, wait, drag, 'saved')
     add_note(js, wait, 'saved', 1)
-    js("document.querySelector('.conversation-reply-chip').click()")
+    js("document.querySelector('.pin-number').click()")
     wait(f"!{EDITOR}.hidden")
     js(f"{TYPE}.value='edited';{TYPE}.dispatchEvent(new Event('input',{{bubbles:true}}))")
     js(CLOSE)
@@ -117,7 +117,7 @@ def test_an_edit_of_a_staged_note_can_be_sent_after_reopening(pdf_edit):
     edit_a_staged_note(js, wait, drag)
     assert restored(js, wait) == 'edited'
     js(f"{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
-    wait(f"document.querySelector('.conversation-reply-chip').title.endsWith('edited')")
+    wait(f"document.querySelector('.pin-text').value==='edited'")
     assert js(NOTES) == 1
     assert 'edited' in str(send(js, wait, 1))
 
@@ -134,13 +134,13 @@ def test_removing_a_note_drops_its_draft_and_nothing_opens(pdf_edit):
 def test_a_staged_edit_of_a_changed_pdf_is_placed_again_and_replaces_the_note(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     edit_a_staged_note(js, wait, drag)
-    js("editPages.forEach(page=>page.pdf_version='d'.repeat(64));"
+    js("editPages.forEach(page=>{page.pdf_version='d'.repeat(64);page.lines.splice(1,1);});"
        "OrreryConversationSource.Source.prototype.pathRequest=async(path,body)=>"
        "body.pdf_version?{ok:body.pdf_version==='d'.repeat(64)}:editPages[body.pdf_page-1]")
     assert restored(js, wait) == 'edited'
     drag(1, (800, 2100), (4700, 2100))
     js(f"{EDITOR}.querySelector('.conversation-pdf-region-add').click()")
-    wait(f"{NOTES}===1&&document.querySelector('.conversation-reply-chip').title.endsWith('edited')")
+    wait(f"{NOTES}===1&&document.querySelector('.pin-text').value==='edited'")
     assert 'edited' in str(send(js, wait, 1))
 
 
@@ -148,14 +148,14 @@ def test_send_while_a_note_is_edited_again_keeps_the_newer_text(pdf_edit):
     js, wait, client, drag, at = pdf_edit
     write_note(js, wait, drag, 'version-one')
     add_note(js, wait, 'version-one', 1)
-    js("document.querySelector('.conversation-reply-chip').click()")
+    js("document.querySelector('.pin-number').click()")
     wait(f"!{EDITOR}.hidden")
     js(f"{TYPE}.value='version-two';{TYPE}.dispatchEvent(new Event('input',{{bubbles:true}}))")
     received = str(send(js, wait, 1))
-    assert 'version-one' in received and 'version-two' not in received
+    assert 'version-two' in received and 'version-one' not in received
     wait(f"{NOTES}===0")
-    assert js(f"[{EDITOR}.hidden,{TYPE}.value]") == [False, 'version-two']
-    add_note(js, wait, 'version-two', 1)
+    assert js(f"{EDITOR}.hidden")
+    assert js("edit.sends") == 1
 
 
 def test_the_location_tells_pdfs_apart_by_their_real_path(tmp_path, monkeypatch):

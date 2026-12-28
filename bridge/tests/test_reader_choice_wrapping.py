@@ -247,6 +247,31 @@ def test_unspaced_permission_dialog_never_becomes_a_question(text):
         assert [choice['label'] for choice in value['choices']] == ['Cancel (Esc)']
 
 
+LONG_EDIT = [f' {n:3} + line {n}' for n in range(1, 21)] + [' ' + '╌' * 60]
+
+
+@pytest.mark.parametrize('text', [
+    '\n'.join([*top, *LONG_EDIT, *prompt, ' ❯ 1. Yes', second, '   3. No', ' Esc to cancel · Tab to amend', ''])
+    for top, prompt, second in [
+        ([' Edit file', ' ' + '╌' * 60, ' src/app.py', ' ' + '╌' * 60],
+         [' Do you want to make this edit to app.py?'], '   2. Yes, and don’t ask again for edits to src/app.py'),
+        ([], [' Do you want to make this edit to', ' a-name-that-wraps/app.py?'],
+         '   2. Yes, allow all edits during this session (shift+tab)'),
+        ([' Overwrite file', ' ' + '╌' * 60, ' notes.txt', ' ' + '╌' * 60],
+         [' Do you want to overwrite notes.txt?'], '   2. Yes, allow all edits during this session (shift+tab)'),
+    ]
+], ids=['heading far above', 'heading off the screen', 'overwrite'])
+def test_a_long_edit_never_becomes_a_question(text):
+    value = parse_screen(text, '2.1.332', 'claude')
+    assert value['kind'] == 'cancel'
+    assert [choice['label'] for choice in value['choices']] == ['Cancel (Esc)']
+
+
+def test_a_question_about_an_edit_keeps_its_choices():
+    text = 'Do you want to create one file?\n❯ 1. One file\n  2. Two files\nEsc to cancel\n'
+    assert parse_screen(text, 'node', 'claude')['kind'] == 'question'
+
+
 def test_ascii_ellipsis_in_a_plain_numbered_question_is_not_approved():
     text = ('Which file should we edit?\n❯ 1. src/.../app.py\n'
             '  2. src/other.py\nEsc to cancel\n')

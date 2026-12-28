@@ -6,4 +6,72 @@
 2. Select a file chip below the reply to see the file's current contents in the same pane. Markdown previews also support Obsidian syntax and clicking `[[wikilink]]` links to jump between notes.
 3. Select **×** in the preview header to return to the reply. You can switch back to the raw terminal at any time or display Terminal and Reader side by side.
 
+Hover over a reply or focus it with Tab. Select **Copy** below the reply to copy the full Markdown source. Truncated replies omit this button.
+
+Use **Copy** on a message you sent to copy your comments in the order shown, followed by your message. A blank line separates each part. Quotes and attachment paths are left out. The button is hidden when the message was cut short, or when Reader cannot separate your words from quotes or attachments. Text in the same form as the record's own headings, such as a line with only `Message:`, may be left out. To copy document notes as sent, open **Original**.
+
+## Find a message by words you remember
+
+1. Open a conversation and press **⌘F** on a Mac, or **Ctrl+F** on Windows and Linux. The magnifier above the conversation does the same.
+2. Type. Only the messages with those words stay, newest first. Letter case and character width do not matter.
+3. Choose a message to open it in its own place. **↑** and **↓** go to the matches before and after it. The list button or **Esc** goes back to the list. Closing the list returns you to where you were reading.
+
+- With a terminal selected, Ctrl+F goes to the terminal. A second press in the field opens the browser's own find.
+- Find looks at what people and agents said and at Mail. It does not look at tool output.
+- In a long conversation it stops partway and shows how far it read. **Keep looking** goes on.
+- For Hermes, only about the latest 100 to 200 messages can be searched.
+
+### Search the other agents too
+
+Select **Search all agents** at the end of the list. Messages of the other agents follow below, including agents that have ended and conversations on connected computers.
+
+- A message of a running agent opens in that agent's Reader.
+- A conversation marked **ended** opens to read only. No agent starts. Conversations on another computer are read only too. **Esc** goes back to the list. While you read either kind of conversation, the original message box is hidden and spoken words stay unsent. Your draft is kept.
+- A computer that could not be searched is listed with the reason. To search another computer, update ORRERY on both. The words you look for are not sent to a computer connected as Mail only.
+- In the same way, your phone and computers connected with full access can search and read the named conversations on this computer, including those of ended agents. A computer connected as Mail only cannot see them.
+- Conversations without a recorded agent name are not searched. Their number is shown.
+
 [日本語](../read-a-file.md) · [Cockpit map](cockpit-map.md) · [Reader reference](usage.md#reader)
+
+## Pin one file at the top of a conversation
+
+Open a file in a conversation on this computer and select the pin in the preview. Select the filename at the top to reopen it, even after a reload. Pinning another file replaces it. Select × beside the name to unpin it.
+
+The pin appears when Reader can identify the file in the conversation record. Ordinary files open with their current contents. If the original record or file is unavailable, or an upload has changed, Reader explains why it cannot open the file.
+
+A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin.
+
+## Comment on files on a computer
+
+Open a shared file, use the pencil to mark a spot and type a comment or dictate it if a microphone is available. Check the recipient and notes, then select **Send**. On desktop, a draft holds up to 256 notes and 2 MiB, including paths, headings, attachment names and references. Some connections limit each message to four notes.
+
+| File | How to point to a location |
+| --- | --- |
+| Markdown or PDF | Select text or box a figure or scan in a PDF. See [text selection requirements](voice.md). On Windows (WSL) and Linux you can also select Type 3 text in PDFs printed from Chrome when the glyph positions can be matched. |
+| Still image or video | Box an area to send a crop. Pause an attached video first to include the time. Press play beside the pencil to resume. |
+| HTML | Navigate to the slide, choose **Add notes** (pencil), then drag across text or click a spot. **Select area** records one box with its position, bounds and any text or component names inside, then restores text and point selection. Press the pencil again to use slide controls. |
+| STL or OBJ | Rotate and zoom, then pin or box an area to include the viewing angle. On a phone, rotate with one finger and zoom or pan with two. |
+| Word or PowerPoint | Open a .docx or .pptx shared in the conversation and annotate the PDF preview. |
+| Excel | Open an .xlsx sheet, select a cell or range, then select the pencil. On a phone, use the list to revisit comments across sheets. The excerpt includes up to 32 cells and 800 characters. |
+
+Install LibreOffice on the computer holding the file. Without it, Word and PowerPoint previews show an installation prompt. Excel still shows saved values and formulas, but cannot recalculate missing results.
+
+Select a number to reopen a comment before sending. If only three comments appear after sending, select **+… more** in the message to see the rest and **Show less** to collapse them. If you see **Check delivery**, check the terminal. Choose **Return to draft** only if the message did not arrive.
+
+### Edit HTML text yourself
+
+HTML opens in a dedicated frame. Scripts in the file run, but limits on external resources can change how the page looks.
+
+On desktop, open the HTML from its conversation chip and select text that matches one location in the source. Choose **T▏** (**Edit text**), then **Save text** to update the original. **Undo text change** reverses the last save. For text generated by scripts or ambiguous matches, request a change in a comment.
+
+When the agent updates the file, Reader highlights new passages in yellow if they were absent from the old source and occur once in both the new source and the page. Press the document to clear the color. Some changes, including passages with character references, may only trigger an update notice.
+
+### Preview limits
+
+See [supported formats and file sizes](../../README.en.md#file-comments). The limits apply to files shared in the conversation on the computer you connect to.
+
+- **Images** can measure up to 16,384 pixels per side. Animated GIFs are view-only, with at most 300 frames, 32 megapixels per frame and 256 megapixels in total.
+- **3D** previews require a local file on that computer. Export STEP files as STL or OBJ first. The viewer accepts up to 1.6 million triangles.
+- **PDF** files over 16 MiB can still open on desktop for viewing. Android cannot open them. Word and PowerPoint previews must fit the limit after conversion, too.
+- **Excel** shows up to 10 visible sheets, 200 rows and 40 columns per sheet. Large cells can shorten the preview.
+- **Android** highlights text changes in PDFs, Word and PowerPoint, but not changes to figures. HTML supports comments only. A text preview without a document reference shows only the first 32 KiB. See [phone controls](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/mobile.en.md).

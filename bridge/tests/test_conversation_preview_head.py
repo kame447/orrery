@@ -44,7 +44,7 @@ def prepare(cockpit, width=1100):
 
 
 def open_ref(js, wait, index):
-    js("document.querySelectorAll('.conversation-events .conversation-file')[%d].click()" % index)
+    js("document.querySelectorAll('.conversation-file')[%d].click()" % index)
     wait("document.querySelector('.conversation-preview-content')&&!document.querySelector('.conversation-preview-content').textContent.startsWith('Loading')")
     time.sleep(.2)
 
@@ -52,6 +52,21 @@ def open_ref(js, wait, index):
 HEAD = """(()=>[...document.querySelectorAll('.conversation-preview-head .oc-tray > button')].map(b=>{
   const r=b.getBoundingClientRect();return {cls:b.className.split(' ').pop(),text:b.textContent.trim(),label:b.getAttribute('aria-label'),title:b.title,
     top:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),svg:b.querySelectorAll('svg').length,pressed:b.getAttribute('aria-pressed'),tip:b.getAttribute('data-tip')}}))()"""
+
+
+def test_html_browser_button_uses_the_standard_icon(cockpit):
+    js, wait, _ = prepare(cockpit)
+    js("""OrreryConversationSource.Source.prototype.pathRequest=async()=>({
+      ok:true,text:'<h1>Outline</h1>',document_path:'sample.html',editable:[]});
+      hdEvents.push({...hdEvents[0],id:'e1',references:[{id:'f'.repeat(32),kind:'file',format:'html',label:'sample.html'}]});
+      conversationView.refresh()""")
+    wait("document.querySelectorAll('.conversation-file').length===3")
+    open_ref(js, wait, 2)
+    wait("!!document.querySelector('[aria-label=\"Open in browser\"]')")
+    assert js("""(()=>{
+      const icon=document.querySelector('.conversation-preview-head [aria-label="Open in browser"] svg');
+      return !!icon&&icon.getBoundingClientRect().width===16&&icon.getBoundingClientRect().height===16;
+    })()""")
 
 
 def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
@@ -63,7 +78,7 @@ def test_image_heading_is_one_row_of_square_icon_buttons(cockpit):
     assert all((b['title'] or b['tip']) == b['label'] for b in buttons)
     assert len({b['top'] for b in buttons}) == 1
     assert all(b['w'] == b['h'] for b in buttons)
-    assert js("document.querySelector('.conversation-preview .conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
+    assert js("document.querySelector('.conversation-preview-title').getBoundingClientRect().height") > 20  # the long name wraps
 
 
 def test_markdown_heading_keeps_reply_and_source_in_the_same_row(cockpit):

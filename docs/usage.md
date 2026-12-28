@@ -24,6 +24,7 @@ ORRERY cockpit は、左の roster、中央の terminal、右の ORRERY Mail rai
 | コンピューターの CPU・メモリー・ディスクの余裕を知りたい | `LEFT` pill の左の輪を見る。クリックでコンピューターごとの値と agent のブラウザー | [コンピューターの負荷](#コンピューターの負荷) |
 | terminal の過去出力から末尾へ戻りたい | `↓ BOTTOM`、`Cmd+↓`、または active な session label / pane tab を再クリック | [Terminal](#terminal) |
 | agent を新しく起動したい | `+ NEW AGENT` で engine、directory、task を指定 | [NEW AGENT](#new-agent) |
+| 似た仕事をしている agent を探したい | Mini Graph の **Planetarium** で顔をドラッグする | [似た仕事の agent を探す](inspect-mini-graph.md#似た仕事の-agent-を探す) |
 | 動いている agent の reasoning effort を途中で変えたい | 左 roster や Mini Graph の詳細カード（スマホは Reader 見出しタップ）の **Effort** スライダーをドラッグして離す | [Effort を途中で変える](#effort-を途中で変える) |
 | agent 間の会話を読みたい | 右 mail rail の card を開く。二者間を追う場合は Planetarium（TELEMETRY）の NETWORK edge をクリック | [ORRERY Mail](#orrery-mail)・[TELEMETRY](#telemetry) |
 | spawn の親子関係と最近の通信を見たい | mini-orrery を見る。ORRERY Mail 見出し右上の `...` の `Full screen` で今の表示を全画面に、`Telemetry` でネットワーク図の Planetarium を開く | [Mini-orrery](#mini-orrery)・[Planetarium](#planetarium) |
@@ -111,6 +112,10 @@ warmup、finished、gone、retired の row は左 roster に表示しません�
 
 tile をクリックすると、右の mail rail の filter もその agent に切り替わります。tile に mouse を乗せる（または `Tab` で focus する）と、右に詳細 card が出ます。pane title、最新 mail の件名、最後に動いた時刻、ORRERY Mail への登録時刻、起動時刻、provider / model / command、成果物の数（Deliverables。1 件以上あるときだけ）、表示している説明文の出どころと具体さが並びます。
 
+名簿または Mini Graph で、この端末のエージェントの詳細カードを開き、**Unpushed work** を展開します。対応する Telemetry では、欄を展開するたびに一度だけ Git の状態を確認します。カードを表示しただけでは照会しません。別の端末のエージェントは対象外です。デモでは作業場所を番号で、ほかの予約者を人数で示し、未プッシュ件数と未コミットの変更の有無を表示します。
+
+ファイルの予約履歴（解放済みを含む）から、最近の作業場所を最大 5 件表示します。未プッシュ件数は手元にあるすべてのリモート追跡ブランチと比べた値です。未コミットの変更には未追跡ファイルも含みます。ほかの予約者の名前は共有の手掛かりです。変更の作者は分かりません。確認できない項目は不明とし、表示しきれない場所の数と、場所を特定できなかった予約の有無を別々に示します。
+
 詳細 card の **Computer use** と **Browser use** で、それぞれの状態を確認できます。起動記録のない稼働中の Claude Code／Codex CLI では、Telemetry API 52 以降がプロセスの起動引数や子孫プロセスから確認した値を読み取り専用で表示します。プロセスや引数、画面 relay のモード、Claude の Chrome フラグを確認できない項目には `Unknown` と理由が出ます。
 
 Antigravity では Telemetry API 53 以降が ORRERY の起動時の選択を表示し、稼働中の画面 relay と照合できるときはその実効値を表示します。起動記録などから値を確定できない場合は、項目に `Unknown` と理由が付きます。
@@ -164,15 +169,15 @@ pin は左 roster だけの機能です。右の mail rail や mini-orrery に�
 
 ## Usage（残量表示）
 
-header の Settings の左にある `LEFT  CLAUDE 41%  CODEX 47%` の pill は、**アカウント単位の利用枠があとどれだけ残っているか**です。各 agent の `CTX`（その session の context の使用率）とは別物です。pill には provider ごとに、通常の枠のうち **残りが最も少ない window の %**（次の仕事を実際に縛る枠）を出します。
+ヘッダーの `LEFT` はアカウントの残量です。通常の利用枠で残りの割合が最も小さいものを示します。`CTX` は各セッションのコンテキスト使用率です。
 
 残量が、リセットまで均等に使った場合の目安を3ポイント以上下回ると、残量の弧から目安の位置まで細い線が伸び、先端に点が付きます。古い値や目安を計算できない枠には表示しません。
 
-pill をクリックすると `Usage left` が開き、provider が返した window を円弧の dial で、reset までの時間つきで並べます。
+`LEFT` を押すと `Usage left` に各枠とリセットまでの時間が出ます。Telemetry の `AGENTSTACK_CODEX_HOMES` に複数の `CODEX_HOME` を名前付きで登録すると、場所ごとの残量が帯と一覧に出ます。起動アカウントは変わりません。
 
-Settings の `Usage` で、Claude・Codex・OpenCode Go・DeepSeekなどのproviderごとに表示を切り替えられます。`LEFT` pillと`Usage left`の両方に反映され、非表示の選択はこのbrowserに保存されます。後から追加されたproviderは既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。残高が不明または取得できない場合はグレー、アカウントが利用できない場合はアンバーで表示します。
+**Settings → Usage** で提供元や Codex の場所ごとに表示を切り替えます。選択はこのブラウザに保存され、追加分は既定で表示されます。DeepSeekの残高が$5未満の場合は、pillと残高行を低残量と同じ赤で表示します。残高が不明または取得できない場合はグレー、アカウントが利用できない場合はアンバーで表示します。
 
-- **Claude**: `5h`（5 時間の枠）、`7d`（週の枠）、モデル別の週の枠（`FABLE` など。サーバーが返したときだけ）
+- **Claude**: `5h`（5 時間の枠）、`7d`（週の枠）、モデル別の週の枠（`FABLE` など。サーバーが返したときだけ）。モデル別の枠は詳細で確認できます。上部に出る Claude の残量には、特定のモデルだけの枠を含めません。
 - **Codex**: `5h`、`7d`。Spark などの名前付きの追加枠は `ADDITIONAL LIMIT` の下に分けて出し、pill の値には使いません。追加枠を全く使っていないときは `untouched · 5h / 7d at 100% left` の 1 行にまとめます
 - **OpenCode Go**: `5h`・週・月の3枠を読み、pill には残りが最も少ない枠の % を出します。pill または `Usage left` を開くと3枠とも表示します
 - **Antigravity**: Gemini の `5h` と `7d`
@@ -220,13 +225,14 @@ header の `LEFT` pill の左の輪は、つないでいるコンピューター
 
 - **CPU**（コアあたりの load とコア数）、**GPU**（使用率を読めるときだけ）、**Memory** と **Disk**（または **Temp**）の空き
 - 飽和しているコンピューターの名前の横の `Saturated`（mouse を乗せると理由）
+- 動いている Telemetry か cockpit の版がこのコンピューターと違うときの `Different version`（mouse を乗せると両方の commit）。版が分からないときは出しません。そろえ方は[更新する](install.md#5-更新する)の詳しい説明にあります
 - agent が開いたブラウザー（headless・自動操作）の一覧。agent 名、種類、起動からの時間、メモリーが並びます。閉じてよいブラウザーには閉じるボタンが出ます。1 回押すと `Press the same button again to close the browser.` と出て、もう 1 回押すと閉じます。
 
 ![負荷の輪を押して開いた一覧。CPU・GPU・Memory・Disk と、agent が開いたブラウザー](images/guides/machine-resources-popover.png)
 
 値は 30 秒ごと（一覧を開いている間は 5 秒ごと）に読み直し、tab が隠れている間は読みません。1 回読めなかったときは前回の値を残して `Last reading` と示し、5 秒後に読み直します。2 回続けて読めないと輪は空になります。
 
-この表示には `/api/version` で `machine_resources: true` を返す ORRERY Telemetry が要ります。未対応の Telemetry では輪を出しません。別のコンピューターにも同じ対応が要り、読めないコンピューターは一覧に `Unavailable` と出ます。輪を消すには **Settings → Appearance → Machine resources indicator** を切ります。独立の窓では出ません。
+この表示には `/api/version` で `machine_resources: true` を返す ORRERY Telemetry が要ります。未対応の Telemetry では輪を出しません。別のコンピューターにも同じ対応が要り、読めないコンピューターは一覧に `Unavailable` と出ます。版を比べるには、両方のコンピューターの Telemetry に、版を答える版が必要です。cockpit の版も比べるには、両方の cockpit にも必要です。輪を消すには **Settings → Appearance → Machine resources indicator** を切ります。独立の窓では出ません。
 
 ## Select と一括 EXIT
 
@@ -239,13 +245,15 @@ Select mode では eligible な live agent を複数選び、ORRERY Telemetry �
 
 `Esc` で Select mode を抜けます。
 
+終了を断られた agent がいると、全員の結果が一覧に出ます。**Open terminal** で断られた相手の端末を開けます。閉じた一覧は、次の一括 Exit または画面の再読み込みまで、名簿の **Last Exit results** から開けます。
+
 別のコンピューターの agent も選べます。**Message** はその agent へ送り、**Exit** は止めてよいかを相手のコンピューターが決めます。**Reboot** は手元の agent だけです。
 
 これは agent process へ終了を依頼する変更操作です。mail の読み取りや UI filter とは異なり、実行前に対象を再確認してください。ORRERY Telemetry dashboard が不達の場合は利用できません。
 
 ## Reader
 
-Reader は agent の作業を追う主な画面です。ペイン上部の Reader アイコンを押すと、発言、作業ステップ、表、差分が読みやすく整い、参照ファイルをその場で開けます。ペインが狭い場合は Reader が全面に開きます。**Settings → Appearance → Open agents in** から、agent を開くときの表示を選べます。
+Reader は agent の作業を追う主な画面です。ペイン上部の Reader アイコンを押すと、発言、作業ステップ、表、差分が読みやすく整い、参照ファイルをその場で開けます。ペインが狭い場合は Reader が全面に開きます。**Settings → Appearance → Open agents in** から、agent を開くときの表示を選べます。すぐ下の **After sending in Reader** では、過去の発言を読んでいる間に送ったとき、最新へ動くか（**Go to latest**）、読んでいる場所のままにするか（**Keep my place**、初期値）を選べます。
 
 [Reader で作業と参照ファイルを見る](read-a-file.md)
 
@@ -253,19 +261,19 @@ Reader は agent の作業を追う主な画面です。ペイン上部の Reade
 
 Reader アイコンをもう一度押すと閉じます。**Settings → Appearance → Reader** をオフにすると、パネルとボタンが消え、履歴の読み込みが止まります。ペインの見出しには provider のロゴ、agent 名、表示用のモデル名が並びます。完全なモデル ID は title で確認できます。幅が狭いとモデル名から省略し、名前と操作は残ります。選択中の agent が作業中はロゴがゆっくり明滅し、待機中や動きを減らす設定では静止します。一番右の **×** で分割ペインを閉じます。
 
-履歴は端末の横に開き、pane 上部の **⤢** で pane 全体に広げ、もう一度押すと元の幅に戻せます。狭い画面では pane 全体に表示します。上の方を読んでいる間は、新しい記録が来ても、自分が送信しても読んでいる位置を保ち、**Load earlier** がある場合は過去へ遡れます（1回で最大約300件。tool の呼び出しと結果も1件ずつ数えます。手元に置く量には上限（800件または 2 MiB）があり、遡って超えると新しい側を外して更新を止めます。最下部で新着を読んでいるときは古い側から外します）。過去を読んでいるときだけ本文の右下に重ねて出る **↓（最新へ）** で最新に戻れます。CLAIMED では Reader を横に開くと端末を残りの幅に合わせ、閉じると元の幅に戻します。全幅では端末に重ねて表示します。FOLLOW では外部の端末の幅を保つため、一部が Reader に隠れます。分割中は各 pane の **Reader アイコン** で独立して開き、全幅や preview もその区画内に収まります。履歴を操作した pane が下の prompt 欄の送り先になります。別の pane を閉じても、残った pane の履歴の表示幅・読み位置・開いた Mail や preview は保たれます。幅が変わると読み位置が1〜2行ずれることがあります。backend の更新などで画面が自動で読み込み直したときや、同じ会話を読み直したときも、Reader は末尾へ飛ばずに読んでいた位置へ戻ります（手元に置ける範囲の過去まで）。末尾にいたときは、これまでどおり末尾で新しい出力を追います。
+履歴は端末の横に開き、pane 上部の **⤢** で pane 全体に広げ、もう一度押すと元の幅に戻せます。狭い画面では pane 全体に表示します。スクロールしている間は新しい記録が来ても読んでいる位置を保ち、**Load earlier** がある場合は過去へ遡れます（1回で最大約300件。tool の呼び出しと結果も1件ずつ数えます。手元に置く量には上限（800件または 2 MiB）があり、遡って超えると新しい側を外して更新を止めます。最下部で新着を読んでいるときは古い側から外します）。過去を読んでいるときだけ本文の右下に重ねて出る **↓（最新へ）** で最新に戻れます。CLAIMED では Reader を横に開くと端末を残りの幅に合わせ、閉じると元の幅に戻します。全幅では端末に重ねて表示します。FOLLOW では外部の端末の幅を保つため、一部が Reader に隠れます。分割中は各 pane の **Reader アイコン** で独立して開き、全幅や preview もその区画内に収まります。履歴を操作した pane が下の prompt 欄の送り先になります。別の pane を閉じても、残った pane の履歴の表示幅・読み位置・開いた Mail や preview は保たれます。幅が変わると読み位置が1〜2行ずれることがあります。backend の更新などで画面が自動で読み込み直したときや、同じ会話を読み直したときも、Reader は末尾へ飛ばずに読んでいた位置へ戻ります（手元に置ける範囲の過去まで）。末尾にいたときは、これまでどおり末尾で新しい出力を追います。
 
-全幅でも入力欄から送信できます。履歴を読むキーは端末に送られず、Enter または **SEND** で明示的に送ります。送信すると対象 pane の preview を閉じます。履歴の末尾にいたときは最新を追い、過去を読んでいたときは読んでいる位置を保ちます。送信中に対象の端末や接続が変わった場合は中止して知らせます。送信後は、対象の履歴の末尾に「Sent → agent 名 · Awaiting record」の仮の行が現れ、対応する発言が記録されると置き換わります。これは agent が処理を確認したことを示すものではありません。照合できない場合は「Record not matched」と表示し、**Dismiss** で仮の行を閉じられます。読み込んだ会話が送った時刻まで届いていない場合は、60 秒たっても「Awaiting record · earlier messages not loaded」と表示され、**Dismiss** で閉じられます。`! cmd` の送信は、記録されたシェルのコマンドとも照合します。Claude Code が作業の途中で受け取って自分の queue に入れた prompt は、仮の行が「Queued」になります。Claude が turn の途中で読み込むと、会話の中のその位置に記録された発言として現れます。端末で編集するために queue から戻したときなどは「Removed from queue」と出て、**Dismiss** で閉じられます。
+全幅でも入力欄から送信できます。履歴を読むキーは端末に送られず、Enter または **SEND** で明示的に送ります。送信すると対象 pane の preview を閉じ、履歴は最新を追います。送信中に対象の端末や接続が変わった場合は中止して知らせます。送信後は、対象の履歴の末尾に「Sent → agent 名 · Awaiting record」の仮の行が現れ、対応する発言が記録されると置き換わります。これは agent が処理を確認したことを示すものではありません。照合できない場合は「Record not matched」と表示し、**Dismiss** で仮の行を閉じられます。読み込んだ会話が送った時刻まで届いていない場合は、60 秒たっても「Awaiting record · earlier messages not loaded」と表示され、**Dismiss** で閉じられます。`! cmd` の送信は、記録されたシェルのコマンドとも照合します。Claude Code が作業の途中で受け取って自分の queue に入れた prompt は、仮の行が「Queued」になります。Claude が turn の途中で読み込むと、会話の中のその位置に記録された発言として現れます。端末で編集するために queue から戻したときなどは「Removed from queue」と出て、**Dismiss** で閉じられます。
 
 発言か、開いた Markdown の文を選び終えると、選んだ文に色と番号が付き、すぐ上に1行のコメント欄が出ます。欄が出ていても、選んだ文は ⌘C でコピーできます。何も書かずに外を押すと、欄も色も消えます。**↑** か Enter で、入力欄の上に番号と引用の始まりを書いた札が付きます。コメントは空でもかまいません。番号か札を押すと、同じ欄がまた開き、コメントを直せます。返信を書いて **SEND** を押すと、発言元・時刻・記録上の発言ID・引用文と一緒に送ります。札の **×** は、入力した返信を残して引用だけを外します。別の文章を選ぶと、引用を追加でき、1通でまとめて送ります。発言の引用は、コメントを付けたものがあれば、入力欄が空のままでも送れます。Markdown の引用は、どれにもコメントがあれば、入力欄が空のままでも、**SEND** か Enter で送れます。発言の引用は8つ、合計8,192文字までです。引用を差し替えるときは、先に × で外してください。画像・ファイルは preview の **Reply with reference** から、その名前と発言元を参照できます。ファイル自体の再添付は行いません。発言の引用は、別の agent のペインに切り替えたり、入力欄で `@` を使って宛先を選んだりしても残ります。手元と別の機械のどちらにも送れます。機械名が分かるときは、引用元を `agent@machine` と記します。ファイルや文書の引用は元の会話で送ってください。
 
 Codex の現在の端末表示から compact 中と確認できる間は、Reader 上部に **Compacting context…** と端末が報告した経過時間を表示します。過去の発言を読んでいても見え、完了・接続切断時に消えます。現在は Codex の既知の端末ステータスに対応しています。Claude Code が compact などで会話を新しい記録に移したときは、同じ会話と確かめて続きを表示します（移った先をたどる Telemetry の更新も要ります）。同じ内容と順序の snapshot を繰り返し受け取った場合は、メッセージのDOMを付け直さず、選択中の文章と開いた表示を保ちます。
 
-Claude Code の会話の照合方式が変わると、更新前に Reader が取得した履歴の読み取り位置（カーソル）とファイル参照が一度だけ無効になることがあります。履歴の続きやファイルを開けないときは、Reader で同じ会話を読み直し、新しく表示されたファイルチップを押してください。会話の記録やファイル自体は削除されません。
-
 履歴の中身を見せる前には、必ず telemetry の dashboard でその agent の記録の対応を確かめます。記録が変わっていないという中身のない応答は、最後の確認から最大30秒、確かめずに返します。保持できるのは cockpit 全体で4本（1つのページでも最大4本）です。それを超えた pane は4秒ごとの読み込みになります（その後に通信・読み取り・描画の時間が加わります）。ただし、上限に達したときに記録が変わった pane は、2秒以上何も変わらずに保持している pane から枠を譲り受けます。譲った pane は4秒ごとの読み込みに戻ります。Hermes では、同じ state.db に別の session だけが書いた場合も記録が変わったと数えるので、中身の変わらない pane が枠を受け取ることがあります（そのとき、譲った pane は4秒ごとの読み込みになります）。利用者の操作の間は、どの tab でも保持をしません。操作がすべて終わった時点で保持に戻ります。操作として数えるのは、URL を開く・Finder や Explorer で表示する・Ghostty を開く・EXIT・spawn・記録の file の表示、clipboard の file の読み取り、file の preview、履歴の Load earlier と Retry、NETWORK の画面からの操作（jump・kill・EXIT・注記・spawn・再開）です。端末の path に mouse を重ねたときの確認、NETWORK の画面が自動で送る error 報告と、spawn の folder 一覧などの上に挙げていない GET は、利用者が押して始まったものでも数えません。操作は response の header が届いた時点で終わったと数えます（preview の本文を受け取っている間に保持が戻ることがあります）。操作は、自分の tab でも別の tab でも、90秒（dashboard が spawn に許す最長）を過ぎると数えるのをやめます。後から開いた tab は、開いたときに他の tab で進行中の操作を一度問い合わせます。NETWORK の画面が途中で移動したときは、その画面の操作をその時点で終わったと数えます。prompt の送信は WebSocket で送るので、保持とは接続を取り合いません。dashboard が API 36 以降なら、1人分を返す `/api/agents/<name>/history-binding` で確かめ、それより前の dashboard や、この route が使えないときは、従来どおり roster 全体で確かめます（[API](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md)）。
 
-agent の発言は Markdown の見出し・太字・箇条書き・引用・inline code などを描きます。コードの塊は横にスクロールでき、**Copy** で改行や空白を含む中身をコピーできます。生の HTML は文字のまま表示し、Markdown の画像を取りには行きません。人が打った本文は文字のままです。表も横にスクロールでき、**Copy Markdown** で元の表をコピーできます。
+agent の発言は Markdown の見出し・太字・箇条書き・引用・inline code などを描きます。コードの塊は横にスクロールでき、**Copy** で改行や空白を含む中身をコピーできます。生の HTML は文字のまま表示し、Markdown の画像を取りには行きません。人が打った本文は文字のままです。表も横にスクロールでき、**Copy Markdown** で元の表をコピーできます。返事の全体は、mouse を乗せると返事の下に出る **Copy** で、元の Markdown のままコピーできます。長すぎて途中までしか出ていない返事には出ません。
+
+自分が送った発言の **Copy** は、引用や資料へのコメントと本文をコピーします。引用元や添付先は含めません。文が途中で切れているときや、引用や添付と自分の文を見分けられないときは表示されません。
 
 Claude の `!` の記録は **SHELL** と表示し、続くコマンドと出力を1つのまとまりにします。長い出力は短く表示し、**Show all** で開けます。slash command もコマンドと出力の塊として表示します。文字参照は認識した記録の中だけで戻し、コマンドもコピーできます。background task などの system 通知は、人の発言と区別した短い1行で表示し、押すと記録の詳細を開閉できます。失敗の通知は色と太字で示します。Claude・Codex の compact の記録も **Context compacted** の1行になり、記録に読める要約がある場合は開いて読めます。セッションが変わったときは前の表示を消し、**New session** と表示して自動で読み直します。変化が続く場合は通常の間隔で確認し、Retry は不要です。
 
@@ -453,7 +461,7 @@ composer は対象の pane に入力を貼り付け、送信できる状態を�
 
 IME composition 中の Enter は誤送信を避ける guard があります。送信履歴も `localStorage` に保存されます。
 
-送信ボタンは `Enter` と同じ送信です。受領を確認すると `Sent to <agent>` と出ます。端末が受領を返さないことがあり、そのときは入力欄に文が残ったまま、警告のアイコンと、`Not confirmed. May have reached <agent>` を表示します。文は端末に届いている可能性があるので、先に端末を確かめてください。その間、同じ文を送り直す操作は止めてあります。**Back to draft** は何も送らず、下書きに戻ります。送り直す時は、宛先を確かめてから普通に送信します。× のボタン（dismiss）は表示を消します。送信が Enter の前で止まっていた場合、同じ文を送り直すと、端末に残った下書きを貼り直さず、Enter だけで送ります。cockpit 自身が貼ってまだ Enter を送っていない同じ文だと確かめられたときだけで、ほかの下書きは断って残します。端末から遅れて受領が返れば、その相手を表示から外します。下書きが送信した時のままなら宛先からも外し、全員に届いていれば入力欄を空にします。送信した後に変えた下書きは残します。作業中の Hermes にも人が composer から通常文を送れます。届いた文は Hermes の作業中の入力設定（既定は中断）に従います。ORRERY Mail の自動通知は、Hermes の作業が落ち着くまで待ちます。
+送信ボタンは `Enter` と同じ送信です。受領を確認すると `Sent to <agent>` と出ます。端末が受領を返さないことがあり、そのときは入力欄に文が残ったまま、警告のアイコンと `Not confirmed` を表示します（相手の名前と説明は hover で読めます）。文は端末に届いている可能性があるので、先に端末を確かめてください。その間、同じ文をそのまま送り直す操作は止めてあります。戻る矢印のボタン（Back to draft）は何も送らず、下書きに戻ります。送り直すときは、宛先を確かめてから普通に送信します。宛先を指定していないときの宛先は、開いている agent です。× のボタン（dismiss）は表示だけを消します。送信が Enter の前で止まっていた場合、同じ文を送り直すと、端末に残った下書きを貼り直さず、Enter だけで送ります。cockpit 自身が貼ってまだ Enter を送っていない同じ文だと確かめられたときだけで、ほかの下書きは断って残します。端末から遅れて受領が返れば、その相手を宛先と表示から外し、全員に届いていれば入力欄を空にします。作業中の Hermes にも人が composer から通常文を送れます。届いた文は Hermes の作業中の入力設定（既定は中断）に従います。ORRERY Mail の自動通知は、Hermes の作業が落ち着くまで待ちます。
 
 選択した agent が作業中で、下書き・添付・宛先の明示指定がないとき、送信ボタンが停止ボタン（■）になります。候補が開いている間は、`Esc` で先に候補を閉じます。
 
@@ -572,7 +580,7 @@ mini-orrery（Mini graph）は、右の pane の上に、稼働中の agent と�
 | **Focus** | 開いている agent と、親子と Mail の線で **Network depth**（1〜3 hop）以内につながる agent |
 | **Planetarium**（既定） | ORRERY Telemetry の network 図と同じ描き方で、Focus と同じ範囲の agent |
 
-**Planetarium** で agent をドラッグすると、その agent につながる線が強調され、直接つながっていない agent は薄くなります。離すと元に戻ります。全画面でも同じです。
+**Planetarium** で agent をドラッグすると、その agent につながる線が強調され、似た仕事の agent ほど顔が明るく残ります。離すと元に戻ります（[似た仕事の agent を探す](inspect-mini-graph.md#似た仕事の-agent-を探す)）。全画面でも同じです。
 
 最初は **Planetarium** で表示します。**...** の **Mini graph view** で選んだ View はこの browser に保存され、次に開いたときも同じ View で表示します。
 
@@ -613,7 +621,7 @@ ORRERY Mail 見出し右上の **...**（Graph and mail tools）には次の項�
 | **Maximum halo width**・**Node size**・**Name text size** など線と node の見た目 | Focus | 線の光の幅と濃さ、線の太さと最低の濃さ、node と名前の大きさ、輪の間隔 |
 | **Show role** | すべて | node の下に役割を出すか |
 | **Role text size** | すべて | 役割の文字の大きさ（70〜160%、既定 90%） |
-| **Graph physics** | Planetarium | ORRERY Telemetry の network 図の配置の設定 |
+| **Graph physics** | Planetarium | ORRERY Telemetry の network 図の配置の設定。似た仕事を引き寄せる力（**Work similarity**）と、ドラッグ中の数値（**Show similarity while dragging**）もここです |
 
 ### 色・輪・印の読み方
 
@@ -822,3 +830,7 @@ Codex App runtime には tmux pane がないため、cockpit terminal から入�
 - [アーキテクチャ概要](ARCHITECTURE_OVERVIEW.md)
 - [実装アーキテクチャ](ARCHITECTURE.md)
 - [デザイン言語](DESIGN.md)
+
+## モデルを読み込む・メモリから外す
+
+**Machine resources and agent browsers** を開き、対象の PC とモデルを選びます。**Load** で読み込み、**Unload** でメモリから外します。確認画面で、ほかに外れるモデルや使用中のエージェントを確認してから実行してください。接続先の Telemetry とモデルサーバーが操作に対応している必要があります。ボタンがないときはモデル名の下の説明を確認してください。

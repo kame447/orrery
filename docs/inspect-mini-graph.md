@@ -6,9 +6,25 @@
 
 キーボードでノードにフォーカスしているときは **F2** でカードの中へ移れます。**Esc** でカードを閉じます。カードを出したくないときは **Settings → Appearance → Hover card** を切ります。
 
+**Planetarium** では、丸をドラッグして移動し、ピンチで図を拡大・縮小できます。動く丸が静止中のポインターの下に来てもカードは開きません。丸の上でポインターを少し動かすと開きます。
+
 **ORRERY Mail** の見出し右上の **...**（Graph and mail tools）の **Mini graph view** で、表示を **Lineage**（エージェントの親子関係）・**Focus**（開いているエージェントの周辺）・**Planetarium**（Telemetry の network 図と同じ描き方）の 3 種類で切り替えられます。最初は **Planetarium** で、選んだ View はこの browser に保存されます。
 
 ![Mini graph を Planetarium から Lineage、Focus に選び替え、Planetarium に戻す](images/guides/mini-graph-views.gif)
+
+## 似た仕事の agent を探す
+
+![Planetarium で 1 人の顔をドラッグすると、似た仕事の顔が明るく残り、ほかの顔が薄くなる](images/guides/mini-similarity.gif)
+
+画像の数字は、下の **Show similarity while dragging** をオンにしたときだけ出ます。
+
+**Planetarium** で顔をドラッグすると、その agent と仕事が似ている顔ほど明るく残り、似ていない顔は薄くなります。離すと元に戻ります。対応する ORRERY Telemetry が要ります。仕事の説明が無いなどで比べられない agent では、線でつながる相手だけが明るく残ります。
+
+**...** の **Graph settings** の **Graph physics** で、次の 3 つを変えられます。
+
+- **Show similarity while dragging**: ドラッグ中に、近さを 0〜1 の数値で顔の上に出します（既定はオフ）
+- **Minimum score**: 数値を出す下限です（既定 0.10。上をオンにすると出ます）
+- **Work similarity**: 似た仕事の agent を引き寄せて並べる力です（既定 0 で、配置は変わりません）
 
 ## 全画面の Lineage
 

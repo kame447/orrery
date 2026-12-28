@@ -351,7 +351,7 @@ jobs:
       - name: Check out the latest Telemetry pane submission core
         uses: actions/checkout@v4
         with:
-          repository: kame447/orrery-telemetry
+          repository: gyroid-eth/orrery-telemetry
           ref: master
           sparse-checkout: bin/lib/pane_submission_core.py
           sparse-checkout-cone-mode: false
@@ -434,20 +434,19 @@ jobs:
           mv .telemetry-contract "$RUNNER_TEMP/telemetry-contract"
           echo "ORRERY_TEST_TELEMETRY_ROOT=$RUNNER_TEMP/telemetry-contract" >> "$GITHUB_ENV"
 
-      # This pin is independent of the target contract fixtures above.
+      # The tools suite checks this pin in every plan, including index-only changes.
+      # It is independent of the target contract fixtures above.
       # Update it with scripts/sync_pane_submission_core.py --sync.
       - name: Check out the pinned Telemetry pane submission core
-        if: needs.scope.outputs.scope != 'docs'
         uses: actions/checkout@v4
         with:
-          repository: kame447/orrery-telemetry
-          ref: 2ca34eb6b602b3e574d1b5249da64bff76cb56a2
+          repository: gyroid-eth/orrery-telemetry
+          ref: 9968f5d45c6d8f8ba0f984a021aa8642437b28c9
           sparse-checkout: bin/lib/pane_submission_core.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
           path: .telemetry-pane-core
       - name: Provide the pinned core to the parity test
-        if: needs.scope.outputs.scope != 'docs'
         run: |
           mv .telemetry-pane-core "$RUNNER_TEMP/telemetry-pane-core"
           echo "ORRERY_PANE_SUBMISSION_CORE_ROOT=$RUNNER_TEMP/telemetry-pane-core" >> "$GITHUB_ENV"
