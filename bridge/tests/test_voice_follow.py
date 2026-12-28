@@ -1158,6 +1158,35 @@ def test_speech_in_pieces_in_another_pane_makes_the_recipient_unclear(sounds, ma
     check_unclear_recipient(machine, sounds)
 
 
+@pytest.mark.parametrize("machine", ["", "peer"], ids=["local", "peer"])
+@pytest.mark.parametrize("sounds", [
+    "pointer(button);quiet(49);say(5);pointer(button);front='SunnyEuler';quiet(49);say(20);",
+    "say(20);quiet(10);pointer(button);say(3);front='SunnyEuler';quiet(4);say(20);",
+    "say(20);quiet(10);pointer(button);say(3);front='SunnyEuler';say(20);",
+    "pointer(button);say(5);quiet(30);front='SunnyEuler';quiet(19);" + "say(2);quiet(1);" * 3,
+], ids=["an answer a second later", "a short gap after the switch", "no gap after the switch", "noise in the next pane"])
+def test_a_sound_near_a_click_does_not_choose_the_recipient(sounds, machine):
+    check_unclear_recipient(machine, sounds)
+
+
+@pytest.mark.parametrize("machine", ["", "peer"], ids=["local", "peer"])
+def test_words_that_go_on_during_a_switch_do_not_stop_the_next_sentence(machine):
+    run("still speaking", DICTATION + """
+      say(30);pointer(button);front='SunnyEuler';say(5);quiet(2);say(5);quiet(60);say(20);quiet();
+      recognize('Mine.','Yours.').forEach(emit);press();
+      assert.deepEqual([submitted,history,notice()],[[['SunnyEuler','Yours.']],['Mine.'],null]);
+    """, json.dumps({"oc-voice-machine": machine}))
+
+
+@pytest.mark.parametrize("machine", ["", "peer"], ids=["local", "peer"])
+def test_the_sound_of_a_click_may_go_on_during_the_switch(machine):
+    run("click during a switch", DICTATION + """
+      pointer(button);say(3);front='SunnyEuler';say(2);quiet(49);say(20);quiet();
+      recognize('Yours.').forEach(emit);press();
+      assert.deepEqual([submitted,notice()],[[['SunnyEuler','Yours.']],null]);
+    """, json.dumps({"oc-voice-machine": machine}))
+
+
 @pytest.mark.parametrize("texts", ["'','For the first pane.'", "'これの','For the first pane.'"],
                          ids=["no words", "unfinished"])
 def test_an_earlier_sentence_with_the_same_mark_does_not_hide_the_change(texts):

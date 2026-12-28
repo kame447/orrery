@@ -522,7 +522,7 @@
 
   // Words belong to the pane they were said at. The sound of typing, or of a
   // click, is not speech.
-  let used=-Infinity;
+  let used=-Infinity,voiced=0,sounding=0;
 
   // A peer may close on an unknown message. Only use the local gateway's marks.
   const marksPanes=session=>session.finish&&!session.machine;
@@ -530,25 +530,32 @@
   function speechHeard(session,sound){
     if(session.commentSink)return;
     const recent=performance.now()-used<=1000;
+    sounding=sound?sounding+1:0;
+    voiced=sound&&!recent?voiced+1:0;
     // Turns counts all voiced frames up to END or a finish request.
     if(!sound){
+      if(session.turn)session.turn.pause++;
       if(session.turn&&++session.turn.quiet>=50)session.turn=null;
       return;
     }
-    const turn=session.turn??={frames:0,quiet:0,burst:0,heard:new Map(),click:recent};
+    const turn=session.turn??={frames:0,quiet:0,pause:5,burst:0,heard:new Map(),click:recent};
     if(turn.quiet>=5)turn.burst=0;  // SOUND_GAP in Turns._follow
     turn.quiet=0;
     turn.frames++;
-    // A sound that goes on while the pane changes stays where it began.
-    if(++turn.burst<=3){turn.pane=sendNow&&activeSession();turn.recent=false;}
+    // Speech that goes on while the pane changes stays where it began, until 0.1 s
+    // of silence in all. Right after a key or a click, only 0.12 s of sound is
+    // speech, as in the gateway.
+    if(turn.pause>=5)turn.pane=sendNow&&activeSession();
+    if(voiced>=3||sounding>=6)turn.pause=0;
+    if(++turn.burst<=3)turn.recent=false;
     if(turn.burst>=3&&recent)turn.recent=true;
     turn.heard.set(turn.pane,(turn.heard.get(turn.pane)??0)+1);
-    // A short first sound may be the click itself. Only sustained speech in
-    // another pane, away from that click, takes it out of the count.
-    if(turn.click&&turn.frames===turn.burst)turn.click={pane:turn.pane,frames:turn.heard.get(turn.pane)};
+    // A short first sound may be the click itself if it ends within a second. Only
+    // sustained speech in another pane, away from that click, takes it out of the count.
+    if(turn.click&&turn.frames===turn.burst)turn.click=recent&&[...turn.heard];
     if(turn.burst===6){
-      const {pane,frames}=turn.click||{};
-      if(frames&&pane!==turn.pane&&!turn.recent)turn.heard.set(pane,turn.heard.get(pane)-frames);
+      if(turn.click&&!turn.recent&&turn.pause<5)for(const [pane,frames] of turn.click)
+        if(pane!==turn.pane)turn.heard.set(pane,turn.heard.get(pane)-frames);
       turn.click=null;
     }
     if(turn.frames<3)return;
