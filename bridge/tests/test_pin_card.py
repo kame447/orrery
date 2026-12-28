@@ -198,6 +198,8 @@ def staged(cockpit):
       pinDeck.refresh();conversationView.close();conversationView.open();
       window.note=(comment='Review')=>pinDeck.add({agent:activeSession(),kind:'document',path:'a.md',text:'Passage',
         documentToken:'a.md',comment,isCurrent:()=>true},null,{append:true});
+      window.quote=comment=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
+        text:'The plan',comment,isCurrent:()=>true},()=>{});
       window.summary=text=>{const f=promptInput;
         f.value=text;f.dispatchEvent(new Event('input'))};
       window.readDraft=async()=>new Promise(resolve=>{
@@ -290,7 +292,7 @@ def test_pin_acceptance_after_switch_clears_only_sent_text(staged, addressed, ed
           window.delivery=[target.session,request.data];
           return new Promise(resolve=>window.accept=()=>resolve({status:'accepted'}));
         };
-        note('One note');summary('Sent text')""")
+        note('One note');summary('Sent text');quote('Add a date')""")
     if addressed:
         js("promptRecipients.set(['SecondFixture'])")
     js.press()
@@ -301,7 +303,9 @@ def test_pin_acceptance_after_switch_clears_only_sent_text(staged, addressed, ed
     js("accept()")
     wait("!promptBusy&&!promptRecipients.names.length")
     assert js("delivery[0]") == ('SecondFixture' if addressed else 'ReviewFixture')
-    assert js("delivery[1].includes('Sent text')")
+    assert js("delivery[1].includes('Sent text')&&delivery[1].includes('Add a date')")
+    # The composer is shared: the comment would go with the next prompt to this agent.
+    assert not js("readerReply.hasReference")
     js("setActive('%901');conversationView.open()")
     wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
     assert js("promptInput.value") == ('New draft' if edited else '')
@@ -921,17 +925,40 @@ def test_message_comments_with_overall(reader,mixed):
     js("conversationView.followLatest?.();new Promise(r=>setTimeout(r,800))")
 
 
-@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
-def test_words_dictated_while_notes_are_sent_stay(staged,late):
-    js,wait,_=staged
-    js("""note('Shorter');readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
-            text:'The plan',comment:'Add a date',isCurrent:()=>true},()=>{});
-          summary('Review both');const real=window.setTimeout;
+def press_without_receipt(js,wait):
+    """Send, but hold the receipt for receipt() and the 6.5-second limit for giveUp()."""
+    js("""const real=window.setTimeout;
           window.setTimeout=(run,ms,...rest)=>ms===6500?(window.giveUp=run,-1):real(run,ms,...rest);
           send=p=>{packets.push(p);if(p.type==='submit-prompt')
             window.receipt=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true}""")
     js.press()
     wait('Boolean(window.receipt)')
+
+
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_a_comment_added_while_notes_are_sent_stays(staged,late):
+    js,wait,_=staged
+    js("note('Shorter');summary('Review both')")
+    press_without_receipt(js,wait)
+    if late:
+        js('giveUp()')
+        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
+    js("quote('Add a date')")
+    js('receipt()')
+    wait('!promptBusy&&!pinDeck.pending')
+    assert js('[promptInput.value,readerReply.messages.map(item=>item.comment)]')==['',['Add a date']]
+    js('void sendPrompt()')
+    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
+    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
+    assert 'Shorter' in first and 'Review both' in first and 'Add a date' not in first
+    assert 'Add a date' in second and 'Shorter' not in second and 'Review both' not in second
+
+
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_words_dictated_while_notes_are_sent_stay(staged,late):
+    js,wait,_=staged
+    js("note('Shorter');quote('Add a date');summary('Review both')")
+    press_without_receipt(js,wait)
     # Dictation adds its words to the box although nobody can type in it now.
     assert js('promptInput.readOnly')
     js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")

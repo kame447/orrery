@@ -290,7 +290,7 @@
         if(id===identity())root.dispatchEvent(new Event('oc:pin-ready'));
       });
     }
-    async function submit(deliver,changed){
+    async function submit(deliver,clearComments){
       if(pending||restoring||!key||key!==identity())return;
       const id=key,turn=generation;
       const current=()=>turn===generation&&identity()===id;
@@ -321,6 +321,7 @@
             // The composer is shared. A different conversation may have its own new text or files.
             if(sameText()){input.value='';persistPrompt();}
             if(entries.length)attachments.drop(entries);
+            clearComments();
             if(key===id&&record.revision===sentRevision&&!restoring)reader.clear();
             else if(typeof id==='string')queue=queue.then(()=>storePins(id,sentRevision,legacy?{...legacy,revision:crypto.randomUUID(),notes:[]}:null)).catch(error=>onError(error.message));
             else if(id.draft?.revision===sentRevision)id.draft=null;
@@ -330,8 +331,8 @@
         sending=false;
         if(status==='accepted'||status==='sent'){
           reader.clear();
-          if(sameText())accepted(draft);
-          else{if(entries.length)attachments.drop(entries);changed();}
+          if(sameText())accepted(draft);else if(entries.length)attachments.drop(entries);
+          clearComments();
         }
         else if(status==='refused'){pending=false;save();}
         else paint();

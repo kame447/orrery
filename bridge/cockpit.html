@@ -18687,12 +18687,12 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
     },
   };
 }
-function clearSentDraft(text,{recordHistory=true}={}){
+function clearSentDraft(text,{recordHistory=true,comments=true}={}){
   addressedSend=null;
   if(composerSendMode==='one-shot')selectedSteerTarget=null;
   if(recordHistory&&(text.trim()||!readerReply?.hasComment))pushPromptHistory(text);
   else{histIndex=-1;histDraft='';}
-  promptInput.value='';readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
+  promptInput.value='';if(comments)readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
 }
 const pendingPromptKey=PROMPT_DRAFT_KEY+':pending';
 let heldPrompt=null;
@@ -20784,7 +20784,7 @@ function sendPrompt(opts={}){
     return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
       ()=>valid()&&readerReply?.version===replyVersion&&recipientVersion===promptRecipientRevision&&
         promptInput.value===text&&composerPins(text)===pins,late),
-      // Words dictated during the send stay. The comments went with the notes.
+      // The comments went with the notes. They stay when one was added or edited since.
       ()=>{if(readerReply?.version===replyVersion)readerReply?.clear();});
   }
   if(switching){
@@ -22062,7 +22062,7 @@ const conversationView=(()=>{
       window.pinDeck=OrreryConversationReply.pinDeck?.({host:promptInput.closest('.promptbar'),identity:pinIdentity,windowOwner:pinWindow,
         session:activeSession,getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onError:text=>showToast(text,true),
         input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft,
-        draftRevision:()=>promptDraftRevision,accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim())})});
+        draftRevision:()=>promptDraftRevision,accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim()),comments:false})});
       window.pinDeck?.refresh();
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,
