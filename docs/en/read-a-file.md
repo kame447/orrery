@@ -8,7 +8,7 @@
 
 Hover over a reply or focus it with Tab. Select **Copy** below the reply to copy the full Markdown source. Truncated replies omit this button.
 
-Use **Copy** on a message you sent to copy your comments in the order shown, followed by your message. A blank line separates each part. Quotes and attachment paths are left out. The button appears only when Reader can identify all your words. To copy document notes as sent, open **Original**.
+Use **Copy** on a message you sent to copy your comments in the order shown, followed by your message. A blank line separates each part. Quotes and attachment paths are left out. The button is hidden when the message was cut short, or when Reader cannot separate your words from quotes or attachments. Text in the same form as the record's own headings, such as a line with only `Message:`, may be left out. To copy document notes as sent, open **Original**.
 
 ## Find a message by words you remember
 

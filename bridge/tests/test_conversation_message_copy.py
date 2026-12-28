@@ -19,6 +19,7 @@ PLAIN = '  **前**  \n\n- 一つ\n- 二つ  \n'
 PASTED = 'Text\nReference: CopperFixture · document | File: "a.md" | Quote: "q" | Reply: kept'
 FILE = './.orrery-input-files/' + 'b' * 32 + '.txt'
 IMAGE = './.orrery-input-images/' + 'c' * 32 + '.png'
+THERE = '/home/fixture/My Work/.orrery-input-'
 ATTACHED = FIRST + f'Comment on quote 1:\nWhy?\nAttachments: "proof.txt ({FILE})"\n\nMessage:\nDone'
 ATTACHMENT_ONLY = ATTACHED.replace('Why?\n', '')
 PHOTO = dict(input_images=True, input_display_text='See this')
@@ -125,6 +126,45 @@ def test_no_partial_or_generated_words_and_no_pending_copy(cockpit):
     assert js("row('badnote').querySelector('.conversation-text').textContent") == broken
     js("key('agent').click()")
     assert js('copied') == [REPLY]
+
+
+def test_files_sent_to_another_computer_offer_no_copy(cockpit):
+    # That computer's Reader gets the full path, and Claude's has an @ in front and a space behind.
+    paths = [THERE + 'images/' + 'c' * 32 + '.png', THERE + 'files/' + 'b' * 32 + '.csv']
+    heads = dict(plain='', sticker='[Sticker] Which?\n\n', quote=FIRST, passage=DOC + ' | Reply: ',
+                 comment=FIRST + 'Comment on quote 1:\nWhy?\n\nMessage:\n')
+    records = [sent('-'.join((name, words or 'only', 'at' if mark else 'bare')),
+                    head + (words and words + '\n\n') + '\n'.join(mark + path for path in paths) + end)
+               for name, head in heads.items() for words in ('', 'Mine') for mark, end in (('', ''), ('@', ' '))]
+    js, _ = reader(cockpit, [sent('words', 'Mine'), *records])
+    assert js(f'[...document.querySelectorAll({json.dumps(BUTTON)})].map(b=>b.closest("[data-event-id]").dataset.eventId)') == ['words']
+
+
+def test_two_sends_in_one_antigravity_record(cockpit):
+    # Messages queued during a turn are recorded as one text, a newline apart.
+    following = dict(quote=FIRST + 'Next', phone='Reference: CopperFixture · assistant | Recorded message: line1'
+                     ' | Quote: "Theirs" | Reply: Next', passage=DOC + ' | Reply: Next', sticker='[Sticker] Which?\n\nNext',
+                     notes='Document notes: "CopperFixture" | File: "a.md" | Note 1: Quote: "Page" | Reply: Next',
+                     block='Document notes\nFile: "a.md"\n\nNote 1:\nQuote: "Page"\n\nReply: "Next"\n',
+                     overall='Overall: "Next" | ' + NOTE, pins=NOTE + ' | Instruction: "Next"',
+                     sent=SENT + '\n\nNext', addressed=ADDRESSED + '\n\nNext')
+    before = dict(quote=FIRST + 'Mine', comment=FIRST + 'Comment on quote 1:\nMine',
+                  message=COMMENT + 'Mine', sticker='[Sticker] Now?\n\nMine')
+    joined = [sent('plain-' + second, 'Mine\n' + tail) for second, tail in following.items()]
+    joined += [sent(first + '-' + second, head + '\n' + following[second])
+               for first, head in before.items() for second in ('quote', 'sticker', 'sent')]
+    kept = [(sent('both', 'Mine\nAnd mine'), 'Mine\nAnd mine'), (sent('after', FIRST + 'Mine\nAnd mine'), 'Mine\nAnd mine')]
+    # An earlier conversation does not say which provider it was held on.
+    earlier = [sent('past.k.joined', 'Mine\n' + FIRST + 'Next'), sent('past.k.one', 'Mine')]
+    js, wait = reader(cockpit, [*earlier, *joined, *(record for record, _ in kept)])
+    shown = f'[...document.querySelectorAll({json.dumps(BUTTON)})].map(b=>b.closest("[data-event-id]").dataset.eventId)'
+    assert 'past.k.joined' not in js(shown) and 'plain-quote' in js(shown)
+    js("conversationView.close();copyPage.provider='antigravity';conversationView.open()")
+    wait(f"!!row('both')&&!mine('plain-quote')")
+    assert js(shown) == ['past.k.one', 'both', 'after']
+    for record, words in kept:
+        js(f"copied.length=0;mine({json.dumps(record['id'])}).click()")
+        assert js('copied') == [words]
 
 
 def test_original_and_the_folded_comments_keep_separate_copies(cockpit):

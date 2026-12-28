@@ -875,6 +875,14 @@ function placeCrops(box,tiles){
         return quote.test(block)&&(!next||/^Comment on quote \d+:\n/u.test(next));
       });
     }
+    const recipientNotice=/^Also (?:sent|addressed) to [^\r\n]+\. You can contact each other via ORRERY Mail\.(?:\r?\n\r?\n|$)/u;
+    // Antigravity records everything that waited in its queue as one text, a newline
+    // apart. When a line starts like a send of its own, nothing marks where the words
+    // before it end. Rows of an earlier conversation do not name their provider.
+    function joinedSends(event,parts){
+      return (providerLabel==='Antigravity'||isPast(event))&&parts.some(text=>
+        text.split('\n').some(line=>unparsedMessage(line+'\n')||recipientNotice.test(line)));
+    }
     function myMessage(event,markers,{reference,quotes,sticker,body},notes){
       if(event.truncated!==false||event.queued_notice||event.mail?.length||event.queue_fallback)return '';
       const {input_image_marker:marker,input_image_count:count}=event;
@@ -885,16 +893,17 @@ function placeCrops(box,tiles){
       }else if(marker&&marker!=='none'||/^\s*\[Image #\d+\]|\[(?:image )?attachment\]$/u.test(markers.body))return '';
       if(!reference&&!sticker&&!notes&&unparsedMessage(body.trimStart()))return '';
       // A recipient notice and the same words typed by hand look identical.
-      if(!notes&&!sticker&&/^Also (?:sent|addressed) to [^\r\n]+\. You can contact each other via ORRERY Mail\.(?:\r?\n\r?\n|$)/u.test(body))return '';
+      if(!notes&&!sticker&&recipientNotice.test(body))return '';
       if(quotes?.some(item=>item.labelled)&&ambiguousComment(body))return '';
       // Malformed comment blocks may look like a single desktop reply.
       if(reference&&!quotes&&/^(?:Reference: [^\n]+\nRecorded message: \S+\n(?:> [^\n]*\n)+\n)*Comment on quote \d+:/u.test(body)&&
          markers.body.split('\n',2)[1]?.startsWith('Recorded message: '))return '';
       const parts=notes&&!sticker?notes:[...(quotes||[]).map(item=>commentText(item,event)),body];
-      // Even a verified caption can still contain an unresolved attachment.
-      const attachment=/(?:^|\s)(?:@?\.\/\.orrery-input-(?:files|images)\/|\[(?:image|file): ')/u;
+      // Even a verified caption can still contain an unresolved attachment. One sent
+      // to another computer is recorded with its full path there.
+      const attachment=/\/\.orrery-input-(?:files|images)\/|(?:^|\s)\[(?:image|file): '/u;
       const automatic=/ORRERY Mail notification: message | \[Voice [a-f0-9]{8} · |<(?:task-notification|system-reminder)>/u;
-      if(parts.some(text=>text===null||attachment.test(text)||automatic.test(text)))return '';
+      if(parts.some(text=>text===null||attachment.test(text)||automatic.test(text))||joinedSends(event,parts))return '';
       return parts.filter(text=>text.trim()).join('\n\n');
     }
     function markVoice(row,content,at){
