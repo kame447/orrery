@@ -20593,8 +20593,13 @@ function sendPrompt(opts={}){
         showToast('Select the original conversation for these comments.',true);return;
       }
     }
+    const untouched=snapshotDraft(draft,entries);
     return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
-      ()=>valid()&&readerReply?.version===replyVersion&&composerPins(text)===pins,late));
+      ()=>valid()&&readerReply?.version===replyVersion&&composerPins(text)===pins,late),()=>{
+      if(untouched())clearSentDraft(draft,{recordHistory:Boolean(draft.trim())});
+      // Words dictated during the send stay. The comments went with the notes.
+      else if(readerReply?.version===replyVersion)readerReply?.clear();
+    });
   }
   const hasCommentFiles=readerReply?.hasNoteAttachments===true;
   if(hasCommentFiles){
@@ -21843,8 +21848,7 @@ const conversationView=(()=>{
         onError:text=>showToast(text,true)});
       window.pinDeck=OrreryConversationReply.pinDeck?.({host:promptInput.closest('.promptbar'),identity:pinIdentity,windowOwner:pinWindow,
         session:activeSession,getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onError:text=>showToast(text,true),
-        input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft,
-        accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim())})});
+        input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft});
       window.pinDeck?.refresh();
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,

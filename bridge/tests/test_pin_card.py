@@ -798,6 +798,34 @@ def test_message_comments_with_overall(reader,mixed):
     js("conversationView.followLatest?.();new Promise(r=>setTimeout(r,800))")
 
 
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_words_dictated_while_notes_are_sent_stay(staged,late):
+    js,wait,_=staged
+    js("""note('Shorter');readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
+            text:'The plan',comment:'Add a date',isCurrent:()=>true},()=>{});
+          summary('Review both');const real=window.setTimeout;
+          window.setTimeout=(run,ms,...rest)=>ms===6500?(window.giveUp=run,-1):real(run,ms,...rest);
+          send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            window.receipt=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true}""")
+    js.press()
+    wait('Boolean(window.receipt)')
+    # Dictation adds its words to the box although nobody can type in it now.
+    assert js('promptInput.readOnly')
+    js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if late:
+        js('giveUp()')
+        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
+    js('receipt()')
+    wait('!promptBusy&&!pinDeck.pending')
+    assert js('promptInput.value')=='Review both and add the results'
+    js('void sendPrompt()')
+    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
+    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
+    assert all(text in first for text in ('Review both','Shorter','Add a date')) and 'results' not in first
+    # Neither the notes nor the comment go out twice.
+    assert second=='Review both and add the results'
+
+
 @pytest.mark.parametrize('mode',['folded','terminal'])
 def test_one_composer_ordinary_send(staged,mode):
     js,wait,client=staged

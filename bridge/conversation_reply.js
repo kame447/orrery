@@ -119,7 +119,7 @@
       tx.onabort=()=>reject(Error(conflict?'Draft changed in another window. Reload before editing.':'Draft not saved. Check device storage.'));
     }));
   }
-  function pinDeck({host,input,attachments,identity,windowOwner,session,getTarget,onError,refreshPrompt,persistPrompt,accepted}){
+  function pinDeck({host,input,attachments,identity,windowOwner,session,getTarget,onError,refreshPrompt,persistPrompt}){
     let key,record={revision:null},pending=false,collapsed=false,restoring=false,queue=Promise.resolve(),generation=0;
     let sending=false,windowAtOpen;
     function toggle(){
@@ -283,7 +283,7 @@
         if(id===identity())root.dispatchEvent(new Event('oc:pin-ready'));
       });
     }
-    async function submit(deliver){
+    async function submit(deliver,accepted){
       if(pending||restoring||!key||key!==identity())return;
       const id=key,turn=generation;
       const current=()=>turn===generation&&identity()===id;
@@ -318,7 +318,7 @@
         sending=false;
         if(status==='accepted'||status==='sent'){
           reader.clear();
-          accepted(draft);
+          accepted();
         }
         else if(status==='refused'){pending=false;save();}
         else paint();
