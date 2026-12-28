@@ -72,6 +72,7 @@ def test_comments_in_display_order_then_the_message(cockpit):
         (sent('attachedonly', ATTACHMENT_ONLY + '\n\n' + FILE, input_display_text=ATTACHMENT_ONLY), 'Done'),
         (sent('pinned', NOTES), COMMENTS),
         (sent('inline', inline), 'Check.\n\nDone | Reply: kept'),
+        (sent('joined', inline.partition(' | Reply')[0] + '\nNext line'), 'Check.\n\nNext line'),
         (sent('block', block), 'Keep\nthis\n\nAfter'),
         # Long notes go out as a file. Reader opens it, so its comments can be copied as well.
         (sent('notefile', 'Read the attached document review notes and follow each instruction in order: ' + FILE,
