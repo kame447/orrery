@@ -63,6 +63,6 @@ def test_a_picture_in_a_linked_note_keeps_the_way_back_to_the_first_note(cockpit
     read_halfway(js, wait)
     open_picture(js, wait)
     js("document.querySelector('.conversation-preview-close').click()")
-    wait(f"Boolean({LINE})&&document.querySelector('.conversation-preview .conversation-preview-title').textContent==='child.md'")
+    wait(f"Boolean({LINE})&&document.querySelector('.conversation-preview-title').textContent==='child.md'")
     js("document.querySelector('.conversation-preview-back').click()")
     wait("document.querySelector('.conversation-preview-markdown h1')?.textContent==='First note'")

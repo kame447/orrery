@@ -12,7 +12,6 @@ NODE = shutil.which("node")
 
 sys.path.insert(0, str(BRIDGE))
 import orrery_backend as ob  # noqa: E402
-from tools.browser_startup import throwaway_chrome_argv  # noqa: E402
 
 
 def run_node(script: str):
@@ -75,7 +74,7 @@ def test_timer_slows_only_while_the_dashboard_says_unconfigured():
         globalThis.window = {OrreryPeerFixture: F};
         globalThis.document = new EventTarget();
         globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
-        let peerSnapshotRev = 0, now = 0, reply;
+        let peerSnapshotRev = 0, now = 0, reply, peerRosterWanted = false;
         Date.now = () => now;
         function syncPeerAgentsRoster() {}
         function renderCrewCounts() {}
@@ -96,6 +95,10 @@ def test_timer_slows_only_while_the_dashboard_says_unconfigured():
         (async () => {
           const out = {};
           out.hinted = await run(hinted, 0, 120000);
+          // A Pin or a sticker that needs the roster of another machine now does not wait either.
+          requests.length = 0; now = 118000; peerRosterWanted = true; await pollPeerSnapshotOnTimer();
+          peerRosterWanted = false; now = 119000; await pollPeerSnapshotOnTimer();
+          out.wanted = requests.slice();
           // A direct read (settings, tab toggle) does not wait for the deadline.
           requests.length = 0; now = 120000; await pollPeerSnapshot(); now = 121000; await pollPeerSnapshot();
           out.direct = requests.slice();
@@ -112,7 +115,7 @@ def test_timer_slows_only_while_the_dashboard_says_unconfigured():
           console.log(JSON.stringify(out));
         })();
     """)
-    assert result == {"hinted": [0, 50000, 100000], "direct": [120000, 121000],
+    assert result == {"hinted": [0, 50000, 100000], "wanted": [118000], "direct": [120000, 121000],
                       "older": [180000, 185000, 190000], "failed": [200000, 205000, 210000],
                       "added": [270000, 275000, 280000, 285000, 290000], "restarted": 51800}
 
@@ -1162,7 +1165,17 @@ document.body.setAttribute('data-css-out', JSON.stringify(out));
     probe_file.write_text(probe_html, encoding="utf-8")
     user_data = tmp_path / "chrome-probe"
     chrome_res = subprocess.run(
-        throwaway_chrome_argv(chrome, user_data, '--headless=new', "--no-sandbox", "--disable-gpu", "--dump-dom", probe_file.as_uri()),
+        [
+            chrome,
+            "--headless=new",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--dump-dom",
+            f"--user-data-dir={user_data}",
+            probe_file.as_uri(),
+        ],
         text=True,
         capture_output=True,
         timeout=25,
@@ -1750,7 +1763,17 @@ document.body.setAttribute('data-css-out', JSON.stringify({{ dark, light }}));
     probe_file.write_text(probe_html, encoding="utf-8")
     user_data = tmp_path / "chrome-cloud-emoji"
     chrome_res = subprocess.run(
-        throwaway_chrome_argv(chrome, user_data, '--headless=new', "--no-sandbox", "--disable-gpu", "--dump-dom", probe_file.as_uri()),
+        [
+            chrome,
+            "--headless=new",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--dump-dom",
+            f"--user-data-dir={user_data}",
+            probe_file.as_uri(),
+        ],
         text=True,
         capture_output=True,
         timeout=25,

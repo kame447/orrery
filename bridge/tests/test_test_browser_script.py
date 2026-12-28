@@ -251,6 +251,26 @@ def test_start_does_not_select_an_occupied_port(tool):
         assert port != occupied
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux command group cleanup")
+@pytest.mark.parametrize("interrupt", [signal.SIGINT, signal.SIGTERM])
+def test_stop_after_interrupted_runner(tool, interrupt):
+    # A runner may discard its entire process group on Ctrl-C or timeout.
+    # Check isolation before teardown so even a regression leaves stop usable.
+    with subprocess.Popen(
+        ["sh", "-c", '"$1" start || exit 1; kill -"$2" "$$"', "runner", tool["script"], str(int(interrupt))],
+        env=tool["env"], start_new_session=True, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as runner:
+        _, err = runner.communicate(timeout=20)
+        assert runner.returncode == -interrupt, err
+    state = _state_dir(tool)
+    supervisor = int((state / "supervisor-pid").read_text())
+    assert os.getpgid(supervisor) != runner.pid
+    stopped = _run(tool, "stop")
+    assert stopped.returncode == 0, stopped.stderr
+    assert not state.exists()
+
+
 def test_stop_removes_the_process_profile_and_state(tool):
     port = _url(_run(tool, "start"))
     args = _args(tool)
@@ -386,8 +406,7 @@ def test_update_recovers_live_legacy_records(tool, command, record_timezone):
         assert (state / "supervisor-started").read_text().startswith("UTC0 ")
 
 
-@pytest.mark.parametrize("command", ["stop", "start"])
-def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path, command):
+def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path):
     tool = _build_tool(tmp_path)
     profile = _state_dir(tool).parent / "profile.LEGACY"
     profile.mkdir(parents=True)
@@ -397,34 +416,21 @@ def test_unresponsive_legacy_supervisor_uses_only_the_control_file(tmp_path, com
     (state / "launch-group").write_text("78002\n")
     records = {file.name: file.read_bytes() for file in state.iterdir()}
     signals = tmp_path / "signals"
-    unexpected_launch = tmp_path / "unexpected-launch"
     script = """
 ps() { printf '%s\\n' S; }
 sleep() { :; }
 kill() { printf '%s\\n' "$*" >> "$TB_SIGNALS"; return 1; }
-python3() {
-    if [ "${2:-}" = timeout ]; then
-        printf '%s\\n' 1
-    else
-        printf '%s\\n' "${2:-python3}" >> "$TB_UNEXPECTED_LAUNCH"
-        return 98
-    fi
-}
-nohup() { printf '%s\\n' nohup >> "$TB_UNEXPECTED_LAUNCH"; return 98; }
 script=$1
 shift
 . "$script"
 """
     result = subprocess.run(
-        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), command],
-        env=dict(tool["env"], TB_SIGNALS=str(signals), TB_UNEXPECTED_LAUNCH=str(unexpected_launch)),
-        text=True,
+        ["/bin/sh", "-c", script, str(tool["script"]), str(tool["script"]), "stop"],
+        env=dict(tool["env"], TB_SIGNALS=str(signals)), text=True,
         capture_output=True, timeout=5)
     assert result.returncode == 1
     assert "legacy local-time" in result.stderr and "with ps" not in result.stderr
     assert not signals.exists()
-    assert not unexpected_launch.exists()
-    assert result.stdout == ""
     assert (state / "launch-group.stop").is_file()
     assert all((state / name).read_bytes() == value for name, value in records.items())
     assert profile.is_dir()

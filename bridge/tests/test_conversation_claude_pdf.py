@@ -8,6 +8,7 @@ import pytest
 import conversation_history as history
 from conversation_preview import PreviewUnavailable, RecordedDesktopPdfOrigin, ReferenceStore
 from test_conversation_providers import claude, line, page, row
+from test_conversation_review_regressions import cockpit, stable_roster  # noqa: F401
 
 
 TOOL = 'mcp__orrery-mail__show_files'
@@ -102,26 +103,36 @@ def test_unconfirmed_or_foreign_calls_get_no_pdf_chip(fixture, records):
     assert chips(decorate(ReferenceStore(), bound)) == []
 
 
-def test_pdf_outside_the_document_roots_gets_no_chip(fixture):
+@pytest.mark.parametrize('failed', [False, True])
+def test_outside_pdf_requires_success(fixture, failed):
     transcript, bound, pdf = fixture
     outside = pdf.parent.parent / 'outside.pdf'
     outside.write_bytes(PDF)
-    write(transcript, request(pdf.parent), call(outside), result())
-    assert chips(decorate(ReferenceStore(), bound)) == []
+    write(transcript, request(pdf.parent), call(outside), result(is_error=failed))
+    store = ReferenceStore()
+    refs = chips(decorate(store, bound))
+    if failed:
+        assert not refs
+        return
+    ref, = refs
+    data = store.read(ref['id'], bound, local_recorded_pdf=True)
+    assert store.media_context(data['media']).path == outside
 
 
-def test_no_chip_without_local_recorded_pdf(fixture):
+def test_the_phone_gets_one_chip_on_the_call(fixture):
     transcript, bound, pdf = fixture
     write(transcript, request(pdf.parent), call(pdf), result())
-    assert chips(decorate(ReferenceStore(), bound, local=False)) == []
+    store = ReferenceStore()
+    ref, = chips(decorate(store, bound, local=False))
+    assert 'pdf_pin_key' not in ref
+    assert store.read(ref['id'], bound, mobile=True)['kind'] == 'pdf'
 
 
 @pytest.mark.parametrize('options', [
     dict(local_recorded_pdf=False),
-    dict(local_recorded_pdf=True, mobile=True),
     dict(local_recorded_pdf=True, thumbnail=True),
     dict(local_recorded_pdf=True, html=True),
-], ids=['not-local', 'mobile', 'thumbnail', 'html'])
+], ids=['not-local', 'thumbnail', 'html'])
 def test_issued_chip_refuses_other_kinds_of_read(fixture, options):
     store, ref = issued(*fixture)
     with pytest.raises(PreviewUnavailable):
@@ -201,3 +212,19 @@ def test_click_rechecks_the_transcript_and_the_file(fixture, change):
     change(transcript, pdf)
     with pytest.raises(PreviewUnavailable):
         store.read(ref, bound, local_recorded_pdf=True)
+
+
+def test_another_computers_conversation_shows_the_pdf_once(cockpit):  # noqa: F811
+    """Its call and its result both carry the file."""
+    js, wait, _, _, enable = cockpit
+    stable_roster(js)
+    enable(count=1)
+    js("""localStorage.removeItem('oc-term-default-view');
+      const real=window.fetch,file={label:'report.pdf',kind:'file',ref:'3'.repeat(32)},step={id:'5'.repeat(32)};
+      window.fetch=async(url,options)=>!String(url).startsWith('/telemetry/peer-relay/peer-fixture/view/conversation')?real(url,options):
+        Response.json({ok:true,provider:'claude',before:null,has_older:false,events:[
+          {id:'1',kind:'tool',role:'assistant',text:'TOOL',shown:true,files:[file],step:{...step,phase:'call',tool:'TOOL'}},
+          {id:'2',kind:'tool',role:'assistant',text:'',files:[file],step:{...step,phase:'result',status:'done'}}]});
+      OC.peer.openRemoteAgentTab({name:'RemoteFixture',program:'claude-code',history_binding:'bound'},{slug:'peer-fixture',name:'Peer Fixture'});""".replace('TOOL', TOOL))
+    wait("document.querySelectorAll('.conversation-event').length===2")
+    assert js("[...document.querySelectorAll('.conversation-files .conversation-file')].map(chip=>chip.lastChild.textContent)") == ['report.pdf']

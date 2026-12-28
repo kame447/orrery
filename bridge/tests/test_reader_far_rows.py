@@ -1,4 +1,4 @@
-"""Rows far from the view are not drawn (conversation_view.js skipFarRows): nothing may move for it."""
+"""Rows far from the view are not drawn (far_rows.js): nothing may move for it."""
 import json
 
 from selecting import BOX, PRESS, RELEASE

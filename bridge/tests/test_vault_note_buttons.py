@@ -106,7 +106,7 @@ def test_a_chip_opens_obsidian_beside_the_usual_preview(cockpit, vault, served):
     assert js("[...document.querySelectorAll('.vault-note-pair>.conversation-file')].map(c=>c.textContent.slice(2))") == ['Plan #1.md', '日誌 12.md']
     assert js("(()=>{const b=document.querySelector('.vault-note-open');return [b.title,b.getAttribute('aria-label'),b.textContent]})()") == ['Open in Obsidian', 'Open in Obsidian', '']
     # The button adds nothing to the height of the row.
-    assert js("(()=>{const h=[...document.querySelectorAll('[data-event-id] .conversation-file')].map(c=>c.getBoundingClientRect().height);return Math.max(...h)-Math.min(...h)})()") < 1
+    assert js("(()=>{const h=[...document.querySelectorAll('.conversation-file')].map(c=>c.getBoundingClientRect().height);return Math.max(...h)-Math.min(...h)})()") < 1
     click(js, client, '.vault-note-pair .vault-note-open')
     deadline = time.time() + 5
     while not served[1] and time.time() < deadline:

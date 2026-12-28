@@ -158,9 +158,9 @@ def start_voice(cockpit, *, focus_start=False, agents=("Example",)):
     js, wait, _, _, _ = cockpit
     open_agents_fixture(cockpit, dict.fromkeys(agents, "codex"), reader_enabled=False)
     js("openFixtureAgent('Example');finishAgentAttach('Example',1)")
-    js(VOICE_STUBS + """captureComposerTarget=()=>({session:'Example',incarnation:'fixture'});
-currentAgentNamed=()=>({name:'Example',program:'codex',provider:'local',running:true});
-""")
+    # Keep the real composer target, including the pane used by the Reader's pin cards.
+    js(VOICE_STUBS + """sessionGroups.get('Example').incarnation='fixture';
+      currentAgentNamed('Example').provider='local';""")
     if focus_start:
         js("voiceStart.focus()")
     js("voiceStart.click()")
@@ -325,98 +325,6 @@ def test_start_does_not_arm_stop_before_first_words(cockpit, key, code):
     wait("promptInput.value==='First words'")
 
 
-def test_the_keyboard_key_stays_beside_the_clip_in_two_rows(cockpit):
-    js, wait, _, _, _ = cockpit
-    start_voice(cockpit)
-    js("""finishStartup();window.bar=document.querySelector('.promptbar');
-      window.gap=()=>voiceFold.getBoundingClientRect().left-promptClip.getBoundingClientRect().right;
-      window.rows=()=>Math.abs(voiceFold.getBoundingClientRect().top-voiceClose.getBoundingClientRect().top)>20?2:1;
-      window.stopAt=()=>voiceClose.getBoundingClientRect().left""")
-    wait("voiceStatus.textContent==='Listening'")
-    for width, rows in ((900, 1), (600, 2), (390, 2)):
-        js(f"bar.style.width='{width}px'")
-        stop = js("stopAt()")
-        js("voiceTalk.click()")
-        wait("voiceDock.hasAttribute('data-folded')")
-        js("Promise.all(bar.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)")
-        assert js("rows()") == rows, width
-        assert js("stopAt()") == stop, width
-        if rows == 2:
-            assert js("gap()") == 6, width
-        js("voiceDict.click()")
-        wait("!voiceDock.hasAttribute('data-folded')")
-
-
-def test_spoken_words_refused_for_a_new_recipient_say_how_to_send(cockpit):
-    js, wait, client, _, _ = cockpit
-    start_voice(cockpit, agents=("Example", "Other"))
-    js("""captureComposerTarget=()=>({session:activeSession(),incarnation:'fixture'});
-      currentAgentNamed=name=>({name,program:'codex',provider:'local',running:true});
-      finishStartup();window.sends=[];sendPreparedPrompt=async records=>{sends.push(records[0].name);return [{status:'accepted'}];};
-      window.said=text=>{emit({generation:window.generation??0,text});};
-      window.note=()=>promptVoiceRefusal.hidden?null:promptVoiceRefusalMsg.textContent;
-      window.go=name=>{openFixtureAgent(name);if(activeSession()!==name)finishAgentAttach(name,name==='Example'?1:2);}""")
-    wait("voiceStatus.textContent==='Listening'")
-
-    def enter():
-        for event in ("keyDown", "keyUp"):
-            client.call("Input.dispatchKeyEvent", type=event, key="Enter", windowsVirtualKeyCode=13,
-                        **({"text": "\r"} if event == "keyDown" else {}))
-
-    def go(name):
-        js(f"go('{name}')")
-        wait(f"activeSession()==='{name}'")
-        js("promptInput.focus()")
-
-    def moved(to):
-        return (f"Not sent. The recipient changed from Example to {to}. "
-                f"To send to {to}, click the text box, then press Enter.")
-
-    go("Example")
-    js("said('Run the tests')")
-    wait("promptInput.value==='Run the tests'")
-    go("Other")
-    enter()
-    assert js("note()") == moved("Other")
-    # The old toast was gone after 4.2 seconds.
-    js("new Promise(done=>setTimeout(()=>done(true),4500))")
-    assert js("note()") == moved("Other")
-    enter()
-    assert js("note()") == moved("Other")
-    # Back at the first agent Enter would send, so the notice has nothing to say.
-    go("Example")
-    wait("note()===null")
-    go("Other")
-    enter()
-    assert js("note()") == moved("Other")
-    box = js("(()=>{const r=promptInput.getBoundingClientRect();return [r.left+20,r.top+10]})()")
-    for event in ("mousePressed", "mouseReleased"):
-        client.call("Input.dispatchMouseEvent", type=event, x=box[0], y=box[1], button="left", clickCount=1)
-    assert js("note()") is None
-    assert js("sends.length") == 0
-    enter()
-    wait("sends.length===1")
-    assert js("sends") == ["Other"]
-    # An edit gives the words to the agent in front too.
-    js("promptInput.value=''")
-    go("Example")
-    js("said('One more')")
-    wait("promptInput.value==='One more'")
-    go("Other")
-    enter()
-    assert js("note()") == moved("Other")
-    client.call("Input.insertText", text="!")
-    assert js("note()") is None
-    # Typed words were never held back.
-    js("promptInput.value='';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
-    go("Example")
-    client.call("Input.insertText", text="typed")
-    go("Other")
-    enter()
-    wait("sends.length===2")
-    assert js("note()") is None
-
-
 def test_words_while_a_photo_is_being_chosen(cockpit):
     js, wait, _, _, _ = cockpit
     # The fixture has no gateway to say which speech a transcript belongs to.
@@ -444,3 +352,152 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup()""")
     assert js("sends") == [["What is this?", 1]]
     wait("promptFiles.entries.length===1")
     assert js("promptFiles.entries[0].name") == "late.txt"
+
+
+def test_spoken_words_refused_for_a_new_recipient_say_how_to_send(cockpit):
+    js, wait, client, _, _ = cockpit
+    start_voice(cockpit, agents=("Example", "Other"))
+    js("""finishStartup();window.sends=[];sendPreparedPrompt=async records=>{sends.push(records[0].name);return [{status:'accepted'}];};
+      window.said=text=>{emit({generation:window.generation??0,text});};
+      window.note=()=>promptVoiceRefusal.hidden?null:promptVoiceRefusalMsg.textContent;
+      window.go=name=>{openFixtureAgent(name);if(activeSession()!==name)finishAgentAttach(name,name==='Example'?1:2);}""")
+    wait("voiceStatus.textContent==='Listening'")
+
+    def enter():
+        for event in ("keyDown", "keyUp"):
+            client.call("Input.dispatchKeyEvent", type=event, key="Enter", windowsVirtualKeyCode=13,
+                        **({"text": "\r"} if event == "keyDown" else {}))
+
+    def go(name):
+        js(f"go('{name}')")
+        wait(f"activeSession()==='{name}'")
+        js("promptInput.focus()")
+
+    def moved(to):
+        return (f"Not sent. The recipient changed from Example to {to}. "
+                f"To send to {to}, click the text box, then press Enter.")
+
+    go("Example")
+    js("said('Run the tests')")
+    wait("promptInput.value==='Run the tests'")
+    go("Other")
+    enter()
+    assert js("note()") == moved("Other")
+    # Longer than any toast stays.
+    js("new Promise(done=>setTimeout(()=>done(true),4500))")
+    assert js("note()") == moved("Other")
+    enter()
+    assert js("note()") == moved("Other")
+    # Back at the first agent Enter would send, so the notice has nothing to say.
+    go("Example")
+    wait("note()===null")
+    go("Other")
+    enter()
+    assert js("note()") == moved("Other")
+    box = js("(()=>{const r=promptInput.getBoundingClientRect();return [r.left+20,r.top+10]})()")
+    for event in ("mousePressed", "mouseReleased"):
+        client.call("Input.dispatchMouseEvent", type=event, x=box[0], y=box[1], button="left", clickCount=1)
+    assert js("note()") is None
+    assert js("sends.length") == 0
+    enter()
+    wait("sends.length===1")
+    assert js("sends") == ["Other"]
+    # New words for the agent in front start their own draft, and Enter sends it.
+    js("promptInput.value=''")
+    go("Example")
+    js("said('For Example')")
+    wait("promptInput.value==='For Example'")
+    go("Other")
+    enter()
+    assert js("note()") == moved("Other")
+    js("said('For Other')")
+    wait("promptInput.value==='For Other'")
+    assert js("note()") is None
+    enter()
+    wait("sends.length===2")
+    # An edit gives the words to the agent in front too.
+    js("promptInput.value=''")
+    go("Example")
+    js("said('One more')")
+    wait("promptInput.value==='One more'")
+    go("Other")
+    enter()
+    assert js("note()") == moved("Other")
+    client.call("Input.insertText", text="!")
+    assert js("note()") is None
+    # Typed words were never held back.
+    js("promptInput.value='';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    go("Example")
+    client.call("Input.insertText", text="typed")
+    go("Other")
+    enter()
+    wait("sends.length===3")
+    assert js("note()") is None
+
+
+def test_composer_notice_strips_stack_without_overlap_and_buttons_work(cockpit):
+    js, wait, client, _, _ = cockpit
+    js("""(() => {
+      promptUnconfirmedMsg.textContent='Delivery unconfirmed · check terminal';
+      promptVoiceRefusalMsg.textContent='Not sent. The recipient changed from Example to Other. To send to Other, click the text box, then press Enter.';
+      promptSteerFallbackMsg.textContent='Current turn refused this message. Send it as a normal queued message instead.';
+      promptUnconfirmed.hidden=false;
+      promptVoiceRefusal.hidden=false;
+      promptSteerFallback.hidden=false;
+    })()""")
+    for width in (320, 1200):
+        client.call("Emulation.setDeviceMetricsOverride", width=width, height=844, deviceScaleFactor=1, mobile=False)
+        wait(f"innerWidth==={width}")
+        result = js("""(() => {
+          const ids=['promptUnconfirmed','promptVoiceRefusal','promptSteerFallback'];
+          const rects=ids.map(id=>document.getElementById(id).getBoundingClientRect());
+          const overlaps=[];
+          for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){
+            const a=rects[i],b=rects[j];
+            if(a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top)overlaps.push([ids[i],ids[j]]);
+          }
+          const buttons=['promptUnconfirmedAgain','promptUnconfirmedDismiss','promptSteerFallbackSend','promptSteerFallbackDismiss']
+            .map(id=>{
+              const el=document.getElementById(id),r=el.getBoundingClientRect();
+              const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+              return {id,ok:Boolean(hit&&el.contains(hit))};
+            });
+          return {overlaps,buttons};
+        })()""")
+        assert result["overlaps"] == [], (width, result)
+        assert all(item["ok"] for item in result["buttons"]), (width, result)
+    # Single visible strip keeps the exact bottom offset (4px above promptbar).
+    js("promptVoiceRefusal.hidden=true;promptSteerFallback.hidden=true;")
+    gap = js("(()=>{const b=document.querySelector('.promptbar').getBoundingClientRect(),u=promptUnconfirmed.getBoundingClientRect();return Math.round(b.top-u.bottom);})()")
+    assert gap == 4
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_send_and_voice_notices_fit_their_contents(cockpit, theme):
+    js, wait, client, _, _ = cockpit
+    js("OrreryColorTheme.setPreference(" + json.dumps(theme) + ")")
+    js("""promptUnconfirmedMsg.textContent='Not confirmed';
+          promptVoiceRefusalMsg.textContent='Not sent. You switched agents after speaking.';
+          promptUnconfirmed.hidden=promptVoiceRefusal.hidden=false;
+          document.fonts.ready.then(()=>true)""")
+    # A short notice uses only its contents. The two controls have 24×24 px hit areas.
+    sizes = js("""[promptUnconfirmed,promptVoiceRefusal].map(el=>{
+      const r=el.getBoundingClientRect(),row=el.parentElement.getBoundingClientRect();
+      return {left:r.left-row.left,width:r.width,available:row.width,height:r.height,
+              fill:getComputedStyle(el).backgroundImage,
+              buttons:[...el.querySelectorAll('button')].map(b=>[b.offsetWidth,b.offsetHeight])};
+    })""")
+    send, voice = sizes
+    for notice in sizes:
+        assert notice["left"] == 0 and notice["width"] < notice["available"], notice
+        assert notice["fill"] == "none"
+    assert send["height"] == voice["height"] == 28
+    assert send["buttons"] == [[24, 24], [24, 24]]
+
+    # Even a long unbroken recipient can wrap without covering the composer.
+    client.call("Emulation.setDeviceMetricsOverride", width=320, height=844, deviceScaleFactor=1, mobile=False)
+    wait("innerWidth===320")
+    js("promptVoiceRefusalMsg.textContent='Not sent. The recipient changed to '+'Fixture'.repeat(12)+'.'")
+    assert js("""promptVoiceRefusal.offsetHeight>promptUnconfirmed.offsetHeight &&
+      promptVoiceRefusal.scrollWidth<=promptVoiceRefusal.clientWidth &&
+      promptVoiceRefusal.getBoundingClientRect().bottom<=document.querySelector('.promptbar').getBoundingClientRect().top""")

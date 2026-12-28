@@ -134,9 +134,7 @@ def test_composer_typing_respects_the_mail_motion_setting(cockpit, pause):
         js("document.getElementById('pauseTypingMotionToggle').click()")
     js("""currentAgents.push({name:'MailFixture',running:true,program:'codex'});
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
-      document.dispatchEvent(new CustomEvent('oc:mini-view',{detail:{mode:'orrery',depth:2,mailLinks:'keep'}}));
-      const mailLines=document.getElementById('miniLineageMailLines');
-      if(!mailLines.checked)mailLines.click();
+      document.dispatchEvent(new CustomEvent('oc:mini-view',{detail:{mode:'network',depth:2,mailLinks:'keep'}}));
       document.dispatchEvent(new CustomEvent('oc:mail',{detail:{messages:[{
         id:1,sender:'MailFixture',recipients:['ReviewFixture'],subject:'Fixture mail',ts:Date.now()/1000,
       }]}}));
@@ -254,15 +252,15 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     wait('!promptBusy')
     assert js('promptInput.value') == 'Generated unconfirmed prompt'
     assert not js('promptUnconfirmed.hidden')
-    # Who may already have it is visible; the sentence is on hover, and the
-    # inline text stays clear of joiners like '→' and '·'.
-    assert js('promptUnconfirmedMsg.textContent') == 'Not confirmed. May have reached ReviewFixture'
+    # One short word inline; the recipient and the sentence are on hover, and
+    # the inline text stays clear of joiners like '→' and '·'.
+    assert js('promptUnconfirmedMsg.textContent') == 'Not confirmed'
     assert js("promptUnconfirmed.textContent.includes('→')") is False
     assert js("promptUnconfirmed.textContent.includes('·')") is False
     assert js("promptUnconfirmed.title.includes('ReviewFixture')")
     assert js("promptUnconfirmed.getAttribute('aria-label')===promptUnconfirmed.title")
-    assert js("promptUnconfirmedAgain.textContent.trim()") == 'Back to draft'
-    assert js('promptUnconfirmedAgain.title') == 'Return to the draft; nothing is sent'
+    assert js("promptUnconfirmedAgain.textContent.trim()") == ''
+    assert js('promptUnconfirmedAgain.title') == 'Back to draft: nothing is sent'
     assert js("promptUnconfirmedDismiss.getAttribute('aria-label')") == 'Dismiss: the prompt did not arrive'
     assert js('diag') == [{'recipient': 'ReviewFixture', 'reason': 'delivery-unconfirmed'}]
     js('packets.length=0;sendPrompt()')
@@ -272,11 +270,70 @@ def test_an_unconfirmed_send_is_marked_and_cannot_go_out_twice(cockpit):
     js('promptUnconfirmedAgain.click()')
     time.sleep(.3)
     assert js("packets.filter(packet=>packet.type==='submit-prompt')") == []
-    assert js("promptUnconfirmed.hidden&&document.activeElement===promptInput")
+    assert js('promptUnconfirmed.hidden&&document.activeElement===promptInput')
+    assert js('promptInput.value') == 'Generated unconfirmed prompt'
     js('sendPrompt()')
     wait("!promptBusy&&packets.filter(packet=>packet.type==='submit-prompt').length===1")
     assert js('promptInput.value') == ''
     assert js('promptUnconfirmed.hidden')
+
+
+TWO_AGENTS = """currentAgents.push({name:'OtherFixture',running:true,program:'codex'});
+      createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});setActive('%901');
+      window.answers=['unknown'];window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')queueMicrotask(()=>handle({type:'input-ack',paneId:packet.paneId,
+          id:packet.inputAck,status:answers.shift()||'accepted'}));
+        return true;
+      };packets.length=0;promptInput.value='Generated unconfirmed prompt';"""
+SUBMITTED = "packets.filter(packet=>packet.type==='submit-prompt').map(packet=>packet.paneId)"
+
+
+@pytest.mark.parametrize('change', ['switched', 'closed'])
+def test_send_again_does_not_reach_the_agent_shown_meanwhile(cockpit, change):
+    """The button beside the notice sends nothing. The next normal Send follows the open pane."""
+    js, wait, _ = terminal(cockpit)
+    js(TWO_AGENTS + 'sendPrompt()')
+    wait('!promptBusy&&!promptUnconfirmed.hidden')
+    js("setActive('%902')" if change == 'switched' else
+       "handle({type:'close',session:'ReviewFixture',paneId:'%901'})")
+    wait("activeSession()==='OtherFixture'")
+    js('promptUnconfirmedAgain.click()')
+    time.sleep(.3)
+    assert js(SUBMITTED) == ['%901']
+    # Back in the composer, the draft is an ordinary one for the agent on screen.
+    assert js('[promptInput.value,promptUnconfirmed.hidden]') == ['Generated unconfirmed prompt', True]
+    js("setActive('%901');sendPrompt()" if change == 'switched' else 'sendPrompt()')
+    wait("!promptBusy&&promptInput.value===''")
+    assert js(SUBMITTED) == ['%901', '%901' if change == 'switched' else '%902']
+
+
+def test_send_again_does_not_move_a_prompt_for_another_machine_to_a_local_agent(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js(TWO_AGENTS + """window.commits=0;const baseFetch=window.fetch;
+      window.fetch=(url,options)=>String(url).endsWith('/view/terminal/commit')?
+        Promise.resolve(Response.json({ok:true,state:commits++?'accepted':'unknown'})):baseFetch(url,options);
+      window.openPeer=()=>openRemoteAgentTab({name:'PeerFixture',program:'codex',running:true},{slug:'node-b',name:'node-b'});
+      openPeer();sendPrompt()""")
+    wait('!promptBusy&&!promptUnconfirmed.hidden')
+    js("setActive('%901');promptUnconfirmedAgain.click()")
+    time.sleep(.3)
+    assert js(f'[commits,{SUBMITTED}]') == [1, []]
+    js('openPeer();sendPrompt()')
+    wait("!promptBusy&&promptInput.value===''")
+    assert js(f'[commits,{SUBMITTED}]') == [2, []]
+
+
+def test_send_again_still_reaches_every_chosen_recipient_left(cockpit):
+    js, wait, _ = terminal(cockpit)
+    js(TWO_AGENTS + """answers.push('refused');promptRecipients.set(['ReviewFixture','OtherFixture']);sendPrompt()""")
+    wait('!promptBusy&&!promptUnconfirmed.hidden')
+    js('promptUnconfirmedAgain.click()')
+    time.sleep(.3)
+    assert js(SUBMITTED) == ['%901', '%902']
+    js('sendPrompt()')
+    wait("!promptBusy&&promptInput.value===''")
+    assert js(SUBMITTED) == ['%901', '%902'] * 2
 
 
 def test_a_slow_ack_still_clears_the_draft_it_proved_was_delivered(cockpit):
@@ -366,6 +423,7 @@ def test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_la
           noteRequests.length===0&&peerDraftEvents===0""")
 
     # Notes of a PDF go by the button only: Enter is all that is wrong here.
+    js("(async()=>{await hostPlatformReady;hostPlatform={...hostPlatform,host:'mac'};})()")
     assert js("stageNotePair('State the comparison',{path:'/fixture/paper.pdf',pdfRegionProof:{}})")
     wait("canStagePdfRegions('ReviewFixture')")
     assert js('documentNotesReady(readerReply.document)&&!promptSendBtn.disabled')

@@ -71,6 +71,7 @@ def run(scenario, dashboard: FakeDashboard, upstream_timeout: float = 6):
         backend[ob.PROXY_INFLIGHT_KEY] = {}
         for path in ob.PROXY_ROUTES:
             backend.router.add_get(path, ob.proxy_dashboard)
+        backend.router.add_route("*", "/api/{tail:.*}", ob.proxy_dashboard_passthrough)
         # cancel a handler when its client goes, as some aiohttp setups do, so
         # a tab that leaves would take the shared request with it if unshielded
         runner, url = await start(backend, handler_cancellation=True)
@@ -424,3 +425,27 @@ def test_mail_watcher_health_shares_only_live_anonymous_reads(monkeypatch):
             await asyncio.gather(*pending, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+def test_windows_share_one_read_of_the_mail_watcher_state():
+    dash, path = FakeDashboard(), "/api/mail-watcher-health"
+
+    async def scenario(get, *_):
+        *same, other = await asyncio.gather(*(get(path) for _ in range(3)), get(path + "?scope=one"))
+        assert same == [(200, {"ok": True, "now": 1, "messages": [], "asked": path})] * 3
+        assert other[1]["asked"] == path + "?scope=one"
+        assert dash.asked.count(path) == 1
+        await get(path)  # Nothing is kept: the next read goes to the dashboard again.
+
+    run(scenario, dash)
+    assert dash.asked.count(path) == 2
+
+
+def test_an_unanswered_read_of_the_mail_watcher_state_is_offline_for_every_window():
+    dash, path = FakeDashboard(delay=1), "/api/mail-watcher-health"
+
+    async def scenario(get, *_):
+        return await asyncio.gather(get(path), get(path))
+
+    assert run(scenario, dash, upstream_timeout=0.2) == [(502, {"error": "dashboard offline"})] * 2
+    assert dash.asked == [path]

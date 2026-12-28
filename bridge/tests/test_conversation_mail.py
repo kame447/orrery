@@ -191,10 +191,7 @@ def test_bound_proxy_aliases_inside_static_exec_preserve_tool_projection(tool):
 @pytest.mark.parametrize('raw_id,expected', [
     ('1', 1),
     ('44060', 44060),
-    ('9007199254740991', 9007199254740991),
-    ('9007199254740992', None),
-    ('9007199254740993', None),
-    ('9'*18, None),
+    ('9'*18, 999999999999999999),
     ('9'*19, None),
     ('0', None),
     ('00044060', None),
@@ -556,10 +553,12 @@ document.getElementById('out').textContent = JSON.stringify({{
 </html>"""
     html_file = tmp_path / 'mail_peer_style_check.html'
     html_file.write_text(html_doc, encoding='utf-8')
-    res = subprocess.run(
-        throwaway_chrome_argv(chromium, tmp_path / 'chrome-mail-peer-style', '--headless=new', '--disable-gpu', '--no-sandbox', '--dump-dom', html_file.as_uri()),
-        text=True, capture_output=True, timeout=20,
-    )
+    profile = tmp_path / 'chrome-mail-peer-style'
+    command = throwaway_chrome_argv(chromium, profile, '--headless=new', '--disable-gpu',
+                                    '--no-sandbox', '--dump-dom', html_file.as_uri())
+    assert '--use-mock-keychain' in command and '--password-store=basic' in command
+    assert f'--user-data-dir={profile}' in command
+    res = subprocess.run(command, text=True, capture_output=True, timeout=20)
     assert res.returncode == 0, res.stderr
     out_match = re.search(r'<pre id="out">(.*?)</pre>', res.stdout, re.S)
     assert out_match, res.stdout

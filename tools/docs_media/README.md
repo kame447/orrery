@@ -155,18 +155,19 @@ over a reply stops it. The phone page starts a call only over HTTPS, so the
 fixture takes that one check out of the script it serves. The waits for the
 record are cut, and the text beside the clips says so.
 
-`save_clip` keeps each file under 1.9 MB and 64 million pixels over all frames,
-the most that the file preview opens. Look at every frame before copying a file.
+`save_clip` keeps each phone, sticker, call and file feedback GIF below
+1.9 MB. Keep each GIF under 64 million
+pixels across all frames so the file preview retains every frame. Look at
+every frame before copying a file.
 
 ## Voice and similar work
 
-Use `--group voice` with `--guide-board` for three files in
+Use `--group voice` with `--guide-board` for one file in
 `cockpit/docs/images/guides/`. Install `ffmpeg` and `gifsicle` first.
 `--voice-scene` captures one part.
 
 | `--voice-scene` | Files |
 | --- | --- |
-| `stills` | `voice-options.png`, `scientist-voices.png` |
 | `similarity` | `mini-similarity.gif` |
 
 The page is the real cockpit. The microphone, the sound, the speech service, the
@@ -201,3 +202,65 @@ clip that the wait is shortened.
 Review the moment of the change: the earlier table must stay in view, the line between the models
 must name both, Japanese table text must not turn into boxes (Chrome needs a Japanese font), and the first and last close views must differ only in the model. A clip over 3 MB
 gets fewer frames, then fewer colors, then a smaller picture.
+
+## File feedback in Reader
+
+Use the existing loopback Chrome endpoint with WebGL 2 enabled. For an isolated
+headless browser without hardware acceleration, the mesh scene was tested with
+`--disable-gpu --use-angle=swiftshader --enable-unsafe-swiftshader`. Use that
+software renderer only for trusted local fixtures in a disposable profile.
+Pillow needs WebP support to make the silent VP8 video. Chrome needs WebM
+playback and fullscreen support.
+Chrome needs a Japanese font. The artwork also uses Pillow with
+`meiryob.ttc` and `bahnschrift.ttf` from `/mnt/c/Windows/Fonts` by default.
+Set `MOONRISE_FONTS` to the directory containing those files on other hosts.
+
+Run from the cockpit checkout to capture both clips in both languages.
+
+```sh
+python3 tools/docs_media/refresh.py \
+  --cockpit-source . --cockpit-commit 92ba29e9 \
+  --telemetry-source ../orrery-telemetry --telemetry-commit edadff43 \
+  --output /path/to/captures --group notes --art all
+```
+
+Pass `--cdp` for a different local endpoint. Omit the commit flags to use both
+checkout heads. To split a long run, run the same command once with
+`--language ja` and once with `--language en` in the same output directory.
+Replace `all` with one of the choices below to record a single clip or scene.
+
+| `--art` | Content |
+| --- | --- |
+| `file-feedback` | Gallery row 11, PDF, XLSX, PNG, PPTX, OBJ, DOCX, HTML, Markdown and WebM |
+| `word`, `slides`, `sheet` | Observation card, lunar eclipse slide or binocular allocation |
+| `file-feedback-details` | Detail 11, map PNG, hood OBJ, poster PDF |
+| `poster`, `bridge`, `deck` | Poster, one bridge on the map, or Moon phases slide |
+| `timeline`, `mesh`, `movie` | Schedule, lens hood or moonrise trailer |
+| `trail`, `kit` | Map with three notes or assembly drawing |
+
+The files go under `cockpit/docs/images/guides/` in the output directory.
+English names end in `.en.gif`. A single scene writes its own file, leaving
+the assembled clips alone. A full capture records each scene once per language
+and reuses it in both edits. Change the order or remove a scene in `CLIPS`
+in `art_scene.py`. That module holds the actions and framing. Shared Reader
+controls live in `notes_scene.py`. Change the lines and targets in
+`art_story.py` and the artwork in `moonrise.py`. The schedule, slide and
+silent movie live in `moonrise_media.py`. Areas refer to the drawing's
+900 × 500 layout and scale with the displayed page.
+
+The fixture checks the notes in each submission and serves the next version.
+Reader refreshes the open PDF, Word, PowerPoint, Excel and Markdown files.
+For Word and PowerPoint, the fixture supplies the PDF page images that
+Reader normally obtains after LibreOffice conversion. For Excel it supplies
+the sheet name, saved values, formulas and fills. No Office application or
+real document is used in the capture. The product handles the selection,
+notes and yellow highlights. The spreadsheet scene checks the B2:B4 range
+in the submission and waits for the three values and the total to change.
+For the other four formats the camera clicks the file in the reply.
+The HTML reply uses a separate file
+so rechecking the first slide cannot reveal the new one. The movie plays
+fullscreen before and after the note on the lake. The pointer is drawn into the capture, and the
+waits are shortened. Before copying the four GIFs into the repository, check
+every frame, including the three numbered notes, the Working indicator, the
+yellow highlights and the newly opened model. Each GIF must stay below
+1.9 MB and within 64 million pixels across all frames.

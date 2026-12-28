@@ -26,6 +26,20 @@ When **Auto** is unsure about a reply with under a second of speech, it also tri
 
 ### Keep talking with Converse
 
+On desktop, say **pause**, **ポーズ** or **休んで** by itself. During **Resting**, the microphone and recognition stay on. Background conversation stays out of drafts and messages. Optional diagnostic recording continues if you enabled it. Replies stay in Reader. On return you get a count without automatic playback.
+
+Say **Orrery resume**, **オレリー再開**, or the agent’s full name, or click the resting message. “Resume” alone does nothing. If your headset disconnects, **Paused** takes priority. Click once to restore the microphone. The call stays in **Resting** until you resume it.
+
+For Japanese, try “休んで” (yasunde) to rest. “オレリー再開” (Orrery saikai) also works when transcribed as “ORRERY再会”. To wake the call by name, the original transcript must match one roster name or reading. Name corrections apply only when you say a name alone during an active call.
+
+If another computer handles recognition, update both computers. When an older recognizer omits the original transcript, even spoken commands go to the current recipient as ordinary speech. While resting, nothing is sent and you can click to resume.
+
+Say **“SunnyEuler, how’s it going?”** to switch even while resting and send just the question. If recognition misses the comma between the name and the question, or the name doesn’t match the roster, the current recipient gets the whole sentence during an active call. To verify the switch first, say the name alone and check the recipient before continuing. Use an already open local pane or a verified remote agent. If a roster name is ambiguous or unavailable, look for **Not sent**, choose the recipient and repeat the question.
+
+![Calling an agent from a phone, speaking over its reply to interrupt it and hanging up, then talking with it in Converse on a computer](../images/guides/voice-converse.en.gif)
+
+*First a call in [Reader on a phone](#talk-in-reader-on-your-phone), then Converse on a computer. Waits are shortened. The faces and names in the composer in the second part are not in this version.*
+
 1. Select one running agent. If voice is closed, click the microphone. Click the **phone icon** in the composer.
 2. The first time you use playback, click **Install & Start** to install Japanese and English voices together (about 300–400 MB including Node.js). Wait through **Idle** or **Loading models**.
 3. At **Listening**, ask a question and pause. After sending, **Thinking** means you’re waiting for a reply and **Speaking** means it’s playing. Read the full text in Reader.
@@ -66,6 +80,20 @@ To adjust how loudly you need to speak to interrupt a reply, open **Settings →
 
 To decline installation, click **Cancel**. Once progress appears, click **■** (the **end button** in Converse) to interrupt setup. Click the microphone to try again.
 
+## Listen to a PDF, Markdown or HTML file
+
+In Reader, open the file and choose **Read aloud**. PDF and Markdown resume at the last sentence. Use the arrow to return to the start.
+
+If the connection drops, playback continues through the audio already prepared and resumes when the connection returns.
+
+Open a PDF from a conversation and press the book button (**Read aloud**) in its heading. Reading starts at the page in view. The part being read has a yellow marker, and the bar below lets you pause, go back or forward 10 seconds, move by a sentence, and change the speed (0.5 to 4×). Click a place on the page to read from there, or select text and press **Read from here**.
+
+The reader skips recurring PDF headers and footers. To hear them every time, open **…** in the playback bar and turn off **Skip repeated headers and footers**. The change applies to the next audio generated.
+
+Reading and Converse share the same speech installation. Start Converse once to install it if needed. On Windows (WSL) and Linux, update Telemetry for PDF.js and restart the backend. Pages with uncertain reading order may be skipped. On Mac, reading the text of a page needs the same small program as selecting text in a PDF (built from `app/src-tauri/helpers/pdf-page-reader.swift`). Scanned PDFs cannot be read.
+
+Starting Converse or Dictation pauses the PDF. So does a change of the sound output, such as headphones being unplugged. Neither resumes by itself: press play to go on. The sound is not saved to a file.
+
 ## Process speech on another computer
 
 For example, you can speak into a laptop and run recognition and speech synthesis on a GPU computer. **Voice machine** selects where speech is processed. You still choose the agent in the composer.
@@ -80,9 +108,9 @@ Switching computers ends the current voice session. Each browser remembers its s
 
 1. Set up recognition and playback in cockpit first, then close desktop voice. [Connect your phone over HTTPS](mobile.md) and open the conversation in Reader.
 2. When the composer is empty, **microphone (`Dictation`)** and **handset (`Call`)** sit beside it. Once you type, they move into the paperclip menu. Tap the microphone to dictate into your draft, or tap **`Call`** and grant microphone access to start Converse directly. **`Call`** has no confirmation screen: once it shows **Ready**, what you say is sent automatically.
-3. During a call, one row shows the status and call timer, level meter, a pen button to switch back to **`Dictation`**, the gear (**`Voice details`**), and the red handset (**`End call`**). **`Voice details`** holds recognition language, reply speed (0.5×–2.0×), and—when echo cancellation is on—**`Interruption`** sensitivity (`Low` / `Standard` / `High`); closing details keeps the call running.
-4. You can keep talking during **Thinking**, and you can also send typed text or attached images during a call (replies to those are read aloud too). Tap the square on the left (`Interrupt playback`) to stop a spoken reply, or speak over it when echo cancellation is active (tapping the square to interrupt during a call has not yet been confirmed on a physical phone). Multi-part replies are read in full, in order. Tap **`End call`** to hang up.
-5. Converse keeps the screen on. Switching apps, turning the screen off, or briefly losing the connection shows **`Reconnecting`**; if a manual resume is needed, it shows **`Tap to continue`**, and tapping the play button on the left (**`Continue call`**) once resumes the call. Unexpected stops play a short tone/vibration and show **`Call ended`** with the reason. Unplugging headphones on Android pauses the call with **`Headset disconnected`**; tap the same play button to continue (confirmed on a physical phone in the [Android app](android.md), not yet in Chrome). Dictation ends when you leave the page.
+3. During a call, one row shows the agent’s face, status and call timer, level meter, a pen button to switch back to **`Dictation`**, the gear (**`Voice details`**), and the red handset (**`End call`**). **`Voice details`** holds recognition language, reply speed (0.5×–2.0×), and—when echo cancellation is on—**`Interruption`** sensitivity (`Low` / `Standard` / `High`); closing details keeps the call running.
+4. You can keep talking during **Thinking**, and you can also send typed text or attached images during a call (replies to those are read aloud too). Tap the agent’s face (`Interrupt playback`) to stop a spoken reply, or speak over it when echo cancellation is active (tapping the face to interrupt during a call has not yet been confirmed on a physical phone). Multi-part replies are read in full, in order. Tap **`End call`** to hang up.
+5. Converse keeps the screen on. Switching apps, turning the screen off, or briefly losing the connection shows **`Reconnecting`**; if a manual resume is needed, it shows **`Tap to continue`**, and tapping the agent’s face (**`Continue call`**) once resumes the call. Unexpected stops play a short tone/vibration and show **`Call ended`** with the reason. Unplugging headphones on Android pauses the call with **`Headset disconnected`**; tap the agent’s face to continue (confirmed on a physical phone in the [Android app](android.md), not yet in Chrome). Dictation ends when you leave the page.
 
 ## Troubleshooting
 
@@ -90,6 +118,8 @@ Switching computers ends the current voice session. Each browser remembers its s
 | --- | --- |
 | Microphone access denied / No microphone found | Check the microphone connection and permissions in the OS, browser and app. On WSL2, allow access in the Windows browser. Use a browser with AudioWorklet support. |
 | Voice in use in another window | One window per backend can use voice. Close voice in the other window. |
+| Paused / Headset disconnected (Mac) | When wired, Bluetooth or USB headphones go away during Converse, the voice and the microphone stop, so the rest of the reply does not come out of the speakers. The call and its replies are kept. Click this line or **Continue call** to go on from the same place. Plugging headphones in, or changing from one speaker to another, does not stop anything. |
+| Paused (Windows app or browser) | If the browser detects a disconnected audio output, Converse and reply playback pause. Check the output device, then select **Paused** to resume. |
 | Select one active agent / Recipient changed · Dictation | Select one running agent and click the phone icon again. Auto-send requires one local agent. |
 | Still waiting · Repeat after reply / Too long | Wait for the reply to finish or repeat in shorter phrases. Utterances reaching about five minutes are discarded. |
 | Check terminal · Not confirmed / Check terminal draft | To avoid duplicates, check the terminal for a sent message before repeating. Send or clear any remaining draft. |
@@ -162,9 +192,7 @@ On This machine, click ⓘ before installation or during use to check locations 
 | CPU-Light | `Systran/faster-whisper-small` · `536b0662742c02347bc0e980a01041f333bce120` | 0.486 GB | MIT | `faster-whisper==1.2.1`, `numpy==2.2.6` |
 | Kanaria (JA) | `Parakeet-Inc/kanaria` · `3aa46a13011f357e7acb029e1ab0b4fa0986036a` | 0.287 GB | Apache-2.0 (ModernBERT-Ja-70M: MIT) | `sherpa-onnx==2.0.4`, `numpy==2.2.6` |
 
-**This fork uses Whisper only.** It never asks for or downloads Kanaria and does not show it in Settings. What this page says about Kanaria applies to upstream.
-
-On all profiles (MLX, CUDA and CPU-Light), the default (`Auto`) model uses Kanaria (q8, `sherpa-onnx`) in a private `venv-Kanaria-*` environment (about 350 MB) whenever the recognition language is **JA**. Most English acronyms are written in katakana and numbers in kanji numerals. **EN** and **Auto** continue to use each profile’s Whisper model, and switching applies from the next utterance (a 1.5 s continuation keeps the original language). Without Kanaria, opening voice with **JA** selected offers an optional install (about 350 MB; **Skip & use Whisper** declines and remembers the choice). If Kanaria is missing, invalid or fails, recognition falls back immediately to the profile’s Whisper model without downloading. Switching to **JA** while voice is open does not ask; it stays on Whisper until you open voice again.
+On all profiles (MLX, CUDA and CPU-Light), the default (`Auto`) model uses Kanaria (q8, `sherpa-onnx`) in a private `venv-Kanaria-*` environment (about 350 MB) whenever the recognition language is **JA**. Most English acronyms are written in katakana and numbers in kanji numerals. **EN** and **Auto** continue to use each profile’s Whisper model, and switching applies from the next utterance (a 1.5 s continuation keeps the original language). On the first **JA** turn without Kanaria, setup offers an optional install (about 350 MB; **Skip & use Whisper** declines and remembers the choice). If Kanaria is missing, invalid or fails, recognition falls back immediately to the profile’s Whisper model without downloading.
 
 In **Settings → Voice → Voice recognition model**, choose `Auto` (default), `Whisper` or `Kanaria (JA)` (saved per browser, This machine only; disabled on remote peers, which use Auto). Choose `Whisper` to keep using Whisper for **JA** as well.
 
@@ -174,7 +202,9 @@ A number that Kanaria writes as 三千九十 becomes 3090. This covers only numb
 
 Converse follows the center pane: changing panes changes who you talk to, and replies from agents in other panes are read aloud too. To talk to one agent only, turn off **Settings → Voice → Converse follows the pane**. It is on by default and saved per browser. Turning it off during Converse returns you to Dictation. While it is off, so does switching panes. Your words go to the agent who was in the center when you began to speak, even if you change panes meanwhile. After a pause of 0.3 seconds, new speech goes to the new pane. Replies from every agent you talked to are read in the order they arrive, each with the name of its agent. Your words are sent even while a reply is being read. If there is no agent or a send fails, your words stay in the editor. From another pane, **Enter** does not send them until you click the editor or change the text. Converse follows the pane only when you start it with voice on This machine and an agent on this machine.
 
-If you press **Enter** right after speaking in Dictation, the prompt waits for your last words and is then sent once. `Finishing` appears meanwhile. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. If words for different agents meet in the editor, **Enter** does not send them until you click the editor or change the text. Without new speech, Enter sends at once. If you move to another pane after speaking, Enter in the editor keeps the draft. A notice above the editor names both agents and says how to send. It stays until you send, edit or click the editor. To send it to the agent now in front, click the editor or change the text, then press **Enter**.
+If you press **Enter** right after speaking in Dictation, the composer waits for the words you have spoken so far and sends them once. Anything you say while `Finishing` is shown starts the next draft. The draft stays unsent if recognition takes more than 6 seconds, if the recipient changes or if you edit the text. Without new speech, Enter sends at once.
+
+Switching panes before the words arrive keeps the original recipient. When separate messages for two agents arrive in order, the earlier draft goes to history (↑). Text you typed or edited and drafts with attachments or references stay in the editor. If the recipient changes or the words could belong to either pane, **Enter** in the editor keeps the draft. A notice above the editor explains how to send it. In the intended recipient’s pane, click the editor or edit the text, then press **Enter**.
 
 Kanaria can mistake an acronym for an ordinary Japanese word, such as 友愛 or 祝い for "UI". On MLX and CUDA, only sentences with such a word go to Whisper for a second listen. If Whisper hears the acronym, that word alone is corrected. Kanaria's text stays when Whisper hears the same word, when the two sentences differ a lot, or when Whisper fails. In tests on Apple Silicon, a second listen added 0.6 to 2 seconds.
 
@@ -193,8 +223,6 @@ python3 bridge/voice_profiles.py install
 python3 bridge/voice_profiles.py install --profile CPU-Light
 ```
 
-By default the manual `install` also downloads the Japanese Kanaria model. Add `--model whisper` to skip it.
-
 Use the same base Python interpreter as the backend. If a patch upgrade or another change replaces it, close voice, remove only the private environment shown in ⓘ and reinstall with the updated Python. Keep the cached model.
 
 Setup looks for uv on PATH and then at `~/.local/bin/uv`. When creating a private environment, setup downloads fresh packages to avoid inheriting write permissions from the shared uv cache. Existing verified environments are reused. If uv is unavailable, setup uses standard venv and pip, which require ensurepip in the base Python installation. If environment creation fails, check the cockpit backend log for `[orrery voice setup]`.
@@ -204,3 +232,8 @@ Environments live under `~/.cache/orrery/voice/venv-<profile>-<Python version>-<
 During setup, each progress update allows up to 30 minutes for the next step. The CLI allows 30 minutes for the entire installation. Cancelling can leave a `.partial` directory. Retrying creates a fresh directory. Stop all sessions and installers before removing unwanted older versions or interrupted downloads.
 
 </details>
+
+
+## Dictate a new task
+
+With voice recognition installed, open **New agent** and select the microphone in the task field. Speech is inserted at the cursor. Check the text before starting the agent with the launch button.

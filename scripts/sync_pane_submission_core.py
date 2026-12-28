@@ -10,11 +10,10 @@ import subprocess
 import sys
 
 
-UPSTREAM_REPO = "kame447/orrery-telemetry"
+UPSTREAM_REPO = "gyroid-eth/orrery-telemetry"
 UPSTREAM_PATH = "bin/lib/pane_submission_core.py"
-PINNED_COMMIT = "2ca34eb6b602b3e574d1b5249da64bff76cb56a2"
-# The fork's core differs from upstream 6dc231ae by one line: Codex's "persistent" effort.
-PINNED_SHA256 = "568b5739165ac82663f0523e3e9e2afdc066adab5db041f1d1157c58456e718d"
+PINNED_COMMIT = "9968f5d45c6d8f8ba0f984a021aa8642437b28c9"
+PINNED_SHA256 = "b39635d4e9783d6d74b4fb51c426a031b8e8c0932b5a4487221886dd386331d1"
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "bridge/pane_submission_core.py"

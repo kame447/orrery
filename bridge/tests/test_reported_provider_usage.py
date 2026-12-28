@@ -25,6 +25,66 @@ EXTRA_WINDOWS = {
 }
 
 
+@pytest.mark.parametrize('provider', ['codex', 'codex:研究'])
+@pytest.mark.parametrize('reason', ['login_changed', 'refresh_in_progress', 'no_rate_limit_windows'])
+def test_codex_login_change_clears_even_the_outage_fallback(provider, reason):
+    row = dict(QUOTAS[1], provider=provider, account_name='研究')
+    dashboard = Dashboard(dict(providers=[row]))
+    request = request_for(dashboard)
+    assert get_usage(request)[-1]['windows']
+    request.query = {'refresh': '1'}
+    dashboard.payload = None
+    old = get_usage(request)[-1]
+    assert old['status'] == 'stale' and old['windows']
+    dashboard.payload = dict(providers=[dict(row, status='unavailable', reason=reason, buckets=[])])
+    cleared = get_usage(request)[-1]
+    assert cleared['status'] == 'unavailable' and not cleared['windows']
+    dashboard.payload = None
+    assert not get_usage(request)[-1]['windows']
+
+
+def test_codex_homes_do_not_borrow_other_logins_or_extra_windows(tour_browser):
+    _, evaluate = tour_browser
+    primary = dict(QUOTAS[1], account_name='仕事')
+    label = '研究 "A"'
+    extra = dict(primary, provider='codex:'+label, account_name=label, buckets=[
+        dict(id='main', label='Codex · 5h', remaining_percent=74),
+        dict(id='spark', label='Spark · 5h', remaining_percent=1)])
+    dashboard = Dashboard(dict(providers=[primary, extra]))
+    request = request_for(dashboard)
+    providers = get_usage(request)
+    assert [p.get('account_name') for p in providers] == [None, '仕事', label]
+    assert [w['extra'] for w in providers[-1]['windows']] == [False, True]
+    usage_dom(evaluate, dict(providers=providers))
+    assert evaluate("""(()=>{
+      renderUsageSettings();
+      const slots=[...document.querySelectorAll('#usageBtn .up-p')].slice(1);
+      const names=[...document.querySelectorAll('#usageDials .up-name')].slice(1).map(e=>e.textContent);
+      [...document.querySelectorAll('#usageProviderRows input')].at(-1).click();
+      return [names,slots.map(s=>[s.querySelector('b').textContent,s.hidden])];
+    })()""") == [['Codex · 仕事', 'Codex · '+label], [['47%', False], ['74%', True]]]
+    request.query = {'refresh':'1'}
+    dashboard.payload = dict(providers=[dict(primary, account_name='別', status='unavailable',
+                                            buckets=[], reason='provider_read_failed')])
+    providers = get_usage(request)
+    assert len(providers) == 2 and not providers[-1]['windows']
+    usage_dom(evaluate, dict(providers=providers))
+    assert evaluate("document.querySelectorAll('#usageBtn .up-p').length") == 2
+
+
+def test_refresh_only_replaces_the_updating_account(tour_browser):
+    _, evaluate = tour_browser
+    row = dict(QUOTAS[1], provider='codex:研究', account_name='研究')
+    dashboard = Dashboard(dict(providers=QUOTAS+[row]))
+    request = request_for(dashboard)
+    usage_dom(evaluate, dict(providers=get_usage(request)))
+    dashboard.payload = dict(providers=QUOTAS+[dict(row, status='unavailable', reason='refresh_in_progress', buckets=[])])
+    request.query = {'refresh':'1'}
+    usage_dom(evaluate, dict(providers=get_usage(request)))
+    assert evaluate("[...document.querySelectorAll('#usageBtn .up-p b')].map(b=>b.textContent)") == ['64%', '47%', 'Updating']
+    assert evaluate("document.querySelector('#usageDials .up-missing .up-empty').textContent.startsWith('Updating')")
+
+
 def test_a_reported_provider_is_forwarded_only_while_telemetry_reports_it(monkeypatch):
     import orrery_backend as ob
 
@@ -574,7 +634,8 @@ def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
             dict(id='weekly', label='7d', remaining_percent=values[1], window_seconds=604800)]))
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     result = evaluate("""(async()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};
+      while(usageLoading)await new Promise(done=>setTimeout(done,20));
+      pollUsage=async()=>{};
       usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
       await new Promise(r=>setTimeout(r,700));
       const header=document.querySelector('#usageBtn .up-codex-group');
@@ -596,7 +657,7 @@ def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser
     entries = QUOTAS + [dict(QUOTAS[1], provider='codex:lab', status='unavailable', buckets=[])]
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     result = evaluate("""(()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};
+      pollUsage=async()=>{};
       usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
       const group=document.querySelector('#usageDials .up-codex-group');
       const unknown=[...group.querySelectorAll('[data-account="codex:lab"][data-period] .up-bar-pct')].map(e=>e.textContent);
@@ -618,7 +679,8 @@ def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
         dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     result = evaluate("""(async()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};
+      while(usageLoading)await new Promise(done=>setTimeout(done,20));
+      pollUsage=async()=>{};
       usageData=PAYLOAD;usageHidden=new Set();renderUsagePill();renderUsagePopover();
       const pop=document.getElementById('usagePopover');if(!pop.matches(':popover-open'))pop.showPopover();
       await new Promise(r=>setTimeout(r,700));
@@ -636,7 +698,7 @@ def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
 def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};
+      pollUsage=async()=>{};
       const make=(provider,remaining_percent,status='ok')=>({provider,status,windows:[{id:'5h',label:'5h',remaining_percent,window_seconds:18000}]});
       usageData={providers:[make('codex',0),make('codex:lab',100,'stale')]};usageHidden=new Set();renderUsagePill();renderUsagePopover();
       const header=document.querySelector('#usageBtn .up-codex-group'),group=document.querySelector('#usageDials .up-codex-group');
@@ -649,7 +711,7 @@ def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
 def test_failed_cockpit_poll_marks_the_codex_total_previous_until_the_reset(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(async()=>{
-      ++usagePollGeneration;
+      while(usageLoading)await new Promise(done=>setTimeout(done,20));
       const now=Date.now()/1000;
       const make=(provider,remaining_percent)=>({provider,status:'ok',observed_at:Math.floor(now)-60,windows:[
         {id:'5h',label:'5h',remaining_percent,window_seconds:18000,resets_at:Math.floor(now)+3600,value_status:'current'}]});
@@ -673,7 +735,7 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     assert [e['plan_type'] for e in payload['providers']] == ['prolite','sci_plus']
     result = evaluate("""(()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};usageHidden=new Set();usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
+      pollUsage=async()=>{};usageHidden=new Set();usageData=PAYLOAD;renderUsagePill();renderUsagePopover();
       const h=()=>document.querySelector('#usageBtn .up-codex-group');
       const first=h().querySelector('b').textContent, title=h().title;
       const row=()=>document.querySelector('#usageDials [data-account="codex"][data-period="5h"]');
@@ -687,7 +749,7 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
-      ++usagePollGeneration;pollUsage=async()=>{};usageHidden=new Set();
+      pollUsage=async()=>{};usageHidden=new Set();
       const week={id:'weekly',label:'7d',remaining_percent:85,window_seconds:604800};
       const five={id:'5h',label:'5h',remaining_percent:90,window_seconds:18000};
       const lab={provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:[five,week]};

@@ -1,4 +1,4 @@
-"""The model window switches models. The effort alone of the agent's own model is not changed there."""
+"""Switching may keep the current model, change harness, or choose a different model."""
 import json
 
 import pytest
@@ -11,23 +11,24 @@ CHOOSE = "[...document.querySelectorAll('#modelChoices input')].find(input=>inpu
 
 
 @pytest.mark.parametrize("state", ["wait", "work"])
-def test_only_another_model_offers_an_effort_and_use(page, state):  # noqa: F811
+def test_current_and_other_models_keep_effort_and_use(page, state):  # noqa: F811
     js, wait = page
     js(ALL_FAMILIES_CATALOG)
     js(f"""Object.assign(currentAgentNamed(activeSession()),{{history_session_id:'fixture-history',act_state:{json.dumps(state)},
       provider:'anthropic',locality:'cloud',program:'claude-code',model_id:'claude-model-2',effort:'low'}});
       openModelSwitch(activeSession(),document.querySelector('.scr-head .pane-heading'));0""")
     wait("selModel==='claude-model-2'")
-    assert js(SHOWN) == [True, False]
+    assert js(SHOWN) == [False, True]
     js("document.querySelector('#modelChoices input[value=claude-model-3]').click();0")
     assert js(SHOWN) == [False, True]
     js("document.querySelector('#modelChoices input[value=claude-model-2]').click();0")
-    assert js(SHOWN) == [True, False]
+    assert js(SHOWN) == [False, True]
     js("document.getElementById('spawnSwitchUse').click();0")
-    assert js("[S.length,spawnOverlay.classList.contains('on')]") == [0, True]
-    js("closeSpawnModal();openSpawnModal();0")  # A new agent always chooses its effort.
+    wait("S.length===1&&!spawnOverlay.classList.contains('on')")
+    assert js("[S[0].model,S[0].check_only]") == ["claude-model-2", True]
+    js("openSpawnModal();0")  # A new agent always chooses its effort.
     wait("!effortRow.hidden")
-    assert js("spawnOverlay.classList.contains('spawn-own-model')") is False
+    assert js("spawnSwitch===null&&document.getElementById('spawnSwitchFoot').hidden")
 
 
 def test_the_same_model_on_another_harness_can_be_used(page):  # noqa: F811
@@ -38,12 +39,12 @@ def test_the_same_model_on_another_harness_can_be_used(page):  # noqa: F811
         history_session_id:'fixture-history',harness_kind:'hermes',program:'hermes'});
       openModelSwitch(activeSession(),document.querySelector('.scr-head .pane-heading'));0""")
     wait("!spawnModelSheet.hidden&&switchChoice()?.value.model==='deepseek-b'")
-    use = "document.getElementById('spawnSwitchUse').disabled"
-    assert js(use) is True
+    selected = "[switchChoice().value.harness,document.getElementById('spawnSwitchUse').disabled]"
+    assert js(selected) == ["hermes", False]
     js("spawnHarnesses.querySelector('[data-harness=dsh]').click();0")
-    assert js(use) is False
+    assert js(selected) == ["dsh", False]
     js("spawnHarnesses.querySelector('[data-harness=hermes]').click();0")
-    assert js(use) is True
+    assert js(selected) == ["hermes", False]
 
 
 # The names that Telemetry gives: a running Codex is "codex", its place in the list is "codex-cli",
@@ -64,7 +65,7 @@ LISTS = """{const route=(id,efforts)=>[{id,label:id,available:true,default:true,
 
 @pytest.mark.parametrize("row, own, other", [(CODEX, "gpt-6.1", "gpt-6.0"), (GEMINI, "neon", "carbon")], ids=["codex", "gemini"])
 @pytest.mark.parametrize("far", [False, True], ids=["this-machine", "another-machine"])
-def test_an_effort_alone_is_not_offered_for_any_harness(page, row, own, other, far):  # noqa: F811
+def test_current_and_other_choices_on_local_and_peer_catalogs(page, row, own, other, far):  # noqa: F811
     js, wait = page
     js(LISTS)
     row = json.dumps(dict(row, locality="cloud", running=True, act_state="wait", history_session_id="fixture-history"))
@@ -75,13 +76,12 @@ def test_an_effort_alone_is_not_offered_for_any_harness(page, row, own, other, f
         wait("spawnRemoteCatalog!==null&&!spawnModelSheet.hidden&&!!document.querySelector('#modelChoices input')")
         # That list has one entry for all efforts of a Gemini model, so the window can start on another one.
         js("document.querySelector('#providerTabs [data-family=%s]').click();0" % ("gemini" if own == "neon" else "codex"))
-        js(CHOOSE % own)
     else:
         js(f"Object.assign(currentAgentNamed(activeSession()),{row});"
            "openModelSwitch(activeSession(),document.querySelector('.scr-head .pane-heading'));0")
         wait("!spawnModelSheet.hidden&&!!document.querySelector('#modelChoices input:checked')")
-    assert js(SHOWN) == [True, False]
-    js(CHOOSE % other)
-    assert js(SHOWN) == [False, True]
-    js(CHOOSE % own)
-    assert js(SHOWN) == [True, False]
+    for selected in (own, other, own):
+        js(CHOOSE % selected)
+        assert js(SHOWN) == [False, True]
+        assert js("switchChoice().value.model").startswith(selected)
+        assert js("S.length") == 0

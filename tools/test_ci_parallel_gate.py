@@ -26,6 +26,16 @@ def test_parallel_jobs_depend_on_plan_and_are_required_by_the_gate(jobs):
     assert jobs["tests"].get("name", "tests") == "tests"
 
 
+def test_every_plan_supplies_the_pinned_core_before_running_tools(jobs):
+    steps = jobs["supplemental"]["steps"]
+    checkout, = [step for step in steps
+                 if step.get("with", {}).get("sparse-checkout") == "bin/lib/pane_submission_core.py"]
+    provide, = [step for step in steps if "ORRERY_PANE_SUBMISSION_CORE_ROOT=" in step.get("run", "")]
+    tools = next(step for step in steps if step.get("id") == "tools")
+    assert "if" not in checkout and "if" not in provide
+    assert steps.index(checkout) < steps.index(provide) < steps.index(tools)
+
+
 def test_final_gate_reads_every_required_outcome(jobs):
     supplemental = jobs["supplemental"]
     gate = jobs["tests"]
@@ -50,6 +60,7 @@ def test_final_gate_reads_every_required_outcome(jobs):
     ("full", "all", "success", "success", "success", "success", True),
     ("selected", "docs", "skipped", "skipped", "success", "success", True),
     ("shadow", "docs", "success", "success", "success", "success", True),
+    ("shadow", "backend", "success", "skipped", "success", "success", False),
     ("full", "all", "skipped", "success", "success", "success", False),
     ("full", "all", "failure", "success", "success", "success", False),
     ("full", "all", "cancelled", "success", "success", "success", False),

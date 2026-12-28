@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
-from tools.browser_startup import chrome_command, chrome_page  # noqa: E402
+from tools.browser_startup import chrome_command  # noqa: E402
 from cdp_client import _MiniCDP  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
@@ -28,8 +30,14 @@ CHROMIUM = (
 )
 
 
-@contextlib.contextmanager
-def _delayed_cockpit_server(
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+
+def _start_delayed_cockpit_server(
     *,
     ws_delay: float,
     agents_delay: float,
@@ -143,25 +151,44 @@ def _delayed_cockpit_server(
     thread = threading.Thread(target=server_thread, daemon=True)
     thread.start()
     assert ready_event.wait(timeout=10)
-    try:
-        yield loop_holder["port"], counts
-    finally:
-        loop_holder["loop"].call_soon_threadsafe(loop_holder["loop"].stop)
-        thread.join(timeout=5)
+    return loop_holder, thread, counts
 
 
-@contextlib.contextmanager
 def _launch_chromium():
-    with tempfile.TemporaryDirectory(prefix="orrery-startup-loading-") as profile:
-        command = chrome_command(CHROMIUM, profile, 0, window_size="1280,820")
-        with chrome_page(command, profile, 0) as page:
-            cdp = _MiniCDP(page["webSocketDebuggerUrl"])
-            try:
-                cdp.call("Page.enable")
-                cdp.call("Runtime.enable")
-                yield cdp
-            finally:
-                cdp.close()
+    cdp_port = _free_port()
+    user_dir = tempfile.mkdtemp(prefix="orrery-startup-loading-")
+    proc = subprocess.Popen(
+        chrome_command(CHROMIUM, user_dir, cdp_port, window_size="1280,820"),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    ws_url = None
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1) as resp:
+                targets = json.loads(resp.read().decode("utf-8"))
+                page = next(
+                    (item for item in targets if item.get("type") == "page" and item.get("webSocketDebuggerUrl")),
+                    None,
+                )
+                if page:
+                    ws_url = page["webSocketDebuggerUrl"]
+                    break
+        except Exception:
+            time.sleep(0.1)
+    if not ws_url:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(user_dir, ignore_errors=True)
+        raise AssertionError("Chromium CDP endpoint did not become ready")
+    cdp = _MiniCDP(ws_url)
+    cdp.call("Page.enable")
+    cdp.call("Runtime.enable")
+    return proc, user_dir, cdp
 
 
 def _read_startup_snapshot(cdp: _MiniCDP) -> dict:
@@ -225,16 +252,16 @@ def test_startup_loading_ticks_advances_stages_and_clears_when_ready():
         }
     ]
     sessions = [{"name": "Alpha", "attached": 0, "windows": 1}]
-    with (
-        _delayed_cockpit_server(
-            ws_delay=1.2,
-            agents_delay=2.4,
-            sessions=sessions,
-            agents=agents,
-        ) as (port, counts),
-        _launch_chromium() as cdp,
-    ):
-        base_url = f"http://127.0.0.1:{port}"
+    loop_holder, server_thread, counts = _start_delayed_cockpit_server(
+        ws_delay=1.2,
+        agents_delay=2.4,
+        sessions=sessions,
+        agents=agents,
+    )
+    proc = user_dir = cdp = None
+    try:
+        proc, user_dir, cdp = _launch_chromium()
+        base_url = f"http://127.0.0.1:{loop_holder['port']}"
         cdp.call(
             "Page.addScriptToEvaluateOnNewDocument",
             source="localStorage.clear();localStorage.setItem('oc-term-conversation-enabled','0');",
@@ -302,20 +329,33 @@ def test_startup_loading_ticks_advances_stages_and_clears_when_ready():
         assert after_poll["text"] == ""
         assert after_poll["hasTimer"] is False
         assert after_poll["hasAlpha"] is True
+    finally:
+        if cdp is not None:
+            cdp.close()
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        loop_holder["loop"].call_soon_threadsafe(loop_holder["loop"].stop)
+        server_thread.join(timeout=5)
+        if user_dir is not None:
+            shutil.rmtree(user_dir, ignore_errors=True)
 
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_startup_loading_clears_with_zero_sessions_and_zero_agents():
-    with (
-        _delayed_cockpit_server(
-            ws_delay=2.2,
-            agents_delay=2.2,
-            sessions=[],
-            agents=[],
-        ) as (port, _counts),
-        _launch_chromium() as cdp,
-    ):
-        base_url = f"http://127.0.0.1:{port}"
+    loop_holder, server_thread, _counts = _start_delayed_cockpit_server(
+        ws_delay=2.2,
+        agents_delay=2.2,
+        sessions=[],
+        agents=[],
+    )
+    proc = user_dir = cdp = None
+    try:
+        proc, user_dir, cdp = _launch_chromium()
+        base_url = f"http://127.0.0.1:{loop_holder['port']}"
         cdp.call(
             "Page.addScriptToEvaluateOnNewDocument",
             source="localStorage.clear();localStorage.setItem('oc-term-conversation-enabled','0');",
@@ -346,3 +386,16 @@ def test_startup_loading_clears_with_zero_sessions_and_zero_agents():
         assert ready_snapshot["rosterCount"] == 0
         assert ready_snapshot["tabsEmptyText"] == "waiting for sessions…"
         assert ready_snapshot["tabsEmptyDisplay"] == "block"
+    finally:
+        if cdp is not None:
+            cdp.close()
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        loop_holder["loop"].call_soon_threadsafe(loop_holder["loop"].stop)
+        server_thread.join(timeout=5)
+        if user_dir is not None:
+            shutil.rmtree(user_dir, ignore_errors=True)

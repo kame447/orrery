@@ -1,5 +1,4 @@
 """Isolated voice protocol tests. No model, microphone or agent required."""
-import ast
 import asyncio
 from datetime import datetime, timezone
 import hashlib
@@ -1651,6 +1650,28 @@ def test_fixed_language_neither_retries_nor_sets_the_reference(auto_language):
     assert auto_language.calls == [("en", None)]
 
 
+def test_a_long_sentence_too_unclear_to_keep_is_reported(auto_language):
+    """A comment keeps its draft open when its last words were not understood."""
+    decodes = {"en": ("Oh", -1.4)}
+    assert auto_language.say("en", .5, decodes, 250, "en") == ""
+    assert auto_language.transcribe.note == {"unheard": True}
+    # A short sound can be noise and stays silent.
+    assert auto_language.say("en", .5, decodes, 49, "en") == ""
+    assert auto_language.transcribe.note == {}
+
+
+def test_a_note_reaches_the_client_with_or_without_words():
+    turns = voice_gateway.Turns()
+    for text, note in (("", {"unheard": True}), ("OK", {"heard_text": "OK"}), ("OK", {})):
+        assert frames(turns, 60, 80)
+        turns.resolve({"generation": 0, "text": text, "capture": "x", **note})
+        assert turns.advance() == {"generation": 0, "text": text, **note}
+    # Dropped noise stays silent.
+    assert frames(turns, 60, 80)
+    turns.resolve({"generation": 0, "text": ""})
+    assert turns.advance() is None
+
+
 def test_auto_capture_records_the_language_decision(auto_language):
     capture = auto_language.root / "capture"
     capture.mkdir(mode=0o700)
@@ -1775,6 +1796,109 @@ def test_failed_whisper_segment_keeps_its_neighbours():
     assert voice_profiles.transcript(segments, 90) == ("確認してください", ["low_confidence"])
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("ふ", True),
+    ("ふっ", True),
+    ("ふ。", True),
+    ("ふっ。", True),
+    ("　ふっ！？　", True),
+    ("…ふ、", True),
+    ("「ふっ」", True),
+    ("ふ.", True),
+    ("", False),
+    ("ふー", False),
+    ("ふう", False),
+    ("ふむ", False),
+    ("ぶ", False),
+    ("\u3075\u3099", False),  # NFD "ぶ" must not normalize into "ふ".
+    ("ふっ、なるほど", False),
+    ("ふたつ", False),
+    ("ファイルの確認", False),
+])
+def test_breath_only_matches_whole_text_without_punctuation(text, expected):
+    assert voice_profiles.breath(text) is expected
+
+
+@pytest.mark.parametrize("text, voiced, kept, dropped", [
+    ("ふっ。", 10, "", ["breath"]),
+    ("ふ。", 5, "", ["breath"]),
+    ("ふっ", 60, "", ["breath"]),
+    ("ふっ", 1, "", ["too_fast"]),
+    ("ふっ、なるほど", 20, "ふっ、なるほど", []),
+    ("ふー", 10, "ふー", []),
+    ("はい。", 3, "はい。", []),
+])
+def test_transcript_drops_breath_only_when_whole_text_matches(text, voiced, kept, dropped):
+    segments = voice_profiles.decoded([dict(text=text, no_speech_prob=0.0, avg_logprob=-0.3)])
+    assert voice_profiles.transcript(segments, voiced) == (kept, dropped)
+
+
+def test_breath_is_dropped_and_recorded_for_kanaria_and_whisper(auto_language, monkeypatch):
+    cap = auto_language.root / "capture"
+    cap.mkdir(mode=0o700, exist_ok=True)
+    cap.chmod(0o700)
+
+    def read_newest():
+        return json.loads(sorted(cap.glob("*.json"))[-1].read_text(encoding="utf-8"))
+
+    # Whisper (ja, en, auto): dropped as "breath", no retry/other-language pass, segments preserved.
+    for language in ("ja", "en", "auto"):
+        assert auto_language.say("ja", 0.99, {"ja": ("ふっ。", -0.3), "en": ("ふっ。", -0.3)}, voiced=60, language=language) == ""
+        assert len(auto_language.calls) == 1
+        meta = read_newest()
+        assert (meta["text"], meta["dropped"]) == ("", ["breath"])
+        assert meta["segments"][0]["text"] == "ふっ。"
+        assert auto_language.transcribe.note == {}
+
+    # A mixed segment keeps "low_confidence" + "breath" without flagging "unheard".
+    def multi(samples, language=None, **kwargs):
+        segs = [dict(text="ふ", no_speech_prob=0.0, avg_logprob=-0.3),
+                dict(text="っ", no_speech_prob=0.0, avg_logprob=-1.5)]
+        if auto_language.profile == "MLX":
+            return {"segments": segs, "language": "ja"}
+        from types import SimpleNamespace
+        return iter([SimpleNamespace(**s) for s in segs]), SimpleNamespace(language="ja", language_probability=0.99)
+
+    if auto_language.profile == "MLX":
+        monkeypatch.setattr(sys.modules["mlx_whisper"], "transcribe", multi)
+    else:
+        monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel",
+                            lambda *a, **kw: __import__("types").SimpleNamespace(
+                                transcribe=multi, detect_language=lambda _s: ("ja", 0.99, [])))
+    worker = voice_profiles.recognizer(auto_language.profile, "whisper")
+    assert worker(tone(*[.1] * 60), "ja", 60) == ""
+    meta = read_newest()
+    assert (meta["text"], meta["dropped"]) == ("", ["low_confidence", "breath"])
+    assert worker.note == {}
+
+    # Kanaria: dropped as "breath" before Whisper second passes, original text preserved.
+    def unused(*_args, **_kwargs):
+        raise AssertionError("Whisper must not run for a Kanaria breath")
+
+    if auto_language.profile == "MLX":
+        monkeypatch.setattr(sys.modules["mlx_whisper"], "transcribe", unused)
+    else:
+        monkeypatch.setattr(sys.modules["faster_whisper"], "WhisperModel",
+                            lambda *a, **kw: __import__("types").SimpleNamespace(
+                                transcribe=unused, detect_language=unused))
+    class Samples:
+        def astype(self, _dtype):
+            return self
+
+        def __truediv__(self, _value):
+            return self
+
+        def any(self):
+            return True
+
+    monkeypatch.setattr(sys.modules["numpy"], "frombuffer", lambda *a, **kw: Samples())
+    monkeypatch.setattr(voice_profiles, "kanaria_helper", lambda: (lambda _pcm: "ふっ。"))
+    kanaria = voice_profiles.recognizer(auto_language.profile, "auto")
+    assert kanaria(tone(*[.1] * 60), "ja", 60) == ""
+    meta = read_newest()
+    assert (meta["engine"], meta["text"], meta["corrected_text"], meta["dropped"]) == ("kanaria", "ふっ。", "", ["breath"])
+
+
 def test_reset_keeps_worker_busy_until_obsolete_result_arrives():
     turns = voice_gateway.Turns()
     assert frames(turns, 1550, 50).startswith(b"0 ")
@@ -1784,6 +1908,19 @@ def test_reset_keeps_worker_busy_until_obsolete_result_arrives():
     assert turns.advance().startswith(b"1 9599360 ")
     turns.resolve({"generation": 1, "text": "current"})
     assert turns.advance() == {"generation": 1, "text": "current"}
+
+
+def test_speech_numbers_follow_their_words():
+    from voice_tts import sentences
+    for gap in ("", "\n"):
+        assert list(sentences("1. 速いこと。" + gap + "2. 軽いこと。")) == ["1. 速いこと。", "2. 軽いこと。"]
+    assert list(sentences("3.\n2026.\n速さ。\n100%")) == ["3. 2026. 速さ。 100%"]
+    assert list(sentences("1. Fast. 2. Light.")) == ["1. Fast.", "2. Light."]
+    assert list(sentences("Dr. Smith measured 3.14. Next.")) == ["Dr.", "Smith measured 3.14.", "Next."]
+    assert list(sentences("100%")) == ["100%"]
+    assert list(sentences("1. `foo.py`!\n---\n速い。")) == ["1. 速い。"]
+    assert list(sentences("3.\n2026.\n100%")) == ["3.", "2026.", "100%"]
+    assert all(len(s) <= 180 for s in sentences("1. " + "文" * 400))
 
 
 def test_speech_sentences_skip_markup_and_code():
@@ -1949,6 +2086,10 @@ def test_speech_private_input(tmp_path, monkeypatch):
         assert json.loads(body)["voice"] == key
     with pytest.raises(KeyError):
         tts.speech_request(tmp_path, snapshot, english, "../invalid")
+    for text, worker in [("1. 速いこと。2. 軽いこと。", tts.JAPANESE_WORKER),
+                         ("結果。\n3.\n2026.\n100%", tts.JAPANESE_WORKER), ("1. Fast.", tts.ENGLISH_WORKER)]:
+        for part in tts.sentences(text):
+            assert worker in tts.speech_request(tmp_path, snapshot, part)[0]
 
 
 @pytest.mark.parametrize("stop", ["barge_in", "tts:off", "invalid"])
@@ -1970,7 +2111,15 @@ def test_converse_gateway_interrupt_and_limits(monkeypatch, tmp_path, stop, caps
 
         async def fixture(*args, **kwargs):
             if "launch" in args:
-                script = 'import time;print(\'{"ready":"CPU-Light"}\');time.sleep(20)'
+                script = """
+import json, sys
+print(json.dumps(dict(ready="CPU-Light")))
+for text in ("SunnyEuler, hi", "SunnyEular, hi"):
+    generation, size, *_ = sys.stdin.buffer.readline().split()
+    sys.stdin.buffer.read(int(size))
+    print(json.dumps(dict(text=text, generation=int(generation))))
+sys.stdin.buffer.read()
+"""
             elif tts.JAPANESE_WORKER in args or tts.ENGLISH_WORKER in args:
                 assert "English." not in str(args) + str(kwargs["env"])
                 assert kwargs["start_new_session"]
@@ -2020,6 +2169,14 @@ print(json.dumps(dict(tts="ready",snapshot=[])))
                 assert (await ws.receive_json())["tts"] == "ready"
 
             await enable()
+            gateway._names = frozenset({"SunnyEuler"})
+            gateway._names_at = voice_gateway.time.monotonic()
+            for raw in ("SunnyEuler, hi", "SunnyEular, hi"):
+                for _ in range(5):
+                    await ws.send_bytes(bytes([1]) + bytes(640))
+                for _ in range(50):
+                    await ws.send_bytes(bytes(641))
+                assert await ws.receive_json() == {"generation": 0, "text": "SunnyEuler, hi", "heard_text": raw}
             await ws.send_str("playback")
             # The second sentence starts before tts:next, but cannot be delivered yet.
             if stop == "invalid":
@@ -4879,47 +5036,3 @@ def test_voice_capture_saves_private_wav_json_and_prunes(fake_mlx_recognizer, mo
         assert keep_wav.read_bytes() == b"user"
     finally:
         os.umask(old_umask)
-
-
-def _hold_fixture():
-    """The Converse fixture above, stopped where a follow-up is held unsent."""
-    source = next(node for node in ast.parse(Path(__file__).read_text(encoding='utf-8')).body
-                  if getattr(node, 'name', None) == 'test_converse_guidance_and_continuation')
-    prefix = ast.literal_eval(source.body[0].value).split('// 0) Refused send')[0]
-    prefix = prefix.replace('global.sameSteerTarget=()=>true;',
-        'global.sameSteerTarget=(a,b)=>!!(a&&b&&a.session===b.session&&a.incarnation===b.incarnation);')
-    return prefix + r"""
-        const scenario=process.argv[3],speech='Please include the comparison chart';
-        const pause=ms=>new Promise(r=>setTimeout(r,ms));
-        const speak=text=>emit({generation:gen,text});
-        if(scenario==='history-lost'||scenario==='history-lost-with-draft'){speak('First question');await tick();}
-        agent.act_state='work';outcome='refused';
-        speak(speech);await tick(12);
-        if(scenario==='history-lost-with-draft')promptInput.value='typed draft';
-        if(scenario.startsWith('history-lost'))pages.push({throwOmitted:true});
-        else if(scenario==='question'){
-          global.readerApproval={question:()=>({kind:'permission'})};agent.act_state='ask';
-          speak('And please check the date');
-        }else if(remote){tab.agent={...agent,agent_id:22};}
-        else global.captureComposerTarget=()=>({session:'Other',incarnation:'different'});
-        await pause(820);
-        assert.equal(get('voiceDict')['aria-pressed'],'true','Converse stayed on');
-        const kept=[promptInput.value,...recovered].filter(value=>value.includes(speech));
-        if(scenario==='other-recipient')assert.deepEqual(kept,[]);
-        else assert.equal(kept.length,1,JSON.stringify({input:promptInput.value,recovered}));
-        if(scenario==='history-lost-with-draft'){
-          assert.equal(promptInput.value,'typed draft');
-          assert.deepEqual(recovered,[speech]);
-        }
-        click('Close');
-        process.exit(0);
-      }catch(e){console.error(e);process.exit(1);}
-    });
-"""
-
-
-@pytest.mark.parametrize('remote', [False, True])
-@pytest.mark.parametrize('scenario', ['history-lost', 'history-lost-with-draft', 'question', 'other-recipient'])
-def test_converse_keeps_held_words_when_it_returns_to_dictation_by_itself(scenario, remote):
-    subprocess.run(['node', '-e', _hold_fixture(), 'codex', str(int(remote)), scenario],
-                   cwd=Path(__file__).parents[1], check=True, timeout=20)

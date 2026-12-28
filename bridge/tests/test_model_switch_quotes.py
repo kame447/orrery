@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from test_conversation_submissions import cockpit, prepare  # noqa: F401
-from test_model_switch_browser import SETUP, page  # noqa: F401
+from test_conversation_submissions import cockpit  # noqa: F401
+from test_model_switch_browser import SETUP, page, prepare  # noqa: F401
 
 QUOTE = """readerReply.add({agent:activeSession(),kind:'text',eventId:'old',role:'user',ts:'',text:'The cache grows.',
   comment:%s,isCurrent:()=>true})"""
@@ -58,6 +58,33 @@ def test_notes_or_files_alone_do_not_go_to_the_model_being_left(page, stage, wha
     assert js("[SENT.length,promptBusy,Boolean(readerReply.document?.quotes.length||promptFiles.entries.length)]") == [0, False, True]
 
 
+@pytest.mark.parametrize("switch", [True, False], ids=["with a switch", "plain send"])
+def test_notes_on_a_file_never_go_to_another_agent(cockpit, switch):  # noqa: F811
+    js, wait, _ = prepare(cockpit, "claude", split=True)
+    js(SETUP)
+    js("window.SENT=[];sendPreparedPrompt=async targets=>{SENT.push(targets.map(item=>item.name));return []}")
+    assert js("activeSession()") == "ReviewFixture" and js(NOTE)
+    js("focusSession('OtherFixture');act('wait')")
+    if switch:
+        js("pick()")
+        wait("S.length===1&&said().startsWith('Next gpt-6.2-sol')")
+    for typed in ("", "Next step"):
+        js("toastEl.textContent='';type(%s);sendPrompt({fromSendButton:true});0" % json.dumps(typed))
+        assert js("toastEl.textContent") == ("Document notes cannot go with a model switch. Send them after it." if switch else
+            "Reference belongs to ReviewFixture — select its original conversation or remove the reference.")
+        assert js("[S.length,SENT.length,promptInput.value,readerReply.document.quotes.length]") == [int(switch), 0, typed, 1]
+    # Choosing the other agent by name does not take them along either.
+    if not switch:
+        js("promptRecipients.set([{name:'OtherFixture'}]);sendPrompt({fromSendButton:true});0")
+        assert js("toastEl.textContent") == "Send the document quote to ReviewFixture or remove the reference."
+        assert js("SENT.length") == 0
+        js("promptRecipients.set([])")
+    # Back with the agent that showed the file, the same notes still go.
+    js("focusSession('ReviewFixture');act('wait');sendPrompt({fromSendButton:true});0")
+    wait("SENT.length===1")
+    assert js("SENT[0]") == ["ReviewFixture"]
+
+
 @pytest.mark.parametrize("far", [False, True], ids=["this machine", "another machine"])
 def test_a_passage_of_a_file_goes_only_to_the_agent_that_showed_it(cockpit, far):  # noqa: F811
     js, wait, _ = prepare(cockpit, "claude", split=True)
@@ -84,52 +111,3 @@ def test_a_passage_of_a_file_goes_only_to_the_agent_that_showed_it(cockpit, far)
     wait("S.length===3")
     message = js("S[2].message")
     assert 'Quote: "A narrow quote"' in message and message.endswith("Next step")
-
-
-@pytest.mark.parametrize("far", [False, True], ids=["this machine", "another machine"])
-def test_a_file_reference_goes_only_to_the_agent_that_showed_it(cockpit, far):  # noqa: F811
-    js, wait, _ = prepare(cockpit, "claude", split=True)
-    js(SETUP)
-    assert js("""activeSession()==='ReviewFixture'&&readerReply.add({agent:'ReviewFixture',kind:'file',path:'/fixture/paper.md',
-      text:'/fixture/paper.md',isCurrent:()=>true})""")
-    if far:
-        js("""acquireRemoteTerminalSession=async()=>({epoch:'e'});
-          postPeerSession=async(machine,{action,value})=>action==='view'?{ticket:'t'}:(S.push(value),value.check_only?answer:new Promise(()=>{}));
-          openRemoteAgentTab({name:'FarFixture',program:'claude-code',model:'claude-opus-5-5',running:true,isLocal:false,act_state:'wait',
-            history_binding:'bound'},{slug:'peer-fixture',name:'Peer Fixture'});0""")
-        wait("activeRemoteSession!==null")
-        js("pick()")
-    else:
-        js("focusSession('OtherFixture');act('wait');pick()")
-    wait("S.length===1&&said().startsWith('Next gpt-6.2-sol')")
-    js("type('Next step');sendPrompt();0")
-    assert js("toastEl.textContent") == "Reference belongs to ReviewFixture — select its original conversation or remove the reference."
-    assert js("[S.length,promptInput.value,readerReply.hasReference]") == [1, "Next step", True]
-    # With its own agent, the same file reference goes with the switch.
-    js("focusSession('ReviewFixture');act('wait');pick()")
-    wait("S.length===2&&said().startsWith('Next gpt-6.2-sol')")
-    js("sendPrompt();0")
-    wait("S.length===3")
-    message = js("S[2].message")
-    assert "/fixture/paper.md" in message and message.endswith("Next step")
-
-
-def test_switch_sends_without_reference_and_allows_foreign_message_quote(cockpit):  # noqa: F811
-    js, wait, _ = prepare(cockpit, "claude", split=True)
-    js(SETUP)
-    # Without any reference, the switch sends the draft cleanly.
-    js("focusSession('OtherFixture');act('wait');pick()")
-    wait("S.length===1&&said().startsWith('Next gpt-6.2-sol')")
-    js("type('Plain follow-up');sendPrompt();0")
-    wait("S.length===2")
-    assert js("S[1].message") == "Plain follow-up"
-    # Quotes of conversation messages may travel to another agent on switch.
-    js("focusSession('ReviewFixture');act('wait')")
-    assert js("""activeSession()==='ReviewFixture'&&['A quoted line','Another line'].every((text,index)=>readerReply.add({agent:'ReviewFixture',
-      kind:'text',role:'assistant',eventId:'e'+index,text,isCurrent:()=>true}))""")
-    js("focusSession('OtherFixture');act('wait');pick()")
-    wait("S.length===3&&said().startsWith('Next gpt-6.2-sol')")
-    js("type('Follow up');sendPrompt();0")
-    wait("S.length===4")
-    message = js("S[3].message")
-    assert "> A quoted line" in message and "> Another line" in message and message.endswith("Follow up")

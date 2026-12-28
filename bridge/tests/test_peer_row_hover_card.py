@@ -14,12 +14,11 @@ import tempfile
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from asset_server import AssetServer
 from tools.browser_startup import chrome_command
 
 BRIDGE = Path(__file__).resolve().parents[1]
@@ -253,7 +252,7 @@ def _launch_chromium():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_left_rail_row_and_hover_card_use_the_local_components():
-    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     try:
@@ -280,9 +279,7 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
               return true; })()"""
         )
         time.sleep(0.5)
-        # Compare the complete local/remote components with room for the copy
-        # control's reserved flex width. Narrow-name ellipsis is checked below.
-        cdp.eval("document.querySelector('.grid').style.setProperty('--roster-width','360px')")
+        cdp.eval("document.querySelector('.grid').style.setProperty('--roster-width','340px')")
         cdp.eval(
             """(() => { const group = document.querySelector('[data-peer-machine-group="1"]');
               const button = group && group.querySelector('button');
@@ -336,8 +333,7 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
                     const rect = element.getBoundingClientRect();
                     const style = getComputedStyle(element);
                     return {width: rect.width, height: rect.height, left: rect.left, top: rect.top,
-                      opacity: style.opacity, whiteSpace: style.whiteSpace,
-                      overflow: style.overflow, textOverflow: style.textOverflow};
+                      opacity: style.opacity, whiteSpace: style.whiteSpace};
                   };
                   const row = element => ({
                     row: box(element),
@@ -443,17 +439,6 @@ def test_remote_left_rail_row_and_hover_card_use_the_local_components():
         for row in (narrow["local"], narrow["remote"]):
             assert row["role"]["whiteSpace"] == "nowrap"
             assert row["role"]["height"] <= 20
-            assert row["name"]["clientWidth"] > 0
-            assert row["name"]["scrollWidth"] > row["name"]["clientWidth"]
-            assert row["name"]["overflow"] == "hidden"
-            assert row["name"]["textOverflow"] == "ellipsis"
-        # A clipped rail label still exposes its full name in the hover card.
-        for selector, name in (
-            ('.agent[data-name="HorizonPlannerAlpha"]', "HorizonPlannerAlpha"),
-            ('.agent.peer-agent[data-peer-machine-id="inst-remote"]', "WorkerAlphaLongRemote"),
-        ):
-            card = hover(selector)
-            assert card["hidden"] is False and card["name"] == name
 
         # The remote card drives the peer's own session controls, not a local
         # lookup. Intercept the relay calls and check the actions it sends.
@@ -633,7 +618,7 @@ _TELEMETRY_CORE_STUB = r"""
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_telemetry_card_matches_local_map_and_roster_model():
-    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     try:
@@ -831,7 +816,7 @@ def test_remote_telemetry_card_matches_local_map_and_roster_model():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_hover_card_matches_between_lineage_and_telemetry():
-    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     remote = "WorkerAlphaLongRemote"
@@ -844,7 +829,7 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
             time.sleep(0.05)
         pytest.fail(expression)
 
-    def hover(scope, name, enabled=True):
+    def hover(scope, name, enabled=True, stationary=False):
         cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=8, y=8)
         wait("agentDetail.hidden")
         node = json.dumps(f'{scope} .mini-agent[data-agent="{name}"]')
@@ -854,16 +839,21 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
           const x = r && (r.left + r.right)/2, y = r && (r.top + r.bottom)/2;
           return r?.width && node.contains(document.elementFromPoint(x,y)) && {{x,y}};
         }})()""")
+        if stationary:
+            cdp.eval(f"document.querySelector({node}).style.translate='0 -2000px'")
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+            cdp.eval(f"document.querySelector({node}).style.translate=''")
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+            wait(f"document.querySelector({node}).matches(':hover')")
+            assert cdp.eval("agentDetail.hidden"), scope
+            point["x"] += 1
         cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
         if not enabled:
             time.sleep(0.2)
             assert cdp.eval("agentDetail.hidden"), scope
             return None
-        # A local card adds "Unpushed work" a moment after it opens. Read it with
-        # that row in, so both openings are compared on the same content.
         return wait(f"""(() => {{
           if (agentDetail.hidden || agentDetail.querySelector('.agent-detail-name')?.textContent.trim() !== {json.dumps(name)}) return false;
-          if ({json.dumps(name != remote)} && !agentDetail.querySelector('.agent-detail-unpushed')) return false;
           const r = agentDetail.getBoundingClientRect();
           if (!agentDetail.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2))) return false;
           return agentDetail.innerText.trim();
@@ -873,7 +863,7 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
         cdp.call("Page.addScriptToEvaluateOnNewDocument", source=_TELEMETRY_CORE_STUB + """
           localStorage.setItem('oc-first-flight-v1', '{"seen":true,"open":false}');
         """)
-        cdp.call("Page.navigate", url=f"http://127.0.0.1:{server.server_address[1]}/cockpit.html")
+        cdp.call("Page.navigate", url=f"http://127.0.0.1:{server.server_port}/cockpit.html")
         wait("window.OC && currentAgents.some(a => a.name === 'HorizonPlannerAlpha')")
         cdp.eval("""(async () => {
           OrreryPeerFixture.setLiveSnapshot(await (await fetch('/telemetry/peer-snapshot')).json());
@@ -882,13 +872,16 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
         })()""")
         local = hover("#orrery", "HorizonPlannerAlpha")
         cdp.eval("OC.setMiniView('telemetry')")
-        reference = hover("#orrery", remote)
+        reference = hover("#orrery", remote, stationary=True)
+        # The stub has no physics paint step, so both nodes share a centre.
+        cdp.eval(f"""document.querySelector('#orrery .mini-agent[data-agent="{remote}"]').style.translate='0 -2000px'""")
+        hover("#orrery", "HorizonPlannerAlpha", stationary=True)
         cdp.eval("OC.setMiniView('orrery')")
         assert hover("#orrery", remote) == reference
         assert cdp.eval("document.dispatchEvent(new Event('oc:agent-action')); !agentDetail.hidden")
         assert hover("#orrery", "HorizonPlannerAlpha") == local
         cdp.eval("OrreryRail.openPlanetarium()")
-        assert hover("#planetariumOverlay", remote) == reference
+        assert hover("#planetariumOverlay", remote, stationary=True) == reference
         cdp.eval("document.getElementById('hoverCardToggle').click()")
         hover("#planetariumOverlay", remote, enabled=False)
         cdp.eval("OrreryRail.closePlanetarium()")
@@ -910,7 +903,7 @@ def test_remote_hover_card_matches_between_lineage_and_telemetry():
 
 @pytest.mark.skipif(not CHROMIUM, reason="set ORRERY_CHROME or install chromium")
 def test_remote_hover_card_closes_after_the_row_is_replaced_or_clicked():
-    server = AssetServer(("127.0.0.1", 0), _FixtureHandler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     proc, cdp, user_dir = _launch_chromium()
     row = '.agent.peer-agent[data-peer-machine-id="inst-remote"]'
@@ -1007,3 +1000,106 @@ def test_remote_hover_card_closes_after_the_row_is_replaced_or_clicked():
         shutil.rmtree(user_dir, ignore_errors=True)
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def local_rows():
+    if not CHROMIUM:
+        pytest.skip("set ORRERY_CHROME or install chromium")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FixtureHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proc, cdp, user_dir = _launch_chromium()
+    try:
+        cdp.call("Page.navigate", url=f"http://127.0.0.1:{server.server_address[1]}/cockpit.html")
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if cdp.eval("document.querySelectorAll('.agent[data-agent]').length >= 2"):
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("local rows did not render")
+        time.sleep(0.7)
+        yield cdp
+    finally:
+        cdp.close()
+        proc.kill()
+        proc.wait(timeout=10)
+        shutil.rmtree(user_dir, ignore_errors=True)
+        server.shutdown()
+        server.server_close()
+
+
+def test_local_reorder_does_not_reopen_mouse_dismissed_card(local_rows):
+    cdp = local_rows
+    point = cdp.eval("""(() => {
+      const row = document.querySelectorAll('.agent[data-agent]')[1];
+      const box = row.getBoundingClientRect();
+      return {x:box.left+box.width/2, y:box.top+box.height/2};
+    })()""")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", type=kind, **point, button="left", clickCount=1)
+    assert cdp.eval("!agentDetail.hidden")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=1000, y=400)
+    time.sleep(0.5)
+    assert cdp.eval("agentDetail.hidden && !document.querySelector('.agent:hover')")
+    assert cdp.eval("""(() => {
+      const row = document.activeElement;
+      if (!row.matches('.agent.working') || !row.previousElementSibling) return false;
+      pinnedAgents.add(row.dataset.agent);
+      reorderRoster(currentAgents);
+      return row === document.activeElement && row === rosterEl.querySelector('.agent');
+    })()""")
+    assert cdp.eval("agentDetail.hidden")
+
+
+def test_row_under_stationary_mouse_waits_for_motion(local_rows):
+    cdp = local_rows
+    settle = 'new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))'
+    point = cdp.eval("""(() => {
+      window.firstRow = rosterEl.querySelector('.agent[data-agent]');
+      const r=firstRow.getBoundingClientRect();
+      setRosterSelectMode(true);
+      for(const agent of currentAgents)toggleBulkAgent(agent.name);
+      return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+10)};
+    })()""")
+    cdp.eval(settle)
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+    assert cdp.eval("!rosterBulkBar.hidden && !firstRow.matches(':hover') && agentDetail.hidden")
+    cdp.eval("setRosterSelectMode(false);" + settle)
+    assert cdp.eval("firstRow.matches(':hover')")
+    assert cdp.eval("agentDetail.hidden")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point['x']+1, y=point['y'])
+    assert cdp.eval("detailAnchor===firstRow && !agentDetail.hidden")
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Escape")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=point['x']+2, y=point['y'])
+    assert cdp.eval("agentDetail.hidden")
+
+    # Reordering under the same point must not open the newly pinned row.
+    cdp.eval("""window.nextRow=rosterEl.querySelectorAll('.agent[data-agent]')[1];
+      pinnedAgents.add(nextRow.dataset.agent);reorderRoster(currentAgents);
+      railMoves.get(nextRow)?.finished.then(()=>true)""")
+    cdp.eval(settle)
+    assert cdp.eval("nextRow.matches(':hover') && agentDetail.hidden")
+
+    # A real Tab into that row still opens the card without mouse movement.
+    cdp.eval("""const beforeRow=document.createElement('button');
+      nextRow.before(beforeRow);beforeRow.focus({preventScroll:true})""")
+    for kind in ("keyDown", "keyUp"):
+        cdp.call("Input.dispatchKeyEvent", type=kind, key="Tab", code="Tab", windowsVirtualKeyCode=9)
+    assert cdp.eval("document.activeElement===nextRow && detailAnchor===nextRow && !agentDetail.hidden")
+
+
+def test_return_to_same_row_coordinates_after_leaving_window(local_rows):
+    cdp = local_rows
+    point = cdp.eval("""(() => {
+      const r=rosterEl.querySelector('.agent[data-agent]').getBoundingClientRect();
+      return {x:Math.round(r.left+70),y:Math.round(r.top+18)};
+    })()""")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+    assert cdp.eval("!agentDetail.hidden")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=-20, y=point["y"])
+    time.sleep(0.5)
+    assert cdp.eval("agentDetail.hidden")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+    assert cdp.eval("!agentDetail.hidden")

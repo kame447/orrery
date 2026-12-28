@@ -111,6 +111,8 @@ class Turn:
     quiet: int = 0
     submitted: bool = False
     result: str | None = None
+    # Sent along with the text: "unheard" says that this speech was dropped.
+    note: dict = field(default_factory=dict)
     # Used only while the client names a recipient for its speech.
     mark: int | None = None
     heard: bool = False  # Real speech so far, not only a click.
@@ -202,6 +204,8 @@ class Turns:
         self.worker_busy = False
         if event["generation"] == self.generation and self.queue:
             self.queue[0].result = event["text"]
+            keys = ("unheard", "heard_text", "address_names")
+            self.queue[0].note = {key: event[key] for key in keys if key in event}
 
     def advance(self):
         while self.queue or self.finishing is not None:
@@ -253,8 +257,8 @@ class Turns:
                     following.voiced += turn.voiced
                     continue
             self.queue.popleft()
-            if turn.result:
-                event = {"generation": self.generation, "text": turn.result}
+            if turn.result or turn.note:
+                event = {"generation": self.generation, "text": turn.result, **turn.note}
                 return event if turn.mark is None else dict(event, mark=turn.mark)
 
     @property
@@ -546,8 +550,7 @@ class Gateway:
             elif relay_url:
                 await voice_peer.relay(ws, relay_url)
             else:
-                import voice_profiles
-                model_choice = request.query.get("model", "auto") if voice_profiles.KANARIA_OFFERED else "whisper"
+                model_choice = request.query.get("model", "auto")
                 explicit_lang = request.query.get("language")
                 lang_choice = explicit_lang if explicit_lang is not None else "auto"
                 kwargs = {}
@@ -697,8 +700,14 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
                 elif event.get("ready") or event.get("text") or awaiting_install:
                     deadline = loop.time() + IDLE_SECONDS
                 if "text" in event:
+                    heard_text = event["text"]
                     if gateway is not None:
                         gateway.correct_names(event)
+                    if speech_task and heard_text:
+                        # Never use a fuzzy spelling correction as delivery authority.
+                        event["heard_text"] = heard_text
+                        if names := voice_names.address_names(heard_text):
+                            event["address_names"] = names
                     turns.resolve(event)
                     await flush()
                 else:

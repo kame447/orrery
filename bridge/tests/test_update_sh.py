@@ -11,6 +11,7 @@ reads or changes an installed stack.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import runpy
@@ -653,6 +654,137 @@ def test_negative_a_branch_with_nothing_to_pull_from(stack):
     assert stack.calls() == []
 
 
+# ---------------------------------------------------------------- a chosen version
+
+def chosen(telemetry, cockpit):
+    return "--telemetry-commit", telemetry, "--cockpit-commit", cockpit
+
+
+def alike(seed: Path, *kinds: str) -> list[str]:
+    """Two new objects on top of the seed's commit whose numbers start with the same 7 digits."""
+    head, tree, blob = git(seed, "rev-parse", "HEAD", "HEAD^{tree}", "HEAD:VERSION").split()
+    files = subprocess.run(["git", "cat-file", "tree", tree], cwd=seed, check=True, capture_output=True).stdout
+
+    def body(kind, n):
+        if kind == "tree":
+            return files + b"100644 z%d\0" % n + bytes.fromhex(blob)
+        return f"tree {tree}\nparent {head}\nauthor t <t> 0 +0000\ncommitter t <t> 0 +0000\n\n{n}\n".encode()
+
+    seen = {}
+    for n in itertools.count():
+        for kind in kinds:
+            data = body(kind, n)
+            start = hashlib.sha1(f"{kind} {len(data)}\0".encode() + data).hexdigest()[:7]
+            pair = sorted([seen.setdefault(start, (kind, n)), (kind, n)])
+            if pair[0] != pair[1] and [k for k, _ in pair] == sorted(kinds):
+                return [subprocess.run(["git", "hash-object", "-w", "--stdin", "-t", k], input=body(k, m), cwd=seed,
+                                       check=True, capture_output=True).stdout.decode().strip() for k, m in pair]
+
+
+@pytest.mark.parametrize("digits", [40, 7])
+def test_positive_a_chosen_version_is_installed_instead_of_the_latest(stack, dashboard, digits):
+    old_cockpit = stack.head("cockpit")
+    telemetry, cockpit = stack.publish("telemetry"), stack.publish("cockpit")
+    # The latest versions are newer. A file in the way of only those is fine.
+    stack.publish("telemetry")
+    add_incoming(stack, "cockpit", "later.txt")
+    add_local(stack.cockpit, "later.txt")
+    result = stack.update(*chosen(telemetry[:digits], cockpit[:digits]), ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [stack.head(n) for n in ("telemetry", "cockpit")] == [telemetry, cockpit]
+    assert stack.calls() == [f"install cockpit={old_cockpit}"]
+    assert result.stdout.count("1 new commit(s)") == 2
+    # Naming the running version again installs it again, as the latest does.
+    result = stack.update(*chosen(telemetry, cockpit), ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [stack.head(n) for n in ("telemetry", "cockpit")] == [telemetry, cockpit]
+
+
+@pytest.mark.parametrize("other", ["a folder", "a tag"])
+def test_positive_a_short_number_means_the_commit_to_the_end(stack, dashboard, other):
+    """A folder's number can start with the same digits, and a tag can have them as its name."""
+    versions = []
+    for name in ("telemetry", "cockpit"):
+        seed = stack.tmp / f"{name}-seed"
+        if other == "a tag":
+            versions.append(stack.publish(name))
+            git(seed, "push", "-q", "origin", f"{stack.publish(name)}:refs/tags/{versions[-1][:7]}")
+        else:
+            commit, folder = alike(seed, "commit", "tree")
+            versions.append(commit)
+            latest = git(seed, "commit-tree", folder, "-p", commit, "-m", "later")
+            git(seed, "push", "-q", "origin", f"{latest}:refs/heads/master")
+    result = stack.update(*chosen(*(commit[:7] for commit in versions)), ORRERY_DASHBOARD_URL=dashboard)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [stack.head(n) for n in ("telemetry", "cockpit")] == versions
+
+
+@pytest.mark.parametrize("name", ["telemetry", "cockpit"])
+@pytest.mark.parametrize("case", ["older", "another branch", "local", "unknown", "a tag", "two commits"])
+def test_negative_a_chosen_version_outside_the_branch_or_older_changes_nothing(stack, name, case):
+    versions = {n: stack.publish(n) for n in ("telemetry", "cockpit")}
+    checkout, seed = getattr(stack, name), stack.tmp / f"{name}-seed"
+    reason = "on the branch it pulls from; nothing was updated."
+    if case == "older":
+        versions[name] = stack.head(name)
+        git(checkout, "pull", "-q", "--ff-only")
+        reason = f"cannot be fast-forwarded to {versions[name]}; nothing was updated."
+    elif case == "another branch":
+        git(seed, "commit", "-q", "--allow-empty", "-m", "not released")
+        git(seed, "push", "-q", "origin", "HEAD:next")
+        versions[name] = git(seed, "rev-parse", "HEAD")
+    elif case == "local":
+        git(checkout, "commit", "-q", "--allow-empty", "-m", "local work")
+        versions[name] = stack.head(name)
+    elif case == "a tag":
+        versions[name] = "20261225"  # A date is also a possible number.
+        git(seed, "push", "-q", "origin", f"HEAD:refs/tags/{versions[name]}")
+    elif case == "two commits":
+        one, two = alike(seed, "commit", "commit")
+        both = git(seed, "commit-tree", "HEAD^{tree}", "-p", one, "-p", two, "-m", "both")
+        git(seed, "push", "-q", "origin", f"{both}:refs/heads/master")
+        versions[name] = one[:7]
+        reason = f"has more than one commit that starts with {one[:7]}; nothing was updated."
+    else:
+        versions[name] = "0" * 40
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    result = stack.update(*chosen(versions["telemetry"], versions["cockpit"]))
+    label = "orrery-telemetry" if name == "telemetry" else "cockpit"
+    assert result.returncode == 1
+    assert f"NG    {label} (" in result.stdout and reason in result.stdout
+    unchanged(stack, before)
+
+
+@pytest.mark.parametrize("args,message", [
+    (("--telemetry-commit", "a" * 40), "Use --telemetry-commit and --cockpit-commit together"),
+    (("--cockpit-commit", "a" * 40), "Use --telemetry-commit and --cockpit-commit together"),
+    (chosen("a" * 40, ""), "--cockpit-commit needs a commit"),
+    (chosen("", "a" * 40), "--telemetry-commit needs a commit"),
+    (chosen("master", "a" * 40), "--telemetry-commit needs a commit"),
+    (chosen("a" * 6, "a" * 40), "--telemetry-commit needs a commit"),
+    (("--telemetry-commit", "a" * 40, "--cockpit-commit"), "--cockpit-commit needs a commit"),
+])
+def test_negative_an_incomplete_choice_never_means_the_latest(stack, args, message):
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    stack.publish("telemetry")
+    stack.publish("cockpit")
+    result = stack.update(*args)
+    assert result.returncode == 2 and message in result.stderr
+    unchanged(stack, before)
+
+
+def test_positive_a_dry_run_names_the_chosen_version_and_changes_nothing(stack):
+    telemetry, cockpit = stack.publish("telemetry"), stack.publish("cockpit")
+    before = [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
+    result = stack.update("--dry-run", *chosen(telemetry, cockpit))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")] == before  # not even fetched
+    assert stack.calls() == []
+    for label, checkout, commit in (("orrery-telemetry", stack.telemetry, telemetry), ("cockpit", stack.cockpit, cockpit)):
+        assert f"{label} would be updated to {commit}" in result.stdout
+        assert f"run   git -C {checkout} merge --ff-only --quiet {commit}" in result.stdout
+
+
 def test_negative_unknown_option(stack):
     result = stack.update("--yes")
     assert result.returncode == 2 and "Unknown option: --yes" in result.stderr
@@ -737,6 +869,41 @@ def test_positive_the_mail_choice_reaches_install_sh(stack, dashboard, args, new
     use_mail_installer(stack, new)
     assert stack.update(*args, ORRERY_DASHBOARD_URL=dashboard).returncode == 0
     assert stack.install_env() == expected
+
+
+def record_tier(stack, tier):
+    (stack.agentstack / "install-state.json").write_text(
+        json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
+
+
+@pytest.mark.parametrize("tier,args,new,expected", [
+    ("tier0", (), True, "args=--dashboard-only --mail keep env=unset"),
+    ("tier1", (), True, "args=--mail keep env=unset"),
+    ("tier2", (), True, "args=--scoped --mail keep env=unset"),
+    ("tier0", (), False, "args=--dashboard-only env=keep"),
+    ("tier2", ("--mail", "update"), False, "args=--scoped --update-mail env=unset"),
+])
+def test_positive_an_update_keeps_the_way_telemetry_was_installed(stack, dashboard, tier, args, new, expected):
+    use_mail_installer(stack, new)
+    record_tier(stack, tier)
+    assert stack.update(*args, ORRERY_DASHBOARD_URL=dashboard).returncode == 0
+    assert stack.install_env() == expected
+
+
+def test_positive_a_dry_run_shows_the_way_telemetry_was_installed(stack):
+    record_tier(stack, "tier0")
+    assert "./scripts/install.sh --dashboard-only --mail keep " in stack.update("--dry-run").stdout
+
+
+@pytest.mark.parametrize("tier", ["tier9", None])
+def test_negative_an_unknown_tier_is_not_replaced_by_the_standard_install(stack, tier):
+    before = [stack.head(n) for n in ("telemetry", "cockpit")]
+    stack.publish("telemetry")
+    stack.publish("cockpit")
+    record_tier(stack, tier)
+    result = stack.update()
+    assert result.returncode == 1 and "unknown installation tier; nothing was updated." in result.stdout
+    unchanged(stack, before)
 
 
 def test_negative_an_unknown_mail_choice(stack):
@@ -973,48 +1140,6 @@ def test_all_displayed_git_advice_preserves_literal_shell_arguments(stack, name,
     assert [checkout_contents(getattr(stack, n)) for n in ("telemetry", "cockpit")] == before
     assert stack.calls() == []
 
-# Existing installation tier is an authorization boundary, not a new choice.
-@pytest.mark.parametrize("tier,new,flag", [
-    ("tier0", True, "--dashboard-only"),
-    ("tier2", True, "--scoped"),
-    ("tier1", True, ""),
-    ("tier0", False, "--dashboard-only"),
-    ("tier2", False, "--scoped"),
-])
-def test_update_preserves_recorded_install_tier(stack, dashboard, tier, new, flag):
-    use_mail_installer(stack, new)
-    state = stack.agentstack / "install-state.json"
-    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
-    result = stack.update(ORRERY_DASHBOARD_URL=dashboard)
-    assert result.returncode == 0, result.stdout + result.stderr
-    expected = " ".join(x for x in (flag, "--mail keep" if new else "") if x)
-    assert stack.install_env() == f"args={expected} env={'unset' if new else 'keep'}"
-
-
-@pytest.mark.parametrize("tier,flag", [("tier0", "--dashboard-only"), ("tier2", "--scoped")])
-def test_update_dry_run_reports_recorded_install_tier(stack, tier, flag):
-    state = stack.agentstack / "install-state.json"
-    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
-    before = [stack.head(n) for n in ("telemetry", "cockpit")]
-    result = stack.update("--dry-run")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert f"./scripts/install.sh {flag} --mail keep" in result.stdout
-    assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
-    assert stack.calls() == []
-
-
-@pytest.mark.parametrize("tier", ["tier3", "", None, True, ["tier2"]])
-def test_update_rejects_unknown_recorded_install_tier_before_changes(stack, dashboard, tier):
-    state = stack.agentstack / "install-state.json"
-    state.write_text(json.dumps({"repo_root": str(stack.telemetry), "tier": tier}))
-    before = [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
-    stack.publish("telemetry")
-    stack.publish("cockpit")
-    result = stack.update(ORRERY_DASHBOARD_URL=dashboard)
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert "installation tier" in result.stdout
-    assert before == [(stack.head(n), stack.tracking(n)) for n in ("telemetry", "cockpit")]
-    assert stack.calls() == []
 
 def test_dry_run_prints_the_scope_migration_preflight(stack):
     script = stack.telemetry / "bin/agentstack-scope-migrate"
@@ -1074,8 +1199,10 @@ def test_dry_run_passes_the_environment_mail_database(stack):
 
 
 # Fleet releases must not drift to a newer master between publication and pull.
-def pinned_args(cockpit, telemetry):
-    return ("--cockpit-commit", cockpit, "--telemetry-commit", telemetry)
+def pinned_args(cockpit, telemetry, remote="origin"):
+    """As fleet_sync.py asks: the versions, and the remotes whose master has them."""
+    return ("--cockpit-commit", cockpit, "--telemetry-commit", telemetry,
+            "--cockpit-remote", remote, "--telemetry-remote", remote)
 
 
 def test_pinned_pair_ignores_newer_master_and_accepts_detached_checkouts(stack, dashboard):
@@ -1092,18 +1219,16 @@ def test_pinned_pair_ignores_newer_master_and_accepts_detached_checkouts(stack, 
     assert len(stack.calls()) == 1
 
 
-@pytest.mark.parametrize("bad_target", ["unpublished", "rollback", "malformed"])
+@pytest.mark.parametrize("bad_target", ["unpublished", "rollback"])
 def test_pinned_pair_rejects_before_installing_either_checkout(stack, dashboard, bad_target):
     telemetry = stack.publish("telemetry")
     old_cockpit = stack.head("cockpit")
     cockpit = stack.publish("cockpit")
     if bad_target == "unpublished":
         cockpit = "1" * 40
-    elif bad_target == "rollback":
+    else:
         git(stack.cockpit, "pull", "--ff-only")
         cockpit = old_cockpit
-    else:
-        cockpit = "master"
     before = [stack.head(n) for n in ("telemetry", "cockpit")]
     result = stack.update(*pinned_args(cockpit, telemetry), ORRERY_DASHBOARD_URL=dashboard)
     assert result.returncode == 3, result.stdout + result.stderr
@@ -1112,19 +1237,17 @@ def test_pinned_pair_rejects_before_installing_either_checkout(stack, dashboard,
 
 
 @pytest.mark.parametrize("args", [
-    ["--cockpit-commit", "", "--telemetry-commit", ""],
-    ["--cockpit-commit", ""], ["--telemetry-commit", ""], ["--cockpit-commit"],
-    ["--cockpit-remote", "origin"], ["--telemetry-remote", "origin"],
-    ["--cockpit-remote", ""], ["TARGETS", "--cockpit-remote", ""],
+    ["--cockpit-remote", "origin"], ["--cockpit-remote", "origin", "--telemetry-remote", "origin"],
+    ["--cockpit-remote", ""], ["TARGETS", "--cockpit-remote", "origin"], ["TARGETS", "--telemetry-remote", ""],
 ])
 def test_an_incomplete_pin_never_takes_the_branch_tips(stack, dashboard, args):
     telemetry = stack.publish("telemetry")
     cockpit = stack.publish("cockpit")
     if args[0] == "TARGETS":
-        args = [*pinned_args(cockpit, telemetry), *args[1:]]
+        args = [*chosen(telemetry, cockpit), *args[1:]]
     before = [stack.head(n) for n in ("telemetry", "cockpit")]
     result = stack.update(*args, ORRERY_DASHBOARD_URL=dashboard)
-    assert result.returncode == 3, result.stdout + result.stderr
+    assert result.returncode == 2 and "remote" in result.stderr, result.stdout + result.stderr
     assert before == [stack.head(n) for n in ("telemetry", "cockpit")]
     assert stack.calls() == []
 
@@ -1150,9 +1273,7 @@ def test_pinned_pair_uses_explicit_configured_remotes(stack, dashboard):
     cockpit = stack.publish("cockpit")
     for root in (stack.telemetry, stack.cockpit):
         git(root, "remote", "rename", "origin", "fleet")
-    result = stack.update(*pinned_args(cockpit, telemetry),
-                          "--cockpit-remote", "fleet", "--telemetry-remote", "fleet",
-                          ORRERY_DASHBOARD_URL=dashboard)
+    result = stack.update(*pinned_args(cockpit, telemetry, "fleet"), ORRERY_DASHBOARD_URL=dashboard)
     assert result.returncode == 0, result.stdout + result.stderr
     assert stack.head("telemetry") == telemetry
     assert stack.head("cockpit") == cockpit

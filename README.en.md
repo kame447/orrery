@@ -65,7 +65,7 @@ Click any image to open it full size.
       <strong>5. Mid-turn screen, browser &amp; effort</strong> — Adjust Computer use, Browser mode, and reasoning effort mid-conversation on any harness.
     </td>
     <td width="50%" valign="top">
-      <div align="center"><a href="docs/images/guides/mobile.en.gif"><img src="docs/images/guides/mobile.en.gif" alt="Open an agent’s conversation on a phone, answer its sticker with one tap on a choice, and add an instruction to the turn in progress (waits are shortened)" width="220"></a></div>
+      <div align="center"><a href="docs/images/guides/mobile.en.gif"><img src="docs/images/guides/mobile.en.gif" alt="On a phone, swipe up from Home to view activity and swipe back down. Open an agent’s conversation, answer its sticker with one tap, and add an instruction to the turn in progress (waits are shortened)" width="220"></a></div>
       <strong>6. Phone control &amp; mid-turn Steer</strong> — Monitor, approve, and steer active agents over Tailscale from your phone or tablet. Answer stickers and switch models too, in any browser or the <a href="docs/en/android.md">Android app</a>.
     </td>
   </tr>
@@ -81,12 +81,19 @@ Click any image to open it full size.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="Start the mic in Dictation, switch in one click to Converse with 02 Fold, talk with a local Qwen LLM and Claude Code, and interrupt mid-reply with voice barge-in"></a><br>
-      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Switch in one click to fully local spoken chat and interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
+      <a href="docs/images/guides/voice-converse.en.gif"><img src="docs/images/guides/voice-converse.en.gif" alt="Call an agent from a phone, speak over its reply to interrupt it, and hang up. Then talk with it in Converse on a computer (waits are shortened)"></a><br>
+      <strong>9. Voice conversation with any model or local LLM (Dictation &amp; Converse)</strong> — Click the microphone in the composer, then the phone icon for Converse. Speech recognition and synthesis run on your computer by default. Interrupt mid-reply just by speaking. On a phone it works like a call, and the Android app keeps talking with the screen off.
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.en.gif"><img src="docs/images/guides/switch-model.en.gif" alt="Choose another provider from the model name above the conversation, check the Next line above the composer and send; the new model’s reply continues below the earlier conversation"></a><br>
       <strong>10. Switch models &amp; providers mid-conversation</strong> — Keep the context, name, Mail, and folder, and continue with another provider’s model or a local LLM. You see how many messages go along before you send (<a href="docs/en/switch-model.md">guide</a>).
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <a href="docs/images/guides/file-feedback.en.gif"><img src="docs/images/guides/file-feedback.en.gif" alt="Send three notes together on a Moon watch PDF, then mark an Excel range, a map, a PowerPoint slide, a 3D model, Word, HTML, Markdown and video to see what changes."></a><br>
+      <strong>11. Mark a file to show your agent what you mean</strong> — Send three notes on a poster together, or select cells in an equipment list and ask for two pairs of binoculars per team. (Waits shortened.)<br>
+      <a href="#file-comments">Formats and limits</a> · Word, PowerPoint, Excel, PDF, Markdown, HTML, images, video and 3D
     </td>
   </tr>
 </table>
@@ -207,6 +214,8 @@ Keep your agents moving while you are away from your desk. Open ORRERY in any ph
 
 The **[Android app](docs/en/android.md)** (Android 12 or later) connects when you scan the QR code in **Settings → Phone** on your computer. Voice conversations continue with the screen off, and you get a notification when an agent needs a reply.
 
+[iPhone and iPad · Web Push and building the prototype in Xcode](docs/en/ios.md)
+
 ![Press the lightning button on a waiting bubble in the phone Reader, and the terminal receives it](docs/images/guides/queued-current-turn-mobile.gif)
 
 Learn more: [Use ORRERY on a phone](docs/en/mobile.md) · [Android app](docs/en/android.md) · [Steer a working agent mid-turn](docs/en/steer.md).
@@ -253,11 +262,11 @@ See [OpenAI dot Commander](https://github.com/gyroid-eth/orrery-telemetry/blob/m
 <details>
 <summary><strong>9. Talk naturally with any AI model or local LLM—with live barge-in (Dictation &amp; Converse)</strong></summary>
 
-Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.gif)
+Click the microphone in the composer to **talk directly with any agent—Claude Code, Codex, Gemini, DeepSeek, OpenCode Go, or your own local LLM.** Switch with one click—even while models are loading—between **Dictation** (voice-to-draft, with optional Auto-send and read-aloud) and **Converse** (continuous hands-free voice conversation). [Watch demo](docs/images/guides/voice-converse.en.gif)
 
 - **Voice conversation with every model and paired machine**: Unlike single-vendor voice assistants, Converse works across all five supported harnesses—including local LLMs and agents running on paired remote machines.
 - **Interrupt naturally by speaking (live barge-in)**: Speak over an agent's spoken reply to stop playback immediately and send your interruption from the very first word (when browser echo cancellation is unavailable, click the waveform or press `Esc` to interrupt).
-- **Japanese and English speech** runs locally by default. Whisper recognizes both languages. Playback uses chibi-tts for Japanese and Phonon for English. Selecting another Voice machine sends microphone audio and original reply text to that computer.
+- **Japanese and English speech** runs locally by default. Japanese is recognized with Kanaria (ORRERY asks once before the ~350 MB download the first time you speak Japanese) and English with Whisper. Playback uses chibi-tts for Japanese and Phonon for English. Switch Japanese recognition back to Whisper in Settings → Voice. Selecting another Voice machine sends microphone audio and original reply text to that computer.
 - **Talk to the agent in view**: Converse follows the center pane, and reads replies from other panes in order, each after the agent’s name.
 - **Call an agent from your phone**: With recognition and playback set up in cockpit, Dictation and the phone-call **Converse** (`Call`) work from Reader on a phone or iPad. You can send text and images during a call. In the [Android app](docs/en/android.md), the conversation continues with the screen off.
 - **Talk from a CPU-only machine using a GPU PC**: Select a GPU computer as the Voice machine, and even a CPU-only laptop can talk using that computer's GPU for transcription and playback. Voice is relayed over the existing Peer Mail authentication, with no extra ports.
@@ -284,6 +293,67 @@ When a usage limit runs out, or another AI suits the next step better, switch wi
 <img src="docs/images/guides/switch-model-phone.en.gif" width="260" alt="In the phone Reader, choose another provider from the model name, check the Next line, and send; the new model’s reply continues below the earlier conversation">
 
 Learn more: [Switch models and providers mid-conversation](docs/en/switch-model.md).
+
+</details>
+
+<a name="file-comments"></a>
+<details>
+<summary><strong>11. Mark a file to show your agent what you mean</strong></summary>
+
+Open a file in Reader, box a figure and write “move the legend to the right.” **Use it on Mac, Windows (WSL2) or Linux, or on a phone or tablet with sending enabled.**
+
+![Add a bridge to a map, extend a 3D telescope hood and send three notes on a poster for the same stargazing event](docs/images/guides/file-feedback-details.en.gif)
+
+The demo shortens the waits.
+
+**Problems it solves**
+
+| Problem | What you can do in ORRERY |
+| --- | --- |
+| Explaining “which part” takes longer than the request | Select text or draw a box. The location and quote go along with your comment |
+| Several places need changes | Send several comments together. Supported recipients can take comments on different files in one message. |
+| After an update, you have to hunt for what changed | Keep the file open and changed text or cells turn yellow (see the table below) |
+| A moment in a video or an angle in 3D is hard to put into words | Video notes carry the time and a crop. 3D notes carry the position and your viewing angle |
+| A file needs your review while you’re out | Open it on your phone, mark it and reply on the spot |
+
+**How to use it**
+
+1. Select a file chip in the conversation. To review a file you already have, ask the agent to show it to you and a chip appears.
+2. Select the pencil, mark a spot and write a comment. In Excel, select the cells first. You can also dictate when a microphone is available.
+3. Repeat for each change. You can edit or remove notes until you send them.
+4. Add an overall request in the message box if you need one, check the recipient and select **Send**.
+5. Look at the updated file. If something still isn’t right, mark it and send again.
+
+**Examples**
+
+- **Reports and papers (Word, PDF, Markdown)**: Mark three paragraphs with “add evidence,” “shorten this” and “connect this to the previous paragraph,” then send once. [Listen](docs/en/voice.md) to long documents as you review.
+- **Slides (PowerPoint, HTML)**. Box a figure and ask to move it right. In HTML, use **Select area** to draw the box. On a computer, you can edit HTML text in place.
+- **Estimates and equipment lists (Excel)**: Select a range and ask to recalculate it for 20 people.
+- **Posters and photos (images)**: Box three spots to send your wishes for the title, colors and spacing together.
+- **Video**: Pause at a scene, box the title and ask to make it bigger. In another scene, box a person and ask for more light.
+- **3D-printed parts (STL, OBJ)**: Pin a hole and ask to widen it by 2 mm.
+
+**Supported files and limits**
+
+The last two columns show what turns yellow when the agent updates the open file.
+
+| Type | Extensions | File limit for notes | Desktop highlights | Phone highlights |
+| --- | --- | --- | --- | --- |
+| Word and PowerPoint | `.docx` `.pptx` | 16 MiB | Text and figures | Text |
+| Excel | `.xlsx` | 16 MiB | Cells | Cells |
+| PDF | `.pdf` | 16 MiB | Text and figures | Text |
+| Markdown | `.md` `.markdown` | 131,072 chars | Text | Text |
+| HTML | `.html` | 8 MiB | Text | — |
+| Still images | `.png` `.jpg` `.jpeg`<br>`.webp` `.gif` | 32 MiB<br>64 megapixels | — | — |
+| Video | `.mp4` `.mov` `.webm` | 512 MiB | — | — |
+| 3D | `.stl` `.obj` | Desktop 80 MiB<br>Phone 4 MiB | — | — |
+
+“—” means changes aren’t highlighted. Open the updated file in the reply. A relay from another computer limits each response to 16 MiB, so some files within these limits may still fail to open.
+
+- **Office** support covers only the three formats above. Word and PowerPoint need LibreOffice on the computer holding the file. Excel needs it only to recalculate formulas with no saved result.
+- On desktop only, you can edit **HTML** text that matches a unique passage in the source. **Animated GIFs** are view-only. Video requires playback support on your device.
+
+[Controls and limits by format](docs/en/read-a-file.md)
 
 </details>
 

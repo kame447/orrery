@@ -232,6 +232,14 @@ def test_clicked_path_rejects_nontext_files(tmp_path, data):
         preview.clicked_path(str(path))
 
 
+def test_a_clicked_pdf_is_only_named_and_not_read(tmp_path, monkeypatch):
+    path=tmp_path/'paper.pdf';path.write_bytes(b'%PDF-1.4 fixture')
+    link=tmp_path/'latest.pdf';link.symlink_to(path)
+    monkeypatch.setattr(preview.ReferenceStore,'read_file',lambda *a,**k:pytest.fail('read'))
+    named=dict(kind='pdf',label='paper.pdf',location=preview.location_of(path)['location'])
+    assert preview.clicked_path(str(path))==preview.clicked_path(str(link))==named
+
+
 def test_clicked_text_changed_during_read_is_refused(tmp_path, monkeypatch):
     path=tmp_path/'note.txt';path.write_text('before',encoding='utf-8')
     original=preview.os.read
@@ -427,8 +435,8 @@ def test_browser_preview_prose_paths_and_screenshots(cockpit,tmp_path):
         (output/(theme+'-preview.png')).write_bytes(base64.b64decode(client.call('Page.captureScreenshot',format='png')['data']))
         js('document.querySelector(".conversation-preview-close").click()')
     js('OrreryConversationSource.Source.prototype.reference=async()=>({kind:"text",text:"Image: '+text+'。\\n[home]('+home+')"});pathReader.panel.querySelector(".conversation-events").replaceChildren();pathEvents=[{id:"recorded",kind:"tool",role:"assistant",text:"read",references:[{id:"A".repeat(32),label:"preview.md",kind:"file"}]}];pathProbes.length=0;pathReader.refresh()')
-    wait('document.querySelector(".conversation-events .conversation-file")!==null')
-    js('document.querySelector(".conversation-events .conversation-file").click()')
+    wait('document.querySelector(".conversation-file")!==null')
+    js('document.querySelector(".conversation-file").click()')
     wait('document.querySelector(".conversation-preview-markdown")!==null')
     assert js('document.querySelector(".conversation-preview-content").hasAttribute("data-scoped-document")')
     assert js('document.querySelectorAll(".conversation-preview-markdown a[data-local-path]").length')==0

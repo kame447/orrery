@@ -2,7 +2,7 @@
 
 Static: nothing here launches a browser. Without --use-mock-keychain and
 --password-store=basic, Chrome asks macOS for the "Chrome Safe Storage" keychain
-password and the dialog blocks the operator (kame447/orrery#69).
+password and the dialog blocks the operator (#69).
 
 Two helpers in tools/browser_startup.py build every browser argv: the
 upstream chrome_command (CDP) and throwaway_chrome_argv (--dump-dom and other
@@ -101,6 +101,17 @@ def repo_sources():
     for path in sorted([*(ROOT / "bridge/tests").glob("*.py"), *(ROOT / "tools").glob("*.py")]):
         if path.relative_to(ROOT).as_posix() not in EXEMPT:
             yield path
+
+
+def test_browser_launches_are_keychain_free():
+    root = Path(__file__).resolve().parents[2]
+    bad = []
+    for path in [*root.glob("bridge/tests/*.py"), *root.glob("tools/*.py")]:
+        text = path.read_text(encoding="utf-8")
+        if (any(flag in text for flag in ("--headless", "--remote-debugging", "--dump-dom"))
+                and "--use-mock-keychain" not in text and "chrome_command(" not in text):
+            bad.append(path.name)
+    assert bad == []
 
 
 def test_no_browser_is_started_without_the_helpers_or_both_flags():

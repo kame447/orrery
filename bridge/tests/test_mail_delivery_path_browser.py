@@ -204,8 +204,6 @@ def test_mail_without_a_drawn_path_still_shows_the_arrival(mini_browser, reduced
       HELPERS
       OC.lineageParent.clear();
       paintRoster([agent('Pilot'), agent('Helper', 'Pilot'), agent('Watcher', 'Pilot')]);
-      localStorage.removeItem('oc-mini-lineage-mail-lines');
-      window.dispatchEvent(new StorageEvent('storage', {key: 'oc-mini-lineage-mail-lines'}));
       const svg = document.querySelector('#orrery');
       fire(SENDER, 'Watcher');
       const flight = () => svg.querySelector('.orrery-comet-flight');

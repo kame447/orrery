@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
@@ -29,7 +29,6 @@ HERE = Path(__file__).resolve().parent
 BRIDGE = HERE.parent
 sys.path.insert(0, str(BRIDGE.parent))
 from tools import browser_startup, theme_axis_browser_test as cdp  # noqa: E402
-from asset_server import AssetServer  # noqa: E402
 
 SHARED_CDP = os.environ.get("ORRERY_CDP_URL")
 CHROME = None if SHARED_CDP else cdp.find_chrome()
@@ -118,34 +117,9 @@ def browser_client():
             yield cdp._WebSocket(page["webSocketDebuggerUrl"])
 
 
-def record_page_failures(client):
-    """Collect page exceptions and failed or rejected requests that CDP reports while a call waits."""
-    seen, urls = [], {}
-    receive = client._message
-
-    def recording(deadline):
-        message = receive(deadline)
-        params = message.get("params") or {}
-        method = message.get("method")
-        if method == "Network.requestWillBeSent":
-            urls[params["requestId"]] = params["request"]["url"]
-        elif method == "Network.loadingFailed":
-            seen.append(f"request failed: {urls.get(params['requestId'], '?')} ({params.get('errorText')})")
-        elif method == "Network.responseReceived" and params["response"]["status"] >= 400:
-            seen.append(f"HTTP {params['response']['status']}: {params['response']['url']}")
-        elif method == "Runtime.exceptionThrown":
-            detail = params["exceptionDetails"]
-            seen.append(f"page exception: {(detail.get('exception') or {}).get('description') or detail.get('text')}"
-                        f" ({detail.get('url') or '?'}:{detail.get('lineNumber')})")
-        return message
-
-    client._message = recording
-    return seen
-
-
 @contextlib.contextmanager
 def browser(identity_mode="ok"):
-    server = AssetServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.identity_mode = identity_mode
     server.prefs = {}
     server.prefs_rev = 0
@@ -155,8 +129,6 @@ def browser(identity_mode="ok"):
         with browser_client() as client:
             client.call("Page.enable")
             client.call("Runtime.enable")
-            client.call("Network.enable")
-            diagnostics = record_page_failures(client)
             client.call("Emulation.setFocusEmulationEnabled", enabled=True)
             client.call("Emulation.setDeviceMetricsOverride", width=1400, height=900,
                         deviceScaleFactor=1, mobile=False)
@@ -173,12 +145,7 @@ def browser(identity_mode="ok"):
                 return result.get("result", {}).get("value")
 
             js.client = client  # for a screenshot when investigating
-            try:
-                yield go, js
-            except BaseException:
-                # Say which script or request the page lost, so a flaky run is diagnosable from the log.
-                print("page diagnostics:", *diagnostics, sep="\n  ", file=sys.stderr)
-                raise
+            yield go, js
     finally:
         server.shutdown()
         server.server_close()
@@ -387,6 +354,30 @@ def test_fields_show_the_mask_and_keep_the_real_value():
         plain = js("""(()=>{const f=document.getElementById('promptInput');f.value='hello';
           return [f.__demoOverlay?1:0,getComputedStyle(f).color];})()""")
         assert plain[0] == 0 and plain[1] not in ("rgba(0, 0, 0, 0)", "transparent")
+
+
+def test_demo_phone_setup_masks_even_unlisted_names_while_typing():
+    from test_phone_settings_view import FIRST, state
+
+    with browser() as (go, js):
+        open_demo(go, js)
+        js("""window.phoneState=""" + json.dumps(state(settings=FIRST)) + """;
+          const originalFetch=window.fetch;
+          window.fetch=(url,opts)=>url==='/telemetry/mobile'
+            ?Promise.resolve(Response.json(phoneState)):originalFetch(url,opts);
+          settingsPopover.showPopover();
+          [...document.querySelectorAll('.settings-rail-item')].find(b=>b.textContent.trim()==='Phone').click()""")
+        assert wait(js, "!!document.getElementById('phoneAccess')")
+        js("document.getElementById('phoneAccess').click()")
+        for field, text in [('phoneOwner', 'other@example.test'), ('phoneAddress', 'https://other.example.ts.net:9443')]:
+            assert js(f"document.getElementById('{field}').value") == ""
+            js(f"document.getElementById('{field}').focus()")
+            js.client.call("Input.insertText", text=text)
+            assert js("[document.activeElement.type,document.activeElement.value]") == ["text", text]
+            assert js("getComputedStyle(document.activeElement).webkitTextSecurity") == "disc"
+            js("document.activeElement.select()")
+            assert not js("!!document.activeElement.__demoOverlay")
+            assert "other" not in js("document.getElementById('phoneSettings').innerText")
 
 
 def test_the_telemetry_frame_is_never_shown_before_it_is_masked():

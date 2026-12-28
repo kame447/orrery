@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from test_peer_graph import CHROMIUM, _MiniCDP, _QuietHandler
-from tools.browser_startup import chrome_command, wait_for_page  # noqa: E402
+from test_peer_graph import CHROMIUM, _free_port, _MiniCDP, _QuietHandler
+from tools.browser_startup import chrome_command  # noqa: E402
 
 BRIDGE = Path(__file__).resolve().parents[1]
 PORTRAIT_PNG = base64.b64decode(
@@ -115,14 +115,28 @@ def browser():
             httpd.shutdown()
             httpd.server_close()
         return
+    cdp_port = _free_port()
     user_dir = tempfile.mkdtemp(prefix="orrery-telemetry-pointer-")
-    log_path = Path(user_dir) / "chrome.log"
-    with log_path.open("wb") as log:
-        proc = subprocess.Popen(
-            chrome_command(CHROMIUM, user_dir, 0, window_size="1500,1000"),
-            stdout=log, stderr=subprocess.STDOUT,
-        )
-    ws_url = wait_for_page(proc, 0, log_path)["webSocketDebuggerUrl"]
+    proc = subprocess.Popen(
+        chrome_command(CHROMIUM, user_dir, cdp_port, window_size="1500,1000"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    ws_url = None
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1) as resp:
+                targets = json.loads(resp.read().decode("utf-8"))
+            page = next(
+                (t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")),
+                None,
+            )
+            if page:
+                ws_url = page["webSocketDebuggerUrl"]
+                break
+        except Exception:
+            time.sleep(0.15)
+    assert ws_url, "headless chromium did not expose a CDP target"
     cdp = _MiniCDP(ws_url)
     _configure_page(cdp)
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -265,6 +279,74 @@ def test_a_real_mouse_click_opens_a_remote_node(browser):
     _click(cdp, center["x"], center["y"])
     selects = cdp.eval("window.__peerSelects")
     assert len(selects) == 1, selects
+
+
+@pytest.mark.parametrize("remote,source", [(False, "graph"), (True, "graph"),
+                                           (False, "row"), (True, "row"), (False, "palette")])
+def test_mail_only_agent_click(browser, remote, source):
+    cdp, base = browser
+    _open(cdp, base, "?peer_preview=" + str(int(remote)))
+    agents = [{"name": "AmberFixture", "program": "orrery-dot", "provider": "dot",
+               "terminal": False, "running": True, "act_state": "wait", "annot": {}}]
+    cdp.eval("liveRosterAgents=" + json.dumps(agents) + ";renderRoster()")
+    if remote:
+        cdp.eval("""(() => {
+          const snap=OrreryPeerFixture.snapshot();
+          for(const a of snap.agents)if(a.isLocal===false)
+            Object.assign(a,{program:'orrery-muse',provider:'muse',running:true});
+          OrreryPeerFixture.setLiveSnapshot(snap);
+        })()""")
+    shown = _show_agents(cdp, agents)
+    node = shown["remote"][0] if remote else "AmberFixture"
+    name = node.split("@")[0]
+    if source == "graph":
+        center = _node_center(cdp, node)
+    else:
+        target = "tiles.get('AmberFixture')"
+        if remote:
+            cdp.eval("rosterFilter.value=" + json.dumps(name) + ";renderPeerRoster(currentAgents)")
+            target = "document.querySelector('.agent.peer-agent')"
+        elif source == "palette":
+            cdp.eval("openPalette()")
+            target = "paletteResults.querySelector('.palette-row')"
+        center = cdp.eval(f"""(() => {{
+            const el={target};el.scrollIntoView();
+            const r=el.getBoundingClientRect();return {{x:r.x+r.width/2,y:r.y+r.height/2}};
+        }})()""")
+    _click(cdp, center["x"], center["y"])
+    state = cdp.eval("""({mail:document.querySelector('.mail-filter-summary').textContent,
+                         tabs:remoteTabs.size, empty:terminalLessAgent, jump:pendingJump})""")
+    assert name in state["mail"], state
+    assert not state["tabs"] and not state["empty"] and not state["jump"], state
+
+
+@pytest.mark.parametrize("demo", [False, True])
+def test_narrow_mail_only_without_peers(browser, demo):
+    cdp, base = browser
+    init = cdp.call("Page.addScriptToEvaluateOnNewDocument", source="""
+        window.OrreryDemoBootstrap={on:%s,words:[],identity:{users:['FixtureUser'],hosts:[]}};
+    """ % json.dumps(demo))
+    try:
+        cdp.call("Emulation.setDeviceMetricsOverride", width=900, height=850, deviceScaleFactor=1, mobile=False)
+        _open(cdp, base, "?peer_preview=0")
+        cdp.eval("""liveRosterAgents=[{name:'AmberFixture',program:'orrery-muse',provider:'muse',
+            terminal:false,running:true,act_state:'wait',annot:{}}];renderRoster()""")
+        if demo:
+            assert cdp.eval("document.documentElement.dataset.demo==='on'")
+        assert cdp.eval("document.querySelector('.mail-phone-launcher').hidden")
+        def press(target):
+            point = cdp.eval(f"""(() => {{const r={target}.getBoundingClientRect();
+                return {{x:r.x+r.width/2,y:r.y+r.height/2}}}})()""")
+            _click(cdp, point["x"], point["y"])
+        press("tiles.get('AmberFixture')")
+        assert cdp.eval("document.querySelector('.mail-filter-summary').textContent.includes('AmberFixture')")
+        cdp.eval("document.dispatchEvent(new Event('oc:peer-preview-data'))")
+        assert cdp.eval("document.querySelector('#mailRail.mail-phone-open')?.offsetWidth===900")
+        press("document.querySelector('.mail-phone-close')")
+        assert cdp.eval("!document.querySelector('.mail-phone-open') && document.activeElement===tiles.get('AmberFixture')")
+    finally:
+        cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=init["identifier"])
+        cdp.call("Emulation.setDeviceMetricsOverride", width=1500, height=1000, deviceScaleFactor=1, mobile=False)
 
 
 def test_dragging_a_node_moves_it_without_opening_a_pane(browser):
@@ -648,3 +730,39 @@ def test_only_the_keyboard_draws_a_focus_ring_on_a_node(browser):
                      windowsVirtualKeyCode=9, modifiers=modifiers)
     name, outline = cdp.eval(focused)
     assert name == "Alpha" and outline != "none", (name, outline)
+
+
+def test_faded_portraits_do_not_show_the_initials_beneath_them(browser):
+    cdp, base = browser
+    _open(cdp, base)
+    names = ["Alpha", "Beta", "Gamma"]
+    _show_agents(cdp, [
+        {"name": name, "provider": "openai", "running": True, "act_state": "wait", "annot": {"role": ""}}
+        for name in names
+    ])
+    cdp.eval("""(() => {
+      const real = window.fetch;
+      const similarity = {version: '1', eligible: %s, pairs: [['Alpha', 'Beta', .3]]};
+      window.fetch = (url, options) => String(url).includes('similarity=only')
+        ? Promise.resolve(new Response(JSON.stringify({similarity}), {status: 200}))
+        : real(url, options);
+      return true;
+    })()""" % json.dumps(names))
+    faces = """(() => Object.fromEntries(%s.map(name => {
+      const node = document.querySelector(`[data-telemetry-node="${name}"]`);
+      return [name, [Number(getComputedStyle(node.querySelector('.pimg')).opacity),
+        getComputedStyle(node.querySelector('.mini-initial')).visibility]];
+    })))()""" % json.dumps(names)
+    center = _node_center(cdp, "Alpha")
+    _drag(cdp, center)
+    try:
+        deadline = time.time() + 5
+        while (shown := cdp.eval(faces))["Gamma"][0] == 1 and time.time() < deadline:
+            time.sleep(0.05)
+        assert shown["Gamma"][0] < 0.5, shown
+        assert {visibility for _, visibility in shown.values()} == {"hidden"}, shown
+        cdp.eval("document.querySelector('[data-telemetry-node=\"Gamma\"] .pimg').classList.add('failed')")
+        assert cdp.eval(faces)["Gamma"][1] == "visible"
+    finally:
+        _release(cdp, center)
+    assert {visibility for _, visibility in cdp.eval(faces).values()} == {"visible"}

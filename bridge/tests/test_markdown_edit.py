@@ -58,7 +58,7 @@ def select(js, words):
 def test_edit_puts_the_file_beside_the_conversation_and_back(note, left):
     js, wait, client = note
     js(f"document.documentElement.toggleAttribute('data-pdf-edit-chat-left',{json.dumps(left)})")
-    assert js(LABELS) == ['Reply with reference', 'Add notes', 'Source', 'Reveal in file manager', 'Close preview']
+    assert js(LABELS) == ['Reply with reference', 'Add notes', 'Read aloud', 'Source', 'Reveal in file manager', 'Close preview']
     before = js(PLACES)
     js(f"{EDIT}.click()")
     during = js(PLACES)
@@ -111,8 +111,9 @@ def test_enter_sends_comments_without_a_message(note):
     wait('document.activeElement===promptInput')
     enter(repeat=True)
     js('new Promise(done=>setTimeout(done,200))')
-    assert js('edit.sends') == 0 and js("readerReply.document.quotes.length") == 1
+    assert js('edit.sends') == 0 and js("pinDeck.reader.document.quotes.length") == 1
     client.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', windowsVirtualKeyCode=13)
+    js("promptInput.focus()")
     enter()
     wait('edit.sends===1&&!promptBusy')
     sent = js("packets.filter(p=>p.type==='submit-prompt').at(-1).data")
@@ -134,7 +135,7 @@ def add_many(js):
         box.querySelector('textarea').value='comment '+n;box.querySelector('.conversation-pdf-region-add').click();
       }
     })()""")
-    assert js("readerReply.document.quotes.length") == 120
+    assert js("pinDeck.reader.document.quotes.length") == 120
 
 
 def all_arrived(js, sent):
@@ -157,8 +158,8 @@ def test_enter_sends_more_than_a_hundred_comments_once(note, message):
     js, wait, client = note
     js(f"{EDIT}.click()")
     add_many(js)
-    js(f"promptInput.focus();promptInput.value={json.dumps(message)};promptInput.dispatchEvent(new Event('input',{{bubbles:true}}))")
-    wait('!promptSendBtn.disabled')
+    js(f"promptInput.value={json.dumps(message)};promptInput.focus()")
+    wait("!promptSendBtn.disabled")
     for repeat in (False, True, True):   # Enter, held down.
         client.call('Input.dispatchKeyEvent', type='rawKeyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13, autoRepeat=repeat)
     client.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', windowsVirtualKeyCode=13)
@@ -166,8 +167,8 @@ def test_enter_sends_more_than_a_hundred_comments_once(note, message):
     js('new Promise(done=>setTimeout(done,300))')
     assert js("[edit.sends,edit.uploads.length,packets.filter(p=>p.type==='submit-prompt').length]") == [1, 1, 1]
     text = base64.b64decode(js('edit.uploads.at(-1).data')).decode()
-    all_arrived(js, notes_in(text.split('\n')))
-    assert message in text and js("promptInput.value===''&&!readerReply.hasReference")
+    all_arrived(js, notes_in(text.split(' | ')))
+    assert message in text and js("promptInput.value===''&&!pinDeck.reader.hasReference")
 
 
 def test_without_edit_a_send_closes_the_file_as_before(note):
@@ -200,7 +201,7 @@ def test_edit_from_the_source_shows_the_drawn_file(note):
     js(f"{EDIT}.click()")
     select(js, WORDS[1])
     add_quote(js, wait, 'from source')
-    assert js("readerReply.document.quotes.map(q=>q.comment)") == ['from source']
+    assert js("pinDeck.reader.document.quotes.map(q=>q.comment)") == ['from source']
 
 
 def test_a_narrow_window_puts_the_conversation_under_or_over_the_file(note):

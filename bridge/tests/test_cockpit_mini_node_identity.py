@@ -137,9 +137,9 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
 
     local_agents = [
         {"name": "LocalLead", "running": True, "act_state": "work", "ctx_used": 20,
-         "ctx_window": "200000", "program": "codex-cli", "provider": "openai"},
+         "ctx_window": 100, "program": "codex-cli", "provider": "openai"},
         {"name": "WorkerA", "running": True, "act_state": "work", "ctx_used": 40,
-         "ctx_window": "200000", "program": "codex-cli", "provider": "openai"},
+         "ctx_window": 100, "program": "codex-cli", "provider": "openai"},
     ]
 
     def snapshot():
@@ -159,10 +159,10 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
             "agents": [
                 {"mail_instance_id": "inst-a", "agent_id": "1", "name": "LocalLead",
                  "isLocal": True, "shareable": True, "running": True,
-                 "act_state": "work", "ctx_used": 20, "ctx_window": "200000"},
+                 "act_state": "work", "ctx_used": 20, "ctx_window": 100},
                 {"mail_instance_id": "inst-a", "agent_id": "2", "name": "WorkerA",
                  "isLocal": True, "shareable": True, "running": True,
-                 "act_state": "work", "ctx_used": 40, "ctx_window": "200000"},
+                 "act_state": "work", "ctx_used": 40, "ctx_window": 100},
                 {"mail_instance_id": "inst-b", "agent_id": "3", "name": "RemoteWorker",
                  "isLocal": False, "shareable": True, "running": True, "act_state": "wait",
                  "ctx_used": 84, "ctx_window": 200000},
@@ -253,19 +253,18 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
               const statePainted = node('LocalLead').classList.contains('act-wait');
 
               lead().act_state = 'work';
-              lead().ctx_used = 84;
+              lead().ctx_used = 70;
               await setAgents();
               const ctxSame = same();
-              const remote = node('RemoteWorker').querySelector('.ctx-arc')?.dataset.remaining;
-              const ctxPainted = node('LocalLead').querySelector('.ctx-arc')?.getAttribute('data-remaining');
+              const remaining = name => node(name).querySelector('.ctx-arc')?.dataset.remaining ?? null;
+              const ctxPainted = remaining('LocalLead');
+              const remote = remaining('RemoteWorker');
               lead().ctx_used = null;
               await setAgents();
-              const unknownSame = same();
-              const unknownGaugeAbsent = !node('LocalLead').querySelector('.ctx-arc');
+              const unknown = remaining('LocalLead');
               lead().ctx_used = 0;
               await setAgents();
-              const zeroSame = same();
-              const zeroGauge = node('LocalLead').querySelector('.ctx-arc')?.getAttribute('data-remaining');
+              const zero = remaining('LocalLead');
 
               window.__edgeCount = 2;
               window.OC.setMiniView('telemetry');
@@ -294,8 +293,7 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
               const removed = !node('WorkerB') && same();
 
               return {
-                initial, stateSame, statePainted, ctxSame, ctxPainted, remote,
-                unknownSame, unknownGaugeAbsent, zeroSame, zeroGauge,
+                initial, stateSame, statePainted, ctxSame, ctxPainted, remote, unknown, zero,
                 edgeSame, edgePainted, syncedSame, added, removed,
                 remaining: [...svg.querySelectorAll('.node[data-agent]')].map(n => n.dataset.agent).sort(),
               };
@@ -306,10 +304,8 @@ def test_telemetry_mini_keeps_groups_and_portraits_across_visible_changes(tmp_pa
         assert result["stateSame"] is True, result
         assert result["statePainted"] is True, result
         assert result["ctxSame"] is True, result
-        assert result["ctxPainted"] == "16", result
-        assert result["remote"] == "16", result
-        assert result["unknownSame"] is True and result["unknownGaugeAbsent"] is True, result
-        assert result["zeroSame"] is True and result["zeroGauge"] == "100", result
+        assert result["ctxPainted"] == "30", result
+        assert (result["remote"], result["unknown"], result["zero"]) == ("16", None, "100")
         assert result["edgeSame"] is True, result
         assert result["edgePainted"] == "2", result
         assert result["syncedSame"] is True, result

@@ -22,7 +22,7 @@
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const setup=el('Setup');
   let live=null;
-  globalThis.OrreryVoices=Object.freeze({typed:typedPrompt});
+  globalThis.OrreryVoices=Object.freeze({listening:()=>Boolean(live),typed:typedPrompt});
   const auto=el('Auto');
   const sensitivityKey='oc-voice-sensitivity',sensitivity=el('Sensitivity');
   function setSensitivity(value){
@@ -222,6 +222,7 @@
       ...(info.legacy?.length?[['Installed · irodori-cpu (unused, safe to remove)',info.legacy.join('\n')]]:[]),
       ['Python packages',info.packages.join(' · ')],
       ['Model cache',info.model],
+      ['Converse','Say “yasunde” or “pause” to rest. Say “Orrery saikai” or “Orrery resume” to return. To switch, say the full name and check the recipient before continuing.'],
       ['Private environment',info.venv],
       ['Data','Audio and transcription stay on this device. Text stays in the draft until sent. Auto-send and Converse send text to the selected provider. Playback speaks original replies even in Demo.'],
       ['Remove','Close voice, then delete the model, speech and environment folders shown above.']
@@ -244,6 +245,7 @@
     el('Note').textContent=note;
     el('Session').hidden=true;
     dock.hidden=setup.hidden=false;
+    notifyCommentVoice();
     el('Cancel').focus();
   }
 
@@ -253,6 +255,7 @@
     el('Cancel').textContent='Cancel';
     setup.hidden=true;
     el('Session').hidden=false;
+    notifyCommentVoice();
     dock.hidden=!live;
   }
 
@@ -276,6 +279,7 @@
   };
 
   function selected(converse=false){
+    if(globalThis.promptCovered?.())return null; // Another conversation is being read. Words stay in the editor.
     const names=promptRecipients.names;
     if(converse&&names.length<=1){
       const parties=promptRecipients.selectedParties?.()||[];
@@ -306,13 +310,20 @@
   }
 
   let speaking=false;
+  let shown=['',''];
   function display(state,text=''){
+    shown=[state,text];
+    const paused=!!state&&live?.paused;
+    if(paused)[state,text]=['Paused',paused+'. Click to continue'];
+    else if(live?.resting)[state,text]=['Resting',language==='ja'?'Mic on · Say “Orrery saikai” or click':'Mic on · Say “Orrery resume” or click'];
+    dock.toggleAttribute('data-paused',!!paused||!!live?.resting);
     el('Status').textContent=state;
     el('Status').toggleAttribute('data-long',state.length>9);
     el('Caption').textContent=OrreryDemo.mask(text);
     speaking=state==='Speaking';
     el('ManualStop').hidden=!speaking||live?.aec!==false;
-    play.hidden=!!live?.talk||speaking||!live?.ready;
+    play.hidden=!paused&&!live?.resting&&(!!live?.talk||speaking||!live?.ready);
+    if(paused||live?.resting)describe(play,live.talk?'Continue call':'Continue voice');
     dock.toggleAttribute('data-speaking',speaking);
     const label=speaking?'Interrupt reply':state==='Listening'?'Stop listening':'Stop voice';
     describe(stop,state.length>9?label+' · '+state:label);
@@ -358,7 +369,8 @@
   const HOLD_MS=6000;
   const draftPlace=()=>JSON.stringify([activeSession(),promptRecipientRevision,promptRecipients.names,captureComposerTarget()?.incarnation]);
 
-  const dictates=session=>!!(session?.ready&&session.unsettled&&!session.talk&&!session.target&&!session.speech&&
+  // Words for the draft are being heard, also while an earlier message is still on its way.
+  const dictates=session=>!!(session?.ready&&session.unsettled&&!session.commentSink&&!session.talk&&!session.target&&!session.speech&&
     !session.confirming&&!session.preparing&&session.ws.readyState===WebSocket.OPEN);
   // Without new speech, Enter sends as fast as it always did.
   const canHold=session=>dictates(session)&&session.finish&&!promptBusy&&!promptFiles.pending;
@@ -368,21 +380,18 @@
   // check for a send that is already waiting for recognition.
   const voicePlace=()=>({session:activeSession(),revision:promptRecipientRevision});
   function claimDraft(){
-    if(promptInput.spokenDraft)promptInput.spokenDraft=voicePlace();
-    if(live?.speechPlace)live.speechPlace=voicePlace();
-    if(live?.heardAt)live.heardAt=voicePlace();
+    if(promptInput.spokenDraft)promptInput.spokenDraft={...promptInput.spokenDraft,...voicePlace()};
+    for(const sentence of live?.ending??[])Object.assign(sentence.place,voicePlace());
+    for(const sentence of live?.said??[])Object.assign(sentence.place,voicePlace());
+    // Speech so far in this sentence now belongs to this pane as well.
+    const turn=live?.turn,pane=activeSession();
+    if(turn)Object.assign(turn,{pane,heard:new Map([[pane,turn.frames]]),click:null});
     showRefusal(false);
   }
-  // Words said to different agents can meet in one editor. No pane is right for
-  // all of them, so Enter waits until a click or an edit chooses one. Recipients
-  // chosen by the person get them all, wherever they were said.
-  const apart=(one,other)=>one&&other&&one.session!==other.session&&!promptRecipients.names.length;
-  const together=(prior,place)=>apart(prior,place)?{session:undefined,revision:place.revision}:
-    promptRecipients.names.length&&prior||place;
   // Where the words were said, when Enter would now take them somewhere else.
   function strayPlace(){
     // An older gateway cannot make Enter wait, so words still to come do not matter here.
-    const place=(promptInput.value&&promptInput.spokenDraft)||live?.finish&&live.speechPlace;
+    const place=(promptInput.value&&promptInput.spokenDraft)||live?.finish&&(live.ending?.[0]??live.said[0])?.place;
     return place&&place.revision===promptRecipientRevision&&place.session!==activeSession()&&place;
   }
   // Stays until the draft is sent, edited or clicked: a toast would be gone
@@ -412,18 +421,47 @@
     const to=promptRecipients.names.length?promptRecipients.names:[activeSession()].filter(Boolean);
     showToast('Not sent. The recipient changed.'+(to.length?` Press Enter to send to ${to.map(name=>OrreryDemo.mask(name)).join(', ')}.`:''),true);
   }
+  // Words said to another agent start a new draft, and the earlier one goes to the
+  // history. A draft with files, or one the person typed or changed, stays in place.
+  function addSpoken(text,place,gap=''){
+    const draft=promptInput.value,spoken=draft&&promptInput.spokenDraft;
+    const uncertain=sendNow&&place.session===undefined;
+    const plain=sendNow&&spoken&&!spoken.edited&&spoken.revision===place.revision&&
+      !promptFiles.entries.length&&!promptFiles.pending&&!readerReply?.hasReference;
+    // Until both results arrive, hold the first one without treating a
+    // continuation of the same spoken draft as a hand edit.
+    const continuation=plain&&place.first&&place.first.session===spoken.session&&place.first.revision===spoken.revision;
+    const moves=plain&&!uncertain&&
+      (spoken.next===place||spoken.session!==undefined&&spoken.session!==place.session);
+    if(moves){
+      pushPromptHistory(draft);
+      // After the notice about the words themselves.
+      queueMicrotask(()=>showToast('Previous draft saved · ↑ recalls it',true));
+    }
+    promptInput.value=(moves||!draft?'':draft+gap)+text;
+    promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+    if(sendNow){
+      if(!draft||moves||continuation)promptInput.spokenDraft=place;
+      // Unclear words are not a hand edit. Once a click chooses the pane, words
+      // for another one start a new draft again.
+      else promptInput.spokenDraft=spoken&&!uncertain?spoken:{...place,next:undefined,edited:!spoken||spoken.edited};
+    }
+    // The input event above came before the draft changed hands.
+    if(refused)showRefusal(true);
+  }
   function holdPrompt(opts){
+    if(globalThis.promptCovered?.())return true;
     const session=live;
     if(session?.held)return true;
-    if(!opts.fromEnter&&Object.keys(opts).length)return false;
-    if(opts.fromEnter&&strayPlace()){
+    if(Object.keys(opts).some(key=>key!=='fromEnter'&&key!=='fromSendButton'))return false;
+    if((opts.fromEnter||canHold(session))&&strayPlace()){
       showRefusal(true);
       return true;
     }
     showRefusal(false);
     if(!canHold(session))return false;
     session.held={opts,place:draftPlace(),recipient:voicePlace(),draft:promptInput.value,timer:setTimeout(()=>dropHeld(session,'Recognition is slow'),HOLD_MS)};
-    session.ws.send('finish');
+    askFinish(session);
     display('Finishing');
     return true;
   }
@@ -442,16 +480,28 @@
   }
 
   // Only the last words join the draft that waits for them. An earlier prompt or a
-  // message given back fires no input event, but it is an edit like any other.
+  // message given back fires no beforeinput, but it is an edit like any other.
   function dropEdited(session){
     if(session.held&&session.held.draft!==promptInput.value)dropHeld(session,'You kept editing');
   }
 
+  // The answer covers speech through this request. Later words can already
+  // be on the way when it arrives.
+  function askFinish(session){
+    session.ending=(session.ending??[]).concat(session.said);
+    session.said=[];
+    session.turn=null;
+    session.ws.send('finish');
+  }
+
   function finished(session){
     dropEdited(session);
-    session.unsettled=false;
-    session.speechPlace=session.heardAt=null;
-    session.sounds=0;
+    if(!session.ending){session.said=[];session.turn=null;}
+    session.ending=null;
+    session.unsettled=session.said.length>0;
+    if(refused)showRefusal(true);
+    // Not an answer from before the latest words.
+    if(session.back?.asked)session.back.heard=session.back.asked=false;
     const held=takeHeld(session);
     if(!held)return;
     if(held.place!==draftPlace())recipientMoved();
@@ -465,37 +515,99 @@
     // Only a person's own edit fires this. Added speech does not.
     promptInput.addEventListener?.('beforeinput',()=>{
       claimDraft();
+      if(promptInput.spokenDraft)promptInput.spokenDraft.edited=true;
       dropHeld(live,'You kept editing');
     });
   }
 
   // Words belong to the pane they were said at. The sound of typing, or of a
   // click, is not speech.
-  let used=-Infinity,voiced=0,soundAt=-Infinity;
+  let used=-Infinity,voiced=0,sounding=0;
+
+  // A peer may close on an unknown message. Only use the local gateway's marks.
+  const marksPanes=session=>session.finish&&!session.machine;
+  const unknownPlace=()=>({session:undefined,revision:promptRecipientRevision});
   function speechHeard(session,sound){
-    // Which pane was in view is remembered from the first sound, even one
-    // discounted below as typing: a short word right after a key is speech too.
-    session.run=sound?(session.run??0)+1:0;
-    if(session.run>=3&&dictates(session))session.heardAt=together(session.heardAt,voicePlace());
-    voiced=sound&&performance.now()-used>1000?voiced+1:0;
-    if(voiced<3)return;
-    const now=performance.now(),rested=now-soundAt>HOLD_MS;
-    soundAt=now;
-    if(!session.held&&dictates(session)){
-      // Keep the original destination even if focus changes before transcription.
-      // Beside earlier words, a sound that brought none within the wait was a noise.
-      if(rested&&promptInput.value&&promptInput.spokenDraft)session.speechPlace=null;
-      session.speechPlace=together(session.speechPlace,voicePlace());
+    if(session.commentSink)return;
+    const recent=performance.now()-used<=1000;
+    sounding=sound?sounding+1:0;
+    voiced=sound&&!recent?voiced+1:0;
+    // Turns counts all voiced frames up to END or a finish request.
+    if(!sound){
+      if(session.turn)session.turn.pause++;
+      if(session.turn&&++session.turn.quiet>=50)session.turn=null;
+      return;
     }
+    const turn=session.turn??={frames:0,quiet:0,pause:5,burst:0,heard:new Map(),click:recent};
+    if(turn.quiet>=5)turn.burst=0;  // SOUND_GAP in Turns._follow
+    turn.quiet=0;
+    turn.frames++;
+    // Speech that goes on while the pane changes stays where it began, until 0.1 s
+    // of silence in all. Right after a key or a click, only 0.12 s of sound is
+    // speech, as in the gateway.
+    if(turn.pause>=5)turn.pane=sendNow&&activeSession();
+    if(voiced>=3||sounding>=6)turn.pause=0;
+    if(++turn.burst<=3)turn.recent=false;
+    if(turn.burst>=3&&recent)turn.recent=true;
+    turn.heard.set(turn.pane,(turn.heard.get(turn.pane)??0)+1);
+    // A short first sound may be the click itself if it ends within a second. Only
+    // sustained speech in another pane, away from that click, takes it out of the count.
+    if(turn.click&&turn.frames===turn.burst)turn.click=recent&&[...turn.heard];
+    if(turn.burst===6){
+      if(turn.click&&!turn.recent&&turn.pause<5)for(const [pane,frames] of turn.click)
+        if(pane!==turn.pane)turn.heard.set(pane,turn.heard.get(pane)-frames);
+      turn.click=null;
+    }
+    if(turn.frames<3)return;
+    session.unsettled=true;
+    if(!sendNow||!dictates(session))return;
+    // Three frames are speech, as in Turns. The recipient is only clear while
+    // everything heard elsewhere in the sentence stays below that.
+    const chosen=promptRecipients.names.length>0;
+    const heard=[...turn.heard],all=heard.reduce((sum,[,frames])=>sum+frames,0);
+    const place=chosen?voicePlace():{...unknownPlace(),session:heard.find(([,frames])=>frames>=3&&all-frames<3)?.[0]};
+    const last=session.said.at(-1);
+    // Reuse the mark within a pane so unfinished sentences can still join.
+    if(!last||turn.frames===3){
+      if(!last||last.place.session!==place.session||last.place.revision!==place.revision){
+        session.mark++;
+        if(marksPanes(session))session.ws.send('mark:'+session.mark);
+      }
+      session.said.push({place,mark:session.mark});
+      // The gateway holds at most eight turns. Some sounds yield no words.
+      if(session.said.length>8)session.said.shift();
+    }else if(!chosen&&last.place.session!==place.session){
+      if(place.session===undefined)last.place=place;
+      else last.place.session=place.session;
+    }
+  }
+
+  function takeSaid(session,mark){
+    const said=session.ending??session.said,marked=marksPanes(session)&&mark!==undefined;
+    if(!marked&&!said.length)return session.held?.recipient||voicePlace();
+    // A marked result can skip earlier noises. Consume only through this result.
+    const index=marked?said.findIndex(sentence=>sentence.mark===mark):0;
+    if(index<0)return unknownPlace();
+    const {place}=said.splice(0,index+1).at(-1);
+    // Sentences in one pane share a mark, and one of them can be without words.
+    if(!promptRecipients.names.length&&said.some(s=>(!marked||s.mark===mark)&&s.place.session!==place.session)){
+      if(said.length===1&&place.session!==undefined)
+        return {...unknownPlace(),first:place,next:said[0].place};
+      return unknownPlace();
+    }
+    return place;
   }
 
   function boundary(session,event,captured=false){
     dropHeld(session,'Voice mode changed');
     session.unsettled=false;
-    session.speechPlace=session.heardAt=null;
-    session.sounds=0;
+    session.said=[];
+    session.ending=session.hearing=null;
+    session.turn=null;
+    if(refused)showRefusal(true);
     const generation=++session.generation;
     // The gateway forgets unfinished speech here.
+    voiced=sounding=0;
     if(session.follow)session.follow.hearing=null;
     session.confirming=captured;
     const rawLatency=captured?session.context?.outputLatency:undefined;
@@ -553,6 +665,128 @@
     stopSpeech(session,{captured,markInterrupted:true});
   }
 
+  // Once the earphones are gone, the rest of a reply would come out of the speakers. Stop the
+  // voice and the microphone where they are, until the person goes on.
+  function pause(session,note){
+    if(!session.playback&&!session.speech)return;
+    if(!session.paused){
+      session.context.suspend().catch(()=>{});
+      session.stream.getTracks().forEach(track=>{track.enabled=false;});
+    }
+    session.paused=note;
+    display(...shown);
+  }
+
+  function resumeCall(session){
+    const count=session.quietReplies;
+    session.resting=false;
+    session.quietReplies=0;
+    boundary(session,'barge_in');
+    display('Listening');
+    if(count)showToast('While resting · '+count+' in Reader');
+  }
+
+  async function goOn(session){
+    if(!session.paused&&session.resting)return resumeCall(session);
+    if(session.returning)return;
+    session.returning=true;
+    try{
+      // The microphone of the earphones went with them.
+      if(session.stream.getAudioTracks()[0].readyState==='ended'){
+        const stream=await navigator.mediaDevices.getUserMedia(MICROPHONE);
+        if(live!==session){stream.getTracks().forEach(track=>track.stop());return;}
+        session.stream=stream;
+        useMicrophone(session);
+        session.source.disconnect();
+        session.source=session.context.createMediaStreamSource(stream);
+        session.source.connect(session.node);
+      }
+      await session.context.resume();
+    }catch{
+      if(live===session)close('Microphone unavailable');
+      return;
+    }finally{session.returning=false;}
+    if(live!==session)return;
+    session.stream.getTracks().forEach(track=>{track.enabled=true;});
+    session.paused='';
+    toggleVoice(play,session.playback&&!session.talk);
+    display(...shown);
+  }
+
+  window.voiceOutputLost=(before,after)=>{
+    const outputs=list=>list.filter(d=>d.kind==='audiooutput');
+    const old=outputs(before),now=outputs(after);
+    const route=list=>list.find(d=>d.deviceId==='default');
+    const a=route(old),b=route(now);
+    const fewer=now.length<old.length;
+    if(!a||!b)return fewer;
+    const grouped=a.groupId&&b.groupId;
+    const renamed=a.label&&b.label&&a.label!==b.label;
+    // A shared codec can change only its label when a jack is unplugged.
+    if(!renamed&&(!grouped||a.groupId===b.groupId))return grouped?false:fewer;
+    if(now.length>old.length)return false;
+    if(fewer)return true;
+    // Prefer the physical route over guessing headphone names from the locale.
+    // A switch to speakers is unsafe even if the old device is still connected.
+    const speakers=d=>/speaker|スピーカー/i.test(d.label);
+    if(speakers(b))return true;
+    if(grouped&&a.groupId!==b.groupId&&now.some(d=>d.groupId===a.groupId))return false;
+    return !speakers(a)||/headphone|ヘッドホン/i.test(a.label);
+  };
+
+  window.watchVoiceOutput=(onLoss,signal)=>{
+    const media=navigator.mediaDevices;
+    if(!media?.enumerateDevices||!media.addEventListener||
+       (window.__TAURI__&&/Mac/.test(navigator.platform)))return false;
+    let previous;
+    async function update(){
+      if(signal.aborted)return;
+      let devices;
+      try{devices=await media.enumerateDevices();}catch{return;}
+      if(signal.aborted)return;
+      const lost=previous&&window.voiceOutputLost(previous,devices);
+      previous=devices;
+      if(lost)onLoss();
+    }
+    // Keep the initial snapshot ahead of changes received while it is loading.
+    let pending=update();
+    media.addEventListener('devicechange',()=>{pending=pending.then(update);},{signal});
+    return true;
+  };
+
+  async function watchOutput(session){
+    const {signal}=session.abort;
+    const web=()=>{
+      if(live===session)session.webOutput=window.watchVoiceOutput(()=>pause(session,'Headset disconnected'),signal);
+    };
+    let output='';
+    while(live===session){
+      try{
+        const response=await fetch('/voice/output'+(output&&'?now='+encodeURIComponent(output)),{signal});
+        if([403,404].includes(response.status))return web();
+        if(!response.ok)throw Error('Output unknown');
+        const now=await response.json();
+        if(live!==session)return;
+        if(!now.output)return web();
+        output=now.output;
+        if(session.earphones&&!now.earphones)pause(session,'Headset disconnected');
+        session.earphones=now.earphones;
+      }catch{await abortableDelay(1000,signal).catch(()=>{});}
+    }
+  }
+
+  const MICROPHONE={audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}};
+  function useMicrophone(session){
+    const track=session.stream.getAudioTracks()[0];
+    try{session.aec=track.getSettings?.()?.echoCancellation===true;}
+    catch{session.aec=false;}
+    track.onended=()=>{
+      if(live!==session||session.paused)return;
+      if((session.earphones||session.webOutput)&&session.playback)pause(session,'Microphone disconnected');
+      else close('Microphone disconnected');
+    };
+  }
+
   function close(reason){
     dismiss();
     const session=live;
@@ -560,6 +794,7 @@
     const restoreFocus=bar&&dock.contains(document.activeElement);
     dropHeld(session,'Voice closed');
     live=null;
+    if(refused)showRefusal(true);
     setMenu(false);
     infoButton.hidden=true;
     infoButton.setAttribute('aria-expanded','false');
@@ -579,11 +814,14 @@
     start.setAttribute('aria-pressed','false');
     describe(start,'Start voice input');
     if(reason)showToast(reason,true);
+    session.commentSink?.onRelease?.(!session.transcribed,reason);
+    notifyCommentVoice();
   }
 
   function valid(session){
     if(session.lane)return laneValid(session);
     if(live!==session)return false;
+    if(session.commentSink)return true;
     if(!session.target)return true;
     const current=selected(session.talk);
     if(!current||(!session.target.remote&&!sameSteerTarget(session.target,current))||
@@ -651,9 +889,12 @@
       session.color=getComputedStyle(dock).color;
       if(session.levels.at(-1))meter(session,0);
     }
+    notifyCommentVoice();
   }
 
   function mode(session,target=null){
+    if(session.commentSink)return;
+    session.resting=false;
     if(!session.ready){
       session.startupTarget=target&&{target,recipient:recipient(target),revision:promptRecipientRevision};
       paintMode(session);
@@ -664,7 +905,7 @@
     if(session.speech)interrupt(session);else boundary(session,'barge_in');
     if(session.playback)session.ws.send('tts:off');
     Object.assign(session,{target,talk:!!target,epoch:session.generation,preparing:!!target,playback:!!target,
-      guided:false,interrupted:false,recipient:target&&recipient(target),revision:promptRecipientRevision});
+      guided:false,interrupted:false,recipient:target&&recipient(target),revision:promptRecipientRevision,back:null});
     if(target&&!target.remote&&!session.machine&&followsPane())startFollow(session);
     paintMode(session);
     display(target?'Idle':'Listening');
@@ -741,9 +982,7 @@
   function keepDraft(name,text,at=name){
     if(!text)return;
     const draft=promptInput.value;
-    promptInput.value=draft+(draft&&!/\s$/.test(draft)?' ':'')+text;
-    promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-    if(sendNow)promptInput.spokenDraft=together(draft&&promptInput.spokenDraft,{session:at,revision:promptRecipientRevision});
+    addSpoken(text,{session:at,revision:promptRecipientRevision},/\s$/.test(draft)?'':' ');
     showToast('Not sent'+(name?' to '+OrreryDemo.mask(name):'')+' · Kept in the editor',true);
   }
 
@@ -776,8 +1015,104 @@
 
   // Attachments in the editor go with words for the agent in front.
   const inFront=session=>session.talk&&(!session.lane||session.follow.current===session);
-  // A lane has its own pane. Any other conversation is with the pane in front.
-  const paneOf=session=>session.lane?session.name:activeSession();
+  // Words for an agent on this computer belong to its own pane, even when another
+  // one has come to the front. A picked agent on another computer needs no pane.
+  const paneOf=session=>session.target&&!session.target.remote?session.target.session:activeSession();
+
+  // Only an exact address can redirect a message. A corrected name alone
+  // can select an agent, with no message to send.
+  function callCommand(session,event){
+    const raw=event.heard_text?.trim();
+    if(!raw)return !!session.resting; // Older recognizers only sent corrected prose.
+    const words=raw.replace(/[。.!！?？]+$/u,'').trim();
+    if(/^(pause|ポーズ|休んで|yasunde)$/i.test(words)){
+      if(!session.paused&&!session.resting){
+        session.resting=true;
+        session.quietReplies=session.follow?.replies.length??0;
+        if(session.follow)session.follow.replies.length=0;
+        if(session.speech)interrupt(session);
+        display('Listening');
+      }
+      return true;
+    }
+    if(/^(?:orrery|オー?レリー?)[、,\s]*(?:再開|再会|saikai|resume)$/i.test(words)){
+      if(!session.paused&&session.resting)resumeCall(session);
+      return true;
+    }
+    const refuse=(reason='Check agent name')=>{
+      const note='Not sent · '+reason;
+      display('Listening',note);
+      showToast(OrreryDemo.mask(note),true);
+      return true;
+    };
+    const comma=words.search(/[,、]/);
+    const address=(comma<0?words:words.slice(0,comma)).trim();
+    const key=address.replace(/さん$/,'').trim().toLowerCase();
+    // Older peer recognizers also report readings for a prefix of a sentence.
+    const names=/^[ァ-ヴー・ 　]+$/.test(key)?event.address_names??[]:[];
+    const peers=typeof peerLatestSnapshot==='undefined'?[]:peerLatestSnapshot?.agents??[];
+    const local=typeof currentAgents==='undefined'?[]:currentAgents;
+    const agents=[...local,...peers.filter(a=>a.isLocal===false)];
+    let matches=agents.filter(a=>a.name.toLowerCase()===key||names.includes(a.name));
+    if(!session.resting&&!matches.length&&comma<0&&event.text.trim()!==raw){
+      // Recognition sometimes drops the final nasal of the honorific.
+      const corrected=event.text.trim().replace(/[。.!！?？]+$/u,'').replace(/さん?$/,'').trim();
+      matches=agents.filter(a=>a.name===corrected);
+    }
+    if(!matches.length)return !!session.resting;
+    // A result already in flight when the headset disconnected is still a command.
+    if(session.paused)return true;
+    if(matches.length!==1||promptFiles.entries.length||globalThis.promptCovered?.()||
+       promptFiles.choosing||event.mark===ASIDE_MARK||session.follow?.asides.has(event.mark))return refuse();
+    const body=comma<0?'':raw.slice(comma+1).trim();
+    return addressAgent(session,matches[0],/[^\p{P}\s]/u.test(body)?body:'',refuse);
+  }
+
+  function openAgent(key){
+    if(remoteTabs.has(key))focusRemoteTab(key);
+    else jumpToAgent(key);
+  }
+
+  function addressAgent(session,agent,body,refuse){
+    const remote=agent.isLocal===false;
+    if(!agent.running||agent.terminal===false||!(agent.harness||agent.program||agent.cmd))return refuse();
+    const tab=remote&&remoteTabForParty(agent);
+    const identity=tab&&voicePeerIdentity(tab);
+    const before=remote?null:captureComposerTarget(paneIdForSession(agent.name));
+    if(!remote&&!before)return refuse('Open '+agent.name+' first');
+    if(remote?!identity:!before?.incarnation||!recipient(before)||before.session!==agent.name)return refuse();
+    const destination=remote?tab.key:agent.name;
+    if(promptRecipients.names.length&&selected(true)?.session!==destination)return refuse();
+    const previous=activeSession();
+    if(previous!==destination){
+      if(remote)openRemoteAgentTab(agent,null,null,false);
+      else openAgent(destination);
+    }
+    const target=selected(true);
+    if(!target||target.session!==destination||
+       (remote?!target.remote||recipient(target)!==recipient({remote:tab,incarnation:identity.mail_agent_id}):
+        !sameSteerTarget(before,target))){
+      if(previous&&previous!==activeSession())openAgent(previous);
+      return refuse();
+    }
+    if(session.resting)resumeCall(session);
+    else if((session.follow?.current??session).recipient!==recipient(target)){
+      boundary(session,'barge_in');
+      showToast('Switched · Please repeat anything said during the switch');
+    }
+    if(session.follow&&!remote)syncLane(session);
+    else if(session.recipient!==recipient(target)){
+      cancelDelivery(session);
+      if(remote)target.identity=identity;
+      Object.assign(session,{target,recipient:recipient(target),guided:false,interrupted:false,typed:[],reader:null});
+      if(!remote&&!session.machine&&followsPane())startFollow(session);
+    }
+    const lane=session.follow?session.follow.current:session;
+    if(!lane||lane.target.session!==destination||!valid(lane))return refuse();
+    display('Listening');
+    if(body)void deliver(lane,body);
+    return true;
+  }
 
   function followText(session,event){
     const {lane,at}=session.follow.marks.get(event.mark)??{};
@@ -800,7 +1135,7 @@
   // Read every reply in order, but never start while the person is talking.
   function pumpReplies(session){
     const follow=session.follow;
-    if(!follow||session.speech||session.preparing||session.confirming||follow.hearing!==null||
+    if(!follow||session.resting||session.speech||session.preparing||session.confirming||follow.hearing!==null||
        performance.now()-follow.voicedAt<1200)return;
     const reply=follow.replies.shift();
     if(!reply)return;
@@ -822,27 +1157,61 @@
   }
 
   function fallback(session,note='Check Reader · Dictation'){
+    if(session.resting&&!session.lane)return close('Call ended');
     if(session.lane){
       // One agent's trouble must not end the conversation with the others.
       dropLane(session,note.replace(' · Dictation',''));
       return;
     }
-    // Leaving Converse by itself must not lose words still waiting to be sent.
-    // Words held for a recipient that has since changed are dropped as before.
-    const current=session.outbox&&session.target&&selected(true);
-    if(current&&session.recipient===recipient(current)&&
-       (session.target.remote||sameSteerTarget(session.target,current)))recoverSpeech(session,session.outbox);
+    // A model change closes the terminal for a while. Converse returns to the same agent after it.
+    const name=!session.target?.remote&&session.target?.session,id=name&&mailIdentity(name);
+    const back=id&&typeof keepsView==='function'&&keepsView(name)?{name,id,earphones:session.earphones}:
+      session.back?.id===id&&performance.now()<session.back?.until?session.back:null;
     mode(session);
-    display('Listening',note);
+    session.back=back;
+    display('Listening',back?'Changing model · Converse will continue':note);
+  }
+
+  const mailIdentity=name=>{
+    const agent=currentAgentNamed(name);
+    return agent?.mail_instance_id&&agent.mail_agent_id?agent.mail_instance_id+':'+agent.mail_agent_id:null;
+  };
+  // Longer than GRACE in voice_gateway.py: 20 ms frames.
+  const SPEECH_END_FRAMES=80;
+  // Runs before every microphone frame. Words said meanwhile stay in the editor.
+  function comeBack(session,pcm){
+    const back=session.back;
+    if(!back||!pcm||session.talk)return;
+    if(new Uint8Array(pcm)[0])Object.assign(back,{heard:true,asked:false,quiet:0});
+    else back.quiet=(back.quiet||0)+1;
+    if(session.paused||keepsView(back.name)||pendingAgentAction(back.name)||session.held)return;
+    // The roster can name the old model for a moment. A change that failed leaves Dictation on.
+    back.until??=performance.now()+15000;
+    const id=mailIdentity(back.name),at=activeSession(),target=selected(true);
+    // Without the earphones it was heard in, the next reply would come out of the speakers.
+    const ready=id&&target?.session===back.name&&recipient(target)&&!(back.earphones&&!session.earphones);
+    if(id&&id!==back.id||at&&at!==back.name||!ready&&performance.now()>back.until){session.back=null;return;}
+    if(!ready)return;
+    if(back.heard){
+      // Changing the mode drops speech that is still being recognized. After a pause
+      // that ends it anyway, ask the gateway to tell when its words are in the editor.
+      if(back.quiet<SPEECH_END_FRAMES||back.asked)return;
+      back.asked=true;
+      if(session.finish){askFinish(session);return;}
+    }
+    mode(session,target);
+    session.back=back;
   }
 
   el('Dict').onclick=event=>{
     event.stopPropagation();
-    if(live?.talk||live?.startupTarget)mode(live);
+    if(!live||live.commentSink)return;
+    live.back=null;
+    if(live.talk||live.startupTarget)mode(live);
   };
   el('Talk').onclick=event=>{
     event.stopPropagation();
-    if(!live||live.talk||live.startupTarget)return;
+    if(!live||live.commentSink||live.talk||live.startupTarget)return;
     const target=selected(true);
     if(!target){mode(live);showToast('Select one active agent',true);return;}
     if(target.remote){
@@ -954,6 +1323,7 @@
 
   function readQueue(session,texts){
     if(!texts.length||!valid(session))return;
+    if(session.resting){session.quietReplies+=texts.length;return;}
     if(session.lane){
       session.follow.replies.push(...texts.map(text=>({lane:session,text})));
       pumpReplies(live);
@@ -978,6 +1348,7 @@
         cancelDelivery(lane);
       }
     }
+    if(!session.lane&&session.outbox)recoverSpeech(session,session.outbox,!!session.target?.remote);
     session.outbox?.controller.abort();
     session.outbox=null;
     const delivery=session.pending;
@@ -1380,18 +1751,18 @@
     }
   }
 
-  function recoverSpeech(session,box){
+  function recoverSpeech(session,box,toHistory=false){
     if(!session.talk||!box.text)return;
     const text=box.text;
     box.text='';
     if(session.lane||inFront(session)&&promptFiles.entries.length){keepDraft(session.target.session,text,paneOf(session));return;}
-    if(promptInput.value||readerReply?.hasReference||promptFiles.entries.length||promptFiles.pending){
+    if(toHistory||promptInput.value||readerReply?.hasReference||promptFiles.entries.length||promptFiles.pending){
       pushPromptHistory(text);
       showToast('Unsent speech saved · ↑ recalls it',true);
     }else{
       promptInput.value=text;
       promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-      if(sendNow)promptInput.spokenDraft=voicePlace();
+      if(sendNow)promptInput.spokenDraft={session:paneOf(session),revision:promptRecipientRevision};
     }
   }
 
@@ -1403,20 +1774,17 @@
     session.reader??=new OrreryConversationSource.Source();
   }
 
-  async function deliver(session,text){
+  async function deliver(session,text,mark){
     if(!valid(session))return;
     if(!session.target){
       dropEdited(session);
+      const place=sendNow&&takeSaid(session,mark);
+      const moved=session.held&&!promptRecipients.names.length&&session.held.recipient.session!==place.session;
+      if(moved)takeHeld(session);
       const draft=promptInput.value;
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
-      promptInput.value=draft+(space?' ':'')+text;
+      addSpoken(text,place,space?' ':'');
       if(session.held)session.held.draft=promptInput.value;
-      promptInput.dispatchEvent(new Event('input',{bubbles:true}));
-      // Words said at another pane do not go with the draft that waits to be sent.
-      const said=session.speechPlace||session.heardAt,moved=apart(session.held?.recipient,said);
-      if(moved)takeHeld(session);
-      if(sendNow)promptInput.spokenDraft=together(draft&&promptInput.spokenDraft,session.held?.recipient||said||voicePlace());
-      session.speechPlace=session.heardAt=null;
       if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
@@ -1426,7 +1794,7 @@
     const vocabulary=target.remote?remoteVocabulary(target.remote):composerVocabulary(name);
     if((promptBusy&&!session.talk)||pendingAgentAction(name)||readerApproval?.question(target)||
        !vocabulary.program||/^[!/$>]|[\x00-\x1f]/u.test(text)||inspectPrompt(text,vocabulary)){
-      if(session.lane)keepDraft(name,text);
+      recoverSpeech(session,{text});
       if(session.talk)fallback(session,'Use text for this turn');
       else show(session,'Use text for this turn');
       return;
@@ -1457,6 +1825,7 @@
         // reply starts right after the last. Playback never holds words back.
         const reading=()=>!session.lane&&session.speech;
         while(active()){
+          if(globalThis.promptCovered?.()){recoverSpeech(session,box);return;}
           if(expired()){
             // A missing TTS end must not pin either the outbox or capture.
             if(session.speech)interrupt(session);
@@ -1497,7 +1866,7 @@
           }
           const initialPage=await historyPage(session,signal);
           if(!active())return;
-          const ready=()=>active()&&!reading()&&attached().length===entries.length&&attached().every((entry,i)=>entry===entries[i])&&(!session.talk||direct===agentWorking(session))&&
+          const ready=()=>active()&&!globalThis.promptCovered?.()&&!reading()&&attached().length===entries.length&&attached().every((entry,i)=>entry===entries[i])&&(!session.talk||direct===agentWorking(session))&&
             !pendingAgentAction(name)&&!readerApproval?.question(target)&&!expired();
           if(pendingAgentAction(name)||readerApproval?.question(target))throw Error('Terminal changed');
           if(promptBusy||!ready()){
@@ -1508,7 +1877,10 @@
           box.text='';
           const result=await submitVoice(session,body+suffix,vocabulary,signal,ready,steer,queue,entries);
           if(!active()){
-            if(session.lane&&['refused','unsubmitted'].includes(result?.status))keepDraft(name,body);
+            if(['refused','unsubmitted'].includes(result?.status)){
+              if(target.remote)recoverSpeech({talk:true,target},{text:body},true);
+              else keepDraft(name,body);
+            }
             return;
           }
           const uncertain=result?.status==='unknown';
@@ -1620,21 +1992,22 @@
     }
   }
 
-  async function begin(cpu=false){
-    const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,sounds:0,levels:new Float32Array(22)};
+  async function begin(cpu=false,commentSink=null){
+    voiced=sounding=0;  // The last recording may have closed in the middle of a sound.
+    const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,said:[],mark:0,levels:new Float32Array(22),commentSink};
     start.setAttribute('aria-pressed','true');
     describe(start,'Close voice');
     wave.getContext('2d').clearRect(0,0,wave.width,wave.height);
     dock.hidden=false;
     el('Profile').textContent='';
     display('Starting');
+    notifyCommentVoice();
     let stage='startup';
     try{
       const timeout=()=>unavailable('Voice startup timed out · Retry or install models first');
       const microphone=async()=>{
         stage='microphone';
-        const stream=await navigator.mediaDevices.getUserMedia({audio:{
-          echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+        const stream=await navigator.mediaDevices.getUserMedia(MICROPHONE);
         if(!valid(session)){stream.getTracks().forEach(t=>t.stop());return false;}
         session.stream=stream;
         session.deadline=setTimeout(timeout,15000);
@@ -1655,10 +2028,7 @@
       if(!valid(session))return;
       if(!second&&!await microphone())return;
       const stream=session.stream;
-      const track=stream.getAudioTracks()[0];
-      try{session.aec=track.getSettings?.()?.echoCancellation===true;}
-      catch{session.aec=false;}
-      track.onended=()=>{if(live===session)close('Microphone disconnected');};
+      useMicrophone(session);
       stage='session';
       const response=await fetch('/voice/session',{method:'POST',headers:{'Content-Type':'application/json'},
         body:'{}',signal:session.abort.signal});
@@ -1679,7 +2049,7 @@
         'ws://'+location.host+'/voice/ws'+(query?'?'+query:''));
       function unavailable(reason){
         if(live!==session)return;
-        if(!session.machine)return close(reason);
+        if(!session.machine||session.commentSink)return close(reason);
         close();
         showSetup(reason);
         el('Proceed').hidden=true;
@@ -1706,6 +2076,9 @@
           el('Profile').textContent=event.details.profile;
         }
         if(event.progress||event.install){
+          // Skipping Kanaria here would persist a choice for normal dictation too.
+          if(event.install&&session.commentSink)return close(event.optional?
+            'Choose Kanaria or Whisper in conversation voice first.':'Set up voice in a conversation first.');
           clearTimeout(session.deadline);
           session.deadline=setTimeout(timeout,event.install?300000:1800000);
           if(event.install){
@@ -1715,8 +2088,9 @@
           else display(event.progress);
         }
         if(event.restart_cpu){
-          close();
-          showSetup('Accelerator failed. Restart on CPU and repeat your last turn.');
+          const forComment=Boolean(session.commentSink);
+          close(forComment?'Accelerator failed · Use text or restart voice on CPU.':undefined);
+          if(!forComment)showSetup('Accelerator failed. Restart on CPU and repeat your last turn.');
           return;
         }
         if(event.loading){
@@ -1729,6 +2103,7 @@
               session.source=context.createMediaStreamSource(stream);
               session.source.connect(node);
               node.connect(context.destination);
+              if(!session.commentSink)void watchOutput(session);
             }
           }catch{
             close('Microphone connection failed · Use text');
@@ -1748,22 +2123,41 @@
                  !pending.target.remote&&sameSteerTarget(pending.target,current))){
               mode(session,current);
             }else fallback(session,'Recipient changed · Dictation');
-          }else display('Listening');
+          }else{
+            display('Listening');
+            session.commentSink?.onState?.('listening');
+          }
         }
         if(session.ready&&!session.preparing&&event.generation===session.generation){
+          if(session.commentSink&&(event.unheard||event.too_long))session.missedWords=true;
+          if(event.text&&session.talk&&callCommand(session,event))return;
           if(session.follow&&event.hearing!==undefined){
             session.follow.hearing=event.hearing;
             pumpReplies(session);
           }
+          else if(event.finished&&session.finishing){session.transcribed=!session.missedWords;close();}
           else if(event.finished)finished(session);
+          else if(event.hearing!==undefined&&dictates(session)){
+            // A late end of hearing only clears the sound it referred to.
+            const index=session.said.indexOf(session.hearing);
+            if(event.hearing===null&&index>=0)session.said.splice(0,index+1);
+            session.hearing=session.said.find(s=>s.mark===event.hearing);
+            if(refused)showRefusal(true);
+          }
           else if(event.too_long)dropHeld(session,'Too long'),display('Listening','Too long. Please repeat in shorter phrases.');
+          else if(event.text&&session.commentSink){
+            if(session.commentSink.canAccept())session.commentSink.insert(event.text);
+            else{showToast('Last words were not added',true);close();}
+          }
           else if(event.text&&session.follow)followText(session,event);
           else if(event.text&&session.talk&&(promptFiles.choosing||event.mark===ASIDE_MARK))keepDraft(session.target?.session,event.text,paneOf(session));
-          else if(event.text)void deliver(session,event.text);
+          else if(event.text)void deliver(session,event.text,event.mark);
         }
       };
       node.port.onmessage=({data})=>{
-        if(!session.ready||ws.readyState!==WebSocket.OPEN||!valid(session))return;
+        if(!session.ready||ws.readyState!==WebSocket.OPEN)return;
+        comeBack(session,data.pcm);
+        if(!valid(session))return;
         // A final summary may arrive after the playback generation has ended.
         if(data.peak!==undefined){
           ws.send('metrics:'+JSON.stringify({
@@ -1794,7 +2188,6 @@
           follow.voiced=new Uint8Array(data.pcm)[0]?follow.voiced+1:0;
           if(follow.voiced>=3)follow.voicedAt=performance.now();
         }
-        if(!session.unsettled&&new Uint8Array(data.pcm)[0]&&++session.sounds>=3)session.unsettled=true;
         speechHeard(session,new Uint8Array(data.pcm)[0]);
         ws.send(data.pcm);
         meter(session,data.level);
@@ -1826,7 +2219,8 @@
 
   play.onclick=event=>{
     event.stopPropagation();
-    if(live?.ready&&!live.talk)setPlayback(live,!live.playback);
+    if(live?.paused||live?.resting)void goOn(live);
+    else if(live?.ready&&!live.talk&&!live.commentSink)setPlayback(live,!live.playback);
   };
   start.onclick=()=>{
     if(live||!setup.hidden){close();return;}
@@ -1835,7 +2229,7 @@
   auto.onclick=event=>{
     event.stopPropagation();
     const session=live;
-    if(!session?.ready)return;
+    if(!session?.ready||session.commentSink)return;
     if(session.target){
       cancelDelivery(session);
       session.target=null;
@@ -1859,7 +2253,7 @@
     if(speaking&&live)interrupt(live);
     else close();
   };
-  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))interrupt(live);};
+  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))live.paused||live.resting?void goOn(live):interrupt(live);};
   window.addEventListener('pointerdown',event=>{
     used=performance.now();
     // A click into the editor gives the draft to the agent now in front.
@@ -1867,7 +2261,7 @@
   },true);
   window.addEventListener('keydown',event=>{
     used=performance.now();
-    if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true]'))return;
+    if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true],.conversation-pdf-region-editor:not([hidden])'))return;
     if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||
        (event.target&&event.target===promptInput&&promptComposing)))return;
     if(bar&&refreshVoiceFold&&setup.hidden&&options.hidden){
@@ -1884,5 +2278,33 @@
       if(!options.hidden)setMenu(false,true);else if(!setup.hidden){if(live?.optionalInstall)close();else el('Cancel').click();}else if(live?.speech||live?.confirming)interrupt(live);else close();
     }
   },true);
+  function notifyCommentVoice(){window.dispatchEvent?.(new Event('orrery:voice-ready'));}
+  function busyReason(){
+    if(!live)return setup.hidden?'':'Voice comments are unavailable while voice setup is open.';
+    if(live.commentSink)return 'Voice input is already active for another comment.';
+    if(live.talk||live.startupTarget)return 'Voice comments are unavailable during a call.';
+    return 'Voice comments are unavailable while dictation is active.';
+  }
+  function startComment(sink){
+    if(!sink||live||!setup.hidden)return false;
+    void begin(false,sink);
+    sink.onState?.('starting');
+    notifyCommentVoice();
+    return true;
+  }
+  function releaseComment(sink,finish=false){
+    const session=live;
+    if(!session||session.commentSink!==sink)return;
+    if(!finish)return close();
+    if(session.finishing)return;
+    session.finishing=true;
+    if(!session.ready||!session.finish||session.ws.readyState!==WebSocket.OPEN)return close();
+    session.node.port.onmessage=null;
+    session.stream.getTracks().forEach(track=>track.stop());
+    session.deadline=setTimeout(()=>{if(live===session)close();},HOLD_MS);
+    session.ws.send('finish');
+  }
+  globalThis.OrreryVoiceInput=Object.freeze({startComment,releaseComment,busyReason});
+  notifyCommentVoice();
   window.addEventListener('pagehide',()=>close());
 })();

@@ -60,6 +60,119 @@ def dictate(cockpit, monkeypatch, program="codex", text="Run the tests"):
     return js, wait, client, say
 
 
+@pytest.mark.parametrize("program", ["claude", "codex", "dsh", "hermes", "antigravity"])
+def test_enter_sends_dictated_text_in_the_editor_and_not_in_the_terminal(cockpit, monkeypatch, program):
+    js, wait, client, say = dictate(cockpit, monkeypatch, program)
+    js(TERMINAL + ".focus()")
+    say()
+    # The text alone does not move the focus.
+    assert js(f"document.activeElement==={TERMINAL}")
+    press(client)
+    assert js("[sent,keys,promptInput.value]") == [[], ["\r"], "Run the tests"]
+    js("keys.length=0;promptInput.focus()")
+    press(client)
+    assert js("[sent,keys]") == [["Run the tests"], []]
+    # A second Enter must not reach the terminal by accident.
+    press(client)
+    assert js("[keys,document.activeElement===promptInput]") == [[], True]
+
+
+@pytest.mark.parametrize("focus", ["voiceClose", "reader"])
+def test_enter_elsewhere_does_not_send_dictated_text(cockpit, monkeypatch, focus):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    if focus == "reader":
+        js("conversationView.open()")
+        wait("document.querySelector('.conversation-panel')?.getClientRects().length>0")
+        js("""(()=>{const panel=document.querySelector('.conversation-panel');
+          window.spot=panel.querySelector('[tabindex],button,a')??panel;spot.focus()})()""")
+        focus = "spot"
+    js(focus + ".focus()")
+    assert js("document.activeElement===" + focus)
+    say()
+    press(client)
+    assert js("[sent,promptInput.value]") == [[], "Run the tests"]
+
+
+def test_enter_stays_with_another_field(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("window.field=document.createElement('input');document.body.append(field);"
+       "field.addEventListener('keydown',e=>{if(e.key==='Enter')keys.push('field')});field.focus()")
+    say()
+    press(client)
+    assert js("[sent,keys,promptInput.value]") == [[], ["field"], "Run the tests"]
+
+
+@pytest.mark.parametrize("act", ["click", "type", "shift-enter"])
+def test_enter_stays_with_a_terminal_used_after_the_text(cockpit, monkeypatch, act):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js(TERMINAL + ".focus()")
+    say()
+    if act == "click":
+        click(client, js, "panes.get(activeId).term.element")
+    elif act == "type":
+        press(client, "ArrowDown")
+    else:
+        press(client, modifiers=8)
+    js("keys.length=0;" + TERMINAL + ".focus()")
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r"]]
+    # More speech does not take Enter from the terminal either.
+    say("and the docs")
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r", "\r"]]
+    js("promptInput.focus()")
+    press(client)
+    assert js("sent.length") == 1
+
+
+def test_enter_stays_with_a_control_that_took_the_focus(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("window.ask=document.createElement('button');ask.onclick=()=>keys.push('ask');document.body.append(ask);voiceClose.focus()")
+    say()
+    js("ask.focus()")
+    press(client)
+    assert js("[sent,keys]") == [[], ["ask"]]
+
+
+def test_enter_is_unchanged_without_dictated_text(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    # Nothing said, then typed text, then text typed after a send.
+    js("promptInput.value='';" + TERMINAL + ".focus()")
+    press(client)
+    js("promptInput.value='typed';" + TERMINAL + ".focus()")
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r", "\r"]]
+    js("promptInput.value=''")
+    say()
+    js("promptInput.focus()")
+    press(client)
+    assert js("[sent.length,document.activeElement===promptInput]") == [1, True]
+    press(client, "x")
+    js(TERMINAL + ".focus();keys.length=0")
+    press(client)
+    assert js("[sent.length,keys]") == [1, ["\r"]]
+
+
+def test_a_conversion_and_a_held_enter_do_not_send(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("voiceClose.focus()")
+    say()
+    js("""for(const [target,more] of [[document.body,{isComposing:true}],[document.body,{keyCode:229}],[document.body,{repeat:true}],
+        [promptInput,{isComposing:true}],[promptInput,{keyCode:229}]])
+      target.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...more}))""")
+    assert js("sent") == []
+
+
+@pytest.mark.parametrize("mode", ["voiceTalk", "voiceClose"])
+def test_enter_is_unchanged_in_converse_and_after_voice_ends(cockpit, monkeypatch, mode):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    say()
+    js(mode + ".click()")
+    js(TERMINAL + ".focus()")
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r"]]
+
+
 def speak(js, sound=1, frames=4):
     """Audio frames as the capture worklet sends them, before any text."""
     js(f"""(()=>{{for(let i=0;i<{frames};i++)
@@ -68,6 +181,33 @@ def speak(js, sound=1, frames=4):
 
 def finish(js):
     js("try{emit({generation:window.generation??0,finished:true})}catch(error){if(error!=='recorded')throw error}")
+
+
+def test_enter_in_the_editor_waits_for_the_words(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("promptInput.focus()")
+    speak(js)
+    press(client)
+    assert js("[sent,keys,voiceStatus.textContent]") == [[], [], "Finishing"]
+    # A second Enter does not send twice.
+    press(client)
+    say()
+    finish(js)
+    assert js("[sent,keys]") == [["Run the tests"], []]
+    # Text that Enter already waited for leaves nothing behind.
+    js("promptInput.value='typed later';" + TERMINAL + ".focus()")
+    press(client)
+    assert js("[sent.length,keys]") == [1, ["\r"]]
+
+
+def test_enter_in_the_editor_without_words_sends_the_typed_text(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("promptInput.value='typed';promptInput.focus()")
+    speak(js)
+    press(client)
+    assert js("[sent,voiceStatus.textContent]") == [[], "Finishing"]
+    finish(js)
+    assert js("[sent,keys]") == [["typed"], []]
 
 
 @pytest.mark.parametrize("pending", [False, True])
@@ -84,6 +224,59 @@ def test_enter_outside_the_editor_does_not_send_dictated_text(cockpit, monkeypat
     if pending:
         say()
     assert js("promptInput.value") == "Run the tests"
+
+
+@pytest.mark.parametrize("act", ["click", "type", "enter"])
+def test_enter_stays_with_a_terminal_used_after_the_speech(cockpit, monkeypatch, act):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js(TERMINAL + ".focus()")
+    if act != "enter":
+        speak(js)
+    if act == "click":
+        click(client, js, "panes.get(activeId).term.element")
+    else:
+        press(client, "Enter" if act == "enter" else "ArrowDown")
+    # The sound of the key or the click is no speech.
+    speak(js)
+    js("keys.length=0;" + TERMINAL + ".focus()")
+    press(client)
+    assert js("[sent,keys,voiceStatus.textContent]") == [[], ["\r"], "Listening"]
+
+
+@pytest.mark.parametrize("sound, frames, later", [(0, 9, 0), (1, 2, 0), (1, 4, 7000)])
+def test_silence_a_short_noise_and_old_speech_leave_enter_alone(cockpit, monkeypatch, sound, frames, later):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js(TERMINAL + ".focus()")
+    speak(js, sound, frames)
+    js(f"const now=performance.now.bind(performance);performance.now=()=>now()+{later}")
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r"]]
+
+
+def test_speech_after_a_pause_makes_enter_in_the_editor_wait(cockpit, monkeypatch):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js(TERMINAL + ".focus()")
+    press(client, "ArrowDown")
+    js("keys.length=0;const now=performance.now.bind(performance);performance.now=()=>now()+1500")
+    speak(js)
+    js("promptInput.focus()")
+    press(client)
+    assert js("[keys,voiceStatus.textContent]") == [[], "Finishing"]
+
+
+@pytest.mark.parametrize("sound, frames", [(0, 9), (1, 2)])
+def test_silence_and_a_short_noise_after_earlier_speech_leave_enter_alone(cockpit, monkeypatch, sound, frames):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    js(TERMINAL + ".focus()")
+    speak(js)
+    say()
+    press(client, "ArrowDown")
+    # The microphone never pauses, so frames also arrive right after the key.
+    speak(js, 0, 1)
+    js("keys.length=0;const now=performance.now.bind(performance);performance.now=()=>now()+1500")
+    speak(js, sound, frames)
+    press(client)
+    assert js("[sent,keys]") == [[], ["\r"]]
 
 
 @pytest.mark.parametrize("terminal", [False, True])
@@ -139,52 +332,14 @@ def test_words_after_the_send_button_stay_with_their_agent(cockpit, monkeypatch)
     assert js("sent") == ["Run the tests", "Update the docs"]
 
 
-def test_words_said_at_two_agents_wait_for_a_click(cockpit, monkeypatch):
+def test_enter_keeps_reader_approval(cockpit, monkeypatch):
     js, wait, client, say = dictate(cockpit, monkeypatch)
+    js("""const box=document.createElement('div');box.className='reader-approval';
+        const approve=document.createElement('button');box.append(approve);document.body.append(box);
+        approve.onclick=()=>keys.push('approve');approve.focus()""")
     say()
-    js("openFixtureAgent('Other');finishAgentAttach('Other',2)")
-    wait("activeSession()==='Other'")
-    speak(js)
-    say("and the docs")
-    for name, pane in (("Other", 2), ("Example", 1)):
-        js(f"openFixtureAgent('{name}');finishAgentAttach('{name}',{pane})")
-        wait(f"activeSession()==='{name}'")
-        js("promptInput.focus()")
-        press(client)
-        finish(js)
-        assert js("[sent,promptInput.value]") == [[], "Run the tests and the docs"]
-    click(client, js, "promptInput")
     press(client)
-    assert js("sent") == ["Run the tests and the docs"]
-
-
-@pytest.mark.parametrize("way", ["back to draft", "history", "model switch"])
-def test_a_message_put_back_does_not_leave_with_the_last_words(cockpit, monkeypatch, way):
-    js, wait, client, say = dictate(cockpit, monkeypatch)
-    if way == "model switch":
-        js("currentAgentNamed=name=>currentAgents.find(agent=>agent.name===name);" + MODEL_SWITCH + ";act('work');pick()")
-        wait("said().includes('Last 32')||said().includes('last 32')")
-        js("type('For the other agent.');sendPrompt();promptRecipients.set(['Other']);0")
-        assert js("[promptInput.value,said().includes('After this reply')]") == ["", True]
-    else:
-        js("""promptInput.value='For the other agent.';pushPromptHistory(promptInput.value);
-          markUnconfirmedSend(promptInput.value,[{name:'Example'}]);promptInput.value='';
-          openFixtureAgent('Other');finishAgentAttach('Other',2)""")
-        wait("activeSession()==='Other'&&!promptUnconfirmed.hidden")
-    js("promptInput.focus()")
-    speak(js)
-    press(client)
-    wait("voiceStatus.textContent==='Finishing'")
-    if way == "history":
-        press(client, "ArrowUp")
-    else:
-        click(client, js, "promptUnconfirmedAgain" if way == "back to draft" else "document.querySelector('.switch-action')")
-    assert js("promptInput.value") == "For the other agent."
-    say()
-    finish(js)
-    assert js("[sent,promptInput.value]") == [[], "For the other agent.Run the tests"]
-    press(client)
-    assert js("sent") == ["For the other agent.Run the tests"]
+    assert js("[sent,keys,promptInput.value]") == [[], ["approve"], "Run the tests"]
 
 
 @pytest.mark.parametrize("intent", ["click", "edit", "recipient", "close-click", "reconnect"])
@@ -228,3 +383,31 @@ def test_sent_dictation_does_not_bind_the_next_draft(cockpit, monkeypatch, histo
         js("promptInput.value='New draft';promptCard.refresh()")
     press(client)
     assert js("sent") == ["Run the tests", "Run the tests" if history else "New draft"]
+
+
+@pytest.mark.parametrize("way", ["back to draft", "history", "model switch"])
+def test_a_message_put_back_does_not_leave_with_the_last_words(cockpit, monkeypatch, way):
+    js, wait, client, say = dictate(cockpit, monkeypatch)
+    if way == "model switch":
+        js("currentAgentNamed=name=>currentAgents.find(agent=>agent.name===name);" + MODEL_SWITCH + ";act('work');pick()")
+        wait("said().includes('Last 32')||said().includes('last 32')")
+        js("type('For the other agent.');sendPrompt();promptRecipients.set(['Other']);0")
+        assert js("[promptInput.value,said().includes('After this reply')]") == ["", True]
+    else:
+        mark = "markUnconfirmedSend(promptInput.value,[{name:'Example'}]);" if way == "back to draft" else ""
+        js("""promptInput.value='For the other agent.';pushPromptHistory(promptInput.value);""" + mark + """promptInput.value='';
+          openFixtureAgent('Other');finishAgentAttach('Other',2)""")
+        wait("activeSession()==='Other'")
+    js("promptInput.focus()")
+    speak(js)
+    press(client)
+    wait("voiceStatus.textContent==='Finishing'")
+    if way == "history":
+        press(client, "ArrowUp")
+    else:
+        click(client, js, "promptUnconfirmedAgain" if way == "back to draft" else "document.querySelector('.switch-action')")
+    assert js("promptInput.value") == "For the other agent."
+    say()
+    finish(js)
+    wait("voiceStatus.textContent==='Listening'")
+    assert js("[sent,promptInput.value]") == [[], "For the other agent.Run the tests"]

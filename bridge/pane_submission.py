@@ -10,7 +10,6 @@ import importlib.util
 import os
 from pathlib import Path
 import re
-import shlex
 import stat
 import sys
 import time
@@ -176,9 +175,8 @@ CODEX_WORKING = re.compile(
     r'(?: · /ps to(?:…| (?:view(?: · /stop to close)?|(?:v(?:i(?:e(?:w)?)?)?)?…)))?)?$')
 # Any label, wherever the row is above the editor: "Working", a reasoning heading,
 # "Reconnecting... 3/5", an MCP server list.
-CODEX_STATUS_ROW = re.compile(
-    r'^[•◦] (?P<label>\S.{0,159}?) \((?:\d+h )?(?:\d+m )?\d+s • esc to interrupt(?:\)(?: · .*)?)?…?$')
-CODEX_DIM_CLOCK = re.compile(r'\x1b\[(?:\d+;)*2m\((?:\d+h )?(?:\d+m )?\d+s • ')
+CODEX_STATUS_ROW = _core.CODEX_STATUS_ROW
+CODEX_DIM_CLOCK = _core.CODEX_DIM_CLOCK
 CODEX_USAGE_WARNING = re.compile(
     r' *⚠ (?:5h|daily|weekly|monthly|annual|(?:secondary )?usage)'
     r'(?: limit: (?:only )?| )(?:100|[1-9]?\d|<1)% left(?: · /status)?')
@@ -295,9 +293,7 @@ def _codex_queued_prompt(above):
     item = '  ↳ '
     hints = ('    ⇧← edit last queued message', '    shift+← edit last queued message')
     rows = [row.rstrip(' ') for row in above]
-    while rows and not rows[-1]:
-        rows.pop()
-    if rows and BORDER.fullmatch(rows[-1]):
+    while rows and (not rows[-1] or BORDER.fullmatch(rows[-1])):
         rows.pop()
     if not rows or rows[-1] not in hints or header not in rows:
         return None
@@ -553,40 +549,10 @@ def needs_wrapped_editor(view, text):
             and CONTROL_BYTES.search(text) is not None and not MULTILINE_CONTROLS.search(text))
 
 
-def _process_columns(*args):
-    import subprocess
-
-    try:
-        result = subprocess.run(['ps', *args], capture_output=True, text=True, errors='replace',
-                                timeout=.5, check=True)
-    except (OSError, subprocess.SubprocessError):
-        return ''
-    return result.stdout
-
-
-def _process_argv(pid):
-    try:
-        if sys.platform == 'linux':
-            with open(f'/proc/{pid}/cmdline', 'rb') as source:
-                data = source.read(16384)
-            return [os.fsdecode(part) for part in data[:-1].split(b'\0')] if data.endswith(b'\0') else []
-        lexer = shlex.shlex(_process_columns('-ww', '-p', str(pid), '-o', 'args='), posix=True)
-    except OSError:
-        return []
-    lexer.whitespace_split = True
-    lexer.commenters = ''
-    # Only the launcher and its entry point identify the pane editor. ps
-    # does not quote arbitrary prompt text at the end of the original argv.
-    prefix = []
-    try:
-        for _ in range(3):
-            value = next(lexer, None)
-            if value is None:
-                break
-            prefix.append(value)
-    except ValueError:
-        pass
-    return prefix
+_process_columns = _core.process_columns
+_process_argv = _core.process_argv
+_image_for_match = _core.image_for_match
+_editor_has_terminal_input = _core.editor_has_terminal_input
 
 
 def _process_executable(pid):
@@ -644,18 +610,6 @@ def _darwin_foreground_editors(root, editor, observer, *, allow_unlinked_agy=Fal
     return matches
 
 
-def _image_for_match(pid, path):
-    # Linux appends this marker to /proc/PID/exe. Don't trust a literal
-    # filename ending in it, or change the raw path used for revalidation.
-    if sys.platform == 'linux' and path.endswith(' (deleted)'):
-        try:
-            if os.stat(f'/proc/{pid}/exe').st_nlink == 0:
-                return path.removesuffix(' (deleted)')
-        except OSError:
-            pass
-    return path
-
-
 def _native_agy(path, comm=''):
     name = Path(path).name.lower()
     return (name in {'agy', 'agy.exe'}
@@ -680,98 +634,22 @@ def _claude_version_path(path, executable):
 
 
 def _editor_process(editor, pid, executable, executable_path=''):
-    if executable in EDITOR_EXECUTABLES[editor]:
-        return True
-    if editor == 'codex' and re.fullmatch(r'codex-(?:aarch64|x86_64)-[\w-]+', executable):
-        return True
-    if editor == 'agy' and sys.platform == 'linux':
-        try:
-            if _image_for_match(pid, os.readlink(f'/proc/{pid}/exe')).endswith('/agy'):
-                return True
-        except OSError:
-            pass
-    node = executable in {'node', 'nodejs', 'mainthread', 'node-mainthread'}
-    python = re.fullmatch(r'python(?:\d+(?:\.\d+)*)?', executable)
-    claude_version = editor == 'claude' and re.fullmatch(r'\d+\.\d+\.\d+', executable)
-    if not (node or claude_version or editor == 'agy' or editor == 'hermes' and python):
-        return False
-    if claude_version:
+    def claude_version_match(target_pid, version):
         # A version-named binary is Claude only when the kernel path proves it
         # came from Claude's own versions directory. argv[0] is not proof:
         # this result decides whether keys go to the pane.
-        image = executable_path or _image_for_match(pid, _process_executable(pid))
-        return _claude_version_path(image, executable)
-    argv = _process_argv(pid)
-    if editor == 'agy':
-        if argv and argv[0].endswith('/agy'):
-            return True
-        if not node:
-            return False
-    if len(argv) < 2:
-        return False
-    script = argv[1]
-    if python:
-        return (argv[1:3] == ['-m', 'hermes_cli.main']
-                or script.endswith(('/bin/hermes', '/hermes_cli/main.py')))
-    return script.endswith({
-        'agy': ('/node_modules/@google/gemini-cli/dist/index.js', '/bin/gemini'),
-        'claude': ('/node_modules/@anthropic-ai/claude-code/cli.js', '/bin/claude'),
-        'codex': ('/node_modules/@openai/codex/bin/codex.js', '/bin/codex'),
-        'dsh': ('/node_modules/@deepseek-ai/dsh/lib/bin.js', '/bin/dsh'),
-        'hermes': (),
-    }[editor])
-
-
-def _editor_has_terminal_input(pid, terminal):
-    if sys.platform != 'linux':
-        return True
-    # A background child of a noninteractive shell can share its group, but
-    # Bash normally redirects that child's stdin away from the pane.
-    try:
-        stdin = os.stat(f'/proc/{pid}/fd/0')
-        tty = os.stat('/dev/' + terminal)
-    except OSError:
-        return False
-    return stat.S_ISCHR(stdin.st_mode) and stdin.st_rdev == tty.st_rdev
+        image = executable_path or _core.image_for_match(target_pid, _process_executable(target_pid))
+        return _claude_version_path(image, version)
+    return _core.editor_process(editor, pid, executable, claude_version_match=claude_version_match)
 
 
 def _foreground_editors(pane_pid, editor, *, terminal=None, native_agy=False):
-    # WSL can report the shell as the foreground group leader even while its
-    # agent is reading. Require that editor in this pane's live foreground group.
-    processes = {}
-    children = {}
-    for line in _process_columns('-axo', 'pid=,ppid=,pgid=,tpgid=,tty=,stat=,comm=').splitlines():
-        parts = line.split(None, 6)
-        if len(parts) != 7:
-            continue
-        try:
-            pid, parent, group, foreground = map(int, parts[:4])
-        except ValueError:
-            continue
-        tty, state, command = parts[4:]
-        processes[pid] = (group, foreground, tty, state, Path(command).name.lower())
-        children.setdefault(parent, []).append(pid)
-    if pane_pid not in processes:
-        return
-    _, foreground, tty, _, _ = processes[pane_pid]
-    if foreground <= 0 or tty == '?' or (terminal is not None and tty != terminal):
-        return
-    pending = children.get(pane_pid, [])[:]
-    seen = {pane_pid}
-    while pending:
-        pid = pending.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        pending.extend(children.get(pid, ()))
-        group, active, child_tty, state, executable = processes[pid]
-        if group != foreground or active != foreground or child_tty != tty or state[0] in 'TtXZ':
-            continue
+    for pid, tty, executable in _core.foreground_group_candidates(pane_pid, terminal=terminal):
         # Steer requires native Antigravity. Classify each candidate using
         # proc_pidpath on macOS or /proc/<pid>/exe on Linux and WSL.
-        is_editor = (_native_agy(_image_for_match(pid, _process_executable(pid)), executable) if native_agy else
+        is_editor = (_native_agy(_core.image_for_match(pid, _process_executable(pid)), executable) if native_agy else
                      _editor_process(editor, pid, executable))
-        if is_editor and _editor_has_terminal_input(pid, tty):
+        if is_editor and _core.editor_has_terminal_input(pid, tty):
             yield pid
 
 
@@ -815,7 +693,7 @@ def wrapped_claude_foreground(identity):
         return None
     if (not stat.S_ISCHR(tty.st_mode) or shell['tty'] != child['tty']
             or shell['tty'] != (tty.st_rdev & 0xffffffff)
-            or not _editor_has_terminal_input(child_pid, pane_tty.removeprefix('/dev/'))):
+            or not _core.editor_has_terminal_input(child_pid, pane_tty.removeprefix('/dev/'))):
         return None
 
     parent = child['ppid']
@@ -832,17 +710,8 @@ def wrapped_claude_foreground(identity):
 
 
 def _agy_running(above, tail, *, menu):
-    if any(AGY_SPINNER.fullmatch(row.strip()) for row in above[-3:]):
-        return True
-    if menu:
-        return False
-    if any(row.startswith(('esc to cancel', CLAUDE_QUEUE_HINT)) and
-           (AGY_MODE.match(row) or AGY_MODE_ONLY.fullmatch(row)) for row in tail[1:]):
-        return True
-    # While a tool is running, Antigravity can show its activity between
-    # two rules below the editor instead of the spinner or cancel hint.
-    return (len(tail) >= 4 and BORDER.fullmatch(tail[2]) is not None
-            and AGY_TOOL_RUNNING.fullmatch(tail[1]) is not None)
+    return (_core.agy_running(above, tail, menu=menu)
+            or not menu and any(row.startswith(CLAUDE_QUEUE_HINT) and AGY_MODE.match(row) for row in tail[1:]))
 
 
 def _agy_queued_spinner(plain, start):
@@ -1046,164 +915,14 @@ def _frame(fields, lines, pane, *, steer=False, pane_width=0, agy_completion=Fal
     return parser.parse(fields, lines, pane)
 
 
-# Antigravity's composer can hide even a modest paste after visual wrapping.
-# Verify every visible row in overlapping, cursor-only pages, never just a
-# suffix. Only the host's locked, acknowledged paste path may use this proof.
-AGY_DRAFT_MAX_ROWS = 160
-
-
-AGY_DRAFT_MAX_PAGES = 24
-
-
-_AGY_BOTTOM_SCROLL = re.compile(
-    rf'(?:{SGR.pattern}|[ \t])*\x1b\[90m↓ ([1-9]\d*) more lines?(?:{SGR.pattern})*[ \t]*')
-
-
-@dataclass(frozen=True)
-class AgyDraftPage:
-    above: int
-    below: int
-    rows: tuple[str, ...]
-    cursor: int
-    column: int
-    end_column: int
-
-    @property
-    def total(self):
-        return self.above + len(self.rows) + self.below
-
-    @property
-    def at_end(self):
-        return (not self.below and self.cursor == self.total - 1
-                and self.column == self.end_column)
-
-
-def agy_draft_page(view, lines):
-    """Read the entire framed native viewport, including rows below its caret.
-
-    The ordinary Frame parser deliberately stops at the caret. This stricter
-    parser is for cursor navigation only: require a live generation, a plain
-    idle Antigravity footer, both rules, and native styled scroll indicators.
-    """
-    if (view is None or not view.has_output_generation or view.bracketed is not True
-            or view.waiting or view.selected or view.redrawing or view.mcp_preparing
-            or view.running or view.bash_mode or view.slash_view or not lines):
-        return None
-    state = view.key_state.split(':')
-    if len(state) != 13 or state[10:12] != ['0', '0']:
-        return None
-    caret, column, width, height = map(int, state[6:10])
-    if len(lines) != height or not (0 <= caret < height and 0 <= column <= width):
-        return None
-    styled = [OSC8.sub('', row) for row in lines]
-    plain = [SGR.sub('', row) for row in styled]
-    end = next((i for i in range(height-1, -1, -1) if plain[i].strip()), -1)
-    if end < 3 or not AGY_MODE.match(plain[end].strip()) or plain[end].strip().startswith('esc to cancel'):
-        return None
-    bottom = end - 1
-    if not BORDER.fullmatch(plain[bottom].strip()):
-        return None
-    # Search from the bottom; a border inside the pasted content is ambiguous.
-    top = next((i for i in range(bottom-1, -1, -1)
-                if BORDER.fullmatch(plain[i].strip())), -1)
-    if top < 0 or plain[top].strip() != plain[bottom].strip() or not top < caret < bottom:
-        return None
-    from question_screen import question_candidate
-    chrome = [*plain[max(0, top-7):top], *plain[bottom:]]
-    if (question_candidate('\n'.join(chrome)) or _agy_running(chrome[:-2], chrome[-2:], menu=False)
-            or any(PASTING.match(row) for row in chrome)):
-        return None
-    first = top + 1
-    prompt = re.fullmatch(r'> ?(.*)', plain[first])
-    if prompt is None or not styled[first].startswith('\x1b[94m>'):
-        return None
-    above = below = 0
-    if AGY_SCROLL_MARKER.fullmatch(styled[first].partition('>')[2]):
-        above = int(re.search(r'↑ (\d+) more lines?', plain[first])[1])
-    last = bottom - 1
-    if marker := _AGY_BOTTOM_SCROLL.fullmatch(styled[last]):
-        below = int(marker[1])
-        last -= 1
-    start = first + bool(above)
-    if not start <= caret <= last or last < start:
-        return None
-    rows = []
-    for index in range(start, last+1):
-        row = plain[index]
-        if index == first:
-            rows.append(prompt[1])
-        elif row.startswith('  ') or not row:
-            rows.append(row[2:] if row else '')
-        else:
-            return None
-    page = AgyDraftPage(above, below, tuple(rows), above + caret - start,
-                        column, 2 + _row_width(rows[-1]))
-    if (not rows or page.total > AGY_DRAFT_MAX_ROWS
-            or column < 2 or column > 2 + _row_width(rows[caret-start])):
-        return None
-    return page
-
-
-class AgyDraftProof:
-    """Accumulate all rows with exact overlap; refuse gaps and changed pages."""
-
-    def __init__(self, page, text):
-        self.total = page.total
-        self.expected = text
-        self.rows = {}
-        self.last = None
-        self.initial = page
-
-    def add(self, page):
-        if page.total != self.total:
-            return False
-        shown = dict(enumerate(page.rows, page.above))
-        overlap = self.rows.keys() & shown.keys()
-        if self.rows and (not overlap or any(self.rows[i] != shown[i] for i in overlap)):
-            return False
-        self.rows.update(shown)
-        self.last = page
-        return True
-
-    def complete(self):
-        if len(self.rows) != self.total:
-            return False
-        # Soft wrapping can hide separators at a visual row boundary. Do
-        # not fold whitespace *inside* a visible row, where an edit is
-        # observable. Never reconstruct or rewrite the native draft.
-        remaining = self.expected
-        for index in range(self.total):
-            row = self.rows[index].rstrip()
-            if not remaining.startswith(row):
-                remaining = remaining.lstrip()
-                if not remaining.startswith(row):
-                    return False
-            remaining = remaining[len(row):]
-        return not remaining.strip()
-
-    def next_move(self):
-        page = self.last
-        if not page.above:
-            return None
-        # Keep at least two visual rows in common with the preceding page.
-        target = max(0, page.above - max(1, len(page.rows)-3))
-        if target == 0:
-            return 'C-Home', None, 0
-        return 'Up', page.cursor-target, target
-
-
-def _codex_status(pattern, row, line):
-    """Codex draws the elapsed time dim. An answer that quotes such a row does not."""
-    match = pattern.fullmatch(row)
-    return match if match and (CODEX_DIM_CLOCK.search(line)
-                               or '\x1b' not in line and match['label'] in ('Working', 'Compacting context')) else None
+_codex_status = _core.codex_status
 
 
 def _codex_running(rows, lines, *, steer=False):
     # Native queues and a wrapped error can separate the status row from the
     # editor. Steer keeps its stricter, adjacent proof below.
     if not steer:
-        return any(_codex_status(CODEX_STATUS_ROW, row.rstrip(), line) for row, line in zip(rows, lines))
+        return _core.codex_status_running(rows, lines)
     # A proved queue separates the clock from the editor. Direct Steer
     # remains blocked by the queue header in frame_fields.
     if _codex_queued_prompt(rows):
@@ -1350,27 +1069,19 @@ def agy_draft_rows(text, width):
     return rows
 
 
-def agy_scrolled_prompt_candidate(observed, text):
-    """Recognize a possible stopped cockpit paste, not permission to send.
+def _agy_scrolled_prompt(observed, shown, expected, text):
+    """Check a pasted prompt whose first rows Antigravity scrolled out.
 
-    The upstream tail and row-count check recognizes the recorded text's
-    shape. A hidden edit of equal width can still match. The locked host
-    must compare all native pages before sending Enter.
+    The caller saw the editor empty before its paste, or recorded that paste
+    (see operator_paste_digest). The rows shown must end the text, and the
+    rows hidden above must be the rows the rest of the text wraps to.
     """
-    if (observed is None or observed.editor != 'agy' or not observed.scrolled
-            or not observed.draft or observed.waiting or observed.running
-            or observed.selected or observed.redrawing or observed.bash_mode
-            or observed.mcp_preparing or observed.draft_continues
-            or observed.slash_view or not observed.has_output_generation
-            or observed.draft_rows is None or not observed.key_state):
+    if observed.draft_continues or observed.draft_rows is None or not observed.key_state:
         return False
+    # The "> " prompt takes two cells and Antigravity leaves the last column.
     width = int(observed.key_state.split(':')[8]) - 3
-    shown = ''.join(observed.draft.split())
-    expected = ''.join(text.split())
     return (visible_cells(shown) >= 24 and expected.endswith(shown)
             and observed.draft_rows == agy_draft_rows(text, width))
-
-
 
 
 def _matches_paste_summary(view, text):
@@ -1384,8 +1095,8 @@ def _legacy_ready(observed, text, command, *, operator):
 
 
 def _clipped_matches(observed, text, shown, expected, *, operator):
-    # The locked host reads every native page of a scrolled Antigravity draft.
-    return same_notice(observed, text)
+    return same_notice(observed, text) or (
+        operator and observed.editor == 'agy' and _agy_scrolled_prompt(observed, shown, expected, text))
 
 
 def _shell_command_is_exact(observed, text):

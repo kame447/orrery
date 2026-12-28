@@ -67,10 +67,13 @@ class ProviderUsage:
 
     measurement_kind: str = ""  # absent on the existing percentage-window providers
     balance: dict[str, Any] | None = None
+    account_name: str = ""
     plan_type: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         data = asdict(self)
+        if not self.account_name:
+            data.pop("account_name")
         if self.plan_type is None:
             data.pop("plan_type")
         if not self.measurement_kind:
@@ -508,8 +511,17 @@ class UsageCache:
                 return snapshot
             claude_boundary = (snapshot.provider == "claude"
                                and snapshot.reason in _CLAUDE_NO_FALLBACK_REASONS)
-            if (claude_boundary and snapshot.reason in _CLAUDE_HARD_IDENTITY_REASONS
-                    and (snapshot.status != "unavailable" or snapshot.windows)):
+            codex = snapshot.provider == "codex" or snapshot.provider.startswith("codex:")
+            # Named readings have already passed Telemetry's login-bound fallback.
+            # A transport failure, by contrast, arrives via last() with its windows.
+            unverified = codex and snapshot.reason in {"login_changed", "refresh_in_progress"}
+            codex_boundary = unverified or bool(codex and snapshot.account_name) or snapshot.provider.startswith("codex:")
+            # A Telemetry that gives no account name has no login-bound fallback either.
+            named = is_named_codex_provider(snapshot.provider) and not snapshot.account_name
+            if named and snapshot.reason in _NAMED_CODEX_FALLBACK_REASONS:
+                codex_boundary = False
+            if (unverified or (claude_boundary and snapshot.reason in _CLAUDE_HARD_IDENTITY_REASONS)) and (
+                    snapshot.status != "unavailable" or snapshot.windows):
                 snapshot = replace(snapshot, status="unavailable", windows=())
             if snapshot.retry_after_seconds > 0:
                 self.blocked_until[snapshot.provider] = now + snapshot.retry_after_seconds
@@ -518,10 +530,7 @@ class UsageCache:
                                      and bool(snapshot.windows)
                                      and all(w.value_status is not None for w in snapshot.windows))
             if (snapshot.measurement_kind != "balance" and snapshot.status != "ok"
-                    and not claude_boundary
-                    and (not is_named_codex_provider(snapshot.provider)
-                         or snapshot.reason in _NAMED_CODEX_FALLBACK_REASONS)
-                    and not authoritative_catalog
+                    and not claude_boundary and not codex_boundary and not authoritative_catalog
                     and previous and previous.snapshot.status in ("ok", "stale")):
                 before = previous.snapshot
                 observed = snapshot.observed_at
@@ -537,8 +546,7 @@ class UsageCache:
             expires_at = now + self.ttl_seconds
             # A named account's kept window becomes unknown at its reset even
             # while Telemetry does not answer.
-            normalized = _expire_windows(snapshot, now, from_telemetry=(
-                telemetry_checked_at is not None or is_named_codex_provider(snapshot.provider)))
+            normalized = _expire_windows(snapshot, now, from_telemetry=telemetry_checked_at is not None or named)
             if telemetry_checked_at is not None and normalized is not snapshot:
                 # Telemetry reports its cache check in whole seconds. Wait
                 # through that second and bound retries if its answer stays old.
@@ -583,8 +591,8 @@ def windows_from_quota_buckets(buckets: Any, *, provider: str = "") -> tuple[Usa
         # The dashboard names an extra limit "<limit> · <window>"; the ordinary
         # one carries the provider's own name.
         limit, _, tail = label.partition(" · ")
-        base_provider = "codex" if is_named_codex_provider(provider) else provider
-        extra = bool(tail) and limit.strip().lower() != str(bucket.get("provider", base_provider) or "").lower()
+        family = "codex" if provider.startswith("codex:") else str(bucket.get("provider", provider) or "").lower()
+        extra = bool(tail) and limit.strip().lower() != family
         windows.append(UsageWindow(
             identity,
             (tail or label).strip(),
@@ -614,11 +622,13 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
                              observed if isinstance(observed, int) else None,
                              reason="" if ok else str(entry.get("reason") or "balance_invalid_response"),
                              measurement_kind="balance", balance=balance)
+    windows = windows_from_quota_buckets(entry.get("buckets"), provider=provider)
+    account = entry.get("account_name") if provider == "codex" or provider.startswith("codex:") else ""
+    account = account if isinstance(account, str) else ""
     plan_type = entry.get("plan_type")
     if not ((provider == "codex" or is_named_codex_provider(provider))
             and isinstance(plan_type, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", plan_type)):
         plan_type = None
-    windows = windows_from_quota_buckets(entry.get("buckets"), provider=provider)
     status = str(entry.get("status") or "unavailable")
     observed_at = entry.get("observed_at")
     reason = str(entry.get("reason") or "")
@@ -627,12 +637,13 @@ def provider_from_quota_payload(entry: Mapping[str, Any]) -> ProviderUsage:
     if not windows:
         return ProviderUsage(provider, "unavailable",
                              observed_at if isinstance(observed_at, int) else None,
-                             reason=reason or "no_windows_returned", plan_type=plan_type)
+                             reason=reason or "no_windows_returned", account_name=account, plan_type=plan_type)
     return ProviderUsage(
         provider,
         "ok" if status in {"ok", "degraded"} else status,
         observed_at if isinstance(observed_at, int) else None,
         windows,
         reason=reason,
+        account_name=account,
         plan_type=plan_type,
     )

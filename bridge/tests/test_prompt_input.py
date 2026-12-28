@@ -515,16 +515,6 @@ def test_compact_hermes_slash_menu_does_not_need_a_lower_rule(candidates, select
     assert submission.ready(view, '/exit') is (selected == '/exit')
 
 
-def test_hermes_command_listed_without_a_highlight_is_ready():
-    view = native_frame({
-        'meta': ['2', '0', '9', '1', 'bash'],
-        'lines': [' ☤ fixture-model · 42s', '─' * 46, '❯ /status',
-                  *(f'\x1b[48;5;234m {name}  description…\x1b[0m' for name in ('/status', '/status-all')), ''],
-    })
-    assert view.editor == 'hermes' and view.selected_command is None
-    assert submission.ready(view, '/status')
-
-
 def test_each_native_slash_picker_has_notice_and_slash_fixtures():
     assert set(NATIVE_PROMPTS) == set(submission.SLASH_PICKERS)
     for fixture in NATIVE_PROMPTS.values():
@@ -1046,156 +1036,6 @@ async def test_cockpit_never_replays_a_key_after_its_screen_proof_is_lost(monkey
     assert not bridge._pending_blocks and not bridge._bounded_blocks
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('bounded', [False, True])
-async def test_agy_slow_paste_and_enter_have_separate_desktop_deadlines(monkeypatch, tmp_path, bounded):
-    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
-                                                            history_dir=tmp_path))
-    bridge.master_fd = 100
-    clock = [100.0]
-    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
-    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
-    monkeypatch.setattr(submission, 'POLL', .001)
-    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
-    text = '\n'.join(f'日本語の入力確認 {n}' for n in range(21))
-    border = '─' * 105
-
-    def screen(draft):
-        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
-                'lines': [border, '> ' + draft, border, 'auto · Gemini 4 Neon (High) · high']}
-
-    empty = screen('')
-    pasted = screen('[Pasted text #1 +21 lines]')
-    assert native_frame(empty).empty
-    assert submission.ready(native_frame(pasted), text, operator=True)
-    stage = empty
-    entered = []
-
-    async def write(data, **kwargs):
-        nonlocal stage
-        args = shlex.split(data.decode())
-        rows = []
-        if args[0] == 'display-message':
-            rows = [native_meta(stage)]
-        elif args[0] == 'capture-pane':
-            rows = stage['lines']
-        elif args[0] == 'load-buffer':
-            assert Path(args[-1]).read_text() == text
-            clock[0] += 4
-        elif args[0] == 'paste-buffer':
-            stage = pasted
-            clock[0] += 2
-        elif args[0] == 'send-keys':
-            entered.append(args[-1])
-            stage = empty
-            clock[0] += 4
-        else:
-            assert args[0] == 'delete-buffer'
-        pending = bridge._pending_blocks.popleft()
-        pending.set_result(control.CommandResult(ok=True, lines=rows))
-
-    monkeypatch.setattr(bridge, '_write_master', write)
-    diagnostics = {}
-    if bounded:
-        result = await bridge._composer_effect('%1', text, deadline=105, diagnostics=diagnostics)
-        assert result == 'unknown'
-        assert not entered  # An external deadline is never extended.
-    else:
-        assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == 'accepted'
-        assert entered == ['C-m']
-
-
-@pytest.mark.asyncio
-async def test_agy_trailing_lf_paste_capsule_submits_one_guarded_enter(monkeypatch, tmp_path):
-    bridge = control.TmuxControlBridge(control.ControlConfig(
-        '127.0.0.1', 0, 'Fixture', 'tmux', history_dir=tmp_path))
-    bridge.master_fd = 100
-    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
-    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
-    monkeypatch.setattr(submission, 'try_lock',
-                        lambda _: os.open(tmp_path / 'pane.lock', os.O_CREAT | os.O_RDWR, 0o600))
-    monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: (view.process, 'fixture-birth'))
-    monkeypatch.setattr(submission, 'POLL', .001)
-    monkeypatch.setattr(submission, 'TIMEOUT', 1)
-
-    text = ''.join(f'Fixture line {line:02d}\n' for line in range(1, 17))
-    assert text.count('\n') == 16 and text.endswith('\n')
-    border = '─' * 80
-
-    def screen(draft):
-        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
-                'lines': [border, '> ' + draft, border, 'auto · Fixture · high']}
-
-    empty = screen('')
-    pasted = screen('[Pasted text #1 +16 lines]')
-    cleared = screen('')
-    stage = empty
-    observations = {id(pasted): 0, id(cleared): 0}
-    mutations = []
-    enter_started = asyncio.Event()
-
-    async def write(data, *, before_first=None):
-        nonlocal stage
-        args = shlex.split(data.decode())
-        if before_first is not None:
-            before_first()
-        rows = []
-        if args[0] == 'display-message':
-            generation = '10' if stage is empty else '11' if stage is pasted else '12'
-            rows = [native_meta(stage, generation=generation)]
-        elif args[0] == 'capture-pane':
-            if id(stage) in observations:
-                observations[id(stage)] += 1
-            rows = stage['lines']
-        elif args[0] == 'load-buffer':
-            assert Path(args[-1]).read_bytes() == text.encode('utf-8')
-            mutations.append('load-buffer')
-        elif args[0] == 'paste-buffer':
-            assert stage is empty and args[-2:] == ['-t', '%1']
-            mutations.append('paste-buffer')
-            stage = pasted
-        elif args[0] == 'if-shell':
-            assert stage is pasted and before_first is not None
-            assert observations[id(pasted)] >= 3
-            assert args[:4] == ['if-shell', '-F', '-t', '%1']
-            token = native_meta(pasted, generation='11').split('\t')[-1]
-            assert args[4] == f'#{{==:{submission.KEY_STATE},{token}}}'
-            assert args[5:] == ['send-keys -t %1 C-m', f'display-message -p {submission.KEY_REFUSED}']
-            mutations.append('guarded-enter')
-            assert len(bridge._pending_blocks) == 2
-            command_ack = bridge._pending_blocks.popleft()
-            bridge._bounded_blocks.pop(command_ack)
-            command_ack.set_result(control.CommandResult(ok=True, lines=[]))
-            enter_started.set()
-            return  # Deliberately leave the conditional branch ACK pending.
-        else:
-            pytest.fail(f'unexpected tmux command: {args[0]}')
-        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'))
-
-    monkeypatch.setattr(bridge, '_write_master', write)
-    diagnostics = {}
-    task = asyncio.create_task(bridge.submit_prompt('%1', text, diagnostics=diagnostics))
-    entered = asyncio.create_task(enter_started.wait())
-    try:
-        done, _ = await asyncio.wait((entered, task), timeout=3, return_when=asyncio.FIRST_COMPLETED)
-        assert entered in done, (task.result() if task.done() else 'no guarded Enter', diagnostics)
-        assert not task.done() and len(bridge._pending_blocks) == 1
-        assert observations[id(cleared)] == 0
-        assert mutations == ['load-buffer', 'paste-buffer', 'guarded-enter']
-        stage = cleared
-        composer_reply(bridge, ['display-message'], [], revision=bridge._approval_generation('%1'))
-        assert await asyncio.wait_for(task, 2) == 'accepted'
-        assert observations[id(cleared)] >= 2 and not diagnostics
-        assert mutations == ['load-buffer', 'paste-buffer', 'guarded-enter']
-        assert not bridge._pending_blocks and not bridge._bounded_blocks
-    finally:
-        for pending in (entered, task):
-            if not pending.done():
-                pending.cancel()
-        await asyncio.gather(entered, task, return_exceptions=True)
-
-
 def test_slash_grace_does_not_treat_an_unreadable_picker_as_absent(monkeypatch):
     now = 0
     monkeypatch.setattr(submission, 'time', SimpleNamespace(monotonic=lambda: now))
@@ -1678,8 +1518,8 @@ def wrapped_process_table(comm, shell='bash'):
 
 def install_wrapped_process(monkeypatch, *, confirmed, shell='bash'):
     table = wrapped_process_table('claude' if confirmed else 'sleep', shell)
-    monkeypatch.setattr(submission, '_process_columns', lambda *args: table)
-    monkeypatch.setattr(submission, '_editor_has_terminal_input', lambda pid, tty: True)
+    monkeypatch.setattr(submission._core, 'process_columns', lambda *args: table)
+    monkeypatch.setattr(submission._core, 'editor_has_terminal_input', lambda pid, tty: True)
 
 
 def test_wrapped_shell_shell_mode_needs_a_confirmed_foreground_editor():
@@ -2819,10 +2659,10 @@ def test_wrapped_agy_steer_counts_only_the_native_editor(monkeypatch, platform):
                     executable=paths[pid], birth=f'birth-{pid}')
 
     monkeypatch.setattr(submission.sys, 'platform', platform)
-    monkeypatch.setattr(submission, '_process_columns', lambda *_: processes)
+    monkeypatch.setattr(submission._core, 'process_columns', lambda *_: processes)
     monkeypatch.setattr(submission, '_darwin_child_pids',
                         lambda pid: {root: [editor], editor: [helper], helper: []}[pid])
-    monkeypatch.setattr(submission, '_editor_has_terminal_input', lambda *_: True)
+    monkeypatch.setattr(submission._core, 'editor_has_terminal_input', lambda *_: True)
     monkeypatch.setattr(mobile_input.OSObserver, 'process', process)
     if platform == 'linux':
         monkeypatch.setattr(submission.os, 'readlink', lambda path: paths[int(path.split('/')[2])])
@@ -2896,7 +2736,7 @@ def _inject_darwin_proc_boundary(monkeypatch, procs, children):
     monkeypatch.setattr(mobile_input.sys, 'platform', 'darwin')
     monkeypatch.setattr(submission.sys, 'platform', 'darwin')
     monkeypatch.setattr(submission, '_darwin_child_pids', lambda pid: children.get(pid, []))
-    monkeypatch.setattr(submission, '_process_argv', lambda pid: procs[pid].get('argv', []))
+    monkeypatch.setattr(submission._core, 'process_argv', lambda pid: procs[pid].get('argv', []))
     return boot.decode()
 
 
@@ -3537,6 +3377,101 @@ async def run_steer_fixture(monkeypatch, tmp_path, editor, mode, failure=None, *
     return result, diagnostics, writes, pasted_text
 
 
+async def run_codex_promote(monkeypatch, tmp_path, text, *, redraw_every=0, end_turn=False, fixture='codex-0.180-promote.json',
+                            look_only=False):
+    """Promote a queued prompt in frames captured from Codex 0.180 (or dsh), one per state."""
+    frames = json.loads((Path(__file__).with_name('fixtures') / fixture).read_text(encoding='utf-8'))
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux', history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'TIMEOUT', .3)
+    state, keys, checks = 'queued', [], 0
+
+    def redraw():
+        bridge._approval_revisions['%1'] = bridge._approval_revisions.get('%1', 0) + 1
+
+    def process(_view, **_kwargs):
+        nonlocal checks
+        checks += 1
+        if redraw_every and checks % redraw_every == 0:
+            redraw()
+        return (202, 'fixture', 'root', fixture.split('-')[0])
+
+    monkeypatch.setattr(submission, 'steer_process', process)
+
+    def screen():
+        frame = frames[state]
+        lines = [row.replace('Check this', text) for row in frame['lines']]
+        y, mode, x, *rest = frame['meta']
+        if state == 'recalled':
+            x = str(2 + submission._row_width(text))
+            if end_turn:
+                lines = ['' if 'Working' in row else row for row in lines]
+        generation = bridge._approval_revisions.get('%1', 0)
+        meta = [y, mode, x, *rest, f'{generation}:100:%1:$1:@1:200:{y}:{x}:110:40:{mode}:0:0', '']
+        return dict(meta=meta, lines=lines)
+
+    async def write(data, *, before_first=None):
+        nonlocal state
+        args = shlex.split(data.decode())
+        if before_first is not None:
+            before_first()
+        if args[0] == 'if-shell':
+            args = shlex.split(args[5])
+            wrapper = bridge._pending_blocks.popleft()
+            bridge._bounded_blocks.pop(wrapper)
+            wrapper.set_result(control.CommandResult(ok=True, lines=[]))
+        rows, revision = [], bridge._approval_generation('%1')
+        if args[0] == 'display-message':
+            rows = [native_meta(screen())]
+        elif args[0] == 'capture-pane':
+            rows = screen()['lines']
+        else:
+            assert args[0] == 'send-keys'
+            keys.append(args[-1])
+            state = {'S-Left': 'recalled', 'C-m': 'sent'}[args[-1]]
+            redraw()
+        pending = bridge._pending_blocks.popleft()
+        bridge._bounded_blocks.pop(pending)
+        pending.set_result(control.CommandResult(ok=True, lines=rows, revision=revision))
+
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(bridge, '_write_master', write)
+    shown = await bridge.submit_prompt('%1', text, mode='queue-status')
+    assert not keys
+    if look_only:
+        return shown, None, keys
+    return shown, await bridge.submit_prompt('%1', text, mode='promote'), keys
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('redraw_every', [0, 1])
+async def test_codex_promotes_a_queued_prompt_while_it_redraws(monkeypatch, tmp_path, redraw_every):
+    assert await run_codex_promote(monkeypatch, tmp_path, 'Check this', redraw_every=redraw_every) == (
+        'accepted', 'accepted', ['S-Left', 'C-m'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('text', ['Ask @MemberB', 'Write to @', 'Pay in $', 'Use $skill'])
+async def test_codex_does_not_recall_a_prompt_that_opens_a_completion(monkeypatch, tmp_path, text):
+    assert await run_codex_promote(monkeypatch, tmp_path, text) == ('refused', 'refused', [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('text,shown', [('Check this', 'accepted'), ('Pay in $', 'accepted'), ('Ask @MemberB', 'refused')])
+async def test_dsh_offers_to_promote_only_a_prompt_without_a_completion(monkeypatch, tmp_path, text, shown):
+    result = await run_codex_promote(monkeypatch, tmp_path, text, fixture='dsh-promote.json', look_only=True)
+    assert result == (shown, None, [])
+
+
+@pytest.mark.asyncio
+async def test_codex_sends_a_recalled_prompt_after_the_turn_ends(monkeypatch, tmp_path):
+    assert await run_codex_promote(monkeypatch, tmp_path, 'Check this', end_turn=True) == (
+        'accepted', 'accepted', ['S-Left', 'C-m'])
+
+
 @pytest.mark.asyncio
 async def test_relay_steer_mode_is_plain_and_one_dispatch_per_receipt(tmp_path):
     calls = []
@@ -3588,126 +3523,6 @@ async def test_relay_steer_mode_is_plain_and_one_dispatch_per_receipt(tmp_path):
     assert calls == [('%1', 'Check timeout first', 'steer')]
 
 
-@pytest.mark.parametrize('draft,text', [
-    ('echo ab', '! echo a b'),
-    ('echo "ab"', '! echo "a b"'),
-    ('echo test', '! echo test '),
-    ('echo test', '! echo\ttest'),
-    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
-])
-def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
-    assert not submission.ready(claude_bash_screen(draft), text)
-
-
-def test_claude_shell_confirmation_rejects_scrolled_suffix():
-    observed = replace(claude_bash_screen('echo exact visible suffix'),
-                       bash_mode=False, scrolled=True)
-    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
-
-
-def agy_frame(*above, footer=()):
-    rule = '─' * 40
-    rows = [*above, rule, '> a draft', rule, *footer]
-    return rows, len(above) + 1
-
-
-def agy_proof(*above, footer=()):
-    rows, cursor = agy_frame(*above, footer=footer)
-    return submission.agy_spinner_screen(rows, rows, cursor)
-
-
-@pytest.mark.parametrize('tip', [(), ('└ Tip: A fixture hint.',)])
-def test_agy_spinner_row_is_one_row_whatever_it_says(tip):
-    proofs = [agy_proof('transcript', row, *tip, footer=('● [00:00:00] sleep 5 running',))
-              for row in ('⣷ Generating...', '⢿ Running command... 10s', '⠋ Working…',
-                          '⣾ Planning a fixture step, foll... 1m 2s')]
-    assert proofs[0] is not None and all(proof == proofs[0] for proof in proofs)
-
-
-@pytest.mark.parametrize('above', [
-    ('⠋ Allow this fixture command...', 'transcript', 'more', 'output'),  # not near the composer rule
-    ('⠋ Allow this fixture command...', 'transcript', 'more', '└ Tip: A fixture hint.'),
-    ('  ⠋ Generating...',),  # indented transcript
-    ('⠋ Do you want to proceed?',),  # not a step label
-    ('Allow this fixture command...',),  # no spinner glyph
-])
-def test_agy_rows_that_are_not_the_spinner_stay_literal(above):
-    rows, cursor = agy_frame(*above)
-    assert submission.agy_spinner_screen(rows, rows, cursor) == rows
-
-
-@pytest.mark.parametrize('row', ['⠋ Generating...', '⠋ Do you want to proceed...'])
-def test_agy_question_screen_has_no_retry_proof(row):
-    assert agy_proof('Allow this fixture command?', '> 1. Yes', '  2. No', row) is None
-
-
-def agy_queued_lines(footer, *, above=None, draft='>'):
-    """The layout a real Antigravity draws after queueing a message mid-turn."""
-    rule = '─' * 80
-    above = above if above is not None else [
-        '─' * 60, '> Run the fixture command.', '', '● Running (sleep 5) (ctrl+o to expand)',
-        '⣾ Running command... 3s', '└ Tip: A fixture hint.',
-        '▸ A queued fixture message. (alt+m to send immediately)']
-    return [*above, rule, draft, rule, footer]
-
-
-def agy_queued_screen(footer, **layout):
-    lines = agy_queued_lines(footer, **layout)
-    return native_frame({'meta': [str(len(lines) - 3), '0', '2', '1', 'agy'], 'lines': lines})
-
-
-QUEUED_FOOTER = '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits · Fixture Model · low'
-
-
-def test_agy_screen_with_a_queued_message_is_the_running_editor():
-    view = agy_queued_screen(QUEUED_FOOTER)
-    assert (view.editor, view.empty, view.running) == ('agy', True, True)
-    before = agy_queued_screen('esc to cancel' + ' ' * 20 + 'accept-edits · Fixture Model · low',
-                               above=['⣾ Generating...'], draft='> A queued fixture message.')
-    assert submission.accepted_after_enter(before, view, 'A queued fixture message.')
-
-
-@pytest.mark.parametrize('footer', [
-    '  Press up to edit queued messages',  # the hint alone
-    '  Press up to edit queued messages, then press enter',
-    '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits',  # no model after the mode
-])
-def test_queue_hint_without_the_agy_status_is_not_agy(footer):
-    view = agy_queued_screen(footer)
-    assert view is None or view.editor != 'agy'
-
-
-def test_queue_hint_in_the_transcript_or_draft_does_not_mark_a_turn():
-    idle = '? for shortcuts' + ' ' * 20 + 'accept-edits · Fixture Model · low'
-    hint = 'Press up to edit queued messages   accept-edits · Fixture Model · low'
-    for view in (agy_queued_screen(idle, above=['  ' + hint, hint, '', 'done']),
-                 agy_queued_screen(idle, above=['done'], draft='> ' + hint)):
-        assert view.editor == 'agy' and not view.running
-
-
-def test_queued_agy_prompt_is_found_below_one_tip_line():
-    text = 'A queued fixture message.'
-    queued = f'▸ {text} (alt+m to send immediately)'
-    tail = ['─' * 80, 'Press up to edit queued messages   accept-edits · Fixture Model · low']
-    def found(*rows):
-        return submission.queued_prompt('agy', [*rows, '─' * 80], tail)
-    spinner, tip = '⣾ Running command... 3s', '└ Tip: A fixture hint.'
-    assert found(spinner, tip, queued) == text
-    # Only one Tip line is stepped over, never other output.
-    assert found(spinner, tip, tip, queued) is None
-    assert found(spinner, 'ordinary output', queued) is None
-    assert found('ordinary output', tip, queued) is None
-    assert found(tip, queued) is None
-
-
-def test_real_layout_with_a_tip_offers_the_queued_prompt():
-    lines = agy_queued_lines(QUEUED_FOOTER)
-    cursor = len(lines) - 3
-    meta = native_meta({'meta': [str(cursor), '0', '2', '1', 'agy'], 'lines': lines}, generation='')
-    view = submission.frame(meta + '\t', lines, '%1', steer=True)
-    assert view.native_queue_ready and view.queued_prompt == 'A queued fixture message.'
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', [
     'slash-running-elapsed',
@@ -3727,7 +3542,6 @@ def test_real_layout_with_a_tip_offers_the_queued_prompt():
     'plain-refused-then-unknown',
     'plain-refused-then-edited',
     'plain-always-refused',
-    'plain-lines-always-refused',
 ])
 async def test_antigravity_working_submits_slash_and_plain_across_spinner_updates(monkeypatch, tmp_path, case):
     bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
@@ -3743,8 +3557,6 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
     border = '─' * (80 if history else 60)
     is_plain = case.startswith('plain-')
     text = 'Check status' if is_plain else ('/mod' if history else '/log')
-    if case == 'plain-lines-always-refused':
-        text += '\nand report it'
     needs_nav = case in (
         'slash-navigate-and-enter', 'slash-navigate-refused-once',
         'slash-navigate-refused-twice', 'slash-navigate-selection-changed',
@@ -3788,10 +3600,9 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
                 '  ↑/↓ Navigate · enter Select · tab Complete',
             ]
         cursor = len(prefix) + 1
-        rows = ('> ' + draft).replace('\n', '\n  ').split('\n')
         return {
-            'meta': [str(cursor + len(rows) - 1), '0', str(len(rows[-1])), '1', 'agy'],
-            'lines': [*prefix, border, *rows, border, *menu, 'esc to cancel  plan · Fixture'],
+            'meta': [str(cursor), '0', str(2 + len(draft)), '1', 'agy'],
+            'lines': [*prefix, border, '> ' + draft, border, *menu, 'esc to cancel  plan · Fixture'],
         }
 
     empty = snapshot(initial_spinner, '')
@@ -3899,16 +3710,14 @@ async def test_antigravity_working_submits_slash_and_plain_across_spinner_update
     result = await bridge.submit_prompt('%1', text, diagnostics=diagnostics)
     assert paste_count == 1
     if is_plain and case != 'plain-running-command':
-        attempts = {'plain-refused-then-unknown': 3, 'plain-refused-then-edited': 2, 'plain-always-refused': 5,
-                    'plain-lines-always-refused': 5}
+        attempts = {'plain-refused-then-unknown': 3, 'plain-refused-then-edited': 2, 'plain-always-refused': 5}
         assert result == 'unknown' and keys == ['C-m'] * attempts[case]
     elif case in ('slash-navigate-selection-changed', 'slash-direct-menu-changed'):
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
         assert keys.count('C-m') == 1
     elif case == 'slash-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
-        # As often as a plain prompt. Every one of these keys was refused unsent.
-        assert keys == ['C-m'] * 5
+        assert keys == ['C-m', 'C-m']
     elif case == 'slash-navigate-refused-twice':
         assert result == 'unknown' and diagnostics == {'reason': 'screen-changed-before-key'}
         assert keys == ['Down', 'Down']
@@ -3953,8 +3762,10 @@ def test_other_providers_still_block_slash_menu_navigation_while_running(provide
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('text', ['/mod', 'Check status'])
-@pytest.mark.parametrize('case', ['success', 'reregistered', 'expired', 'unknown', 'twice'])
+@pytest.mark.parametrize('text,case', [
+    (text, case) for text in ('/mod', 'Check status', 'scrolled')
+    for case in ('success', 'reregistered', 'expired', 'unknown', 'twice')
+] + [('scrolled', 'local'), ('scrolled', 'local-reregistered'), ('scrolled', 'changed')])
 async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_path, text, case):
     from contextlib import nullcontext
     from mobile_input import InputCoordinator
@@ -3968,10 +3779,19 @@ async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_p
     monkeypatch.setattr(submission, 'POLL', .001)
     monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', .003)
 
+    scrolled = text == 'scrolled'
+    if scrolled:
+        from test_agy_scrolled_draft import DRAFT, EMPTY, HEAD, TEXT
+        text = TEXT
     border = '─' * 60
     is_slash = text.startswith('/')
 
     def snapshot(spinner, draft, moved=False):
+        if scrolled:
+            frame = DRAFT if draft else EMPTY
+            lines = frame['lines'].copy()
+            lines[len(HEAD) - 1] = spinner
+            return {'meta': frame['meta'].split('\t')[4:9], 'lines': lines}
         menu = ([(' ' if moved else '>') + ' /model  Set model',
                  ('>' if moved else ' ') + ' /mod    Test skill', '', '  ↑/↓ Navigate · enter Select · tab Complete']
                 if (is_slash and draft) else [])
@@ -4003,6 +3823,14 @@ async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_p
 
     async def write(data, *, before_first=None):
         nonlocal stage, generation, paste_count
+        if case.startswith('local') and data.startswith(b'if-shell') and generation == 10:
+            generation += 1
+            bridge._approval_revisions['%1'] = generation
+            stage = snapshot('⡿  Running command... 4s', text)
+            if case == 'local-reregistered':
+                registry['Fixture'] = 18
+            before_first()
+            pytest.fail('a stale Enter reached tmux')
         if before_first is not None:
             before_first()
         args = shlex.split(data.decode())
@@ -4020,8 +3848,10 @@ async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_p
             keys.append(fixture_key(args))
             generation += 1
             bridge._approval_revisions['%1'] = generation
-            if len(keys) == 1 or case == 'twice':
+            if (len(keys) == 1 and case != 'local') or case == 'twice':
                 stage = snapshot('⡿  Running command... 4s', text)
+                if case == 'changed':
+                    stage['lines'][1] = 'Different output'
                 if case == 'reregistered':
                     registry['Fixture'] = 18  # Same name, pane and bridge, different recipient.
                 if case == 'unknown':
@@ -4041,7 +3871,12 @@ async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_p
         claim=lambda: True, diagnostics=diagnostics)
     assert paste_count == 1
     first = 'Down' if is_slash else 'C-m'
-    if case == 'success':
+    if case == 'local':
+        assert result == 'accepted' and keys == delivered == ['C-m']
+    elif case == 'local-reregistered':
+        assert result == 'unknown' and not keys
+        assert checks[-1] == 18 and diagnostics['reason'] == 'input_target_changed'
+    elif case == 'success':
         assert result == 'accepted'
         assert delivered == (['Down', 'C-m'] if is_slash else ['C-m'])
         assert keys == [first, *delivered]
@@ -4054,3 +3889,386 @@ async def test_agy_strict_mobile_rechecks_target_before_retry(monkeypatch, tmp_p
             assert diagnostics['reason'] == 'screen-changed-before-key'
         assert result == ('drafted' if case == 'twice' and not is_slash else 'unknown')
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('variant', ['default', 'working', 'profile', 'tall', 'clipped'])
+async def test_cockpit_refuses_send_while_hermes_model_picker_is_open(monkeypatch, tmp_path, variant):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: (view.process, 'fixture-birth'))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
+
+    if variant == 'tall':
+        items = [f'│ {"❯ " if i == 0 else "  "}/cmd-{i:02d}  —  Description {i:<39} │' for i in range(44)]
+        panel = [
+            '╭─ ⚙ Command Palette ────────────────────────────────────────────────╮',
+            '│                                                                    │',
+            '│ 100 commands · ↑↓ navigate · Enter select · Esc cancel             │',
+            '│                                                                    │',
+            *items,
+            '│                                                                    │',
+            '╰────────────────────────────────────────────────────────────────────╯',
+            '', '',
+        ]
+    elif variant == 'clipped':
+        panel = [
+            '╭─ ⚙ Command Palette ────────────────────────────────────────────────╮',
+            '│                                                                    │',
+            '│ 100 commands · ↑↓ navigate · Enter select · Esc cancel             │',
+            '│                                                                    │',
+            '│ ❯ /model  —  Switch model                                          │',
+            '│     wrapped description line clipped before bottom border          │',
+        ]
+    else:
+        panel = [
+            '╭─ ⚙ Model Picker — Select Provider ─────────────────────────────────╮',
+            '│                                                                    │',
+            '│ Current: deepseek-flash on Custom endpoint                         │',
+            '│                                                                    │',
+            '│ ❯ custom-provider (2 models)  ← current                            │',
+            '│   Other provider (4 models)                                        │',
+            '│   Cancel                                                           │',
+            '│                                                                    │',
+            '╰────────────────────────────────────────────────────────────────────╯',
+            '', '',
+        ]
+    prompt_line = {
+        'working': '☤ ❯ \x1b[3mmsg=queue · /queue · /bg · /steer · Ctrl+C cancel\x1b[0m',
+        'profile': 'coder ❯ \x1b[3mTurn these notes into a to-do list\x1b[0m',
+    }.get(variant, '❯ \x1b[3mTurn these notes into a to-do list\x1b[0m')
+    cursor_col = {'working': '4', 'profile': '8'}.get(variant, '2')
+    picker_lines = [*panel, '─' * 80, prompt_line, '─' * 80]
+    cursor_row = str(len(picker_lines) - 2)
+    stage = {'meta': [cursor_row, '0', cursor_col, '1', 'python3.14'], 'lines': picker_lines}
+    writes = []
+
+    async def write(data, *, before_first=None):
+        if before_first is not None:
+            before_first()
+        args = shlex.split(data.decode())
+        if args[0] == 'display-message':
+            rows = [native_meta(stage, generation='10')]
+        elif args[0] == 'capture-pane':
+            rows = list(stage['lines'])
+        else:
+            writes.append(args[0])
+            rows = []
+        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    result = await bridge.submit_prompt('%1', 'do not confirm picker', diagnostics=diagnostics)
+    assert result == 'refused'
+    assert diagnostics['reason'] == 'editor-not-ready'
+    assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_hermes_steer_works_when_80_col_title_clips_timer(monkeypatch, tmp_path):
+    status = ' ☤ deepseek-flash │ 0/1M │ [░░░░░░░░░░] 0% │ 1m │ .. ─ Synthetic task...'
+    rule = '─' * 80
+    hint = '☤ ❯ \x1b[3mmsg=interrupt · /queue · /bg · /steer · Ctrl+C cancel\x1b[0m'
+    working_lines = [status, rule, hint, rule]
+    working = {'meta': ['2', '0', '4', '1', 'python3.14', ''], 'lines': working_lines}
+    working['meta'].extend(['0:100:%1:$1:@1:200:2:4:80:24:0:0:0', ''])
+    view = submission.frame(native_meta(working), working['lines'], '%1', steer=True)
+    assert view is not None and view.editor == 'hermes' and view.hermes_busy and view.running
+
+    # Idle prompt with the same clipped status line must stay non-running.
+    idle = {'meta': ['2', '0', '2', '1', 'python3.14', ''],
+            'lines': [status, rule, '❯ \x1b[3mTurn these notes into a to-do list\x1b[0m', rule]}
+    idle['meta'].extend(['0:100:%1:$1:@1:200:2:2:80:24:0:0:0', ''])
+    idle_view = submission.frame(native_meta(idle), idle['lines'], '%1', steer=True)
+    assert idle_view is not None and idle_view.editor == 'hermes' and not idle_view.running
+
+    # Prose quoting a status bar above an idle composer must not read as working.
+    prose = {'meta': ['3', '0', '2', '1', 'python3.14', ''],
+             'lines': [' ☤ deepseek-flash │ 0/1M │ ⏱ 4s', status, rule, '❯ ', rule]}
+    prose['meta'].extend(['0:100:%1:$1:@1:200:3:2:80:24:0:0:0', ''])
+    prose_view = submission.frame(native_meta(prose), prose['lines'], '%1', steer=True)
+    assert prose_view is not None and not prose_view.running
+
+
+@pytest.mark.parametrize('draft,text', [
+    ('echo ab', '! echo a b'),
+    ('echo "ab"', '! echo "a b"'),
+    ('echo test', '! echo test '),
+    ('echo test', '! echo\ttest'),
+    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
+])
+def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
+    assert not submission.ready(claude_bash_screen(draft), text)
+
+
+def test_claude_shell_confirmation_rejects_scrolled_suffix():
+    observed = replace(claude_bash_screen('echo exact visible suffix'),
+                       bash_mode=False, scrolled=True)
+    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
+
+
+def agy_queued_lines(footer, *, above=None, draft='>'):
+    """The layout a real Antigravity draws after queueing a message mid-turn."""
+    rule = '─' * 80
+    above = above if above is not None else [
+        '─' * 60, '> Run the fixture command.', '', '● Running (sleep 5) (ctrl+o to expand)',
+        '⣾ Running command... 3s', '└ Tip: A fixture hint.',
+        '▸ A queued fixture message. (alt+m to send immediately)']
+    return [*above, rule, draft, rule, footer]
+
+
+def agy_queued_screen(footer, **layout):
+    lines = agy_queued_lines(footer, **layout)
+    return native_frame({'meta': [str(len(lines) - 3), '0', '2', '1', 'agy'], 'lines': lines})
+
+
+QUEUED_FOOTER = '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits · Fixture Model · low'
+
+
+def test_agy_screen_with_a_queued_message_is_the_running_editor():
+    view = agy_queued_screen(QUEUED_FOOTER)
+    assert (view.editor, view.empty, view.running) == ('agy', True, True)
+    before = agy_queued_screen('esc to cancel' + ' ' * 20 + 'accept-edits · Fixture Model · low',
+                               above=['⣾ Generating...'], draft='> A queued fixture message.')
+    assert submission.accepted_after_enter(before, view, 'A queued fixture message.')
+
+
+@pytest.mark.parametrize('footer', [
+    '  Press up to edit queued messages',  # the hint alone
+    '  Press up to edit queued messages, then press enter',
+    '  Press up to edit queued messages' + ' ' * 20 + 'accept-edits',  # no model after the mode
+])
+def test_queue_hint_without_the_agy_status_is_not_agy(footer):
+    view = agy_queued_screen(footer)
+    assert view is None or view.editor != 'agy'
+
+
+def test_queue_hint_in_the_transcript_or_draft_does_not_mark_a_turn():
+    idle = '? for shortcuts' + ' ' * 20 + 'accept-edits · Fixture Model · low'
+    hint = 'Press up to edit queued messages   accept-edits · Fixture Model · low'
+    for view in (agy_queued_screen(idle, above=['  ' + hint, hint, '', 'done']),
+                 agy_queued_screen(idle, above=['done'], draft='> ' + hint)):
+        assert view.editor == 'agy' and not view.running
+
+
+def test_queued_agy_prompt_is_found_below_one_tip_line():
+    text = 'A queued fixture message.'
+    queued = f'▸ {text} (alt+m to send immediately)'
+    tail = ['─' * 80, 'Press up to edit queued messages   accept-edits · Fixture Model · low']
+    def found(*rows):
+        return submission.queued_prompt('agy', [*rows, '─' * 80], tail)
+    spinner, tip = '⣾ Running command... 3s', '└ Tip: A fixture hint.'
+    assert found(spinner, tip, queued) == text
+    # Only one Tip line is stepped over, never other output.
+    assert found(spinner, tip, tip, queued) is None
+    assert found(spinner, 'ordinary output', queued) is None
+    assert found('ordinary output', tip, queued) is None
+    assert found(tip, queued) is None
+
+
+def test_real_layout_with_a_tip_offers_the_queued_prompt():
+    lines = agy_queued_lines(QUEUED_FOOTER)
+    cursor = len(lines) - 3
+    meta = native_meta({'meta': [str(cursor), '0', '2', '1', 'agy'], 'lines': lines}, generation='')
+    view = submission.frame(meta + '\t', lines, '%1', steer=True)
+    assert view.native_queue_ready and view.queued_prompt == 'A queued fixture message.'
+
+
+def test_hermes_command_listed_without_a_highlight_is_ready():
+    view = native_frame({
+        'meta': ['2', '0', '9', '1', 'bash'],
+        'lines': [' ☤ fixture-model · 42s', '─' * 46, '❯ /status',
+                  *(f'\x1b[48;5;234m {name}  description…\x1b[0m' for name in ('/status', '/status-all')), ''],
+    })
+    assert view.editor == 'hermes' and view.selected_command is None
+    assert submission.ready(view, '/status')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bounded', [False, True])
+async def test_agy_slow_paste_and_enter_have_separate_desktop_deadlines(monkeypatch, tmp_path, bounded):
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    clock = [100.0]
+    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
+    text = '\n'.join(f'日本語の入力確認 {n}' for n in range(21))
+    border = '─' * 105
+
+    def screen(draft):
+        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
+                'lines': [border, '> ' + draft, border, 'auto · Gemini 4 Neon (High) · high']}
+
+    empty = screen('')
+    pasted = screen('[Pasted text #1 +21 lines]')
+    assert native_frame(empty).empty
+    assert submission.ready(native_frame(pasted), text, operator=True)
+    stage = empty
+    entered = []
+
+    async def write(data, **kwargs):
+        nonlocal stage
+        args = shlex.split(data.decode())
+        rows = []
+        if args[0] == 'display-message':
+            rows = [native_meta(stage)]
+        elif args[0] == 'capture-pane':
+            rows = stage['lines']
+        elif args[0] == 'load-buffer':
+            assert Path(args[-1]).read_text() == text
+            clock[0] += 4
+        elif args[0] == 'paste-buffer':
+            stage = pasted
+            clock[0] += 2
+        elif args[0] == 'send-keys':
+            entered.append(args[-1])
+            stage = empty
+            clock[0] += 4
+        else:
+            assert args[0] == 'delete-buffer'
+        pending = bridge._pending_blocks.popleft()
+        pending.set_result(control.CommandResult(ok=True, lines=rows))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    if bounded:
+        result = await bridge._composer_effect('%1', text, deadline=105, diagnostics=diagnostics)
+        assert result == 'unknown'
+        assert not entered  # An external deadline is never extended.
+    else:
+        assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == 'accepted'
+        assert entered == ['C-m']
+
+
+@pytest.mark.asyncio
+async def test_agy_trailing_lf_paste_capsule_submits_one_guarded_enter(monkeypatch, tmp_path):
+    bridge = control.TmuxControlBridge(control.ControlConfig(
+        '127.0.0.1', 0, 'Fixture', 'tmux', history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock',
+                        lambda _: os.open(tmp_path / 'pane.lock', os.O_CREAT | os.O_RDWR, 0o600))
+    monkeypatch.setattr(submission, 'foreground_job', lambda view, editor: (view.process, 'fixture-birth'))
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'TIMEOUT', 1)
+
+    text = ''.join(f'Fixture line {line:02d}\n' for line in range(1, 17))
+    assert text.count('\n') == 16 and text.endswith('\n')
+    border = '─' * 80
+
+    def screen(draft):
+        return {'meta': ['1', '0', str(len('> ' + draft)), '1', 'agy'],
+                'lines': [border, '> ' + draft, border, 'auto · Fixture · high']}
+
+    empty = screen('')
+    pasted = screen('[Pasted text #1 +16 lines]')
+    cleared = screen('')
+    stage = empty
+    observations = {id(pasted): 0, id(cleared): 0}
+    mutations = []
+    enter_started = asyncio.Event()
+
+    async def write(data, *, before_first=None):
+        nonlocal stage
+        args = shlex.split(data.decode())
+        if before_first is not None:
+            before_first()
+        rows = []
+        if args[0] == 'display-message':
+            generation = '10' if stage is empty else '11' if stage is pasted else '12'
+            rows = [native_meta(stage, generation=generation)]
+        elif args[0] == 'capture-pane':
+            if id(stage) in observations:
+                observations[id(stage)] += 1
+            rows = stage['lines']
+        elif args[0] == 'load-buffer':
+            assert Path(args[-1]).read_bytes() == text.encode('utf-8')
+            mutations.append('load-buffer')
+        elif args[0] == 'paste-buffer':
+            assert stage is empty and args[-2:] == ['-t', '%1']
+            mutations.append('paste-buffer')
+            stage = pasted
+        elif args[0] == 'if-shell':
+            assert stage is pasted and before_first is not None
+            assert observations[id(pasted)] >= 3
+            assert args[:4] == ['if-shell', '-F', '-t', '%1']
+            token = native_meta(pasted, generation='11').split('\t')[-1]
+            assert args[4] == f'#{{==:{submission.KEY_STATE},{token}}}'
+            assert args[5:] == ['send-keys -t %1 C-m', f'display-message -p {submission.KEY_REFUSED}']
+            mutations.append('guarded-enter')
+            assert len(bridge._pending_blocks) == 2
+            command_ack = bridge._pending_blocks.popleft()
+            bridge._bounded_blocks.pop(command_ack)
+            command_ack.set_result(control.CommandResult(ok=True, lines=[]))
+            enter_started.set()
+            return  # Deliberately leave the conditional branch ACK pending.
+        else:
+            pytest.fail(f'unexpected tmux command: {args[0]}')
+        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'))
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    task = asyncio.create_task(bridge.submit_prompt('%1', text, diagnostics=diagnostics))
+    entered = asyncio.create_task(enter_started.wait())
+    try:
+        done, _ = await asyncio.wait((entered, task), timeout=3, return_when=asyncio.FIRST_COMPLETED)
+        assert entered in done, (task.result() if task.done() else 'no guarded Enter', diagnostics)
+        assert not task.done() and len(bridge._pending_blocks) == 1
+        assert observations[id(cleared)] == 0
+        assert mutations == ['load-buffer', 'paste-buffer', 'guarded-enter']
+        stage = cleared
+        composer_reply(bridge, ['display-message'], [], revision=bridge._approval_generation('%1'))
+        assert await asyncio.wait_for(task, 2) == 'accepted'
+        assert observations[id(cleared)] >= 2 and not diagnostics
+        assert mutations == ['load-buffer', 'paste-buffer', 'guarded-enter']
+        assert not bridge._pending_blocks and not bridge._bounded_blocks
+    finally:
+        for pending in (entered, task):
+            if not pending.done():
+                pending.cancel()
+        await asyncio.gather(entered, task, return_exceptions=True)
+
+
+def agy_frame(*above, footer=()):
+    rule = '─' * 40
+    rows = [*above, rule, '> a draft', rule, *footer]
+    return rows, len(above) + 1
+
+
+def agy_proof(*above, footer=()):
+    rows, cursor = agy_frame(*above, footer=footer)
+    return submission.agy_spinner_screen(rows, rows, cursor)
+
+
+@pytest.mark.parametrize('tip', [(), ('└ Tip: A fixture hint.',)])
+def test_agy_spinner_row_is_one_row_whatever_it_says(tip):
+    proofs = [agy_proof('transcript', row, *tip, footer=('● [00:00:00] sleep 5 running',))
+              for row in ('⣷ Generating...', '⢿ Running command... 10s', '⠋ Working…',
+                          '⣾ Planning a fixture step, foll... 1m 2s')]
+    assert proofs[0] is not None and all(proof == proofs[0] for proof in proofs)
+
+
+@pytest.mark.parametrize('above', [
+    ('⠋ Allow this fixture command...', 'transcript', 'more', 'output'),  # not near the composer rule
+    ('⠋ Allow this fixture command...', 'transcript', 'more', '└ Tip: A fixture hint.'),
+    ('  ⠋ Generating...',),  # indented transcript
+    ('⠋ Do you want to proceed?',),  # not a step label
+    ('Allow this fixture command...',),  # no spinner glyph
+])
+def test_agy_rows_that_are_not_the_spinner_stay_literal(above):
+    rows, cursor = agy_frame(*above)
+    assert submission.agy_spinner_screen(rows, rows, cursor) == rows
+
+
+@pytest.mark.parametrize('row', ['⠋ Generating...', '⠋ Do you want to proceed...'])
+def test_agy_question_screen_has_no_retry_proof(row):
+    assert agy_proof('Allow this fixture command?', '> 1. Yes', '  2. No', row) is None

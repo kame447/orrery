@@ -830,7 +830,7 @@ def test_cleanup_does_not_signal_a_reused_guard_group(monkeypatch, tmp_path, ret
         raise ChildProcessError
 
     monkeypatch.setattr(os, 'killpg', killpg)
-    monkeypatch.setattr(TmuxControlBridge, '_guard_exited', staticmethod(guard_exited))
+    monkeypatch.setattr(TmuxControlBridge, '_guard_exited', staticmethod(guard_exited), raising=False)
     observations = iter((True, None))
     monkeypatch.setattr(TmuxControlBridge, '_group_has_live_members',
                         staticmethod(lambda pgid: next(observations, None)))
@@ -864,7 +864,7 @@ def test_guard_group_cleanup_signals_before_reaping_the_leader(monkeypatch, tmp_
             raise ProcessLookupError
 
     bridge.process = Guard()
-    monkeypatch.setattr(TmuxControlBridge, '_guard_exited', staticmethod(guard_exited))
+    monkeypatch.setattr(TmuxControlBridge, '_guard_exited', staticmethod(guard_exited), raising=False)
     monkeypatch.setattr(os, 'killpg', killpg)
     asyncio.run(bridge.stop())
     assert events == [signal.SIGTERM, signal.SIGKILL, 'reap', 0]

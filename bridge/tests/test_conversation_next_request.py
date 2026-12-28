@@ -224,7 +224,6 @@ def test_the_network_frames_operations_stop_holds_and_end_with_its_document(cock
     js, wait, client = prepare(cockpit, 'claude')
     holding(js, wait)
     client.call('Fetch.enable', patterns=[{'urlPattern': '*/api/jump*'}])   # the action never answers
-    # The frame drops anything but an HTML document, so both targets are pages.
     try:
         js("networkFrame.src='/tour.html?fixture=1';0")
         wait("networkFrame.contentWindow.location.pathname==='/tour.html'&&networkFrame.contentWindow.location.search==='?fixture=1'&&networkFrame.contentWindow.__orreryHoldsYield===true")

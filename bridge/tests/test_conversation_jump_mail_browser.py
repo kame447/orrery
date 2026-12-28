@@ -8,8 +8,7 @@ from test_conversation_mail import native,NOTICE,ARGS
 
 
 def configure(js,wait,enable,text,terminal,*,alternate=False):
-    stable_roster(js);js("localStorage.setItem('oc-term-default-view','terminal')")
-    enable(count=1)
+    stable_roster(js);enable(count=1)
     js('conversationView.close();window.jumpFixtureText='+json.dumps(text)+';')
     js("""OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'jump-event',kind:'text',role:'assistant',text:jumpFixtureText}],after:'fixture:1',has_older:false});
       const p=panes.get('%901');p.meta.alternateOn=false;p._wheelAlternate=false;
@@ -19,7 +18,6 @@ def configure(js,wait,enable,text,terminal,*,alternate=False):
     js("conversationView.open()")
     wait("document.querySelector('.conversation-text')?.textContent===jumpFixtureText")
     js("document.querySelector('.conversation-expand').click()")
-    wait("document.querySelector('.screen').classList.contains('conversation-full')")
     time.sleep(.12);js('packets.length=0')
 
 
@@ -41,8 +39,7 @@ def test_j1_click_searches_only_retained_same_pane_without_input(cockpit,case):
         if case=='unique':assert js("panes.get('%901').term.buffer.active.viewportY")<before
     else:
         needle={'absent':'Not found in terminal scrollback','multiple':'Same text found in 2 places','alternate':'not kept in the terminal'}[case]
-        # The compact notice keeps the complete diagnostic in the tooltip.
-        wait("document.querySelector('.conversation-toolbar').title.includes("+json.dumps(needle)+")")
+        wait("document.querySelector('.conversation-toolbar').textContent.includes("+json.dumps(needle)+")")
         assert js("panes.get('%901').term.buffer.active.viewportY")==before
         assert js("document.querySelector('.screen').classList.contains('conversation-full')")
     assert js("packets.filter(p=>['input','codex-page','resize','claim','release'].includes(p.type))")==[]
@@ -104,10 +101,7 @@ def test_j1_keyboard_and_stale_pane_do_not_leak_input(cockpit):
 
 def test_j1_real_pointer_in_split_jumps_only_owner_buffer(cockpit):
     js,wait,client,requests,enable=cockpit
-    # Manual split history toggles start with terminals, independently of the
-    # upstream reader-full default for newly created panes.
-    stable_roster(js);js("localStorage.setItem('oc-term-default-view','terminal')")
-    enable(count=1)
+    stable_roster(js);enable(count=1)
     js("""conversationView.close();currentAgents.push({name:'OtherFixture',program:'codex',history_binding:'bound'});
       createPane('OtherFixture',{paneId:'%902',windowId:'@902',width:80,height:20});
       window.splitJump='Generated split jump marker in both private buffers';
@@ -144,7 +138,7 @@ def test_mixed_mail_tool_keeps_byline_file_chip_and_recorded_diff(cockpit):
     js("OrreryConversationSource.Source.prototype.read=async()=>({events:[mixedFixture],after:'fixture:1',has_older:false});conversationView.open()")
     wait("document.querySelector('.conversation-mail')!==null")
     assert js("document.querySelector('.conversation-tool-name').textContent")=='functions.exec'
-    assert js("document.querySelectorAll('.conversation-events .conversation-file').length")==1
+    assert js("document.querySelectorAll('.conversation-file').length")==1
     assert js("document.querySelector('.conversation-diff-code').textContent.includes('-before\\n+after')")
     js("document.querySelector('.conversation-mail-summary').click()")
     assert js("document.querySelector('.conversation-mail').open")

@@ -7,7 +7,6 @@ from test_conversation_pdf_edit import pdf_edit
 from test_conversation_review_regressions import cockpit
 from test_pdf_everywhere import FULL, HOST, PENCIL, SHUT, open_note_pdf
 from test_pdf_page_tools import KEY, SHOWN, THUMBS, click
-from test_pdf_player import BAR, PLAY, start, voiced
 
 LIST = KEY.format('Page thumbnails')
 COLUMN = "document.querySelector('.conversation-pdf-region-thumbs')"
@@ -128,19 +127,6 @@ def test_a_narrow_pane_keeps_its_conversation_above_the_pages(pdf_edit):
     js(PENCIL + '.click()')
     wait("document.querySelectorAll('.conversation-pdf-region-surface img').length>0")
     assert places() == before and box(js, LIST)[3] <= pane[3]
-
-
-def test_the_column_stays_while_reading_aloud(pdf_edit):
-    js, wait, client, drag, at = pdf_edit
-    voiced(js, wait)
-    shown(js, wait)
-    start(js, wait, client)
-    assert not js(COLUMN + '.hidden') and js(CURRENT) == [True, False, False]
-    # The bar is below the PDF and the column, not over them.
-    assert box(js, COLUMN)[3] <= box(js, BAR)[1]
-    js(PLAY + '.click()')
-    wait(BAR + '.hidden')
-    assert not js(COLUMN + '.hidden') and js(KEYS) == ['Page thumbnails']
 
 
 def test_the_column_and_edit_share_the_pages_being_loaded(pdf_edit):

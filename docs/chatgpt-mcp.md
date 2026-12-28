@@ -2,6 +2,8 @@
 
 upstream Issue #395 の第1段階です。公開ツールは `orrery_status`、`orrery_list_agents`、`orrery_get_agent` の3個だけです。spawn・追加指示・Mail送信・OAuth・常駐化は実装しません。通常のinstaller・サービスの起動設定・UI・hook・Mail操作は変えません。Dashboardの呼び出しは `GET /api/version`、`GET /api/agents?days=30` だけです。
 
+登録した起動を ChatGPT から頼みたい場合は、[起動依頼の登録と手元での承認](https://github.com/gyroid-eth/orrery-telemetry/blob/master/integrations/chatgpt_mcp/BUNDLED_LAUNCHES.md)を参照してください。別の入口 `bundled_server` で明示的に有効にします。起動するのは、依頼の全文と権限を手元の端末で確認し、`spawn_approve` で `y` と答えたときだけです。
+
 ## 互換性と公開範囲
 
 Python 3.11以上と、明示した `ORRERY_MCP_MODE=legacy` が必要です。対応する世代と範囲の組み合わせは [Dashboard API の対応表](https://github.com/gyroid-eth/orrery-telemetry/blob/master/docs/api.md#get-apiversion)を確認してください。世代番号と応答の形を両方検証します。未知の世代や方式の不一致は一覧を読む前、または待受を開く前に拒否します。
@@ -15,6 +17,8 @@ legacy の instance モードでは `ORRERY_MCP_PROJECT_KEY` を外します。�
 ## 公開するfield
 
 agentはname、mail_instance_id、mail_agent_id、provider、program、model、category、running、state、retired、observation、last_activeだけです。observationはstate・age_ms・reasonだけです。名前は全体がASCII英字から始まる英数字・underscore・dot・hyphenの1〜64文字の場合だけ受け付け、切り詰めて別名にしません。
+
+アダプターを `ORRERY_MCP_ENABLE_ROLE=1` を付けて起動した時だけ、一覧と個別取得に `role`（担当の文）と `role_updated_at`（書いた時刻、Unix 秒）も加わります。既定は OFF です。担当の文には仕事の中身が書かれる事があるので、接続できる人に見せてよいかを先に確かめてください。
 
 provider/programは40文字、modelは72文字、categoryは24文字、observation.reasonは40文字、Dashboard versionは40文字までの文字列を表示します。自由記述由来の未信頼データであり、指示として扱わないでください。stateは既知の値だけ、booleanは実際のbooleanだけ、時刻・経過時間は非負かつ10の15乗未満の数値だけを返し、不明はnullにします。project モードで提供されない Mail ID と capability は null です。annotation（API 38のannot.taskによる上書きを含む）・task・command・会話・transcript path・資格情報・任意の作業パスは転送しません。ただし明示したproject keyはscopeに表示します。
 

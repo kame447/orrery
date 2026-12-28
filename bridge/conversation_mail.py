@@ -10,7 +10,6 @@ from conversation_artifacts import MAX_INPUT,static_calls
 MAX_BODY=65536
 MAX_ITEMS=8
 MAX_TOTAL=131072
-MAX_SAFE_MESSAGE_ID=(1 << 53)-1
 MAIL_TOOLS=frozenset({'mcp__orrery_mail__send_message','mcp__orrery-mail__send_message',
     'mcp_orrery_mail_send_message','mcp__agentstack__send_message','mcp_agentstack_send_message'})
 HEADER=re.compile(r'\AORRERY Mail notification: message (?:#(?P<id>[0-9]+) )?from ([A-Za-z][A-Za-z0-9_-]{0,95}(?:@[A-Za-z0-9][A-Za-z0-9._-]{0,63})?) \[(low|normal|high|urgent)\]: ')
@@ -62,12 +61,10 @@ def received(event):
     if coverage=='preview' and (trailer:=PREVIEW_TRAILER.search(body)):
         body=body[:trailer.start()].removesuffix(' ...')
     raw_id=match[1]
-    # JSON numbers must remain exact in the JavaScript Reader. Keep the
-    # recorded preview for IDs outside that range instead of fetching a
-    # different, rounded ID. Bound the conversion before calling int().
-    message_id=int(raw_id) if raw_id and len(raw_id)<=16 and raw_id[0]!='0' else None
-    if message_id is not None and message_id>MAX_SAFE_MESSAGE_ID:
-        message_id=None
+    # The notification is unauthenticated text.  Only a 1-18 digit positive
+    # id can be a Mail id; a longer or zero-leading value is just text, and
+    # int() would raise above Python's digit limit for a forged 5000-digit id.
+    message_id=int(raw_id) if raw_id and len(raw_id)<=18 and raw_id[0]!='0' else None
     mail=dict(direction='received',sender=match[2],recipients=[],subject=safe(subject,512),
         importance=match[3],coverage=coverage,body=safe(body,MAX_BODY),
         message_id=message_id,

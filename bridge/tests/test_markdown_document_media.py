@@ -440,3 +440,165 @@ def test_document_media_route_validates_and_streams_native_files(vault, extensio
                 assert (image['kind'], image['mime'], image['width'], image['height']) == ('image', 'image/png', 20, 30)
 
     asyncio.run(check())
+
+
+def test_video_changed_during_pinned_read_does_not_send_new_bytes(tmp_path, monkeypatch):
+    from aiohttp import ClientPayloadError
+
+    path = tmp_path / 'example.mp4'
+    contents = b'\0\0\0\x18ftypmp42' + bytes(512 * 1024)
+    path.write_bytes(contents)
+    store = ReferenceStore(workspace_roots=[tmp_path])
+    media = store.grant_media(path)['media']
+    pread = os.pread
+
+    def change_on_second_chunk(fd, count, offset):
+        if offset == 256 * 1024:
+            path.write_bytes(contents + b'changed')
+        return pread(fd, count, offset)
+
+    async def check():
+        app = web.Application()
+        app[backend.CONVERSATION_REFERENCES_KEY] = store
+        app.router.add_get('/media', backend.preview_markdown_media)
+        async with TestClient(TestServer(app)) as client:
+            monkeypatch.setattr(backend.os, 'pread', change_on_second_chunk)
+            async with client.get('/media', params={'media': media}, headers={'Range': 'bytes=0-'}) as response:
+                assert response.status == 206
+                with pytest.raises(ClientPayloadError):
+                    await response.read()
+            async with client.get('/media', params={'media': media}, headers={'Range': 'bytes=1-'}) as response:
+                assert response.status == 400 and response.headers['X-Orrery-Preview-Error'] == 'preview_changed'
+
+    asyncio.run(check())
+
+
+def test_mobile_clicked_pdf_streams_up_to_16mib_and_checks_binding(tmp_path):
+    from conversation_preview import MAX_PDF
+
+    pdf = tmp_path / 'report-2p.pdf'
+    body = b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'
+    pdf.write_bytes(body + b'0' * (2_215_357 - len(body) - 7) + b'\n%%EOF\n')
+
+    small_bin = tmp_path / 'small-bin.pdf'
+    small_bin.write_bytes(b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n%%EOF\n')
+
+    too_big = tmp_path / 'huge.pdf'
+    too_big.write_bytes(b'%PDF-1.4\n' + b'0' * (MAX_PDF - 8))
+
+    video = tmp_path / 'clip.mp4'
+    video.write_bytes(b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32)
+
+    alias = tmp_path / 'disguised.txt'
+    alias.symlink_to(pdf)
+
+    store, row, _ = setup(tmp_path, call('read_file', {'path': str(pdf)}))
+    other_row = dict(row, name='Beta', native_session_id='other-session')
+
+    result = clicked_path(str(pdf), store, row=row, mobile=True)
+    assert result['kind'] == 'pdf' and result['mime'] == 'application/pdf' and result['label'] == 'report-2p.pdf'
+    grant = store.open_phone_media(result['media'], row)
+    assert grant.path == pdf.resolve()
+    with pytest.raises(PreviewUnavailable, match='reference_expired'):
+        store.open_phone_media(result['media'], other_row)
+
+    assert clicked_path(str(small_bin), store, row=row, mobile=True)['kind'] == 'pdf'
+    assert clicked_path(str(video), store, row=row, mobile=True)['kind'] == 'video'
+
+    with pytest.raises(PreviewUnavailable, match='preview_too_large'):
+        clicked_path(str(too_big), store, row=row, mobile=True)
+    with pytest.raises(PreviewUnavailable, match='preview_type_denied'):
+        clicked_path(str(alias), store, row=row, mobile=True)
+
+
+def test_mobile_clicked_pdf_without_name_for_ended_sticker_enforces_limits(tmp_path):
+    from conversation_preview import MAX_PDF
+
+    pdf = tmp_path / 'ended.pdf'
+    pdf_bytes = b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n' + b'0' * 1024 + b'\n%%EOF\n'
+    pdf.write_bytes(pdf_bytes)
+
+    too_big = tmp_path / 'huge-ended.pdf'
+    too_big.write_bytes(b'%PDF-1.4\n' + b'0' * (MAX_PDF - 8))
+
+    video = tmp_path / 'ended.mp4'
+    video.write_bytes(b'\x00\x00\x00\x18ftypmp42' + b'\x00' * 32)
+
+    fake_pdf = tmp_path / 'fake.pdf'
+    fake_pdf.write_bytes(b'<html>not a pdf</html>')
+
+    alias = tmp_path / 'alias.txt'
+    alias.symlink_to(pdf)
+
+    note = tmp_path / 'note.txt'
+    note.write_text('hello ended sticker', encoding='utf-8')
+
+    store = ReferenceStore(workspace_roots=[tmp_path])
+
+    async def check():
+        app = web.Application(middlewares=[backend.own_page_only, backend.json_writes_only])
+        app[backend.CONVERSATION_REFERENCES_KEY] = store
+        app.router.add_post('/telemetry/conversation/path-image', backend.preview_clicked_path)
+        app.router.add_get('/telemetry/conversation/markdown-media', backend.preview_markdown_media)
+        async with TestClient(TestServer(app)) as client:
+            # Valid PDF without name returns media grant and streams Range cleanly.
+            async with client.post('/telemetry/conversation/path-image?mobile=1', json={'path': str(pdf)}) as r:
+                assert r.status == 200
+                data = await r.json()
+                assert data['ok'] is True and data['kind'] == 'pdf' and data['mime'] == 'application/pdf'
+                media = data['media']
+            async with client.get('/telemetry/conversation/markdown-media', params={'media': media},
+                                  headers={'Range': 'bytes=0-15'}) as r:
+                assert r.status == 206 and r.content_type == 'application/pdf'
+                assert await r.read() == pdf_bytes[:16]
+
+            # Valid video without name also returns media grant.
+            async with client.post('/telemetry/conversation/path-image?mobile=1', json={'path': str(video)}) as r:
+                assert r.status == 200
+                data = await r.json()
+                assert data['ok'] is True and data['kind'] == 'video' and data['mime'] == 'video/mp4'
+
+            # Text still works unchanged.
+            async with client.post('/telemetry/conversation/path-image?mobile=1', json={'path': str(note)}) as r:
+                assert r.status == 200
+                data = await r.json()
+                assert data['ok'] is True and data['kind'] == 'text' and data['text'] == 'hello ended sticker'
+
+            # >16 MiB PDF stays denied even when origin is None.
+            async with client.post('/telemetry/conversation/path-image?mobile=1', json={'path': str(too_big)}) as r:
+                assert r.status == 400 and (await r.json())['error'] == 'preview_too_large'
+
+            # Disguised / symlink mismatch stays denied.
+            for bad in (fake_pdf, alias):
+                async with client.post('/telemetry/conversation/path-image?mobile=1', json={'path': str(bad)}) as r:
+                    assert r.status == 400 and (await r.json())['error'] == 'preview_type_denied'
+
+            # Invalid payloads rejected with invalid_query.
+            for bad_payload in ({'path': str(pdf), 'extra': 1}, {'name': 'bad!', 'path': str(pdf)}, {'name': 'Vega'}):
+                async with client.post('/telemetry/conversation/path-image?mobile=1', json=bad_payload) as r:
+                    assert r.status == 400 and (await r.json())['error'] == 'invalid_query'
+
+    asyncio.run(check())
+
+
+def test_mobile_show_files_pdf_chip_streams_and_checks_binding(tmp_path):
+    from conversation_preview import MAX_PDF
+    pdf = tmp_path / 'shown.pdf'
+    pdf.write_bytes(b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n' + b'x' * 600_000 + b'\n%%EOF\n')
+    store, row, event = setup(tmp_path, call('mcp__orrery_mail__show_files', {'paths': [str(pdf)]}))
+    ref = event['references'][0]['id']
+    result = store.read(ref, row, mobile=True)
+    assert result['kind'] == 'pdf' and result['mime'] == 'application/pdf' and result['label'] == 'shown.pdf'
+    assert store.open_phone_media(result['media'], row).path == pdf.resolve()
+    other_row = dict(row, name='Other')
+    with pytest.raises(PreviewUnavailable, match='reference_expired'):
+        store.open_phone_media(result['media'], other_row)
+    with pytest.raises(PreviewUnavailable, match='preview_type_denied'):
+        store.read(ref, row, mobile=True, thumbnail=True)
+    # Desktop keeps rejecting show_files PDFs as preview_type_denied without reading them as text.
+    with pytest.raises(PreviewUnavailable, match='preview_type_denied'):
+        store.read(ref, row, mobile=False)
+
+    pdf.write_bytes(b'%PDF-1.4\n' + b'0' * (MAX_PDF - 8))
+    with pytest.raises(PreviewUnavailable, match='preview_too_large'):
+        store.read(ref, row, mobile=True)

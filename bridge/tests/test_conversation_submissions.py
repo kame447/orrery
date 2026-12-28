@@ -115,21 +115,137 @@ def test_queued_turn_keeps_receipt_until_exact_new_user_record(cockpit,provider)
     assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.paneId)")==['%901']
 
 
-@pytest.mark.parametrize('second',['Then run every check again','はい','Then run every check again\nand send me the result'],
-                         ids=['line','short','two-lines'])
-def test_messages_queued_in_one_turn_share_the_record_antigravity_joins_them_in(cockpit,second):
+@pytest.mark.parametrize('second,shown,held',[('Then run every check again','work',False),('はい','work',False),
+                                              ('Then run every check again\nand send me the result','work',False),
+                                              ('はい','wait',False),('はい','wait',True)],
+                         ids=['line','short','two-lines','roster-behind','record-first'])
+def test_messages_queued_in_one_turn_share_the_record_antigravity_joins_them_in(cockpit,second,shown,held):
     js,wait,_=prepare(cockpit,'antigravity')
-    js("Object.assign(currentAgents[0],{program:'agy',running:true,act_state:'work'})")
+    js(f"Object.assign(currentAgents[0],{{program:'agy',running:true,act_state:{json.dumps(shown)}}})")
+    def step():
+        # The turn that was already running records a step that began before both messages.
+        js("""const read=OrreryConversationSource.Source.prototype.read;
+          const step={id:'step',kind:'text',role:'assistant',text:'Generated step',ts:new Date(clock-30000).toISOString()};
+          OrreryConversationSource.Source.prototype.read=async function(...args){
+            const page=await read.apply(this,args),[old,...rest]=page.events;return {...page,events:[old,step,...rest]};};
+          conversationView.refresh()""")
+        wait("reader.querySelector('[data-event-id=step]')!==null")
     first='Look at the failing check first'
     for number,text in enumerate((first,second),1):
+        if held and number==2:
+            step()
+            js("""const original=send;
+              window.send=p=>{
+                if(p.type!=='submit-prompt'||p.mode==='queue-status')return original(p);
+                window.accept=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});
+                return true;
+              };""")
         js(f"clock+=11000;promptInput.value={json.dumps(text)};void sendPrompt()")
-        wait(f"receipts.length==={number}&&!promptBusy")
-    assert js("receipts.map(receipt=>Boolean(receipt.queueAction||receipt.queueHint))")==[True,True]
+        wait('!!window.accept&&promptBusy' if held and number==2 else f"receipts.length==={number}&&!promptBusy")
+        js("currentAgents[0].act_state='work'")
+    if not held:
+        assert js("receipts.map(receipt=>Boolean(receipt.queueAction||receipt.queueHint))")==[shown=='work',True]
+        if shown!='work':step()
     # The turn ends 44 seconds after the second message.
     js(f"clock+=44000;newRecord={{...newRecord,text:{json.dumps(first+chr(10)+second)},ts:new Date(clock).toISOString()}};"
        "turnDone=true;conversationView.refresh()")
     wait("reader.querySelector('[data-event-id=new]')!==null")
+    if held:
+        assert js("reader.querySelectorAll('.conversation-submission').length")==2
+        js("accept()")
+        wait("receipts.length===2&&!promptBusy")
     assert js("reader.querySelectorAll('.conversation-submission').length")==0
+
+
+@pytest.mark.parametrize('case', ['queued', 'no-queue', 'first-stamp', 'record-first', 'reopen', 'image-only', 'two-images'])
+def test_antigravity_combined_image_shows_one_record_after_reply(cockpit, tmp_path, case):
+    import base64
+    from mobile_image import save_image
+    from test_conversation_antigravity import SID, history, line, page, step, ReferenceStore
+    from test_conversation_input_images import png
+
+    js, wait, _ = prepare(cockpit, 'antigravity')
+    picture = base64.b64encode(png()).decode()
+    labels = ['Tiles.png', 'Stars.png'] if case == 'two-images' else ['Tiles.png']
+    saved = [Path(save_image(tmp_path, picture, label=label)) for label in labels]
+    paths = ['./' + path.relative_to(tmp_path).as_posix() for path in saved]
+    relative = '\n'.join(paths)
+    first = 'Count the tiles in the grid.'
+    caption = '' if case == 'image-only' else 'Check the blue tile\nand count the stars.'
+    second = caption + '\n\n' + relative if caption else relative
+    js("""conversationView.close();
+      Object.assign(currentAgents[0],{program:'agy',provider:'antigravity',running:true,
+        act_state:""" + json.dumps('wait' if case == 'no-queue' else 'work') + """,history_session_id:""" + json.dumps(SID) + """});
+      conversationView.open();
+      const base=fetch,paths=""" + json.dumps(paths) + """;
+      window.fetch=(url,options)=>String(url).includes('/telemetry/prompt-attachment')
+        ?Promise.resolve(Response.json({path:paths.shift()})):base(url,options);
+      clock=Math.floor(clock/1000)*1000+1020;""")
+    wait("reader.querySelector('[data-event-id=old]')!==null")
+    js("promptInput.value=" + json.dumps(first) + ";void sendPrompt()")
+    wait('receipts.length===1&&!promptBusy')
+    if case == 'record-first':
+        js("""const original=send;
+          window.send=p=>{
+            if(p.type!=='submit-prompt'||p.mode==='queue-status')return original(p);
+            packets.push(p);
+            window.acceptImage=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});
+            return true;
+          };""")
+    js("clock+=" + ("400" if case == 'first-stamp' else "165000") + """;
+      const pixels=Uint8Array.from(atob(""" + json.dumps(picture) + """),c=>c.charCodeAt(0));
+      promptFiles.add(""" + json.dumps(labels) + """.map(label=>new File([pixels],label,{type:'image/png'})));
+      promptInput.value=""" + json.dumps(caption) + """;void sendPrompt()""")
+    wait('!!window.acceptImage&&promptBusy' if case == 'record-first' else 'receipts.length===2&&!promptBusy')
+    sent = ("packets.filter(p=>p.type==='submit-prompt'&&p.mode!=='queue-status')"
+            ".map(p=>[p.session,p.paneId,p.data,p.mode||null])")
+    expected = [['ReviewFixture', '%901', first, None if case == 'no-queue' else 'queue'],
+                ['ReviewFixture', '%901', second, None if caption else 'queue']]
+    assert js(sent) == expected
+    assert js("reader.querySelectorAll('.conversation-submission').length") == 2
+    if case == 'reopen':
+        js('conversationView.close()')
+
+    # Feed one native input and its answer through the actual transcript and preview adapters.
+    joined = first + '\n' + second
+    stamp = js('clock+=28000;new Date(clock).toISOString()')
+    first_stamp = js('new Date(receipts[0].submittedAt+30).toISOString()') if case == 'first-stamp' else stamp
+    transcript = tmp_path / 'antigravity-cli/brain' / SID / '.system_generated/logs/transcript.jsonl'
+    transcript.parent.mkdir(parents=True)
+    request = '<USER_REQUEST>\n' + joined + '\n</USER_REQUEST>'
+    prompts = [dict(step(4, 'USER_INPUT', 'USER_EXPLICIT', request), created_at=first_stamp),
+               dict(step(5, 'PLANNER_RESPONSE', 'MODEL', 'Fixture response.'), created_at=stamp)]
+    transcript.write_bytes(b''.join(line(item) for item in prompts))
+    binding = dict(name='ReviewFixture', program='agy', history_binding='bound',
+                   history_session_id=SID, history_receipt_ts=stamp, transcript_path=str(transcript))
+    result = page(binding)
+    store = ReferenceStore()
+    for path, image in zip(paths, saved):
+        store.remember_upload(binding['name'], path, image)
+    with history.open_reader(binding) as reader:
+        store.decorate_all(binding, reader, result['events'])
+    record, reply = result['events']
+    assert record['text'] == joined
+    if caption:
+        assert record['input_display_text'] == first + '\n' + caption
+        thumb = store.read(record['references'][0]['id'], binding, thumbnail=True)
+        js("OrreryConversationSource.Source.prototype.reference=async()=>(" + json.dumps(thumb) + ")")
+    js("OrreryConversationSource.Source.prototype.read=async()=>(" + json.dumps(result) + ");" +
+       ("conversationView.open()" if case == 'reopen' else "conversationView.refresh()"))
+    wait("reader.querySelector('[data-event-id=\"" + reply['id'] + "\"]')!==null")
+    if caption:
+        wait("reader.querySelector('.conversation-event .conversation-inline-image img')?.naturalWidth>0")
+    if case == 'record-first':
+        assert js("receipts.length===1&&reader.querySelectorAll('.conversation-submission').length===2")
+        js('acceptImage()')
+        wait('receipts.length===2&&!promptBusy')
+    assert js('receipts.map(r=>Boolean(r.queueAction||r.queueHint))') == [case != 'no-queue', not caption]
+    assert js('receipts.map(r=>r.text)') == [first, second]
+    assert js(sent) == expected
+    for event in (record, reply):
+        assert js("reader.querySelectorAll('[data-event-id=\"" + event['id'] + "\"]').length") == 1
+    assert js("Array.from(reader.querySelectorAll('.conversation-submission'),"
+              "r=>[r.querySelector('.conversation-submission-text').textContent,r.dataset.state])") == []
 
 
 def test_split_receipt_stays_on_sent_pane_when_focus_moves(cockpit):
@@ -233,9 +349,8 @@ def test_a_record_before_its_receipt_is_kept_for_its_own_send(cockpit,provider):
     assert js("shown('Second with')")==[1,0]
 
 
-@pytest.mark.parametrize('provider',['codex','claude','antigravity'])
-def test_one_record_never_stands_for_two_sends_of_the_same_text(cockpit,provider):
-    js,wait=send_two(cockpit,provider,'The same text twice','The same text twice')
+def test_one_record_never_stands_for_two_sends_of_the_same_text(cockpit):
+    js,wait=send_two(cockpit,'codex','The same text twice','The same text twice')
     js("record('one','The same text twice')")
     wait("shown('The same text')[0]===1")
     js("clock+=100;finish[1]()")

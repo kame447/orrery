@@ -3,7 +3,6 @@ import time
 
 import pytest
 
-from page_reload import reload_page
 from test_cockpit_tour import tour_browser
 
 
@@ -63,7 +62,7 @@ REOPEN = """(async()=>{openSpawnModal();await loadSpawnCatalog();return spawnPay
 
 def reload_with_fixture(client, evaluate, source=BOOTSTRAP):
     client.call("Page.addScriptToEvaluateOnNewDocument", source=source)
-    reload_page(client)
+    client.call("Page.reload")
     for _ in range(100):
         if evaluate("typeof openSpawnModal==='function'&&document.readyState==='complete'"):
             return

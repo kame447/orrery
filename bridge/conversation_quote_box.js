@@ -4,8 +4,13 @@
 (function(root){
   'use strict';
   // Every open Reader shows the quotes made in its conversation.
-  const quoteViews=new Set();let quoted=[],setQuoteComment=()=>false,changeQuote=()=>false;
-  function sync(quotes,setComment,change){quoted=quotes;setQuoteComment=setComment;changeQuote=change;for(const view of quoteViews)view.sync();}
+  const quoteViews=new Set();
+  const messages={quoted:[]},documents={quoted:[]};
+  function sync(quoted,setQuoteComment,changeQuote,documentPin=false){
+    const state=documentPin?documents:messages;
+    Object.assign(state,{quoted,setQuoteComment,changeQuote});
+    for(const view of quoteViews)if(view.state===state)view.sync();
+  }
   const open=mark=>Boolean(mark)&&[...quoteViews].some(view=>view.open(mark));
   // An open box counts as text selected within node, and so does the one that this press takes away.
   const holds=(node,press)=>Boolean(press)&&press===leaving||[...quoteViews].some(view=>view.within(node));
@@ -28,7 +33,7 @@
   });
 
   // view() scrolls the passages of place(). row(mark) holds one of them, and its text is in texts(mark).
-  function passageBox({panel,home,signal,ready,key,view,place,row,texts,same,save,reveal=()=>{},onFree=()=>{},onLost=()=>{}}){
+  function passageBox({panel,home,signal,ready,key,view,place,row,texts,same,save,documentPin=false,reveal=()=>{},onFree=()=>{},onLost=()=>{}}){
     const listen=(target,type,handler,options)=>target?.addEventListener(type,handler,{signal,...options});
     const scrollNow=()=>view()||home;
     const quoteMarks=document.createElement('div');quoteMarks.className='conversation-pdf-region-marks conversation-quote-marks';
@@ -42,49 +47,119 @@
       const button=document.createElement('button');button.type='button';button.className='cockpit-control conversation-action '+id;
       button.title=label;button.setAttribute('aria-label',label);button.innerHTML=root.OrreryIcons?.markup(icon)||label;return button;
     });
-    quoteBox.append(quoteComment,quoteCancel,quoteAdd); // Both are in the page only while used.
     // draft: {mark, text, saved, written, at, selected, finger}; `written` is the comment as last saved.
     let quoteDraft=null,quoteFrame=0,quotePainted='';
-    const quoteStaged=mark=>quoted.findIndex(note=>note.mark===mark);
-    const quoteWritten=()=>Boolean(quoteDraft)&&quoteComment.value!==quoteDraft.written;
-    const quotePending=()=>quoteWritten()&&quoteDraft.mark.key===key();
+    const state=documentPin?documents:messages;
+    const quoteStaged=mark=>state.quoted.findIndex(note=>note.mark===mark);
     // A written comment waits, by its conversation and file, while another one is shown.
     const waiting=new Map();
+    const isRemote=()=>Boolean(root.activeRemoteTab?.());
+    const selection=root.OrreryPdfSpeech?.selectionButton(scrollNow,()=>quoteDraft?.mark.lost?'':quoteDraft?.text);
+    const tools=root.OrreryCommentTools.attach({
+      box:quoteBox,textarea:quoteComment,buttons:[selection,quoteCancel,quoteAdd].filter(Boolean),signal,
+      onChange:()=>{
+        planQuotes();
+        if(documentPin&&root.pinDeck?.enabled())queueMicrotask(()=>{if(tools.changed())keepComment();});
+      },
+      onError:message=>root.showToast?.(message,true),
+      mayEdit:()=>Boolean(quoteDraft)&&quoteDraft.mark.key===key(),
+      canAttach:()=>!isRemote()||documentPin&&root.pinDeck?.enabled(),
+      attachReason:()=>'Comment attachments are unavailable for remote agents.',
+    });
+    const quoteWritten=()=>Boolean(quoteDraft)&&(quoteComment.value!==quoteDraft.written||tools.changed());
+    const quotePending=()=>quoteWritten()&&quoteDraft.mark.key===key();
     function nameDraft(){
-      quoteComment.setAttribute('aria-label','Comment on quote '+((quoteDraft.saved?quoteStaged(quoteDraft.mark):quoted.length)+1));
+      quoteComment.setAttribute('aria-label','Comment on quote '+((quoteDraft.saved?quoteStaged(quoteDraft.mark):state.quoted.length)+1));
       const label=quoteDraft.saved?'Save comment':'Add quote';quoteAdd.title=label;quoteAdd.setAttribute('aria-label',label);
+      tools.syncAvailability();
     }
     function turnDraft(){
       const now=key();
       if(quoteDraft&&quoteDraft.mark.key!==now){
-        if(quoteWritten())waiting.set(quoteDraft.mark.key,{draft:quoteDraft,text:quoteComment.value});
+        tools.releaseVoice();
+        if(quoteWritten()){
+          const baseline=quoteDraft.saved?state.quoted[quoteStaged(quoteDraft.mark)]?.attachments||[]:[];
+          waiting.set(quoteDraft.mark.key,{draft:quoteDraft,text:quoteComment.value,attachments:tools.take(),baseline});
+        }else tools.clearNew();
         quoteDraft=null;
       }
       const kept=!quoteDraft&&waiting.get(now);if(!kept)return;
-      waiting.delete(now);quoteDraft=kept.draft;quoteComment.value=kept.text;nameDraft();
+      waiting.delete(now);quoteDraft=kept.draft;quoteComment.value=kept.text;
+      tools.load(kept.attachments||[],kept.baseline||[]);
+      nameDraft();
     }
+    // Offsets ignore UI chrome and failed media labels so later Copy/status updates never move a passage.
+    const MAX_AROUND_BYTES=512,encoder=new TextEncoder();
+    const skip=()=>root.OrreryDocumentChanges?.SKIP||'button,[role=status],[data-document-embed],.markdown-image';
+    const docNodes=rootNode=>{
+      if(root.OrreryDocumentChanges?.texts)return [...root.OrreryDocumentChanges.texts(rootNode)].map(item=>item.node);
+      const nodes=[],walk=document.createTreeWalker(rootNode,NodeFilter.SHOW_TEXT),ignored=skip();
+      for(let node;(node=walk.nextNode());)if(!node.parentElement?.closest(ignored))nodes.push(node);
+      return nodes;
+    };
+    const realText=(node,from,to)=>root.OrreryDemo?.realText?.(node,from,to)??node.data.slice(from,to);
     // Rows are drawn again as the record grows, so a passage is kept as its message and its place in the text.
     function quotePassage(range,text,source){
       const before=document.createRange();before.selectNodeContents(text);before.setEnd(range.startContainer,range.startOffset);
-      return {source,start:before.toString().length,raw:range.toString(),key:key()};
+      let start=0;
+      for(const node of docNodes(text)){
+        if(node===range.startContainer){start+=range.startOffset;break;}
+        if(!before.intersectsNode(node))break;
+        start+=node.length;
+      }
+      return {source,start,raw:range.toString(),key:key()};
+    }
+    // A few words of the same block around a passage that the file has more than once; '' when it has it once.
+    function wordsAround(mark){
+      const doc=place(),parts=quoteParts(mark),first=parts[0],last=parts.at(-1);
+      if(!first||!last)return '';
+      const block=first.startContainer.parentElement.closest('p,li,td,th,pre,.markdown-heading')||doc;
+      let full='',start=-1,end=-1,low=-1,high=-1;
+      for(const node of docNodes(doc)){
+        const inBlock=block.contains(node);
+        if(inBlock&&low<0)low=full.length;
+        if(node===first.startContainer)start=full.length+realText(node,0,first.startOffset).length;
+        if(node===last.endContainer)end=full.length+realText(node,0,last.endOffset).length;
+        full+=realText(node);
+        if(inBlock)high=full.length;
+      }
+      if(start<0||end<start)return '';
+      if(low<0){low=start;high=end;}
+      const passage=full.slice(start,end),once=words=>full.indexOf(words)===full.lastIndexOf(words);
+      if(once(passage.trim())||encoder.encode(passage).length>=MAX_AROUND_BYTES)return '';
+      const letter=/\p{Script=Latin}|\p{N}|\p{Cs}/u;
+      let from=start,to=end;
+      for(let reach=12;reach<=96;reach*=2){
+        from=Math.max(low,start-reach);to=Math.min(high,end+reach);
+        for(let n=0;n<30&&from>low&&letter.test(full[from])&&letter.test(full[from-1]);n++)from--;
+        for(let n=0;n<30&&to<high&&letter.test(full[to-1])&&letter.test(full[to]);n++)to++;
+        if(once(full.slice(from,to)))break;
+      }
+      const around=full.slice(from,to).replace(/\s+/g,' ').trim();
+      return around===passage.replace(/\s+/g,' ').trim()||encoder.encode(around).length>MAX_AROUND_BYTES?'':around;
     }
     // The passage as one range for each piece of its text.
     function quoteParts(mark){
       for(const text of mark.raw&&view()?texts(mark):[]){
-        const full=text.textContent,start=full.startsWith(mark.raw,mark.start)?mark.start:full.indexOf(mark.raw);
+        const nodes=docNodes(text),full=nodes.map(node=>node.data).join('');
+        const start=full.startsWith(mark.raw,mark.start)?mark.start:full.indexOf(mark.raw);
         if(start<0)continue;
-        const parts=[],walk=document.createTreeWalker(text,NodeFilter.SHOW_TEXT),end=start+mark.raw.length;
-        for(let node,at=0;at<end&&(node=walk.nextNode());at+=node.length){
-          if(at+node.length<=start)continue;
-          const range=document.createRange();
-          range.setStart(node,Math.max(0,start-at));range.setEnd(node,Math.min(node.length,end-at));
-          parts.push(range);
+        const parts=[],end=start+mark.raw.length;
+        let at=0;
+        for(const node of nodes){
+          if(at>=end)break;
+          if(at+node.length>start){
+            const range=document.createRange();
+            range.setStart(node,Math.max(0,start-at));range.setEnd(node,Math.min(node.length,end-at));
+            parts.push(range);
+          }
+          at+=node.length;
         }
         return parts;
       }
       return [];
     }
-    const quoteRects=mark=>quoteParts(mark).flatMap(part=>[...part.getClientRects()].filter(rect=>rect.width>0));
+    const quoteRects=mark=>place()?.readerRects?.(mark)??quoteParts(mark).flatMap(part=>[...part.getClientRects()].filter(rect=>rect.width>0));
     function selectAgain(mark){
       const parts=quoteParts(mark),selection=root.getSelection();if(!parts.length||!selection)return null;
       const range=parts[0],{endContainer,endOffset}=parts.at(-1);range.setEnd(endContainer,endOffset);
@@ -117,9 +192,9 @@
     function paintQuotes(){
       quoteFrame=0;turnDraft();
       const shown=!panel.hidden&&view(),scroll=scrollNow();
-      const mine=shown?quoted.map((note,index)=>({mark:note.mark,number:index+1})).filter(({mark})=>mark?.key===key()):[];
+      const mine=shown?state.quoted.map((note,index)=>({mark:note.mark,number:index+1})).filter(({mark})=>mark?.key===key()):[];
       const draft=shown&&quoteDraft?.mark.key===key()?quoteDraft:null;
-      if(draft&&!draft.saved)mine.push({mark:draft.mark,number:quoted.length+1,draft:true});
+      if(draft&&!draft.saved)mine.push({mark:draft.mark,number:state.quoted.length+1,draft:true});
       const box=scroll.getBoundingClientRect(),x=scroll.scrollLeft-box.left-scroll.clientLeft,y=scroll.scrollTop-box.top-scroll.clientTop;
       const places=mine.map(item=>({...item,rects:quoteRects(item.mark)}));
       const drawn=JSON.stringify(places.map(({number,draft,rects})=>[number,draft,
@@ -158,21 +233,29 @@
       const view=scroll.getBoundingClientRect(),window=root.visualViewport,left=window?.offsetLeft??0,top=window?.offsetTop??0;
       const clip={left:Math.max(left,view.left)+4,top:Math.max(top,view.top)+4,
         right:Math.min(view.right,left+(window?.width??root.innerWidth))-4,bottom:Math.min(view.bottom,top+(window?.height??root.innerHeight))-4};
-      quoteBox.style.width=Math.max(0,Math.min(340,clip.right-clip.left))+'px';
-      quoteComment.style.height='auto';if(quoteComment.scrollHeight)quoteComment.style.height=quoteComment.scrollHeight+'px';
-      const width=quoteBox.offsetWidth,height=quoteBox.offsetHeight,above=draft.at.top-height-28;
-      const within=(value,low,high)=>Math.max(low,Math.min(value,high));
-      quoteBox.style.left=within(draft.at.left,clip.left,clip.right-width)+'px';
-      // A phone has its own Copy above a selection, and a handle just below it.
-      const below=draft.at.bottom+(draft.finger?28:6);
-      quoteBox.style.top=within(above>=clip.top&&!draft.finger?above:below,clip.top,clip.bottom-height)+'px';
+      selection?.refresh();
+      place()?.readerTools?.(quoteCancel,draft);
+      tools.place(clip,draft.at,draft.finger);
     }
-    const planQuotes=()=>{if(!quoteFrame&&(quoteDraft||waiting.size||quoted.length||quoteMarks.firstChild||!quoteBox.hidden))quoteFrame=requestAnimationFrame(paintQuotes);};
-    function editQuote(draft,comment){
-      quoteDraft=draft;quoteComment.value=draft.written=comment;nameDraft();
+    const planQuotes=()=>{if(!quoteFrame&&(quoteDraft||waiting.size||state.quoted.length||quoteMarks.firstChild||!quoteBox.hidden))quoteFrame=requestAnimationFrame(paintQuotes);};
+    function editQuote(draft,comment,attachments=[]){
+      quoteBox.querySelector('q')?.remove();
+      if(place()?.readerTools){
+        const excerpt=document.createElement('q');
+        excerpt.textContent=draft.text;
+        excerpt.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:auto;unicode-bidi:plaintext';
+        quoteComment.before(excerpt);
+      }
+      tools.releaseVoice();
+      quoteDraft=draft;quoteComment.value=draft.written=comment;tools.load(attachments);nameDraft();
       cancelAnimationFrame(quoteFrame);paintQuotes();if(!draft.finger)quoteComment.focus({preventScroll:true});
     }
-    function closeQuoteBox(){quoteDraft=null;cancelAnimationFrame(quoteFrame);paintQuotes();onFree();}
+    function closeQuoteBox(canceled=false){
+      const wasDraft=quoteDraft;
+      tools.releaseVoice();
+      tools.clearNew(canceled,wasDraft?.saved);
+      quoteDraft=null;cancelAnimationFrame(quoteFrame);paintQuotes();onFree();
+    }
     function busyQuoteBox(){
       if(!quotePending())return false;
       root.showToast?.('Add or cancel this comment before making another.',true);quoteComment.focus({preventScroll:true});return true;
@@ -186,7 +269,7 @@
         if(quoteDraft?.mark===mark){quoteComment.focus({preventScroll:true});return true;}
         if(busyQuoteBox())return true;
         const {left,top}=scroll.getBoundingClientRect();
-        editQuote({mark,text:quoted[index].text,saved:true,at:{left:left+16,top:top+16,bottom:top+16}},quoted[index].comment||'');
+        editQuote({mark,text:state.quoted[index].text,saved:true,at:{left:left+16,top:top+16,bottom:top+16}},state.quoted[index].comment||'',state.quoted[index].attachments||[]);
         return true;
       }
       const rects=quoteRects(mark);if(!rects.length||!scroll.getClientRects().length)return false;
@@ -196,21 +279,21 @@
       if(!how&&(rects[0].top<area.top+80||rects[0].top>area.bottom-40)){ // A passage just selected is in view.
         reveal(()=>{scroll.scrollTop+=rects[0].top-area.top-scroll.clientHeight/3;});
       }
-      editQuote({mark,text:quoted[index].text,saved:true,...how},quoted[index].comment||'');
+      editQuote({mark,text:state.quoted[index].text,saved:true,...how},state.quoted[index].comment||'',state.quoted[index].attachments||[]);
       return true;
     }
     // The caret goes to the box, except under a finger: that would take the selection's handles away.
     function startQuote({source,text,range,holder},finger){
       turnDraft();
       if(quoteDraft?.mark.lost){
-        const comment=quoteComment.value,{left,top,bottom}=range.getBoundingClientRect(),mark=quotePassage(range,holder,source);
+        const comment=quoteComment.value,attached=tools.take(),{left,top,bottom}=range.getBoundingClientRect(),mark=quotePassage(range,holder,source);
         if(!finger)root.getSelection()?.removeAllRanges();
-        editQuote({mark,text,replaces:quoteDraft.mark,at:{left,top,bottom},selected:true,finger},comment);
+        editQuote({mark,text,replaces:quoteDraft.mark,at:{left,top,bottom},selected:true,finger},comment,attached);
         quoteDraft.written='';return;
       }
       if(quotePending())return; // A written comment stays, and so does the selection.
       const mark=quotePassage(range,holder,source),how={selected:true,finger};
-      const known=quoted.find(note=>note.mark?.key===mark.key&&note.text===text&&same(note.mark,mark));
+      const known=state.quoted.find(note=>note.mark?.key===mark.key&&note.text===text&&same(note.mark,mark));
       if(known&&openQuoteBox(known.mark,how))return;
       const {left,top,bottom}=range.getBoundingClientRect();
       if(!finger)root.getSelection()?.removeAllRanges();
@@ -226,36 +309,49 @@
       closeQuoteBox();if(again)selectAgain(mark);
     }
     function saveQuote(){
+      if(tools.finishVoice(quoteAdd))return;
       const draft=quoteDraft,comment=quoteComment.value;if(!draft||draft.mark.key!==key())return;
+      const attached=tools.entries(),changedFiles=tools.changed();
       if(draft.saved&&quoteStaged(draft.mark)<0)draft.saved=false; // Its quote was sent or removed while it waited.
       if(draft.saved){
-        if(comment===draft.written||setQuoteComment(draft.mark,comment)===true){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
+        if(comment===draft.written&&!changedFiles){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});return;}
+        if(state.setQuoteComment(draft.mark,comment,attached)===true){tools.take();closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
         return;
       }
       if(draft.replaces&&quoteStaged(draft.replaces)>=0){
-        if(changeQuote(draft.replaces,{mark:draft.mark,text:draft.text,heading:draft.mark.source.heading,comment})){closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
+        if(state.changeQuote(draft.replaces,{mark:draft.mark,text:draft.text,heading:draft.mark.source.heading,around:wordsAround(draft.mark),comment,attachments:attached})){tools.take();closeQuoteBox();document.getElementById('promptInput')?.focus({preventScroll:true});}
         return;
       }
-      if(save(draft,comment))closeQuoteBox();
+      if(save(draft,comment,attached)){tools.take();closeQuoteBox();}
     }
     function syncQuoteBox(){
       turnDraft();tellLost();
       const draft=quoteDraft;
-      if(draft?.saved&&quoteStaged(draft.mark)<0){
+      if(draft?.saved&&quoteStaged(draft.mark)<0&&!(documentPin&&root.pinDeck?.restoring)){
         // Sent or removed while it was being edited: only a newer text stays, as a new quote.
-        if(quotePending())draft.saved=false;else{quoteDraft=null;onFree();}
+        if(quotePending())draft.saved=false;else{tools.releaseVoice();tools.clearNew();quoteDraft=null;onFree();}
       }
       planQuotes();
     }
-    const quoteView={sync:syncQuoteBox,open:openQuoteBox,leave:leaveQuoteBox,typing:()=>quoteBox.contains(document.activeElement),
+    const quoteView={state,sync:syncQuoteBox,open:openQuoteBox,leave:leaveQuoteBox,typing:()=>quoteBox.contains(document.activeElement),
       within:node=>!panel.hidden&&!quoteBox.hidden&&node.contains(place())};
     quoteViews.add(quoteView);signal.addEventListener('abort',()=>{quoteViews.delete(quoteView);cancelAnimationFrame(quoteFrame);});
     // The marks move with the messages; the box, and marks in a table scrolled sideways, need placing again.
     listen(panel,'scroll',event=>{if(quoteDraft||event.target!==view())planQuotes();},{capture:true,passive:true});listen(root,'resize',planQuotes);
     listen(root.visualViewport,'resize',planQuotes);listen(root.visualViewport,'scroll',planQuotes);
-    listen(quoteComment,'input',planQuotes);
+    listen(quoteComment,'input',()=>{planQuotes();keepComment();});
+    function keepComment(){
+      if(!documentPin||!root.pinDeck?.enabled()||!quoteDraft||quoteDraft.replaces)return;
+      const draft=quoteDraft,text=quoteComment.value,entries=tools.entries();
+      if(!draft.saved&&!text.trim()&&!entries.length)return;
+      if(draft.saved?state.setQuoteComment(draft.mark,text,entries):save(draft,text,entries)){
+        draft.saved=true;draft.written=text;
+        if(tools.changed())tools.load(entries);
+        quoteComment.focus({preventScroll:true});
+      }
+    }
     listen(quoteAdd,'click',saveQuote);
-    listen(quoteCancel,'click',()=>{closeQuoteBox();scrollNow().focus({preventScroll:true});});
+    listen(quoteCancel,'click',()=>{closeQuoteBox(true);scrollNow().focus({preventScroll:true});});
     // With no words selected in the comment, Copy takes the passage just as if it were still selected.
     const copies=()=>quoteDraft?.selected&&document.activeElement===quoteComment&&quoteComment.selectionStart===quoteComment.selectionEnd;
     listen(quoteBox,'beforecopy',event=>{if(copies())event.preventDefault();}); // WebKit asks whether anything can be copied.
@@ -279,39 +375,41 @@
     // Tells the numbers of the quotes of this file whose place is not certain any more.
     let told='';
     function tellLost(anew){
-      const lost=quoted.flatMap(({mark},index)=>mark?.lost&&mark.key===key()?[index+1]:[]);
+      const lost=state.quoted.flatMap(({mark},index)=>mark?.lost&&mark.key===key()?[index+1]:[]);
       if(anew)told='';
       if(String(lost)!==told){told=String(lost);onLost(lost);}
     }
     // The file was saved again and is drawn anew; `was` is what it had before.
     function renewQuotes(was,heading){
       const changes=root.OrreryDocumentChanges,now=changes.print(place());
-      for(const {mark,heading:before} of [...quoted]){
+      for(const {mark,heading:before,around:beside} of [...state.quoted]){
         if(mark?.key!==key()||mark.lost)continue;
         const found=changes.placeAgain(mark,was,now);
         Object.assign(mark,found||{lost:true,raw:''});
         const title=found&&heading(quoteParts(mark)[0]?.startContainer);
-        if(found&&title!==before)changeQuote(mark,{heading:title});
+        const around=found?wordsAround(mark):beside;
+        if(found&&(title!==before||around!==beside))state.changeQuote(mark,{heading:title,around});
       }
       tellLost();quotePainted='';planQuotes();
     }
-    return {start:startQuote,plan:planQuotes,renew:renewQuotes,tell:()=>tellLost(true),busy:()=>{turnDraft();return Boolean(quoteDraft);},marks:()=>quoted.map(note=>note.mark).concat(quoteDraft?.mark||[]).filter(mark=>mark?.key===key()),
+    return {start:startQuote,around:wordsAround,plan:planQuotes,renew:renewQuotes,tell:()=>tellLost(true),busy:()=>{turnDraft();return Boolean(quoteDraft);},marks:()=>state.quoted.map(note=>note.mark).concat(quoteDraft?.mark||[]).filter(mark=>mark?.key===key()),
       // The messages or the file are about to change: only a written comment waits for them to come back.
-      drop(){if(!quoteWritten())quoteDraft=null;quotePainted='';planQuotes();}};
+      releaseVoice:()=>tools.releaseVoice(),
+      drop(){tools.releaseVoice();if(!quoteWritten()){tools.clearNew();quoteDraft=null;}quotePainted='';planQuotes();}};
   }
 
-  function mount({panel,scroll,key,ready,message,row,quote,reveal}){
+  function mount({panel,scroll,key,fileKey=key,ready,message,row,quote,reveal}){
     const eventsEl=scroll.querySelector('.conversation-events'),closing=new AbortController();
     const shared={panel,home:scroll,signal:closing.signal,ready};
     const messages=passageBox({...shared,key,view:()=>scroll,place:()=>eventsEl,row:mark=>row(mark.source.id),
       texts:mark=>row(mark.source.id)?.querySelectorAll('.conversation-text')||[],same:(a,b)=>a.source.id===b.source.id,reveal,
-      save:(draft,comment)=>quote(message(draft.mark.source.id)||draft.mark.source,draft.text,{comment,mark:draft.mark})});
+      save:(draft,comment,attachments)=>quote(message(draft.mark.source.id)||draft.mark.source,draft.text,{comment,mark:draft.mark,...(attachments?.length?{attachments}:{})})});
     // file: {doc, view, path, add} of the Markdown file drawn in the preview.
     let file=null;
-    const files=passageBox({...shared,key:()=>file&&JSON.stringify([key(),file.path]),view:()=>file?.view,place:()=>file?.doc,
+    const files=passageBox({...shared,documentPin:true,key:()=>file&&JSON.stringify([fileKey(),file.path]),view:()=>file?.view,place:()=>file?.doc,
       row:()=>file.doc,texts:()=>[file.doc],same:(a,b)=>a.start===b.start,onFree:()=>file?.free?.(),onLost:numbers=>file?.lost?.(numbers),
-      save(draft,comment){
-        if(!file.add({heading:draft.mark.source.heading,text:draft.text,comment,mark:draft.mark}))return false;
+      save(draft,comment,attachments){
+        if(!file.add({heading:draft.mark.source.heading,text:draft.text,around:files.around(draft.mark),comment,mark:draft.mark,...(attachments?.length?{attachments}:{})}))return false;
         document.getElementById('promptInput')?.focus({preventScroll:true});return true;
       }});
     const headingAt=(doc,start)=>start&&[...doc.querySelectorAll('.markdown-heading')].filter(item=>
@@ -344,14 +442,16 @@
       }))messages.plan();
     }),quoteSize=new ResizeObserver(()=>{messages.plan();files.plan();});
     quoteRows.observe(eventsEl,{childList:true,subtree:true});quoteSize.observe(eventsEl);quoteSize.observe(scroll);
-    return Object.freeze({drop:messages.drop,
+    return Object.freeze({drop:messages.drop,releaseVoice(){messages.releaseVoice();files.releaseVoice();},
       // The preview tells which Markdown file it draws; null for none. The file can be drawn anew: free() then
       // tells that no comment box is open on it.
       showFile(next){
         files.drop();if(file)quoteSize.unobserve(file.doc);file=next;if(file)quoteSize.observe(file.doc);
         if(!next)return null;
         files.tell();
-        return {busy:files.busy,read:()=>root.OrreryDocumentChanges.print(next.doc),renewed:was=>files.renew(was,start=>headingAt(next.doc,start))};
+        return {busy:files.busy,read:()=>root.OrreryDocumentChanges.print(next.doc),renewed:was=>files.renew(was,start=>headingAt(next.doc,start)),
+          pick:(source,text,range)=>{if(file===next&&ready())files.start({source,text,range,holder:next.doc},false);},
+          layout:files.plan};
       },
       dispose(){closing.abort();readers.delete(pick);quoteRows.disconnect();quoteSize.disconnect();}});
   }

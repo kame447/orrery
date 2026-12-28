@@ -14,12 +14,11 @@ import sys
 import threading
 import time
 import urllib.request
-from http.server import SimpleHTTPRequestHandler
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from asset_server import AssetServer
 
 BRIDGE = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
@@ -311,7 +310,7 @@ def cockpit():
             else:
                 super().do_GET()
 
-    server = AssetServer(("127.0.0.1", 0), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     tab = json.load(urllib.request.urlopen(urllib.request.Request(
         CDP + "/json/new?about:blank", method="PUT"), timeout=5))

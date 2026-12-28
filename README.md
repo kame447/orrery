@@ -65,7 +65,7 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
       <strong>5. 画面操作・ブラウザー・effort 切替</strong> — 5 ハーネスすべてで権限や思考の深さを会話の途中から変更。
     </td>
     <td width="50%" valign="top">
-      <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="スマホでエージェントの会話を開き、付箋の選択肢を 1 回押して返し、作業中のエージェントに Current turn で指示を足す（待つ時間は縮めています）" width="220"></a></div>
+      <div align="center"><a href="docs/images/guides/mobile.gif"><img src="docs/images/guides/mobile.gif" alt="スマホのホームから活動履歴を開いて戻り、エージェントの会話を開き、付箋の選択肢を 1 回押して返し、作業中のエージェントに Current turn で指示を足す（待つ時間は縮めています）" width="220"></a></div>
       <strong>6. スマホから指揮 &amp; 割り込み（Steer）</strong> — 外出先から Tailscale 経由で確認・承認・途中からの軌道修正。付箋への返事やモデルの切り替えもでき、ブラウザーでも <a href="docs/android.md">Android アプリ</a>でも使えます。
     </td>
   </tr>
@@ -81,12 +81,19 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="マイク起動から Dictation、1 クリックの Converse 切替と 02 Fold、Local LLM の Qwen と Claude Code への音声会話と声割り込み（Barge-in）即停止"></a><br>
-      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — マイク 1 クリックで完全ローカルの音声会話へ切り替え、読み上げ途中でも声だけで割り込んで止められます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。
+      <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="スマホの受話器でエージェントに電話をかけ、読み上げの途中で話しかけて割り込み、電話を切る。続けて PC の Converse でも話す（待つ時間は縮めています）"></a><br>
+      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — 入力欄のマイクを押し、受話器で Converse に切り替えます。音声認識と読み上げは既定で手元の PC で動きます。読み上げの途中でも声だけで割り込めます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.gif"><img src="docs/images/guides/switch-model.gif" alt="会話の上のモデル名から別のプロバイダーを選び、入力欄の上の Next の予告を確かめて送ると、前の会話の下に新しいモデルの返事が続く"></a><br>
       <strong>10. 会話の途中でモデル・プロバイダーを切り替え</strong> — コンテキスト・名前・Mail・作業フォルダーを保ったまま、別の会社の AI や Local LLM に続きを頼めます。渡るやり取りの件数は、送る前に分かります（<a href="docs/switch-model.md">使い方</a>）。
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <a href="docs/images/guides/file-feedback.gif"><img src="docs/images/guides/file-feedback.gif" alt="月の観望会の PDF に 3 件の希望をまとめて送り、Excel の機材表、地図、PowerPoint、3D モデル、Word、HTML、Markdown、動画にも印を付けて反映を確かめる"></a><br>
+      <strong>11. ファイルに印を付けて、エージェントに伝える</strong> — ポスターの 3 か所を囲んでまとめて送ったり、機材表のセルを選んで「各班に双眼鏡を 2 台ずつ」と頼んだりできます。（待ち時間を短縮）<br>
+      <a href="#file-comments">対応形式と上限</a> · Word・PowerPoint・Excel・PDF・Markdown・HTML・画像・動画・3D
     </td>
   </tr>
 </table>
@@ -207,6 +214,8 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれを使っていても�
 
 **[Android アプリ](docs/android.md)**（Android 12 以上）は、パソコンの **Settings → Phone** の QR コードを読むとつながります。画面を消しても声の会話が続き、返事が要る時に通知が届きます。
 
+[iPhone・iPad で使う（Web 通知と Xcode での試作のビルド）](docs/ios.md)
+
 ![スマホの Reader で待ちの吹き出しの稲妻を押すと、端末が受け取る](docs/images/guides/queued-current-turn-mobile.gif)
 
 詳しくは [スマホから使う](docs/mobile.md) · [Android アプリ](docs/android.md) · [作業中の割り込みの指示（Steer）](docs/steer.md)。
@@ -257,7 +266,7 @@ Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM の�
 
 - **どのモデル・別マシンのエージェントとも音声会話**: 特定のチャットサービスに限らず、手元や別コンピューターで動く Local LLM を含む全 5 ハーネスのエージェントと、自然な会話テンポでそのままやり取りできます。
 - **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では波形クリック・`Esc` で即時停止）。
-- **日英の音声認識と読み上げ**：既定では手元で動きます。聞き取りは日本語も英語も Whisper、読み上げは日本語が chibi-tts、英語が Phonon です。Voice machine で別の PC を選ぶと、マイク音声と読み上げる返信の原文をその PC に送ります。
+- **日英の音声認識と読み上げ**：既定では手元で動きます。聞き取りは日本語が Kanaria（初めて日本語で話すときに約 350 MB の導入を 1 回だけ確認）、英語が Whisper です。読み上げは日本語が chibi-tts、英語が Phonon です。Settings → Voice で日本語の聞き取りを Whisper に戻せます。Voice machine で別の PC を選ぶと、マイク音声と読み上げる返信の原文をその PC に送ります。
 - **見ているペインの相手と話す**: Converse の相手は中央のペインに付いて替わり、ほかのペインの返事も、名前を付けて順に読み上げます。
 - **スマホから電話の形で話す**: cockpit で認識と読み上げを導入しておけば、スマホや iPad の Reader から Dictation と電話の形の Converse（`Call`）で話せます。通話中に文や画像も送れます。[Android アプリ](docs/android.md)なら、画面を消しても会話が続きます。
 - **GPU のある別 PC で CPU だけでも会話**: Voice machine で GPU のある別の PC を選べば、GPU を持たない CPU だけのノート PC などでも、その PC の GPU で文字起こしと読み上げをして会話できます。音声は既存の Peer Mail の認証で中継され、追加のポートは要りません。
@@ -284,6 +293,67 @@ Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM の�
 <img src="docs/images/guides/switch-model-phone.gif" width="260" alt="スマホの Reader でモデル名から別のプロバイダーを選び、Next の予告を確かめて送ると、前の会話の下に新しいモデルの返事が続く">
 
 詳しくは [会話の途中でモデルやプロバイダーを替える](docs/switch-model.md)。
+
+</details>
+
+<a name="file-comments"></a>
+<details>
+<summary><strong>11. ファイルに印を付けて、エージェントに伝える</strong></summary>
+
+Reader で資料を開き、図を囲んで「凡例を右に」と書けば、どこの話かが伝わります。**Mac・Windows（WSL2）・Linux の PC と、送信を有効にしたスマホやタブレットで使えます。**
+
+![月の観望会の地図に橋を描き、3D のフードを延ばし、ポスターに 3 件の希望を反映する様子](docs/images/guides/file-feedback-details.gif)
+
+デモでは待ち時間を短縮しています。
+
+**こんな困りごとに**
+
+| 困りごと | ORRERY でできること |
+| --- | --- |
+| 「どこの話か」の説明が長くなる | 文を選ぶか図を囲むと、その場所と引用がコメントと一緒に届きます |
+| 直したい所が多い | 複数の指摘をまとめて送れます。対応する宛先なら別のファイルへの指摘も一緒に送れます |
+| 更新の後、どこが変わったのか探すことになる | ファイルを開いたままにしておくと、変わった文やセルが黄色になります（対応は下の表） |
+| 動画の一場面や立体の向きは、言葉にしにくい | 動画は時刻と切り抜き、3D は位置と見ていた向きが届きます |
+| 外出中に、確認してほしいファイルが届く | スマホで開いて印を付け、その場で返せます |
+
+**使い方**
+
+1. 会話に出たファイルのチップを押して開きます。手元にあるファイルは、エージェントに「このファイルを見せて」と頼むとチップになります。
+2. 鉛筆を押して場所に印を付け、コメントを書きます。Excel では先にセルを選びます。マイクが使えるときは、声でも書けます。
+3. 直したい所の数だけ繰り返します。送るまでは、書き直しも取り消しもできます。
+4. 全体への頼みがあれば入力欄に書き足し、宛先を確かめて **Send** を押します。
+5. 更新されたファイルを見て、まだ気になる所があれば、もう一度印を付けて送ります。
+
+**活用例**
+
+- **報告書や論文（Word・PDF・Markdown）**: 3 つの段落に「根拠を足して」「短くして」「前の段落とつなげて」と付けて、1 回で送る。長い文書は[読み上げ](docs/voice.md)で聞きながら確かめる
+- **発表スライド（PowerPoint・HTML）**：図を囲んで「右に寄せて」と頼む。HTML では **Select area** で囲む。パソコンでは HTML の本文を直接編集できる
+- **見積もりや機材表（Excel）**: セルの範囲を選んで「20 人の場合で計算し直して」と頼む
+- **ポスターや写真（画像）**: 3 か所を囲んで、題字・配色・余白の希望をまとめて伝える
+- **動画**: 気になる場面で止め、題字を囲んで「もう少し大きく」、別の場面で人物を囲んで「もっと明るく」と頼む
+- **3D プリントの部品（STL・OBJ）**: 穴にピンを置いて「直径を 2 mm 広げて」と頼む
+
+**対応するファイルと上限**
+
+右の 2 列は、同じファイルを開いたまま更新したときに黄色になる箇所です。
+
+| 種類 | 拡張子 | コメント時の上限 | パソコンの黄色表示 | スマホの黄色表示 |
+| --- | --- | --- | --- | --- |
+| Word・PowerPoint | `.docx` `.pptx` | 16 MiB | 文・図 | 文 |
+| Excel | `.xlsx` | 16 MiB | セル | セル |
+| PDF | `.pdf` | 16 MiB | 文・図 | 文 |
+| Markdown | `.md` `.markdown` | 131,072 文字 | 文 | 文 |
+| HTML | `.html` | 8 MiB | 文 | — |
+| 静止画 | `.png` `.jpg` `.jpeg`<br>`.webp` `.gif` | 32 MiB<br>6,400 万画素 | — | — |
+| 動画 | `.mp4` `.mov` `.webm` | 512 MiB | — | — |
+| 3D | `.stl` `.obj` | パソコン 80 MiB<br>スマホ 4 MiB | — | — |
+
+「—」は黄色表示の対象外です。返信に添えられた新版を開いてください。別の PC からの中継は 1 応答 16 MiB までで、表の上限内でも開けないことがあります。
+
+- **Office** は表の 3 形式のみです。Word と PowerPoint はファイルのあるパソコンに LibreOffice が必要です。Excel で必要なのは、結果が未保存の数式を再計算するときだけです。
+- **HTML** で原文の位置を特定できる文は、パソコンの画面で直接編集できます。**アニメーション GIF** は表示のみ。動画は端末で再生できるものに限ります。
+
+[形式ごとの操作と制限](docs/read-a-file.md)
 
 </details>
 

@@ -114,14 +114,8 @@ def test_a_change_while_waiting_keeps_the_draft(change, reason):
     """ % (change, reason))
 
 
-NOTICE = """
-      const notice=()=>get('promptVoiceRefusal').hidden===false?get('promptVoiceRefusalMsg').textContent:null;
-      const moved=(from,to)=>`Not sent. The recipient changed from ${from} to ${to}. To send to ${to}, click the text box, then press Enter.`;
-"""
-
-
 def test_a_new_recipient_while_waiting_is_explained():
-    enter(NOTICE + """
+    enter("""
       say(10);enter();front='SunnyEuler';
       text('最後の言葉。');end();await settle();
       assert.deepEqual([submitted,promptInput.value],[[],'最初の文。最後の言葉。']);
@@ -132,7 +126,7 @@ def test_a_new_recipient_while_waiting_is_explained():
 
 
 def test_a_chosen_recipient_is_not_said_to_have_changed():
-    enter(NOTICE + """
+    enter("""
       promptRecipients.names=['BoldBohr'];say(10);text('言葉。');front='SunnyEuler';enter();
       assert.deepEqual(submitted,[]);
       assert.equal(notice(),'Not sent. You switched agents after speaking. To send to BoldBohr, click the text box, then press Enter.');
@@ -140,7 +134,7 @@ def test_a_chosen_recipient_is_not_said_to_have_changed():
 
 
 def test_a_recipient_chosen_while_waiting_needs_only_enter():
-    enter(NOTICE + """
+    enter("""
       say(10);enter();promptRecipients.names=['BoldBohr'];promptRecipientRevision++;
       text('最後の言葉。');end();
       assert.deepEqual([submitted,notice()],[[],null]);
@@ -174,6 +168,21 @@ def test_an_older_gateway_is_not_asked():
       click('Start');await settle();emit({ready:'MLX'});say(10);enter();
       assert.deepEqual([submitted.length,asked()],[1,0]);
     """)
+
+
+@pytest.mark.parametrize("finish_action", [
+    "end();",
+    "click('Talk');",
+    "click('Close');",
+])
+def test_refusal_strip_clears_when_untranscribed_speech_ends(finish_action):
+    enter("""
+      promptInput.value='';
+      say(10);front='SunnyEuler';enter();
+      assert.equal(get('promptVoiceRefusal').hidden,false);
+      %s
+      assert.equal(get('promptVoiceRefusal').hidden,true);
+    """ % finish_action)
 
 
 def test_a_real_session_reports_the_finish_after_the_text(monkeypatch):
