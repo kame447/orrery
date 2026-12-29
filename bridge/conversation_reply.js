@@ -351,7 +351,8 @@
         sending=false;
         if(status==='accepted'||status==='sent'){
           reader.clear();
-          if(sameText())accepted(draft);else if(entries.length)attachments.drop(entries);
+          if(sameText())accepted(draft);
+          else if(entries.length)attachments.drop(entries);
           clearComments();
         }
         else if(status==='refused'){pending=false;save();}

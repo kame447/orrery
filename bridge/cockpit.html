@@ -18827,12 +18827,14 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
     },
   };
 }
-function clearSentDraft(text,{recordHistory=true,comments=true}={}){
+function clearSentDraft(text,{recordHistory=true,clearReference=true}={}){
   addressedSend=null;
   if(composerSendMode==='one-shot')selectedSteerTarget=null;
   if(recordHistory&&(text.trim()||!readerReply?.hasComment))pushPromptHistory(text);
   else{histIndex=-1;histDraft='';}
-  promptInput.value='';if(comments)readerReply?.clear();promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
+  promptInput.value='';
+  if(clearReference)readerReply?.clear();
+  promptFiles.clear();saveDraft();closeSlashMenu();promptRecipients.close();
 }
 const pendingPromptKey=PROMPT_DRAFT_KEY+':pending';
 let heldPrompt=null;
@@ -19254,7 +19256,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     }else if(manageDraft){
       hideUnconfirmedSend();hideRefusalNotice();
       if(manageDraft&&ownsDraft()){
-        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim()),comments:!answered});
+        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim()),clearReference:!answered});
       }
     }
     sent.forEach(({receipt,queueAction,queueHint})=>receipt?.publish(sent.length,queueAction,queueHint));
@@ -22252,7 +22254,7 @@ const conversationView=(()=>{
       window.pinDeck=OrreryConversationReply.pinDeck?.({host:promptInput.closest('.promptbar'),identity:pinIdentity,windowOwner:pinWindow,
         session:activeSession,getTarget:name=>remoteTabs.get(name)?.replyTarget||namedComposerTarget(name),onError:text=>showToast(text,true),
         input:promptInput,attachments:promptFiles,refreshPrompt:()=>promptCard.refresh(),persistPrompt:saveDraft,
-        draftRevision:()=>promptDraftRevision,accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim()),comments:false})});
+        draftRevision:()=>promptDraftRevision,accepted:draft=>clearSentDraft(draft,{recordHistory:Boolean(draft.trim()),clearReference:false})});
       window.pinDeck?.refresh();
       readerActivity=OrreryReaderActivity.mount({getPanes:()=>panes.values(),
         getProgram:pane=>currentAgents.find(agent=>agent.name===pane.session)?.program,
