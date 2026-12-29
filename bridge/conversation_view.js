@@ -1210,6 +1210,13 @@ function placeCrops(box,tiles){
     function sameReference(sent,record){
       return sent&&record&&sent.agent===record.agent&&sent.id===record.id&&sent.role===record.role&&sent.quote===record.quote;
     }
+    function recordedReference(body,text){
+      const parse=root.OrreryConversationReply?.parse,sent=parse?.(body),record=parse?.(text);
+      if(!sameReference(sent,record))return '';
+      if(!sent.ts||!record.ts)return body;
+      const prefix='Reference: '+sent.agent+' · '+sent.role+' · ';
+      return prefix+record.ts+body.slice(prefix.length+sent.ts.length);
+    }
     function afterReceipt(text,body,notices){
       // Only a recognized notice at a send boundary can be skipped. A copied
       // notice inside the send must match literally along with the other lines.
@@ -1237,12 +1244,8 @@ function placeCrops(box,tiles){
           // can differ: consume the full envelope and reply at this boundary.
           let text=remaining;
           while(notices?.has(text.length))text=text.slice(notices.get(text.length));
-          const parse=root.OrreryConversationReply?.parse,sent=parse?.(body),record=parse?.(text);
-          if(!sameReference(sent,record))return [];
-          if(sent.ts&&record.ts){
-            const prefix='Reference: '+sent.agent+' · '+sent.role+' · ';
-            body=prefix+record.ts+body.slice(prefix.length+sent.ts.length);
-          }
+          body=recordedReference(body,text);
+          if(!body)return [];
         }
         group.push(item);
         remaining=afterReceipt(remaining,body,notices);
@@ -1593,7 +1596,15 @@ function placeCrops(box,tiles){
           // A later attachment or text block can carry the matching text, and a
           // record standing in for a newer send still has to meet its receipt.
           // So does one that Antigravity ends with a send not accepted yet.
-          const endsWith=item=>providerLabel==='Antigravity'&&receiptBody(item)&&body.endsWith('\n'+receiptBody(item));
+          const endsWith=item=>{
+            const raw=receiptBody(item);
+            if(providerLabel!=='Antigravity'||!raw)return false;
+            if(body.endsWith('\n'+raw))return true;
+            const edge=raw.startsWith('Reference: ')?body.lastIndexOf('\nReference: '):-1;
+            if(edge<0)return false;
+            const tail=body.slice(edge+1);
+            return recordedReference(raw,tail)===tail;
+          };
           if(!event.queue_delivery&&![...sending.values()].some(item=>item.recorded===key||endsWith(item)))matchedSubmissions.add(key);
         }
       }

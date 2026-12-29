@@ -563,6 +563,33 @@ assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId)
 """)
 
 
+@pytest.mark.parametrize("case", ["plain", "queued", "repeat", "other"])
+def test_joined_reference_may_arrive_before_ack(case):
+    quote = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: sample\n> Earlier\n\nMy reply"
+    first = quote if case == "repeat" else "Check the fixture input"
+    request = (first + "\n" + quote).replace("00:00:00Z", "00:00:01Z")
+    if case == "other":
+        request = request.replace("message: sample", "message: other")
+    event, = antigravity_events(request)
+    run_reader(LOAD_FIXTURE + f"const scenario={case!r}, sent={json.dumps([first, quote])}, event={json.dumps(event)};" + """
+(async () => {
+  source.read = async () => page([], 0);
+  await loadPage('initial');
+  send('first', sent[0], 20);
+  submissions[0].queueHint = scenario==='queued';
+  const detail = {name:'Fixture', attemptId:'pending', text:sent[1], startedAt:start + 120};
+  promptEvents.get('oc:prompt-sending')({detail});
+  source.read = async () => page([{...event,...nativeEvent(100, event.text, 300),step_index:4}], 900);
+  await loadPage('newer');
+  const ids = () => Array.from(pendingEl.children, row => row.dataset.submissionId);
+  assert.deepEqual(ids(), ['first', 'pending']);
+  promptEvents.get('oc:prompt-submitted')({detail:{...detail, id:'second', submittedAt:detail.startedAt,
+    queueHint:scenario==='queued', broadcastCount:1}});
+  assert.deepEqual(ids(), scenario==='other'?['first','second']:[]);
+})();
+""")
+
+
 def test_a_copied_record_in_a_prompt_is_shown_as_the_prompt():
     events = antigravity_events("Is it still running?\n" + COPIED)
     assert [(event["kind"], event["text"]) for event in events] == [("text", "Is it still running?\n" + COPIED)]
