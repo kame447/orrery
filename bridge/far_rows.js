@@ -49,20 +49,23 @@
     };
     const LOADS=['load','error','loadedmetadata'];
     LOADS.forEach(type=>list.addEventListener(type,loaded,true));
-    // A remembered height holds for one width and text size only. When either changes, every row
+    // Width, text size and the theme's type settings affect wrapping. When they change, every row
     // is drawn at once, before the reading position is restored, and rows are skipped again only
     // after the shape has stayed the same for a while.
     let shape='',settled=0;
+    const reset=()=>{
+      for(const row of list.children){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
+      clearTimeout(settled);
+      settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
+    };
     const reshaped=new ResizeObserver(([{contentRect:{width}}])=>{
       const next=width+' '+getComputedStyle(list).getPropertyValue('--conversation-text-size')+' '+getComputedStyle(list).getPropertyValue('--right-text-size');
       if(!width||next===shape)return;
       const first=!shape;shape=next;
-      if(first)return;
-      for(const row of list.children){near.unobserve(row);sizes.unobserve(row);row.classList.remove('conversation-far');}
-      clearTimeout(settled);
-      settled=setTimeout(()=>{for(const row of list.children)near.observe(row);},1000);
+      if(!first)reset();
     });
     reshaped.observe(list);
+    root.addEventListener('orrery-color-theme-change',reset);
     // Copying a selection leaves out the text of skipped rows (WebKit), so nothing is skipped while
     // text of the conversation is selected. The mark is on the list: rows that are replaced or
     // added under a selection are covered without being tracked.
@@ -77,6 +80,7 @@
     for(const row of list.children)near.observe(row);
     return ()=>{document.removeEventListener('selectionchange',selecting);document.removeEventListener('copy',selecting,true);
       clearTimeout(settled);near.disconnect();sizes.disconnect();changes.disconnect();reshaped.disconnect();
+      root.removeEventListener('orrery-color-theme-change',reset);
       LOADS.forEach(type=>list.removeEventListener(type,loaded,true));};
   };
 })(window);

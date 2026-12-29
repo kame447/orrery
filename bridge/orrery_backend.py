@@ -7072,27 +7072,29 @@ async def dashboard_scope_mode(request: web.Request) -> MailScope:
             # No confirmed answer: answer as the historical scope and let the
             # next mail request ask again instead of pinning the guess.
             raise LookupError("scope_unknown") from None
-        mode = parse_scope_mode(payload)
-        if mode == SCOPE_INSTANCE:
-            identity = payload.get("mail_instance_id")
-            if not isinstance(identity, str) or not re.fullmatch(
-                r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", identity
-            ):
-                identity = None
-            return MailScope(mode=mode, mail_instance_id=identity)
+        if parse_scope_mode(payload) == SCOPE_INSTANCE:
+            return MailScope(mode=SCOPE_INSTANCE, mail_instance_id=payload.get("mail_instance_id"))
         return MailScope(mode=SCOPE_PROJECT)
 
+    shared = {} if shared is None else shared
+    refusals = shared.get("refusals", 0)
     try:
-        mode = await fetch()
+        scope = await fetch()
+        if shared.get("refusals", 0) != refusals:
+            raise LookupError("refused_meanwhile")
+        shared["mode"] = (asyncio.get_running_loop().time(), scope)
     except MailScopeUnavailable:
-        # Explicit instance-scope refusal is not an old dashboard response.
-        # Do not cache the refusal or fall back to a project-key read.
-        return MailScope(mode=SCOPE_INSTANCE)
+        # Explicit instance-scope refusal is not an old dashboard response:
+        # ask again next time, and read nothing until an instance is named.
+        # Answers that were asked for before it no longer count.
+        shared["refusals"] = shared.get("refusals", 0) + 1
+        shared.pop("mode", None)
+        scope = MailScope(mode=SCOPE_INSTANCE)
     except LookupError:
-        return MailScope(mode=SCOPE_PROJECT)
-    if shared is not None:
-        shared["mode"] = (asyncio.get_running_loop().time(), mode)
-    return mode
+        # A dashboard that is restarting keeps the instance scope it answered last.
+        return shared.get("instance") or MailScope(mode=SCOPE_PROJECT)
+    shared["instance"] = scope if scope.mode == SCOPE_INSTANCE else None
+    return scope
 
 
 async def mail_scope(request: web.Request) -> MailScope | None:
@@ -7117,7 +7119,7 @@ def mail_project_filter(
     if scope.mode == SCOPE_INSTANCE:
         # Match the advertised instance and cutover marker in the same read
         # snapshot as the message query, including after a cached version reply.
-        if scope.mail_instance_id is None:
+        if not scope.mail_instance_id:
             raise MailScopeUnavailable("mail_instance_scope_unavailable")
         try:
             connection.execute("BEGIN")

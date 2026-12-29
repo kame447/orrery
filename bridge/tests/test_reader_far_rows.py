@@ -2,8 +2,7 @@
 import json
 
 from selecting import BOX, PRESS, RELEASE
-from test_conversation_review_regressions import open_agents_fixture, select_default_view, wait_reading_layout
-from test_voice_fold import cockpit
+from test_conversation_review_regressions import cockpit, open_agents_fixture, select_default_view, wait_reading_layout
 
 
 def test_skipping_far_rows_keeps_heights_and_selection_keys(cockpit):
@@ -85,6 +84,8 @@ def test_nothing_is_skipped_while_text_is_selected(cockpit):
         .filter(row=>getComputedStyle(row).contentVisibility==='auto').length"""
     wait(skipped + ">40")
     js("window.list=document.querySelector('.conversation-events');window.scroller=list.closest('.conversation-scroll')")
+    # An idle agent's reserved space shrinks independently of the selection.
+    wait("scroller.querySelector('.conversation-tail-room').hidden")
     settle = "new Promise(done=>setTimeout(done,300))"
     place = "[scroller.scrollTop,scroller.scrollHeight]"
     for select in (
@@ -115,6 +116,7 @@ def test_nothing_is_skipped_while_text_is_selected(cockpit):
     # A copy made in the same task as the selection.
     assert js("""(()=>{getSelection().selectAllChildren(list);
         document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true}));return """ + skipped + """})()""") == 0
+    assert js("farPage.events.every(e=>String(getSelection()).includes(e.text.split('\\n')[0]+'\\n'))")
     js("getSelection().removeAllRanges()")
     wait(skipped + ">40")
 
@@ -139,15 +141,15 @@ def test_an_update_leaves_step_cards_far_from_the_view_skipped(cockpit):
     js("""OrreryConversationSource.Source.prototype.read=async()=>farPage;
         openFixtureAgent('Example');finishAgentAttach('Example',1);conversationView.open()""")
     cards = "document.querySelectorAll('.conversation-events>.conversation-steps"
-    wait(cards + ".conversation-far').length>20")
+    wait(cards + "').length===60")
     wait_reading_layout(js, timeout=5)
-    js("""window.drawn=0;new MutationObserver(changes=>{
-          drawn+=changes.filter(change=>/conversation-far/.test(change.oldValue)).length;
-        }).observe(document.querySelector('.conversation-events'),{subtree:true,attributeFilter:['class'],attributeOldValue:true})""")
+    js("""window.drawn=0;const observer=new MutationObserver(changes=>{drawn+=changes.length});
+        for(const notice of document.querySelectorAll('.conversation-steps-notice'))
+          observer.observe(notice,{attributeFilter:['hidden']})""")
     js("farPage.events.push(..." + json.dumps(turn(60)) + ");conversationView.refresh()")
     wait(cards + "').length===61")
-    js("new Promise(done=>setTimeout(done,600))")
     assert js("drawn") == 0
+    wait(cards + ".conversation-far').length>20")
     height = "document.querySelector('.conversation-scroll').scrollHeight"
     skipping = js(height)
     js("""window.drawAll=document.createElement('style');

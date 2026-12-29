@@ -16,6 +16,7 @@ from uuid import uuid4
 INSTANCE = "a" * 32
 OTHER_INSTANCE = "b" * 32
 
+import pytest
 from aiohttp import ClientSession, web
 
 BRIDGE = Path(__file__).resolve().parents[1]
@@ -243,3 +244,67 @@ def test_instance_scope_rejects_legacy_schema(monkeypatch, tmp_path):
         monkeypatch, tmp_path, [(7, "unrelated")],
         {"scope_mode": "instance"}, key="my-project", call=read))
     assert status == 503 and body["error"] == "mail_instance_scope_unavailable"
+
+
+REFUSED = (503, {"error": "mail_instance_scope_unavailable"})
+RESTARTING = (503, {"error": "offline"})
+
+
+@pytest.mark.parametrize("answers, statuses", [
+    # Only a dashboard that names the project scope lets the configured key choose the reads.
+    ([REFUSED, RESTARTING, (200, {"api": 58})], [503, 503, 200]),
+    ([(200, {"scope_mode": "instance", "mail_instance_id": OTHER_INSTANCE}), RESTARTING], [503, 503]),
+    ([(200, {"scope_mode": "instance", "mail_instance_id": INSTANCE}), RESTARTING], [200, 200]),
+], ids=["refused", "other-instance", "same-instance"])
+def test_instance_scope_never_falls_back_to_the_configured_key(monkeypatch, tmp_path, answers, statuses):
+    current = []
+
+    async def version(self, request):
+        status, payload = current[-1]
+        return web.json_response(payload, status=status)
+
+    async def read(browser, base):
+        seen = []
+        for answer in answers:
+            current.append(answer)
+            for route in ("/recent", "/message?id=70", "/thread?thread_id=thread-1"):
+                async with browser.get(base + route) as response:
+                    seen.append(response.status)
+        return seen
+
+    monkeypatch.setattr(Dashboard, "version", version)
+    monkeypatch.setattr(ob, "DASHBOARD_SCOPE_SECONDS", 0)
+    seen, _ = asyncio.run(serve(
+        monkeypatch, tmp_path, [(7, "configured-key")], {"scope_mode": "instance"},
+        key="configured-key", call=read))
+    assert seen == [status for status in statuses for _ in range(3)]
+
+
+def test_an_answer_asked_for_before_a_refusal_does_not_reopen_the_mail(monkeypatch, tmp_path):
+    asked, release = asyncio.Event(), asyncio.Event()
+
+    async def version(self, request):
+        self.hits += 1
+        if self.hits == 1:
+            asked.set()
+            await release.wait()
+            return web.json_response({"scope_mode": "instance", "mail_instance_id": INSTANCE})
+        status, payload = REFUSED if self.hits == 2 else RESTARTING
+        return web.json_response(payload, status=status)
+
+    async def read(browser, base):
+        async def recent():
+            async with browser.get(base + "/recent") as response:
+                return response.status
+
+        early = asyncio.create_task(recent())
+        await asked.wait()
+        refused = await recent()
+        release.set()
+        return [refused, await early, await recent()]
+
+    monkeypatch.setattr(Dashboard, "version", version)
+    seen, _ = asyncio.run(serve(
+        monkeypatch, tmp_path, [(7, "configured-key")], {"scope_mode": "instance"},
+        key="configured-key", call=read))
+    assert seen == [503, 503, 503]
