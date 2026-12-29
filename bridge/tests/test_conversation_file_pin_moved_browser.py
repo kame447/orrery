@@ -201,8 +201,12 @@ def test_names_shown_before_locations_are_hidden_are_hidden_too(pdf_reader):
     pin(js, wait)
     js.press('.conversation-file-pin-action')
     js.press('.file-pin-menu:popover-open [aria-label=Tab]')
+    # The PDF moved to its tab. The conversation still has its own pin.
+    wait(SHEET)
+    js.press('.file-sheet .conversation-preview-close')
     names = """[...document.querySelectorAll('.conversation-file-pins button:first-child,.file-tab button:first-of-type')]
         .map(b=>[b.title,b.getAttribute('aria-label'),b.innerText.trim()])"""
+    wait(names + '.length===2')
     assert js(names) == [['paper.pdf'] * 3] * 2
     hide_locations(js, wait)
     assert js(names) == [['[path]'] * 3] * 2
@@ -247,6 +251,12 @@ def test_a_tab_follows_a_renamed_pdf(gone_tab):
     assert js('files.opened') == ['z' * 32]
     assert js(TAB) == js("document.querySelector('.file-tab button').title") == '[A] - Final.pdf'
     assert js(TABS) == [['120', '[A] - Final.pdf']]
+    # Moved to the conversation, the pin opens the same file by the same check.
+    js.press('.file-sheet .conversation-file-pin-action')
+    js.press('.file-pin-menu:popover-open [aria-label=ReviewFixture]')
+    wait("!!document.querySelector('.conversation-panel:not(.file-sheet) .conversation-markdown-pdf')")
+    assert js('files.opened') == ['z' * 32] * 2
+    assert js(STORED) == {'row': '120', 'key': 'b' * 64, 'label': '[A] - Final.pdf'} and js(NAME) == '[A] - Final.pdf'
 
 
 def test_a_tab_offers_the_rebuilt_pdfs(gone_tab):

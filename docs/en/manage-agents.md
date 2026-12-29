@@ -6,7 +6,7 @@
 2. Turn on **Select** to choose agents (you can also select agents on paired machines). You can select from search results, and your selection stays when you change the search. Selected names appear below. Choose a name to remove it.
 3. Choose **Message** to send one instruction to the selected agents, or **Exit** (check the count, then select **Confirm**) to end them together. Use **Reboot** to restart agents in the same conversations. Each paired machine decides whether its agent may be exited or rebooted.
 
-You can also select persistent agents, but only for **Message**. Their names show **Message only**, and **Exit** and **Reboot** leave them out. Agents without a terminal cannot be selected.
+You can also select persistent agents on this computer, but only for **Message**. Their names show **Message only**, and **Exit** and **Reboot** leave them out. Agents without a terminal cannot be selected.
 
 ### Wait for the current task to finish
 
