@@ -1223,12 +1223,26 @@ function placeCrops(box,tiles){
       while(notices?.has(tail.length))tail=tail.slice(notices.get(tail.length));
       return tail?rest:'';
     }
-    function matchingReceiptTail(index,remaining,accepts,{plain=false,previousAt=-Infinity,notices}={}){
+    function matchingReceiptTail(index,remaining,accepts,{plain=false,previousAt=-Infinity,notices,allowReference=false}={}){
       const group=[];
       for(let next=index;next<submissions.length;next++){
-        const item=submissions[next],body=receiptBody(item);
-        if(!accepts(item)||item.at<=previousAt||!body.trim()||body.startsWith('Reference: ')
+        const item=submissions[next];
+        let body=receiptBody(item);
+        if(!accepts(item)||item.at<=previousAt||!body.trim()
             ||plain&&!waitsInQueue(item)&&!distinctPlain(body))return [];
+        if(body.startsWith('Reference: ')){
+          if(!allowReference)return [];
+          // A later reference may carry the turn's time. Only the timestamp
+          // can differ: consume the full envelope and reply at this boundary.
+          let text=remaining;
+          while(notices?.has(text.length))text=text.slice(notices.get(text.length));
+          const parse=root.OrreryConversationReply?.parse,sent=parse?.(body),record=parse?.(text);
+          if(!sameReference(sent,record))return [];
+          if(sent.ts&&record.ts){
+            const prefix='Reference: '+sent.agent+' · '+sent.role+' · ';
+            body=prefix+record.ts+body.slice(prefix.length+sent.ts.length);
+          }
+        }
         group.push(item);
         remaining=afterReceipt(remaining,body,notices);
         if(remaining===null)return [];
@@ -1257,7 +1271,8 @@ function placeCrops(box,tiles){
         if(!remaining)continue;
         // A coalesced record can keep the first send's timestamp.
         const tail=matchingReceiptTail(index+1,remaining,
-          item=>canJoin(item)&&(waitsInQueue(item)||item.at-first.at<=COALESCING_MS),{plain:!record,previousAt:first.at,notices});
+          item=>canJoin(item)&&(waitsInQueue(item)||item.at-first.at<=COALESCING_MS),
+          {plain:!record,previousAt:first.at,notices,allowReference:providerLabel==='Antigravity'});
         if(!tail.length)continue;
         if(consider){consider([first,...tail]);continue;}
         if(match.length)return [];

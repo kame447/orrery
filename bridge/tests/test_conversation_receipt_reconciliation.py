@@ -508,6 +508,41 @@ def test_a_real_notice_before_a_prompt_preserves_native_matching(case):
 """)
 
 
+@pytest.mark.parametrize("case", [
+    "literal", "turn-time", "third", "notice", "quote-only", "id", "quote", "reply", "incomplete", "other",
+])
+def test_antigravity_joined_reference_requires_the_entire_quote_and_reply(case):
+    first = "Check the fixture input"
+    quote = "The as yet unrecorded line"
+    second = f"Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: sample\n> {quote}\n\nCheck my reply"
+    recorded = second if case == "literal" else second.replace("00:00:00Z", "00:00:01Z")
+    sent = [quote, first]
+    if case != "quote-only":
+        sent.append(second)
+    if case == "third":
+        sent.append("Then check the last example")
+        recorded += "\n" + sent[-1]
+    if case == "notice":
+        recorded = NOTICE + "\n" + recorded
+    if case == "id":
+        recorded = recorded.replace("message: sample", "message: other")
+    if case == "quote":
+        recorded = recorded.replace(quote, "Another quote")
+    if case == "reply":
+        recorded = recorded.replace("my reply", "another reply")
+    if case == "incomplete":
+        recorded = recorded.rsplit("\n", 1)[0]
+    events = antigravity_events(first + "\n" + recorded)
+    expected = ["0"] if case in {"literal", "turn-time", "third", "notice"} else list(map(str, range(len(sent))))
+    run_reader(f"const sent={json.dumps(sent)}, records={json.dumps(events)}, expected={json.dumps(expected)};"
+               f"providerLabel={'Codex' if case == 'other' else 'Antigravity'!r};" + """
+sent.forEach((text, i) => send(String(i), text, 20 + i * 100));
+records.forEach((event, i) => record('4:' + i, event.text, 400,
+  {...event, ts:new Date(start + 400).toISOString()}));
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), expected);
+""")
+
+
 def test_a_copied_record_in_a_prompt_is_shown_as_the_prompt():
     events = antigravity_events("Is it still running?\n" + COPIED)
     assert [(event["kind"], event["text"]) for event in events] == [("text", "Is it still running?\n" + COPIED)]
