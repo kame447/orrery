@@ -692,6 +692,16 @@
         repaint(){repaint();size();},
       });
     }
+    function clearSentMessages(sent){
+      if(!sent?.length||reference?.kind!=='text')return;
+      // Editing a comment replaces its quote object. Adding a quote keeps the others intact.
+      const quotes=reference.quotes.filter(note=>!sent.includes(note));
+      if(!quotes.length)return clear();
+      if(quotes.length===reference.quotes.length)return;
+      for(const note of reference.quotes)if(sent.includes(note))root.OrreryCommentTools?.releaseEntries(note.attachments);
+      reference={...reference,agent:quotes[0].agent,quotes};target=quotes.at(-1).target;
+      version++;repaint();size();showMarks();onChange();
+    }
     function clear(){
       const hadNotes=Boolean(reference?.quotes);
       if(reference?.quotes)for(const note of reference.quotes)root.OrreryCommentTools?.releaseEntries(note.attachments);
@@ -934,7 +944,7 @@
         target=getTarget(agent);reference={kind:'document',agent,quotes};
         bundleBytes=quotes.reduce((sum,n)=>sum+noteBytes(n),0);version++;card.hidden=false;
         repaint();size();showMarks();
-      },add,guard,compose,clear,capturePdfRegionPreflight,captureImageRegionPreflight,get version(){return version;},
+      },add,guard,compose,clear,clearSentMessages,capturePdfRegionPreflight,captureImageRegionPreflight,get version(){return version;},
       get document(){return publicDocument();},
       get hasReference(){return Boolean(reference);},
       get hasStaleImageNotes(){return Boolean(reference?.quotes?.some(note=>note.imageRegionProof&&root.OrreryImageRegionNote?.isStale?.(note.imageRegionProof)));},

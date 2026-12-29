@@ -198,8 +198,8 @@ def staged(cockpit):
       pinDeck.refresh();conversationView.close();conversationView.open();
       window.note=(comment='Review')=>pinDeck.add({agent:activeSession(),kind:'document',path:'a.md',text:'Passage',
         documentToken:'a.md',comment,isCurrent:()=>true},null,{append:true});
-      window.quote=comment=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
-        text:'The plan',comment,isCurrent:()=>true},()=>{});
+      window.quote=(comment,text='The plan')=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
+        text,comment,isCurrent:()=>true},()=>{});
       window.summary=text=>{const f=promptInput;
         f.value=text;f.dispatchEvent(new Event('input'))};
       window.readDraft=async()=>new Promise(resolve=>{
@@ -974,6 +974,33 @@ def test_words_dictated_while_notes_are_sent_stay(staged,late):
     assert all(text in first for text in ('Review both','Shorter','Add a date')) and 'results' not in first
     # Neither the notes nor the comment go out twice.
     assert second=='Review both and add the results'
+
+
+@pytest.mark.parametrize('edit',[False,True],ids=['added','edited'])
+@pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
+def test_pin_receipt_removes_only_unchanged_comments(staged,edit,late):
+    js,wait,_=staged
+    js("note('Shorter');summary('Review both');quote('Add a date')")
+    if edit:
+        assert js("quote('Check the price','The budget')")
+    press_without_receipt(js,wait)
+    if late:
+        js('giveUp()')
+        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
+    if edit:
+        js("""const box=document.querySelector('[aria-label="Comment on quote 2"]');
+              box.value='Check the cost';box.dispatchEvent(new Event('input'))""")
+    else:
+        assert js("quote('Check the cost','The budget')")
+    js('receipt()')
+    wait('!promptBusy&&!pinDeck.pending')
+    assert js('promptInput.value')==''
+    js('void sendPrompt()')
+    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
+    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
+    assert 'Add a date' in first and ('Check the price' in first)==edit and 'Check the cost' not in first
+    assert 'Check the cost' in second and 'The budget' in second
+    assert not any(text in second for text in ('The plan','Add a date','Check the price','Shorter','Review both'))
 
 
 @pytest.mark.parametrize('mode',['folded','terminal'])
