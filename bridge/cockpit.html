@@ -1044,8 +1044,9 @@ addEventListener('error',function(event){
   .file-notes .pin-line{min-height:30px}
   .file-notes .pin-card textarea{font-size:14px;line-height:22px}
   .file-notes .one-file .pin-name,.pin-card:not(.folded) .pin-hint{display:none}
-  .file-notes .one-file:not(.folded) .pin-hint{display:flex;font:12px/1.6 var(--mono);color:var(--ink-dim)}
+  .file-notes .one-file .pin-hint{display:flex;flex:1 1 0;font:12px/1.6 var(--mono);color:var(--ink-dim)}
   .file-notes .one-file .pin-head strong{margin-right:8px}
+  .file-notes .pin-head button{flex:none}
   .screen:has(>.file-sheet)>.termstage,.screen:has(>.file-sheet)>.scr-head{visibility:hidden}
   .file-sheet-status{margin:auto;padding:20px;font:13px var(--mono);color:var(--ink-dim)}
   .split-chip{align-self:center;flex:0 0 auto;margin:0 2px 0 0}

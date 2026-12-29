@@ -153,6 +153,14 @@
       pins:{header,paint,bin,session,locked:()=>pending}});
     const card=host.querySelector('.pin-card');
     card.remove();
+    let fitted=null;
+    // A document and the conversation use different line heights. Measure the
+    // notes that typing had sized again once the card is laid out in the other.
+    function fitNotes(){
+      if(fitted===card.parentElement||card.classList.contains('folded')||!card.offsetHeight)return;
+      fitted=card.parentElement;
+      for(const text of card.querySelectorAll('.pin-text'))if(text.style.height)text.onfocus();
+    }
     function place(){
       if(card.hidden)return;
       const owner=reader.notes[0]?.agent||session();
@@ -168,6 +176,7 @@
       if(card.parentElement!==scroll){
         const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
         scroll.append(card);
+        fitNotes();
         if(follow)scroll.scrollTop=scroll.scrollHeight;
       }
     }
@@ -183,9 +192,11 @@
       }
       fold.title=collapsed?'Expand':'Collapse';fold.setAttribute('aria-label',fold.title);
       hint.replaceChildren();
-      // Under a document the name of the only file stands beside the title (.file-notes).
-      const oneFile=new Set(reader.notes.map(n=>n.path)).size===1;
+      // Under a document the name of the only file stands beside the title (.file-notes),
+      // except where the header has more to say (folded, Check delivery).
+      const oneFile=!collapsed&&(!pending||sending)&&new Set(reader.notes.map(n=>n.path)).size===1;
       card.classList.toggle('one-file',oneFile);
+      fitNotes();
       if((collapsed||oneFile)&&reader.notes.length){
         const photo=collapsed&&card.querySelector('.pin-file .pin-preview');
         if(photo){
