@@ -18909,7 +18909,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   promptBusy=true;promptSteerPending=Boolean(steerTarget);promptInput.readOnly=!options.pendingPrompt;clip.disabled=true;promptCard.refresh();promptRecipients.close();closeSlashMenu();
   hideRefusalNotice();
   const results=[],asked=readerApproval?.asked?.();
-  let release;
+  let release,answered=false;
   try{
     release=await beginBackendOperation(records.length>1?'batch send':'send');
     for(const record of records){
@@ -18945,8 +18945,10 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             problem='Remove the document quote or comment attachments before answering this question';continue;
           }
           if(!record.draft.trim()&&!entries.length){problem='Type an answer to this question before sending the comments';continue;}
-          if(records.length===1&&!entries.length)status=await readerApproval.answerDraft(answering?asked:null,record.draft);
-          else{
+          if(records.length===1&&!entries.length){
+            status=await readerApproval.answerDraft(answering?asked:null,record.draft);
+            answered=status==='accepted';
+          }else{
             logUnroutedPrompt(record.name,'question-with-other-recipients');
             problem='Answer this question without attachments or other recipients';
           }
@@ -19252,7 +19254,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     }else if(manageDraft){
       hideUnconfirmedSend();hideRefusalNotice();
       if(manageDraft&&ownsDraft()){
-        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim())});
+        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim()),comments:!answered});
       }
     }
     sent.forEach(({receipt,queueAction,queueHint})=>receipt?.publish(sent.length,queueAction,queueHint));
