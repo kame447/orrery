@@ -491,22 +491,23 @@ def test_joined_notice_reconciles_after_ack_of_second_send():
 """)
 
 
-@pytest.mark.parametrize("provider", ["claude", "codex"])
-def test_a_prompt_that_begins_with_a_copied_notice_is_the_persons_text(provider):
-    from conversation_readers import input_event
+@pytest.mark.parametrize("provider", ["claude", "codex", "dsh", "hermes"])
+def test_a_prompt_that_begins_with_a_copied_notice_is_the_persons_text(provider, tmp_path):
+    from test_conversation_mail import native
 
     text = NOTICE + "\nIs this one real?"
-    event = input_event([dict(type="text", text=text)], provider, "2026-01-01T00:00:00Z")
+    event, = native(tmp_path, provider, text)
     run_reader(LOAD_FIXTURE + f"const text = {json.dumps(text)}, event = {json.dumps(event)}, provider = {provider!r};" + r"""
 (async () => {
   const deliver = (...records) => ({...page(records, 900), provider});
   source.read = async () => deliver();
   await loadPage('initial');
+  send('partial', 'Is this one real?', 10);
   send('own', text, 20);
   const {id, cursor_before, ts} = nativeEvent(300, '', 90);
   source.read = async () => deliver({...event, id, cursor_before, ts});
   await loadPage('newer');
-  assert.equal(pendingEl.children.length, 0);
+  assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), ['partial']);
   assert.deepEqual(Array.from(timeline.children, row => row.textContent), [text]);
 })();
 """)

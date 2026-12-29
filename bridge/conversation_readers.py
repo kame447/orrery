@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
-from conversation_mail import QUEUED_HEADER, received, received_queued, sent
+from conversation_mail import QUEUED_HEADER, received_input, sent
 from conversation_images import hermes_content, native_image
 from conversation_steps import claude_call, claude_result, image_read_path, mark_step_boundary, opaque, tool_call, tool_result
 from conversation_artifacts import result_error
@@ -66,12 +66,7 @@ def epoch(value, divisor=1):
 def text_event(text,role,ts,*,queued=False):
     if not isinstance(text,str) or not text.strip():return None
     event=dict(kind='text',role=role,text=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT,ts=ts)
-    event=received_queued(event) if queued else received(event)
-    # A notice is one line. More lines can be a person's own text that begins
-    # with a copied notice; the receipt of that send is looked for in all of it.
-    if event['kind']=='mail' and text.startswith('ORRERY Mail ') and '\n' in text.strip() and not event['truncated']:
-        event['input_text']=text
-    return event
+    return received_input(event, queued=queued)
 
 
 def input_event(content, provider, ts):
