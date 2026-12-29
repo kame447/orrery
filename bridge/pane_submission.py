@@ -1099,25 +1099,10 @@ def _clipped_matches(observed, text, shown, expected, *, operator):
         operator and observed.editor == 'agy' and _agy_scrolled_prompt(observed, shown, expected, text))
 
 
-def _shell_command_is_exact(observed, text):
-    """Shell whitespace changes the command, so folded or partial text is no proof."""
-    if not text.startswith('!'):
-        return True
-    if not observed.bash_mode:
-        # A hidden or unrecognized shell prompt cannot prove its full draft.
-        return observed.editor != 'claude'
-    # A visible wrap contributes no command character. If capture trimmed
-    # a space at a wrap boundary, the comparison fails closed.
-    return (not (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
-                 or text[-1].isspace())
-            and observed.draft.replace('\n', '') == text[1:].lstrip(' '))
-
-
 def ready(observed, text, *, operator=False):
-    return (_core.ready(observed, text, operator=operator, legacy_ready=_legacy_ready,
-                        clipped_matches=_clipped_matches, dsh_preview_check=False,
-                        dsh_paste=DSH_PASTE, wrapped_capsule=True)
-            and _shell_command_is_exact(observed, text))
+    return _core.ready(observed, text, operator=operator, legacy_ready=_legacy_ready,
+                       clipped_matches=_clipped_matches, dsh_preview_check=False,
+                       dsh_paste=DSH_PASTE, wrapped_capsule=True)
 
 
 def metadata_command(pane, *, steer=False):

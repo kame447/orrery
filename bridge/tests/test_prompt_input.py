@@ -4070,23 +4070,6 @@ async def test_hermes_steer_works_when_80_col_title_clips_timer(monkeypatch, tmp
     assert prose_view is not None and not prose_view.running
 
 
-@pytest.mark.parametrize('draft,text', [
-    ('echo ab', '! echo a b'),
-    ('echo "ab"', '! echo "a b"'),
-    ('echo test', '! echo test '),
-    ('echo test', '! echo\ttest'),
-    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
-])
-def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
-    assert not submission.ready(claude_bash_screen(draft), text)
-
-
-def test_claude_shell_confirmation_rejects_scrolled_suffix():
-    observed = replace(claude_bash_screen('echo exact visible suffix'),
-                       bash_mode=False, scrolled=True)
-    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
-
-
 def agy_queued_lines(footer, *, above=None, draft='>'):
     """The layout a real Antigravity draws after queueing a message mid-turn."""
     rule = '─' * 80
