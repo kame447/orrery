@@ -421,13 +421,26 @@ def parse_dsh_question(text):
                 selected=selected, position=position - 1, count=count, multiple=multiple,
                 draft=raw, control=DSH_OTHER[0] if mode == 'other' else DSH_CHOICE[0])
 
+def agy_status(row):
+    """The bottom line without the count Antigravity 1.6 adds while it waits for an answer.
+
+    "esc to cancel   accept-edits · Gemini Neon · low · ⚑ 1 needs you · alt+[ agents". A narrow
+    pane drops the mode and model before the count, then cuts the first words.
+    """
+    left, count, _ = row.partition('⚑ ')
+    if not count:
+        return row
+    left = left.rstrip(' \t·')
+    return 'esc to cancel' if 'esc to cancel'.startswith(left) else left
+
+
 def parse_agy_question(text):
     """Antigravity's question selector and write-in field have distinct footers."""
     if not isinstance(text, str) or len(text) > 65536 or 'Question ' not in text:
         return None
     rows = [SGR.sub('', line).rstrip() for line in text.splitlines()[-96:]]
     rows = [line for line in rows if line]
-    if len(rows) < 5 or not AGY_MENU_STATUS.fullmatch(rows[-1]):
+    if len(rows) < 5 or not AGY_MENU_STATUS.fullmatch(agy_status(rows[-1])):
         return None
     control = rows[-2].strip()
     mode = 'other' if control in AGY_EDITORS else 'choice'
@@ -1028,7 +1041,8 @@ def dsh_approval_candidate(text):
 def agy_approval_candidate(text):
     """Recognize the active run-command menu for terminal review only."""
     tail = [row.strip() for row in SGR.sub('', text).splitlines() if row.strip()][-40:]
-    if tail and (AGY_STATUS.fullmatch(tail[-1]) or AGY_APPROVAL_STATUS.fullmatch(tail[-1])):
+    status = agy_status(tail[-1]) if tail else ''
+    if AGY_STATUS.fullmatch(status) or AGY_APPROVAL_STATUS.fullmatch(status):
         tail.pop()
     if len(tail) >= 2 and ' '.join(tail[-2:]) == AGY_APPROVAL_CONTROLS:
         tail[-2:] = [AGY_APPROVAL_CONTROLS]
