@@ -71,6 +71,29 @@ def test_working_light_tracks_the_local_model_label(cockpit, program):
     assert copies == [json.dumps(label) for label in labels]
 
 
+def test_working_light_ellipsizes_the_same_model_name_as_the_label(cockpit):
+    answer = load('loading', 30, 50)
+    answer['load']['model'] = 'Harbor 27B Extended Context Workshop Example Model With A Long Name'
+    js, wait, client = ready(cockpit, [answer])
+    client.call('Emulation.setDeviceMetricsOverride', width=1441, height=900, deviceScaleFactor=2, mobile=False)
+    wait("matchMedia('(min-resolution:2dppx)').matches")
+    js("work('dsh')")
+    wait(LINE + "[0].startsWith('Loading Harbor')")
+    for width in (112, 157, 480):
+        sizes = js("""(()=>{
+          const label=document.querySelector('.conversation-activity-label'),box=label.parentElement;
+          box.style.flex='0 0 WIDTHpx';
+          const copy=label.querySelector('.working-band>span');
+          return [label,copy].map(node=>{
+            const r=node.getBoundingClientRect(),style=getComputedStyle(node);
+            return [r.width,r.left-box.getBoundingClientRect().left,style.overflowX,style.textOverflow,
+                    node.scrollWidth>node.clientWidth]});
+        })()""".replace('WIDTH', str(width)))
+        for actual, offset, overflow, end, clipped in sizes:
+            assert abs(actual - width) < .5 and abs(offset) < .5, sizes
+            assert (overflow, end, clipped) == ('hidden', 'ellipsis', width < 480), sizes
+
+
 def test_a_model_switch_is_the_only_progress_shown(cockpit):
     js, wait, client = ready(cockpit, [load('loading', 30, 50)])
     js("work('dsh')")
