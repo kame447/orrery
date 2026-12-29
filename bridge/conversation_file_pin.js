@@ -223,7 +223,9 @@
         }
         const {item,event}=found;
         let ref=item.label?item:{...item,kind:'image',label:item.target.split('/').pop()},origin=event;
-        const moved=pin.link?null:await findMoved(source,name,pin,item,mine.signal);
+        // A tab may still have the old name of a renamed PDF that this pin followed.
+        const kept=saved.find(p=>id(p)===id(pin));
+        const moved=pin.link?null:await findMoved(source,name,kept&&followed(kept,item)?kept:pin,item,mine.signal);
         if(pin.link)ref=await findLinked(item,pin.link,mine.signal);
         if(mine!==request||current()!==name)return;
         if(moved?.reason){
@@ -264,5 +266,5 @@
     }
     return {bind,adopt,preview:pinAction,cancel(){action=null;cancel();}};
   }
-  root.OrreryConversationFilePin=Object.freeze({mount,findMoved,choice});
+  root.OrreryConversationFilePin=Object.freeze({mount,findMoved,followed,choice});
 })(window);

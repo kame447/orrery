@@ -326,6 +326,75 @@ def test_a_tab_never_opens_an_old_name_used_again_without_a_choice(gone_tab, pla
         assert js("document.querySelectorAll('.file-tab').length") == 1
 
 
+def move(js, place, panel='.conversation-panel:not(.file-sheet)'):
+    js.press(panel + ' .conversation-file-pin-action')
+    js.press(f'.file-pin-menu:popover-open [aria-label={place}]')
+
+
+@pytest.fixture
+def gone_both(pdf_reader):
+    """The conversation and a tab both keep the PDF, which then gets a new name."""
+    js, wait = pdf_reader
+    js("document.querySelector('.conversation-files .conversation-file').click()")
+    pin(js, wait)
+    move(js, 'Tab')
+    wait(SHEET)
+    js.press('.file-sheet .conversation-preview-close')
+    js("files.missing.push('P'.repeat(32));files.opened=[]")
+    js(FOUND)
+    return js, wait
+
+
+ASKED = "[...document.querySelectorAll('.file-sheet-status .oc-btn--text')].map(b=>b.textContent)"
+
+
+@pytest.mark.parametrize('place', ['Tab', 'Split'])
+def test_a_tab_takes_over_the_new_name_that_the_conversation_followed(gone_both, place):
+    js, wait = gone_both
+    js.press(OPEN)
+    wait(PDF)
+    assert js(NAME) == '[A] - Final.pdf' and js(TABS) == [['120', 'paper.pdf']]
+    js(RETURN)
+    move(js, place)
+    wait(ASKED + '.length>0')
+    assert js(ASKED) == ['paper.pdf'] and js('files.opened') == [] and not js(SHEET)
+    assert js(TABS) == [['120', '[A] - Final.pdf']]
+    js.press('.file-sheet-status .oc-btn--text')
+    wait(SHEET)
+    assert js(TABS) == [['120', 'paper.pdf']]
+
+
+def test_a_tab_keeps_the_new_name_when_the_old_one_is_moved_there(gone_both):
+    js, wait = gone_both
+    js.press('.file-tab button')
+    wait(SHEET)
+    js.press('.file-sheet .conversation-preview-close')
+    js(RETURN)
+    # The link in the message opens the file that has the old name now.
+    js("document.querySelector('.conversation-files .conversation-file').click()")
+    wait(PDF)
+    js('files.opened=[]')
+    move(js, 'Tab')
+    wait(ASKED + '.length>0')
+    assert js(ASKED) == ['paper.pdf'] and js('files.opened') == [] and not js(SHEET)
+    assert js(TABS) == [['120', '[A] - Final.pdf']]
+
+
+def test_the_conversation_keeps_the_new_name_when_a_tab_with_the_old_one_is_moved_there(gone_both):
+    js, wait = gone_both
+    js.press(OPEN)
+    wait(PDF)
+    js.press('.conversation-preview-close')
+    js(RETURN)
+    js.press('.file-tab button')
+    wait(SHEET)
+    js('files.opened=[]')
+    move(js, 'ReviewFixture', '.file-sheet')
+    wait(CHOICES + '.length>0')
+    assert js(CHOICES) == ['paper.pdf'] and js(STATUS) == RETURNED
+    assert js('files.opened') == [] and js(CLOSED) and js(NAME) == '[A] - Final.pdf'
+
+
 def test_a_tab_offers_the_rebuilt_pdfs(gone_tab):
     js, wait = gone_tab
     js(f"show(3,'[A] - Final.pdf','{'7' * 64}')")

@@ -66,7 +66,7 @@
   }
   function ensure(file){
     const found=entries.get(key(file));
-    if(found)return found;
+    if(found){found.moved=file.label;return found;}
     if(!save([...entries.values()].map(e=>e.file).concat(file)))return;
     const entry=add(file);labels();
     entry.open.scrollIntoView({block:'nearest',inline:'nearest'});return entry;
@@ -82,7 +82,8 @@
 
   // Only the selected file incurs I/O. A recorded file must still belong to
   // the same conversation and the same row, even after a launch change.
-  async function resolve(file,source,signal){
+  async function resolve(entry,source,signal){
+    const {file}=entry,pins=root.OrreryConversationFilePin;
     if(file.kind!=='record'){
       const {path,label}=file,ref={path,label};
       if(file.kind==='path')return {ref};
@@ -107,7 +108,10 @@
       .find(r=>r?.file_pin_key===file.key);
     if(!item)throw unavailable();
     const ref=item.label?item:{...item,kind:'image',label:file.label};
-    const moved=await root.OrreryConversationFilePin?.findMoved(source,file.agent,file,ref,signal);
+    // The place it was moved from may have followed a renamed PDF that this tab still has under its old name.
+    if(entry.moved&&!pins?.followed(file,ref)&&pins?.followed({label:entry.moved},ref))rename(entry,entry.moved);
+    delete entry.moved;
+    const moved=await pins?.findMoved(source,file.agent,file,ref,signal);
     if(moved?.reason)throw Object.assign(new Error(moved.reason),{pins:moved.pins});
     if(moved)return {ref:moved.ref,record:{...record,references:[moved.ref]},label:moved.ref.label};
     return {ref,record};
@@ -219,7 +223,7 @@
       if(signal.aborted)return;
       const source=new OrreryConversationSource.Source();
       Object.assign(source,localHtmlActions(source));
-      const {ref,record,saved,label}=await resolve(entry.file,source,signal);
+      const {ref,record,saved,label}=await resolve(entry,source,signal);
       if(signal.aborted)return;
       if(label)rename(entry,label);
       const body=document.createElement('div');body.className='file-sheet-body';

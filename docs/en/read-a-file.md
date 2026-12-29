@@ -47,7 +47,7 @@ Pinned names and tabs stay after a reload. Select **×** beside a name to remove
 
 The pin appears when Reader can identify the file in the conversation record. Ordinary files open with their current contents. If the original record or file is unavailable, or an upload has changed, Reader explains why it cannot open the file.
 
-A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin. If a PDF with the old name exists again after a rename, Reader does not open it by itself either; you choose it from a button.
+A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin. If a PDF with the old name exists again after the pin took the new name, Reader does not open it by itself either; you choose it from a button.
 
 ## Comment on files on a computer
 
