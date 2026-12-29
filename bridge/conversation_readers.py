@@ -18,12 +18,12 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
-from conversation_mail import QUEUED_HEADER, received, received_queued, sent
+from conversation_mail import QUEUED_HEADER, received_input, sent
 from conversation_images import hermes_content, native_image
 from conversation_steps import claude_call, claude_result, image_read_path, mark_step_boundary, opaque, tool_call, tool_result
 from conversation_artifacts import result_error
 
-from conversation_history import (AGY_PROGRAMS, HistoryUnavailable, MAX_SCAN, MAX_TEXT, PAGE_SIZE,
+from conversation_history import (AGY_PROGRAMS, HistoryUnavailable, MAX_SCAN, MAX_TEXT, PAGE_SIZE, agy_full_transcript, agy_full_usable,
     open_bound_transcript, assert_transcript_identity, conversation_binding, read_codex_page, recorded_model)
 
 try:
@@ -66,7 +66,7 @@ def epoch(value, divisor=1):
 def text_event(text,role,ts,*,queued=False):
     if not isinstance(text,str) or not text.strip():return None
     event=dict(kind='text',role=role,text=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT,ts=ts)
-    return received_queued(event) if queued else received(event)
+    return received_input(event, queued=queued)
 
 
 def input_event(content, provider, ts):
@@ -248,6 +248,13 @@ def claude_queue_operation(item, sid):
 
 AGY_REQUEST_START = '<USER_REQUEST>\n'
 AGY_REQUEST_END = '\n</USER_REQUEST>'
+# Gemini can go on after its answer and write the next input itself, whole and in the
+# form of this record. Nobody sent it, so it is not shown as part of the answer. An
+# answer that shows this form goes on after it, or closes its code block.
+AGY_MADE_UP = re.compile(r'(?:^|\n)(user\n<USER_REQUEST>\n(?:(?!</USER_REQUEST>).)*</USER_REQUEST>'
+                         r'(?:\n<ADDITIONAL_METADATA>(?:(?!</ADDITIONAL_METADATA>).)*</ADDITIONAL_METADATA>)?)\s*\Z', re.S)
+MADE_UP_DETAIL = ('The agent went on after its answer and wrote the next message itself. '
+                  'It may act on it, so check what it does next.\n\n')
 AGY_NOTICE_CUT = re.compile(r'\n<truncated [0-9]+ bytes>\r?(?:\n[^\n]*|\Z)')
 AGY_LAUNCH_TRIGGER = re.compile(r'Begin the ORRERY task [a-f0-9]{12}\Z')
 AGY_UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
@@ -293,11 +300,15 @@ def agy_tool(call):
 def agy_input_events(request, ts):
     """Keep queued prompts together between single-line Telemetry notices."""
     events = []
+    notices = []
+    line = 0
     start = 0
     for header in QUEUED_HEADER.finditer(request):
         at = header.start()
         if at < start or (at and request[at - 1] != '\n'):
             continue
+        if request.endswith(AGY_REQUEST_START, 0, at):
+            continue  # A copied record inside a prompt, not a notice of its own.
         end = request.find('\n', at)
         if end < 0:
             end = len(request)
@@ -320,9 +331,17 @@ def agy_input_events(request, ts):
         if prompt:
             events.append(prompt)
         events.append(notice)
+        # Line spans survive a browser's UTF-16 indexing and CRLF normalization.
+        first = line + request.count('\n', start, at)
+        line = first + request.count('\n', at, end) + 1
+        notices.append((first, line))
         start = end + 1
     if tail := text_event(request[start:], 'user', ts):
         events.append(tail)
+    # Keep each prompt's own cursor. Only the reader with pending sends knows
+    # whether a notice belongs to a literal paste or separates two prompts.
+    if start and '\n' in request and len(request) <= MAX_TEXT:
+        events[0].update(input_text=request, input_notices=notices)
     return list(enumerate(events))
 
 
@@ -352,14 +371,15 @@ def agy_normalize(item):
             return []  # The confirmed checkpoint is the visible event.
         return agy_input_events(request, ts)
     if kind == 'PLANNER_RESPONSE' and source == 'MODEL':
-        event = text_event(content, 'assistant', ts)
+        made_up = AGY_MADE_UP.search(content) if isinstance(content, str) else None
+        event = text_event(content[:made_up.start()] if made_up else content, 'assistant', ts)
         events = [(0, event)] if event else []
         model = recorded_model(item.get('model'))
         if event and model:
             event['model'] = model
         if event and cut_content:
             event['truncated'] = True
-        calls = item.get('tool_calls')
+        slot, calls = 0, item.get('tool_calls')
         for slot, call in enumerate(calls[:MAX_BLOCKS-1] if isinstance(calls, list) else [], 1):
             name, args = agy_tool(call)
             if name:
@@ -368,6 +388,10 @@ def agy_normalize(item):
                 if step := event.get('step'):
                     step.update(phase='complete', status='observed')
                 events.append((slot, event))
+        if made_up:  # Last, so that the number of a call stays its place in tool_calls.
+            events.append((slot + 1, dict(kind='system', role='system', ts=ts, task_failed=True,
+                                          text='Made-up message · nobody sent it',
+                                          system_detail=(MADE_UP_DETAIL + made_up[1])[:MAX_TEXT])))
         return events
     if kind == 'GENERIC' and source == 'MODEL' and isinstance(content, str) and AGY_RESULT_HEADER.match(content):
         # agy 1.5.16 does not put a call ID or exit verdict in this record.
@@ -1167,7 +1191,7 @@ def open_reader(row,expect_inode=None):
     """`expect_inode`: compare the bare descriptor before the Reader reads a byte."""
     if row.get('history_binding')!='bound':
         raise HistoryUnavailable('history_stale' if row.get('history_binding')=='stale' else 'history_unconfirmed')
-    p=provider(row);path=row.get('transcript_path')
+    p=provider(row);path=row.get('transcript_path');full=False
     if p is None:raise HistoryUnavailable('provider_unavailable')
     if not isinstance(path,str) or (p in {'codex','claude'} and not path.endswith('.jsonl')
         or p=='dsh' and not path.endswith(('.jsonl','.jsonl.zstd'))
@@ -1179,9 +1203,14 @@ def open_reader(row,expect_inode=None):
                 or transcript.parts[-6:-1] != ('antigravity-cli','brain',sid,'.system_generated','logs')
                 or transcript.name not in AGY_TRANSCRIPTS):
             raise HistoryUnavailable('invalid_binding')
+        path = agy_full_transcript(path)
+        full = path != row['transcript_path']
+        row = dict(row, transcript_path=path)
     reader=None
     try:
         with open_bound_transcript(path) as stream:
+            # Replaced since it was chosen: the next read chooses again.
+            if full and not agy_full_usable(os.fstat(stream.fileno())):raise HistoryUnavailable('history_changed')
             if expect_inode is not None:
                 info=os.fstat(stream.fileno())
                 if (info.st_dev,info.st_ino)!=tuple(expect_inode):raise InodeMismatch('history_changed')

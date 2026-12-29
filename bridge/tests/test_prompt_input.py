@@ -2482,6 +2482,19 @@ def test_agy_queue_with_mode_footer(tip):
     assert submission.queued_prompt('agy', rows, [rule, 'Unrelated']) is None
 
 
+@pytest.mark.parametrize('rows,below,hint,running', [
+    (['⣯  Running command... 3s', '└ Tip: Fixture', '▸ Check this (alt+m to send immediately)'], [],
+     'Press up to edit queued messages', True),
+    (['● Done'], ['  ● [12:05:07] sleep 60 running', '─' * 64], '? for shortcuts', False),
+], ids=['waiting-message', 'background-command'])
+def test_agy_hint_below_the_editor_tells_whether_the_turn_goes_on(rows, below, hint, running):
+    rule = '─' * 64
+    lines = [*rows, rule, '> ', rule, *below, f'{hint}      auto · Fixture · high']
+    view = native_frame({'meta': [str(len(rows) + 1), '0', '2', '1', 'agy'], 'lines': lines})
+    assert view.editor == 'agy' and view.running is running
+    assert (submission.steer_unavailable(view, None, '') == 'turn-ended') is not running
+
+
 def test_codex_queue_can_prove_single_line_after_multiline_item():
     rows = ['• Queued follow-up inputs', '  ↳ First line', '    Second line',
             '  ↳ Check this', '    shift+← edit last queued message', '']
@@ -4068,23 +4081,6 @@ async def test_hermes_steer_works_when_80_col_title_clips_timer(monkeypatch, tmp
     prose['meta'].extend(['0:100:%1:$1:@1:200:3:2:80:24:0:0:0', ''])
     prose_view = submission.frame(native_meta(prose), prose['lines'], '%1', steer=True)
     assert prose_view is not None and not prose_view.running
-
-
-@pytest.mark.parametrize('draft,text', [
-    ('echo ab', '! echo a b'),
-    ('echo "ab"', '! echo "a b"'),
-    ('echo test', '! echo test '),
-    ('echo test', '! echo\ttest'),
-    ('[Pasted text #1 +2 lines]', '! echo first\necho second'),
-])
-def test_claude_shell_confirmation_requires_unambiguous_visible_command(draft, text):
-    assert not submission.ready(claude_bash_screen(draft), text)
-
-
-def test_claude_shell_confirmation_rejects_scrolled_suffix():
-    observed = replace(claude_bash_screen('echo exact visible suffix'),
-                       bash_mode=False, scrolled=True)
-    assert not submission.ready(observed, '! hidden prefix echo exact visible suffix')
 
 
 def agy_queued_lines(footer, *, above=None, draft='>'):

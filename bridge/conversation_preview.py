@@ -1347,6 +1347,12 @@ class ReferenceStore:
             if body and pin_document(body,attachments[1:]):
                 caption=body
                 attachments=attachments[1:]
+        if (caption=='Read the attached conversation quotes and reply:'
+                and attachments[0]['label']=='orrery-conversation-quotes.txt' and attachments[0]['extension']=='txt'):
+            body=self.note_text(attachments[0])
+            if body and body.startswith('Reference: '):
+                caption=body
+                attachments=attachments[1:]
         event['input_display_text']=caption+suffix
         if not attachments:return set()
         if any(attachment['kind']=='image' for attachment in attachments):event['input_images']=True

@@ -117,13 +117,7 @@ HERMES_TOOL_PROGRESS = _core.HERMES_TOOL_PROGRESS
 HERMES_GHOST = re.compile(r'\x1b\[38;5;241m[^\x1b]+(?:\x1b\[39m)?[ \t]*$')
 HERMES_MENU_STYLING = _core.HERMES_MENU_STYLING
 PASTING = _core.PASTING
-# While messages are queued during a turn, the queue hint takes the place of
-# "esc to cancel". It counts only in front of the mode and its separator.
-AGY_MODE = re.compile(
-    r'^(?:(?:\? for shortcuts|esc to cancel|' + re.escape(CLAUDE_QUEUE_HINT)
-    + r')\s{2,})?(?:auto|plan|accept[- ]edits)\s+·\s+', re.I)
-# The vendored core parses with its own copy, so give it the Cockpit pattern.
-_core.AGY_MODE = AGY_MODE
+AGY_MODE = _core.AGY_MODE
 AGY_MODE_ONLY = _core.AGY_MODE_ONLY
 AGY_MODEL_FOOTER = _core.AGY_MODEL_FOOTER
 AGY_SCROLL_MARKER = re.compile(
@@ -709,9 +703,7 @@ def wrapped_claude_foreground(identity):
     return None
 
 
-def _agy_running(above, tail, *, menu):
-    return (_core.agy_running(above, tail, menu=menu)
-            or not menu and any(row.startswith(CLAUDE_QUEUE_HINT) and AGY_MODE.match(row) for row in tail[1:]))
+_agy_running = _core.agy_running
 
 
 def _agy_queued_spinner(plain, start):
@@ -1099,25 +1091,10 @@ def _clipped_matches(observed, text, shown, expected, *, operator):
         operator and observed.editor == 'agy' and _agy_scrolled_prompt(observed, shown, expected, text))
 
 
-def _shell_command_is_exact(observed, text):
-    """Shell whitespace changes the command, so folded or partial text is no proof."""
-    if not text.startswith('!'):
-        return True
-    if not observed.bash_mode:
-        # A hidden or unrecognized shell prompt cannot prove its full draft.
-        return observed.editor != 'claude'
-    # A visible wrap contributes no command character. If capture trimmed
-    # a space at a wrap boundary, the comparison fails closed.
-    return (not (observed.scrolled or observed.draft_continues or CONTROL_BYTES.search(text)
-                 or text[-1].isspace())
-            and observed.draft.replace('\n', '') == text[1:].lstrip(' '))
-
-
 def ready(observed, text, *, operator=False):
-    return (_core.ready(observed, text, operator=operator, legacy_ready=_legacy_ready,
-                        clipped_matches=_clipped_matches, dsh_preview_check=False,
-                        dsh_paste=DSH_PASTE, wrapped_capsule=True)
-            and _shell_command_is_exact(observed, text))
+    return _core.ready(observed, text, operator=operator, legacy_ready=_legacy_ready,
+                       clipped_matches=_clipped_matches, dsh_preview_check=False,
+                       dsh_paste=DSH_PASTE, wrapped_capsule=True)
 
 
 def metadata_command(pane, *, steer=False):

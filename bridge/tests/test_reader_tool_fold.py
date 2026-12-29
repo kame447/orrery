@@ -30,6 +30,30 @@ def prepare(cockpit, theme='dark', layout='desktop', rows=None, mode='cursor'):
     return js, wait, client
 
 
+def test_one_message_does_not_set_up_a_clock_for_each_tool_time(cockpit):
+    rows = [row for i in range(12) for row in [event('text'+str(i)), *tools('run'+str(i)+'-', 1)]]
+    rows[-1]['ts'] = '2026-01-01T13:45:00Z'
+    js, wait, _ = prepare(cockpit, rows=rows)
+    result = js("""(async()=>{
+      const dates=foldPage.events.slice(-2).map(e=>new Date(e.ts));
+      const expected=dates.map(d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})).join('–');
+      const original=Date.prototype.toLocaleTimeString,formatter=Intl.DateTimeFormat;
+      let setups=0;
+      Date.prototype.toLocaleTimeString=function(...args){setups++;return original.apply(this,args);};
+      Intl.DateTimeFormat=new Proxy(formatter,{construct(target,args){setups++;return new target(...args);}});
+      try{
+        foldPage.events.push({id:'more',kind:'text',role:'assistant',text:'Another message'});
+        foldPage.after='more';
+        await conversationView.refresh();
+      }finally{Date.prototype.toLocaleTimeString=original;Intl.DateTimeFormat=formatter;}
+      const groups=foldGroups();
+      return {setups,count:groups.length,added:!!reader.querySelector('[data-event-id=more]'),
+        same:groups.at(-1).querySelector('.conversation-tool-times').textContent===expected};
+    })()""")
+    assert result['added'] and result['count'] == 12 and result['same']
+    assert result['setups'] <= 1
+
+
 def key(client, value, code):
     for kind in ['keyDown', 'keyUp']:
         client.call('Input.dispatchKeyEvent', type=kind, key=value, code='Space' if value == ' ' else value, windowsVirtualKeyCode=code, **({'text':' ' if value == ' ' else '\r'} if kind == 'keyDown' else {}))
@@ -177,7 +201,15 @@ def test_closed_boundary_merges_and_internal_jump_reveals_the_tool(cockpit, them
 def test_retention_removes_events_without_orphaning_groups(cockpit, theme, direction):
     js, wait, client = prepare(cockpit, theme, rows=tools(count=200))
     assert js('foldGroups().length') == 1
+    # Count list reads, independent of the browser's speed. The second page
+    # evicts 200 rows and must not scan the whole list once per eviction.
+    js("""(()=>{
+      const list=reader.querySelector('.conversation-events');
+      const children=list.children;
+      Object.defineProperty(list,'children',{get(){window.listReads++;return children;}});
+    })()""")
     for n in range(2):
+        js('window.listReads=0')
         page = dict(mode='cursor', events=tools('page'+str(n), 150), before='older'+str(n), after='newer'+str(n), has_older=False)
         if direction == 'older':
             js('foldOlder='+json.dumps(page)+';reader.querySelector(".conversation-older").hidden=false;reader.querySelector(".conversation-older").click()')
@@ -185,6 +217,10 @@ def test_retention_removes_events_without_orphaning_groups(cockpit, theme, direc
             js('readerScroll.scrollTop=1e9;foldPage='+json.dumps(page)+';conversationView.refresh()')
         wait("reader.querySelector('[data-event-id=page"+str(n)+"0]')!==null")
     assert js("reader.querySelectorAll('.conversation-event').length") == 800
+    assert js('listReads') < 100
+    edges = js("""(()=>{const rows=reader.querySelectorAll('.conversation-event');
+      return [rows[0].dataset.eventId,rows[rows.length-1].dataset.eventId];})()""")
+    assert edges == (['t100', 'page1149r'] if direction == 'newer' else ['page10', 't99r'])
     assert js('foldGroups().length') == 1
     assert js("foldGroups()[0].querySelector('.conversation-tool-count').textContent") == '400 tool calls'
     assert js("[...reader.querySelectorAll('.conversation-event')].every(e=>e.hidden)")

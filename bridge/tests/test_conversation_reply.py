@@ -374,7 +374,7 @@ def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown,aft
 
 
 @pytest.mark.parametrize('recipients', [[], ['ReviewFixture'], ['ReviewFixture','OtherFixture']], ids=['open', 'addressed', 'batch'])
-@pytest.mark.parametrize('added', ['text', 'reference', 'attachment'])
+@pytest.mark.parametrize('added', ['text', 'reference', 'attachment', 'choosing'])
 def test_a_late_receipt_keeps_what_was_added_during_the_send(cockpit,added,recipients):
     js,wait,client=ready(cockpit)
     two_agents(js)
@@ -406,10 +406,32 @@ def test_a_late_receipt_keeps_what_was_added_during_the_send(cockpit,added,recip
     if added=='attachment':
         js("promptFiles.addPaths(['/fixture/note.txt'])")
         kept[2]=1
+    if added=='choosing':
+        js("HTMLInputElement.prototype.click=()=>{};document.getElementById('promptClip').click()")
     js('late.forEach(accept=>accept())')
     assert js("promptUnconfirmed.hidden&&toastEl.textContent.endsWith('received the earlier prompt. Draft kept.')")
     assert js('[promptInput.value,readerReply.hasReference,promptFiles.entries.length]')==kept
-    assert kept!=['Review this',False,0]
+    assert js('promptFiles.choosing') if added=='choosing' else kept!=['Review this',False,0]
+
+
+def test_a_receipt_for_an_earlier_try_leaves_the_resend_alone(cockpit):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          window.late={};send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            late[p.paneId]=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true};
+          promptRecipients.set(['ReviewFixture','OtherFixture']);promptInput.value='Review this'""")
+    for send in ('void sendPrompt()','window.first=late;late={};promptUnconfirmedAgain.click();void sendPrompt()'):
+        js(send)
+        for pane in ('%901','%902'):
+            wait(f"Boolean(late['{pane}'])")
+            js('slowTimers.shift()()')
+        wait('Boolean(unconfirmedSend)&&!promptBusy')
+    js("first['%901']()")
+    assert js('[promptRecipients.names,unconfirmedSend.names]')==[['ReviewFixture','OtherFixture']]*2
 
 
 def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):
@@ -431,7 +453,7 @@ def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):
 
 
 @pytest.mark.parametrize('local', [None, 'first', 'late'], ids=['peer-only', 'both', 'both-with-a-late-receipt'])
-def test_words_dictated_while_another_machine_answers_stay(cockpit,local):
+def test_words_dictated_during_a_send_stay_after_a_late_receipt(cockpit,local):
     js,wait,client=ready(cockpit)
     two_agents(js)
     js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
@@ -595,6 +617,31 @@ def test_another_machines_conversation_shows_its_notes(cockpit):
     assert 'Delta step.' in shown and 'Inspect it.' in shown and 'Final step.' in shown
     js("toggleNotes('complete').click()")
     assert js("noteBox('complete').innerText===noteBox('many').innerText")
+
+
+@pytest.mark.parametrize('mixed', [False, True], ids=['peer-only', 'local-and-peer'])
+def test_words_dictated_while_another_machine_answers_stay(cockpit,mixed):
+    js,wait,_=ready(cockpit)
+    js("""Object.assign(currentAgents[0],{running:true,machine_slug:'node-a'});
+          const peers={configured:true,messages:[],machines:[{id:'a',slug:'node-a',name:'node-a',isLocal:true,shareable:true},
+              {id:'b',slug:'node-b',name:'node-b',isLocal:false,shareable:true}],
+            agents:[{name:'PeerFixture',agent_id:2,mail_agent_id:2,mail_instance_id:'b',machine_id:'b',isLocal:false,
+              shareable:true,program:'codex',running:true,act_state:'wait'}]};
+          OrreryPeerFixture.setLiveSnapshot(peers);OrreryPeerFixture.setEnabled(true);
+          relayRemoteBatch=([tab],payload)=>new Promise(resolve=>{
+            window.sentDraft=payload.draft;window.acceptPeer=()=>resolve([{tab,ok:true}]);});
+          const peer=OrreryPromptRecipients.buildCandidates(currentAgents,OrreryPeerFixture).find(a=>a.name==='PeerFixture');
+          promptRecipients.set("""+("['ReviewFixture',peer]" if mixed else "[peer]")+""");
+          promptInput.value='Review this';void sendPrompt()""")
+    wait('Boolean(window.acceptPeer)')
+    assert js('sentDraft')=='Review this'
+    # Dictation can still append text while the input is read-only.
+    assert js('promptInput.readOnly')
+    js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}));acceptPeer()")
+    wait('!promptBusy')
+    names=['ReviewFixture'] if mixed else []
+    assert js('toastEl.textContent')=='Sent to '+', '.join([*names,'PeerFixture@node-b'])
+    assert js('[promptInput.value,promptRecipients.names]')==['Review this and add the results',[*names,'PeerFixture']]
 
 
 def test_changed_binding_blocks_same_agent_reply(cockpit):

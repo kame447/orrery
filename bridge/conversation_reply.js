@@ -61,6 +61,8 @@
         ['agent','id','role','quote','note'].every(key=>normalize(item[key])===normalize(recorded.quotes[index][key])));
     return normalize(sent.reply)===normalize(record.reply);
   }
+  // Reader keeps 64 Ki characters per record and twice that for a text attachment.
+  const INLINE_CHARS=65536,ATTACHED_CHARS=131072,MAX_QUOTES=256;
   const BUNDLE_DRAFT_BYTES=2*1024*1024,encoder=new TextEncoder();
   const textBytes=value=>typeof value==='string'?encoder.encode(value).length:0;
   const estimatedRef=entry=>entry?.ref||entry?.path||
@@ -121,7 +123,7 @@
   }
   function pinDeck({host,input,attachments,identity,windowOwner,session,getTarget,onError,refreshPrompt,persistPrompt,draftRevision,accepted}){
     let key,record={revision:null},pending=false,collapsed=false,restoring=false,queue=Promise.resolve(),generation=0;
-    let sending=false,windowAtOpen;
+    let sending=false,windowAtOpen,restoreFailed=false;
     function toggle(){
       if(pending)return;
       collapsed=!collapsed;
@@ -153,6 +155,14 @@
       pins:{header,paint,bin,session,locked:()=>pending}});
     const card=host.querySelector('.pin-card');
     card.remove();
+    let fitted=null;
+    // A document and the conversation use different line heights. Measure the
+    // notes that typing had sized again once the card is laid out in the other.
+    function fitNotes(){
+      if(fitted===card.parentElement||card.classList.contains('folded')||!card.offsetHeight)return;
+      fitted=card.parentElement;
+      for(const text of card.querySelectorAll('.pin-text'))if(text.style.height)text.onfocus();
+    }
     function place(){
       if(card.hidden)return;
       const owner=reader.notes[0]?.agent||session();
@@ -168,6 +178,7 @@
       if(card.parentElement!==scroll){
         const follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<80;
         scroll.append(card);
+        fitNotes();
         if(follow)scroll.scrollTop=scroll.scrollHeight;
       }
     }
@@ -183,8 +194,13 @@
       }
       fold.title=collapsed?'Expand':'Collapse';fold.setAttribute('aria-label',fold.title);
       hint.replaceChildren();
-      if(collapsed&&reader.notes.length){
-        const photo=card.querySelector('.pin-file .pin-preview');
+      // Under a document the name of the only file stands beside the title (.file-notes),
+      // except where the header has more to say (folded, Check delivery).
+      const oneFile=!collapsed&&(!pending||sending)&&new Set(reader.notes.map(n=>n.path)).size===1;
+      card.classList.toggle('one-file',oneFile);
+      fitNotes();
+      if((collapsed||oneFile)&&reader.notes.length){
+        const photo=collapsed&&card.querySelector('.pin-file .pin-preview');
         if(photo){
           const mini=photo.cloneNode(true);mini.tabIndex=-1;mini.onclick=()=>photo.click();hint.append(mini);
         }
@@ -230,6 +246,7 @@
         (typeof key==='string'&&id===local||key===local&&local.pendingOwner?.())){refreshPrompt();return;}
       windowAtOpen=local;
       key=id;const turn=++generation;
+      restoreFailed=false;
       restoring=true;
       if(pending)input.readOnly=false;
       reader.clear();record={revision:null};pending=collapsed=sending=false;
@@ -284,7 +301,10 @@
         load(merged);record.revision=data?.revision??null;restoring=false;
         local.draft=null;
         save();
-      }).catch(error=>onError(error.message)).finally(()=>{
+      }).catch(error=>{
+        if(turn===generation)restoreFailed=true;
+        onError(error.message);
+      }).finally(()=>{
         if(turn!==generation)return;
         restoring=false;
         if(id===identity())root.dispatchEvent(new Event('oc:pin-ready'));
@@ -331,7 +351,8 @@
         sending=false;
         if(status==='accepted'||status==='sent'){
           reader.clear();
-          if(sameText())accepted(draft);else if(entries.length)attachments.drop(entries);
+          if(sameText())accepted(draft);
+          else if(entries.length)attachments.drop(entries);
           clearComments();
         }
         else if(status==='refused'){pending=false;save();}
@@ -346,6 +367,11 @@
       catch(error){onError(error.message);finish('unknown');}
     }
     return {refresh,place,reader,submit,windowOwner,get restoring(){return restoring;},
+      async whenRestored(){
+        const turn=generation;
+        if(restoring)await queue;
+        return generation===turn&&key===identity()&&!restoring&&!restoreFailed;
+      },
       get visible(){return !!card.offsetHeight&&card.checkVisibility({visibilityProperty:true});},
       get collapsed(){return collapsed;},
       get pending(){return pending;},
@@ -676,6 +702,16 @@
         repaint(){repaint();size();},
       });
     }
+    function clearSentMessages(sent){
+      if(!sent?.length||reference?.kind!=='text')return;
+      // Editing a comment replaces its quote object. Adding a quote keeps the others intact.
+      const quotes=reference.quotes.filter(note=>!sent.includes(note));
+      if(!quotes.length)return clear();
+      if(quotes.length===reference.quotes.length)return;
+      for(const note of reference.quotes)if(sent.includes(note))root.OrreryCommentTools?.releaseEntries(note.attachments);
+      reference={...reference,agent:quotes[0].agent,quotes};target=quotes.at(-1).target;
+      version++;repaint();size();showMarks();onChange();
+    }
     function clear(){
       const hadNotes=Boolean(reference?.quotes);
       if(reference?.quotes)for(const note of reference.quotes)root.OrreryCommentTools?.releaseEntries(note.attachments);
@@ -699,13 +735,14 @@
       if(previous.some(item=>item.eventId===value.eventId&&item.agent===value.agent&&item.text===value.text)){
         onError('This passage is already quoted.');return false;
       }
-      if(previous.length>=8){onError('Quote up to eight passages.');return false;}
+      if(previous.length>=MAX_QUOTES){onError('Quote up to '+MAX_QUOTES+' passages.');return false;}
       const quotes=[...previous,{...value,target:selected}];
-      if(quotes.reduce((n,item)=>n+item.text.length,0)>8192){
-        onError('The quotes together exceed 8,192 characters. Existing quotes were kept.');return false;
+      const next={kind:'text',agent:quotes[0].agent,quotes};
+      if(compose(input.value,new Map(),next).length>ATTACHED_CHARS){
+        onError('The quotes and reply exceed 131,072 characters. Existing quotes were kept.');return false;
       }
       beforeFocus?.();
-      reference={kind:'text',agent:quotes[0].agent,quotes};target=selected;bundleBytes=null;version++;card.hidden=false;
+      reference=next;target=selected;bundleBytes=null;version++;card.hidden=false;
       host.classList.add('has-conversation-reference');repaint();size();showMarks();card.scrollTop=card.scrollHeight;
       input.focus({preventScroll:true});
       if(!previous.length)input.setSelectionRange(input.value.length,input.value.length);
@@ -722,7 +759,7 @@
       }
       if(previous.some(note=>!check(note,target,selected)))return false;
       const bundle=canStageNoteBundle(selected)===true;
-      const limit=bundle?256:4;
+      const limit=bundle?MAX_QUOTES:4;
       if(previous.length>=limit){
         onError(bundle?'Select up to 256 document notes.':'Select up to four document notes.');return false;
       }
@@ -827,12 +864,12 @@
         return value?.quotes?value.quotes.every(note=>check(note,pinned,selected)):check(value,pinned,selected);
       };
     }
-    function compose(text,resolved=null){
-      if(!reference||reference.kind==='document')return text;
-      const hasExtra=reference.quotes&&(reference.quotes.length>1||reference.quotes[0].comment?.trim()||reference.quotes[0].attachments?.length);
+    function compose(text,resolved=null,source=reference){
+      if(!source||source.kind==='document')return text;
+      const hasExtra=source.quotes&&(source.quotes.length>1||source.quotes[0].comment?.trim()||source.quotes[0].attachments?.length);
       if(hasExtra){
         const formatList=root.OrreryDocumentQuote?.attachmentListField;
-        const parts=reference.quotes.map((item,index)=>{
+        const parts=source.quotes.map((item,index)=>{
           const files=item.attachments?.map(entry=>resolved?.get(entry)||entry.path||entry.name);
           const list=files?.length&&formatList?formatList(files.map((ref,i)=>({name:item.attachments[i].name,ref}))):'';
           const block=[
@@ -843,7 +880,7 @@
         });
         return parts.join('\n\n')+(resolved&&!text.trim()?'':'\n\n'+MESSAGE_LINE+'\n'+text);
       }
-      return quoted(reference.quotes?.[0]||reference)+'\n\n'+text;
+      return quoted(source.quotes?.[0]||source)+'\n\n'+text;
     }
     function quoted(reference){
       const title='Reference: '+(reference.sourceName||reference.agent)+' · '+reference.role+(reference.ts?' · '+reference.ts:'');
@@ -864,6 +901,16 @@
       const all=[];
       for(const note of reference?.quotes||[])for(const entry of note.attachments||[])if(!all.includes(entry))all.push(entry);
       return all;
+    }
+    function fitsInlineWithFiles(text,files,formatRefs){
+      const refs=files.map(file=>{
+        // Images are saved as jpg or png. A large file may keep its original path.
+        const image=file.kind==='image'||file.path&&/^(?:jpe?g|png|webp)$/.test(file.extension);
+        const stored=estimatedRef(image?{kind:'image',extension:'png'}:{extension:file.extension});
+        return file.path?file.path.padEnd(stored.length,'0'):stored;
+      });
+      const resolved=new Map(files.map((file,i)=>[file,refs[i]]));
+      return compose(text,resolved).length+2+formatRefs(refs).length<=INLINE_CHARS;
     }
     function bindDocumentAttachments(resolved){
       if(reference?.kind!=='document'||!reference.quotes?.length)return publicDocument();
@@ -907,13 +954,13 @@
         target=getTarget(agent);reference={kind:'document',agent,quotes};
         bundleBytes=quotes.reduce((sum,n)=>sum+noteBytes(n),0);version++;card.hidden=false;
         repaint();size();showMarks();
-      },add,guard,compose,clear,capturePdfRegionPreflight,captureImageRegionPreflight,get version(){return version;},
+      },add,guard,compose,clear,clearSentMessages,capturePdfRegionPreflight,captureImageRegionPreflight,get version(){return version;},
       get document(){return publicDocument();},
       get hasReference(){return Boolean(reference);},
       get hasStaleImageNotes(){return Boolean(reference?.quotes?.some(note=>note.imageRegionProof&&root.OrreryImageRegionNote?.isStale?.(note.imageRegionProof)));},
       get hasNoteAttachments(){return noteAttachmentEntries().length>0;},
       get noteAttachmentEntries(){return noteAttachmentEntries();},
-      checkNoteAttachments,
+      checkNoteAttachments,fitsInlineWithFiles,
       bindDocumentAttachments,
       // The numbers of the quotes whose place in their file is not certain since it was saved again.
       get lostQuotes(){return (reference?.quotes||[]).flatMap((note,index)=>note.mark?.lost?[index+1]:[]);},
@@ -923,5 +970,5 @@
         input.removeEventListener?.('input',updateNoteDelivery);observer.disconnect();clear();card.remove();
       }});
   }
-  root.OrreryConversationReply=Object.freeze({mount,pinDeck,parse,matches,sections});
+  root.OrreryConversationReply=Object.freeze({mount,pinDeck,parse,matches,sections,INLINE_CHARS,ATTACHED_CHARS});
 })(window);

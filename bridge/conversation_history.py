@@ -13,7 +13,7 @@ import re
 import stat
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from conversation_mail import received, sent
+from conversation_mail import received_input, sent
 from conversation_artifacts import SHOW_FILES, completed_show_files
 from conversation_images import native_image
 from conversation_steps import codex_completed, codex_turn, mark_step_boundary, opaque
@@ -201,7 +201,7 @@ def _codex_event(item, offset):
         if context:
             return dict(base, kind='system', role='system', text='System notice',
                         system_detail=text[:MAX_TEXT], truncated=len(text)>MAX_TEXT)
-        event = received(dict(base, kind="text", role=payload["role"], text=text[:MAX_TEXT],
+        event = received_input(dict(base, kind="text", role=payload["role"], text=text[:MAX_TEXT],
                     truncated=len(text) > MAX_TEXT))
         if role == 'user' and image_count:
             event.update(input_image_count=min(64,image_count), input_image_marker='suffix')
@@ -399,12 +399,30 @@ def open_reader(row, expect_inode=None):
 REVALIDATE_SECONDS = 30.0
 
 
+def agy_full_usable(info: os.stat_result) -> bool:
+    """The file beside the confirmed record is chosen by its name: a plain file of this person, linked nowhere else."""
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1 and info.st_size > 0
+
+
+def agy_full_transcript(path: str) -> str:
+    """Antigravity writes every step to two files. transcript.jsonl cuts long fields, transcript_full.jsonl does not."""
+    if not path.endswith('/.system_generated/logs/transcript.jsonl'):
+        return path
+    full = path.removesuffix('.jsonl') + '_full.jsonl'
+    try:
+        found = os.lstat(full)
+    except OSError:
+        return path
+    return full if agy_full_usable(found) else path
+
+
 def bound_signature(path: str) -> tuple:
     """(dev, inode, size, mtime) of a bound record, plus a Hermes WAL sidecar.
 
     Read only through the same no-follow walk as a full read. Any change,
     including a WAL appearing or a checkpoint, makes the next poll a full read.
     """
+    path = agy_full_transcript(path)
     paths = [path] + ([path + '-wal'] if path.endswith('/state.db') else [])
     out = []
     for item in paths:
@@ -506,7 +524,8 @@ class UnchangedPolls:
         entry = self.entries.get((name, after))
         if entry is None:
             return None
-        paths = [entry['path']] + ([entry['path'] + '-wal'] if entry['path'].endswith('/state.db') else [])
+        path = agy_full_transcript(entry['path'])
+        paths = [path] + ([path + '-wal'] if path.endswith('/state.db') else [])
         out = []
         for item in paths:
             try:

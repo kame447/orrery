@@ -198,8 +198,8 @@ def staged(cockpit):
       pinDeck.refresh();conversationView.close();conversationView.open();
       window.note=(comment='Review')=>pinDeck.add({agent:activeSession(),kind:'document',path:'a.md',text:'Passage',
         documentToken:'a.md',comment,isCurrent:()=>true},null,{append:true});
-      window.quote=comment=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
-        text:'The plan',comment,isCurrent:()=>true},()=>{});
+      window.quote=(comment,text='The plan')=>readerReply.add({agent:activeSession(),eventId:'one',role:'assistant',ts:'',kind:'text',
+        text,comment,isCurrent:()=>true},()=>{});
       window.summary=text=>{const f=promptInput;
         f.value=text;f.dispatchEvent(new Event('input'))};
       window.readDraft=async()=>new Promise(resolve=>{
@@ -304,7 +304,6 @@ def test_pin_acceptance_after_switch_clears_only_sent_text(staged, addressed, ed
     wait("!promptBusy&&!promptRecipients.names.length")
     assert js("delivery[0]") == ('SecondFixture' if addressed else 'ReviewFixture')
     assert js("delivery[1].includes('Sent text')&&delivery[1].includes('Add a date')")
-    # The composer is shared: the comment would go with the next prompt to this agent.
     assert not js("readerReply.hasReference")
     js("setActive('%901');conversationView.open()")
     wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
@@ -925,55 +924,65 @@ def test_message_comments_with_overall(reader,mixed):
     js("conversationView.followLatest?.();new Promise(r=>setTimeout(r,800))")
 
 
-def press_without_receipt(js,wait):
-    """Send, but hold the receipt for receipt() and the 6.5-second limit for giveUp()."""
-    js("""const real=window.setTimeout;
-          window.setTimeout=(run,ms,...rest)=>ms===6500?(window.giveUp=run,-1):real(run,ms,...rest);
-          send=p=>{packets.push(p);if(p.type==='submit-prompt')
-            window.receipt=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true}""")
+def press_without_receipt(js,wait,late):
+    js("""const original=requestComposerInput;
+          requestComposerInput=async(target,request,onLate)=>{
+            requestComposerInput=original;
+            window.sent=request.data;
+            return new Promise(resolve=>{
+              window.accept=()=>resolve({status:'accepted'});
+              window.defer=()=>{window.accept=()=>onLate({status:'accepted'});resolve({status:'unknown'});};
+            });
+          }""")
     js.press()
-    wait('Boolean(window.receipt)')
+    wait('Boolean(window.accept)')
+    if late:
+        js('defer()')
+        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
 
 
 @pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
-def test_a_comment_added_while_notes_are_sent_stays(staged,late):
+@pytest.mark.parametrize('added',['text','comment'])
+def test_pin_receipt_keeps_only_new_work(staged,late,added):
     js,wait,_=staged
     js("note('Shorter');summary('Review both')")
-    press_without_receipt(js,wait)
-    if late:
-        js('giveUp()')
-        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
-    js("quote('Add a date')")
-    js('receipt()')
+    if added=='text':
+        js("quote('Add a date')")
+    press_without_receipt(js,wait,late)
+    if added=='text':
+        js("summary('Review both and add the results')")
+    else:
+        assert js("quote('Add a date')")
+    js('accept()')
     wait('!promptBusy&&!pinDeck.pending')
-    assert js('[promptInput.value,readerReply.messages.map(item=>item.comment)]')==['',['Add a date']]
-    js('void sendPrompt()')
-    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
-    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
-    assert 'Shorter' in first and 'Review both' in first and 'Add a date' not in first
-    assert 'Add a date' in second and 'Shorter' not in second and 'Review both' not in second
+    assert js("sent.includes('Shorter')&&sent.includes('Review both')&&!sent.includes('results')")
+    assert js("sent.includes('Add a date')")==(added=='text')
+    assert js("promptInput.value")==('Review both and add the results' if added=='text' else '')
+    assert js("readerReply.messages.map(item=>item.comment)")==(['Add a date'] if added=='comment' else [])
 
 
+@pytest.mark.parametrize('edit',[False,True],ids=['added','edited'])
 @pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])
-def test_words_dictated_while_notes_are_sent_stay(staged,late):
+def test_pin_receipt_removes_only_unchanged_comments(staged,edit,late):
     js,wait,_=staged
-    js("note('Shorter');quote('Add a date');summary('Review both')")
-    press_without_receipt(js,wait)
-    # Dictation adds its words to the box although nobody can type in it now.
-    assert js('promptInput.readOnly')
-    js("promptInput.value+=' and add the results';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
-    if late:
-        js('giveUp()')
-        wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
-    js('receipt()')
+    js("note('Shorter');summary('Review both');quote('Add a date')")
+    if edit:
+        assert js("quote('Check the price','The budget')")
+    press_without_receipt(js,wait,late)
+    if edit:
+        js("""const box=document.querySelector('[aria-label="Comment on quote 2"]');
+              box.value='Check the cost';box.dispatchEvent(new Event('input'))""")
+    else:
+        assert js("quote('Check the cost','The budget')")
+    js('accept()')
     wait('!promptBusy&&!pinDeck.pending')
-    assert js('promptInput.value')=='Review both and add the results'
+    assert js('promptInput.value')==''
     js('void sendPrompt()')
-    wait("packets.filter(p=>p.type==='submit-prompt').length===2")
-    first,second=js("packets.filter(p=>p.type==='submit-prompt').map(p=>p.data)")
-    assert all(text in first for text in ('Review both','Shorter','Add a date')) and 'results' not in first
-    # Neither the notes nor the comment go out twice.
-    assert second=='Review both and add the results'
+    wait("packets.some(p=>p.type==='submit-prompt')")
+    first,second=js("[sent,packets.find(p=>p.type==='submit-prompt').data]")
+    assert 'Add a date' in first and ('Check the price' in first)==edit and 'Check the cost' not in first
+    assert 'Check the cost' in second and 'The budget' in second
+    assert not any(text in second for text in ('The plan','Add a date','Check the price','Shorter','Review both'))
 
 
 @pytest.mark.parametrize('mode',['folded','terminal'])
