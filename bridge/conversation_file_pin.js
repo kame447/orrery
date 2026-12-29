@@ -161,6 +161,12 @@
       const pin={row:event.id,key:item.file_pin_key,label:ref.label.split('/').pop().slice(0,160)};
       if(via)pin.link=''; // Until its digest is known.
       const entry=action={pin,
+        async renew(signal){
+          const name=current();
+          if(!name||entry!==action)return;
+          const found=await lookup(pin,name,signal);
+          if(entry===action&&current()===name)return found?.item.id;
+        },
         click(){
           if(action!==entry||pin.link==='')return;
           if(nodes.has(id(pin)))save(saved.filter(p=>id(p)!==id(pin)));
@@ -170,6 +176,14 @@
       };
       if(via)void linkKey(ref.note).then(link=>{pin.link=link;if(action===entry)paint();},()=>{});
       return entry;
+    }
+    // Both a pin and an expired chip must still match the original recording,
+    // row and exact item. A cursor lookup also reaches older loaded messages.
+    async function lookup(pin,name,signal){
+      const page=await source.read(name,{signal,...(snapshot?{}:{after:file+':'+pin.row,limit:1})});
+      const event=page.events.find(row=>row.id===pin.row);
+      const item=event&&items(event).find(value=>value.file_pin_key===pin.key);
+      if(page.file_pin_scope===scope&&prefix(page)===file&&item)return {event,item};
     }
     // The note is read again, and the PDF opens through its own link there.
     async function findLinked(note,link,signal){
@@ -195,15 +209,12 @@
       const mine=request=new AbortController();
       show.disabled=true;reason.textContent='';
       try{
-        // A new launch can change the cursor prefix. Use the current record
-        // and match the original row and item, even outside the loaded window.
-        const page=await source.read(name,{signal:mine.signal,...(snapshot?{}:{after:file+':'+pin.row,limit:1})});
+        const found=await lookup(pin,name,mine.signal);
         if(mine!==request||current()!==name)return;
-        const event=page.events.find(row=>row.id===pin.row);
-        const item=event&&items(event).find(value=>value.file_pin_key===pin.key);
-        if(page.file_pin_scope!==scope||prefix(page)!==file||!item){
+        if(!found){
           reason.textContent='The original message or file is no longer available in this conversation.';return;
         }
+        const {item,event}=found;
         let ref=item.label?item:{...item,kind:'image',label:item.target.split('/').pop()},origin=event;
         const moved=pin.link?null:await findMoved(source,name,pin,item,mine.signal);
         if(pin.link)ref=await findLinked(item,pin.link,mine.signal);
@@ -237,7 +248,14 @@
       if(ref.path&&!ref.note&&!ref.media&&!ref.remote)
         return root.fileTabs.choose({kind:'path',path:ref.path,label:ref.label},null,agent);
     }
-    return {bind,preview:pinAction,cancel(){action=null;cancel();}};
+    function adopt(file){
+      if(current()!==file.agent||scope!==file.scope||!valid(file))return false;
+      const {key,row,label}=file;
+      if(!nodes.has(key)&&!save([...saved,{key,row,label}]))return false;
+      reopen({key,row,label},nodes.get(key).show);
+      return true;
+    }
+    return {bind,adopt,preview:pinAction,cancel(){action=null;cancel();}};
   }
   root.OrreryConversationFilePin=Object.freeze({mount,findMoved,choice});
 })(window);

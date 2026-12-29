@@ -72,7 +72,7 @@ The following are available in the implementation, but have no permanent on-scre
 | Pasting or dropping a file or image on the composer attaches it | The paperclip button (**Attach files**) and the list of attachments | [Open from and hand to the terminal](#open-from-and-hand-to-the-terminal) |
 | In Reader, click a PDF, Office, video or 3D path in a message to preview it | Only the link style | [Follow work and open files in Reader](read-a-file.md) |
 | Open the pen wheel from the small round button that appears after the pencil. Drag the button or wheel to move it | Only the round button. Tool names are in tooltips | [Mark up a file with the pen](read-a-file.md#mark-up-a-file-with-the-pen) |
-| Change the pen's width and opacity from the arcs, beads or numbers. Take back one step with `⌘Z` (`Ctrl+Z` on Windows and Linux) | Only the numbers and arcs | [Mark up a file with the pen](read-a-file.md#mark-up-a-file-with-the-pen) |
+| Change the pen's width, opacity and smoothing from the arcs, beads or numbers. Take back one step with `⌘Z` (`Ctrl+Z` on Windows and Linux) | Only the numbers and arcs | [Mark up a file with the pen](read-a-file.md#mark-up-a-file-with-the-pen) |
 | Measure in 3D by pressing two surface points, the inside of a hole or a cut face, then comment on the value | Only icons and numbers. Names are in tooltips | [Measure a 3D model](read-a-file.md#measure-a-3d-model) |
 | Drag along the bar below a video, or press the current time twice, to select a time range | Tooltips only | [Select a time range in a video](read-a-file.md#select-a-time-range-in-a-video) |
 | Click the `LEFT` pill for the remaining amount and reset per window, and the reason when it cannot be read | The pill shows only the smallest % | [Usage (remaining quota)](#usage-remaining-quota) |
@@ -257,7 +257,7 @@ In Select mode you choose multiple eligible live agents, and ORRERY sends reques
 
 If any agent refuses to exit, a list shows the result for each agent. Use **Open terminal** to visit an agent that refused. You can reopen the list from **Last Exit results** in the roster until you run another bulk Exit or reload the page.
 
-Agents on another computer can be selected too. **Message** sends to that agent, and for **Exit** the other computer decides whether the agent may stop. **Reboot** works only on agents on this computer.
+You can select from search results. Agents on another computer can be selected too, and that computer decides whether they may be exited or rebooted. Persistent agents on this computer can receive **Message** but are left out of **Exit** and **Reboot**. Agents without a terminal cannot be selected. If the targets change while you are confirming, you need to confirm again.
 
 This is a state-changing operation that asks the agent processes to exit. Unlike reading mail or applying a UI filter, re-check the targets before running it. It is unavailable when the ORRERY Telemetry dashboard is unreachable.
 

@@ -680,15 +680,17 @@ function placeCrops(box,tiles){
       if(process.hidden===compacting)process.hidden=!compacting;
       const phaseTime=compacting&&typeof current.reader_phase_elapsed==='string'?current.reader_phase_elapsed:'';
       if(processTime.textContent!==phaseTime)processTime.textContent=phaseTime;
-      const state=opened&&presented&&current.running===true&&!current.switching&&['work','wait','ask','question','stalled'].includes(current.act_state)?
-        (current.act_state==='ask'?'question':current.act_state):'';
+      const active=opened&&presented&&current.running===true&&!current.switching;
+      const shown=current.act_disp??current.act_state;
+      const state=active&&['work','wait','ask','question','stalled'].includes(shown)?
+        (shown==='ask'?'question':shown):'';
       let label=state==='work'?'Working':state==='wait'?'Idle':state==='stalled'?'Stalled':state?'Waiting for you':'';
       let elapsed=state==='work'&&typeof current.work_disp==='string'?current.work_disp.trim():'';
       activityEl.classList.toggle('activity-paused',document.hidden||!presented||!opened);
       panel.classList.toggle('conversation-inactive',document.hidden||!presented||!opened);
       const hidden=!state||compacting||stepActivity||state==='work'&&Boolean(liveRow)||!events.size&&(!mode||last.failed)&&['work','wait'].includes(state);
       const speaking=state==='work'&&!hidden;
-      waitingForModel=speaking&&!current.isRemote&&current.localModel===true&&['dsh','hermes'].includes(current.program);
+      waitingForModel=speaking&&current.act_state==='work'&&!current.isRemote&&current.localModel===true&&['dsh','hermes'].includes(current.program);
       loadWatch.kick();
       const load=loadWatch.load,mark=load?.mark,shownMark=workingByline.querySelector('.load-orbit');
       if(load){label=root.OrreryModelLoad.label(load);elapsed=root.OrreryModelLoad.time(load);}
@@ -697,7 +699,7 @@ function placeCrops(box,tiles){
       if(speaking)root.OrreryConversationSpeaker?.paint(workingSpeaker,{name:agent,model:'',harness:providerLabel,context:current,renderAvatar,configureAgentButton});
       const nextTitle=(state==='stalled'?(current.stall_reason||'Stalled'):label)+(elapsed?' · '+elapsed:'');
       const sameBody=activityEl.hidden===hidden&&activityEl.dataset.state===(state||'')&&activityTime.textContent===(elapsed?'· '+elapsed:'')&&activityLabel.textContent===label;
-      if(!current.switching)preview?.agentState(state);
+      if(!current.switching)preview?.agentState(active?current.act_state:'');
       if(sameBody){
         if(activityEl.title!==nextTitle)activityEl.title=nextTitle;
         return;
@@ -3332,6 +3334,7 @@ function placeCrops(box,tiles){
     preference();paintControls();
     return Object.freeze({open,close,relocate,canPin,find(){if(opened&&presented)(record?.view.find||finder?.show)?.();},follow:asked=>finder?.follow(asked),findBox:finder?.box,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
       previewSticker,
+      async pinFile(file){await initialRead;return filePin?.adopt(file);},
       stickerRefs:()=>[...events.values()].reverse().flatMap(event=>event.references?.map(ref=>ref.id)||[]),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
       dispose(){releaseFarRows();closeRecord();finder?.dispose();stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
@@ -3426,6 +3429,7 @@ function placeCrops(box,tiles){
     sync();
     return Object.freeze({open:()=>{sync();current()?.open();},find(){sync();const view=current();view?.open();view?.find();},revealSticker:target=>current()?.revealSticker(target),
       previewSticker:(...args)=>current()?.previewSticker(...args),
+      pinFile:file=>current()?.pinFile(file),
       stickerRefs:name=>views.get(name)?.view.stickerRefs()||[],
       close:()=>current()?.close(),refresh:()=>current()?.refresh(),
       canPin:name=>views.get(name)?.view.canPin()!==false,

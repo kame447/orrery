@@ -150,8 +150,10 @@ function svgEl(tag,attrs={}){
   Object.entries(attrs).forEach(([key,value])=>el.setAttribute(key,value));
   return el;
 }
+// Telemetry's act_disp is the state to show; older versions send only act_state.
+function shownState(agent){return agent.act_disp??agent.act_state;}
 function stateOf(agent){
-  return String(agent.act_state||(agent.running?'activity unknown':'idle')).replaceAll('_',' ');
+  return String(shownState(agent)||(agent.running?'activity unknown':'idle')).replaceAll('_',' ');
 }
 function roleOf(agent){
   return String((agent&&agent.annot&&agent.annot.role)||(agent&&agent.role)||'').trim();
@@ -393,7 +395,7 @@ function layoutAgents(live,dimensions){
   packed.positions.forEach((position,name)=>{
     const agent=forest.byName.get(name);
     positions.set(name,{...position,x:left+position.x-minX,y:top+position.y-minY,
-      agent,hue:OC.lineageHue.get(name)||'#7a8794',working:agent.act_state==='work'});
+      agent,hue:OC.lineageHue.get(name)||'#7a8794',working:shownState(agent)==='work'});
   });
   return {width,height,positions,parentOf:forest.parentOf,trees:forest.trees,
     singletons:isolated,components};
@@ -443,7 +445,7 @@ function layoutHierarchyAgents(live,dimensions,rowWidth=dimensions.width){
         const agent=forest.byName.get(name);
         positions.set(name,{x:width/2+(i-(row.length-1)/2)*pitchX,y,rank,
           agent,component:componentOf.get(name),hue:OC.lineageHue.get(name)||'#7a8794',
-          working:agent.act_state==='work'});
+          working:shownState(agent)==='work'});
       });
     });
     rankBands.push({rank,firstY,lastY:firstY+(rows.length-1)*pitchY,rows:rows.length});
@@ -544,7 +546,7 @@ function telemetryMiniLayout(subset,focus,dimensions){
   [{name:focus,x:0,y:0},...offsets].forEach(({name,x,y})=>{
     const agent=subset.byName.get(name);
     positions.set(name,{x:width/2+x,y:height/2+y,agent,
-      hue:OC.lineageHue.get(name)||'#7a8794',working:agent.act_state==='work',networkFocus:name===focus});
+      hue:OC.lineageHue.get(name)||'#7a8794',working:shownState(agent)==='work',networkFocus:name===focus});
   });
   const parentOf=new Map();
   subset.parentOf.forEach((parent,child)=>{
@@ -2777,7 +2779,7 @@ function drawPeerMiniAgent(target,defs,node,dimensions,prefs,allAgents,colliding
   const confirmStatus=isRemote&&agent.address_confirmation&&agent.address_confirmation.status
     ?String(agent.address_confirmation.status):'';
   const addressUnconfirmed=isRemote&&confirmStatus!==''&&confirmStatus!=='confirmed';
-  const isWorking=agent.running===true&&agent.act_state==='work'&&!presenceMuted&&!action;
+  const isWorking=agent.running===true&&shownState(agent)==='work'&&!presenceMuted&&!action;
   const labelInfo=fixture&&typeof fixture.formatRecipientLabel==='function'
     ?fixture.formatRecipientLabel(agent,{agents:allAgents,localBadge:prefs.localBadge})
     :{name:agent.name,machineName:agent.machine_name||'',glyph:agent.machine_emoji||'',
@@ -3084,7 +3086,7 @@ function renderPeerMini({recenter=false}={}){
     positions.set(key,{
       x:node.x,y:node.y,agent:node.agent,machine:node.machine,
       hue:node.machine.isLocal?(OC.lineageHue.get(node.agent.name)||'#f2b65a'):'#7aa6d6',
-      working:node.agent.running===true&&node.agent.act_state==='work'&&node.agent.presence_observed!==false,
+      working:node.agent.running===true&&shownState(node.agent)==='work'&&node.agent.presence_observed!==false,
       captionWidth:node.captionWidth,
     });
   }
@@ -3831,7 +3833,7 @@ function toTelemetryNodeRecord(agent,extra={}){
     present:true,
     retired:false,
     state:running?'run':'finished',
-    actState:agent.act_state||(running?'wait':'idle'),
+    actState:shownState(agent)||(running?'wait':'idle'),
     provider:agent.provider||'',
     locality:agent.locality||'',
     model:agent.model||'',
@@ -5492,7 +5494,7 @@ function lineageMachineColor(machine,rasterTarget){
   return resolved;
 }
 function lineageAgentDisplay(agent,multi){
-  const working=agent.running!==false&&agent.act_state==='work'&&agent.presence_observed!==false;
+  const working=agent.running!==false&&shownState(agent)==='work'&&agent.presence_observed!==false;
   const display=[
     agent.name,agent.running,agent.presence_observed,stateOf(agent),stateGlyph(agent),roleOf(agent),
     agent.provider,agent.locality,agent.program,agent.cmd,agent.model,agent.model_raw,
@@ -5577,7 +5579,7 @@ function renderLineage(surface,roster,includeMail=false){
     const agent=byKey.get(key).source;
     positions.set(key,{
       x:spot.x,y:spot.y,agent,
-      working:agent.running!==false&&agent.act_state==='work'&&agent.presence_observed!==false&&
+      working:agent.running!==false&&shownState(agent)==='work'&&agent.presence_observed!==false&&
         (agent.isLocal===false||!OC.pendingAgentAction(agent.name)),
     });
   });

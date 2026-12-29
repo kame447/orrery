@@ -160,6 +160,8 @@ def test_sends_joined_behind_notes_show_below_the_cards(cockpit, tail, below):
           const details=box.querySelector('details');
           return [box.querySelectorAll('b').length,details.previousElementSibling.textContent,details.querySelector('div').textContent];
         })()""") == [1, below, wire]
+
+
 def test_recorded_ink(cockpit):
     from test_conversation_inline_images import prepare
     intro = ('Read the handwritten marks and numbered comments. List the edits by number before revising. '
