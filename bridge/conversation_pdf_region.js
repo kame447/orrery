@@ -664,6 +664,11 @@
       const turn=serial,draft=drafts.get(draftKey)?.at(-1);
       if(!pageViews.length||!draft)return;
       if(draft.afterReload&&draft.pinned){
+        // Pages can arrive before the card. Only a completed read for this
+        // owner can tell us whether the pin was removed.
+        if(!await root.pinDeck?.whenRestored()||!active(turn)||root.pinDeck.owner()!==owner||
+           drafts.get(draftKey)?.at(-1)!==draft)return;
+        adoptNotes();paintNotes();
         // Reuse the card's current proof and files. A removed or sent pin stays gone.
         const pin=mine().find(({note,item})=>item.version===draft.version&&(note.comment||'')===draft.written&&
           JSON.stringify(item.chosen.boxes)===JSON.stringify(draft.place.boxes));

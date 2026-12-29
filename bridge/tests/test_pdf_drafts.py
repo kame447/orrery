@@ -152,14 +152,16 @@ def test_reloaded_closed_pdf_editor_requires_the_recording_and_location(cockpit,
         js(CLOSE)
 
 
-def test_reloaded_pdf_editor_edits_the_existing_pin(cockpit, pdf_edit):
+@pytest.mark.parametrize("order", ["pins-first", "pdf-first", "read-failed"])
+def test_reloaded_pdf_editor_edits_the_existing_pin(cockpit, pdf_edit, order):
     js, wait, _, drag, _ = pdf_edit
 
-    def bind():
+    def bind(delayed=False):
         js("""for(const list of [liveRosterAgents,currentAgents])
                 Object.assign(list[0],{mail_instance_id:'fixture',mail_agent_id:33});
               pinDeck.refresh();conversationView.close();conversationView.open()""")
-        wait(f"pinDeck.enabled()&&{FILES}.length>0")
+        wait(f"{FILES}.length>0")
+        wait("pinDeck.restoring&&!!window.finishPins" if delayed else "pinDeck.enabled()")
 
     js(CLOSE)
     bind()
@@ -172,8 +174,36 @@ def test_reloaded_pdf_editor_edits_the_existing_pin(cockpit, pdf_edit):
         req.onsuccess=()=>{const db=req.result,get=db.transaction('drafts').objectStore('drafts').get(pinIdentity());
           get.onsuccess=()=>{db.close();resolve(get.result?.notes[0]?.comment==='original')}}})""")
     reload_reader(cockpit)
-    bind()
-    assert restored(js, wait) == "original"
+    if order != "pins-first":
+        # Hold just the completion of the card read until the PDF is visible.
+        js("""(()=>{
+          const transaction=IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction=function(...args){
+            const tx=transaction.apply(this,args);
+            if(this.name==='orrery.desktop.pins.v1'&&tx.mode==='readonly'){
+              IDBDatabase.prototype.transaction=transaction;
+              tx.addEventListener('complete',event=>{
+                event.stopImmediatePropagation();
+                window.finishPins=ok=>ok?tx.oncomplete():tx.onabort();
+              });
+            }
+            return tx;
+          };
+        })()""")
+        bind(delayed=True)
+        js(REOPEN)
+        wait("""document.querySelector('[data-page="1"] img')?.naturalWidth>0""")
+        assert js("pinDeck.restoring&&OrreryPdfRegionNote.draftName()==='paper.pdf'")
+        js("finishPins(false)" if order == "read-failed" else "finishPins(true)")
+        wait("!pinDeck.restoring")
+        if order == "read-failed":
+            assert js("OrreryPdfRegionNote.draftName()") == "paper.pdf"
+            reload_reader(cockpit)
+    if order != "pdf-first":
+        bind()
+        js(REOPEN)
+    wait(f"{EDITOR}?.hidden===false")
+    assert js(f"{TYPE}.value") == "original"
     add_note(js, wait, "revised", 1)
     assert js("pinDeck.reader.document.quotes.map(n=>n.comment)") == ["revised"]
 
