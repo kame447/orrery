@@ -563,6 +563,32 @@ assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId)
 """)
 
 
+@pytest.mark.parametrize("case", ["last-line", "first-line", "after", "before", "whole", "multiline"])
+def test_queued_claude_notice_does_not_confirm_a_fragment(case, tmp_path):
+    from test_conversation_providers import claude, line, page, row
+    from test_conversation_queued import queued
+
+    prompt = "Check the fixture"
+    recorded, sent, expected = {
+        "last-line": (NOTICE + "\nAnother line\nyes", ["yes"], ["0"]),
+        "first-line": ("yes\n" + NOTICE + "\nAnother line", ["yes"], ["0"]),
+        "after": (NOTICE + prompt, [prompt], []),
+        "before": (prompt + NOTICE, [prompt], []),
+        "multiline": (NOTICE + "Check\nthe fixture", ["Check\nthe fixture"], []),
+        "whole": (NOTICE + "\nAnother line\nyes", ["yes", NOTICE + "\nAnother line\nyes"], ["0"]),
+    }[case]
+    path = tmp_path / "input.jsonl"
+    path.write_bytes(line(claude("assistant", "")) + line(queued(recorded)))
+    event, = page(row(path, "claude"))["events"]
+    assert event["queue_attachment"]
+    run_reader(f"const sent={json.dumps(sent)}, event={json.dumps(event)}, expected={json.dumps(expected)};" + """
+providerLabel = 'Claude';
+sent.forEach((text, i) => send(String(i), text, 20 + i));
+record('queued', event.text, 150, {...event, ts:new Date(start + 150).toISOString()});
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), expected);
+""")
+
+
 @pytest.mark.parametrize("case", ["plain", "queued", "repeat", "other"])
 def test_joined_reference_may_arrive_before_ack(case):
     quote = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: sample\n> Earlier\n\nMy reply"

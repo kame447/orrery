@@ -1132,8 +1132,13 @@ function placeCrops(box,tiles){
     function recoverQueuedPrompt(event,eligible,ts){
       const candidate=event.queued_notice;
       if(!candidate||event.truncated||!Number.isFinite(ts))return null;
+      // A copied notice belongs to the complete send, including while its
+      // acknowledgement is in flight. Do not give a shorter receipt its edge.
+      const input=lineText(event.input_text||event.text);
+      if([...eligible,...sending.values()].some(item=>item.raw&&lineText(item.raw)===input))return null;
       const plausible=eligible.filter(item=>item.matchable&&item.raw&&ts>=item.at&&ts-item.at<=5000);
       if(candidate.mail){
+        if(/[\r\n]/.test(event.text.slice(candidate.prefix.length).trim()))return null;
         const text=candidate.prefix.trimEnd();
         const matches=plausible.filter(item=>item.text===normalizePrompt(text));
         if(matches.length===1){
@@ -1147,7 +1152,11 @@ function placeCrops(box,tiles){
       // A full notice has no terminator in older recordings. Match only the
       // exact edge of a single contemporary send, never an interior substring.
       const matches=plausible.map(receipt=>({receipt,text:receipt.raw.replace(/\r\n?/g,'\n').trim()}))
-        .filter(({text})=>text&&body.endsWith(text)&&body.slice(0,-text.length).trim());
+        .filter(({text})=>{
+          if(!text||!body.endsWith(text))return false;
+          const notice=body.slice(0,-text.length).trim();
+          return notice&&!notice.includes('\n');
+        });
       if(matches.length!==1)return null;
       const [{receipt,text}]=matches;
       return {receipt,event:{...event,kind:'text',text,mail:[{...mail,body:body.slice(0,-text.length).trimEnd()}],queued_notice:undefined}};
