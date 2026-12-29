@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from test_conversation_inline_images import message, prepare
 from test_conversation_review_regressions import cockpit
 
@@ -50,6 +52,23 @@ def test_the_working_row_follows_one_load(cockpit):
     js("work('dsh','wait')")
     wait("!document.querySelector('.load-orbit')")
     assert js("document.querySelector('.conversation-activity-label').textContent") == 'Idle'
+
+
+@pytest.mark.parametrize("program", ["dsh", "hermes"])
+def test_working_light_tracks_the_local_model_label(cockpit, program):
+    js, wait, client = ready(cockpit, [load('loading', 30, 50)])
+    client.call('Emulation.setDeviceMetricsOverride', width=1440, height=900, deviceScaleFactor=2, mobile=False)
+    wait("matchMedia('(min-resolution:2dppx)').matches")
+    js(f"work('{program}')")
+    labels = ['Loading Harbor 27B', 'Still loading', 'Loaded, working']
+    copies = []
+    for label, answer in zip(labels, [None, load('loading', 400, 50), load('ready', 95)]):
+        if answer:
+            js("loadAnswers=[%s]" % json.dumps(answer))
+        wait(LINE + "[0]===" + json.dumps(label))
+        copies.append(js("""(()=>{const copy=document.querySelector('.conversation-activity-label .working-band>span');
+            return copy.getClientRects().length && getComputedStyle(copy,'::before').content})()"""))
+    assert copies == [json.dumps(label) for label in labels]
 
 
 def test_a_model_switch_is_the_only_progress_shown(cockpit):
