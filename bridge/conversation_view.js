@@ -1285,29 +1285,13 @@ function placeCrops(box,tiles){
     const copyIn=input=>item=>!item.withdrawn&&copiedNotices(item)&&input.includes('\n'+lineText(item.raw)+'\n');
     const copiedInputs=new Set();
     const inputKey=event=>recordKey(event).replace(/:\d+$/,'');
-    function unexplainedPart(event,text,pending){
-      // A lone matching line in a longer paste is not a separate send. Leave
-      // independent prompts on their normal path when every part is accounted for.
-      const lines=text.split('\n'),parts=[];
-      let at=0;
-      for(const [from,to] of [...event.input_notices,[lines.length]]){
-        const part=lines.slice(at,from).join('\n');
-        if(part.trim())parts.push(part);
-        at=to;
-      }
-      if(parts.length<2)return false;
-      const matches=part=>pending.some(item=>item.raw&&!item.withdrawn&&
-        (lineText(item.raw)===part||root.OrreryConversationReply?.matches?.(item.raw,part)));
-      return parts.some(matches)&&!parts.every(matches);
-    }
     function receiptEvent(event){
       if(providerLabel!=='Antigravity'||event.role!=='user')return event;
       const key=inputKey(event);
       // Remember the entire step across replays, even if the sender times out.
       if(event.input_notices&&!copiedInputs.has(key)&&(submissions.length||sending.size)){
-        const text=lineText(event.input_text),pending=[...submissions,...sending.values()];
-        if(pending.some(copyIn('\n'+text+'\n'))||
-            !matchedSubmissions.has(recordKey(event))&&unexplainedPart(event,text,pending))copiedInputs.add(key);
+        const copied=copyIn('\n'+lineText(event.input_text)+'\n');
+        if(submissions.some(copied)||[...sending.values()].some(copied))copiedInputs.add(key);
       }
       return copiedInputs.has(key)?{...event,input_part:true}:event;
     }

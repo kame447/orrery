@@ -571,13 +571,15 @@ def test_a_copied_record_in_a_prompt_is_shown_as_the_prompt():
 
 
 @pytest.mark.parametrize("case", [
-    "interior", "short", "duplicate", "overlap", "island", "between", "first-stamp", "reference",
+    "interior", "short", "duplicate", "overlap", "between", "first-stamp", "reference",
+    "separate", "notice-first", "notice-middle", "notice-later",
 ])
 def test_notice_parts_require_complete_unambiguous_evidence(case):
     from conversation_readers import normalize
     from test_conversation_antigravity import step
 
     first = "Check the fixture input 📎"
+    plain = [first, "Check the second fixture", "Explain the result"]
     second = f"See this example\n{NOTICE}\nWhat does it mean?"
     reference = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: fixture\n> Earlier\n\nMy reply"
     sends, request, expected = {
@@ -585,7 +587,11 @@ def test_notice_parts_require_complete_unambiguous_evidence(case):
         "short": (["yes", "ok"], f"{NOTICE}\nyes\nok", ["0", "1"]),
         "duplicate": ([first, first], f"{NOTICE}\n{first}", ["1"]),
         "overlap": ([second, "What does it mean?"], second, ["1"]),
-        "island": (["yes"], f"Another prompt\n{NOTICE}\nyes\n{NOTICE}", ["0"]),
+        # Without a literal paste in flight, genuine notices separate native prompts.
+        "separate": (["yes"], f"Another prompt\n{NOTICE}\nyes\n{NOTICE}", []),
+        "notice-first": (plain[:2], "\n".join([NOTICE, *plain[:2]]), []),
+        "notice-middle": (plain, "\n".join([first, NOTICE, *plain[1:]]), []),
+        "notice-later": (plain, "\n".join([*plain[:2], NOTICE, plain[2]]), []),
         "between": ([first, second], f"{NOTICE}\n{first}\n{NOTICE}\n{second}\n{NOTICE}", []),
         "reference": ([reference], reference.replace("00:00:00Z", "00:00:01Z") + "\n" + NOTICE, []),
         "first-stamp": ([first, second], first + "\n" + second, []),
