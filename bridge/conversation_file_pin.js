@@ -11,14 +11,21 @@
     const bytes=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([target,wiki!==false])));
     return [...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
   }
+  const fileName=label=>label.split('/').pop().slice(0,160);
+  // The pin took the new name of a renamed PDF. Its message still has the old name.
+  const followed=(pin,item)=>digest(item.pdf_folder)&&fileName(pin.label)!==fileName(item.label);
   // A recorded PDF that is gone. The server knows what it held when it was last open, and names a
   // PDF in the same folder only when that is the single one with these contents. Otherwise the PDFs
   // that this conversation showed from that folder since then are for the person to choose from.
   async function findMoved(source,name,pin,item,signal){
     if(!digest(item.pdf_folder)||!/\.pdf$/i.test(item.label))return;
-    try{await source.reference(item.id,{signal});return;}
+    const renamed=followed(pin,item);
+    // Another build may have taken the old name. Opening it would replace what the server knows of the pinned PDF.
+    if(!renamed)try{await source.reference(item.id,{signal});return;}
     catch(error){if(!['preview_unavailable','preview_not_found','preview_path_denied'].includes(error.code))throw error;}
-    const folder=await source.pinnedPdf(item.id,{signal}).catch(()=>({}));
+    const folder=await source.pinnedPdf(item.id,{signal}).catch(error=>({back:renamed&&error.code==='preview_changed'}));
+    if(folder.back)return {pins:[{row:pin.row,key:pin.key,label:fileName(item.label)}],
+      reason:'The pinned PDF was renamed, and a file with its old name exists again. It may be a different PDF, so it was not opened. Choose it to pin it instead:'};
     if(folder.state==='found')return {ref:{...item,id:folder.ref,label:folder.label,pdf_location:folder.location}};
     const shown=new Map(),files=[];
     let before=null,complete=!folder.contents;
@@ -158,14 +165,14 @@
       const item=shown.path?event.markdown_images?.find(image=>image.target===shown.path):
         items(event).find(item=>item.id===shown.id);
       if(!digest(item?.file_pin_key)||typeof ref.label!=='string'||!ref.label)return;
-      const pin={row:event.id,key:item.file_pin_key,label:ref.label.split('/').pop().slice(0,160)};
+      const pin={row:event.id,key:item.file_pin_key,label:fileName(ref.label)};
       if(via)pin.link=''; // Until its digest is known.
       const entry=action={pin,
         async renew(signal){
           const name=current();
           if(!name||entry!==action)return;
           const found=await lookup(pin,name,signal);
-          if(entry===action&&current()===name)return found?.item.id;
+          if(found&&entry===action&&current()===name&&!followed(pin,found.item))return found.item.id;
         },
         click(){
           if(action!==entry||pin.link==='')return;

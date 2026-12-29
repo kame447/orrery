@@ -25,6 +25,12 @@ NONE_SAME = ' No PDF with the same contents was found, so none was opened.'
 SEVERAL = ' More than one PDF has the same contents, so none was opened.'
 CHOOSE = ' Choose the PDF to pin instead, from those this conversation showed'
 ADVICE = ' Open the PDF again and pin it, or unpin this one.'
+RETURNED = ('The pinned PDF was renamed, and a file with its old name exists again. It may be a different PDF, '
+            'so it was not opened. Choose it to pin it instead:')
+FOUND = ("files.folder={state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'9'.repeat(64),"
+         "contents:'2'.repeat(64)}")
+# Another build takes the old name, so the recorded file opens again with other contents.
+RETURN = f"files.missing=[];files.contents['P'.repeat(32)]='{'7' * 64}';files.opened=[]"
 
 
 @pytest.fixture
@@ -60,7 +66,11 @@ def pdf_reader(cockpit):
         files.opened.push(id);
         return {kind:'pdf',mime:'application/pdf',media:id,label:'paper.pdf',pdf_contents:files.contents[id]};
       };
-      source.pinnedPdf=async id=>{files.asked.push(id);if(files.held)await new Promise(done=>files.finish=done);return files.folder;};
+      source.pinnedPdf=async id=>{
+        files.asked.push(id);if(files.held)await new Promise(done=>files.finish=done);
+        if(!files.missing.includes(id))throw Object.assign(new Error('changed'),{code:'preview_changed'});
+        return files.folder;
+      };
       source.documentMedia=async()=>({url:files.media,mime:'application/pdf'});
       conversationView.open();
     })()""")
@@ -91,7 +101,7 @@ def gone(pdf_reader):
 
 def test_a_renamed_pdf_opens_by_its_contents_and_keeps_the_pin(gone):
     js, wait = gone
-    js("files.folder={state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)}")
+    js(FOUND)
     js.press(OPEN)
     wait(PDF)
     wait(STATUS + "==='The pinned PDF is now named [A] - Final.pdf.'")
@@ -105,6 +115,35 @@ def test_a_renamed_pdf_opens_by_its_contents_and_keeps_the_pin(gone):
     assert js('readerReply.compose(promptInput.value)') == (
         'Reference: ReviewFixture · assistant\nRecorded message: 120\n> [A] - Final.pdf\n\nIs this right?')
     assert not js("packets.some(p=>p.type==='submit-prompt')")
+
+
+def test_an_old_name_used_again_is_never_opened_without_a_choice(gone):
+    js, wait = gone
+    js(FOUND)
+    js.press(OPEN)
+    wait(PDF)
+    js.press('.conversation-preview-close')
+    js(RETURN)
+    js.press(OPEN)
+    wait(CHOICES + '.length>0')
+    assert js(CHOICES) == ['paper.pdf'] and js(STATUS) == RETURNED
+    # Opening it would make the server look for its contents from then on.
+    assert js('files.opened') == [] and js(CLOSED) and js(NAME) == '[A] - Final.pdf'
+    js.press(CHOICE)
+    wait(PDF)
+    wait(STATUS + "==='PDF pinned.'")
+    assert js(STORED) == {'row': '120', 'key': 'b' * 64, 'label': 'paper.pdf'}
+    assert js(CHOICES) == [] and js(NAME) == 'paper.pdf'
+
+
+def test_an_expired_link_to_the_renamed_pdf_never_leads_to_its_old_name(gone):
+    js, wait = gone
+    js(FOUND + ''';const read=files.source.reference;files.source.reference=async id=>{
+        if(id[0]!=='z')return read(id);
+        files.missing=[];throw Object.assign(new Error('expired'),{code:'reference_expired'});}''')
+    js.press(OPEN)
+    wait("document.querySelector('.conversation-preview-content')?.textContent==='expired'")
+    assert js('files.opened') == []
 
 
 def test_a_rebuilt_pdf_is_never_opened_without_a_choice(gone):
@@ -245,7 +284,7 @@ def gone_tab(pdf_reader):
 
 def test_a_tab_follows_a_renamed_pdf(gone_tab):
     js, wait = gone_tab
-    js("files.folder={state:'found',ref:'z'.repeat(32),label:'[A] - Final.pdf',location:'9'.repeat(64),contents:'2'.repeat(64)}")
+    js(FOUND)
     js.press('.file-tab button')
     wait(SHEET)
     assert js('files.opened') == ['z' * 32]
@@ -257,6 +296,34 @@ def test_a_tab_follows_a_renamed_pdf(gone_tab):
     wait("!!document.querySelector('.conversation-panel:not(.file-sheet) .conversation-markdown-pdf')")
     assert js('files.opened') == ['z' * 32] * 2
     assert js(STORED) == {'row': '120', 'key': 'b' * 64, 'label': '[A] - Final.pdf'} and js(NAME) == '[A] - Final.pdf'
+
+
+@pytest.mark.parametrize('place', ['ReviewFixture', 'Split', 'Tab'])
+def test_a_tab_never_opens_an_old_name_used_again_without_a_choice(gone_tab, place):
+    js, wait = gone_tab
+    js(FOUND)
+    js.press('.file-tab button')
+    wait(SHEET)
+    js(RETURN)
+    if place == 'Tab':
+        js.press('.file-sheet .conversation-preview-close')
+        js.press('.file-tab button')
+    else:
+        js.press('.file-sheet .conversation-file-pin-action')
+        js.press(f'.file-pin-menu:popover-open [aria-label={place}]')
+    ask = '.conversation-file-pin-choices' if place == 'ReviewFixture' else '.file-sheet-status'
+    offered = f"[...document.querySelectorAll('{ask} .oc-btn--text')].map(b=>b.textContent)"
+    drawn = "document.querySelector('.conversation-markdown-pdf')!==null"
+    wait(offered + '.length>0')
+    assert js(offered) == ['paper.pdf'] and js('files.opened') == [] and not js(drawn)
+    assert js(f"document.querySelector('{ask}').parentElement.textContent").startswith(RETURNED) or js(STATUS) == RETURNED
+    js.press(ask + ' .oc-btn--text')
+    wait(drawn)
+    if place == 'ReviewFixture':
+        assert js(STORED) == {'row': '120', 'key': 'b' * 64, 'label': 'paper.pdf'} and js(NAME) == 'paper.pdf'
+    else:
+        assert js(TABS) == [['120', 'paper.pdf']] and js(TAB) == 'paper.pdf'
+        assert js("document.querySelectorAll('.file-tab').length") == 1
 
 
 def test_a_tab_offers_the_rebuilt_pdfs(gone_tab):

@@ -221,10 +221,7 @@
       Object.assign(source,localHtmlActions(source));
       const {ref,record,saved,label}=await resolve(entry.file,source,signal);
       if(signal.aborted)return;
-      if(label){
-        entry.file.label=label;save([...entries.values()].map(e=>e.file));
-        title(entry.open,label);labels();
-      }
+      if(label)rename(entry,label);
       const body=document.createElement('div');body.className='file-sheet-body';
       const scroll=document.createElement('div');scroll.className='conversation-scroll';scroll.hidden=true;
       const host=document.createElement('aside');host.className='conversation-preview';
@@ -258,13 +255,19 @@
       if(signal.aborted)return;
       status.textContent=error.message||'File unavailable.';
       status.append(button('reboot','Retry preview',()=>{stop(entry);show(entry,parent);}));
-      for(const pin of error.pins||[])status.append(root.OrreryConversationFilePin.choice(pin,()=>replace(entry,{...entry.file,...pin})));
+      for(const pin of error.pins||[])status.append(root.OrreryConversationFilePin.choice(pin,()=>replace(entry,{...entry.file,...pin},parent)));
       if(!full)status.append(button('close','Close pane',()=>toggleSplit(entry)));
       panel.firstElementChild.replaceWith(status);
     }
   }
 
-  function replace(entry,file){
+  function rename(entry,label){
+    entry.file.label=label;save([...entries.values()].map(e=>e.file));
+    title(entry.open,label);labels();
+  }
+  function replace(entry,file,parent){
+    // The same record, back under its old name.
+    if(key(file)===key(entry.file)){rename(entry,file.label);stop(entry);show(entry,parent);return;}
     const split=splitFiles.includes(entry),next=ensure(file);
     if(!next)return;
     remove(entry);
