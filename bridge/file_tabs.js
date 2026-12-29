@@ -66,7 +66,7 @@
   }
   function ensure(file){
     const found=entries.get(key(file));
-    if(found)return found;
+    if(found){found.moved=file.label;return found;}
     if(!save([...entries.values()].map(e=>e.file).concat(file)))return;
     const entry=add(file);labels();
     entry.open.scrollIntoView({block:'nearest',inline:'nearest'});return entry;
@@ -82,7 +82,8 @@
 
   // Only the selected file incurs I/O. A recorded file must still belong to
   // the same conversation and the same row, even after a launch change.
-  async function resolve(file,source,signal){
+  async function resolve(entry,source,signal){
+    const {file}=entry,pins=root.OrreryConversationFilePin;
     if(file.kind!=='record'){
       const {path,label}=file,ref={path,label};
       if(file.kind==='path')return {ref};
@@ -107,7 +108,10 @@
       .find(r=>r?.file_pin_key===file.key);
     if(!item)throw unavailable();
     const ref=item.label?item:{...item,kind:'image',label:file.label};
-    const moved=await root.OrreryConversationFilePin?.findMoved(source,file.agent,file,ref,signal);
+    // The place it was moved from may have followed a renamed PDF that this tab still has under its old name.
+    if(entry.moved&&!pins?.followed(file,ref)&&pins?.followed({label:entry.moved},ref))rename(entry,entry.moved);
+    delete entry.moved;
+    const moved=await pins?.findMoved(source,file.agent,file,ref,signal);
     if(moved?.reason)throw Object.assign(new Error(moved.reason),{pins:moved.pins});
     if(moved)return {ref:moved.ref,record:{...record,references:[moved.ref]},label:moved.ref.label};
     return {ref,record};
@@ -219,12 +223,9 @@
       if(signal.aborted)return;
       const source=new OrreryConversationSource.Source();
       Object.assign(source,localHtmlActions(source));
-      const {ref,record,saved,label}=await resolve(entry.file,source,signal);
+      const {ref,record,saved,label}=await resolve(entry,source,signal);
       if(signal.aborted)return;
-      if(label){
-        entry.file.label=label;save([...entries.values()].map(e=>e.file));
-        title(entry.open,label);labels();
-      }
+      if(label)rename(entry,label);
       const body=document.createElement('div');body.className='file-sheet-body';
       const scroll=document.createElement('div');scroll.className='conversation-scroll';scroll.hidden=true;
       const host=document.createElement('aside');host.className='conversation-preview';
@@ -246,7 +247,7 @@
           if(!isCurrent())return false;
           return root.pinDeck.add({...value,kind:'document',agent:session,isCurrent},clear,{append:true});
         },
-        onFilePin:r=>r===ref?choose(entry.file):null,
+        onFilePin:r=>r===ref?choose(entry.file,null,null,entry):null,
         onClose:()=>{
           if(signal.aborted)return;
           if(full){leave();renderStage();}else toggleSplit(entry);
@@ -258,57 +259,103 @@
       if(signal.aborted)return;
       status.textContent=error.message||'File unavailable.';
       status.append(button('reboot','Retry preview',()=>{stop(entry);show(entry,parent);}));
-      for(const pin of error.pins||[])status.append(root.OrreryConversationFilePin.choice(pin,()=>replace(entry,{...entry.file,...pin})));
+      for(const pin of error.pins||[])status.append(root.OrreryConversationFilePin.choice(pin,()=>replace(entry,{...entry.file,...pin},parent)));
       if(!full)status.append(button('close','Close pane',()=>toggleSplit(entry)));
       panel.firstElementChild.replaceWith(status);
     }
   }
 
-  function replace(entry,file){
+  function rename(entry,label){
+    entry.file.label=label;save([...entries.values()].map(e=>e.file));
+    title(entry.open,label);labels();
+  }
+  function replace(entry,file,parent){
+    // The same record, back under its old name.
+    if(key(file)===key(entry.file)){rename(entry,file.label);stop(entry);show(entry,parent);return;}
     const split=splitFiles.includes(entry),next=ensure(file);
     if(!next)return;
     remove(entry);
     if(split)toggleSplit(next);else activate(next);
   }
 
-  function choose(file,local=null,agent=null){
+  function choose(file,local=null,agent=null,sheet=null){
     file=locator(file);
     if(!file)return local;
     let control;
-    const pinned=()=>entries.has(key(file));
+    const item=()=>entries.get(key(file));
+    const split=()=>splitVisible&&splitFiles.includes(item());
     const here=()=>local?.control?.dataset.conversationPinned==='true';
     function paint(){
-      const where=[here()?'conversation':'',pinned()?'tab':''].filter(Boolean);
+      const where=[here()?'conversation':'',split()?'split':item()?'tab':''].filter(Boolean);
       control.title=where.length?'Pinned to '+where.join(' and '):'Pin file';
       control.setAttribute('aria-label',control.title);
       control.setAttribute('aria-pressed',String(Boolean(where.length)));
       control.dataset.location=where.join(' ');
       const marks=control.querySelector('.pin-locations')||document.createElement('span');
       marks.className='pin-locations';marks.setAttribute('aria-hidden','true');
-      marks.innerHTML=where.map(place=>iconFor(place==='tab'?'tab':'message')).join('');
+      marks.innerHTML=where.map(place=>iconFor(place==='split'?'columns':place==='tab'?'tab':'message')).join('');
       if(!marks.parentNode)control.append(marks);
     }
-    function toggle(){
-      if(pinned())remove(entries.get(key(file)));else ensure(file);
-      paint();
+    function remember(entry){
+      const host=control.closest('.conversation-preview');
+      if(!host)return;
+      const body=host.querySelector('.conversation-preview-content');
+      entry.reading={top:body.scrollTop,left:body.scrollLeft,page:host.querySelector('[aria-label="PDF page"]')?.value,
+        edit:host.matches('[data-markdown-edit],[data-pdf-pages],[data-image-edit]')};
+      if(!sheet)host.querySelector('.conversation-preview-close').click();
+    }
+    async function conversation(){
+      if(local)return local.click();
+      const view=await conversationView.ready();
+      if(!control.isConnected||!view)return;
+      remember(sheet);
+      if(splitFiles.includes(sheet))toggleSplit(sheet);
+      focusSession(file.agent);
+      view.open();
+      if(!await view.pinFile(file)){
+        if(activeSession()===file.agent&&item()===sheet)activate(sheet);
+        showToast('Original conversation unavailable.',true);
+      }
     }
     function click(){
-      if(!agent){toggle();return;}
       const menu=document.createElement('div');
       menu.className='file-pin-menu';menu.popover='auto';
       menu.setAttribute('role','group');menu.setAttribute('aria-label','Pin file');
       function option(icon,text,pressed,run){
-        const b=button(icon,text,()=>{menu.hidePopover();run();paint();});
+        const b=button(icon,text,()=>{
+          menu.hidePopover();
+          // Changing the layout can also dispose a neighbouring preview.
+          const edit=document.querySelector('.conversation-preview:not([hidden]) > [aria-label="Replace text"]');
+          if(edit&&!(local&&icon==='message')){
+            edit.focus({preventScroll:true});showToast('Save or cancel the text edit first.',true);return;
+          }
+          run();paint();
+        });
         withText(b,text).removeAttribute('data-demo-path');
         if(pressed!==null)b.setAttribute('aria-pressed',String(pressed));
-        menu.append(b);
+        menu.append(b);return b;
       }
-      if(local)option('message',agent,here(),local.click);
-      option('tab','Tab',pinned(),toggle);
-      option('columns','Split',splitFiles.includes(entries.get(key(file))),()=>{
+      if(local||sheet&&file.kind==='record'&&paneIdForSession(file.agent)&&!remoteTabs.has(file.agent))
+        option('message',file.agent,here(),conversation);
+      option('tab','Tab',!!item()&&!split(),()=>{
+        if(sheet&&active===sheet)return;
         const entry=ensure(file);
-        if(entry){control.closest('.conversation-preview')?.querySelector('.conversation-preview-close')?.click();toggleSplit(entry,agent);}
+        if(!entry)return;
+        remember(entry);
+        if(splitFiles.includes(entry))toggleSplit(entry);
+        activate(entry);
       });
+      const columns=option('columns','Split',split(),()=>{
+        if(split()&&sheet)return;
+        const member=splitFiles.includes(item());
+        if(!member&&splitCount()>=MAX_SPLIT_SESSIONS){showToast('Split limit reached.',true);return;}
+        const entry=ensure(file);
+        if(!entry)return;
+        remember(entry);
+        if(member)restoreSplit();else toggleSplit(entry,agent);
+        if(split())selectedFile=entry;
+      });
+      columns.disabled=!splitCount()&&!activeSession()&&(!active||active===sheet);
       control.after(menu);menu.showPopover();
       const box=control.getBoundingClientRect();
       menu.style.left=Math.max(4,Math.min(box.right-menu.offsetWidth,innerWidth-menu.offsetWidth-4))+'px';
@@ -319,15 +366,24 @@
           e.preventDefault();e.stopPropagation();menu.hidePopover();control.focus({preventScroll:true});return;
         }
         if(!['ArrowDown','ArrowUp'].includes(e.key))return;
-        e.preventDefault();const buttons=[...menu.children];
+        e.preventDefault();const buttons=[...menu.querySelectorAll('button:enabled')];
         buttons[(buttons.indexOf(e.target)+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus();
       };
       menu.firstChild.focus();
     }
-    return {click,attach(b){
+    return {click,renew:local?.renew,attach(b){
       control=b;local?.attach(b);
-      if(agent)control.setAttribute('aria-haspopup','true');
+      control.setAttribute('aria-haspopup','true');
       control.updateFilePin=paint;paint();
+      const entry=item(),reading=entry?.reading;
+      if(!reading)return;
+      delete entry.reading;
+      const host=b.closest('.conversation-preview'),body=host.querySelector('.conversation-preview-content');
+      const page=host.querySelector('[aria-label="PDF page"]');
+      // PDF notes read the initial page when the editor opens.
+      if(page&&reading.page)page.value=reading.page;
+      if(reading.edit)host.querySelector('[aria-label="Add notes"][aria-pressed="false"]')?.click();
+      body.scrollTo(reading.left,reading.top);
     }};
   }
   document.addEventListener('oc:file-tabs',()=>{

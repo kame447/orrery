@@ -47,7 +47,7 @@ Pinned names and tabs stay after a reload. Select **×** beside a name to remove
 
 The pin appears when Reader can identify the file in the conversation record. Ordinary files open with their current contents. If the original record or file is unavailable, or an upload has changed, Reader explains why it cannot open the file.
 
-A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin.
+A PDF opened from a link in a note can be pinned too. If a pinned PDF was renamed, Reader opens the only PDF in the same folder with the same contents. If it was rebuilt, the PDFs of that folder that this conversation showed appear as buttons; the one you select becomes the pin. If a PDF with the old name exists again after the pin took the new name, Reader does not open it by itself either; you choose it from a button.
 
 ## Comment on files on a computer
 
@@ -86,14 +86,17 @@ Draw on PDFs, Word, PowerPoint, still images, HTML, Markdown, 3D models and a pa
 | What you want to do | How |
 | --- | --- |
 | Change tools | Choose **Pen**, **Highlighter** or **Chisel brush** around the wheel. |
-| Change width or opacity | The left arc sets **Width** and the right arc sets **Opacity**. Press the arc or drag its bead. You can also drag from the number in any direction. |
-| Change the color | Select **Color** in the center to spread the colors around the wheel. The small dots above and below bring back recent colors. |
+| Change width, opacity or smoothing | Three dials surround **Color** in the center: **Width** at the upper left, **Opacity** at the upper right and **Smoothing** at the bottom. Press the arc or drag its bead. You can also drag from the number in any direction. |
+| Steady a shaky line | Raise **Smoothing**. 0 does no steadying and 100 is the smoothest. It starts at 40. Finished strokes do not change. |
+| Change the color | Select **Color** in the center to open the color ring. Colors run from dark inside to pale outside, with black, grays, white and pastels on the rim. Drag along the ring to turn it, and press a color to choose it. The small dots at the lower left and right of the wheel bring back recent colors. |
 | Circle something and comment | Choose **Draw around a target to comment** and draw around it. A comment box opens, and a number appears once you write something. Select the number to edit the comment. |
 | Erase or undo | With **Erase one stroke**, draw across a stroke to remove it. **Undo**, ⌘Z or Ctrl+Z on Windows and Linux takes back one step at a time. |
 | Return to selecting text or areas | Choose **Select an area or text**. |
 | Move or fold the wheel | Drag the round button or the wheel. Select the current tool again or press **Esc** to fold it. It also folds when you start drawing if it covers the file. |
 
-The tool, color, width, opacity and position of the wheel are kept for next time. On a phone, two fingers still scroll and zoom while you draw on a PDF, still image, HTML or Markdown. Video frames do not zoom. In 3D, a second finger cancels the unfinished stroke and returns to turning the model.
+The tool, color, width, opacity, smoothing and position of the wheel are kept for next time. On a phone, two fingers still scroll and zoom while you draw on a PDF, still image, HTML or Markdown. Video frames do not zoom. In 3D, a second finger cancels the unfinished stroke and returns to turning the model.
+
+The color ring clicks by default as you turn it. Turn the sound off in **Settings → Appearance → Pen wheel sound** on a computer, or in **•••** → **Pen wheel sound** above the conversation on a phone. It stays silent during dictation, calls and reading aloud.
 
 For HTML, Markdown and 3D, the pen freezes what is on screen when you start. To mark another part, choose **Select an area or text**, move there and start again. If you see **Could not capture this view.**, use regular comments.
 
