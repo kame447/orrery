@@ -404,6 +404,76 @@ def test_antigravity_mail_followed_by_two_queued_prompts_clears_both_receipts(tm
 """)
 
 
+NOTICE = "ORRERY Mail notification: message #42 from Fixture [normal]: Palette. Body (complete; no inbox fetch needed): Blue"
+COPIED = (f"The palette is ready.\nuser\n<USER_REQUEST>\n{NOTICE}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n"
+          "The current local time is: 2026-01-01T00:00:00Z.\n</ADDITIONAL_METADATA>\nIs this one real?")
+
+
+def antigravity_events(request):
+    from test_conversation_antigravity import step
+    from conversation_readers import agy_normalize
+
+    item = step(4, "USER_INPUT", "USER_EXPLICIT", f"<USER_REQUEST>\n{request}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>")
+    return [event for _, event in agy_normalize(item)]
+
+
+@pytest.mark.parametrize("second", [COPIED, f"What is this?\n{NOTICE}\nIs it real?", f"{NOTICE}\nIs this one real?"],
+                         ids=["copied-record", "notice-inside", "notice-first"])
+def test_two_joined_sends_are_met_when_one_holds_a_line_like_a_notice(second):
+    events = antigravity_events("Is it still running?\n" + second)
+    run_reader(f"const second = {json.dumps(second)}, events = {json.dumps(events)};" + """
+send('first', 'Is it still running?', 20);
+send('second', second, 100);
+send('queued', 'This one waits for the next turn', 200);
+events.forEach((event, index) => record('4:' + index, event.text, 300, {...event, ts: new Date(start + 300).toISOString()}));
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), ['queued']);
+assert.notEqual(pendingEl.children[0].dataset.state, 'unmatched');
+""")
+
+
+def test_a_copied_record_in_a_prompt_is_shown_as_the_prompt():
+    events = antigravity_events("Is it still running?\n" + COPIED)
+    assert [(event["kind"], event["text"]) for event in events] == [("text", "Is it still running?\n" + COPIED)]
+    # A notice that Telemetry queued before a prompt stays a Mail card.
+    assert [event["kind"] for event in antigravity_events(NOTICE + "\nIs it still running?")] == ["mail", "text"]
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_prompt_that_begins_with_a_copied_notice_is_the_persons_text(provider):
+    from conversation_readers import input_event
+
+    text = NOTICE + "\nIs this one real?"
+    event = input_event([dict(type="text", text=text)], provider, "2026-01-01T00:00:00Z")
+    run_reader(LOAD_FIXTURE + f"const text = {json.dumps(text)}, event = {json.dumps(event)}, provider = {provider!r};" + r"""
+(async () => {
+  const deliver = (...records) => ({...page(records, 900), provider});
+  source.read = async () => deliver();
+  await loadPage('initial');
+  send('own', text, 20);
+  const {id, cursor_before, ts} = nativeEvent(300, '', 90);
+  source.read = async () => deliver({...event, id, cursor_before, ts});
+  await loadPage('newer');
+  assert.equal(pendingEl.children.length, 0);
+  assert.deepEqual(Array.from(timeline.children, row => row.textContent), [text]);
+})();
+""")
+
+
+def test_a_held_send_is_not_reported_as_missing_while_the_turn_runs():
+    run_reader("""
+let state = 'work';
+getContext = () => ({act_state: state});
+send('held', 'Do this after the running turn', 0);
+submissions[0].queueHint = true;
+send('typed', 'This one was not held', 10);
+advance(61000);
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.state), ['awaiting', 'late']);
+state = 'wait';
+renderSubmissions();
+assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.state), ['late', 'late']);
+""")
+
+
 @pytest.mark.parametrize("case", [
     "record-first", "row-before-first", "row-before-second", "changed", "cancelled",
 ])

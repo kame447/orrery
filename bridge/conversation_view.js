@@ -1083,7 +1083,9 @@ function placeCrops(box,tiles){
             },Infinity);
           }
           const unreached=waitingOver60&&truncated&&Number.isFinite(oldest)&&oldest>item.at;
-          const late=elapsed>=60000&&(mode&&!paused&&!unreached||row.dataset.state==='late');
+          // A send held in the terminal's queue is recorded when the running turn ends.
+          const held=waitsInQueue(item)&&getContext()?.act_state==='work';
+          const late=elapsed>=60000&&!held&&(mode&&!paused&&!unreached||row.dataset.state==='late');
           const state=item.sending?'sending':item.withdrawn?'withdrawn':item.queuedAt!==undefined?'queued':
             item.unmatched?'unmatched':late?'late':'awaiting';
           const status=state==='sending'?'Sending…':state==='queued'?'Queued':
@@ -1247,6 +1249,16 @@ function placeCrops(box,tiles){
       }
       return match;
     }
+    // The reader cuts one input at its Mail notices, and a send can hold such a
+    // line itself. A send is in the input when all of its lines are, in order.
+    function inputSubmissions(input,eligible){
+      const found=[],text='\n'+lineText(input)+'\n';let from=0;
+      for(const item of eligible){
+        const body=receiptBody(item).trim(),at=body?text.indexOf('\n'+body+'\n',from):-1;
+        if(at>=0){found.push(item);from=at+body.length+1;}
+      }
+      return found;
+    }
     function appendedText(previous,body,ts,direction){
       if(providerLabel!=='Antigravity'||direction!=='newer'||ts!==previous.ts||!body.startsWith(previous.body+'\n'))return '';
       return body.slice(previous.body.length+1);
@@ -1391,7 +1403,7 @@ function placeCrops(box,tiles){
         if(providerLabel==='Antigravity'&&event.role==='assistant'&&direction!=='older'&&!replayed?.has(key)){
           for(const item of [...submissions,...sending.values()])if(sequence>=item.nextRead)item.overtaken=true;
         }
-        if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice
+        if(event.role!=='user'||event.kind!=='text'&&!event.queued_notice&&!event.input_text
             ||matchedSubmissions.has(key)&&!appended.length&&!held)continue;
         const text=normalizePrompt(event.text),imageText=imagePromptText(event);
         const fraction=/\.(\d+)(?:Z|[+-]\d\d:\d\d)$/.exec(event.ts||'');
@@ -1421,6 +1433,12 @@ function placeCrops(box,tiles){
           }
         }
         if(direction==='older')continue;
+        const repair=repaired=>{
+          const row=rawRows().find(node=>node.dataset.eventId===event.id);
+          if(events.has(event.id)){retainedBytes+=byteSize(repaired)-byteSize(events.get(event.id));events.set(event.id,repaired);}
+          if(row){keepReaderFocus(row);row.replaceWith(draw(repaired));repairedRows=true;}
+          event=repaired;
+        };
         const unseen=item=>!item.withdrawn&&!item.known.has(key)&&!item.uncertain.has(key);
         const eligible=submissions.filter(item=>{
           if(!unseen(item))return false;
@@ -1453,13 +1471,7 @@ function placeCrops(box,tiles){
         }
         if(!candidates.length){
           const recovery=recoverQueuedPrompt(event,eligible,ts);
-          if(recovery){
-            const repaired=recovery.event;
-            const row=rawRows().find(node=>node.dataset.eventId===event.id);
-            if(events.has(event.id)){retainedBytes+=byteSize(repaired)-byteSize(events.get(event.id));events.set(event.id,repaired);}
-            if(row){keepReaderFocus(row);row.replaceWith(draw(repaired));repairedRows=true;}
-            event=repaired;candidates=[recovery.receipt];
-          }
+          if(recovery){repair(recovery.event);candidates=[recovery.receipt];}
         }
         const isRecent=item=>(ts>=item.at||coarseSameSecond(item))&&ts-item.at<=COALESCING_MS;
         const group=!appended.length&&!candidates.length&&(held||!replayed?.has(key))&&joinedImages(event,eligible,sequence,key,ts);
@@ -1470,7 +1482,11 @@ function placeCrops(box,tiles){
           matchedSubmissions.add(key);
           continue;
         }
-        const matched=appended.length?appended:candidates.length?[candidates[0]]:group||
+        const whole=!appended.length&&event.input_text?inputSubmissions(event.input_text,eligible):[];
+        // The person sent the line that looks like a notice, so it is not one for the agent.
+        if(whole.length&&event.kind==='mail'&&!event.input_part&&lineText(event.input_text).trim().startsWith(receiptBody(whole[0]).trim()))
+          repair({...event,kind:'text',text:event.input_text,mail:undefined,queued_notice:undefined,input_text:undefined});
+        const matched=appended.length?appended:whole.length?whole:candidates.length?[candidates[0]]:group||
           coalescedSubmissions(body,eligible,item=>waitsInQueue(item)||isRecent(item),item=>unseen(item)&&(ts>=item.at||sequence>=item.nextRead));
         if(matched.length){
           const receipt=matched[0];
@@ -1480,7 +1496,7 @@ function placeCrops(box,tiles){
             retainedBytes+=byteSize(event)-byteSize(events.get(event.id));events.set(event.id,event);
             if(record){keepReaderFocus(record);const updated=draw(event);record.replaceWith(updated);record=updated;repairedRows=true;}
           }
-          rememberCoalescingRecord(event,body,ts,matched,appended.length,isRecent(receipt));
+          rememberCoalescingRecord(event,whole.length?'':body,ts,matched,appended.length,isRecent(receipt));
           const pending=[...pendingEl.children].find(row=>row.dataset.submissionId===receipt.id);
           const flight=pending&&(origins?origins.get(pending):motion?.promptPosition(pending));
           if(receipt.notes)carryCrops(pending,record);
@@ -1499,7 +1515,7 @@ function placeCrops(box,tiles){
           }
           const consumed=new Set(matched);
           submissions=submissions.filter(item=>!consumed.has(item));matchedSubmissions.add(key);
-        }else if(eligible.length&&event.kind==='text'){
+        }else if(eligible.length&&event.kind==='text'&&!event.input_part){
           // A new user record exists, but we cannot assert which send it is.
           // Keep the receipt without claiming that no record has arrived.
           eligible[0].unmatched=true;

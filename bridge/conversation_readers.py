@@ -66,7 +66,12 @@ def epoch(value, divisor=1):
 def text_event(text,role,ts,*,queued=False):
     if not isinstance(text,str) or not text.strip():return None
     event=dict(kind='text',role=role,text=text[:MAX_TEXT],truncated=len(text)>MAX_TEXT,ts=ts)
-    return received_queued(event) if queued else received(event)
+    event=received_queued(event) if queued else received(event)
+    # A notice is one line. More lines can be a person's own text that begins
+    # with a copied notice; the receipt of that send is looked for in all of it.
+    if event['kind']=='mail' and text.startswith('ORRERY Mail ') and '\n' in text.strip() and not event['truncated']:
+        event['input_text']=text
+    return event
 
 
 def input_event(content, provider, ts):
@@ -298,6 +303,8 @@ def agy_input_events(request, ts):
         at = header.start()
         if at < start or (at and request[at - 1] != '\n'):
             continue
+        if request.endswith(AGY_REQUEST_START, 0, at):
+            continue  # A copied record inside a prompt, not a notice of its own.
         end = request.find('\n', at)
         if end < 0:
             end = len(request)
@@ -323,6 +330,12 @@ def agy_input_events(request, ts):
         start = end + 1
     if tail := text_event(request[start:], 'user', ts):
         events.append(tail)
+    # A prompt may itself hold a line that looks like a notice. Send receipts
+    # are looked for in the input as it was typed, not in the parts.
+    if start and '\n' in request and len(request) <= MAX_TEXT:
+        events[0]['input_text'] = request
+        for part in events if len(events) > 1 else ():
+            part['input_part'] = True
     return list(enumerate(events))
 
 
