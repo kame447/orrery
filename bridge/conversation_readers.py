@@ -248,6 +248,11 @@ def claude_queue_operation(item, sid):
 
 AGY_REQUEST_START = '<USER_REQUEST>\n'
 AGY_REQUEST_END = '\n</USER_REQUEST>'
+# Gemini can go on after its answer and write the next input itself, in the form
+# of this record. Nobody sent it, so it is not shown as part of the answer.
+AGY_MADE_UP = re.compile(r'(?:^|\n)user\n<USER_REQUEST>\n')
+MADE_UP_DETAIL = ('The agent went on after its answer and wrote the next message itself. '
+                  'It may act on it, so check what it does next.\n\n')
 AGY_NOTICE_CUT = re.compile(r'\n<truncated [0-9]+ bytes>\r?(?:\n[^\n]*|\Z)')
 AGY_LAUNCH_TRIGGER = re.compile(r'Begin the ORRERY task [a-f0-9]{12}\Z')
 AGY_UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
@@ -352,15 +357,22 @@ def agy_normalize(item):
             return []  # The confirmed checkpoint is the visible event.
         return agy_input_events(request, ts)
     if kind == 'PLANNER_RESPONSE' and source == 'MODEL':
-        event = text_event(content, 'assistant', ts)
+        made_up = AGY_MADE_UP.search(content) if isinstance(content, str) else None
+        if made_up and content.count('```', 0, made_up.start()) % 2:
+            made_up = None  # An answer that shows this form as code.
+        event = text_event(content[:made_up.start()] if made_up else content, 'assistant', ts)
         events = [(0, event)] if event else []
         model = recorded_model(item.get('model'))
         if event and model:
             event['model'] = model
         if event and cut_content:
             event['truncated'] = True
-        calls = item.get('tool_calls')
-        for slot, call in enumerate(calls[:MAX_BLOCKS-1] if isinstance(calls, list) else [], 1):
+        if made_up:
+            events.append((1, dict(kind='system', role='system', ts=ts, task_failed=True,
+                                   text='Made-up message · nobody sent it',
+                                   system_detail=(MADE_UP_DETAIL + content[made_up.start():].strip())[:MAX_TEXT])))
+        calls, first = item.get('tool_calls'), 2 if made_up else 1
+        for slot, call in enumerate(calls[:MAX_BLOCKS-first] if isinstance(calls, list) else [], first):
             name, args = agy_tool(call)
             if name:
                 event = recorded_call(name, args, f"antigravity:{item['step_index']}:{slot}", ts)
