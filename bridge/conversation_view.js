@@ -581,7 +581,9 @@ function placeCrops(box,tiles){
     // The word often moves between a step heading and the row below. Every light runs on the page's
     // clock, so it goes on from where it was instead of starting over at the W.
     panel.addEventListener('animationstart',event=>{
-      if(event.animationName.startsWith('conversation-working'))for(const light of event.target.getAnimations())light.startTime=0;
+      if(event.animationName.startsWith('conversation-working')){
+        for(const light of event.target.getAnimations())if(light.playState==='running')light.startTime=0;
+      }
     });
     const workingByline=document.createElement('div'),workingSpeaker=document.createElement('span');
     workingByline.className='conversation-byline conversation-working-byline';workingByline.hidden=true;

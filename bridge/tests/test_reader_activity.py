@@ -110,6 +110,31 @@ def test_activity_stays_after_submissions_and_stops_motion(cockpit,theme):
     assert js("reader.querySelector('.conversation-submission')===null")
 
 
+def test_working_light_stays_paused_if_hidden_before_animationstart(cockpit):
+    js, wait, client = opened(cockpit)
+    client.call('Emulation.setDeviceMetricsOverride', width=1441, height=900, deviceScaleFactor=2, mobile=False)
+    wait("matchMedia('(min-resolution:2dppx)').matches")
+    # Force creation of the animations, then hide the page before their first events.
+    js("""window.row=reader.querySelector('.conversation-activity');
+        window.lights=()=>row.querySelector('.conversation-activity-label').getAnimations({subtree:true});
+        window.starts=0;
+        row.addEventListener('animationstart',e=>{
+          if(e.animationName.startsWith('conversation-working'))starts++
+        },true);
+        Object.assign(currentAgents.find(a=>a.name==='ReviewFixture'),{act_state:'work',running:true});
+        document.dispatchEvent(new Event('oc:agents'));
+        lights();
+        Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+        document.dispatchEvent(new Event('visibilitychange'));""")
+    js("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))")
+    assert js("row.classList.contains('activity-paused') && starts===2")
+    assert js("lights().map(a=>a.playState)") == ['paused','paused']
+    js("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+    wait("lights().length===2 && lights().every(a=>a.playState==='running')")
+    js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
+    assert js("lights().map(a=>a.playState)") == ['paused','paused']
+
+
 def test_working_light_goes_on_from_where_it_was(cockpit):
     js,wait,_=opened(cockpit,'dark','split-phone')
     for state in ['work','wait','work']:
