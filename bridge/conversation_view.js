@@ -1237,7 +1237,7 @@ function placeCrops(box,tiles){
       }
       return [];
     }
-    function coalescedSubmissions(body,eligible,isRecent,canJoin,notices){
+    function coalescedSubmissions(body,eligible,isRecent,canJoin,notices,consider){
       if(!body)return [];
       const parse=root.OrreryConversationReply?.parse;
       const record=parse?.(body);
@@ -1259,30 +1259,50 @@ function placeCrops(box,tiles){
         const tail=matchingReceiptTail(index+1,remaining,
           item=>canJoin(item)&&(waitsInQueue(item)||item.at-first.at<=COALESCING_MS),{plain:!record,previousAt:first.at,notices});
         if(!tail.length)continue;
+        if(consider){consider([first,...tail]);continue;}
         if(match.length)return [];
         match=[first,...tail];
       }
       return match;
     }
+    const copiedNotices=item=>item.raw?.match(/^ORRERY Mail notification: /gm)?.length||0;
+    const copyIn=input=>item=>!item.withdrawn&&copiedNotices(item)&&input.includes('\n'+lineText(item.raw)+'\n');
+    function receiptEvent(event){
+      if(!event.input_notices||event.input_part)return event;
+      const copied=copyIn('\n'+lineText(event.input_text)+'\n');
+      // A single intact prompt next to real notices keeps its ordinary matching
+      // path unless a send (possibly still in flight) includes a notice itself.
+      return submissions.some(copied)||[...sending.values()].some(copied)?{...event,input_part:true}:event;
+    }
     function inputSubmissions(event,eligible,isRecent,canJoin){
       const text=lineText(event.input_text);
-      const whole=eligible.find(item=>receiptBody(item)===text);
-      if(whole)return [whole];
-      if(!event.input_part)return [];
+      const exact=eligible.find(item=>receiptBody(item)===text);
+      if(!event.input_part)return exact?[exact]:[];
       // The matcher consumes prefixes. Key each skip by the suffix still to read.
       const lines=text.split('\n'),offsets=[0],notices=new Map(),spans=event.input_notices||[];
       for(const line of lines)offsets.push(offsets.at(-1)+line.length+1);
-      let first=0,last=lines.length;
       for(const [from,to] of spans){
-        if(from===first)first=to;
         if(offsets[to]>offsets[from])notices.set(text.length-offsets[from],offsets[to]-offsets[from]);
       }
-      for(const [from,to] of [...spans].reverse())if(to===last)last=from;
-      const prompt=lines.slice(first,last).join('\n');
-      const single=eligible.find(item=>item.matchable&&item.raw&&(
-        afterReceipt(text,lineText(item.raw),notices)===''||root.OrreryConversationReply?.matches?.(item.raw,prompt)));
-      if(single)return [single];
-      return coalescedSubmissions(text,eligible,isRecent,canJoin,notices);
+      // The same input can explain a short receipt by discarding more notices.
+      // Prefer the run that accounts for the most copied lines. Never settle
+      // a tie, or spend a part of a send while its acknowledgement is pending.
+      const included=copyIn('\n'+text+'\n');
+      if([...sending.values()].some(included))return [];
+      let best=[],score=submissions.some(included)?0:-1;
+      const consider=group=>{
+        const count=group.reduce((sum,item)=>sum+copiedNotices(item),0);
+        if(count===score)best=[];
+        if(count>score){best=group;score=count;}
+      };
+      for(const item of eligible){
+        const body=receiptBody(item);
+        // Repeated literal sends use the ordinary one-record, one-receipt FIFO.
+        if(body===text&&item!==exact)continue;
+        if(body&&afterReceipt(text,body,notices)==='')consider([item]);
+      }
+      coalescedSubmissions(text,eligible,isRecent,canJoin,notices,consider);
+      return best;
     }
     function appendedText(previous,body,ts,direction){
       if(providerLabel!=='Antigravity'||direction!=='newer'||ts!==previous.ts||!body.startsWith(previous.body+'\n'))return '';
@@ -1334,7 +1354,8 @@ function placeCrops(box,tiles){
     // the sending row at once; showing both would draw the prompt twice.
     function landEarlyRecords(additions,origins){
       const landings=[];
-      for(const event of sending.size?additions:[]){
+      for(const original of sending.size?additions:[]){
+        const event=receiptEvent(original);
         if(event.role!=='user'||event.kind!=='text'||event.truncated||event.input_part)continue;
         const key=recordKey(event),text=normalizePrompt(event.text),ts=Date.parse(event.ts);
         // Some records carry whole seconds; a peer's clock is not comparable.
@@ -1369,7 +1390,7 @@ function placeCrops(box,tiles){
       const confirmedIndex=order.get(coalescingRecord?.key),confirmedAt=coalescingRecord?.at;
       const canCompete=(key,index,candidateIndex)=>!replayed?.has(key)||(candidateIndex??Infinity)<index;
       for(const [index,original] of incoming.entries()){
-        let event=original;
+        let event=receiptEvent(original);
         const key=recordKey(event),body=coalescingText(event),ts=Date.parse(event.ts);
         if(event.kind==='queue_enqueue'||event.kind==='queue_withdraw'){
           if(direction!=='older'&&!replayed?.has(key)&&Number.isFinite(ts)){
@@ -3024,7 +3045,8 @@ function placeCrops(box,tiles){
         // A queued send may be timestamped after a later identical attempt.
         // Give accepted receipts first claim and leave ambiguous records alone.
         if(direction==='newer'&&!getContext()?.isRemote){
-          for(const event of additions){
+          for(const original of additions){
+            const event=receiptEvent(original);
             if(event.role!=='user'||event.kind!=='text'||event.truncated||event.input_part)continue;
             const key=recordKey(event);
             if(!replayed.has(key)&&!matchedSubmissions.has(key)&&!submissions.some(item=>item.raw===event.text))

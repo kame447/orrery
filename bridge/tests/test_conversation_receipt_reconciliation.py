@@ -110,7 +110,7 @@ const context = vm.createContext({
   },
   start, humanBubble: noop, addSubmissionAttachments: noop, showBroadcast: noop,
   showRecordedBroadcast: noop, updateReferenceCards: noop, paintSubmissionExpansion: noop,
-  referenceCard: () => new Element(), changeTail: paint => paint(), reserveTail: () => {},
+  referenceCard: () => new Element(), appendReferences: noop, changeTail: paint => paint(), reserveTail: () => {},
   submissionUrls: new Map(), broadcasted: new Map(), motion: null,
   markSwitches: noop, timeline, eventsEl: timeline, events: new Map(), byteSize: event => event.text.length,
   earlier: new Element(), retry: new Element(), empty: new Element(),
@@ -428,6 +428,83 @@ send('queued', 'This one waits for the next turn', 200);
 events.forEach((event, index) => record('4:' + index, event.text, 300, {...event, ts: new Date(start + 300).toISOString()}));
 assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), ['queued']);
 assert.notEqual(pendingEl.children[0].dataset.state, 'unmatched');
+""")
+
+
+@pytest.mark.parametrize("case", ["queued", "early", "early-queued", "extra", "tie"])
+def test_copied_notice_protects_an_unrecorded_question(case):
+    copied = NOTICE.replace("#42", "#43") + "\nYes?"
+    request = ("" if case == "early" else NOTICE + "\n") + copied
+    if case == "extra":
+        request = "Another line\n" + request
+    records = antigravity_events(request)
+    run_reader(LOAD_FIXTURE + f"const scenario={case!r}, copied={json.dumps(copied)}, records={json.dumps(records)};" + """
+(async () => {
+  source.read = async () => page([], 0);
+  await loadPage('initial');
+  send('short', 'Yes?', 20);
+  const detail = {name:'Fixture', attemptId:'pending', text:copied, startedAt:start + 100};
+  const accept = () => promptEvents.get('oc:prompt-submitted')({detail:{...detail, id:'paste',
+    submittedAt:detail.startedAt, broadcastCount:1}});
+  promptEvents.get('oc:prompt-sending')({detail});
+  if (!scenario.startsWith('early')) accept();
+  if (scenario==='tie') send('again', copied, 130);
+  source.read = async () => page(records.map((e, i) => ({...e, id:'100:0:'+i,
+    step_index:4, ts:new Date(start + 150).toISOString()})), 900);
+  await loadPage('newer');
+  const ids = () => Array.from(pendingEl.children, row => row.dataset.submissionId);
+  if (scenario.startsWith('early')) {
+    assert.deepEqual(ids(), ['short', 'pending']);
+    accept();
+  }
+  assert.deepEqual(ids(), scenario==='extra'?['short','paste']:scenario==='tie'?['short','paste','again']:['short']);
+})();
+""")
+
+
+@pytest.mark.parametrize("case", ["image", "reference", "append"])
+def test_a_real_notice_before_a_prompt_preserves_native_matching(case):
+    first, second = "Check the fixture input", "Tell me the result"
+    if case == "reference":
+        first = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: sample\n> Earlier\n\n" + first
+    if case == "image":
+        second += "\n\n./.orrery-input-images/" + "a" * 32 + ".png"
+    initial = antigravity_events(NOTICE + "\n" + first)
+    combined = antigravity_events(NOTICE + "\n" + first.replace("00:00:00Z", "00:00:01Z") + "\n" + second)
+    if case == "image":
+        combined[-1].update(input_images=True, input_display_text=first + "\nTell me the result",
+                            references=[dict(id="tile", kind="image", input_image=True, label="Tiles.png")])
+    run_reader(LOAD_FIXTURE + f"const scenario={case!r}, sent={json.dumps([first, second])}, "
+               f"initial={json.dumps(initial)}, combinedRecords={json.dumps(combined)};" + """
+(async () => {
+  const target = {name:'Fixture', program:'agy', terminalPaneId:'%5', history_session_id:'fixture'};
+  getContext = () => target;
+  contextKey = fingerprint(target);
+  source.read = async () => page([], 0);
+  await loadPage('initial');
+  const press = (id, text, attached) => {
+    const detail = {name:'Fixture', paneId:'%5', attemptId:id+'-attempt', text, startedAt:Date.now(),
+      attachments:attached?[{kind:'image', name:'Tiles.png'}]:[]};
+    promptEvents.get('oc:prompt-sending')({detail});
+    promptEvents.get('oc:prompt-submitted')({detail:{...detail, id, submittedAt:detail.startedAt, broadcastCount:1}});
+  };
+  const read = async (records, delay) => {
+    source.read = async () => page(records.map((e,i) => ({...e,id:'100:0:'+i,step_index:4,
+      ts:new Date(start + delay).toISOString()})), 900);
+    await loadPage('newer');
+  };
+  advance(20);
+  press('a', sent[0], false);
+  if (scenario==='append') {
+    await read(initial, 50);
+    assert.equal(pendingEl.children.length, 0);
+  }
+  advance(400);
+  press('b', sent[1], scenario==='image');
+  advance(300);
+  await read(combinedRecords, scenario==='append'?50:650);
+  assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), []);
+})();
 """)
 
 

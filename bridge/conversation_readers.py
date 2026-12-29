@@ -331,13 +331,15 @@ def agy_input_events(request, ts):
         start = end + 1
     if tail := text_event(request[start:], 'user', ts):
         events.append(tail)
-    # A prompt may itself hold a line that looks like a notice. Send receipts
-    # are looked for in the input as it was typed, not in the parts.
+    # Keep the ordinary prompt's own cursor for images, references and appends.
+    # Multiple text regions need a single owner so no fragment proves a send.
     if start and '\n' in request and len(request) <= MAX_TEXT:
-        events[0]['input_text'] = request
-        events[0]['input_notices'] = notices
-        for part in events if len(events) > 1 else ():
-            part['input_part'] = True
+        prompts = [part for part in events if part['kind'] == 'text']
+        owner = prompts[0] if len(prompts) == 1 else events[0]
+        owner.update(input_text=request, input_notices=notices)
+        if len(prompts) != 1:
+            for part in events:
+                part['input_part'] = True
     return list(enumerate(events))
 
 
