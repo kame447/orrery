@@ -11,7 +11,8 @@ from pathlib import Path
 
 from pane_submission import HERMES_TOOL_PROGRESS, SHELLS
 from question_screen import (AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, NUMBERED_HINT, NUMBERED_ROW, RULE, SGR,
-                             agy_approval_candidate, ask_user_frame_candidate, claude_written_answer, command_matches,
+                             agy_approval_candidate, agy_status, ask_user_frame_candidate, claude_written_answer,
+                             command_matches,
                              dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
                              join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
@@ -449,7 +450,7 @@ def parse_agy_mcp_approval(text, harness, command):
     # Only the menu at the bottom edge is current; a quoted one has Antigravity's
     # own editor and footer below it.
     if (len(rows) < 12 or rows[-2].strip() != AGY_MCP_CONTROLS
-            or not AGY_MENU_STATUS.fullmatch(rows[-1].strip())):
+            or not AGY_MENU_STATUS.fullmatch(agy_status(rows[-1].strip()))):
         return None
     prompt = next((i for i in range(len(rows) - 9, 2, -1) if rows[i] == AGY_MCP_PROMPT), None)
     if prompt is None:
@@ -935,16 +936,22 @@ class ApprovalCoordinator:
             if question['multiple'] and question['mode'] == 'choice':
                 wanted = {option['id'] for option in question['choices']
                           if option['id'] in choice and (question['harness'] == 'hermes' or not option.get('other'))}
-                current = await wait_for(lambda view: view['mode'] == 'choice' and view['multiple'] and
-                                         (view['harness'] != 'claude' or view['selected'] == len(view['choices']) + 1) and
-                                         {option['id'] for option in view['choices'] if option['checked']} == wanted)
+                def ticked(view):
+                    return (view['mode'] == 'choice' and view['multiple'] and
+                            (view['harness'] != 'claude' or view['selected'] == len(view['choices']) + 1) and
+                            {option['id'] for option in view['choices'] if option['checked']} == wanted)
+                current = await wait_for(ticked)
                 commit = ['Enter']
-                if raw is not None:
-                    if question['harness'] == 'dsh':
-                        commit = ['Tab']
-                    elif question['harness'] == 'agy':
-                        other = next(option['id'] for option in question['choices'] if option.get('other'))
-                        commit = self._move(current['selected'], other) + ['Enter']
+                if question['harness'] == 'agy':
+                    # Enter submits on a choice, but opens the editor on the write-in row.
+                    # Like Claude's, the cursor is verified there before committing.
+                    other = next(option['id'] for option in question['choices'] if option.get('other'))
+                    target = min(current['selected'], other - 1) if raw is None else other
+                    if target != current['selected']:
+                        await write(self._move(current['selected'], target))
+                        await wait_for(lambda view: ticked(view) and view['selected'] == target)
+                elif raw is not None and question['harness'] == 'dsh':
+                    commit = ['Tab']
                 await write(commit)
             if raw is None:
                 return
