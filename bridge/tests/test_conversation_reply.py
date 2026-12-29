@@ -374,7 +374,7 @@ def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown,aft
 
 
 @pytest.mark.parametrize('recipients', [[], ['ReviewFixture'], ['ReviewFixture','OtherFixture']], ids=['open', 'addressed', 'batch'])
-@pytest.mark.parametrize('added', ['text', 'reference', 'attachment'])
+@pytest.mark.parametrize('added', ['text', 'reference', 'attachment', 'choosing'])
 def test_a_late_receipt_keeps_what_was_added_during_the_send(cockpit,added,recipients):
     js,wait,client=ready(cockpit)
     two_agents(js)
@@ -406,10 +406,32 @@ def test_a_late_receipt_keeps_what_was_added_during_the_send(cockpit,added,recip
     if added=='attachment':
         js("promptFiles.addPaths(['/fixture/note.txt'])")
         kept[2]=1
+    if added=='choosing':
+        js("HTMLInputElement.prototype.click=()=>{};document.getElementById('promptClip').click()")
     js('late.forEach(accept=>accept())')
     assert js("promptUnconfirmed.hidden&&toastEl.textContent.endsWith('received the earlier prompt. Draft kept.')")
     assert js('[promptInput.value,readerReply.hasReference,promptFiles.entries.length]')==kept
-    assert kept!=['Review this',False,0]
+    assert js('promptFiles.choosing') if added=='choosing' else kept!=['Review this',False,0]
+
+
+def test_a_receipt_for_an_earlier_try_leaves_the_resend_alone(cockpit):
+    js,wait,client=ready(cockpit)
+    two_agents(js)
+    js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
+          window.setTimeout=(callback,delay,...rest)=>{
+            if(delay===6500){slowTimers.push(callback);return -1;}
+            return liveTimeout(callback,delay,...rest);};
+          window.late={};send=p=>{packets.push(p);if(p.type==='submit-prompt')
+            late[p.paneId]=()=>handle({type:'input-ack',paneId:p.paneId,id:p.inputAck,status:'accepted'});return true};
+          promptRecipients.set(['ReviewFixture','OtherFixture']);promptInput.value='Review this'""")
+    for send in ('void sendPrompt()','window.first=late;late={};promptUnconfirmedAgain.click();void sendPrompt()'):
+        js(send)
+        for pane in ('%901','%902'):
+            wait(f"Boolean(late['{pane}'])")
+            js('slowTimers.shift()()')
+        wait('Boolean(unconfirmedSend)&&!promptBusy')
+    js("first['%901']()")
+    assert js('[promptRecipients.names,unconfirmedSend.names]')==[['ReviewFixture','OtherFixture']]*2
 
 
 def test_a_receipt_that_arrives_during_a_batch_counts_as_accepted(cockpit):

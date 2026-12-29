@@ -18541,8 +18541,10 @@ function snapshotDraft(draft,entries){
   const version=readerReply?.version??0,revision=promptDraftRevision,recipients=promptRecipientRevision;
   return ()=>{
     const files=promptFiles.entries;
+    // A file being chosen or pasted is already part of the next message.
     return promptInput.value===draft&&promptDraftRevision===revision&&(readerReply?.version??0)===version&&
-      promptRecipientRevision===recipients&&files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
+      promptRecipientRevision===recipients&&!promptFiles.choosing&&!promptFiles.pending&&
+      files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
   };
 }
 // A receipt can arrive after the wait ended. Drop that recipient from the notice;
@@ -18552,6 +18554,8 @@ function watchLateDelivery(attempt,draft,entries,sentOnly){
   const notice=unconfirmedSend,addressed=promptRecipients.selectedParties().length>0;
   let untouched=snapshotDraft(draft,entries);
   attempt.settle=name=>{
+    // Sent again since: the composer waits for the newer attempt.
+    if(promptBusy||unconfirmedSend&&unconfirmedSend!==notice)return;
     if(notice&&unconfirmedSend===notice){
       notice.names=notice.names.filter(value=>value!==name);
       if(notice.names.length)paintUnconfirmedSend();else hideUnconfirmedSend();
@@ -18578,6 +18582,8 @@ function clearDeliveredDraft(name,text,ownsDraft){
   const held=promptInput.value.trim();
   const notesOnly=!held&&documentNotesReady(readerReply?.document);
   if(!ownsDraft()||held!==text.trim()||!held&&!promptFiles.entries.length&&!notesOnly&&!readerReply?.hasComment)return false;
+  // A file being chosen or pasted is already part of the next message.
+  if(promptFiles.choosing||promptFiles.pending)return false;
   reportPromptOutcome(name,'delivered-not-cleared');
   hideUnconfirmedSend();
   if(!notesOnly)pushPromptHistory(promptInput.value);
