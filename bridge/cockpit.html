@@ -1038,6 +1038,14 @@ addEventListener('error',function(event){
   .file-cell .conversation-preview-title{cursor:grab;touch-action:none}
   .file-notes{max-height:32%;overflow-y:auto;flex:none}
   .file-notes:empty{display:none}
+  /* Under a document the draft is a short list as wide as the composer below it. */
+  .file-notes .pin-card{width:auto;max-width:none;margin:8px 18px;padding:2px 8px 4px 14px;border-radius:12px}
+  .file-notes .pin-file{margin:0}
+  .file-notes .pin-line{min-height:30px}
+  .file-notes .pin-card textarea{font-size:14px;line-height:22px}
+  .file-notes .one-file .pin-name,.pin-card:not(.folded) .pin-hint{display:none}
+  .file-notes .one-file:not(.folded) .pin-hint{display:flex;font:12px/1.6 var(--mono);color:var(--ink-dim)}
+  .file-notes .one-file .pin-head strong{margin-right:8px}
   .screen:has(>.file-sheet)>.termstage,.screen:has(>.file-sheet)>.scr-head{visibility:hidden}
   .file-sheet-status{margin:auto;padding:20px;font:13px var(--mono);color:var(--ink-dim)}
   .split-chip{align-self:center;flex:0 0 auto;margin:0 2px 0 0}

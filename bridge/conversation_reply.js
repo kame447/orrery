@@ -183,8 +183,11 @@
       }
       fold.title=collapsed?'Expand':'Collapse';fold.setAttribute('aria-label',fold.title);
       hint.replaceChildren();
-      if(collapsed&&reader.notes.length){
-        const photo=card.querySelector('.pin-file .pin-preview');
+      // Under a document the name of the only file stands beside the title (.file-notes).
+      const oneFile=new Set(reader.notes.map(n=>n.path)).size===1;
+      card.classList.toggle('one-file',oneFile);
+      if((collapsed||oneFile)&&reader.notes.length){
+        const photo=collapsed&&card.querySelector('.pin-file .pin-preview');
         if(photo){
           const mini=photo.cloneNode(true);mini.tabIndex=-1;mini.onclick=()=>photo.click();hint.append(mini);
         }
