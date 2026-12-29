@@ -331,15 +331,10 @@ def agy_input_events(request, ts):
         start = end + 1
     if tail := text_event(request[start:], 'user', ts):
         events.append(tail)
-    # Keep the ordinary prompt's own cursor for images, references and appends.
-    # Multiple text regions need a single owner so no fragment proves a send.
+    # Keep each prompt's own cursor. Only the reader with pending sends knows
+    # whether a notice belongs to a literal paste or separates two prompts.
     if start and '\n' in request and len(request) <= MAX_TEXT:
-        prompts = [part for part in events if part['kind'] == 'text']
-        owner = prompts[0] if len(prompts) == 1 else events[0]
-        owner.update(input_text=request, input_notices=notices)
-        if len(prompts) != 1:
-            for part in events:
-                part['input_part'] = True
+        events[0].update(input_text=request, input_notices=notices)
     return list(enumerate(events))
 
 

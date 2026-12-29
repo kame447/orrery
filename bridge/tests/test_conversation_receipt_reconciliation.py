@@ -431,10 +431,10 @@ assert.notEqual(pendingEl.children[0].dataset.state, 'unmatched');
 """)
 
 
-@pytest.mark.parametrize("case", ["queued", "early", "early-queued", "extra", "tie"])
+@pytest.mark.parametrize("case", ["queued", "early", "early-queued", "early-cancel", "extra", "tie"])
 def test_copied_notice_protects_an_unrecorded_question(case):
     copied = NOTICE.replace("#42", "#43") + "\nYes?"
-    request = ("" if case == "early" else NOTICE + "\n") + copied
+    request = ("" if case in {"early", "early-cancel"} else NOTICE + "\n") + copied
     if case == "extra":
         request = "Another line\n" + request
     records = antigravity_events(request)
@@ -455,6 +455,14 @@ def test_copied_notice_protects_an_unrecorded_question(case):
   const ids = () => Array.from(pendingEl.children, row => row.dataset.submissionId);
   if (scenario.startsWith('early')) {
     assert.deepEqual(ids(), ['short', 'pending']);
+    if (scenario==='early-cancel') {
+      promptEvents.get('oc:prompt-send-cancelled')({detail});
+      const next = {...detail, text:'A separate question', attemptId:'next', startedAt:start + 200};
+      promptEvents.get('oc:prompt-sending')({detail:next});
+      promptEvents.get('oc:prompt-submitted')({detail:{...next, id:'later', submittedAt:next.startedAt, broadcastCount:1}});
+      assert.deepEqual(ids(), ['short', 'later']);
+      return;
+    }
     accept();
   }
   assert.deepEqual(ids(), scenario==='extra'?['short','paste']:scenario==='tie'?['short','paste','again']:['short']);
@@ -462,16 +470,24 @@ def test_copied_notice_protects_an_unrecorded_question(case):
 """)
 
 
-@pytest.mark.parametrize("case", ["image", "reference", "append"])
-def test_a_real_notice_before_a_prompt_preserves_native_matching(case):
+@pytest.mark.parametrize("case", [
+    "image", "reference", "append", "image-between", "reference-between", "append-copy", "append-extra", "append-early",
+])
+def test_a_notice_preserves_native_matching(case):
     first, second = "Check the fixture input", "Tell me the result"
-    if case == "reference":
+    if case.startswith("reference"):
         first = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: sample\n> Earlier\n\n" + first
-    if case == "image":
+    if case.startswith("image"):
         second += "\n\n./.orrery-input-images/" + "a" * 32 + ".png"
-    initial = antigravity_events(NOTICE + "\n" + first)
-    combined = antigravity_events(NOTICE + "\n" + first.replace("00:00:00Z", "00:00:01Z") + "\n" + second)
-    if case == "image":
+    if case.startswith("append-"):
+        second = NOTICE + "\nYes?"
+    prefix = first if case.endswith("-between") or case.startswith("append-") else NOTICE + "\n" + first
+    initial = antigravity_events(prefix)
+    prefix = prefix.replace("00:00:00Z", "00:00:01Z")
+    if case.endswith("-between"):
+        prefix += "\n" + NOTICE
+    combined = antigravity_events(prefix + "\n" + second + ("\nExtra" if case == "append-extra" else ""))
+    if case.startswith("image"):
         combined[-1].update(input_images=True, input_display_text=first + "\nTell me the result",
                             references=[dict(id="tile", kind="image", input_image=True, label="Tiles.png")])
     run_reader(LOAD_FIXTURE + f"const scenario={case!r}, sent={json.dumps([first, second])}, "
@@ -486,7 +502,9 @@ def test_a_real_notice_before_a_prompt_preserves_native_matching(case):
     const detail = {name:'Fixture', paneId:'%5', attemptId:id+'-attempt', text, startedAt:Date.now(),
       attachments:attached?[{kind:'image', name:'Tiles.png'}]:[]};
     promptEvents.get('oc:prompt-sending')({detail});
-    promptEvents.get('oc:prompt-submitted')({detail:{...detail, id, submittedAt:detail.startedAt, broadcastCount:1}});
+    const accept = () => promptEvents.get('oc:prompt-submitted')({detail:{...detail, id, submittedAt:detail.startedAt, broadcastCount:1}});
+    if (id==='b' && scenario==='append-early') return accept;
+    accept();
   };
   const read = async (records, delay) => {
     source.read = async () => page(records.map((e,i) => ({...e,id:'100:0:'+i,step_index:4,
@@ -495,15 +513,17 @@ def test_a_real_notice_before_a_prompt_preserves_native_matching(case):
   };
   advance(20);
   press('a', sent[0], false);
-  if (scenario==='append') {
+  const append = scenario.startsWith('append');
+  if (append) {
     await read(initial, 50);
     assert.equal(pendingEl.children.length, 0);
   }
   advance(400);
-  press('b', sent[1], scenario==='image');
+  const accept = press('b', sent[1], scenario.startsWith('image'));
   advance(300);
-  await read(combinedRecords, scenario==='append'?50:650);
-  assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), []);
+  await read(combinedRecords, append?50:650);
+  if (accept) accept();
+  assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), scenario==='append-extra'?['b']:[]);
 })();
 """)
 
