@@ -41,3 +41,36 @@ def test_a_new_mail_reads_only_rows_near_the_view(cockpit, view):
         assert moved[0] < 200, (place, moved)
         assert moved[1] == 0, (place, moved)
         pause()
+
+
+@pytest.mark.parametrize("view", ["timeline", "recipient"])
+@pytest.mark.parametrize("batch", [1, 40])
+def test_overlapping_arrivals_keep_the_moving_row_in_place(cockpit, view, batch):
+    client = cockpit[2]
+    client.call("Emulation.setDeviceMetricsOverride", width=1600, height=720, deviceScaleFactor=2, mobile=False)
+    client.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "no-preference"}])
+    js, wait = open_agents_fixture(cockpit, {"CopperFixture": "codex"})
+    js(f"localStorage.setItem('oc-mail-view','{view}');"
+       "document.dispatchEvent(new CustomEvent('oc:prefs-changed',{detail:{keys:['oc-mail-view']}}))")
+    # Deliver to the last groups. A full poll can push the first row several views down.
+    js("""window.cards=document.querySelector('.mailcards');
+        window.deliver=(count,seed=false)=>document.dispatchEvent(new CustomEvent('oc:mail',{detail:{
+          messages:Array.from({length:count},(_,i)=>{
+            const id=(window.mailId=(window.mailId||0)+1);
+            const name='Receiver'+(seed?Math.floor(i/20):i===1?1:0);
+            return {id,ts:1700000000+id,sender:'SenderFixture',recipients:[{name,kind:'to'}],
+              subject:'Subject '+id,excerpt:'Excerpt '+id};})}}));0""")
+    js(f"deliver({300 - batch},true)")
+    wait(f"cards.querySelectorAll('.mail-assignment').length==={300 - batch}&&!cards.getAnimations({{subtree:true}}).length")
+    # Freeze the first move about one frame in, then interrupt it in the same tick.
+    start, before, bottom, after = js("""(()=>{
+        const row=cards.firstElementChild, top=()=>row.getBoundingClientRect().top, start=top();
+        deliver(BATCH);
+        for(const a of cards.getAnimations({subtree:true})){a.pause();a.currentTime=a.effect.getTiming().duration*.06}
+        const before=top(), bottom=cards.parentElement.getBoundingClientRect().bottom;
+        deliver(1);
+        return [start,before,bottom,top()];
+    })()""".replace("BATCH", str(batch)))
+    assert start + 1 < before < bottom
+    assert js("cards.querySelectorAll('.mail-assignment').length") == 301
+    assert abs(after - before) <= 1

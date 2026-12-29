@@ -1495,7 +1495,7 @@ function reconcile(parent,want){
 }
 // Only rows at the view are seen to move. Reading the position of every row of a long list takes
 // longer than the rest of the update, so they are found by bisection: the list is one column, its
-// positions are in order. One view of margin covers rows still moving from the last update.
+// positions are in order when the rows are at rest.
 function nearView(nodes,top,bottom){
   let low=0,high=nodes.length;
   while(low<high){const mid=(low+high)>>1;if(nodes[mid].getBoundingClientRect().bottom<top)low=mid+1;else high=mid;}
@@ -1505,6 +1505,9 @@ function nearView(nodes,top,bottom){
 }
 function movingCandidates(){
   if(!listEl.getClientRects().length)return [];
+  // Transforms can put a visible row past an offscreen one until the previous move finishes.
+  if(cardsEl.getAnimations({subtree:true}).some(({effect})=>effect?.target?.matches('.mail-assignee,.mail-assignment')
+    &&effect.getKeyframes().some(frame=>frame.transform)))return cardsEl.querySelectorAll('.mail-assignee,.mail-assignment');
   const view=listEl.getBoundingClientRect(),top=view.top-view.height,bottom=view.bottom+view.height;
   const near=nearView(cardsEl.children,top,bottom),groups=near.filter(node=>node.matches('.mail-assignee'));
   // Groups before their rows: a row moves relative to its group.
