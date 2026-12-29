@@ -26,19 +26,21 @@ def test_no_has_argument_tests_hidden():
             for inner in has_arguments(re.sub(r"/\*.*?\*/", "", css, flags=re.S)) if "[hidden" in inner] == []
 
 
-def test_every_data_off_element_is_mirrored():
-    """A `[data-off]` rule on an element the script does not copy onto never matches."""
+def test_every_part_has_its_own_mark_and_is_mirrored():
+    """A rule on an element the script does not copy onto never matches. A mark that parts share is slow:
+    showing one of them makes WebKit try the rules of all of them on the whole page."""
     script = (BRIDGE / "hidden_mirror.js").read_text()
-    targets = {t.strip() for t in re.search(r"TARGETS=`(.*?)`", script, re.S)[1].split(",")}
-    missing = []
+    marks = {name: set(selectors.split(",")) for name, selectors
+             in re.findall(r"(\w+):'([^']+)'", re.search(r"MARKS=Object\.entries\(\{(.*?)\}\)", script, re.S)[1])}
+    wrong, used = [], set()
     for name, css in stylesheets():
         for inner in has_arguments(re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
-            inner = inner.replace(":not([data-off])", "[data-off]")
-            inner = re.sub(r":is\([^()]*\)", "", inner)
+            inner = re.sub(r":is\([^()]*\)", "", re.sub(r":not\((\[data-off[\w-]*\])\)", r"\1", inner))
             for compound in re.split(r"[\s>+~,]+", inner):
-                if "[data-off]" not in compound:
-                    continue
-                simple = set(re.findall(r"^[a-z]+|[.#][\w-]+|\[[^\]]+\]", compound.split("[data-off]")[0]))
-                if not simple & targets:
-                    missing.append((name, compound))
-    assert missing == []
+                for mark in re.findall(r"\[data-off([\w-]*)\]", compound):
+                    simple = set(re.findall(r"^[a-z]+|[.#][\w-]+|\[[^\]]+\]", compound.split("[data-off")[0]))
+                    used.add(mark[1:])
+                    if not simple & marks.get(mark[1:], set()):
+                        wrong.append((name, compound))
+    assert wrong == []
+    assert used == set(marks)
