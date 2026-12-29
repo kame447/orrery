@@ -20912,11 +20912,11 @@ function sendPrompt(opts={}){
         showToast('Select the original conversation for these comments.',true);return;
       }
     }
+    const sentComments=readerReply?.messages;
     return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
       ()=>valid()&&readerReply?.version===replyVersion&&recipientVersion===promptRecipientRevision&&
         promptInput.value===text&&composerPins(text)===pins,late),
-      // The comments went with the notes. They stay when one was added or edited since.
-      ()=>{if(readerReply?.version===replyVersion)readerReply?.clear();});
+      ()=>readerReply?.clearSentMessages(sentComments));
   }
   if(switching){
     if(entries.length){showToast('Files cannot go with a model switch. Send them after it.',true);return;}
