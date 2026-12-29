@@ -438,6 +438,59 @@ def test_a_copied_record_in_a_prompt_is_shown_as_the_prompt():
     assert [event["kind"] for event in antigravity_events(NOTICE + "\nIs it still running?")] == ["mail", "text"]
 
 
+@pytest.mark.parametrize("case", [
+    "interior", "short", "duplicate", "overlap", "island", "between", "first-stamp", "reference",
+])
+def test_notice_parts_require_complete_unambiguous_evidence(case):
+    from conversation_readers import normalize
+    from test_conversation_antigravity import step
+
+    first = "Check the fixture input 📎"
+    second = f"See this example\n{NOTICE}\nWhat does it mean?"
+    reference = "Reference: Fixture · assistant · 2026-01-01T00:00:00Z\nRecorded message: fixture\n> Earlier\n\nMy reply"
+    sends, request, expected = {
+        "interior": (["yes"], f"{NOTICE}\nA different prompt\nyes\nAnother line", ["0"]),
+        "short": (["yes", "ok"], f"{NOTICE}\nyes\nok", ["0", "1"]),
+        "duplicate": ([first, first], f"{NOTICE}\n{first}", ["1"]),
+        "overlap": ([second, "What does it mean?"], second, ["1"]),
+        "island": (["yes"], f"Another prompt\n{NOTICE}\nyes\n{NOTICE}", ["0"]),
+        "between": ([first, second], f"{NOTICE}\n{first}\n{NOTICE}\n{second}\n{NOTICE}", []),
+        "reference": ([reference], reference.replace("00:00:00Z", "00:00:01Z") + "\n" + NOTICE, []),
+        "first-stamp": ([first, second], first + "\n" + second, []),
+    }[case]
+    item = step(4, "USER_INPUT", "USER_EXPLICIT", f"<USER_REQUEST>\n{request}\n</USER_REQUEST>")
+    records = [dict(event, id=f"40:0:{index}") for index, event in normalize(item, "antigravity", None)]
+    stamp = 50 if case == "first-stamp" else 300
+    run_reader(f"const sends={json.dumps(sends)}, records={json.dumps(records)}, "
+               f"expected={json.dumps(expected)}, stamp={stamp};" + """
+sends.forEach((text, i) => send(String(i), text, i * 100 + 20));
+for (const sequence of [1, 2]) {
+  for (const event of records) record(event.id, event.text, stamp,
+    {...event, ts:new Date(start + stamp).toISOString()}, sequence);
+  assert.deepEqual(Array.from(pendingEl.children, row => row.dataset.submissionId), expected);
+}
+""")
+
+
+def test_joined_notice_reconciles_after_ack_of_second_send():
+    second = f"{NOTICE}\nCheck the example"
+    records = antigravity_events("Check the fixture input\n" + second)
+    run_reader(LOAD_FIXTURE + f"const secondText={json.dumps(second)}, records={json.dumps(records)};" + """
+(async () => {
+  source.read = async () => page([], 0);
+  await loadPage('initial');
+  send('one', 'Check the fixture input', 20);
+  const detail = {name: 'Fixture', attemptId: 'pending', text: secondText, startedAt: start + 100};
+  promptEvents.get('oc:prompt-sending')({detail});
+  source.read = async () => page(records.map((e, i) => ({...e, ...nativeEvent(100 + i, e.text, 150),
+    kind: e.kind, step_index: 4, id: '100:0:' + i})), 900);
+  await loadPage('newer');
+  promptEvents.get('oc:prompt-submitted')({detail: {...detail, id:'two', submittedAt:detail.startedAt, broadcastCount:1}});
+  assert.equal(pendingEl.children.length, 0);
+})();
+""")
+
+
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 def test_a_prompt_that_begins_with_a_copied_notice_is_the_persons_text(provider):
     from conversation_readers import input_event

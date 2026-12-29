@@ -298,6 +298,8 @@ def agy_tool(call):
 def agy_input_events(request, ts):
     """Keep queued prompts together between single-line Telemetry notices."""
     events = []
+    notices = []
+    line = 0
     start = 0
     for header in QUEUED_HEADER.finditer(request):
         at = header.start()
@@ -327,6 +329,10 @@ def agy_input_events(request, ts):
         if prompt:
             events.append(prompt)
         events.append(notice)
+        # Line spans survive a browser's UTF-16 indexing and CRLF normalization.
+        first = line + request.count('\n', start, at)
+        line = first + request.count('\n', at, end) + 1
+        notices.append((first, line))
         start = end + 1
     if tail := text_event(request[start:], 'user', ts):
         events.append(tail)
@@ -334,6 +340,7 @@ def agy_input_events(request, ts):
     # are looked for in the input as it was typed, not in the parts.
     if start and '\n' in request and len(request) <= MAX_TEXT:
         events[0]['input_text'] = request
+        events[0]['input_notices'] = notices
         for part in events if len(events) > 1 else ():
             part['input_part'] = True
     return list(enumerate(events))
