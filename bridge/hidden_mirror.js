@@ -1,17 +1,24 @@
 // A `:has()` that tests `[hidden]` makes every `hidden` change anywhere restyle large subtrees
-// (about 32 ms each in WebKit with a long conversation). Those rules test `[data-off]` instead,
-// which is copied from `hidden` only onto the elements the rules name.
-// A new element tested by `:has()` belongs in TARGETS.
+// (about 32 ms each in WebKit with a long conversation). Those rules test a copy of `hidden` instead,
+// which is made only on the elements the rules name.
+// Each part has a copy of its own. WebKit tries every rule that names a changed attribute on the
+// whole page, so one name for all parts cost about 18 ms at each button that was shown or hidden.
+// A new element tested by `:has()` belongs in MARKS, and its rule tests `[data-off-<name>]`.
 (function(){
-const TARGETS=`
- .oc-btn,.conversation-step-diff,.conversation-bottom,[data-input-image-marker],.conversation-find-list,.pin-restore,
- .conversation-preview,.conversation-preview-pdf,.conversation-preview-notice,.conversation-pdf-edit,
- .conversation-pdf-region-editor,.conversation-pdf-player,.conversation-pdf-player-follow,
- .conversation-panel,.conversation-notices,.conversation-toolbar,
- iframe,.miniorrery,#orrery,#spawnDiscardDraft,.spawn-name-copy,.backend-update,.roster-fold,.up-p,
- #voiceDock,#voiceSession,.prompt-visibility,#promptFiles`;
+const MARKS=Object.entries({
+  button:'.oc-btn',expand:'#promptExpand',fold:'.roster-fold',latest:'.conversation-bottom',
+  panel:'.conversation-panel',preview:'.conversation-preview,.conversation-preview-pdf',notice:'.conversation-preview-notice',
+  notices:'.conversation-notices',toolbar:'.conversation-toolbar',find:'.conversation-find-list',diff:'.conversation-step-diff',
+  marker:'[data-input-image-marker]',edit:'.conversation-pdf-edit',region:'.conversation-pdf-region-editor',
+  player:'.conversation-pdf-player',follow:'.conversation-pdf-player-follow',restore:'.pin-restore',frame:'iframe',
+  graph:'.miniorrery',orrery:'#orrery',discard:'#spawnDiscardDraft',copy:'.spawn-name-copy',update:'.backend-update',
+  usage:'.up-p',voice:'#voiceDock',session:'#voiceSession',visibility:'.prompt-visibility',files:'#promptFiles',
+});
 function sync(element){
-  if(element.matches(TARGETS))element.toggleAttribute('data-off',element.hasAttribute('hidden'));
+  const off=element.hasAttribute('hidden');
+  let copied=false;
+  for(const [name,selector] of MARKS)if(element.matches(selector)){copied=true;element.toggleAttribute('data-off-'+name,off);}
+  if(copied)element.toggleAttribute('data-off',off); // No rule tests this one: the observer finds the copies by it.
 }
 // The property is copied at once, so a layout read on the next line sees it. Attribute writes and
 // inserted markup are copied by the observer, before the next paint.
@@ -19,7 +26,7 @@ const property=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'hidden');
 Object.defineProperty(HTMLElement.prototype,'hidden',{...property,set(value){property.set.call(this,value);sync(this);}});
 new MutationObserver(records=>{
   for(const record of records){
-    // `class` too: an element can start matching TARGETS after it was hidden.
+    // `class` too: an element can become one of the parts after it was hidden.
     if(record.type==='attributes'){sync(record.target);continue;}
     for(const node of record.addedNodes){
       if(node.nodeType!==1)continue;
