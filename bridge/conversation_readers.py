@@ -248,9 +248,11 @@ def claude_queue_operation(item, sid):
 
 AGY_REQUEST_START = '<USER_REQUEST>\n'
 AGY_REQUEST_END = '\n</USER_REQUEST>'
-# Gemini can go on after its answer and write the next input itself, in the form
-# of this record. Nobody sent it, so it is not shown as part of the answer.
-AGY_MADE_UP = re.compile(r'(?:^|\n)user\n<USER_REQUEST>\n')
+# Gemini can go on after its answer and write the next input itself, whole and in the
+# form of this record. Nobody sent it, so it is not shown as part of the answer. An
+# answer that shows this form goes on after it, or closes its code block.
+AGY_MADE_UP = re.compile(r'(?:^|\n)(user\n<USER_REQUEST>\n(?:(?!</USER_REQUEST>).)*</USER_REQUEST>'
+                         r'(?:\n<ADDITIONAL_METADATA>(?:(?!</ADDITIONAL_METADATA>).)*</ADDITIONAL_METADATA>)?)\s*\Z', re.S)
 MADE_UP_DETAIL = ('The agent went on after its answer and wrote the next message itself. '
                   'It may act on it, so check what it does next.\n\n')
 AGY_NOTICE_CUT = re.compile(r'\n<truncated [0-9]+ bytes>\r?(?:\n[^\n]*|\Z)')
@@ -358,8 +360,6 @@ def agy_normalize(item):
         return agy_input_events(request, ts)
     if kind == 'PLANNER_RESPONSE' and source == 'MODEL':
         made_up = AGY_MADE_UP.search(content) if isinstance(content, str) else None
-        if made_up and content.count('```', 0, made_up.start()) % 2:
-            made_up = None  # An answer that shows this form as code.
         event = text_event(content[:made_up.start()] if made_up else content, 'assistant', ts)
         events = [(0, event)] if event else []
         model = recorded_model(item.get('model'))
@@ -367,12 +367,8 @@ def agy_normalize(item):
             event['model'] = model
         if event and cut_content:
             event['truncated'] = True
-        if made_up:
-            events.append((1, dict(kind='system', role='system', ts=ts, task_failed=True,
-                                   text='Made-up message · nobody sent it',
-                                   system_detail=(MADE_UP_DETAIL + content[made_up.start():].strip())[:MAX_TEXT])))
-        calls, first = item.get('tool_calls'), 2 if made_up else 1
-        for slot, call in enumerate(calls[:MAX_BLOCKS-first] if isinstance(calls, list) else [], first):
+        slot, calls = 0, item.get('tool_calls')
+        for slot, call in enumerate(calls[:MAX_BLOCKS-1] if isinstance(calls, list) else [], 1):
             name, args = agy_tool(call)
             if name:
                 event = recorded_call(name, args, f"antigravity:{item['step_index']}:{slot}", ts)
@@ -380,6 +376,10 @@ def agy_normalize(item):
                 if step := event.get('step'):
                     step.update(phase='complete', status='observed')
                 events.append((slot, event))
+        if made_up:  # Last, so that the number of a call stays its place in tool_calls.
+            events.append((slot + 1, dict(kind='system', role='system', ts=ts, task_failed=True,
+                                          text='Made-up message · nobody sent it',
+                                          system_detail=(MADE_UP_DETAIL + made_up[1])[:MAX_TEXT])))
         return events
     if kind == 'GENERIC' and source == 'MODEL' and isinstance(content, str) and AGY_RESULT_HEADER.match(content):
         # agy 1.5.16 does not put a call ID or exit verdict in this record.
