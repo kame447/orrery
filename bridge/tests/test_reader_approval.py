@@ -289,6 +289,19 @@ def test_numbered_choice_with_a_gap_offers_only_cancel():
     assert [choice['label'] for choice in value['choices']]==['Cancel (Esc)']
 
 
+RUNNING = '• Running /bin/bash ~/fixture/run.sh'
+
+
+@pytest.mark.parametrize('prefix', [
+    'Example of a previous screen:', '> ' + RUNNING, '  ' + RUNNING,
+    '• Running /bin/bash ~/fixture/run.sh extra', RUNNING + '\nOther output',
+    '~~~', '```', '~~~sh\n' + RUNNING, '```bash\n' + RUNNING,
+    '```\n' + RUNNING, '~~~\n' + RUNNING, '› ```\n' + RUNNING,
+])
+def test_codex_command_rejects_quoted_or_mismatched_history(prefix):
+    assert parse_screen(prefix + '\n\n' + COMMAND, 'codex', 'codex') is None
+
+
 def test_numbered_choice_keeps_the_existing_known_menu_path():
     # The complete menus above stay on their own kinds and keys.
     assert parse_screen(READ,'claude','claude')['kind']=='read'
@@ -1266,3 +1279,48 @@ def test_numbered_choice_receipt_is_bound_to_dialog_details(tmp_path, change):
             assert (await c.inspect('%1','peer'))['state']=='sent'
         assert b.writes==[['Down','Enter']]
     asyncio.run(run())
+
+@pytest.mark.parametrize('screen', [
+    DSH_APPROVAL + '\n' + DSH_COMPOSERS[0],
+    DSH_APPROVAL + '\nnew output',
+    DSH_APPROVAL.replace('2. No', '2. No\n     3. Always allow'),
+    DSH_APPROVAL.replace('allow once', 'always allow'),
+    DSH_APPROVAL.replace(' 2. No', '❯2. No'),
+    DSH_APPROVAL.replace('❯', ' '),
+    DSH_APPROVAL.replace('printf fixture', 'printf …'),
+    DSH_APPROVAL.replace('Fixture reason', 'Fixture...'),
+    DSH_APPROVAL.replace('Fixture reason', 'Fixture\u202ereason'),
+    DSH_APPROVAL.split('\n', 1)[1],
+])
+def test_dsh_incomplete_or_old_approval(screen):
+    assert parse_screen(screen, 'dsh', 'dsh') is None
+
+
+@pytest.mark.parametrize('model', ['glm-5.3', 'nemochonk-compact', 'local-model…'])
+def test_dsh_model_status(model):
+    screen = DSH_APPROVAL.replace('deepseek-v4.1-flash', model)
+    assert parse_screen(screen, 'dsh', 'dsh')['body'] == 'printf fixture'
+
+
+@pytest.mark.parametrize('extra', [-1, 0, 1])
+def test_dsh_command_cell_boundary(extra):
+    # Include six leading cells and count the wide character as two.
+    width = len(DSH_APPROVAL.splitlines()[0])
+    command = 'echo 界' + 'x' * (width - 6 - 7 + extra)
+    screen = DSH_APPROVAL.replace('printf fixture', command)
+    card = parse_screen(screen, 'dsh', 'dsh')
+    if extra < 0:
+        assert card['body'] == command
+    else:
+        assert card is None
+
+
+@pytest.mark.parametrize('old,new', [
+    ('· bash', '· edit'), ('deepseek-', 'bad model-'), ('deepseek-', 'bad·model-'),
+    ('deepseek-', 'bad\u202emodel-'), ('Fixture reason', 'Fixture\n    continued…'),
+    ('Fixture reason', 'Fixture\n    continued...'), ('Fixture reason', 'Fixture\n    bad\tvalue'),
+    ('Fixture reason', 'Fixture\n\n    more'), ('Fixture reason', 'Fixture\n    3. Always allow'),
+    ('printf fixture', 'printf fixture\n      continued'),
+])
+def test_dsh_ambiguous_request(old, new):
+    assert parse_screen(DSH_APPROVAL.replace(old, new), 'dsh', 'dsh') is None
