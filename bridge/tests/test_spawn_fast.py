@@ -86,13 +86,12 @@ window.fetch=async(url,options={})=>{
 };
 peerLatestSnapshot={configured:true,machines:[{id:'here',isLocal:true,name:'Here'},
   {id:'other',slug:'other',name:'Other',connection:{state:'connected'}}]};
-const box=document.querySelector('#spawnModelSheet input[type=checkbox][aria-describedby]');
-const toggle=box?.closest('label');
-const visible=()=>Boolean(toggle&&toggle.getClientRects().length);
-const hint=()=>document.getElementById(box?.getAttribute('aria-describedby'))?.textContent||'';
+const box=document.querySelector('#railSpeed');
+const visible=()=>Boolean(box&&box.getClientRects().length&&getComputedStyle(box).visibility!=='hidden');
+const hint=()=>box?.title||'';
 const value=()=>spawnPayloadFromForm().speed??'omitted';
 const pick=family=>providerTabs.querySelector('[data-family="'+family+'"]').click();
-const click=()=>toggle?.click();
+const click=()=>box?.click();
 const submit=()=>submitSpawn(new Event('submit',{cancelable:true}));
 const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 async function show(){
@@ -116,17 +115,17 @@ def test_only_a_change_overrides_the_default(tour_browser, initial, changed):
       await show();
       const before=spawnPayloadFromForm(),checked=box?.checked,notice=hint();
       const follows=(a,b)=>Boolean(a&&b&&(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING));
-      const layout=visible()&&follows(modelChoices,effortRow)&&follows(effortRow,box);
+      const layout=visible()&&follows(spawnModelButton,box)&&follows(box,spawnSubmit);
       click();const selected=spawnPayloadFromForm();
       click();const restored=spawnPayloadFromForm();
       click();await submit();
-      return {reads,before,checked,notice,tip:toggle.closest('[title]')?.title,layout,selected,restored,posts,
+      return {reads,before,checked,notice,layout,selected,restored,posts,
         names:spawnCatalog.naming.scientists,dir:spawnCatalog.dirs[0].path,draft:readSpawnDraft()};
     """)
     assert result["posts"][0].get("speed") == changed
     assert result["reads"] == ["/telemetry/spawn-catalog?view=models&refresh=1"]
     assert result["checked"] == (initial == "fast")
-    assert "usage limit" in result["notice"] and result["tip"] == result["notice"]
+    assert "usage limit" in result["notice"]
     assert result["layout"]
     assert result["before"] == result["restored"]
     assert "speed" not in result["before"] and result["before"]["effort"] == "high"
@@ -136,22 +135,54 @@ def test_only_a_change_overrides_the_default(tour_browser, initial, changed):
     assert '"speed"' not in result["draft"]
 
 
-def test_fast_is_a_toggle_level_with_the_effort_slider(tour_browser):
+def test_restore_only_the_previous_full_task_in_an_empty_editor(tour_browser):
+    result = run_picker(tour_browser, """
+      await show(); dismissSpawnSheet();
+      launch=()=>reply({ok:true,child_name:'QuietCurie'});
+      railAccess.click(); await submit();
+      openSpawnModal(); await loadSpawnCatalog(); await settle();
+      document.querySelector('[popovertarget="railOptions"]').click();
+      const available=!!spawnRestoreTask.offsetWidth;
+      spawnTask.value='New draft'; spawnRestoreTask.click();
+      const fresh=spawnTask.value;
+      spawnTask.value=''; spawnTask.dispatchEvent(new Event('input'));
+      spawnRestoreTask.click();
+      return [available,fresh,spawnTask.value,railFull,spawnRestoreTask.hidden];
+    """)
+    assert result == [True, 'New draft', 'Review the fixture', False, True]
+
+
+def test_rail_resets_and_legacy_peer_cannot_receive_access(tour_browser):
     result = run_picker(tour_browser, """
       await show();
-      const at=element=>element.getBoundingClientRect(),middle=element=>at(element).y+at(element).height/2;
-      const slider=effortChoices.querySelector('input');
-      const look=async()=>{
-        getComputedStyle(toggle).color;
-        await Promise.all(toggle.getAnimations().map(change=>change.finished));
-        return getComputedStyle(toggle).color;
-      };
-      const off=await look();click();const on=await look();
-      return {text:toggle.innerText,level:Math.abs(middle(toggle)-middle(slider)),after:at(toggle).left-at(slider).right,
-        inside:at(spawnModelSheet).right-at(toggle).right,changes:off!==on};
+      dismissSpawnSheet();
+      const link=railAccess.querySelector('.lock-link');
+      const speedIcon=railSpeed.querySelector('svg');
+      if(!link.getClientRects().length||getComputedStyle(speedIcon).fill!=='none')throw Error('Expected locked and standard');
+      railSpeed.click();
+      railAccess.click();
+      if(link.getClientRects().length||getComputedStyle(speedIcon).fill==='none')throw Error('Expected unlocked and Fast');
+      if(railSpeed.getBoundingClientRect().right>=railAccess.getBoundingClientRect().left)throw Error('Joined toggles');
+      const full=spawnPayloadFromForm();
+      saveSpawnDraft();
+      const draft=readSpawnDraft();
+      chooseSpawnMachine('other');await settle();
+      const legacy=[railAccess.disabled,railAccess.title,railAccess.getAttribute('aria-pressed')];
+      spawnRemoteCatalog.full_access=true;
+      renderRemoteSpawnTools();railAccess.click();
+      await submit();
+      const after=railAccess.getAttribute('aria-pressed');
+      chooseSpawnMachine('');await loadSpawnCatalog();await settle();
+      const local=spawnPayloadFromForm();
+      railAccess.click();document.querySelector('#railReset').click();
+      return {full,draft,legacy,remote,after,local,reset:railAccess.getAttribute('aria-pressed')};
     """)
-    assert result["text"] == "Fast" and result["level"] <= 1 and result["changes"]
-    assert result["after"] > 0 and result["inside"] > 0
+    assert result['full']['access_mode'] == 'full' and result['full']['standalone']
+    assert not result['full'].get('parent') and 'access_mode' not in result['draft']
+    assert result['legacy'] == [True, 'This machine does not support Full access.', 'false']
+    assert result['remote'][0]['access_mode'] == 'full'
+    assert result['after'] == result['reset'] == 'false'
+    assert 'access_mode' not in result['local']
 
 
 def test_unknown_default_and_unavailable_model_are_distinct(tour_browser):
@@ -160,12 +191,17 @@ def test_unknown_default_and_unavailable_model_are_distinct(tour_browser):
       await show();
       const mixed=box?.indeterminate,values=[value()];
       for(let i=0;i<3;i++){click();values.push(value());}
+      const positions=()=>[railAccess,spawnSubmit].map(el=>el.getBoundingClientRect().x);
+      const before=positions();
+      click();
       modelChoices.querySelector('[value="fixture-two"]').click();
+      if(JSON.stringify(before)!==JSON.stringify(positions()))throw Error('Launch controls moved');
+      const payload=spawnPayloadFromForm();
+      if(['fast','speed','service_tier'].some(k=>k in payload))throw Error('Stale speed');
       click();
       return {mixed,values,visible:visible(),disabled:box?.disabled,hint:hint(),other:value(),effort:effortRow.hidden};
     """)
     assert result["values"] == ["omitted", "fast", "standard", "omitted"]
-    # A model without Fast shows no button for it.
     assert result["mixed"] and not result["visible"] and result["disabled"] and result["effort"]
     assert "unavailable" in result["hint"] and result["other"] == "omitted"
 

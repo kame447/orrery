@@ -579,7 +579,7 @@ def test_remote_only_live_send_reference_guard_runs_before_preflight(bypass_guar
 
 @pytest.mark.parametrize('draft', ['Same text', ''])
 def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
-    run_node(functions('markUnconfirmedSend', 'addresseesFor', 'withReference', 'sendPrompt') + f"\nconst draft={json.dumps(draft)};\n" + r"""
+    run_node(functions('markUnconfirmedSend', 'paintUnconfirmedSend', 'addresseesFor', 'withReference', 'sendPrompt') + f"\nconst draft={json.dumps(draft)};\n" + r"""
     let addressedSend=null;const localTabKeyOf=party=>party.name;
     const heldPrompt=null;
     const none=()=>{};
@@ -592,8 +592,6 @@ def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
     globalThis.OrreryPeerFixture={isLiveMode:()=>false};
     let unconfirmedSend=null;
     const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedMsg={},promptUnconfirmedAgain={},readerReply=null;
-    // The guard of sendPrompt shows the notice again by itself.
-    const paintUnconfirmedSend=none;
     const reportPromptOutcome=none;
     const toasts=[];
     const showToast=(message,error)=>{toasts.push([message,error]);};

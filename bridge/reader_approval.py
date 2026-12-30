@@ -17,7 +17,7 @@ from question_screen import (AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, NUMBERED_HINT
                              join_wrapped_hint, panel_candidate,
                              parse_ask_user_question, parse_cancel_only,
                              parse_numbered_choice, parse_question, question_candidate,
-                             same_question, valid_choice)
+                             same_question, startup_candidate, valid_choice)
 
 MAX_BYTES = 65536
 # An Antigravity MCP menu names only the tool, so the next call can look exactly
@@ -81,7 +81,6 @@ HERMES_APPROVAL_TEXT = {
     'en': ('Dangerous Command', ('Allow once', 'Allow for this session', 'Add to permanent allowlist', 'Deny')),
     'ja': ('危険なコマンド', ('今回のみ許可', 'このセッション中は許可', '永続的な許可リストに追加', '拒否')),
 }
-HERMES_PYTHON = re.compile(r'python(?:\d+(?:\.\d+)*)?')
 AGY_MCP_PROMPT = 'Allow calling this tool?'
 AGY_MCP_CONTROLS = '↑/↓ Navigate · tab Amend'
 AGY_MCP_OPTION = re.compile(r'^(> |  )([1-9])\. (.+)$')
@@ -387,7 +386,7 @@ class ApprovalNotSent(RuntimeError):
 def parse_hermes_approval(text, harness, command):
     """Return the complete classic box with the native once and deny row IDs."""
     if (harness != 'hermes' or not isinstance(text, str) or len(text.encode('utf-8')) > MAX_BYTES
-            or not (command_matches(command, harness) or HERMES_PYTHON.fullmatch(command or ''))):
+            or not command_matches(command, harness)):
         return None
     rows = [row for row in _rows(text) if row.strip()]
     locale = hermes_approval_locale(rows)
@@ -516,6 +515,8 @@ def parse_screen(text, command, harness=None):
         return None
     # A plain numbered menu is a complete request only when its prompt and one
     # focused row are both visible. The known menus below stay stricter.
+    if harness in ('claude', 'codex') and startup_candidate(text):
+        return None
     framed = ask_user_frame_candidate(text)
     if framed and (harness != 'claude' or not command_matches(command, harness)):
         return None
@@ -796,7 +797,7 @@ class ApprovalCoordinator:
         except (Exception, asyncio.CancelledError):
             return dict(state='unavailable', message='Pane unavailable')
 
-    def _log(self, pane, operation, choice, keys, state, record_digest=None, *, refusal_reason=None):
+    def _log(self, pane, operation, choice, keys, state, record_digest=None, *, refusal_reason=None, startup=None):
         try:
             folder = self.bridge.config.history_dir
             if folder is None:
@@ -805,6 +806,8 @@ class ApprovalCoordinator:
             folder = Path(folder);folder.mkdir(parents=True, exist_ok=True)
             row = dict(ts=time.time(), pane=pane, incarnation=self.bridge._incarnation,
                        operation=operation, choice=choice, keys=keys, state=state)
+            if startup:
+                row['startup_question'] = startup
             if record_digest:
                 row['record_digest'] = record_digest
             if refusal_reason:
@@ -858,7 +861,9 @@ class ApprovalCoordinator:
             nonlocal screen
             if valid is not None and not valid():
                 raise RuntimeError('question answer expired')
-            current = await self.bridge.approval_capture_locked(pane, styled=True)
+            # Read soft-wrapped startup warnings as joined lines, as at issue
+            # time. Styled rows can split a word and change the parsed body.
+            current = await self.bridge.approval_capture_locked(pane, styled=not question.get('startup'))
             if current['identity'] != snapshot['identity']:
                 raise RuntimeError('question pane changed')
             screen = current['text']
@@ -1086,7 +1091,8 @@ class ApprovalCoordinator:
                     if claim is not None and not claim():
                         return dict(state='refused', message='Response not sent — input expired')
                     row['used'] = True
-                    warning = self._log(pane, operation, choice, keys, 'dispatching', record_digest)
+                    warning = self._log(pane, operation, choice, keys, 'dispatching', record_digest,
+                                        startup=parsed.get('startup'))
                     started = True
                     if is_question:
                         await self._question_keys(pane, snapshot, parsed, choice, keys, raw, valid, check=check)
@@ -1131,7 +1137,7 @@ class ApprovalCoordinator:
                           message='Outcome unknown — check terminal' if started else message, retryable=not started)
         if row is not None and started:
             log_warning = self._log(pane, operation, choice, keys, result['state'], record_digest,
-                                    refusal_reason=refusal_reason)
+                                    refusal_reason=refusal_reason, startup=original.get('startup'))
             result['logWarning'] = log_warning or result.get('logWarning', False)
         if row is not None and row['used']:
             row['result'] = result
