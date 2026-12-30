@@ -17,11 +17,11 @@ def write_report(path, cases, outcome=None):
 def test_report_accepts_every_listed_case_once(tmp_path):
     report = tmp_path / "report.xml"
     write_report(report, CASES)
-    assert verify_report(report) == len(CASES) == len(set(CASES)) == 37
+    assert verify_report(report) == len(CASES) == len(set(CASES)) == 38
     pointer = "tests.test_mini_telemetry_pointer"
     assert (pointer, "test_mail_only_agent_click[dot-muse-True-graph]") in CASES
     assert (pointer, "test_narrow_mail_only_without_peers[muse-False]") in CASES
-    assert (pointer, "test_faded_portraits_do_not_show_the_initials_beneath_them") not in CASES
+    assert (pointer, "test_faded_portraits_do_not_show_the_initials_beneath_them") in CASES
     assert {classname.split(".")[-1] + ".py" for classname, _ in CASES} == {f.split("/")[-1] for f in FILES}
 
 
