@@ -1142,6 +1142,36 @@ def test_real_create_app_routes_existing_manager_only_without_starting_recorders
 
 
 
+def test_speed_control_is_announced_only_to_a_relay_that_asks(tmp_path,monkeypatch):
+    import json
+    import orrery_backend as ob
+    import mobile_input as mobile
+    from aiohttp import ClientSession,web
+    class Boundary:
+        shared=None;transport=None;home=tmp_path
+    monkeypatch.setattr(ob,'LegacyTargetBoundary',Boundary)
+    async def scenario():
+        app=ob.create_app(Boundary(),mobile_input_enabled=True)
+        app.cleanup_ctx.clear();app[ob.BRIDGE_MANAGER_KEY]=SimpleNamespace(states={})
+        runner=web.AppRunner(app,access_log=None);await runner.setup();site=web.TCPSite(runner,'127.0.0.1',0);await site.start();port=site._server.sockets[0].getsockname()[1]
+        url=f'http://127.0.0.1:{port}/_mobile/terminal/capability'
+        headers={'Origin':f'http://127.0.0.1:{port}','Content-Type':'application/json','X-ORRERY-Mobile-Contract':mobile.CONTRACT}
+        payload=json.dumps(dict(contract=mobile.CONTRACT,owner='fixture@example.invalid',reader_epoch='a'*32))
+        controls={'X-ORRERY-Mobile-Session-Controls':'1'};speed={'X-ORRERY-Mobile-Session-Speed':'1'}
+        try:
+            async with ClientSession() as client:
+                async def capability(extra):
+                    async with client.post(url,data=payload,headers={**headers,**extra}) as response:
+                        return response.status,await response.json()
+                status,value=await capability(controls)
+                assert status==200 and value['session_controls'] is True and 'session_speed' not in value
+                status,value=await capability({**controls,**speed})
+                assert status==200 and value['session_speed'] is True
+                assert (await capability(speed))[0]==403
+        finally:await runner.cleanup()
+    asyncio.run(scenario())
+
+
 def test_mobile_attachment_matches_compact_ref_to_roster(tmp_path, monkeypatch):
     import mobile_input
     import orrery_backend as ob
@@ -1374,7 +1404,7 @@ def test_hermes_classic_permission_uses_phone_preview_and_confirmation(tmp_path,
                              else ('Dangerous Command', ['Allow once', 'Deny']))
             assert view['state'] == 'ready' and view['title'] == title
             assert view['body'] == HERMES_COMMAND and view['reason'] == HERMES_REASON
-            assert [(row['id'], row['label']) for row in view['choices']] == list(zip((1, 4), labels))
+            assert [(row['id'], row['label']) for row in view['choices']] == list(zip((1, 2), labels))
             choice = view['choices'][-1 if case == 'deny' else 0]
             assert preview['target']['name'] == 'FixtureCurie'
             review = dict(preview_query, revision=preview['target']['revision'], text=choice['label'],
@@ -1404,6 +1434,64 @@ def test_hermes_classic_permission_uses_phone_preview_and_confirmation(tmp_path,
                 assert sent == [(['Down'] * 3 if case == 'deny' else []) + ['Enter']]
     asyncio.run(scenario())
 
+
+
+@pytest.mark.parametrize('size,focus', [(n, i) for n in (6, 4, 3) for i in range(1, n + 1)])
+@pytest.mark.parametrize('choice', [1, 2])
+def test_sparse_phone_approval(tmp_path, size, focus, choice, monkeypatch):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import hermes_approval, HERMES_MENU
+    from test_reader_approval_agy_cards import MCP, focus as focused
+
+    async def scenario():
+        bridge = bridge_fixture(tmp_path)
+        harness = 'agy' if size == 6 else 'hermes'
+        deny = 4 if size == 6 else size
+        screen = (focused(MCP['80x24'], focus) if size == 6 else
+                  hermes_approval(labels=HERMES_MENU[:size-1] + HERMES_MENU[-1:], selected=focus))
+        sent = []
+
+        async def keys(pane, batch, **kwargs):
+            assert kwargs['authorize']()
+            sent.append(batch)
+
+        bridge.capture_mobile_preview = lambda *a, **kw: asyncio.sleep(0, SimpleNamespace(lines=screen.splitlines()))
+        bridge.approval_capture_locked = lambda *a, **kw: asyncio.sleep(0, dict(
+            text=screen, command='agy' if size == 6 else 'python3', identity=['FixtureCurie', '%3']))
+        bridge.approval_keys_locked = keys
+        approval = ApprovalCoordinator(bridge, harness_resolver=lambda pane: asyncio.sleep(0, harness))
+        proof = dict(session='FixtureCurie', pane_id='%3', incarnation=bridge._incarnation, height=24)
+        resolver = SimpleNamespace(read=lambda *args: proof)
+        coordinator = mobile.InputCoordinator(resolver, lambda name: asyncio.sleep(0, bridge),
+                                              enabled=True, approval_for=lambda _: approval)
+        async with phone_approval_http(coordinator) as request:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b' * 32)
+            scope['epoch'] = (await request('capability', scope))['epoch']
+            target = (await request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+            preview = await request('preview', query)
+            card = preview['approval']
+            assert [item['id'] for item in card['choices']] == [1, 2]
+            assert card['selected'] == (2 if focus == deny else 1)
+            assert card['default'] == 1
+            if root := os.getenv('ORRERY_TEST_TELEMETRY_ROOT'):
+                monkeypatch.syspath_prepend(root)
+                from dashboard.mobile_input import _checked_approval
+                _checked_approval(card)
+            review = dict(query, revision=preview['target']['revision'], text=card['choices'][choice-1]['label'],
+                          question=dict(token=card['token'], choice=choice))
+            for invalid in (dict(review, question=dict(token=card['token'], choice=deny)),
+                            dict(review, text=card['choices'][2-choice]['label'])):
+                assert await request('prepare', invalid, status=403) == {'error': 'input_unavailable'}
+            prepared = await request('prepare', review)
+            assert not sent
+            commit = dict(scope, intent=prepared['intent'], confirmation=prepared['confirmation'])
+            assert (await request('commit', commit))['state'] == 'accepted'
+            delta = (1 if choice == 1 else deny) - focus
+            assert sent == [[('Down' if delta > 0 else 'Up')] * abs(delta) + ['Enter']]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('composer_index,clipped', [(0, False), (1, False), (1, True)],

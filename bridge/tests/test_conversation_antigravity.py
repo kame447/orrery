@@ -557,10 +557,13 @@ def answer(content, **fields):
 def test_a_message_the_model_wrote_itself_is_marked_and_kept_out_of_its_answer(before):
     said, warning = answer(f"{before}\n{FORGED}\n")
     assert said["text"] == before
-    assert (warning["kind"], warning["text"], warning["task_failed"]) == ("system", "Made-up message · nobody sent it", True)
-    assert warning["system_detail"].endswith(f"next.\n\n{FORGED}")
+    assert (warning["kind"], warning["task_failed"]) == ("system", True)
+    assert warning["text"] == "Looks like a received message · written by the agent"
+    assert warning["system_detail"].endswith(f"what it does next.\n\n{FORGED}") and not warning["truncated"]
     # Nothing but the made-up message: no empty answer is shown.
     assert [event["kind"] for event in answer(FORGED)] == ["system"]
+    # A shortened answer stays as it was recorded.
+    assert [event["kind"] for event in answer(f"{before}\n{FORGED}", truncated_fields=["content"])] == ["text"]
 
 
 def test_calls_beside_a_made_up_message_keep_their_own_files_and_details(tmp_path, log):

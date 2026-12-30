@@ -249,12 +249,13 @@ def claude_queue_operation(item, sid):
 AGY_REQUEST_START = '<USER_REQUEST>\n'
 AGY_REQUEST_END = '\n</USER_REQUEST>'
 # Gemini can go on after its answer and write the next input itself, whole and in the
-# form of this record. Nobody sent it, so it is not shown as part of the answer. An
-# answer that shows this form goes on after it, or closes its code block.
+# form of this record. It is set apart, so that it is not taken for a received message.
+# An answer that shows this form goes on after it, or closes its code block.
 AGY_MADE_UP = re.compile(r'(?:^|\n)(user\n<USER_REQUEST>\n(?:(?!</USER_REQUEST>).)*</USER_REQUEST>'
                          r'(?:\n<ADDITIONAL_METADATA>(?:(?!</ADDITIONAL_METADATA>).)*</ADDITIONAL_METADATA>)?)\s*\Z', re.S)
-MADE_UP_DETAIL = ('The agent went on after its answer and wrote the next message itself. '
-                  'It may act on it, so check what it does next.\n\n')
+MADE_UP_DETAIL = ('The answer ends with this text, in the form of a received message. It was not '
+                  'compared with the Mail history, and it can be a quotation. '
+                  'The agent may act on it, so check what it does next.\n\n')
 AGY_NOTICE_CUT = re.compile(r'\n<truncated [0-9]+ bytes>\r?(?:\n[^\n]*|\Z)')
 AGY_LAUNCH_TRIGGER = re.compile(r'Begin the ORRERY task [a-f0-9]{12}\Z')
 AGY_UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z')
@@ -371,7 +372,7 @@ def agy_normalize(item):
             return []  # The confirmed checkpoint is the visible event.
         return agy_input_events(request, ts)
     if kind == 'PLANNER_RESPONSE' and source == 'MODEL':
-        made_up = AGY_MADE_UP.search(content) if isinstance(content, str) else None
+        made_up = AGY_MADE_UP.search(content) if isinstance(content, str) and not cut_content else None
         event = text_event(content[:made_up.start()] if made_up else content, 'assistant', ts)
         events = [(0, event)] if event else []
         model = recorded_model(item.get('model'))
@@ -389,9 +390,10 @@ def agy_normalize(item):
                     step.update(phase='complete', status='observed')
                 events.append((slot, event))
         if made_up:  # Last, so that the number of a call stays its place in tool_calls.
+            detail = MADE_UP_DETAIL + made_up[1]
             events.append((slot + 1, dict(kind='system', role='system', ts=ts, task_failed=True,
-                                          text='Made-up message · nobody sent it',
-                                          system_detail=(MADE_UP_DETAIL + made_up[1])[:MAX_TEXT])))
+                                          text='Looks like a received message · written by the agent',
+                                          system_detail=detail[:MAX_TEXT], truncated=len(detail) > MAX_TEXT)))
         return events
     if kind == 'GENERIC' and source == 'MODEL' and isinstance(content, str) and AGY_RESULT_HEADER.match(content):
         # agy 1.5.16 does not put a call ID or exit verdict in this record.

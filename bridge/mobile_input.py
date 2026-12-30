@@ -92,8 +92,13 @@ def _approval_preview(approval, envelope):
     title = approval.get('title')
     full_reason = approval.get('reason') or ''
     reason = full_reason[:4096]
-    legacy_permission = approval['kind'] == 'permission' and approval.get('harness') != 'hermes'
+    legacy_permission = approval['kind'] == 'permission' and approval.get('harness') not in ('hermes', 'dsh')
     visible_reason = reason if legacy_permission else terminal_display(reason)
+    if not legacy_permission and '\n' in reason:
+        # A terminal wrap can split a key or its value. Never expose the unmasked tail.
+        joined = (reason.replace('\n', ' '), reason.replace('\n', ''))
+        if visible_reason != reason or any(terminal_display(text) != text for text in joined):
+            visible_reason = ''
     message = 'Approval needs terminal review — the command is too long to review here'
     incomplete = 'Approval needs terminal review — the complete request cannot be shown here'
     if approval['state'] == 'ready':
@@ -107,8 +112,13 @@ def _approval_preview(approval, envelope):
         if not exact:
             message = incomplete
         elif len(body.encode('utf-8')) <= 8192 and all(len(choice['label']) <= 400 for choice in choices):
+            # Phone IDs are positions among visible choices. A hidden focus has
+            # no button; use the default for display only, never for navigation.
+            positions = {item['id']: i for i, item in enumerate(choices, 1)}
+            default = positions[approval['default']]
             ready = dict(state='ready', title=title, body=body, reason=reason, token=approval['token'],
-                         choices=choices, selected=approval['selected'], default=approval['default'])
+                         choices=[dict(item, id=i) for i, item in enumerate(choices, 1)],
+                         selected=positions.get(approval['selected'], default), default=default)
             try:
                 encode_json(dict(envelope, approval=ready))
             except InputRefused:
@@ -540,7 +550,7 @@ class InputCoordinator:
     async def request(self,operation,payload, *, expanded_preview=False, preview_lines=None, preview_bytes=None,
                       attachment_label=None, session_capability=False, session_resume_capability=False,
                       managed_send=False, permission_batch=False, exit_after_turn=False, steer_capability=False,
-                      viewport_capability=False, instance_identity_capability=False):
+                      viewport_capability=False, instance_identity_capability=False, session_speed_capability=False):
         fields={'capability':set(),'targets':{'name'},'preview':{'choice'},'prepare':{'choice','revision','text'},
                 'commit':{'intent','confirmation'},'cancel':{'intent'},'status':{'intent'},
                 'image':{'choice','revision','image'},'file':{'choice','revision','file'},
@@ -610,6 +620,7 @@ class InputCoordinator:
         if operation=='capability':
             features={'session_controls':True} if session_capability and self.session_controls is not None else {}
             if features and session_resume_capability:features['session_resume']=True
+            if features and session_speed_capability:features['session_speed']=True
             if steer_capability:features['steer']=True
             if viewport_capability and self.viewport is not None:features['viewport']=True
             if instance_identity_capability and self.instance_identity is not None:
@@ -962,7 +973,9 @@ class InputCoordinator:
                 freeform=question['mode']=='other'
                 multiple=question.get('multiple',False) and not freeform
                 requested=selected if isinstance(selected,list) else [selected]
-                options=[item for item in question['choices'] if item['id'] in requested]
+                permission=question['kind'] in APPROVAL_KINDS
+                options=[item for i,item in enumerate(question['choices'],1)
+                         if (i if permission else item['id']) in requested]
                 if (multiple!=isinstance(selected,list)
                         or (selected!=0 if freeform else len(options)!=len(requested))
                         or question['draft_empty'] is not True):
@@ -973,8 +986,9 @@ class InputCoordinator:
                     if payload['text']!=' · '.join(option['label'] for option in options):
                         raise InputRefused('input_request_invalid')
                     text=None
-                answer=dict(choice,owner=row['question_owner'],text=text,
-                            permission=question['kind'] in APPROVAL_KINDS)
+                answer=dict(choice,owner=row['question_owner'],text=text,permission=permission)
+                if permission:
+                    answer['choice']=options[0]['id']
             if (row['proof'] is None or not _matches(REVISION,payload['revision'])
                     or payload['revision']!=target['revision']):raise InputRefused('input_target_changed')
             await self._verify_legacy_instance(row)
@@ -1152,6 +1166,9 @@ def install_routes(app,coordinator):
         session_resume=request.headers.getall('X-ORRERY-Mobile-Session-Resume',[])
         if session_resume and (not session_capability or session_resume!=['1']):
             return reply({'error':'input_request_denied'},403)
+        session_speed=request.headers.getall('X-ORRERY-Mobile-Session-Speed',[])
+        if session_speed and (not session_capability or session_speed!=['1']):
+            return reply({'error':'input_request_denied'},403)
         managed_send=request.headers.getall('X-ORRERY-Mobile-Managed-Send',[])
         if managed_send and (operation!='session' or managed_send!=['1']):
             return reply({'error':'input_request_denied'},403)
@@ -1178,6 +1195,7 @@ def install_routes(app,coordinator):
             if permission_batch:options['permission_batch']=True
             if exit_after_turn:options['exit_after_turn']=True
             if session_resume:options['session_resume_capability']=True
+            if session_speed:options['session_speed_capability']=True
             if managed_send:options['managed_send']=True
             if steer_capability:options['steer_capability']=True
             if viewport_capability:options['viewport_capability']=True

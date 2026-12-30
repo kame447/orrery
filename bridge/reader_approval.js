@@ -59,7 +59,9 @@
         lead:data.context||'',summary:'Read · '+(lines[1]||'').slice(5,-1).split(/[\\/]/).pop()};
       if(data.kind==='cancel')return {kind:'Menu · terminal',title:'This menu needs Terminal',lead:data.body||'',
         summary:'Menu · cancel only',after:'Only cancel is available here.'};
-      if(data.kind==='permission'&&data.harness==='dsh')return {kind:'dsh · Permission',title:data.title};
+      if(data.kind==='permission'&&data.harness==='dsh')return {kind:'dsh · Permission',title:data.title,
+        label:data.reason?'Reason':'',reason:data.reason||'',fullLabel:data.body?'Command':'',
+        target:data.body||'',summary:data.summary||data.title};
       if(data.kind==='permission'&&data.harness==='agy')return {kind:'Antigravity · Permission',
         title:data.title||'Run this command?',summary:'Antigravity · Command'};
       if(data.kind==='permission')return {kind:(data.harness==='hermes'?'Hermes':'Claude')+' · '+(data.tool||'Permission'),
@@ -72,6 +74,8 @@
         summary:'MCP tool · '+data.body};
       if(data.kind==='mcp')return {kind:'Codex · MCP tool',title:lines[0]?.startsWith('Allow the orrery-mail ')?'Allow a Mail tool?':'Allow a tool?',
         lead:lines[0],label:'Arguments',target:lines.slice(1).join('\n'),summary:'MCP tool · '+(data.summary||'').split('(')[0]};
+      if(data.kind==='command'&&data.harness==='agy')return {kind:'Antigravity · Command',title:data.title,
+        label:'Command',target:data.body,summary:data.body};
       if(data.kind==='command')return {kind:'Codex · Local environment',title:'Run outside the sandbox?',lead:lines[0],
         label:'Reason',reason:lines[2]?.slice(8),target:lines[3],summary:'Command · '+(lines[3]||'').split(/[\\/]/).pop()};
       return {kind:'Request incomplete',title:'Review this request in Terminal',summary:'Complete request unavailable',
@@ -169,9 +173,10 @@
       choices.replaceChildren();
       if(row.open&&row.state==='ready'&&data.mode!=='other')for(const choice of data.choices||[]){
         const key=document.createElement('kbd');key.setAttribute('aria-hidden','true');
-        key.textContent=data.kind==='command'?['Y','P','Esc'][choice.id-1]:data.kind==='cancel'?'Esc':String(choice.id);
+        const codexCommand=data.kind==='command'&&data.harness!=='agy';
+        key.textContent=codexCommand?['Y','P','Esc'][choice.id-1]:data.kind==='cancel'?'Esc':String(choice.id);
         const choiceCopy=document.createElement('span');choiceCopy.className='reader-approval-choice-copy';
-        choiceCopy.textContent=data.kind==='command'?choice.label.replace(/ \(y\)$| \(p\)$| \(esc\)$/,''):choice.label;
+        choiceCopy.textContent=codexCommand?choice.label.replace(/ \(y\)$| \(p\)$| \(esc\)$/,''):choice.label;
         if(choice.description){
           const description=document.createElement('span');description.className='reader-approval-choice-description';
           description.textContent=choice.description;choiceCopy.append(description);
@@ -186,7 +191,7 @@
         button.className='oc-btn oc-btn--standard oc-btn--s oc-btn--auto oc-btn--text reader-approval-choice';button.dataset.choice=String(choice.id);
         if(choice.id===data.default){
           button.classList.add('is-once');
-          if(data.kind!=='question'&&data.harness!=='hermes')button.setAttribute('aria-label',choice.label+' · Allow once');
+          if(data.kind!=='question'&&!['hermes','dsh'].includes(data.harness))button.setAttribute('aria-label',choice.label+' · Allow once');
         }
         button.disabled=Boolean(pending);
         if(data.multiple){
@@ -319,8 +324,10 @@
       for(let i=buffer.baseY;i<Math.min(buffer.length,buffer.baseY+p.term.rows);i++)lines.push(buffer.getLine(i)?.translateToString(true)||'');
       const text=lines.join('\n');
       // onWriteParsed also fires for cursor-only output. Rechecking an
-      // unchanged question on each write can keep its choices disabled.
-      if(row.seen===text&&(!force||(row.state==='ready'&&row.data.kind==='question')))return;
+      // unchanged menu on each write can keep its choices disabled.
+      const readyMenu=row.state==='ready'&&(row.data.kind==='question'||
+        (row.data.kind==='permission'&&row.data.harness==='dsh'));
+      if(row.seen===text&&(!force||readyMenu))return;
       row.seen=text;
       row.candidate=/Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads| needs your input|to submit answer|tab to add notes \| enter to|tab or esc to clear notes \| enter to|📋 Question |Navigate · enter Select · esc Skip|space Toggle · enter Submit · esc Skip|enter Submit · esc Back/.test(text)||
         /Yes, I accept|Yes, I trust this folder|Yes, use my browser/.test(text)||
@@ -338,8 +345,8 @@
       }
       // A redraw during every inspect can otherwise renew the disabled state
       // indefinitely. An answer supersedes this follow-up by request ID and
-      // the bridge checks the token against the live question before input.
-      const background=followUp&&row.state==='ready'&&row.data.kind==='question'&&row.data.harness==='dsh';
+      // the bridge checks the token against the live menu before input.
+      const background=followUp&&readyMenu&&row.data.harness==='dsh';
       transmit(row,{type:'approval-inspect'},undefined,background);
     }
     function receive(message){
