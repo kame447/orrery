@@ -8641,11 +8641,11 @@ function usageCodexPlan(prov){
   return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'||plan==='promax'};
 }
 // Weigh like with like: one account's 5h window says nothing about another's
-// week. Use the longest window for which every account has a value, and each
-// account's limiting window only when they share none.
+// week. Several accounts are compared over the longest window for which every
+// one has a value. A single account keeps its limiting window.
 function usageCodexWindows(accounts){
   const known=accounts.map(p=>usageMainWindows(p).filter(w=>usageHasValue(w)&&Number.isFinite(w.window_seconds)));
-  const spans=(known[0]||[]).map(w=>w.window_seconds).filter(s=>known.every(list=>list.some(w=>w.window_seconds===s)));
+  const spans=accounts.length<2?[]:known[0].map(w=>w.window_seconds).filter(s=>known.every(list=>list.some(w=>w.window_seconds===s)));
   const span=spans.length?Math.max(...spans):null;
   return {shared:span!==null,windows:accounts.map((p,i)=>span===null?usageBinding(p):known[i].find(w=>w.window_seconds===span))};
 }
@@ -8653,13 +8653,14 @@ function usageCodexWindows(accounts){
 // absent 5h window or sum different time windows as independent capacity.
 function usageCodexTotal(accounts){
   const {shared,windows}=usageCodexWindows(accounts),plans=accounts.map(usageCodexPlan);
-  const complete=windows.length>0&&windows.every(Boolean);
+  const complete=(shared||accounts.length===1)&&windows.every(Boolean);
   const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
   const previous=complete&&windows.some((w,i)=>usagePrevious(w,accounts[i].status==='stale'));
   const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '
     +(windows[i]?usageWindowTitle(windows[i],p.status==='stale'):usageProviderReason(p,'unavailable')));
-  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
-    +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)\n'+details.join('\n');
+  const title='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
+    :Math.round(percent)+'% left'+(previous?' (includes previous values)':'')
+      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)')+'\n'+details.join('\n');
   return {percent,previous,title};
 }
 function usageCodexHeader(accounts){
@@ -9002,7 +9003,7 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const total=usageCodexTotal(accounts),counted=new Set(usageCodexWindows(accounts).windows);
+  const total=usageCodexTotal(accounts),counted=new Set(total.percent===null?[]:usageCodexWindows(accounts).windows);
   const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
   if(total.percent!==null){
     sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
@@ -10307,15 +10308,15 @@ function postPeerSession(machine,body){
    view first (can_exit), then exit with that ticket. The relay never receives
    a bare kill; the peer decides whether the session may be exited at all. */
 const peerExitStop=agent=>exitSeen(peerExitNote(remoteTabKeyOf(agent),agent.raw||agent));
+function checkBulkPeer(agent,confirmed){
+  if(!confirmed)return;
+  // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
+  const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
+  if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
+    throw new Error(BULK_EXIT_TARGET_CHANGED);
+}
 async function exitPeerAgent(agent,confirmed){
-  function checkTarget(){
-    if(!confirmed)return;
-    // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
-    const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
-    if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
-      throw new Error(BULK_EXIT_TARGET_CHANGED);
-  }
-  checkTarget();
+  checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const session=await acquireRemoteTerminalSession(tab);
@@ -10324,7 +10325,7 @@ async function exitPeerAgent(agent,confirmed){
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Exit is unavailable for this agent');
-  checkTarget();
+  checkBulkPeer(agent,confirmed);
   // An older computer says nothing about the end of the turn, and is asked as before.
   const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
@@ -10343,7 +10344,8 @@ async function exitPeerAgent(agent,confirmed){
   return {...tab,interrupted:result.interrupted};
 }
 /* Remote reboot is the same two steps as local reboot: stop, then resume. */
-async function rebootPeerAgent(agent){
+async function rebootPeerAgent(agent,confirmed){
+  checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const session=await acquireRemoteTerminalSession(tab);
@@ -10352,6 +10354,7 @@ async function rebootPeerAgent(agent){
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Reboot is unavailable for this agent');
+  checkBulkPeer(agent,confirmed);
   const stopped=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket});
   if(stopped.ok!==true||stopped.stopped!==true)
     throw new Error(stopped.error||'The peer did not confirm the stop');
@@ -10436,7 +10439,7 @@ async function runBulkReboot(){
   if(bulkActionBusy||permissionChangeBusy)return;
   const locals=bulkLocalTargets('reboot');
   const remote=[...bulkSelectedPeers].filter(([,a])=>isBulkPeerExitEligible(a));
-  const peers=remote.map(([,a])=>a);
+  const peers=remote.map(([key,peer])=>({key,peer,original:{...(peer.raw||peer)}}));
   if((!locals.length&&!peers.length)||!confirmBulkAction('reboot',bulkTargetKey(locals,remote)))return;
   const names=new Map(locals.map(a=>[a.name,bulkSessionKey(a)]));
   clearBulkActionArm();bulkActionBusy='reboot';updateRosterBulkUI();
@@ -10468,10 +10471,10 @@ async function runBulkReboot(){
       failures.push(`${name}: ${reason}`);
     }
   }
-  for(const peer of peers){
-    const label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
+  for(const target of peers){
+    const {peer}=target,label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
     try{
-      await rebootPeerAgent(peer);
+      await rebootPeerAgent(peer,target);
       accepted+=1;
     }catch(error){
       failures.push(`${label}: ${String(error?.message||error).replace(/\s+/g,' ').trim()}`);
