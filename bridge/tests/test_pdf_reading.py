@@ -165,16 +165,23 @@ def heard(monkeypatch, scenario):
     asyncio.run(asyncio.wait_for(run(), 20))
 
 
-def test_reading_uses_the_default_voice_whatever_a_phone_asks_for(monkeypatch):
+def test_reading_voices_by_language_and_choice_for_each_clip(monkeypatch):
+    import voice_scientists as voices
+    monkeypatch.setattr(voices, "names", lambda: ["Curie", "Euler"])
+    monkeypatch.setattr(voices.english, "names", lambda: ["Curie"])
+
     async def scenario(voice, client, say):
         async with client.post("/voice/pdf/voices", json={}) as answer:
             assert answer.status == 200
-            assert await answer.json() == {"ja": [], "en": []}
+            assert await answer.json() == {"ja": ["Curie", "Euler"], "en": ["Curie"]}
         for clip in cut("波を測る。 Measure the wave."):
             async with client.post("/voice/pdf/say", json={"text": clip["text"], "voice": "Curie"}) as answer:
                 assert answer.status == 200
-        assert (await say("Default."))[0] == 200
-        assert voice.keys == ["Preston"] * 3
+        assert voice.keys == ["Preston+Curie"] * 2
+        assert (await say("Default."))[0] == 200 and voice.keys[-1] == "Preston"
+        for invalid in [None, [], "x+y", "../file", "x"*33]:
+            async with client.post("/voice/pdf/say", json={"text":"Test.", "voice":invalid}) as answer:
+                assert answer.status == 400
         voice.allowed = False
         async with client.post("/voice/pdf/voices", json={}) as answer:
             assert answer.status == 403

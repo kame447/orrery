@@ -82,7 +82,7 @@ Claude Code・Codex・dsh・Hermes・Antigravity のどれも親を持たない�
   <tr>
     <td width="50%" valign="top">
       <a href="docs/images/guides/voice-converse.gif"><img src="docs/images/guides/voice-converse.gif" alt="スマホの受話器でエージェントに電話をかけ、読み上げの途中で話しかけて割り込み、電話を切る。続けて PC の Converse でも話す（待つ時間は縮めています）"></a><br>
-      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — 入力欄のマイクを押し、受話器で Converse に切り替えます。音声認識と読み上げは既定で手元の PC で動きます。読み上げの途中でも声だけで割り込めます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。
+      <strong>9. どのモデル・Local LLM とも音声会話（Dictation &amp; Converse）</strong> — マイクの歯車で Converse に切り替えます。音声認識と読み上げは既定で手元の PC で動きます。読み上げの途中でも声だけで割り込めます。スマホからは電話の形でかけられ、Android アプリなら画面を消しても会話が続きます。科学者 50 人の声は日本語と英語で話します。
     </td>
     <td width="50%" valign="top">
       <a href="docs/images/guides/switch-model.gif"><img src="docs/images/guides/switch-model.gif" alt="会話の上のモデル名から別のプロバイダーを選び、入力欄の上の Next の予告を確かめて送ると、前の会話の下に新しいモデルの返事が続く"></a><br>
@@ -262,12 +262,13 @@ OpenAI dot や Meta Muse を ORRERY につなぐと、**スマホから手を使
 <details>
 <summary><strong>9. どの AI モデル・Local LLM とも、割り込み付きでそのまま音声会話する（Dictation &amp; Converse）</strong></summary>
 
-Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM のどのエージェントとも、入力欄のマイクを 1 回押すだけで **そのまま声で対話できます。** 文字起こしを下書きに入れる **Dictation** と、送信から読み上げまでハンズフリーで続ける **Converse** を、読み込み中でも 1 クリックで切り替えられます。[デモを見る](docs/images/guides/voice-converse.gif)
+Claude Code・Codex・Gemini・DeepSeek・OpenCode Go・手元の Local LLM のどのエージェントとも、**そのまま声で対話できます。** 入力欄のマイクを押すと、文字起こしを下書きに入れる **Dictation** が始まります。マイクの右の歯車から、送信から読み上げまでハンズフリーで続ける **Converse** に切り替えます。[デモを見る](docs/images/guides/voice-converse.gif)
 
 - **どのモデル・別マシンのエージェントとも音声会話**: 特定のチャットサービスに限らず、手元や別コンピューターで動く Local LLM を含む全 5 ハーネスのエージェントと、自然な会話テンポでそのままやり取りできます。
-- **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では波形クリック・`Esc` で即時停止）。
+- **話の途中で声だけで割り込める（発話バージイン）**: エージェントの読み上げ中でも、普段どおり声で被せて話しかけるだけで即座に再生を止め、割り込んだ発話の冒頭からそのまま次のターンとして届けます（ブラウザーでエコー除去を有効化できない環境では `Esc` で即時停止）。
 - **日英の音声認識と読み上げ**：既定では手元で動きます。聞き取りは日本語が Kanaria（初めて日本語で話すときに約 350 MB の導入を 1 回だけ確認）、英語が Whisper です。読み上げは日本語が chibi-tts、英語が Phonon です。Settings → Voice で日本語の聞き取りを Whisper に戻せます。Voice machine で別の PC を選ぶと、マイク音声と読み上げる返信の原文をその PC に送ります。
 - **見ているペインの相手と話す**: Converse の相手は中央のペインに付いて替わり、ほかのペインの返事も、名前を付けて順に読み上げます。
+- **科学者 50 人の声（任意・日英）**: `BoldDarwin` のような名前のエージェントが、日本語・英語それぞれ違う架空の合成音声で話します（言語ごとに個別取得、[入れ方](docs/voice.md#科学者の声を使う任意)）。
 - **スマホから電話の形で話す**: cockpit で認識と読み上げを導入しておけば、スマホや iPad の Reader から Dictation と電話の形の Converse（`Call`）で話せます。通話中に文や画像も送れます。[Android アプリ](docs/android.md)なら、画面を消しても会話が続きます。
 - **GPU のある別 PC で CPU だけでも会話**: Voice machine で GPU のある別の PC を選べば、GPU を持たない CPU だけのノート PC などでも、その PC の GPU で文字起こしと読み上げをして会話できます。音声は既存の Peer Mail の認証で中継され、追加のポートは要りません。
 - **会話の邪魔にならない入力欄**: Converse 中は入力欄をスリムに畳み、キーボードを打ち始めたりファイルを添付したりした瞬間だけ展開します。Reader 側も内部タグを隠し、吹き出し右端の小さなマイク印だけで音声発話を見分けられます。

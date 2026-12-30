@@ -10,19 +10,52 @@
   ].flatMap(([key,names])=>names.split(' ').map(name=>[name,key]))
     .sort(([a],[b])=>b.length-a.length);
 
-  function speakerFor(session){
+  // The English speaker, and the scientist when the speaking machine has that
+  // voice in any language. An older machine names none, and would refuse the longer key.
+  function speakerFor(session,scientists,remote=session.includes('@')){
     const name=session.split('@',1)[0];
-    // Demo mode shows agent names. A name it hides must not be heard either.
-    if(OrreryDemo.mask(name)!==name)return 'Preston';
-    return speakers.find(([suffix])=>name.endsWith(suffix))?.[1]??'Preston';
+    // A hidden name must not determine either voice, even on fallback.
+    const speaker=automaticVoice(name)?.[1]??'Preston';
+    const scientist=scientistsOff()?null:scientistOf(name,scientists,remote);
+    return scientist?speaker+'+'+scientist:speaker;
   }
+
+  // The voice that a person chose for an agent comes before the one in its name.
+  const offKey='oc-voice-scientists',ownKey='oc-voice-own',MAX_OWN=200;
+  function ownVoices(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(ownKey));
+      return Array.isArray(saved)?saved.filter(row=>Array.isArray(row)&&row.length===2&&row.every(v=>typeof v==='string')):[];
+    }catch{return [];}
+  }
+  function ownVoice(name){return ownVoices().find(([agent])=>agent===name)?.[1]??null;}
+  // The choice is for an agent on this machine. Another may have one of the same name.
+  function automaticVoice(name){
+    if(OrreryDemo.mask(name)===name)return speakers.find(([suffix])=>name.endsWith(suffix));
+  }
+  function scientistOf(name,scientists,remote=false){
+    const wanted=(remote?null:ownVoice(name))??automaticVoice(name)?.[0];
+    return wanted&&Array.isArray(scientists)&&scientists.includes(wanted)?wanted:null;
+  }
+  function chooseVoice(name,scientist){
+    const rest=ownVoices().filter(([agent])=>agent!==name);
+    if(scientist)rest.push([name,scientist]);
+    try{localStorage.setItem(ownKey,JSON.stringify(rest.slice(-MAX_OWN)));}catch{}
+  }
+  function scientistsOff(){try{return localStorage.getItem(offKey)==='off';}catch{return false;}}
 
   const el=id=>document.getElementById('voice'+id);
   const start=el('Start'),dock=el('Dock'),play=el('Play'),stop=el('Close'),wave=el('Wave');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const setup=el('Setup');
-  let live=null;
-  globalThis.OrreryVoices=Object.freeze({listening:()=>Boolean(live),typed:typedPrompt});
+  let live=null,beforeListening=()=>{};
+  globalThis.OrreryVoices=Object.freeze({
+    names:speakers.map(([name])=>name).sort(),
+    voiceOf:scientistOf,choice:ownVoice,choose:chooseVoice,off:scientistsOff,
+    turnOff(off){try{localStorage.setItem(offKey,off?'off':'on');}catch{}},
+    listening:()=>Boolean(live),
+    beforeListening(stop){beforeListening=stop;},typed:typedPrompt
+  });
   const auto=el('Auto');
   const sensitivityKey='oc-voice-sensitivity',sensitivity=el('Sensitivity');
   function setSensitivity(value){
@@ -146,6 +179,8 @@
     if(saved==='ja'||saved==='en')language=saved;
   }catch{}
 
+  const details=el('Details'),facts=el('Facts');
+  let dictating=false;
   function describe(button,label){
     button.title=label;
     button.setAttribute('aria-label',label);
@@ -155,22 +190,86 @@
   function toggleVoice(button,on){
     button.setAttribute('aria-pressed',String(on));
     describe(button,(button===play?'Read agent replies aloud: ':'Send dictated text automatically: ')+(on?'On':'Off'));
+    if(dictating&&button===auto){
+      if(on)picker.before(auto);
+      else infoButton.before(auto);
+    }
+  }
+  function labelPicker(){
+    describe(languageButton,dictating?'Voice options':'Dictation language: '+({ja:'Japanese',en:'English',auto:'Auto'})[language]);
   }
   function setMenu(visible,focus=false){
     options.hidden=!visible;
     languageButton.setAttribute('aria-expanded',String(visible));
-    if(visible)options.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    if(dictating){
+      details.hidden=!visible;
+      facts.hidden=true;
+      infoButton.setAttribute('aria-expanded','false');
+    }
+    if(visible)(dictating?el('Dict'):options.querySelector('[aria-pressed=true]')).focus({preventScroll:true});
     else if(focus)languageButton.focus({preventScroll:true});
+  }
+
+  // Move the existing controls, never clone their state or event handlers.
+  // Setup and Converse keep their original details and language pickers.
+  function dictationLayout(on){
+    if(!bar||on===dictating)return;
+    const focused=document.activeElement;
+    setMenu(false);
+    dictating=on;
+    dock.toggleAttribute('data-dictation',on);
+    const line=el('Line'),state=el('State'),modes=el('Modes'),playback=el('Playback'),status=el('Status');
+    details.hidden=true;
+    facts.hidden=on;
+    infoButton.setAttribute('aria-expanded','false');
+    infoButton.setAttribute('aria-controls',on?'voiceFacts':'voiceDetails');
+    languageButton.setAttribute('aria-controls',on?'voiceDetails':'voiceOptions');
+    labelPicker();
+    if(on){
+      stop.append(status,wave);
+      picker.before(stop,el('Sounds'),el('SoundsSwitch'));
+      details.prepend(modes,playback,auto,infoButton,options);
+    }else{
+      line.prepend(modes,wave);
+      state.append(status,el('Sounds'),el('SoundsSwitch'),infoButton);
+      picker.before(playback);
+      picker.append(options);
+      line.append(auto,stop);
+    }
+    if(focused===el('Talk')||focused===el('Dict'))(on?languageButton:el('Talk')).focus({preventScroll:true});
+    promptCard.refresh();
   }
 
   function selectLanguage(value){
     language=value;
     const code=value==='auto'?'Auto':value.toUpperCase();
     el('Code').textContent=code;
-    describe(languageButton,'Dictation language: '+({ja:'Japanese',en:'English',auto:'Auto'})[value]);
+    labelPicker();
     for(const button of options.children)button.setAttribute('aria-pressed',String(button.dataset.language===value));
     if(live?.ws?.readyState===WebSocket.OPEN)live.ws.send('language:'+value);
+    hideSounds();
   }
+  function chooseLanguage(value){
+    selectLanguage(value);
+    try{localStorage.setItem(languageKey,language);}catch{}
+  }
+
+  // Written for the person who used the language, so in that language.
+  const SOUNDS={ja:'日本語に聞こえます',en:'Sounds like English'};
+  function hideSounds(){el('Sounds').hidden=el('SoundsSwitch').hidden=true;}
+  // Show it once in a conversation, until the person's next words. Only the
+  // person switches the language.
+  function noteLanguage(session,code){
+    if(!SOUNDS[code]||session.languageNoted||language===code)return;
+    session.languageNoted=true;
+    const button=el('SoundsSwitch');
+    el('SoundsText').textContent=SOUNDS[code];
+    el('SoundsText').lang=button.dataset.language=code;
+    button.textContent=code.toUpperCase();
+    describe(button,code==='ja'?'Japanese':'English');
+    el('Sounds').hidden=button.hidden=false;
+  }
+  el('SoundsSwitch').onclick=()=>chooseLanguage(el('SoundsSwitch').dataset.language);
   selectLanguage(language);
   if(language!=='auto'&&window.OrreryPrefs?.synced?.(languageKey)&&window.OrreryPrefs.rev!==null){
     try{localStorage.setItem(languageKey,language);}catch{}
@@ -188,23 +287,26 @@
   options.onclick=event=>{
     const button=event.target?.closest?.('#voiceOptions button[data-language]');
     if(button){
-      selectLanguage(button.dataset.language);
-      try{localStorage.setItem(languageKey,language);}catch{}
+      chooseLanguage(button.dataset.language);
       setMenu(false,true);
     }
   };
+  function outsideMenu(target){
+    return !picker.contains(target)&&!(dictating&&details.contains(target));
+  }
   window.addEventListener('pointerdown',event=>{
-    if(!options.hidden&&!picker.contains(event.target))setMenu(false);
+    if(!options.hidden&&outsideMenu(event.target))setMenu(false);
   },true);
-  picker.onfocusout=event=>{if(event.relatedTarget&&!picker.contains(event.relatedTarget))setMenu(false);};
+  dock.onfocusout=event=>{
+    if(!options.hidden&&event.relatedTarget&&outsideMenu(event.relatedTarget))setMenu(false);
+  };
   infoButton.onclick=()=>{
-    const details=el('Details');
-    details.hidden=!details.hidden;
-    infoButton.setAttribute('aria-expanded',String(!details.hidden));
+    const panel=dictating?facts:details;
+    panel.hidden=!panel.hidden;
+    infoButton.setAttribute('aria-expanded',String(!panel.hidden));
   };
 
   function showDetails(info){
-    const facts=el('Facts');
     facts.replaceChildren();
     const size=(info.size/1e9).toFixed(3);
     const sections=[
@@ -237,6 +339,7 @@
   }
 
   function showSetup(note){
+    dictationLayout(false);
     setMenu(false);
     el('Proceed').hidden=false;
     if(live)el('Note').after(infoButton);
@@ -257,6 +360,7 @@
     el('Session').hidden=false;
     notifyCommentVoice();
     dock.hidden=!live;
+    dictationLayout(!!live&&!live.talk&&!live.startupTarget);
   }
 
   el('Cancel').onclick=()=>{
@@ -309,6 +413,223 @@
       ?JSON.stringify([target.session,target.incarnation,agent.harness||agent.program,provider]):null;
   }
 
+  // Converse shows both sides in the composer's own line. Your words go to the
+  // agent on the left. The voice you hear, and who waits, are on the right.
+  const FLOOR_CSS=`<style>
+    #voiceTo,#voiceSeat{display:none}
+    #voiceDock[data-converse] #voiceWave,#voiceDock[data-converse]:not([data-paused]) #voicePlayback{display:none}
+    #voiceDock[data-paused] #voiceCaption{cursor:pointer}
+    #voiceDock[data-converse][data-quiet] #voiceStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .prompt-footer:has(#voiceDock[data-converse]:not([hidden]):is([data-folded],[data-same])) .prompt-meta{display:none}
+    #voiceDock[data-converse] #voiceTo{order:-1;display:flex;align-items:center;gap:7px;flex:0 1 auto;min-width:42px;min-height:33px;
+      box-sizing:border-box;padding:3px 10px 3px 4px;border-radius:7px;background:var(--prompt-soft);color:var(--ink)}
+    #voiceDock[data-converse] #voiceLine{flex:1 1 0}
+    #voiceDock[data-converse] #voiceSeat{flex:1 1 0;min-width:0;height:34px;display:flex;align-items:center;padding-left:6px}
+    #voiceTo svg{flex:none;width:15px;height:15px;color:var(--ink-dim)}
+    #voiceTo path{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+    #voiceTo rect{fill:currentColor;transform:scaleY(0);transform-box:fill-box;transform-origin:bottom}
+    #voiceDock[data-converse] #voiceTo[data-on],#voiceTo[data-on] svg{color:var(--amber)}
+    #voiceTo[data-on] rect{transform:scaleY(.7)}
+    #voiceTo[data-unsent]::after{content:'…';font:600 15px/20px var(--rail-sans);color:var(--amber)}
+    .voice-name{position:relative;display:block;min-width:0;height:20px;overflow:hidden;font:500 13px/20px var(--rail-sans)}
+    .voice-name b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .voice-name .out{position:absolute;inset:0;text-overflow:clip}
+    #voiceSeat button{border:0;background:none;color:inherit;cursor:pointer;border-radius:9px}
+    #voiceSeat button:hover{background:var(--hair)}
+    #voiceSeat button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
+    #voiceNow{display:flex;align-items:center;gap:8px;min-width:0;height:32px;padding:0 9px 0 4px}
+    #voiceNow i{width:2.5px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.16)}
+    #voiceNow i:nth-child(even){transform:scaleY(.6)}
+    #voiceBars{display:flex;align-items:center;gap:2px;flex:none;width:20px;height:16px}
+    #voiceNext{display:flex;align-items:center;flex:none;margin:0 2px 0 auto}
+    #voiceNext button{display:grid;place-items:center;width:25px;height:32px;padding:0}
+    #voiceNext button[data-awaited]{position:relative}
+    #voiceNext button[data-awaited] .medal{opacity:.5}
+    #voiceNext button[data-awaited] .medal .face{box-shadow:none;outline:1px dashed var(--ink-dim);outline-offset:1px}
+    #voiceNext button[data-awaited]::after{content:'···';position:absolute;right:0;bottom:2px;padding:0 2px;border-radius:5px;
+      background:var(--prompt-soft);color:var(--ink);font:700 9px/9px var(--rail-sans)}
+    #voiceNext>span{font-size:11px;color:var(--ink-dim);padding:0 5px 0 3px}
+    :is(#voiceTo,#voiceSeat) .medal{position:relative;flex:none;display:block;width:21px;height:21px;margin:0}
+    :is(#voiceTo,#voiceSeat) .medal .face{font-size:11px;box-shadow:0 0 0 1px var(--hair)}
+    :is(#voiceTo,#voiceSeat) :is(.provider-badge,.pill){display:none!important}
+    #voiceFace,#voiceNowFace{flex:none;display:block}
+    #voiceNow .medal{width:24px;height:24px}
+    #voiceNow .medal .face{font-size:12px;box-shadow:0 0 0 2px #8ce0cc}
+    html[data-color-theme="light"] #voiceNow .medal .face{box-shadow:0 0 0 2px #116757}
+    #voiceTo[data-on] .medal .face{box-shadow:0 0 0 2px var(--amber)}
+    @container(max-width:610px){#voiceDock[data-converse] #voiceLine{flex:1 0 100%}#voiceDock[data-converse] #voiceSeat{padding-left:2px}}
+    @container(max-width:420px){
+      #voiceDock[data-converse] #voiceSeat{padding-left:0}
+      #voiceNow{gap:5px;padding:0 3px}#voiceBars{width:11px}#voiceBars i:nth-child(n+4){display:none}
+      #voiceNext button{width:22px}#voiceNext>span{padding:0 3px 0 1px}
+    }
+  </style>`;
+  const TO=`<span id="voiceTo" role="img"><span id="voiceFace"></span><svg viewBox="0 0 24 24" aria-hidden="true">
+    <clipPath id="voiceMicShape"><path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z"/></clipPath>
+    <g clip-path="url(#voiceMicShape)"><rect id="voiceLevel" x="8" y="2" width="8" height="13"/></g>
+    <path d="M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3"/></svg><span id="voiceToName" class="voice-name"></span></span>`;
+  const SEAT=`<div id="voiceSeat"><button id="voiceNow" type="button" hidden><span id="voiceNowFace"></span>
+    <span id="voiceBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span id="voiceNowName" class="voice-name"></span></button><span id="voiceNext"></span></div>`;
+  let floor=null,seatWidth=0;
+  const hasFloor=!!el('State')?.insertAdjacentHTML;
+  if(hasFloor){
+    dock.insertAdjacentHTML('afterbegin',FLOOR_CSS+TO);
+    el('State').insertAdjacentHTML('afterend',SEAT);
+    if(window.ResizeObserver)new ResizeObserver(([entry])=>{seatWidth=entry.contentRect.width;requestAnimationFrame(()=>paintFloor());}).observe(el('Seat'));
+  }
+
+  // Agents who were asked by voice and have not answered. The reply reader
+  // clears "pending" on an answer, the end of the turn, a stopped agent or a
+  // timeout. An agent that went idle without any of these leaves after 30 s.
+  function awaitedReplies(follow){
+    const now=performance.now();
+    return [...follow.lanes.values()].filter(lane=>{
+      const asked=lane.pending;
+      if(!asked)return false;
+      if(agentWorking(lane)){asked.idleAt=null;return true;}
+      return now-(asked.idleAt??=now)<30000;
+    }).map(lane=>lane.name);
+  }
+
+  // Everything here is a session key. Only the labels are names.
+  function floorState(session){
+    const follow=session.follow,target=(session.target?session:session.startupTarget)?.target;
+    const to=follow?(follow.hearing===null?follow.current:follow.marks.get(follow.hearing)?.lane)?.name??'':target?.session??'';
+    const now=session.speech&&!session.paused?session.speech.lane?.name??to:'';
+    const waiting=follow?[...new Set(follow.replies.map(reply=>reply.lane.name))].filter(name=>name!==now):[];
+    const talking=!now&&!session.paused&&!session.resting&&(follow?follow.hearing!==null:performance.now()-(session.voicedAt??-Infinity)<700);
+    const awaited=follow?awaitedReplies(follow).filter(name=>name!==now&&!waiting.includes(name)):[];
+    // The speaker's name comes first, so a narrow line shows fewer faces.
+    const room=!now||seatWidth>250?3:seatWidth>150?1:0;
+    const shown=room&&waiting.length+awaited.length===room+1&&seatWidth>210?room+1:room;
+    // Words that a terminal has not taken yet. A normal send is faster than this.
+    const unsent=follow?[...follow.lanes.values()].filter(lane=>lane.outbox&&performance.now()-lane.outbox.since>1500).map(lane=>lane.name):[];
+    return {to,now,talking,waiting,awaited,unsent,shown,same:to===activeSession(),quiet:!!now||/^(Listening|Idle|Speaking|)$/.test(el('Status').textContent)};
+  }
+
+  function openAgent(key){
+    if(remoteTabs.has(key))focusRemoteTab(key);
+    else jumpToAgent(key);
+  }
+
+  function moveIn(node,frames,duration){
+    if(!reduced.matches)return node?.animate?.(frames,{duration,easing:'cubic-bezier(.2,.8,.25,1)'});
+  }
+
+  function paintName(slot,text,roll){
+    const old=slot.querySelector('b:not(.out)');
+    if(old?.textContent===text)return;
+    slot.querySelectorAll('.out').forEach(node=>node.remove());
+    const next=document.createElement('b');
+    next.textContent=text;
+    const leaving=old&&roll?moveIn(old,[{transform:'none',opacity:1},{transform:'translateY(-100%)',opacity:0}],200):null;
+    if(leaving){
+      old.className='out';
+      leaving.onfinish=()=>old.remove();
+      moveIn(next,[{transform:'translateY(100%)',opacity:0},{transform:'none',opacity:1}],240);
+    }else old?.remove();
+    slot.append(next);
+  }
+
+  // Runs for every microphone frame but touches the page only on a change.
+  // Nothing here is a live region, so it never interrupts a screen reader.
+  function paintFloor(session=live){
+    if(!hasFloor||!session||!(session.talk||session.startupTarget))return;
+    const next=floorState(session),key=JSON.stringify(next),last=floor;
+    if(key===last?.key)return;
+    floor={...next,key};
+    const {to,now,talking,waiting,awaited,unsent,shown,same,quiet}=next;
+    const label=name=>OrreryDemo.mask(remoteTabs.get(name)?.name??name);
+    const box=node=>node.getBoundingClientRect();
+    dock.toggleAttribute('data-same',same);
+    dock.toggleAttribute('data-quiet',quiet);
+    const own=(to?'You are talking to '+label(to):'No agent. Your words stay in the editor')+
+      (unsent.length?'. Waiting to send to '+unsent.map(label).join(', '):'');
+    el('To').toggleAttribute('data-unsent',!!unsent.length);
+    el('To').title=own;
+    el('To').setAttribute('aria-label',own);
+    el('To').toggleAttribute('data-on',talking);
+    if(!talking)el('Level').style.transform='';
+    if(!last||last.to!==to){
+      const face=to&&conversationAvatar(to,'');
+      el('Face').replaceChildren(...face?[face]:[]);
+      if(last)moveIn(face||null,[{transform:'scale(.6)',opacity:0},{transform:'none',opacity:1}],200);
+    }
+    paintName(el('ToName'),to?label(to):'Editor',!!last);
+
+    const seats=new Map([...el('Next').querySelectorAll('button')].map(button=>[button.value,box(button.firstChild)]));
+    const speaker=el('Now');
+    if(!last)speaker.hidden=true;
+    if(now){
+      const continued=!speaker.hidden&&!!last?.now;
+      speaker.hidden=false;
+      speaker.value=now;
+      speaker.title=label(now)+' is speaking. Click to open';
+      speaker.setAttribute('aria-label',speaker.title);
+      paintName(el('NowName'),label(now),continued);
+      if(last?.now!==now){
+        const face=conversationAvatar(now,''),from=seats.get(now);
+        el('NowFace').replaceChildren(face);
+        const place=from&&box(face);
+        moveIn(face,from?[{transform:`translate(${from.x-place.x}px,${from.y-place.y}px) scale(${from.width/place.width})`},{transform:'none'}]
+          :[{transform:'scale(.5)',opacity:0},{transform:'none',opacity:1}],from?300:220);
+      }
+    }else if(!speaker.hidden){
+      const fade=moveIn(speaker,[{opacity:1,filter:'blur(0)'},{opacity:0,filter:'blur(3px)'}],160);
+      const hide=()=>{if(!floor?.now)speaker.hidden=true;};
+      if(fade)fade.onfinish=hide;else hide();
+    }
+
+    const queue=[...waiting,...awaited];
+    const faces=queue.slice(0,shown).map((name,i)=>{
+      const pending=i>=waiting.length;
+      const button=document.createElement('button');
+      button.type='button';
+      button.value=name;
+      button.title=pending?'Waiting for '+label(name)+' to reply. Click to open':label(name)+' speaks next. Click to open';
+      button.toggleAttribute('data-awaited',pending);
+      button.setAttribute('aria-label',button.title);
+      button.append(conversationAvatar(name,''));
+      return button;
+    });
+    if(queue.length>shown){
+      const more=document.createElement('span');
+      more.textContent='+'+(queue.length-shown);
+      more.title=queue.slice(shown).map((name,i)=>label(name)+(shown+i<waiting.length?' speaks next':' has not replied yet')).join(', ');
+      faces.push(more);
+    }
+    // Keep a focused face in place while others come and go.
+    const focused=document.activeElement?.closest?.('#voiceNext button')?.value;
+    el('Next').replaceChildren(...faces);
+    for(const button of el('Next').querySelectorAll('button')){
+      if(button.value===focused)button.focus();
+      const from=seats.get(button.value);
+      if(!from)moveIn(button.firstChild,[{transform:'scale(.3)',opacity:0},{transform:'scale(1.12)',opacity:1,offset:.7},{transform:'none'}],240);
+      else{
+        const shift=from.x-box(button.firstChild).x;
+        if(Math.abs(shift)>1)moveIn(button.firstChild,[{transform:`translateX(${shift}px)`},{transform:'none'}],240);
+      }
+    }
+  }
+  if(hasFloor)el('Seat').addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(!button)return;
+    event.stopPropagation();
+    openAgent(button.value);
+  });
+
+  // The same measured level fills the microphone or moves the speaker's waves.
+  const bars=[0,0,0,0,0];
+  let barsAt=0;
+  function paintLevel(strength){
+    if(!floor||reduced.matches)return;
+    if(floor.talking)el('Level').style.transform=`scaleY(${.15+.85*strength})`;
+    if(!floor.now||performance.now()-barsAt<45)return;
+    barsAt=performance.now();
+    bars.shift();bars.push(strength);
+    [...el('Bars').children].forEach((bar,index)=>{bar.style.transform=`scaleY(${Math.max(.16,bars[index])})`;});
+  }
+
   let speaking=false;
   let shown=['',''];
   function display(state,text=''){
@@ -325,12 +646,17 @@
     play.hidden=!paused&&!live?.resting&&(!!live?.talk||speaking||!live?.ready);
     if(paused||live?.resting)describe(play,live.talk?'Continue call':'Continue voice');
     dock.toggleAttribute('data-speaking',speaking);
+    paintFloor();
     const label=speaking?'Interrupt reply':state==='Listening'?'Stop listening':'Stop voice';
     describe(stop,state.length>9?label+' · '+state:label);
   }
 
   function meter(session,level){
     if(document.hidden)return;
+    const db=20*Math.log10(Math.max(level,1e-6));
+    const x=Math.max(0,Math.min(1,(db+54)/48));
+    const strength=x*x*(3-2*x);
+    if(floor){paintLevel(strength);return;}
     const quiet=reduced.matches||level<0.018;
     if(quiet&&session.quiet)return;
     session.quiet=quiet;
@@ -344,9 +670,6 @@
       ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(wave.width,mid);ctx.stroke();
       return;
     }
-    const db=20*Math.log10(level);
-    const x=Math.max(0,Math.min(1,(db+54)/48));
-    const strength=x*x*(3-2*x);
     // Start each utterance across the whole meter, even for a short syllable.
     if(!levels[levels.length-1])levels.fill(strength);
     else levels.copyWithin(0,1);
@@ -375,7 +698,8 @@
   // Without new speech, Enter sends as fast as it always did.
   const canHold=session=>dictates(session)&&session.finish&&!promptBusy&&!promptFiles.pending;
 
-  // The composer is shared. Its Enter must respect the original destination.
+  // The composer is shared. Its own Enter must also respect the original
+  // destination after a terminal click has cancelled the global shortcut.
   // A reconnect does not change the recipient. Keep the stricter draftPlace
   // check for a send that is already waiting for recognition.
   const voicePlace=()=>({session:activeSession(),revision:promptRecipientRevision});
@@ -505,6 +829,7 @@
     const held=takeHeld(session);
     if(!held)return;
     if(held.place!==draftPlace())recipientMoved();
+    else if(held.wordless)showToast('Not sent · No words heard',true);
     else sendNow(held.opts);
   }
 
@@ -520,15 +845,22 @@
     });
   }
 
-  // Words belong to the pane they were said at. The sound of typing, or of a
-  // click, is not speech.
-  let used=-Infinity,voiced=0,sounding=0;
+  // Dictated text can arrive while the focus is elsewhere, and the focus stays
+  // there. The next plain Enter sends it, as if pressed in the editor. Using a
+  // terminal or another field after the speech gives Enter back to it.
+  let dictated=null,used=-Infinity,voiced=0,sounding=0;
+  const TERMINALS='.xterm,.remote-terminal-output';
+  const FIELDS='input,textarea,select,[contenteditable]:not([contenteditable="false"])';
+  const DIALOGS='.overlay,dialog,[popover],[role="dialog"],[role="menu"],[role="listbox"],.sendguard,.prompt-send-menu,.reader-approval';
 
   // A peer may close on an unknown message. Only use the local gateway's marks.
   const marksPanes=session=>session.finish&&!session.machine;
   const unknownPlace=()=>({session:undefined,revision:promptRecipientRevision});
+  // Speech counts before its text arrives: Enter then waits for the words. The
+  // sound of typing, or of a click, does not take Enter from the terminal.
   function speechHeard(session,sound){
     if(session.commentSink)return;
+    // Only consecutive speech away from a key or click may take Enter.
     const recent=performance.now()-used<=1000;
     sounding=sound?sounding+1:0;
     voiced=sound&&!recent?voiced+1:0;
@@ -580,6 +912,9 @@
       if(place.session===undefined)last.place=place;
       else last.place.session=place.session;
     }
+    if(voiced<3)return;
+    if(!dictated&&!session.held&&canHold(session))dictated={focus:document.activeElement,wordless:true,place:session.said[0].place};
+    if(dictated?.wordless)dictated.at=performance.now();
   }
 
   function takeSaid(session,mark){
@@ -596,6 +931,47 @@
       return unknownPlace();
     }
     return place;
+  }
+
+  function dictatedPointer(event){
+    used=performance.now();
+    if(event.target===promptInput){claimDraft();return;}
+    if(!dictated)return;
+    if(event.target?.closest?.(TERMINALS+','+FIELDS+','+DIALOGS))dictated=null;
+    else dictated.pointer=event.target;
+  }
+
+  function dictatedKey(event){
+    used=performance.now();
+    if(!dictated||globalThis.promptCovered?.())return false;
+    const {target,key}=event;
+    // Once it is sent, what the person types next is not dictation.
+    if(target===promptInput){
+      if(key==='Enter'||!promptInput.value)dictated=null;
+      return false;
+    }
+    if(event.metaKey||['Shift','Control','Alt','Meta','CapsLock'].includes(key))return false;
+    if(!live||live.commentSink||live.talk||live.target||live.startupTarget||
+       dictated.place.session!==activeSession()||dictated.place.revision!==promptRecipientRevision||
+       (dictated.wordless?!canHold(live)||performance.now()-dictated.at>HOLD_MS:!promptInput.value.trim())||!promptInput.getClientRects().length){
+      dictated=null;
+      return false;
+    }
+    const page=!target||target===document.body||target===document.documentElement||target===document;
+    if(key!=='Enter'||event.shiftKey||event.ctrlKey||event.altKey||event.isComposing||event.keyCode===229){
+      if(!page&&!target.closest?.('.conversation-panel'))dictated=null;
+      return false;
+    }
+    if(event.repeat||document.querySelector('.overlay.on'))return false;
+    if(!page&&!target.closest(TERMINALS)&&(target.closest(FIELDS+','+DIALOGS)||
+       // A control that took the focus since then is asking for this Enter.
+       target!==dictated.focus&&!target.contains(dictated.pointer??null)))return false;
+    event.preventDefault();event.stopImmediatePropagation();
+    const {wordless}=dictated;
+    promptInput.focus({preventScroll:true});
+    promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+    if(live?.held)live.held.wordless=wordless;
+    return true;
   }
 
   function boundary(session,event,captured=false){
@@ -795,6 +1171,7 @@
     dropHeld(session,'Voice closed');
     live=null;
     if(refused)showRefusal(true);
+    hideSounds();
     setMenu(false);
     infoButton.hidden=true;
     infoButton.setAttribute('aria-expanded','false');
@@ -836,6 +1213,11 @@
   }
 
   const fold=el('Fold'),bar=dock.closest?.('.promptbar');
+  if(bar){
+    const mic=start.querySelector('svg').cloneNode(true);
+    mic.classList.add('voice-mic');
+    stop.prepend(mic);
+  }
   let watchReference;
   function syncFold(){
     const empty=!promptInput.value&&!promptFiles.entries.length&&!promptFiles.pending&&
@@ -879,6 +1261,9 @@
   function paintMode(session){
     const talk=!!(session?.talk||session?.startupTarget);
     dock.toggleAttribute('data-converse',talk);
+    if(!talk)floor=null;
+    if(session)session.quiet=false;
+    dictationLayout(!!session&&!talk);
     setFoldMode(talk);
     el('Dict').setAttribute('aria-pressed',String(!talk));
     el('Talk').setAttribute('aria-pressed',String(talk));
@@ -888,6 +1273,7 @@
     if(session){
       session.color=getComputedStyle(dock).color;
       if(session.levels.at(-1))meter(session,0);
+      paintFloor(session);
     }
     notifyCommentVoice();
   }
@@ -1001,6 +1387,7 @@
       if(follow.marks.size>200)follow.marks.delete(follow.marks.keys().next().value);
       session.ws.send('mark:'+follow.mark);
     }
+    paintFloor(session);
   }
 
   // Words said while a file is being chosen may be for someone nearby. They
@@ -1028,6 +1415,7 @@
     if(/^(pause|ポーズ|休んで|yasunde)$/i.test(words)){
       if(!session.paused&&!session.resting){
         session.resting=true;
+        hideSounds();
         session.quietReplies=session.follow?.replies.length??0;
         if(session.follow)session.follow.replies.length=0;
         if(session.speech)interrupt(session);
@@ -1066,11 +1454,6 @@
        promptFiles.choosing||event.mark===ASIDE_MARK||session.follow?.asides.has(event.mark))return refuse();
     const body=comma<0?'':raw.slice(comma+1).trim();
     return addressAgent(session,matches[0],/[^\p{P}\s]/u.test(body)?body:'',refuse);
-  }
-
-  function openAgent(key){
-    if(remoteTabs.has(key))focusRemoteTab(key);
-    else jumpToAgent(key);
   }
 
   function addressAgent(session,agent,body,refuse){
@@ -1145,6 +1528,7 @@
     follow.spoken=lane;
     readAloud(lane,intro+text);
     if(session.speech)session.speech.lane=lane;
+    paintFloor(session);
   }
 
   const followToggle=el('Follow');
@@ -1225,7 +1609,7 @@
     if(!session.playback||event.epoch!==undefined&&event.epoch!==session.epoch)return;
     switch(event.tts){
       case 'install':showSetup('Install JA / EN voices · ~300–400 MB · includes Node.js');break;
-      case 'ready':session.preparing=false;session.marks=event.marks===true;display('Listening');break;
+      case 'ready':session.preparing=false;session.scientists=event.scientists;session.marks=event.marks===true;display('Listening');break;
       case 'failed':fallback(session,session.machine?'Peer speech unavailable · Dictation':'Local speech unavailable · Dictation');break;
       case 'end':
         if(event.generation!==session.generation||!session.speech)return;
@@ -1299,10 +1683,11 @@
     session.ws.send('reply');
     if(!session.playback||session.preparing){display('Listening');return;}
     const queue=Array.isArray(session.speech?.queue)?session.speech.queue:[];
-    const speaker=speakerFor(session.target.remote?.name??session.target.session);
+    const speaker=speakerFor(session.target.remote?.name??session.target.session,session.scientists,Boolean(session.target.remote));
     session.speech={clip:0,since:session.speech?.since??performance.now(),queue};
     boundary(session,'playback');
     session.ws.send('tts:say:'+speaker+':'+speechExcerpt(text));
+    paintFloor();
   }
 
   const MAX_SPEECH_QUEUE_ITEMS=8;
@@ -1327,6 +1712,7 @@
     if(session.lane){
       session.follow.replies.push(...texts.map(text=>({lane:session,text})));
       pumpReplies(live);
+      paintFloor();
       return;
     }
     if(session.speech){
@@ -1784,7 +2170,9 @@
       const draft=promptInput.value;
       const space=/[a-z0-9]$/i.test(draft)&&/^[a-z0-9]/i.test(text);
       addSpoken(text,place,space?' ':'');
-      if(session.held)session.held.draft=promptInput.value;
+      // Text that Enter already waits for needs no second Enter.
+      if(session.held){session.held.wordless=false;session.held.draft=promptInput.value;}
+      if(sendNow&&!session.held)dictated={focus:document.activeElement,place:promptInput.spokenDraft};
       if(moved)recipientMoved();
       show(session,session.held?'Finishing':'Listening');
       return;
@@ -1806,7 +2194,7 @@
     // One buffer per recipient. Playback and the existing history reader stay
     // independent of the next submission until the terminal takes it.
     if(session.pending)session.pending.hasContinuation=true;
-    const box=session.outbox={text,controller:new AbortController()};
+    const box=session.outbox={text,since:performance.now(),controller:new AbortController()};
     const {signal}=box.controller;
     const active=()=>session.outbox===box&&valid(session);
     show(session,'Sending',text);
@@ -1993,12 +2381,14 @@
   }
 
   async function begin(cpu=false,commentSink=null){
+    beforeListening();
     voiced=sounding=0;  // The last recording may have closed in the middle of a sound.
     const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,said:[],mark:0,levels:new Float32Array(22),commentSink};
     start.setAttribute('aria-pressed','true');
     describe(start,'Close voice');
     wave.getContext('2d').clearRect(0,0,wave.width,wave.height);
     dock.hidden=false;
+    dictationLayout(true);
     el('Profile').textContent='';
     display('Starting');
     notifyCommentVoice();
@@ -2131,8 +2521,11 @@
         if(session.ready&&!session.preparing&&event.generation===session.generation){
           if(session.commentSink&&(event.unheard||event.too_long))session.missedWords=true;
           if(event.text&&session.talk&&callCommand(session,event))return;
+          if(event.text?.trim())hideSounds();
+          if(event.sounds&&!session.resting)noteLanguage(session,event.sounds);
           if(session.follow&&event.hearing!==undefined){
             session.follow.hearing=event.hearing;
+            paintFloor(session);
             pumpReplies(session);
           }
           else if(event.finished&&session.finishing){session.transcribed=!session.missedWords;close();}
@@ -2144,6 +2537,7 @@
             session.hearing=session.said.find(s=>s.mark===event.hearing);
             if(refused)showRefusal(true);
           }
+          else if(event.unheard)display('Listening','Could not make that out. Please repeat.');
           else if(event.too_long)dropHeld(session,'Too long'),display('Listening','Too long. Please repeat in shorter phrases.');
           else if(event.text&&session.commentSink){
             if(session.commentSink.canAccept())session.commentSink.insert(event.text);
@@ -2187,6 +2581,10 @@
           const follow=session.follow;
           follow.voiced=new Uint8Array(data.pcm)[0]?follow.voiced+1:0;
           if(follow.voiced>=3)follow.voicedAt=performance.now();
+        }else if(session.talk){
+          session.voiced=new Uint8Array(data.pcm)[0]?(session.voiced??0)+1:0;
+          if(session.voiced>=3)session.voicedAt=performance.now();
+          paintFloor(session);
         }
         speechHeard(session,new Uint8Array(data.pcm)[0]);
         ws.send(data.pcm);
@@ -2234,6 +2632,7 @@
       cancelDelivery(session);
       session.target=null;
       toggleVoice(auto,false);
+      if(dictating)languageButton.focus({preventScroll:true});
       if(session.speech)interrupt(session);
       else{
         boundary(session,'barge_in');
@@ -2247,20 +2646,18 @@
     boundary(session,'barge_in');
     Object.assign(session,{target,recipient:recipient(target),revision:promptRecipientRevision});
     toggleVoice(auto,true);
+    if(dictating)setMenu(false,true);
   };
   stop.onclick=event=>{
     event.stopPropagation();
     if(speaking&&live)interrupt(live);
     else close();
   };
-  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo'))live.paused||live.resting?void goOn(live):interrupt(live);};
-  window.addEventListener('pointerdown',event=>{
-    used=performance.now();
-    // A click into the editor gives the draft to the agent now in front.
-    if(event.target===promptInput)claimDraft();
-  },true);
+  dock.onclick=event=>{if(live&&!event.target?.closest?.('#voicePicker,#voiceDetails,#voiceInfo,#voiceNow,#voiceNext'))live.paused||live.resting?void goOn(live):interrupt(live);};
+  window.addEventListener('pointerdown',dictatedPointer,true);
   window.addEventListener('keydown',event=>{
-    used=performance.now();
+    if(dictating&&event.key==='Enter'&&event.target?.closest?.('#voiceDetails,#voicePicker,#voiceAuto'))return;
+    if(dictatedKey(event))return;
     if(event.key==='Escape'&&event.target?.closest?.('.conversation-voice-source[aria-expanded=true],.conversation-pdf-region-editor:not([hidden])'))return;
     if(event.key==='Escape'&&(event.isComposing||event.keyCode===229||
        (event.target&&event.target===promptInput&&promptComposing)))return;

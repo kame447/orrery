@@ -746,6 +746,30 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
     assert result == {'first':'52%','title':True,'missing':True,'plusMissing':'N/A','changed':'74%'}
 
 
+def test_codex_total_compares_the_same_window(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      pollUsage=async()=>{};usageHidden=new Set();
+      const week=left=>({id:'weekly',label:'7d',remaining_percent:left,window_seconds:604800});
+      const five=left=>({id:'5h',label:'5h',remaining_percent:left,window_seconds:18000});
+      const total=(plan,main,lab)=>{
+        usageData={providers:[{provider:'codex',plan_type:plan,status:'ok',windows:main},
+          {provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:lab}]};renderUsagePill();
+        const slot=document.querySelector('#usageBtn .up-codex-group');
+        return [slot.querySelector('b').textContent,/average of account (\\w+) windows/.exec(slot.title)?.[1]??null];
+      };
+      const bold=()=>{renderUsagePopover();return [...document.querySelectorAll('#usageDials .up-codex-group .up-bar-bind')].map(row=>row.dataset.period);};
+      const both=total('prolite',[week(90)],[five(13),week(86)]),counted=bold();
+      const none=total('prolite',[week(90)],[five(13)]),noneCounted=bold();
+      const top=total('promax',[week(90)],[five(13),week(12)]);
+      usageHidden=new Set(['codex']);
+      const alone=total('prolite',[week(90)],[five(13),week(86)]);
+      return {week:both,counted,none,noneCounted,top,alone,aloneCounted:bold()};
+    })()""")
+    assert result == {'week': ['90%', '7d'], 'counted': ['7d', '7d'], 'none': ['—', None], 'noneCounted': [],
+                      'top': ['87%', '7d'], 'alone': ['13%', 'limiting'], 'aloneCounted': ['5h']}
+
+
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{

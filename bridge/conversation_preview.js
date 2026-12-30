@@ -930,6 +930,7 @@
         if(own.stopped){begin(own.stopped);return;}
         const state=own.player.state();
         // The heading starts at the beginning even if the last run began partway through.
+        if(own.newVoice){begin({page:1,at:0},{fresh:true});return;}
         if(state.ended&&(fromStart||!state.first)){goTo({page:1,at:0});return;}
         own.player.setPaused(false);keepWatch();
       }
@@ -1002,19 +1003,28 @@
       follow.hidden=true;
       const shut=key('conversation-pdf-player-close','speechStop','Close reading',()=>{close();(play||body).focus({preventScroll:true});});
       const status=create('div','conversation-pdf-player-status');status.setAttribute('role','status');
-      const {first}=voice.controls(bar,{restart:()=>goTo({page:1,at:0},true)});
+      const controls=voice.controls(bar,{restart:()=>goTo({page:1,at:0},true),change:async name=>{
+        const own=session;if(!own)return;
+        const turn=moving();
+        own.voice=name;own.newVoice=true;
+        if(own.player.state().ended||own.stopped)return;
+        if(!own.player.state().paused)await free();
+        if(session!==own||own.turn!==turn)return;
+        const state=own.player.state(),clip=state.clip||state.heard;
+        if(!state.ended)begin(clip?{page:clip.page,at:clip.from}:own.start,{fresh:true,hold:state.paused});
+      }});
       const more=key('reading-more','speechMore','More playback controls',null);
       const menu=create('div','reading-menu reading-actions'),row=create('div','reading-steps');
       menu.popover='auto';menu.setAttribute('role','group');menu.setAttribute('aria-label','Playback controls');
       more.popoverTargetElement=menu;toggle.popoverTargetAction='show';
       menu.onbeforetoggle=e=>{toggle.popoverTargetElement=e.newState==='open'?menu:null;};
-      row.append(first,previous,back,forward,next,shut);
+      row.append(controls.first,previous,back,forward,next,shut);
       const settings=create('div','reading-rate');
       settings.append(rate,key('','close','Close controls',()=>menu.hidePopover()));
       menu.append(seek,row,settings);
       const margins=shownPdf&&voice.marginSwitch?.(menu);
-      bar.append(toggle,more,follow,status,menu);
-      const layout=readingLayout(body,bar,status,[menu],()=>{
+      bar.append(controls.voice,toggle,more,follow,status,controls.menu,menu);
+      const layout=readingLayout(body,bar,status,[controls.menu,menu],()=>{
         if(session?.follow&&session.marked)picker()?.mark(session.marked,true);
       });
       // The page view closes on Escape elsewhere; keys here stay with the bar.
@@ -1042,7 +1052,7 @@
         const own=session;if(!own)return;
         if(guard&&!guard.signal.aborted&&!guard.current()){guard.retire();return;}
         const state=own.player.state(),clip=state.clip;
-        own.book?.update(state);
+        own.book?.update(state);controls.update(clip);
         if(!state.paused&&!own.stopped&&listening()){hold('conversation');return;}
         if(state.paused){own.watching?.abort();own.watching=null;}
         const held=state.paused||Boolean(own.stopped);
@@ -1109,7 +1119,7 @@
           const before=own.player.state().buffered.length;
           const {status,pages,missed}=await voice.read({source,note,version:()=>picker()?.version(),start,signal:abort.signal,player:own.player,
             readLink:checkLink?{...note(),pdf_read_link:shownPdf().location}:null,
-            guard,book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
+            voice:own.voice,guard,book:own.book,onNetwork:value=>{if(live()){own.offline=value;paint();}},
             viewer:picker(),
             onPreparing:info=>{if(live()){own.target=info.page;own.pages=info.pages??own.pages;paint();}}});
           if(!live())return;
@@ -1163,6 +1173,7 @@
         if(guard&&!guard.current()){guard.retire();return;}
         if(own.stopped){own.player=createPlayer();own.stopped=null;}
         own.message='';own.continuing=false;own.follow=true;own.target=start.page;
+        if(own.newVoice){options={...options,fresh:true};own.newVoice=false;}
         own.start=start;own.offline=false;
         own.player.newRun(options);produce(start);keepWatch();paint();
       }
@@ -1172,7 +1183,7 @@
         if((restart||own.held)&&!await free()||session!==own||own.turn!==turn)return;
         if(guard&&(!await guard.check()||session!==own||own.turn!==turn))return;
         session.follow=true;session.marked=null;session.message='';
-        if(start.at!==undefined&&!session.stopped&&session.player.jump(start.page,start.at)){keepWatch();paint();return;}
+        if(start.at!==undefined&&!session.stopped&&!own.newVoice&&session.player.jump(start.page,start.at)){keepWatch();paint();return;}
         begin(start);
       }
       // Before the first sentence made: start again further up the page.
@@ -1233,6 +1244,7 @@
         // The player is made inside the click so that the browser lets it sound.
         session={viewer,button,passage,player:createPlayer(),lengths:new Map(),follow:true,target:from.page,pages:0,missed:false,message:'',held:'',turn:0};
         if(margins)margins.hidden=!!viewer;
+        session.voice=controls.open();
         if(!button)session.book=voice.bookmark();
         reading={owner:play?host:scroll,stop,active:true};
         if(!bar.isConnected)body.after(bar);
@@ -1291,7 +1303,9 @@
         if(recorded)ref=recorded;
       }
       const html=ref.id&&ref.format==='html'||ref.path&&/\.html$/i.test(ref.path);
-      const htmlReader=html&&source.htmlDocument&&root.OrreryHtml&&!isRemoteContext();
+      const remote=isRemoteContext();
+      const peerHtml=remote&&ref.id&&(html||/\.html$/i.test(ref.label));
+      const htmlReader=root.OrreryHtml&&(remote?peerHtml&&source.peerHtmlReader:html&&source.htmlDocument);
       if(html&&!htmlReader&&await source.openHtml?.(ref))return;
       if(picture?.ref)rememberNote(picture);else if(!follow&&!saved&&!picture)noteHistory.length=0;
       pictureOpen=Boolean(picture);if(!follow&&!saved&&!picture)markdownEdit=false;
@@ -1316,9 +1330,12 @@
       }
       const pinOwner=()=>canAddDocumentNotes()&&root.pinDeck?.owner?.()||conversation;
       const pinSource={id:ref.id,format:ref.format,label:ref.label,kind:ref.kind,note:ref.note,media:ref.media,path:ref.path};
+      if(peerHtml)pinSource.remote=true;
       if(ref.file)pinSource.file=ref.file;
       if(ref.pdf_location)pinSource.pdf_location=ref.pdf_location;
       const openingPdf=/\.(?:pdf|docx|pptx)$/i.test(ref.note?.target||ref.label);
+      const remoteModel=(ref.remote||isRemoteContext())&&/\.(stl|obj|step|stp)$/i.exec(ref.path||ref.target||ref.note?.target||ref.label);
+      const meshPeer=remoteModel&&source.meshPeer?.();
       let isMarkdown=!openingPdf&&(Boolean(ref.note)||(!ref.media&&/\.(?:md|markdown)$/i.test(ref.label)));
       host.classList.toggle('conversation-preview-pdf',openingPdf);
       host.classList.toggle('conversation-preview-document',isMarkdown);
@@ -1371,7 +1388,7 @@
         });
         actions.insertBefore(reveal,closeButton);
       }
-      if(ref.path)addReveal();
+      if(ref.path&&!remoteModel)addReveal();
       const openingRequest=request=new AbortController();
       let setFixed=null,shownPdf=null;
       const sameOwner=captureMailOwner?.(),usualNotice=notice.textContent,failed='Could not refresh this file.';
@@ -1380,6 +1397,7 @@
         if(!ok&&conversationKey?.()!==conversation&&notice.textContent===usualNotice)notice.textContent=failed;
       }
       function rebind(next){
+        if(peerHtml)return false;
         if(!ref.id||ref.id===next.id)return true;
         const key=htmlReader?'html_location':openingPdf?'pdf_location':'file';
         if(!sameOwner?.()||!ref[key]||ref[key]!==next[key])return false;
@@ -1401,10 +1419,10 @@
       }
       try{
         if(htmlReader){
-          if(ref.html_location)pinSource.html_location=ref.html_location;
+          if(!peerHtml&&ref.html_location)pinSource.html_location=ref.html_location;
           const viewer=await root.OrreryHtml.open({host,body,actions,closeButton,notice,iconButton,
-            quoteFile,onDocumentReference,canAddDocumentNotes,pinSource,browser:()=>source.openHtml(ref),
-            read:(signal,edit,image)=>signal===openingRequest.signal&&!edit&&!image
+            quoteFile,onDocumentReference,canAddDocumentNotes,pinSource,readOnly:peerHtml,browser:()=>source.openHtml(ref),
+            read:peerHtml?source.peerHtmlReader(ref):(signal,edit,image)=>signal===openingRequest.signal&&!edit&&!image
               ?firstRead(()=>source.htmlDocument(ref,null,signal)):source.htmlDocument(ref,edit,signal,image),
             live:()=>token===generation,
             player:blocks=>root.OrreryPdfSpeech&&attachPlayer(null,token,body,actions,closeButton,blocks),
@@ -1412,11 +1430,15 @@
           if(!isOpening()){viewer?.stop();return;}
           viewer.rebind=rebind;
           markdownEdit=true;openMarkdown=viewer;
-          addPin();
+          if(!peerHtml)addPin();
           return;
         }
-        if((ref.remote||isRemoteContext())&&/\.(stl|obj|step|stp)$/i.test(ref.path||ref.target||ref.note?.target||ref.label))
-          throw new Error('3D preview is only available for files on this computer.');
+        if(remoteModel){
+          if(!meshPeer||!ref.remote||!isRemoteContext()||ref.kind!=='file'||ref.path||ref.note||ref.media||
+             typeof ref.id!=='string'||!/^[a-f0-9]{32}$/.test(ref.id))throw Error('3D preview is only available for files on this computer.');
+          if(/^st(e)?p$/i.test(remoteModel[1]))throw Error('STEP preview unavailable. Export as STL.');
+          pinSource.remote=true;
+        }
         const click=ref.path&&ref.origin&&ref.agent&&!isRemoteContext()&&/\.(pdf|docx|pptx|xlsx|mp4|mov|webm|stl|obj|step|stp)$/i.test(ref.path)
           ?{agent:ref.agent,event:ref.origin.id}:undefined;
         const fetchPreview=(options={signal:openingRequest.signal})=>ref.note?source.documentNote(ref.note,options):
@@ -1424,6 +1446,14 @@
           ref.path?source.pathPreview(ref.path,{...options,click}):source.reference(ref.id,options);
         let data=saved?.data||await firstRead(fetchPreview);
         if(!isOpening())return;
+        if(meshPeer){
+          if(source.meshPeer()!==meshPeer)return;
+          if(data.kind!=='mesh'||typeof data.data!=='string'||!data.data)
+            throw Error('Update ORRERY on the other PC to preview 3D files.');
+          if(data.format!==remoteModel[1].toLowerCase()||typeof data.mesh_version!=='string'||!/^[a-f0-9]{64}$/.test(data.mesh_version)||
+             typeof data.document_path!=='string'||!data.document_path||/[\x00-\x1f]/.test(data.document_path))
+            throw Error('Invalid 3D preview.');
+        }
         if(click&&data.reference){
           const shown=data.reference.location&&findShownPdf(data.reference.location);
           return open(shown?.ref||{...data.reference,origin:ref.origin},{record:shown?.record||ref.origin});
@@ -1623,10 +1653,11 @@
           }
           actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen',()=>openLightbox('button')),closeButton);
           if(lightbox)setImage(current);
-        }else if(data.kind==='mesh'&&ref.id&&!isRemoteContext()&&root.OrreryMesh){
+        }else if(data.kind==='mesh'&&ref.id&&(meshPeer||!isRemoteContext()&&!ref.remote)&&root.OrreryMesh){
           if(typeof host.showPopover==='function')actions.insertBefore(iconButton('conversation-preview-fullscreen','fullscreen','Full screen',
             ()=>togglePdfFullscreen(null,data.label,actions,closeButton)),closeButton);
-          imageRegionPicker=root.OrreryMesh.mount({...noteOptions(),editable:Boolean(onDocumentReference&&canAddDocumentNotes())});
+          imageRegionPicker=root.OrreryMesh.mount({...noteOptions(),meshPeer,editable:Boolean(onDocumentReference&&canAddDocumentNotes())});
+          if(meshPeer)return;
         }else if((ref.note||data.media||data.media_ref)&&['pdf','video'].includes(data.kind)){
           const mediaToken=data.media||data.media_ref;
           const mediaRef=mediaToken?{media:mediaToken}:{...ref.note,wiki:ref.note.wiki!==false};

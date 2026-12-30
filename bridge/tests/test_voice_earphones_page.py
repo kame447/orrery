@@ -83,9 +83,9 @@ def test_a_reply_that_is_halted_is_not_shown_as_speaking(cockpit, width):
     js("emit({generation,text:'Hello'})")
     wait("voiceStatus.textContent==='Thinking'&&typeof reply==='function'")
     js("reply()")
-    wait("voiceStatus.textContent==='Speaking'&&voiceDock.hasAttribute('data-speaking')")
+    wait("voiceStatus.textContent==='Speaking'&&voiceNow.offsetWidth>0")
     js("place={output:'50.ispk.bltn',earphones:false};moved()")
-    wait("voiceStatus.textContent==='Paused'&&!voiceDock.hasAttribute('data-speaking')")
+    wait("voiceStatus.textContent==='Paused'&&voiceNow.offsetWidth===0")
     assert js("""[voiceStatus,voiceCaption,voicePlay].every(node=>{
       const r=node.getBoundingClientRect();
       return r.width>20&&node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
@@ -94,4 +94,4 @@ def test_a_reply_that_is_halted_is_not_shown_as_speaking(cockpit, width):
         shot = client.call("Page.captureScreenshot", format="png")["data"]
         (Path(folder) / f"paused-{width}.png").write_bytes(base64.b64decode(shot))
     js("voicePlay.click()")
-    wait("voiceStatus.textContent==='Speaking'&&voiceDock.hasAttribute('data-speaking')")
+    wait("voiceStatus.textContent==='Speaking'&&voiceNow.offsetWidth>0")

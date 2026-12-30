@@ -1285,7 +1285,7 @@ addEventListener('error',function(event){
   #voiceDock:not([hidden]),#voiceSession:not([hidden]){display:contents}
   #voiceDock{color:var(--amber);font:13px var(--rail-sans)}
   #voiceSetup,#voiceDetails,#voiceCaption{order:2;flex:1 0 100%}
-  #voiceDock[data-speaking] #voiceLine,#voiceDock[data-paused] #voiceCaption{cursor:pointer}
+  #voiceDock[data-speaking] #voiceLine{cursor:pointer}
   #voiceLine,#voiceState{display:flex;align-items:center;gap:6px;min-width:0}
   #voiceLine{margin-left:auto;padding-inline:8px;border-inline:1px solid var(--hair)}
   #voiceState{flex:none;overflow-wrap:anywhere}
@@ -1335,6 +1335,17 @@ addEventListener('error',function(event){
   #voiceCaption{text-align:center;color:var(--ink);font:18px/1.4 var(--serif);max-height:4.2em;overflow:auto;overflow-wrap:anywhere}
   #voiceManualStop{order:2;flex:1 0 100%;text-align:center;color:var(--ink-dim);font-size:12px}
   #voiceCaption:empty{display:none}
+  /* A notice from ORRERY sits under the status, in the same row. Its mark, size
+     and place keep it apart from the words that were heard. */
+  #voiceState:has(#voiceSounds:not([data-off-sounds])){display:grid;grid-template:16px 15px/repeat(3,auto);align-items:center;gap:0 6px}
+  #voiceState #voiceSounds{grid-area:2/1}
+  #voiceState #voiceSoundsSwitch{grid-area:1/2/3/3}
+  #voiceState #voiceSounds:not([hidden])~#voiceInfo{grid-area:1/3/3/4}
+  #voiceSounds:not([hidden]){display:flex;align-items:center;gap:4px;color:var(--amber);font:12px/15px var(--rail-sans);white-space:nowrap}
+  #voiceSounds svg{flex:none;width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+  #voiceSoundsSwitch{flex:none;min-width:32px;height:30px;padding:0 7px;border:0;border-radius:8px;cursor:pointer;
+    color:var(--amber);background:rgb(var(--theme-accent-rgb)/.12);font:600 12px/1 var(--rail-sans)}
+  #voiceDock:has(#voiceSounds:not([data-off-sounds])) #voiceWave{display:none}
   #voiceWave{display:block;width:90px;height:28px;min-width:32px}
   @container(max-width:610px){
     #voiceLine{order:1;flex:1 0 100%;border:0;padding:0;gap:4px}
@@ -1352,8 +1363,77 @@ addEventListener('error',function(event){
   @container(max-width:345px){
     #voiceWave{width:48px}
   }
+  #voiceDock[data-dictation]:has(#voiceSounds:not([data-off-sounds])) #voiceClose{margin-right:0}
+  #voiceDock[data-dictation] #voiceSoundsSwitch{margin-right:auto}
+  /* In a narrow pane the notice takes the place of what it already says. */
+  @container(max-width:420px){
+    #voiceDock[data-dictation]:has(#voiceSounds:not([data-off-sounds])) #voiceStatus{display:none}
+    #voiceDock[data-dictation]:has(#voiceSounds:not([data-off-sounds])) #voiceClose{gap:0;padding:0 6px}
+  }
+  @container(max-width:345px){
+    #voiceDock:has(#voiceSounds:not([data-off-sounds])) #voicePicker{display:none}
+    #voiceDock[data-dictation] #voiceSounds{min-width:0;font-size:11px}
+    #voiceSoundsText{overflow:hidden;text-overflow:ellipsis}
+    #voiceDock[data-dictation] #voiceSoundsSwitch{min-width:28px;padding:0 4px}
+  }
   @container(max-width:318px){
     #voiceLine{flex-wrap:wrap}
+  }
+  /* Dictation keeps the same footer height. The picker opens over the card,
+     so opening it doesn't resize the terminal or move the send button. */
+  #voiceLanguage [data-icon],#voiceClose .voice-mic{display:none}
+  #voiceDock[data-dictation] #voiceLine{order:0;flex:1 1 0;margin:0;padding:0;border:0;flex-wrap:nowrap}
+  #voiceDock[data-dictation] #voiceState,#voiceDock[data-dictation] #voiceLanguage>:not([data-icon]),
+  #voiceDock[data-dictation] #voiceClose>svg:not(.voice-mic){display:none}
+  #voiceDock[data-dictation] #voiceClose{display:flex;gap:8px;min-width:0;width:auto;padding:0 10px;
+    border-color:transparent;color:var(--amber);font:13px var(--rail-sans);margin-right:auto}
+  #voiceDock[data-dictation] #voiceClose .voice-mic{display:block;flex:none;width:16px;height:16px;
+    fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7}
+  #voiceDock[data-dictation] #voiceStatus{width:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #voiceDock[data-dictation] #voiceWave{min-width:0;width:68px;flex:0 10 68px}
+  #voiceDock[data-dictation] #voiceLine:has(#voiceStatus[data-long]) #voiceWave{display:none}
+  #voiceDock[data-dictation] #voiceStatus:not([data-long]){flex:none}
+  #voiceDock[data-dictation] #voiceLanguage{min-width:30px;padding:0;justify-content:center;
+    background:none;border-color:transparent;color:var(--ink-dim)}
+  #voiceDock[data-dictation] #voiceLanguage:is(:hover,[aria-expanded=true]){color:var(--amber);background:var(--prompt-soft)}
+  #voiceDock[data-dictation] #voiceLanguage [data-icon]{display:flex}
+  #voiceDock[data-dictation] #voiceLanguage svg{width:16px;height:16px}
+  #voiceDock[data-dictation] #voiceDetails:not([hidden]){
+    display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+    position:absolute;z-index:6;right:0;bottom:calc(100% + 8px);width:min(264px,100%);
+    max-height:60vh;overflow:auto;
+    padding:10px;border-radius:12px;border:1px solid var(--prompt-strong);
+    background:var(--elev);color:var(--ink);box-shadow:0 8px 22px #0006}
+  #voiceDetails #voiceOptions{position:static;order:1;flex:1 0 100%;padding:0;
+    background:none;border:0;box-shadow:none;animation:none}
+  #voiceDetails #voiceInfo{width:30px;justify-content:center}
+  #voiceDetails #voiceProfile{display:none}
+  #voiceDetails #voiceFacts{order:2;flex:1 0 100%;min-width:0}
+  .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{flex:0 1 auto;max-width:32%}
+  @container(max-width:420px){
+    #voiceDock[data-dictation] #voiceClose{padding:0 5px;gap:4px;font-size:11px}
+    #voiceDock[data-dictation] #voiceWave{width:32px;flex-basis:32px}
+    #voiceDock[data-dictation] #voiceLanguage{min-width:24px}
+    #voiceDock[data-dictation] #voiceLine:has(>#voiceAuto) #voiceWave{display:none}
+  }
+  @container(max-width:340px){
+    .prompt-footer:has(#voiceDock[data-dictation]) .prompt-meta{max-width:28%}
+    .prompt-footer:has(#voiceDock[data-dictation] #voiceLine>#voiceAuto) .prompt-ava{display:none}
+    #voiceDock[data-dictation] #voiceLine{gap:2px}
+  }
+  /* Keep a draft anchored on narrow panes too. Give the speaker and
+     waiting queue their full row whenever Converse needs it. */
+  @container(min-width:306px) and (max-width:610px){
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off-now] + #voiceNext:empty) #voiceLine{
+      order:0;flex:1 1 0;min-width:154px;gap:2px;flex-wrap:nowrap}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceTo{max-width:32%;padding-right:4px;gap:4px}
+  }
+  @container(min-width:306px) and (max-width:420px){
+    /* Reserve the controls before sharing the rest with the recipient name. */
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]):has(#voiceNow[data-off-now] + #voiceNext:empty) #voiceLine{min-width:128px}
+    #voiceDock[data-converse][data-same][data-quiet]:not([data-folded]) #voiceTo{flex:1 1 62px}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage svg{display:none}
+    #voiceDock[data-converse][data-same]:not([data-folded]) #voiceLanguage{min-width:31px;padding:0 2px}
   }
   #voiceStart svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
   .termstage{position:absolute;left:0;right:0;top:40px;bottom:var(--prompt-height);z-index:1}
@@ -1977,6 +2057,47 @@ addEventListener('error',function(event){
   .settings-select:focus-visible{border-color:rgb(var(--theme-accent-rgb) / .45);outline:none}
   .settings-select:disabled{opacity:.45;cursor:not-allowed}
   #voiceMachine,#voiceModel{flex-shrink:0;max-width:50%}
+  .scientist-language{display:flex;align-items:center;gap:12px;padding:6px 0;font-size:11.5px}
+  .scientist-language>span{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+  .scientist-language .settings-help{display:block}
+  .scientist-language button{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:1px solid var(--hair);border-radius:8px;background:none;color:var(--amber);cursor:pointer}
+  .scientist-language button:hover{background:var(--hair-2)}
+  .scientist-language button:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  .scientist-language button:disabled{opacity:.45;cursor:progress}
+  .scientist-language svg{flex:none;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .scientist-language>svg{margin:0 7px;color:var(--ink-dim)}
+  #scientistFaces{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:3px}
+  #scientistFaces button{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;padding:4px 0 3px;
+    border:1px solid transparent;border-radius:7px;background:none;color:var(--ink-dim);font:inherit;font-size:9px;cursor:pointer}
+  #scientistFaces img,#scientistFace{display:block;border-radius:5px;image-rendering:pixelated}
+  #scientistFaces button:hover{background:var(--hair-2);color:var(--ink)}
+  #scientistFaces button[aria-pressed="true"]{border-color:var(--amber);color:var(--ink);background:rgb(var(--theme-accent-rgb) / .1)}
+  #scientistFaces button[data-silent]>*{opacity:.32}
+  #scientistFaces button:focus-visible,#scientistPlay:focus-visible,.scientist-agent button:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  #scientistNow:not([hidden]){display:flex;align-items:center;gap:12px;margin-top:10px;padding:10px 0;border-top:1px solid var(--hair);
+    position:sticky;bottom:0;background:var(--panel)}
+  #scientistFace{flex:none}
+  .scientist-copy{flex:1 1 0;min-width:0}
+  #scientistUsing{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+  .scientist-agent{display:inline-flex;align-items:center;gap:3px;min-width:0;overflow-wrap:anywhere;padding:1px 6px;border:1px solid var(--hair);border-radius:6px}
+  .scientist-agent[data-own]{color:var(--amber);border-color:rgb(var(--theme-accent-rgb) / .45)}
+  .scientist-agent button{display:grid;place-items:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:none;color:inherit;cursor:pointer}
+  .scientist-agent svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  #scientistGive{flex:0 1 136px;width:136px;min-width:0}
+  #scientistPlay{flex:none;display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:8px;background:none;color:var(--amber);cursor:pointer}
+  #scientistPlay[hidden],#scientistGive[hidden]{display:none}
+  #scientistPlay:hover{background:var(--hair-2)}
+  #scientistPlay svg{width:24px;height:24px;fill:currentColor}
+  #scientistPlay .scientist-wave{display:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  #scientistPlay[data-playing] .scientist-idle{display:none}
+  #scientistPlay[data-playing] .scientist-wave{display:block}
+  #scientistRow summary{cursor:pointer}
+  #scientistNotice{white-space:pre-line;overflow-wrap:anywhere;margin:8px 0 0}
+  #scientistStatus:empty{display:none}
+  @media(max-width:640px){
+    #scientistNow:not([hidden]){flex-wrap:wrap}
+    #scientistGive{order:1;flex:1 0 100%}
+  }
   #contextRotationThreshold{width:6em;min-width:0}
   #contextRotationCandidates{display:flex;flex-wrap:wrap;gap:6px}
   #contextRotationPacket{color:var(--ink);font-size:11.5px;overflow-wrap:anywhere}
@@ -2550,6 +2671,10 @@ addEventListener('error',function(event){
                     <canvas id="voiceWave" width="180" height="56" aria-hidden="true"></canvas>
                     <div id="voiceState">
                       <span id="voiceStatus" role="status"></span>
+                      <span id="voiceSounds" role="status" hidden>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/><path d="M8 4.4v4.4M8 11.4v.01"/></svg><span id="voiceSoundsText"></span>
+                      </span>
+                      <button id="voiceSoundsSwitch" type="button" hidden></button>
                       <button id="voiceInfo" type="button" title="Voice model and package details" aria-label="Voice model and package details" aria-controls="voiceDetails" aria-expanded="false" hidden>
                         <span id="voiceProfile"></span>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 10v7M12 6v2"/></svg>
@@ -2562,7 +2687,7 @@ addEventListener('error',function(event){
                     </div>
                     <div id="voicePicker">
                       <button id="voiceLanguage" type="button" aria-controls="voiceOptions" aria-expanded="false">
-                        <span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+                        <span data-icon="settings" aria-hidden="true"></span><span id="voiceCode"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
                       </button>
                       <div id="voiceOptions" hidden role="group" aria-label="Transcription language">
                         <button type="button" data-language="ja" title="Japanese" aria-label="Japanese">JA · Japanese</button>
@@ -3016,6 +3141,36 @@ addEventListener('error',function(event){
           </select>
         </label>
       </div>
+      <div class="settings-row" id="scientistRow" hidden>
+        <label class="settings-toggle-row" for="scientistVoices">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Scientist voices</span>
+            <span class="settings-help" id="scientistHelp"></span>
+          </span>
+          <span class="settings-switch"><input id="scientistVoices" type="checkbox"></span>
+        </label>
+        <div id="scientistLanguages"></div>
+        <div id="scientistBody" hidden>
+          <div id="scientistFaces" role="group" aria-label="Scientist voices"></div>
+          <div id="scientistNow" hidden>
+            <img id="scientistFace" width="44" height="44" alt="">
+            <div class="scientist-copy">
+              <span class="settings-row-name" id="scientistName"></span>
+              <div class="settings-help" id="scientistUsing"></div>
+            </div>
+            <select class="settings-select" id="scientistGive" title="Give this voice to an agent" aria-label="Give this voice to an agent"></select>
+            <button id="scientistPlay" type="button">
+              <svg class="scientist-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+              <svg class="scientist-wave" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 7v10M13 9v6M17 5v14M21 10v4"/></svg>
+            </button>
+          </div>
+        </div>
+        <span class="settings-help" id="scientistStatus" role="status"></span>
+        <details class="settings-help">
+          <summary>Invented voices. They do not reproduce the real scientists.</summary>
+          <p id="scientistNotice"></p>
+        </details>
+      </div>
     </section>
     <section data-settings-block="orrery" data-settings-label="Orrery" aria-labelledby="orrerySettingsTitle">
       <div class="settings-section-title" id="orrerySettingsTitle">Orrery</div>
@@ -3264,6 +3419,7 @@ addEventListener('error',function(event){
 <script src="prompt_composer.js"></script>
 <script src="model_switch.js"></script>
 <script defer src="voice_ui.js"></script>
+<script defer src="voice_scientists.js"></script>
 <script src="prompt_recipients.js"></script>
 <script src="prompt_attachments.js"></script>
 <script>
@@ -8475,24 +8631,36 @@ function usageCodexReading(prov){
 // Estimated relative included Codex capacity (Plus = 1). Keep this table
 // independent from login identity. Pro 100 allowance doubled on 2026-10-29.
 // Researcher Plus is a provisional Plus-equivalent estimate, not a published cap.
-const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,sci_plus:1});
+// Pro 500 is the figure given at its launch; OpenAI's plan page names no number.
+const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,promax:25,sci_plus:1});
 const CODEX_PLAN_LABELS=Object.freeze({plus:'Plus',prolite:'Pro 100',pro:'Pro 200',promax:'Pro 500',sci_plus:'Researchers Plus'});
 function usageCodexPlan(prov){
   const plan=prov.plan_type;
   const known=Object.hasOwn(CODEX_PLAN_WEIGHTS,plan);
   const label=Object.hasOwn(CODEX_PLAN_LABELS,plan)?CODEX_PLAN_LABELS[plan]:plan||'Plan unknown';
-  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'};
+  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'||plan==='promax'};
+}
+// Weigh like with like: one account's 5h window says nothing about another's
+// week. Several accounts are compared over the longest window for which every
+// one has a value. A single account keeps its limiting window.
+function usageCodexWindows(accounts){
+  const known=accounts.map(p=>usageMainWindows(p).filter(w=>usageHasValue(w)&&Number.isFinite(w.window_seconds)));
+  const spans=accounts.length<2?[]:known[0].map(w=>w.window_seconds).filter(s=>known.every(list=>list.some(w=>w.window_seconds===s)));
+  const span=spans.length?Math.max(...spans):null;
+  return {shared:span!==null,windows:accounts.map((p,i)=>span===null?usageBinding(p):known[i].find(w=>w.window_seconds===span))};
 }
 // Do not shrink the denominator if a quota is missing; never fabricate an
 // absent 5h window or sum different time windows as independent capacity.
 function usageCodexTotal(accounts){
-  const readings=accounts.map(usageCodexReading),plans=accounts.map(usageCodexPlan);
-  const complete=readings.length>0&&readings.every(r=>r.bind);
-  const percent=complete?readings.reduce((sum,r,i)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
-  const previous=complete&&readings.some(r=>r.previous);
-  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '+readings[i].detail);
-  const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
-    +' · estimated plan-weighted average of account limiting windows (Plus = 1)\n'+details.join('\n');
+  const {shared,windows}=usageCodexWindows(accounts),plans=accounts.map(usageCodexPlan);
+  const complete=(shared||accounts.length===1)&&windows.every(Boolean);
+  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const previous=complete&&windows.some((w,i)=>usagePrevious(w,accounts[i].status==='stale'));
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '
+    +(windows[i]?usageWindowTitle(windows[i],p.status==='stale'):usageProviderReason(p,'unavailable')));
+  const title='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
+    :Math.round(percent)+'% left'+(previous?' (includes previous values)':'')
+      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)')+'\n'+details.join('\n');
   return {percent,previous,title};
 }
 function usageCodexHeader(accounts){
@@ -8835,7 +9003,7 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const total=usageCodexTotal(accounts);
+  const total=usageCodexTotal(accounts),counted=new Set(total.percent===null?[]:usageCodexWindows(accounts).windows);
   const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
   if(total.percent!==null){
     sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
@@ -8861,7 +9029,7 @@ function usageCodexGroupRow(accounts){
       if(found)used.get(prov.provider).add(found);
       const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
       const accountLabel=usageCodexAccountLabel(prov.provider);
-      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,counted.has(w),reading.stale);
       row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
       if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
       if(first){row.classList.add('up-bar-period-start');first=false;}bars.appendChild(row);
@@ -8870,7 +9038,7 @@ function usageCodexGroupRow(accounts){
   for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
     if(used.get(prov.provider).has(w))continue;
     const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
-    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,counted.has(w),reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
   }
   body.appendChild(bars);sec.append(dial,body);
   sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
@@ -9528,7 +9696,8 @@ function isBulkSelectablePeer(agent){
 }
 function isBulkPeerExitEligible(agent){
   const raw=agent?.raw||agent;
-  return isBulkSelectablePeer(agent)&&(agent.running??raw.running)===true;
+  return isBulkSelectablePeer(agent)&&agent.lifecycle!=='persistent'&&raw.lifecycle!=='persistent'&&
+    (agent.running??raw.running)===true;
 }
 function paintBulkPeerState(el,agent){
   if(!el)return;
@@ -9599,6 +9768,7 @@ function configureReaderAgentButton(button,name,options){
     if(button.ariaLabel!==label)button.ariaLabel=label;
     button._remoteAgentTarget=remoteAgent;
     button._remoteAgentFallback=options?.fallbackParty||null;
+    button._stoppedMailTarget=null;
     if(!button._remoteAgentClickBound){
       button._remoteAgentClickBound=true;
       button.onclick=event=>{
@@ -9609,39 +9779,64 @@ function configureReaderAgentButton(button,name,options){
     }
     return;
   }
-  if(options?.isRemote===true||options?.party?.isLocal===false||button?.dataset?.peerRemote==='1'){
-    if(button.type!=='button')button.type='button';
-    if(button.classList.contains('reader-agent-link'))button.classList.remove('reader-agent-link');
-    if(!button.disabled)button.disabled=true;
-    button._remoteAgentClickBound=false;
-    if(button.onclick!==null)button.onclick=null;
-    return;
-  }
-  const known=Boolean(name&&(!soloSession||name===soloSession)&&currentAgentNamed(name)&&!agentHasNoTerminal(name));
+  const remote=Boolean(options?.isRemote===true||options?.party?.isLocal===false||button?.dataset?.peerRemote==='1');
+  const present=!remote&&Boolean(name&&currentAgentNamed(name));
+  const known=present&&(!soloSession||name===soloSession)&&!agentHasNoTerminal(name);
   let enabled=false;
   try{enabled=localStorage.getItem('oc-term-conversation-enabled')!=='0';}catch(_){}
   if(button.type!=='button')button.type='button';
+  if(known&&enabled){
+    if(!button.classList.contains('reader-agent-link'))button.classList.add('reader-agent-link');
+    if(button.disabled)button.disabled=false;
+    if(button.dataset.agentName!==name)button.dataset.agentName=name;
+    const label=options?.formatLabel?.(false)??('Open '+name+' Reader');
+    const nextTitle=[label,button.dataset.delivery].filter(Boolean).join(' · ');
+    if(button.title!==nextTitle)button.title=nextTitle;
+    if(button.ariaLabel!==label)button.ariaLabel=label;
+    button._remoteAgentTarget=null;
+    button._remoteAgentFallback=null;
+    button._stoppedMailTarget=null;
+    if(button._remoteAgentClickBound||!button.onclick){
+      button._remoteAgentClickBound=false;
+      button.onclick=event=>{
+        event.stopPropagation();
+        const target=button.dataset.agentName;
+        selectAgent(target);
+        if(activeSession()===target)conversationView.open(target);
+        else jumpToSessionTarget(target,{reader:true});
+      };
+    }
+    return;
+  }
+  const targetName=typeof name==='string'?name.trim():'';
+  const mailFallback=!soloSession&&Boolean(targetName)&&!targetName.startsWith('recorded ');
+  button._remoteAgentClickBound=false;
+  button._remoteAgentTarget=null;
+  button._remoteAgentFallback=null;
+  if(!mailFallback){
+    if(button.classList.contains('reader-agent-link'))button.classList.remove('reader-agent-link');
+    if(!button.disabled)button.disabled=true;
+    button._stoppedMailTarget=null;
+    if(button.onclick!==null)button.onclick=null;
+    return;
+  }
   if(!button.classList.contains('reader-agent-link'))button.classList.add('reader-agent-link');
-  const nextDisabled=!known||!enabled;
-  if(button.disabled!==nextDisabled)button.disabled=nextDisabled;
-  if(button.dataset.agentName!==name)button.dataset.agentName=name;
-  const customLabel=options?.formatLabel?.(nextDisabled);
-  const label=customLabel??(nextDisabled?name:'Open '+name+' Reader');
+  if(button.disabled)button.disabled=false;
+  if(button.dataset.agentName!==targetName)button.dataset.agentName=targetName;
+  const host=targetName.split('@')[1]||options?.party?.machineId;
+  const machine=host&&findMachineInSnapshot(currentPeerSnapshotForPortrait(),host);
+  const unknown=(remote||host)&&(!machine||remoteMachineRecordFor(null,machine).offline);
+  const label=targetName+(present||unknown?' · Open Mail':' · Not running · Open Mail');
   const nextTitle=[label,button.dataset.delivery].filter(Boolean).join(' · ');
   if(button.title!==nextTitle)button.title=nextTitle;
-  if(nextDisabled&&customLabel==null){
-    if(button.hasAttribute('aria-label'))button.removeAttribute('aria-label');
-  }else if(button.ariaLabel!==label)button.ariaLabel=label;
-  if(button._remoteAgentClickBound||!button.onclick){
-    button._remoteAgentClickBound=false;
-    button.onclick=event=>{
-      event.stopPropagation();
-      const target=button.dataset.agentName;
-      selectAgent(target);
-      if(activeSession()===target)conversationView.open(target);
-      else jumpToSessionTarget(target,{reader:true});
-    };
-  }
+  if(button.ariaLabel!==label)button.ariaLabel=label;
+  button._stoppedMailTarget=targetName;
+  button.onclick=event=>{
+    event.stopPropagation();
+    const target=button._stoppedMailTarget;
+    if(!target)return;
+    document.dispatchEvent(new CustomEvent('oc:filter-agent',{detail:{agent:target,openMail:true}}));
+  };
 }
 function paintSplitRoles(agents){
   agents.forEach(agent=>{
@@ -9707,7 +9902,7 @@ function showBulkTargets(locals,peers){
   const rows=locals.map(a=>[a.name,a.name,a.lifecycle==='persistent']);
   for(const [key,peer] of peers){
     const a=peer.raw||peer;
-    rows.push([key,a.name+'@'+(a.machine_slug||a.machine_name||a.machine_id||'remote')]);
+    rows.push([key,a.name+'@'+(a.machine_slug||a.machine_name||a.machine_id||'remote'),a.lifecycle==='persistent'||peer.lifecycle==='persistent']);
   }
   const next=JSON.stringify([rows,bulkActionArmed,bulkActionBusy,OrreryDemo.on]);
   if(next===targetKey)return;
@@ -10113,15 +10308,15 @@ function postPeerSession(machine,body){
    view first (can_exit), then exit with that ticket. The relay never receives
    a bare kill; the peer decides whether the session may be exited at all. */
 const peerExitStop=agent=>exitSeen(peerExitNote(remoteTabKeyOf(agent),agent.raw||agent));
+function checkBulkPeer(agent,confirmed){
+  if(!confirmed)return;
+  // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
+  const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
+  if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
+    throw new Error(BULK_EXIT_TARGET_CHANGED);
+}
 async function exitPeerAgent(agent,confirmed){
-  function checkTarget(){
-    if(!confirmed)return;
-    // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
-    const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
-    if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
-      throw new Error(BULK_EXIT_TARGET_CHANGED);
-  }
-  checkTarget();
+  checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const session=await acquireRemoteTerminalSession(tab);
@@ -10130,7 +10325,7 @@ async function exitPeerAgent(agent,confirmed){
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Exit is unavailable for this agent');
-  checkTarget();
+  checkBulkPeer(agent,confirmed);
   // An older computer says nothing about the end of the turn, and is asked as before.
   const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
@@ -10149,7 +10344,8 @@ async function exitPeerAgent(agent,confirmed){
   return {...tab,interrupted:result.interrupted};
 }
 /* Remote reboot is the same two steps as local reboot: stop, then resume. */
-async function rebootPeerAgent(agent){
+async function rebootPeerAgent(agent,confirmed){
+  checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const session=await acquireRemoteTerminalSession(tab);
@@ -10158,6 +10354,7 @@ async function rebootPeerAgent(agent){
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Reboot is unavailable for this agent');
+  checkBulkPeer(agent,confirmed);
   const stopped=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket});
   if(stopped.ok!==true||stopped.stopped!==true)
     throw new Error(stopped.error||'The peer did not confirm the stop');
@@ -10242,7 +10439,7 @@ async function runBulkReboot(){
   if(bulkActionBusy||permissionChangeBusy)return;
   const locals=bulkLocalTargets('reboot');
   const remote=[...bulkSelectedPeers].filter(([,a])=>isBulkPeerExitEligible(a));
-  const peers=remote.map(([,a])=>a);
+  const peers=remote.map(([key,peer])=>({key,peer,original:{...(peer.raw||peer)}}));
   if((!locals.length&&!peers.length)||!confirmBulkAction('reboot',bulkTargetKey(locals,remote)))return;
   const names=new Map(locals.map(a=>[a.name,bulkSessionKey(a)]));
   clearBulkActionArm();bulkActionBusy='reboot';updateRosterBulkUI();
@@ -10274,10 +10471,10 @@ async function runBulkReboot(){
       failures.push(`${name}: ${reason}`);
     }
   }
-  for(const peer of peers){
-    const label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
+  for(const target of peers){
+    const {peer}=target,label=OrreryDemo.mask(peer.name)+'@'+OrreryDemo.mask(peer.machine_slug||peer.machine_name||'remote');
     try{
-      await rebootPeerAgent(peer);
+      await rebootPeerAgent(peer,target);
       accepted+=1;
     }catch(error){
       failures.push(`${label}: ${String(error?.message||error).replace(/\s+/g,' ').trim()}`);
@@ -19100,7 +19297,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             if(!pinsReady())throw Error('Recipient changed or a question needs an answer. Draft kept.');
           });
           try{
-            desktopPlan={mode:'inline',inline:await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
+            desktopPlan={mode:'inline',...await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
               cropPreviews,null,body=>{pinDisplay=body;})};
           }catch(error){problem=error.message;continue;}
         }
@@ -19109,7 +19306,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
            !regionValid()||!await pdfRegionPreflight(regionValid)||!regionValid())){
           problem='The PDF version or original terminal could not be verified. Draft kept.';continue;
         }
-        let cropPaths=[],cropQuotes=null;
+        let cropPaths=[],cropQuotes=null,inkTicket=desktopPlan?.inkTicket;
         if(imageRegionPreflight){
           if(!options.fromDocumentNoteButton||records.length!==1||steerTarget||!regionValid()){
             problem='The image version changed or the original terminal could not be verified. Draft kept.';continue;
@@ -19121,7 +19318,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(!prepared||prepared.error||!regionValid()){
             problem=prepared?.error||'Could not prepare the image crop. Draft kept.';continue;
           }
-          cropPaths=prepared.attachments;
+          cropPaths=prepared.attachments;inkTicket=prepared.inkTicket;
           cropQuotes=prepared.quotes;
         }
         let paths=[],notePaths=[],resolvedNoteMap=null;
@@ -19221,6 +19418,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             });
           }catch(error){
             logUnroutedPrompt(record.name,'attachment-failed');
+            if(options.sticker&&error.code==='attachment_source_unreadable')reason=error.code;
             problem=error.message||'Attachment unavailable';
             continue;
           }
@@ -19292,7 +19490,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(manageDraft&&records.length===1&&clearDeliveredDraft(record.name,draft,ownsDraft))return;
           if(attempt.settle)attempt.settle(record.name);else attempt.accepted.add(record.name);
         };
-        const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text};
+        const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text,inkTicket};
         const native=NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program);
         if(!options.converse&&!steerTarget&&records.length===1&&native&&currentAgentNamed(target.session)?.act_state==='work'){
           if(nativeQueueText(text))message.mode='queue';
@@ -19318,6 +19516,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           }
         }
         status=reply.status;reason=reply.reason;detail=reply.detail;
+        if(status==='accepted'&&inkTicket)window.dispatchEvent(new CustomEvent('ink-taken',{detail:inkTicket}));
         if(status==='accepted'&&imageRegionPreflight)imageRegionPreflight.markSent?.();
         if(status==='accepted'&&message.mode==='queue')queueAction=async mode=>{
           if(socket!==target.socket||!sameSteerTarget(target,captureComposerTarget(target.paneId)))return 'refused';
@@ -19508,6 +19707,8 @@ async function sendStickerReply({session:name,pin,text,question,files,onStickerA
   if(result?.status==='unknown'&&result.reason==='screen-changed-before-key')
     return {status:'screen-changed-before-key'};
   if(approval)return {status:'approval'};
+  if(result?.status==='refused'&&result.reason==='attachment_source_unreadable')
+    return {status:'refused',reason:result.problem};
   return {status:result?.status||'unknown'};
 }
 function validStickerFiles(files){
@@ -20917,7 +21118,7 @@ async function pinMessage(reader,quote,summary,entries,current,upload,cropPrevie
   if(pdf&&!await pdf(current,{peerVerify:tab?(body,signal)=>peerPdfData(tab,body,signal):null}))
     throw Error('PDF changed or unavailable. Reopen it and check the notes.');
   check();
-  return text;
+  return tab?text:{inline:text,inkTicket:crops?.inkTicket};
 }
 const peerPinRetry='Not sent. Check the original agent and try again. Draft kept.';
 async function sendPeerPins(tab,reader,quote,summary,entries,valid){
@@ -22202,6 +22403,36 @@ const conversationView=(()=>{
         return out;
       };
       const remoteSource={
+        peerHtmlReader(ref){
+          const tab=activeRemoteSourceTab();
+          const update='Update ORRERY on the other PC to preview HTML.';
+          if(!tab||tab.record||!ref.remote||ref.path||!/^[a-f0-9]{32}$/.test(ref.id))
+            throw Error('Open the HTML file from its conversation chip.');
+          const query=new URLSearchParams({name:tab.name,ref:ref.id,html:'1'});
+          const url=relayFor(tab.machine)+'/view/conversation/preview?'+query;
+          const current=()=>{
+            if(activeRemoteSourceTab()!==tab)throw new DOMException('Conversation changed','AbortError');
+          };
+          return async (signal,edit,image)=>{
+            current();
+            if(edit||image)throw Error('Remote HTML is read-only.');
+            const response=await fetch(url,{cache:'no-store',signal});
+            const bytes=await response.arrayBuffer();
+            current();
+            if(bytes.byteLength>16*1024*1024)throw Error('HTML preview is too large.');
+            let data;
+            try{data=JSON.parse(new TextDecoder().decode(bytes));}
+            catch{throw Error('HTML preview unavailable.');}
+            if(data?.error==='invalid_preview_query'||data?.error==='html_update_required'||data?.kind==='text')
+              throw Error(update);
+            if(!response.ok||data?.ok!==true||data.kind!=='html'||typeof data.text!=='string'||
+               typeof data.document_path!=='string'||!data.document_path||/[\x00-\x1f]/.test(data.document_path))
+              throw Error(OrreryConversationSource.MESSAGES[data?.error]||'HTML preview unavailable.');
+            if(new TextEncoder().encode(data.text).length>8*1024*1024)throw Error('HTML preview is too large.');
+            return {text:data.text,document_path:data.document_path};
+          };
+        },
+        meshPeer:()=>activeRemoteSourceTab()?.key,
         async read(agentKey,{before=null,after=null,signal,wait=0,reader=null,limit=null}={}){
           const tab=remoteTabs.get(agentKey)||remoteRecords.get(agentKey);
           if(!tab)return baseSource.read(agentKey,{before,after,signal,wait,reader,limit});

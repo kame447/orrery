@@ -259,7 +259,7 @@ PHONE_VOICE = """
     constructor(url,...rest){
       if(!url.includes('/view/voice/ws'))return new Socket(url,...rest);
       socket={readyState:1,bufferedAmount:0,close(){socket.readyState=3},send(message){
-        if(message==='tts:on')say({tts:'ready'});
+        if(message==='tts:on')say({tts:'ready',scientists:[]});
         else if(message==='tts:next')say({tts:'end',generation:capture.generation});
         else if(String(message).startsWith('tts:say:')){const data=new ArrayBuffer(8);new DataView(data).setUint32(0,capture.generation);
           setTimeout(()=>socket.onmessage?.({data}),120)}
@@ -375,6 +375,8 @@ def film_computer(cdp, url, story):
         film = Film(page)
         film.click("#voiceStart")
         film.until("voiceStatus.textContent==='Listening'")
+        film.click("#voiceLanguage")
+        film.until("!voiceDetails.hidden")
         film.click("#voiceTalk")
         film.until("voiceDock.hasAttribute('data-converse')")
         film.move((640, 200), .1)

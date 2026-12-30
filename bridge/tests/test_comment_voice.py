@@ -99,8 +99,8 @@ def test_voice_ui_fixed_destination_blocking_and_late_words_notice():
     for (const id of [
       'voiceDock','voiceStart','voiceClose','voiceStatus','voiceState','voiceCaption','voiceDetail','voiceWave','voiceAuto','voicePlay',
       'voiceSetup','voiceOptions','voiceDetails','voiceProfile','voiceInfo','voiceDict','voiceTalk',
-      'voiceFold','voiceCancel','voiceProceed','voicePicker','voiceLang',
-      'voiceCpu','voiceModel','voiceModelRow','voiceLangRow','voiceFollow','voiceFollowRow',
+      'voiceFold','voiceCancel','voiceProceed','voicePicker','voiceNow','voiceNext','voiceLang',
+      'voiceSounds','voiceCpu','voiceModel','voiceModelRow','voiceLangRow','voiceFollow','voiceFollowRow',
       'promptInput','promptFiles',
     ]) makeEl(id, id === 'voiceWave' ? 'canvas' : id === 'promptInput' ? 'textarea' : 'button');
     elements.get('voiceDock').closest = () => null;

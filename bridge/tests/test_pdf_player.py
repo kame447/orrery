@@ -159,12 +159,14 @@ def test_pdfkit_line_reply_overflow_keeps_reading_later_pages(pdf_edit):
     assert js("voice.said") == ['Page 1', 'Page 2', 'Page 3']
 
 
-def test_resume_and_network_loss(pdf_edit):
+def test_voice_change_resume_and_network_loss(pdf_edit):
     js, wait, client, *_ = pdf_edit
     voiced(js, wait)
     js("""(()=>{
       const prior=fetch;window.fetch=async(url,opt)=>{
         if(voice.down&&String(url).startsWith('/voice/pdf/'))throw TypeError('Failed to fetch');
+        if(url==='/voice/pdf/voices')return Response.json({ja:['Curie'],en:['Curie']});
+        if(url==='/voice/pdf/say')voice.request=JSON.parse(opt.body);
         return prior(url,opt);
       };
     })()""")
@@ -172,6 +174,16 @@ def test_resume_and_network_loss(pdf_edit):
     press(js, client, KEY.format('Next sentence'))
     wait("voice.players[0].state().heard?.from>0")
     offset = js("voice.players[0].state().heard.from")
+    press(js, client, BAR + ".querySelector('.reading-voice')")
+    choice = BAR + ".querySelector('[data-name=Curie]')"
+    wait(f"{choice}?.offsetWidth>0")
+    assert js(f"{BAR}.querySelector('.reading-languages').offsetHeight") == 0
+    js("voice.start=performance.now();voice.audio.addEventListener('playing',()=>voice.ms=performance.now()-voice.start,{once:true})")
+    press(js, client, choice)
+    wait("voice.request.voice==='Curie'&&voice.ms>0&&voice.players[0].state().heard")
+    assert js(f"{BAR}.querySelector('.reading-languages').textContent") == ''
+    print('voice switch ms', js('voice.ms'))
+    assert js('voice.players[0].state().heard.from') == offset
     press(js, client, KEY.format('Close reading'))
     start(js, wait, client)
     wait("voice.players[1]?.state().remaining>=59")
@@ -221,7 +233,7 @@ def test_the_speaker_opens_the_pages_with_one_bar_and_reads_ahead_about_a_minute
     notes = "document.querySelector('.conversation-preview-add-pdf-note')"
     assert js(f"[{PLAY}.getAttribute('aria-pressed'),{notes}.getAttribute('aria-pressed')]") == ['true', 'false']
     assert js(f"[...{BAR}.querySelectorAll(':scope > button:not([hidden])')].map(b=>b.getAttribute('aria-label'))") == \
-        ['Pause', 'More playback controls']
+        ['Reading voice · Default', 'Pause', 'More playback controls']
     assert js(f"[...{BAR}.querySelectorAll('.reading-steps button')].map(b=>b.getAttribute('aria-label'))") == \
         ['Start over', 'Previous sentence', 'Back 10 seconds', 'Forward 10 seconds', 'Next sentence', 'Close reading']
     assert js(PAGE) == 'Page 1 of 3' and js('voice.opens') == [[1]]
@@ -835,6 +847,11 @@ def test_the_sounds_of_both_voices_are_read_one_after_the_other(pdf_edit):
 VOICE_INPUT = 'Paused for voice input. Stop it, then press play.'
 
 
+def voice_picker(js):
+    js("""(()=>{const prior=fetch;window.fetch=(url,opt)=>url==='/voice/pdf/voices'?
+        Promise.resolve(Response.json({ja:['Curie'],en:['Curie']})):prior(url,opt)})()""")
+
+
 def test_peer_disconnect_keeps_sound(pdf_edit):
     js, wait, client, *_ = pdf_edit
     js("""(()=>{
@@ -859,13 +876,14 @@ def test_peer_disconnect_keeps_sound(pdf_edit):
     wait("voice.nexts>=2&&!voice.offline")
 
 
-def test_escape_closes_only_playback_menu(pdf_edit):
+def test_escape_closes_only_voice_menu(pdf_edit):
     js, wait, client, *_ = pdf_edit
     voiced(js, wait)
+    voice_picker(js)
     start(js, wait, client)
-    press(js, client, KEY.format('More playback controls'))
-    wait("!!document.querySelector('.reading-menu:popover-open')")
-    js("document.querySelector('.reading-menu [title=\"Next sentence\"]').focus()")
+    press(js, client, BAR + ".querySelector('.reading-voice')")
+    wait("!!document.querySelector('.reading-menu:popover-open [data-name=Curie]')")
+    js("document.querySelector('.reading-menu [data-name=Curie]').focus()")
     for kind in ('keyDown','keyUp'):
         client.call('Input.dispatchKeyEvent', type=kind, key='Escape', code='Escape', windowsVirtualKeyCode=27)
     wait("!document.querySelector('.reading-menu:popover-open')")
@@ -891,15 +909,40 @@ def test_early_restart_keeps_bookmark(pdf_edit):
     assert js('voice.players[0].state().heard?.from>0')
 
 
-def test_restart_does_not_bypass_pause(pdf_edit):
+@pytest.mark.parametrize("reason", ["talking","output"])
+def test_restart_does_not_bypass_pause(pdf_edit, reason):
     js, wait, client, *_ = pdf_edit
     voiced(js, wait)
+    voice_picker(js)
     start(js, wait, client)
-    press(js, client, KEY.format('Pause'))
-    js("voice.talking=true;voice.starts=0;voice.audio.addEventListener('play',()=>voice.starts++)")
-    press(js, client, KEY.format('Start over'))
-    silent(js, wait, VOICE_INPUT)
-    assert js('voice.starts') == 0
+    if reason == 'talking':
+        press(js, client, KEY.format('Pause'))
+        js("voice.talking=true;voice.starts=0;voice.audio.addEventListener('play',()=>voice.starts++)")
+        press(js, client, KEY.format('Start over'))
+        silent(js, wait, VOICE_INPUT)
+        assert js('voice.starts') == 0
+    else:
+        js("voice.output='2.0'")
+        silent(js, wait, 'Paused because the sound output changed.')
+        press(js, client, BAR + ".querySelector('.reading-voice')")
+        wait("!!document.querySelector('.reading-menu:popover-open [data-name=Curie]')")
+        press(js, client, BAR + ".querySelector('[data-name=Curie]')")
+        wait("voice.players[0].state().clip")
+        assert js("voice.audio.paused&&voice.players[0].state().paused")
+
+
+def test_finished_voice_change_is_silent(pdf_edit):
+    js, wait, client, *_ = pdf_edit
+    js("editPages.splice(1);editPages[0].pages=1;editPages[0].lines.splice(1)")
+    voiced(js, wait)
+    voice_picker(js)
+    start(js, wait, client)
+    js('voice.players[0].step(1)')
+    wait('voice.players[0].state().ended')
+    press(js, client, BAR + ".querySelector('.reading-voice')")
+    wait("!!document.querySelector('.reading-menu:popover-open [data-name=Curie]')")
+    press(js, client, BAR + ".querySelector('[data-name=Curie]')")
+    assert js("voice.audio.paused&&voice.players[0].state().ended")
 
 
 def test_a_conversation_here_pauses_the_reading_until_play_is_pressed(pdf_edit):
@@ -1131,7 +1174,7 @@ def finish_markdown(js, wait, client):
     replay(js, wait, client)
 
 
-@pytest.mark.parametrize('menu', ['.reading-more'])
+@pytest.mark.parametrize('menu', ['.reading-voice', '.reading-more'])
 def test_read_again_full_pdf(pdf_edit, menu):
     js, wait, client, _, _ = pdf_edit
     voiced(js, wait)

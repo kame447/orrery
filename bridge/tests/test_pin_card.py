@@ -1,4 +1,5 @@
 
+import base64
 import pytest
 from page_reload import reload_page
 import json
@@ -529,6 +530,23 @@ def peer_reader(cockpit, kind='image', cold=False):
         }
         if(op==='document-media')return new Response(null,{headers:{'Content-Type':'application/pdf'}});
         if(!path.includes('/peer-relay/'))return prior(input,opts);
+        if(peerKind==='html'&&op==='conversation')return Response.json({ok:true,events:[
+          {id:'page1',kind:'text',role:'assistant',text:'Remote files',files:[
+            {kind:'file',label:'old.html',ref:'b'.repeat(32)},
+            {kind:'file',label:'report.html',format:'html',ref:id}]}]});
+        if(peerKind==='html'&&path.endsWith('/conversation/preview')){
+          if(url.searchParams.get('ref')!==id)return Response.json({ok:false,error:'html_update_required'});
+          window.htmlQuery=url.search;
+          return Response.json({ok:true,kind:'html',document_path:'/remote/report.html',
+            text:"<h1 style='margin:0'>Peer page</h1><script>top.postMessage(document.querySelector('h1').textContent,'*')</script>"});
+        }
+        if(['obj','stl','step'].includes(peerKind)){
+          if(op==='conversation')return Response.json({ok:true,events:[{id:'mesh1',kind:'text',role:'assistant',
+            text:'Remote model',files:[{kind:'file',label:'part.'+peerKind,ref:id}]}]});
+          if(path.endsWith('/conversation/preview')){
+            modelReads.push(url.search);return Response.json(remoteModel);
+          }
+        }
         const label={image:'boat.png',md:'paper.md',pdf:'paper.pdf'}[peerKind];
         if(op==='conversation')return Response.json({ok:true,events:[{id:'img1',kind:'text',role:'assistant',
           text:'Remote file',references:[{id,label,...(peerKind==='pdf'?{pdf_location:'1'.repeat(64)}:{}),kind:peerKind==='image'?'image':'file'}]}]});
@@ -563,6 +581,62 @@ def peer_reader(cockpit, kind='image', cold=False):
     return js,wait,client
 
 
+def peer_model(cockpit,fmt):
+    from test_mesh_preview import OBJ, STL
+    js,wait,client=peer_reader(cockpit,fmt)
+    model=dict(ok=True,kind='mesh',format=fmt,data=base64.b64encode(OBJ if fmt=='obj' else STL).decode(),
+               mesh_version='1'*64,document_path='/remote/part.'+fmt,label='part.'+fmt)
+    js('window.modelReads=[];window.remoteModel='+json.dumps(model)+';0')
+    return js,wait,client
+
+
+@pytest.mark.parametrize('fmt',['obj','stl'])
+def test_peer_mesh_comment(cockpit,fmt):
+    js,wait,client=peer_model(cockpit,fmt)
+    if not js("!!document.createElement('canvas').getContext('webgl2')"):
+        pytest.skip('WebGL 2 unavailable in this browser')
+    peer_click(js,client,'.conversation-file')
+    wait("!!document.querySelector('.conversation-preview-add-mesh-note')")
+    assert js('modelReads')==['?name=Remote&ref='+'a'*32]
+    assert js("!document.querySelector('.conversation-reveal,.conversation-file-pin-action')")
+    js.press('.conversation-preview-add-mesh-note')
+    js.press('.mesh-more')
+    js.press('[aria-label="View from +Z"]')
+    wait("document.querySelector('.mesh-views').inert")
+    x,y=js("""(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const b=document.querySelector('.conversation-preview-content canvas').getBoundingClientRect();
+      return [b.left+b.width/2-.11*Math.min(b.width,b.height),b.top+b.height/2]})()""")
+    _drag(client,x,y,x,y)
+    wait("document.activeElement===document.querySelector('.conversation-pdf-region-editor textarea')")
+    client.call('Input.insertText',text='Round here')
+    js.press('.conversation-pdf-region-add')
+    wait("document.querySelectorAll('.mesh-pin').length===1")
+    peer_click(js,client,'.conversation-preview-close')
+    js.press('.pin-card .pin-number')
+    wait("document.querySelectorAll('.mesh-pin').length===1")
+    js.press('#promptSend')
+    wait("commits===1&&!pinDeck.reader.hasReference")
+    assert js("sent.length===1&&sent[0].includes('Round here')")
+    js("setActive('%901')")
+    wait("activeSession()==='ReviewFixture'&&!document.querySelector('.conversation-preview-content canvas')")
+
+
+@pytest.mark.parametrize('fmt,change,message',[
+    ('step','0','Export as STL'),
+    ('obj','delete remoteModel.data','Update ORRERY'),
+    ('obj',"remoteModel.format='stl'",'Invalid 3D'),
+    ('stl',"remoteModel.mesh_version='bad'",'Invalid 3D'),
+    ('stl',"remoteModel.data='AAAA'.repeat(1398102)",'4 MiB'),
+])
+def test_peer_mesh_rejected(cockpit,fmt,change,message):
+    js,wait,client=peer_model(cockpit,fmt)
+    js(change+';0')
+    peer_click(js,client,'.conversation-file')
+    wait(f"document.querySelector('.conversation-preview-content')?.textContent.includes('{message}')")
+    assert js("!document.querySelector('.conversation-preview-content canvas')&&commits===0")
+    assert js("modelReads.length")==int(fmt!='step')
+
+
 def peer_click(js,client,selector):
     x,y=js(f"""(()=>{{const b=document.querySelector('.conversation-panel:not([hidden]) '+{json.dumps(selector)});
       b.scrollIntoView({{block:'nearest',behavior:'instant'}});const r=b.getBoundingClientRect();
@@ -582,6 +656,66 @@ def test_peer_open_while_refreshing(cockpit,kind):
     wait(f"!!document.querySelector('.conversation-panel:not([hidden]) {selector}')")
     assert js(f"!document.querySelector('.conversation-panel:not([hidden]) {selector}').disabled&&canAddDocumentNotes()")
 
+
+
+def test_peer_html_switch_while_loading(cockpit):
+    js,wait,client=peer_reader(cockpit,'html')
+    js("""(()=>{
+      const original=window.fetch;
+      window.fetch=async(url,opts)=>{
+        const reply=await original(url,opts);
+        if(String(url).includes('&html=1'))await new Promise(done=>window.releaseHtml=done);
+        return reply;
+      };
+      window.addEventListener('message',e=>{if(e.data==='Peer page')window.stalePage=true});
+    })()""")
+    peer_click(js,client,'.conversation-file[data-ref-id^="a"]')
+    wait("!!window.releaseHtml")
+    js("setActive('%901')")
+    wait("activeSession()==='ReviewFixture'")
+    js("releaseHtml();new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
+    assert js("""!window.stalePage&&!document.querySelector('iframe[title="HTML preview"]')""")
+
+
+@pytest.mark.parametrize('reopen', [False, True], ids=['direct', 'reopen'])
+def test_peer_html(cockpit, reopen):
+    js,wait,client=peer_reader(cockpit,'html')
+    js("window.addEventListener('message',e=>{if(e.data==='Peer page')window.pageOrigin=e.origin})")
+    peer_click(js,client,'.conversation-file[data-ref-id^="b"]')
+    wait("document.querySelector('.conversation-preview-content')?.textContent==='Update ORRERY on the other PC to preview HTML.'")
+    peer_click(js,client,'.conversation-preview-close')
+    page='.conversation-file[data-ref-id^="a"]'
+    peer_click(js,client,page)
+    wait("window.pageOrigin==='null'")
+    assert js("htmlQuery") == '?name=Remote&ref='+'a'*32+'&html=1'
+    frame="""document.querySelector('iframe[title="HTML preview"]')"""
+    assert js(frame+".contentDocument.querySelector('iframe').getAttribute('sandbox')")=='allow-scripts'
+    actions=js("[...document.querySelectorAll('.conversation-preview-head button')].map(b=>b.title)")
+    assert not {'Open in browser','Save text','Pin file to this conversation'} & set(actions)
+    wait("""!!document.querySelector('.conversation-preview [aria-label="Select area"]')""")
+    peer_click(js,client,'.conversation-preview [aria-label="Add notes"]')
+    js("new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
+    x,y=js("(()=>{const r="+frame+".getBoundingClientRect();return [r.x+24,r.y+22]})()")
+    for kind,held in [('mousePressed',1),('mouseReleased',0)]:
+        client.call('Input.dispatchMouseEvent',type=kind,x=x,y=y,clickCount=2,button='left',buttons=held)
+    wait("document.querySelector('.conversation-pdf-region-editor:not([hidden]) textarea')===document.activeElement")
+    assert js("""document.querySelector('[title="Edit text"]')===null""")
+    client.call('Input.insertText',text='Revise this heading')
+    peer_click(js,client,'[aria-label="Add quote"]')
+    if reopen:
+        peer_click(js,client,'.conversation-preview-close')
+        wait("!"+frame)
+        js("window.pageOrigin=null;window.htmlQuery=null")
+        js.press('.pin-card .pin-number')
+        wait("window.pageOrigin==='null'")
+        assert js("htmlQuery") == '?name=Remote&ref='+'a'*32+'&html=1'
+    js.press('#promptSend')
+    wait("commits===1&&!pinDeck.reader.hasReference")
+    assert js("sent[0].includes('Revise this heading')&&sent[0].includes('/remote/report.html')")
+    peer_click(js,client,page)
+    wait(frame+"!==null")
+    js("setActive('%901')")
+    wait("activeSession()==='ReviewFixture'&&!"+frame)
 
 
 def peer_draw(cockpit):
@@ -732,7 +866,7 @@ def test_peer_failed_poll_keeps_dictation_and_file(cockpit):
 def test_one_composer(staged,mode):
     js,wait,client=staged
     js("note()")
-    assert not js("document.querySelector('.pin-card .has-comment-tools,.pin-send')!==null")
+    assert not js("document.querySelector('.pin-send')!==null")
     if mode=='work':
         js("currentAgents[0].act_state='work';promptCard.refresh()")
     if mode in ('words','photo','refusal'):
@@ -1055,6 +1189,24 @@ def test_review_no_copy(staged,mode):
     client.call('Input.insertText',text='/compact' if mode=='command' else 'Yes')
     js("new Promise(r=>setTimeout(r,350))")
     assert js("readDraft().then(d=>d.notes.length===1&&!('summary' in d)&&!('attachments' in d))")
+
+
+def test_note_buttons_while_another_note_is_edited(staged):
+    js,wait,_=staged
+    js("""note();note('Second');
+      const field=document.querySelector('.pin-line:last-child input[type=file]'),data=new DataTransfer();
+      data.items.add(new File(['text'],'own.txt',{type:'text/plain'}));
+      field.files=data.files;field.dispatchEvent(new Event('change',{bubbles:true}))""")
+    wait("pinDeck.reader.notes[1].attachments?.length===1")
+    js.press('.pin-text')
+    js.press('.pin-line:last-child .prompt-file-remove')
+    assert js("pinDeck.reader.notes[1].attachments.length")==0
+    js("document.querySelector('.pin-text').focus()")
+    js.press('.pin-line:last-child .pin-number')
+    assert js("document.activeElement.value")=='Second'
+    js("document.querySelector('.pin-text').focus()")
+    js.press('.pin-line:last-child .pin-remove')
+    assert js("pinDeck.reader.notes.map(note=>note.comment)")==['Review']
 
 
 def test_review_last_pin_plain_text(staged):

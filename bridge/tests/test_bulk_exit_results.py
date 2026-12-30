@@ -184,6 +184,34 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
         changed, 'Waiting for your answer. Exit again to decline it and close', changed]
 
 
+def test_bulk_reboot_leaves_a_peer_that_became_persistent_while_waiting(roster):
+    js, wait, _ = roster
+    js("""
+      window.peers=['CopperFixture','IndigoFixture','OpalFixture'].map((name,i)=>({
+        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,act_state:'wait'}));
+      peerRosterAgent=key=>peers.find(p=>p.party_key===key);
+      for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
+      window.orders=[];
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      postPeerSession=async(machine,body)=>{
+        orders.push([body.action,body.name]);
+        if(body.action==='exit')return {ok:true,stopped:true};
+        if(body.action==='resume')return {ok:true,result:'resumed'};
+        if(body.resume)return {can_resume:true,ticket:'r'};
+        // One changes before its turn, the other while its ticket is on the way.
+        const i=body.name==='CopperFixture'?1:2;peers[i]={...peers[i],lifecycle:'persistent'};
+        return {can_exit:true,ticket:'t'};
+      };
+      updateRosterBulkUI();rosterBulkReboot.click();rosterBulkReboot.click();
+    """)
+    wait("!bulkActionBusy")
+    assert js("orders") == [['view', 'CopperFixture'], ['exit', None], ['view', 'CopperFixture'], ['resume', None],
+                            ['view', 'OpalFixture']]
+    changed = 'node-a: The selected session changed. Choose it again.'
+    assert js("toastEl.innerText.split('\\n')") == [
+        'Reboot · 1 succeeded · 2 failed', 'IndigoFixture@' + changed, 'OpalFixture@' + changed]
+
+
 def test_open_after_compaction_and_first_mail_binding(roster):
     js, wait, state = roster
     state['failures'][('/api/exit', 'CopperFixture')] = 'Draft still open'

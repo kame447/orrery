@@ -1,4 +1,4 @@
-"""Dictation takes Enter only in the editor, and its draft stays with the agent it was said to."""
+"""Enter sends dictated text wherever the focus was, and stays with whatever the person used last."""
 from pathlib import Path
 import sys
 
@@ -61,15 +61,12 @@ def dictate(cockpit, monkeypatch, program="codex", text="Run the tests"):
 
 
 @pytest.mark.parametrize("program", ["claude", "codex", "dsh", "hermes", "antigravity"])
-def test_enter_sends_dictated_text_in_the_editor_and_not_in_the_terminal(cockpit, monkeypatch, program):
+def test_enter_in_the_terminal_sends_dictated_text(cockpit, monkeypatch, program):
     js, wait, client, say = dictate(cockpit, monkeypatch, program)
     js(TERMINAL + ".focus()")
     say()
     # The text alone does not move the focus.
     assert js(f"document.activeElement==={TERMINAL}")
-    press(client)
-    assert js("[sent,keys,promptInput.value]") == [[], ["\r"], "Run the tests"]
-    js("keys.length=0;promptInput.focus()")
     press(client)
     assert js("[sent,keys]") == [["Run the tests"], []]
     # A second Enter must not reach the terminal by accident.
@@ -77,8 +74,9 @@ def test_enter_sends_dictated_text_in_the_editor_and_not_in_the_terminal(cockpit
     assert js("[keys,document.activeElement===promptInput]") == [[], True]
 
 
-@pytest.mark.parametrize("focus", ["voiceClose", "reader"])
-def test_enter_elsewhere_does_not_send_dictated_text(cockpit, monkeypatch, focus):
+# The microphone stays in the footer while the Dictation mode key lives in the closed picker.
+@pytest.mark.parametrize("focus", ["voiceClose", ROW, "document.body", "reader"])
+def test_enter_elsewhere_sends_dictated_text(cockpit, monkeypatch, focus):
     js, wait, client, say = dictate(cockpit, monkeypatch)
     if focus == "reader":
         js("conversationView.open()")
@@ -86,11 +84,11 @@ def test_enter_elsewhere_does_not_send_dictated_text(cockpit, monkeypatch, focus
         js("""(()=>{const panel=document.querySelector('.conversation-panel');
           window.spot=panel.querySelector('[tabindex],button,a')??panel;spot.focus()})()""")
         focus = "spot"
-    js(focus + ".focus()")
+    js("document.activeElement.blur()" if focus == "document.body" else focus + ".focus()")
     assert js("document.activeElement===" + focus)
     say()
     press(client)
-    assert js("[sent,promptInput.value]") == [[], "Run the tests"]
+    assert js("sent") == ["Run the tests"]
 
 
 def test_enter_stays_with_another_field(cockpit, monkeypatch):
@@ -116,11 +114,8 @@ def test_enter_stays_with_a_terminal_used_after_the_text(cockpit, monkeypatch, a
     js("keys.length=0;" + TERMINAL + ".focus()")
     press(client)
     assert js("[sent,keys]") == [[], ["\r"]]
-    # More speech does not take Enter from the terminal either.
+    # More speech is the last act again.
     say("and the docs")
-    press(client)
-    assert js("[sent,keys]") == [[], ["\r", "\r"]]
-    js("promptInput.focus()")
     press(client)
     assert js("sent.length") == 1
 
@@ -144,7 +139,6 @@ def test_enter_is_unchanged_without_dictated_text(cockpit, monkeypatch):
     assert js("[sent,keys]") == [[], ["\r", "\r"]]
     js("promptInput.value=''")
     say()
-    js("promptInput.focus()")
     press(client)
     assert js("[sent.length,document.activeElement===promptInput]") == [1, True]
     press(client, "x")
@@ -157,9 +151,8 @@ def test_a_conversion_and_a_held_enter_do_not_send(cockpit, monkeypatch):
     js, wait, client, say = dictate(cockpit, monkeypatch)
     js("voiceClose.focus()")
     say()
-    js("""for(const [target,more] of [[document.body,{isComposing:true}],[document.body,{keyCode:229}],[document.body,{repeat:true}],
-        [promptInput,{isComposing:true}],[promptInput,{keyCode:229}]])
-      target.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...more}))""")
+    js("""for(const more of [{isComposing:true},{keyCode:229},{repeat:true}])
+      document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...more}))""")
     assert js("sent") == []
 
 
@@ -183,13 +176,13 @@ def finish(js):
     js("try{emit({generation:window.generation??0,finished:true})}catch(error){if(error!=='recorded')throw error}")
 
 
-def test_enter_in_the_editor_waits_for_the_words(cockpit, monkeypatch):
+def test_enter_in_the_terminal_waits_for_the_words(cockpit, monkeypatch):
     js, wait, client, say = dictate(cockpit, monkeypatch)
-    js("promptInput.focus()")
+    js(TERMINAL + ".focus()")
     speak(js)
     press(client)
     assert js("[sent,keys,voiceStatus.textContent]") == [[], [], "Finishing"]
-    # A second Enter does not send twice.
+    # Neither does a second Enter reach the terminal or send twice.
     press(client)
     say()
     finish(js)
@@ -200,30 +193,14 @@ def test_enter_in_the_editor_waits_for_the_words(cockpit, monkeypatch):
     assert js("[sent.length,keys]") == [1, ["\r"]]
 
 
-def test_enter_in_the_editor_without_words_sends_the_typed_text(cockpit, monkeypatch):
+def test_enter_without_words_says_so_and_keeps_the_draft(cockpit, monkeypatch):
     js, wait, client, say = dictate(cockpit, monkeypatch)
-    js("promptInput.value='typed';promptInput.focus()")
+    js("window.toasts=[];const shown=showToast;showToast=(text,...more)=>{toasts.push(text);shown(text,...more)};"
+       "promptInput.value='typed';" + TERMINAL + ".focus()")
     speak(js)
     press(client)
-    assert js("[sent,voiceStatus.textContent]") == [[], "Finishing"]
     finish(js)
-    assert js("[sent,keys]") == [["typed"], []]
-
-
-@pytest.mark.parametrize("pending", [False, True])
-@pytest.mark.parametrize("focus", ["terminal", "row", "page"])
-def test_enter_outside_the_editor_does_not_send_dictated_text(cockpit, monkeypatch, focus, pending):
-    js, wait, client, say = dictate(cockpit, monkeypatch)
-    js({"terminal": TERMINAL + ".focus()", "row": ROW + ".focus()", "page": "document.activeElement.blur()"}[focus])
-    if pending:
-        speak(js)
-    else:
-        say()
-    press(client)
-    assert js("[sent,keys,voiceStatus.textContent]") == [[], ["\r"] if focus == "terminal" else [], "Listening"]
-    if pending:
-        say()
-    assert js("promptInput.value") == "Run the tests"
+    assert js("[sent,keys,promptInput.value,toasts]") == [[], [], "typed", ["Not sent · No words heard"]]
 
 
 @pytest.mark.parametrize("act", ["click", "type", "enter"])
@@ -253,13 +230,12 @@ def test_silence_a_short_noise_and_old_speech_leave_enter_alone(cockpit, monkeyp
     assert js("[sent,keys]") == [[], ["\r"]]
 
 
-def test_speech_after_a_pause_makes_enter_in_the_editor_wait(cockpit, monkeypatch):
+def test_speech_after_a_pause_takes_enter_again(cockpit, monkeypatch):
     js, wait, client, say = dictate(cockpit, monkeypatch)
     js(TERMINAL + ".focus()")
     press(client, "ArrowDown")
     js("keys.length=0;const now=performance.now.bind(performance);performance.now=()=>now()+1500")
     speak(js)
-    js("promptInput.focus()")
     press(client)
     assert js("[keys,voiceStatus.textContent]") == [[], "Finishing"]
 
@@ -347,7 +323,7 @@ def test_explicit_editor_intent_after_dictation(cockpit, monkeypatch, intent):
     js, wait, client, say = dictate(cockpit, monkeypatch)
     say()
     if intent == "reconnect":
-        js("captureComposerTarget=()=>({session:'Example',incarnation:'new'});promptInput.focus()")
+        js("captureComposerTarget=()=>({session:'Example',incarnation:'new'});document.activeElement.blur()")
     else:
         js("openFixtureAgent('Other');finishAgentAttach('Other',2)")
         wait("activeSession()==='Other'")
