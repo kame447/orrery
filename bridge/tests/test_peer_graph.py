@@ -1755,6 +1755,9 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
     """Verify the qualified Lineage selection and the Focus peer decoration."""
     cdp, base_url = browser_harness
     cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
+    # This server has no peers. Its 404 would clear the sample below, so the poll gets no answer here.
+    hold = cdp.call("Page.addScriptToEvaluateOnNewDocument", source="""{const get=window.fetch;
+      window.fetch=(url,...rest)=>String(url).endsWith('/telemetry/peer-snapshot')?new Promise(()=>{}):get(url,...rest)}""")
     _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
 
     try:
@@ -1880,6 +1883,7 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
             })()"""
         )
     finally:
+        cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=hold["identifier"])
         cdp.eval("window.OrreryPeerFixture.setEnabled(false); window.OC.setMiniView('network');")
 
     assert res["activeAgentAfterRemoteClick"] == "AmberRemote@amber-host"
