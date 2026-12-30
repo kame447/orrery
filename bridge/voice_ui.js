@@ -247,7 +247,29 @@
     labelPicker();
     for(const button of options.children)button.setAttribute('aria-pressed',String(button.dataset.language===value));
     if(live?.ws?.readyState===WebSocket.OPEN)live.ws.send('language:'+value);
+    hideSounds();
   }
+  function chooseLanguage(value){
+    selectLanguage(value);
+    try{localStorage.setItem(languageKey,language);}catch{}
+  }
+
+  // Written for the person who used the language, so in that language.
+  const SOUNDS={ja:'日本語に聞こえます',en:'Sounds like English'};
+  function hideSounds(){el('Sounds').hidden=el('SoundsSwitch').hidden=true;}
+  // Show it once in a conversation, until the person's next words. Only the
+  // person switches the language.
+  function noteLanguage(session,code){
+    if(!SOUNDS[code]||session.languageNoted||language===code)return;
+    session.languageNoted=true;
+    const button=el('SoundsSwitch');
+    el('SoundsText').textContent=SOUNDS[code];
+    el('SoundsText').lang=button.dataset.language=code;
+    button.textContent=code.toUpperCase();
+    describe(button,code==='ja'?'Japanese':'English');
+    el('Sounds').hidden=button.hidden=false;
+  }
+  el('SoundsSwitch').onclick=()=>chooseLanguage(el('SoundsSwitch').dataset.language);
   selectLanguage(language);
   if(language!=='auto'&&window.OrreryPrefs?.synced?.(languageKey)&&window.OrreryPrefs.rev!==null){
     try{localStorage.setItem(languageKey,language);}catch{}
@@ -265,8 +287,7 @@
   options.onclick=event=>{
     const button=event.target?.closest?.('#voiceOptions button[data-language]');
     if(button){
-      selectLanguage(button.dataset.language);
-      try{localStorage.setItem(languageKey,language);}catch{}
+      chooseLanguage(button.dataset.language);
       setMenu(false,true);
     }
   };
@@ -1150,6 +1171,7 @@
     dropHeld(session,'Voice closed');
     live=null;
     if(refused)showRefusal(true);
+    hideSounds();
     setMenu(false);
     infoButton.hidden=true;
     infoButton.setAttribute('aria-expanded','false');
@@ -1393,6 +1415,7 @@
     if(/^(pause|ポーズ|休んで|yasunde)$/i.test(words)){
       if(!session.paused&&!session.resting){
         session.resting=true;
+        hideSounds();
         session.quietReplies=session.follow?.replies.length??0;
         if(session.follow)session.follow.replies.length=0;
         if(session.speech)interrupt(session);
@@ -2498,6 +2521,8 @@
         if(session.ready&&!session.preparing&&event.generation===session.generation){
           if(session.commentSink&&(event.unheard||event.too_long))session.missedWords=true;
           if(event.text&&session.talk&&callCommand(session,event))return;
+          if(event.text?.trim())hideSounds();
+          if(event.sounds&&!session.resting)noteLanguage(session,event.sounds);
           if(session.follow&&event.hearing!==undefined){
             session.follow.hearing=event.hearing;
             paintFloor(session);
@@ -2512,6 +2537,7 @@
             session.hearing=session.said.find(s=>s.mark===event.hearing);
             if(refused)showRefusal(true);
           }
+          else if(event.unheard)display('Listening','Could not make that out. Please repeat.');
           else if(event.too_long)dropHeld(session,'Too long'),display('Listening','Too long. Please repeat in shorter phrases.');
           else if(event.text&&session.commentSink){
             if(session.commentSink.canAccept())session.commentSink.insert(event.text);

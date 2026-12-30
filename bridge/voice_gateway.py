@@ -111,7 +111,8 @@ class Turn:
     quiet: int = 0
     submitted: bool = False
     result: str | None = None
-    # Sent along with the text: "unheard" says that this speech was dropped.
+    # What a person should learn about this speech: "sounds" names the language
+    # it was in when that is not the chosen one, "unheard" that it was dropped.
     note: dict = field(default_factory=dict)
     # Used only while the client names a recipient for its speech.
     mark: int | None = None
@@ -204,7 +205,7 @@ class Turns:
         self.worker_busy = False
         if event["generation"] == self.generation and self.queue:
             self.queue[0].result = event["text"]
-            keys = ("unheard", "heard_text", "address_names")
+            keys = ("sounds", "unheard", "heard_text", "address_names")
             self.queue[0].note = {key: event[key] for key in keys if key in event}
 
     def advance(self):
