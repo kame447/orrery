@@ -809,10 +809,11 @@ class ApprovalCoordinator:
             fields = [snapshot['identity'], parsed]
         elif parsed and parsed['kind'] == 'permission':
             # The folded screen may not change while another pending call
-            # becomes the one a fresh inspect would use.
-            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'),
+            # becomes the one a fresh inspect would use. The reason is part of
+            # what the person read: a note that comes or goes needs a new look.
+            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'), parsed.get('reason'),
                       parsed['selected'], tuple(c['label'] for c in parsed['choices']),
-                      parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
+                      parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
     async def _capture(self, pane):
