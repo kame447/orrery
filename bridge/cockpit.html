@@ -19100,7 +19100,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             if(!pinsReady())throw Error('Recipient changed or a question needs an answer. Draft kept.');
           });
           try{
-            desktopPlan={mode:'inline',inline:await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
+            desktopPlan={mode:'inline',...await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
               cropPreviews,null,body=>{pinDisplay=body;})};
           }catch(error){problem=error.message;continue;}
         }
@@ -19109,7 +19109,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
            !regionValid()||!await pdfRegionPreflight(regionValid)||!regionValid())){
           problem='The PDF version or original terminal could not be verified. Draft kept.';continue;
         }
-        let cropPaths=[],cropQuotes=null;
+        let cropPaths=[],cropQuotes=null,inkTicket=desktopPlan?.inkTicket;
         if(imageRegionPreflight){
           if(!options.fromDocumentNoteButton||records.length!==1||steerTarget||!regionValid()){
             problem='The image version changed or the original terminal could not be verified. Draft kept.';continue;
@@ -19121,7 +19121,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(!prepared||prepared.error||!regionValid()){
             problem=prepared?.error||'Could not prepare the image crop. Draft kept.';continue;
           }
-          cropPaths=prepared.attachments;
+          cropPaths=prepared.attachments;inkTicket=prepared.inkTicket;
           cropQuotes=prepared.quotes;
         }
         let paths=[],notePaths=[],resolvedNoteMap=null;
@@ -19292,7 +19292,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(manageDraft&&records.length===1&&clearDeliveredDraft(record.name,draft,ownsDraft))return;
           if(attempt.settle)attempt.settle(record.name);else attempt.accepted.add(record.name);
         };
-        const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text};
+        const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text,inkTicket};
         const native=NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program);
         if(!options.converse&&!steerTarget&&records.length===1&&native&&currentAgentNamed(target.session)?.act_state==='work'){
           if(nativeQueueText(text))message.mode='queue';
@@ -19318,6 +19318,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           }
         }
         status=reply.status;reason=reply.reason;detail=reply.detail;
+        if(status==='accepted'&&inkTicket)window.dispatchEvent(new CustomEvent('ink-taken',{detail:inkTicket}));
         if(status==='accepted'&&imageRegionPreflight)imageRegionPreflight.markSent?.();
         if(status==='accepted'&&message.mode==='queue')queueAction=async mode=>{
           if(socket!==target.socket||!sameSteerTarget(target,captureComposerTarget(target.paneId)))return 'refused';
@@ -20917,7 +20918,7 @@ async function pinMessage(reader,quote,summary,entries,current,upload,cropPrevie
   if(pdf&&!await pdf(current,{peerVerify:tab?(body,signal)=>peerPdfData(tab,body,signal):null}))
     throw Error('PDF changed or unavailable. Reopen it and check the notes.');
   check();
-  return text;
+  return tab?text:{inline:text,inkTicket:crops?.inkTicket};
 }
 const peerPinRetry='Not sent. Check the original agent and try again. Draft kept.';
 async function sendPeerPins(tab,reader,quote,summary,entries,valid){
