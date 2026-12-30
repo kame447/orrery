@@ -4,19 +4,31 @@
 
 | Goal | Mode | When your message goes out |
 | --- | --- | --- |
-| Review the text first | Pen · **Dictation** (default) | When you press Enter after editing. Works with multiple or remote recipients. |
-| Ask a question and hear the answer | Phone · **Converse** | After each utterance, without confirmation. Choose one local or remote agent. |
+| Review the text first | **Dictation** (starts with the microphone) | When you press Enter after editing. Works with multiple or remote recipients. |
+| Ask a question and hear the answer | **Converse** (phone icon in the gear menu) | After each utterance, without confirmation. Choose one local or remote agent. |
 
 ## Try a draft first
 
 1. Open cockpit in the desktop app or a browser. Click the **microphone** in the composer. Allow microphone access if your browser or operating system asks.
 2. If a download estimate appears, click **Install & Start**. Allow about 800 MB for CPU-Light (+350 MB with Kanaria for JA), 2.5 GB for MLX or 4 GB for CUDA. This step disappears once recognition is installed.
 3. When the composer shows **Listening**, say “Summarize today’s changes in three points” and pause for about a second. The text appears at the end of your draft. Speak again to add more.
-4. Click **■** in the composer to stop listening. Hovering over it shows **Stop listening**. Your draft and recipients stay in place. Check both and press **Enter** to send, or delete the draft if you were just testing.
+4. Click the **microphone** (the button that says Listening) again to stop listening. Your draft and recipients stay in place. Check both and press **Enter** to send, or delete the draft if you were just testing.
 
 **The button at the far right does not stop voice.** It sends your message. While the agent works and your draft is empty, it turns into a square (■, **Stop agent**) and stops the agent's work.
 
-If recognition picks the wrong language, change **Auto** (automatic detection) in the composer to **JA** (Japanese) or **EN** (English). Changes while speaking apply to the next utterance. The selection is synced with cockpit preferences and also used as the default for phone dictation when no language is specified (**Auto** if unset).
+The other controls are in the **gear** (Voice options), to the left of that button.
+
+![The gear menu in Dictation: pen, phone, speaker and lightning-bolt buttons on top, with JA, EN and Auto below](../images/guides/voice-options.png)
+
+| In the gear menu | What it does |
+| --- | --- |
+| **Pen** / **Phone** | Switches between Dictation and Converse. |
+| **Speaker** | Reads Auto-send replies aloud. |
+| **Lightning bolt with an arrow** | Sends what you say without confirmation (Auto-send). |
+| **ⓘ** | Shows the models in use and where they are stored. |
+| **JA** / **EN** / **Auto** | Chooses the recognition language. |
+
+If recognition picks the wrong language, change **Auto** (automatic detection) in the gear menu to **JA** (Japanese) or **EN** (English). Changes while speaking apply to the next utterance. The selection is synced with cockpit preferences and also used as the default for phone dictation when no language is specified (**Auto** if unset).
 
 When **Auto** is unsure about a reply with under a second of speech, it also tries the language of your last longer utterance in the same voice session and keeps the better fit. If your first utterance is short, there is no earlier language to compare, so it may still pick the wrong one.
 
@@ -60,15 +72,15 @@ Converse folds the empty editor. Click the **keyboard** (Type a message) to type
 
 ### Send automatically without spoken replies in Dictation
 
-Select one running local agent. At **Listening**, click the **lightning bolt with an arrow** (Auto-send). Starting with your next utterance, transcripts go directly to the agent. Replies appear in Reader. Click again to return to drafts. Changing recipients or closing voice also turns Auto-send off.
+Select one running local agent. At **Listening**, click the **lightning bolt with an arrow** (Auto-send) in the **gear** menu. Starting with your next utterance, transcripts go directly to the agent. Replies appear in Reader. While it is on, the lightning bolt sits to the left of the gear. Click it to return to drafts. Changing recipients or closing voice also turns Auto-send off.
 
-Turn on the **speaker** to hear Auto-send replies. The speaker alone leaves drafts unsent. Both controls start off. Converse handles both actions automatically and hides these two controls.
+Turn on the **speaker** in the gear menu to hear Auto-send replies. The speaker alone leaves drafts unsent. Both controls start off. Converse handles both actions automatically and hides these two controls.
 
 ## Interrupt a reply or close voice
 
-On desktop, use the **■** toward the right of the composer, or the **end button** there in Converse (a hung-up phone, or **■** while a reply is playing). Hovering shows **Stop listening**, **Stop voice** or **Interrupt reply**. A button that says **Stop agent** stops the agent's work instead.
+On desktop, use the **microphone** in Dictation, or the **end button** toward the right of the composer in Converse (a hung-up phone, or **■** while a reply is playing). Hovering shows **Stop listening**, **Stop voice** or **Interrupt reply**. A button that says **Stop agent** stops the agent's work instead.
 
-| Status | What clicking ■ or the end button does |
+| What is happening | What clicking the microphone (Dictation) or the end button (Converse) does |
 | --- | --- |
 | Listening | Stops listening and closes voice. |
 | Thinking | Stops waiting and closes voice. It cannot cancel a request already sent. |
@@ -78,7 +90,7 @@ During playback you can also click the waveform or press **Esc** to interrupt. I
 
 To adjust how loudly you need to speak to interrupt a reply, open **Settings → Voice → Interruption sensitivity**. The default is **Standard**. Choose **High** to interrupt with a softer voice or **Low** if playback pauses when you’re silent. Each browser remembers its own setting. Changes during playback take effect on the next audio clip.
 
-To decline installation, click **Cancel**. Once progress appears, click **■** (the **end button** in Converse) to interrupt setup. Click the microphone to try again.
+To decline installation, click **Cancel**. Once progress appears, click the **microphone** (the **end button** in Converse) to interrupt setup. Click the microphone to try again.
 
 ## Use the scientist voices (optional)
 
@@ -111,7 +123,7 @@ Starting Converse or Dictation pauses the PDF. So does a change of the sound out
 For example, you can speak into a laptop and run recognition and speech synthesis on a GPU computer. **Voice machine** selects where speech is processed. You still choose the agent in the composer.
 
 1. Update both cockpits, the local Telemetry dashboard and the other computer’s Peer Mail service to versions supporting voice relay. The existing Peer Mail connection works without extra ports or phone access.
-2. On the other computer, select **Settings → Voice → Voice machine → This machine**. Complete microphone setup and, if needed, speaker setup as above. Close voice and leave cockpit running.
+2. On the other computer, select **Settings → Voice → Voice machine → This machine**. Complete microphone setup and, if needed, speaker setup from the gear menu as above. Close voice and leave cockpit running.
 3. On your computer, open **Settings → Voice → Voice machine** and select the paired computer. Check the installation status of the recognition profile and **Speech** (playback), then click the microphone.
 
 Switching computers ends the current voice session. Each browser remembers its selection. Voice won’t install models remotely or switch back automatically. To process speech locally again, select the default **This machine**.
@@ -132,13 +144,13 @@ Switching computers ends the current voice session. Each browser remembers its s
 | Voice in use in another window | One window per backend can use voice. Close voice in the other window. |
 | Paused / Headset disconnected (Mac) | When wired, Bluetooth or USB headphones go away during Converse, the voice and the microphone stop, so the rest of the reply does not come out of the speakers. The call and its replies are kept. Click this line or **Continue call** to go on from the same place. Plugging headphones in, or changing from one speaker to another, does not stop anything. |
 | Paused (Windows app or browser) | If the browser detects a disconnected audio output, Converse and reply playback pause. Check the output device, then select **Paused** to resume. |
-| Select one active agent / Recipient changed · Dictation | Select one running agent and click the phone icon again. Auto-send requires one local agent. |
+| Select one active agent / Recipient changed · Dictation | Select one running agent and click the phone icon in the gear menu again. Auto-send requires one local agent. |
 | Still waiting · Repeat after reply / Too long | Wait for the reply to finish or repeat in shorter phrases. Utterances reaching about five minutes are discarded. |
 | Check terminal · Not confirmed / Check terminal draft | To avoid duplicates, check the terminal for a sent message before repeating. Send or clear any remaining draft. |
 | Check Reader · Dictation / Use text for this turn | Check Reader history and type the message if it wasn’t sent. Handle approvals on screen. |
 | Restart on CPU | Click this after an MLX or CUDA failure. Install CPU-Light if prompted and repeat once Listening returns. |
 | Peer voice unsupported / Peer unreachable | For the first, update to versions with voice relay. For the second, check the other cockpit and connection. |
-| Set up voice in cockpit first. / Set up playback in cockpit. Dictation only. | Setup runs in cockpit. Use the microphone for the first message or the speaker for the second, then retry on your phone. |
+| Set up voice in cockpit first. / Set up playback in cockpit. Dictation only. | Setup runs in cockpit. Use the microphone for the first message or the speaker in the gear menu for the second, then retry on your phone. |
 
 ## Technical details and maintenance
 
