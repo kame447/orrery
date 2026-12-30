@@ -165,8 +165,12 @@ def test_reader_startup_confirmation_chain(approval_browser):
         shot = client.call('Page.captureScreenshot', format='png', captureBeyondViewport=False)
         (Path(folder)/'reader.png').write_bytes(base64.b64decode(shot['data']))
     for label in ('Yes, I accept', 'Yes, I trust this folder'):
-        wait(f"document.querySelectorAll('.reader-approval-choice:enabled .reader-approval-choice-copy')[1]?.textContent==='{label}'")
-        js("document.querySelectorAll('.reader-approval-choice')[1].click()")
+        # A new inspection can disable or replace the choices between two browser calls.
+        wait(f"""(()=>{{
+          const choice=document.querySelectorAll('.reader-approval-choice:enabled')[1];
+          if(choice?.querySelector('.reader-approval-choice-copy')?.textContent!=={json.dumps(label)})return false;
+          choice.click();return true;
+        }})()""")
     # The bridge can acknowledge the keys before the CLI draws its next frame.
     wait("approvalTrace.filter(m=>m.state==='sent').length===2",
          settled=lambda: 'Starting original task' in pane.capture())

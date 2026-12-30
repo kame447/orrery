@@ -193,7 +193,13 @@ def test_record_keeps_pins_photos_and_the_original_draft(others):
     press(js, client, 'hits()[7]')
     wait("Boolean(over()?.querySelector('.conversation-find-landed'))")
     assert js("promptCovered()")
-    js("""packets.length=0;window.uploads=0;window.fetch=async()=>{uploads++;throw Error('Unexpected upload')};
+    js.route_uploads()
+    js("""packets.length=0;window.uploads=0;
+        const prior=window.fetch;
+        window.fetch=(url,options)=>{
+          if((options?.method||url.method||'GET')==='GET')return prior(url,options);
+          uploads++;throw Error('Unexpected upload');
+        };
         sendPrompt({fromSendButton:true});sendPrompt({fromEnter:true})""")
     time.sleep(.25)
     assert js("!uploads&&!promptBusy&&!packets.some(p=>p.type==='submit-prompt')")

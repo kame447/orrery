@@ -283,36 +283,36 @@ def test_rebuild_keeps_the_decode_ring_animating(decode_browser, view):
       currentAgents=currentAgents.map(agent=>agent.name==='T16'
         ?{...agent,decode_tps:20}:agent);
       document.dispatchEvent(new CustomEvent('oc:agents',{detail:{agents:currentAgents}}));
-      const source=document.querySelector(%s);
-      const host=source.closest('#miniGraphViewport,.planetarium-panel');
+      const selector=%s;
       const center=element=>{
         const {left,top,width,height}=element.getBoundingClientRect();
         return [left+width/2,top+height/2];
       };
       return await withAnimationDeadline(async deadline=>{
-        let ring,animation;
-        while(!animation&&performance.now()<deadline){
+        // A layout pass can replace the circle and cancel its sprite's animation.
+        // Compare two frames of the same live animation, within the original deadline.
+        let sample,start,transform;
+        while(performance.now()<deadline){
           await new Promise(requestAnimationFrame);
-          if(!source.hasAttribute('data-composited-motion'))continue;
+          const source=document.querySelector(selector);
+          if(!source?.hasAttribute('data-composited-motion'))continue;
+          const host=source.closest('#miniGraphViewport,.planetarium-panel');
           const [x,y]=center(source);
-          ring=[...host.querySelectorAll('.telemetry-ring-sprite[src]:not([hidden])')].find(sprite=>{
+          const ring=[...host.querySelectorAll('.telemetry-ring-sprite[src]:not([hidden])')].find(sprite=>{
             const [cx,cy]=center(sprite);
             return sprite.complete&&sprite.naturalWidth>0&&Math.hypot(cx-x,cy-y)<0.5;
           });
-          animation=ring?.getAnimations().find(a=>a.animationName==='orrery-spin');
+          const animation=ring?.getAnimations().find(a=>a.animationName==='orrery-spin');
+          if(!animation||animation.pending)continue;
+          const css=getComputedStyle(ring),end=animation.currentTime,afterTransform=css.transform;
+          if(animation!==sample){
+            sample=animation;start=end;transform=afterTransform;
+          }else if(end>start&&afterTransform!==transform){
+            const duration=parseFloat(css.animationDuration),delay=parseFloat(css.animationDelay)*1000;
+            return {duration,delay,start,end,transform,afterTransform,spinning:animation.playState==='running'};
+          }
         }
-        if(!animation)return {spinning:false};
-        await animation.ready;
-        const css=getComputedStyle(ring);
-        const duration=parseFloat(css.animationDuration),delay=parseFloat(css.animationDelay)*1000;
-        const start=animation.currentTime,transform=getComputedStyle(ring).transform;
-        let end,afterTransform;
-        do{
-          await new Promise(requestAnimationFrame);
-          end=animation.currentTime;
-          afterTransform=getComputedStyle(ring).transform;
-        }while((!(end>start)||afterTransform===transform)&&performance.now()<deadline);
-        return {duration,delay,start,end,transform,afterTransform,spinning:animation.playState==='running'};
+        return {spinning:false};
       });
     })()""" % (ANIMATION_DEADLINE, selector))
 

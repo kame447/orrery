@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -70,6 +71,10 @@ def test_parallel_uploads_share_the_folder_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(mobile_attachment_store, 'MAX_STORED_ATTACHMENTS', 3)
     upload = document('txt', b'fixture')
     existing = {Path(save_file(tmp_path, upload)) for _ in range(2)}
+    # Keep both old uploads inside the retention window but older than the parallel pair.
+    for path in existing:
+        earlier = path.stat().st_mtime - 60
+        os.utime(path, (earlier, earlier))
     with ThreadPoolExecutor(max_workers=2) as workers:
         a, b = workers.map(lambda _: Path(save_file(tmp_path, upload)), range(2))
     retained = set((tmp_path / '.orrery-input-files').glob('*.txt'))

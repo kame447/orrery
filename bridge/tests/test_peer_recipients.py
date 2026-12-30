@@ -712,6 +712,8 @@ def test_in_flight_async_clipboard_paste_is_discarded_after_preview_off(cockpit)
     """An async clipboard paste started for a remote draft must not appear in local composer after preview OFF."""
     js, wait, client, _, _ = cockpit
     stable_roster(js)
+    # Mounting the pin deck refreshes the card independently of the clipboard.
+    assert js("conversationView.ready().then(Boolean)")
     js("""rosterAnnotationEpoch++;currentAgents=[
         {name:'Atlas',running:true,act_state:'wait',program:'claude-code',category:'agent',annot:{role:'Release planner'},mail_instance_id:'inst-studio-01',mail_agent_id:101}];
       createPane('Atlas',{paneId:'%970',windowId:'@970',width:80,height:20});
