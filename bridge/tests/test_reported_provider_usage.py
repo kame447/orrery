@@ -758,10 +758,12 @@ def test_codex_total_compares_the_same_window(tour_browser):
         const slot=document.querySelector('#usageBtn .up-codex-group');
         return [slot.querySelector('b').textContent,/average of account (\\w+) windows/.exec(slot.title)[1]];
       };
-      return {week:total('prolite',[week(90)],[five(13),week(86)]),none:total('prolite',[week(90)],[five(13)]),
+      const both=total('prolite',[week(90)],[five(13),week(86)]);renderUsagePopover();
+      const counted=[...document.querySelectorAll('#usageDials .up-codex-group .up-bar-bind')].map(row=>row.dataset.period);
+      return {week:both,counted,none:total('prolite',[week(90)],[five(13)]),
         top:total('promax',[week(90)],[five(13),week(12)])};
     })()""")
-    assert result == {'week': ['90%', '7d'], 'none': ['83%', 'limiting'], 'top': ['87%', '7d']}
+    assert result == {'week': ['90%', '7d'], 'counted': ['7d', '7d'], 'none': ['83%', 'limiting'], 'top': ['87%', '7d']}
 
 
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):

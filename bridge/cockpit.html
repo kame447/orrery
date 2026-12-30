@@ -9002,7 +9002,7 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const total=usageCodexTotal(accounts);
+  const total=usageCodexTotal(accounts),counted=new Set(usageCodexWindows(accounts).windows);
   const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
   if(total.percent!==null){
     sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
@@ -9028,7 +9028,7 @@ function usageCodexGroupRow(accounts){
       if(found)used.get(prov.provider).add(found);
       const w=found||{id:'missing-'+label,label,remaining_percent:null,value_status:'unknown'};
       const accountLabel=usageCodexAccountLabel(prov.provider);
-      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,w===reading.bind,reading.stale);
+      const row=usageBarRow(prov.provider+':'+w.id,label+' '+accountLabel,w,counted.has(w),reading.stale);
       row.dataset.account=prov.provider;row.dataset.period=label;row.title=accountLabel+' ('+usageCodexPlan(prov).label+') · '+row.title;
       if(!found&&reading.bind&&prov.status==='ok'){row.querySelector('.up-bar-when').textContent='N/A';row.title=accountLabel+' ('+usageCodexPlan(prov).label+'): '+label+' window not reported';}
       if(first){row.classList.add('up-bar-period-start');first=false;}bars.appendChild(row);
@@ -9037,7 +9037,7 @@ function usageCodexGroupRow(accounts){
   for(const prov of accounts)for(const w of usageVisibleWindows(prov)){
     if(used.get(prov.provider).has(w))continue;
     const reading=usageCodexReading(prov),label=usageCodexAccountLabel(prov.provider);
-    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,w===reading.bind,reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
+    const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,counted.has(w),reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
   }
   body.appendChild(bars);sec.append(dial,body);
   sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
