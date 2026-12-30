@@ -108,18 +108,24 @@ def test_sticker_source_version(tmp_path, change, caplog):
         os.utime(source, (1, 1))
     selected = source.stat()
     version = backend.attachment_source_version(selected)
+
+    def at_a_later_ctime(edit):
+        # Linux moves this stamp in steps of a few milliseconds, so one edit can keep it.
+        while source.stat().st_ctime_ns == selected.st_ctime_ns:
+            edit()
+
     if change in ('metadata', 'equal'):
         if change == 'equal':
             # Model a screenshot selected at exactly its last write timestamp.
             seconds, nanos = divmod(selected.st_mtime_ns, 1_000_000_000)
             version = f'{selected.st_dev}:{selected.st_ino}:{selected.st_size}:{seconds}:{nanos}'
-        source.chmod(0o600)
+        at_a_later_ctime(lambda: source.chmod(0o600))
         assert source.stat().st_mtime_ns == selected.st_mtime_ns
         assert backend.attachment_source_version(source.stat()) != version
         assert backend.read_attachment_source(source, version) == b'first'
         return
     if change == 'overwrite':
-        source.write_bytes(b'other')
+        at_a_later_ctime(lambda: source.write_bytes(b'other'))
         stamp = selected.st_ctime_ns + 1_000_000_000
         os.utime(source, ns=(stamp, stamp))
     elif change == 'replace':
