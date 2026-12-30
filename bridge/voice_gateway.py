@@ -770,8 +770,10 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
 
                 root = Path.home() / ".cache" / "orrery" / "voice"
                 deadline = loop.time() + IDLE_SECONDS
+                import voice_scientists
+                scientists = await asyncio.to_thread(voice_scientists.speakers)
                 # "marks": a client may send "mark:" and then gets "hearing".
-                await ws.send_json({"tts": "ready", "epoch": epoch, "marks": True})
+                await ws.send_json({"tts": "ready", "epoch": epoch, "scientists": scientists, "marks": True})
 
                 def next_clip():
                     sentence = next(remaining, None)
@@ -859,7 +861,7 @@ async def session(ws, *, cpu=False, remote=False, gateway=None, allow_standby=Tr
                         speech_input.put_nowait(message.data)
                     elif speech_task and paused and message.data.startswith("tts:say:"):
                         key, _, text = message.data[8:].partition(":")
-                        if key not in voice_tts.VOICES:
+                        if not voice_tts.valid_key(key):
                             return False
                         if not text or len(text.encode("utf-16-le")) > 3600:
                             return False

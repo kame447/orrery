@@ -10,19 +10,52 @@
   ].flatMap(([key,names])=>names.split(' ').map(name=>[name,key]))
     .sort(([a],[b])=>b.length-a.length);
 
-  function speakerFor(session){
+  // The English speaker, and the scientist when the speaking machine has that
+  // voice in any language. An older machine names none, and would refuse the longer key.
+  function speakerFor(session,scientists,remote=session.includes('@')){
     const name=session.split('@',1)[0];
-    // Demo mode shows agent names. A name it hides must not be heard either.
-    if(OrreryDemo.mask(name)!==name)return 'Preston';
-    return speakers.find(([suffix])=>name.endsWith(suffix))?.[1]??'Preston';
+    // A hidden name must not determine either voice, even on fallback.
+    const speaker=automaticVoice(name)?.[1]??'Preston';
+    const scientist=scientistsOff()?null:scientistOf(name,scientists,remote);
+    return scientist?speaker+'+'+scientist:speaker;
   }
+
+  // The voice that a person chose for an agent comes before the one in its name.
+  const offKey='oc-voice-scientists',ownKey='oc-voice-own',MAX_OWN=200;
+  function ownVoices(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(ownKey));
+      return Array.isArray(saved)?saved.filter(row=>Array.isArray(row)&&row.length===2&&row.every(v=>typeof v==='string')):[];
+    }catch{return [];}
+  }
+  function ownVoice(name){return ownVoices().find(([agent])=>agent===name)?.[1]??null;}
+  // The choice is for an agent on this machine. Another may have one of the same name.
+  function automaticVoice(name){
+    if(OrreryDemo.mask(name)===name)return speakers.find(([suffix])=>name.endsWith(suffix));
+  }
+  function scientistOf(name,scientists,remote=false){
+    const wanted=(remote?null:ownVoice(name))??automaticVoice(name)?.[0];
+    return wanted&&Array.isArray(scientists)&&scientists.includes(wanted)?wanted:null;
+  }
+  function chooseVoice(name,scientist){
+    const rest=ownVoices().filter(([agent])=>agent!==name);
+    if(scientist)rest.push([name,scientist]);
+    try{localStorage.setItem(ownKey,JSON.stringify(rest.slice(-MAX_OWN)));}catch{}
+  }
+  function scientistsOff(){try{return localStorage.getItem(offKey)==='off';}catch{return false;}}
 
   const el=id=>document.getElementById('voice'+id);
   const start=el('Start'),dock=el('Dock'),play=el('Play'),stop=el('Close'),wave=el('Wave');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const setup=el('Setup');
-  let live=null;
-  globalThis.OrreryVoices=Object.freeze({listening:()=>Boolean(live),typed:typedPrompt});
+  let live=null,beforeListening=()=>{};
+  globalThis.OrreryVoices=Object.freeze({
+    names:speakers.map(([name])=>name).sort(),
+    voiceOf:scientistOf,choice:ownVoice,choose:chooseVoice,off:scientistsOff,
+    turnOff(off){try{localStorage.setItem(offKey,off?'off':'on');}catch{}},
+    listening:()=>Boolean(live),
+    beforeListening(stop){beforeListening=stop;},typed:typedPrompt
+  });
   const auto=el('Auto');
   const sensitivityKey='oc-voice-sensitivity',sensitivity=el('Sensitivity');
   function setSensitivity(value){
@@ -1225,7 +1258,7 @@
     if(!session.playback||event.epoch!==undefined&&event.epoch!==session.epoch)return;
     switch(event.tts){
       case 'install':showSetup('Install JA / EN voices · ~300–400 MB · includes Node.js');break;
-      case 'ready':session.preparing=false;session.marks=event.marks===true;display('Listening');break;
+      case 'ready':session.preparing=false;session.scientists=event.scientists;session.marks=event.marks===true;display('Listening');break;
       case 'failed':fallback(session,session.machine?'Peer speech unavailable · Dictation':'Local speech unavailable · Dictation');break;
       case 'end':
         if(event.generation!==session.generation||!session.speech)return;
@@ -1299,7 +1332,7 @@
     session.ws.send('reply');
     if(!session.playback||session.preparing){display('Listening');return;}
     const queue=Array.isArray(session.speech?.queue)?session.speech.queue:[];
-    const speaker=speakerFor(session.target.remote?.name??session.target.session);
+    const speaker=speakerFor(session.target.remote?.name??session.target.session,session.scientists,Boolean(session.target.remote));
     session.speech={clip:0,since:session.speech?.since??performance.now(),queue};
     boundary(session,'playback');
     session.ws.send('tts:say:'+speaker+':'+speechExcerpt(text));
@@ -1993,6 +2026,7 @@
   }
 
   async function begin(cpu=false,commentSink=null){
+    beforeListening();
     voiced=sounding=0;  // The last recording may have closed in the middle of a sound.
     const session=live={machine:destination,target:null,abort:new AbortController(),generation:0,said:[],mark:0,levels:new Float32Array(22),commentSink};
     start.setAttribute('aria-pressed','true');

@@ -255,12 +255,9 @@
       const el=element('button',mobile?'icon-button':'oc-btn oc-btn--standard oc-btn--m');
       el.type='button';el.title=name;el.setAttribute('aria-label',name);el.onclick=action;return el;
     };
-    const first=key('Start over',restart);
+    const first=key('Start over',restart),voice=key('Reading voice',null);
     first.innerHTML='<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8a7 7 0 1 1 1 6M3 3v5h5"/></svg>';
-    first.classList.add('reading-first');
-    // Only the phone's own page still offers a choice of voices.
-    if(!mobile)return {first};
-    const voice=key('Reading voice',null);voice.classList.add('reading-voice');
+    first.classList.add('reading-first');voice.classList.add('reading-voice');
     const menu=element('div','reading-menu'),faces=element('div','reading-faces'),languages=element('div','reading-languages');
     const portrait=name=>mobile?'/portraits/'+name+'.png':root.bundledPortraitUrl?.(name)||'/telemetry/portrait?v=4&style=pixel&name='+name;
     let chosen='',shown,available,loading,language,face;
