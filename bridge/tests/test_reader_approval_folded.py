@@ -110,6 +110,47 @@ def test_claude_bash_approval_with_cancel_last(tmp_path, folded, footer, choice)
     asyncio.run(run())
 
 
+CAUTION = ["Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal.",
+           "Read the command, and don't go ahead if you can't tell what it does."]
+COUNTDOWN = '⚠ Claude Code will automatically block this request in %s, to avoid holding up an unattended session'
+NOTED_COMMAND = 'for x in ${(f)files}; do\n  echo "== $x"\ndone'
+
+
+def noted(*notes):
+    """Claude Code 2.1.358 prints its own notes between the command and the prompt."""
+    rows = ['─' * 100, ' Bash command', ' List the fixture files', '', '╌' * 100]
+    rows += [' │ ' + row for row in NOTED_COMMAND.splitlines()] + [' │', '╌' * 100, '', *notes, '']
+    return '\n'.join(rows + [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' ' + CLAUDE_HINT])
+
+
+def test_claude_notes_below_the_command_are_shown_and_answered(tmp_path):
+    caution = [' │ ' + row for row in CAUTION]
+    async def run():
+        bridge = Bridge(noted(*caution, ' ' + COUNTDOWN % '1:57'),
+                        dict(ready_record(NOTED_COMMAND), description='List the fixture files'), tmp_path)
+        coordinator = ApprovalCoordinator(bridge, record_resolver=bridge.resolver)
+        view = await coordinator.inspect('%1', 'peer')
+        assert view['state'] == 'ready' and view['body'] == NOTED_COMMAND
+        assert view['reason'] == ' '.join(CAUTION) + '\n' + (COUNTDOWN % '').replace(' in ,', ',')
+        # Only the time left changed: the shown request can still be answered.
+        bridge.screen = noted(*caution, ' ' + COUNTDOWN % '0:58')
+        result = await coordinator.answer('%1', 'peer', view['token'], 2, 'noted-answer')
+        assert result['state'] == 'sent' and bridge.writes == [['Down', 'Enter']]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('notes,ready', [
+    ([' │ ' + row for row in CAUTION], True),
+    ([' ' + COUNTDOWN % '45s'], True),
+    ([' │ ' + CAUTION[0]], False),
+    ([' │ ' + row for row in CAUTION] + [' │ rm -rf fixture'], False),
+    ([' ' + COUNTDOWN % '1:57', ' echo later'], False),
+])
+def test_only_complete_known_notes_leave_the_command(notes, ready):
+    record = dict(ready_record(NOTED_COMMAND), description='List the fixture files')
+    assert inspect(record, noted(*notes))[1]['state'] == ('ready' if ready else 'terminal')
+
+
 @pytest.mark.parametrize('footer', [
     'tab to amend', 'tab to amend · unknown · esc to cancel',
     'Esc to cancel · Tab to amend · Tab to amend', 'esc to cancel · Esc to cancel',
