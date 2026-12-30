@@ -12,7 +12,7 @@ const MARKS=Object.entries({
   marker:'[data-input-image-marker]',edit:'.conversation-pdf-edit',region:'.conversation-pdf-region-editor',
   player:'.conversation-pdf-player',follow:'.conversation-pdf-player-follow',restore:'.pin-restore',frame:'iframe',
   graph:'.miniorrery',orrery:'#orrery',discard:'#spawnDiscardDraft',machine:'#spawnMachineButton',copy:'.spawn-name-copy',update:'.backend-update',
-  usage:'.up-p',voice:'#voiceDock',session:'#voiceSession',visibility:'.prompt-visibility',files:'#promptFiles',
+  usage:'.up-p',voice:'#voiceDock',session:'#voiceSession',now:'#voiceNow',visibility:'.prompt-visibility',files:'#promptFiles',
 });
 function sync(element){
   const off=element.hasAttribute('hidden');

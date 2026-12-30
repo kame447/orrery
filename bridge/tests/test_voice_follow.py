@@ -42,12 +42,13 @@ const assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const [,scenario,stored,python,gateway]=process.argv;
 const controls={};
-const get=id=>controls[id]??={children:[],style:{},after(){},before(x){controls[x.id]=x},append(){},replaceChildren(){},
-  focus(){},setAttribute(k,v){this[k]=v},toggleAttribute(k,on){this[k]=on},getContext:()=>({clearRect(){}})};
+const get=id=>controls[id]??={children:[],style:{},dataset:{},after(){},before(x){controls[x.id]=x},append(){},replaceChildren(){},
+  focus(){},setAttribute(k,v){this[k]=v},toggleAttribute(k,on){this[k]=on},insertAdjacentHTML(){},
+  querySelector:()=>null,querySelectorAll:()=>[],addEventListener(k,f){this['on'+k]=f},getBoundingClientRect:()=>({x:0,width:20}),getContext:()=>({clearRect(){}})};
 let ws,now=100000;
 global.window=global;
 Object.defineProperty(performance,'now',{value:()=>now});
-global.document={hidden:true,documentElement:{dataset:{}},getElementById:get,createElement:()=>({style:{},append(){}}),createTextNode:t=>t};
+global.document={hidden:true,documentElement:{dataset:{}},getElementById:get,createElement:()=>({style:{},append(){},setAttribute(){},toggleAttribute(){}}),createTextNode:t=>t};
 global.location={host:'fixture'};
 const on={};
 global.addEventListener=(type,run)=>{on[type]=run};
@@ -85,7 +86,9 @@ for(const name of ['QuietCurie','SunnyEuler','BoldBohr']){
 let front='QuietCurie';
 global.activeSession=()=>front;
 global.remoteTabs=new Map();
-global.jumpToAgent=name=>{front=name};
+global.conversationAvatar=name=>({name,getBoundingClientRect:()=>({x:0,width:20})});
+const jumps=[];
+global.jumpToAgent=name=>{jumps.push(name);front=name};
 global.captureComposerTarget=(id=front)=>panes[id]?{paneId:id,pane:panes[id],session:id,socket:1,incarnation:'i'}:null;
 global.currentAgentNamed=name=>agents[name]??null;
 global.sameSteerTarget=(a,b)=>Boolean(a&&b&&a.pane===b.pane&&a.session===b.session);
@@ -164,6 +167,7 @@ SCENARIOS = {
       say(20);front='SunnyEuler';say(20);quiet();
       recognize('Check the build').forEach(emit);await settle();
       assert.deepEqual(who(),[['QuietCurie','Check the build']]);
+      assert.equal(get('voiceTo').title,'You are talking to SunnyEuler');
     """,
     "switched while waiting for the text": """
       say();quiet();const events=recognize('Check the build');
@@ -586,6 +590,7 @@ def test_corrected_names_never_wake_a_resting_call():
         heard('ORRERY再会');
         heard(name,{heard_text:raw});
         assert.equal(front,name);
+        assert.equal(get('voiceTo').title,'You are talking to '+name);
         assert.match(toasts.pop(),/^Switched/);
         assert.deepEqual(sent,[]);
       }
@@ -762,12 +767,57 @@ def test_every_reply_is_read_with_the_name_of_its_agent():
     """)
 
 
+
+FLOOR = """
+      const to=()=>get('voiceTo').title.replace('You are talking to ',''),talking=()=>get('voiceTo')['data-on'];
+      const now=()=>get('voiceNow').hidden?'':get('voiceNow').title.replace(' is speaking. Click to open','');
+"""
+
+
+def test_the_composer_names_both_sides():
+    run("b", FLOOR + """
+      quiet(1);
+      assert.deepEqual([to(),now(),talking()],['QuietCurie','',false]);
+      // The destination stays until the words that began in the old pane end.
+      emit({generation:generation(),hearing:1});front='SunnyEuler';quiet(1);
+      assert.deepEqual([to(),talking()],['QuietCurie',true]);
+      emit({generation:generation(),hearing:null});quiet(1);
+      assert.deepEqual([to(),talking()],['SunnyEuler',false]);
+      front='QuietCurie';
+    """ + TWO + """
+      assert.equal(spoken().length,3);
+      assert.deepEqual([to(),now()],['SunnyEuler','']);
+    """)
+
+
+def test_the_speaker_is_the_voice_being_read():
+    run("b", FLOOR + """
+      answers={QuietCurie:['Build passed.'],SunnyEuler:['Tests passed.']};
+      say();quiet();front='SunnyEuler';say();quiet();
+      recognize('Check the build','Check the tests').forEach(emit);await settle();
+      const heard=[];
+      for(let i=0;i<2;i++){
+        tick();await settle(5);
+        const text=spoken().at(-1);
+        assert.ok(text.startsWith(now()+'. '),text+' / '+now());
+        // The speaker changes nothing about where the words go.
+        assert.deepEqual([to(),talking()],['SunnyEuler',false]);
+        heard.push(now());
+        if(i)get('voiceDock').onclick({target:null});else finish();
+      }
+      assert.deepEqual(heard.sort(),['QuietCurie','SunnyEuler']);
+      // Interrupted: the voice is gone from the line at once.
+      assert.equal(now(),'');
+    """)
+
+
+
 def test_dictation_can_take_over_while_a_reply_is_read():
-    run("b", """
+    run("b", FLOOR + """
       answers={QuietCurie:['Build passed.']};
       say();quiet();recognize('Check the build').forEach(emit);await settle();
       tick();await settle(5);
-      assert.deepEqual(spoken(),['QuietCurie. Build passed.']);
+      assert.equal(now(),'QuietCurie');
       click('Dict');
       assert.equal(get('voiceDict')['aria-pressed'],'true');
       assert.equal(get('voiceDock')['data-converse'],false);
@@ -1631,11 +1681,12 @@ def test_an_agent_on_another_machine_is_not_followed():
       click('Dict');await settle();
       const tab={name:'FarFermi',machine:'peer',key:'FarFermi@peer',agent:{name:'FarFermi',running:true,program:'claude',agent_id:9,peer_id:'peer'}};
       global.peerAgentId=id=>id;global.voicePeerIdentity=()=>({mail_instance_id:'a'});
-      global.activeRemoteTab=()=>tab;
+      global.activeRemoteTab=()=>tab;remoteTabs.set(tab.key,tab);
       click('Talk');emit({tts:'ready',epoch:generation()});await settle();
       assert.equal(get('voiceTalk')['aria-pressed'],'true');
       const from=ws.sent.length;say();quiet();
       assert.ok(!ws.sent.slice(from).some(s=>typeof s==='string'&&s.startsWith('mark:')));
+      assert.equal(get('voiceTo').title,'You are talking to FarFermi');
       // It keeps this agent, so another pane ends the conversation.
       global.activeRemoteTab=()=>null;front='SunnyEuler';say(1);
       assert.equal(get('voiceDict')['aria-pressed'],'true');

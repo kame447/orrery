@@ -259,7 +259,7 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     assert js("hasBars()&&voiceWave.offsetWidth>0&&voiceClose.contains(voiceWave)&&voiceDetails.hidden")
     assert js("voicePlay.offsetWidth===0&&voiceAuto.offsetWidth===0&&voiceLanguage.offsetWidth>0")
     assert js("promptTarget.scrollWidth>promptTarget.clientWidth")
-    stop_left = js("voiceClose.getBoundingClientRect().left")
+    send_left = js("promptSend.getBoundingClientRect().left")
     height = js("bar.offsetHeight")
     assert js("voiceLine.closest('.prompt-footer')&&voiceLine.offsetTop===promptSend.offsetTop")
     width = js("promptInput.offsetWidth")
@@ -281,8 +281,16 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     js("voiceLanguage.click();voiceOptions.querySelector('[data-language=auto]').click();voiceLanguage.click();voiceTalk.click()")
     wait("voiceDock.hasAttribute('data-folded')&&voiceStatus.textContent==='Listening'")
     js("Promise.all(card.getAnimations({subtree:true}).map(a=>a.finished)).then(()=>true)")
+    # Converse names both sides in place of the waveform and the status word.
+    js("""window.footerGeometry=()=>[voiceDict,voiceTalk,voiceLanguage,voiceClose,voiceTo,promptClip,voiceFold].map(el=>{
+        const r=el.getBoundingClientRect();
+        return [r.left,r.top+r.height/2,r.width];
+      })""")
     positions = js("footerGeometry()")
-    assert js("voiceClose.getBoundingClientRect().left") == stop_left
+    assert js("[voiceWave,document.querySelector('.prompt-meta')].every(el=>el.offsetWidth===0)&&voiceStatus.offsetWidth===1")
+    assert js("voiceTo.title.startsWith('You are talking to ')&&voiceNow.hidden&&voiceNext.children.length===0")
+    # When folded, the editor key takes the send position.
+    assert js("voiceFold.getBoundingClientRect().left") == send_left
     assert all(width > 0 for _, _, width in positions)
     assert max(y for _, y, _ in positions) - min(y for _, y, _ in positions) <= 1
     assert js("voiceCode.textContent==='Auto'")
@@ -292,16 +300,18 @@ emit({details:{size:1,profile:'CPU-Light',packages:[]}});finishStartup();
     assert js("footerGeometry()") == positions
     check_stop("Stop voice")
     js("reply()")
-    wait("voiceStatus.textContent==='Speaking'&&voiceClose.offsetWidth>0&&hasBars()")
+    wait("voiceStatus.textContent==='Speaking'&&voiceClose.offsetWidth>0&&voiceNow.offsetWidth>0")
+    assert js("voiceNow.title.endsWith(' is speaking. Click to open')&&voiceNowName.innerText.length>0")
     assert js("footerGeometry()") == positions
     check_stop("Interrupt reply")
     js("voiceClose.click()")
     wait("interrupted&&!voiceDock.hidden&&voiceStatus.textContent==='Listening'")
     assert js("footerGeometry()") == positions
-    assert not js("hasBars()")
+    wait("voiceNow.hidden")
     check_stop("Stop listening")
     js("voiceDict.click()")
-    for size in (680, 450, 390, 340):
+    assert js("voiceTo.offsetWidth===0&&voiceSeat.offsetWidth===0&&voiceWave.offsetWidth>0")
+    for size in (680, 450, 390, 382, 340):
         js(f"bar.style.width='{size}px'")
         assert js("""[voiceClose,voicePicker]
           .every((el,i,list)=>{
