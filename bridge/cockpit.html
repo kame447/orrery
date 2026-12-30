@@ -9684,7 +9684,8 @@ function isBulkSelectablePeer(agent){
 }
 function isBulkPeerExitEligible(agent){
   const raw=agent?.raw||agent;
-  return isBulkSelectablePeer(agent)&&(agent.running??raw.running)===true;
+  return isBulkSelectablePeer(agent)&&agent.lifecycle!=='persistent'&&raw.lifecycle!=='persistent'&&
+    (agent.running??raw.running)===true;
 }
 function paintBulkPeerState(el,agent){
   if(!el)return;
@@ -9889,7 +9890,7 @@ function showBulkTargets(locals,peers){
   const rows=locals.map(a=>[a.name,a.name,a.lifecycle==='persistent']);
   for(const [key,peer] of peers){
     const a=peer.raw||peer;
-    rows.push([key,a.name+'@'+(a.machine_slug||a.machine_name||a.machine_id||'remote')]);
+    rows.push([key,a.name+'@'+(a.machine_slug||a.machine_name||a.machine_id||'remote'),a.lifecycle==='persistent'||peer.lifecycle==='persistent']);
   }
   const next=JSON.stringify([rows,bulkActionArmed,bulkActionBusy,OrreryDemo.on]);
   if(next===targetKey)return;
