@@ -139,10 +139,29 @@ def test_claude_notes_below_the_command_are_shown_and_answered(tmp_path):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('before,after', [((), CAUTION), (CAUTION, ()), (CAUTION, (*CAUTION, COUNTDOWN % '1:57'))])
+def test_a_note_that_comes_or_goes_needs_a_new_look(tmp_path, before, after):
+    async def run():
+        bridge = Bridge(noted(*before), dict(ready_record(NOTED_COMMAND), description='List the fixture files'), tmp_path)
+        coordinator = ApprovalCoordinator(bridge, record_resolver=bridge.resolver)
+        view = await coordinator.inspect('%1', 'peer')
+        bridge.screen = noted(*after)
+        result = await coordinator.answer('%1', 'peer', view['token'], 2, 'noted-answer')
+        assert view['state'] == 'ready' and result['state'] == 'changed' and bridge.writes == []
+        shown = await coordinator.inspect('%1', 'peer')
+        assert shown['state'] == 'ready' and shown['token'] != view['token'] and shown['reason'] != view['reason']
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('notes,ready', [
     ([' │ ' + row for row in CAUTION], True),
-    ([' ' + COUNTDOWN % '45s'], True),
+    ([' ' + COUNTDOWN % '2:00'], True),
+    ([' ' + COUNTDOWN % '0:00'], True),
+    ([' ' + COUNTDOWN % '9:99'], False),
+    ([' ' + COUNTDOWN % 'a moment'], False),
     ([' │ ' + CAUTION[0]], False),
+    ([' │ ' + row for row in CAUTION] + [' │ …'], False),
+    ([' ' + COUNTDOWN % '1:57', ' ...'], False),
     ([' │ ' + row for row in CAUTION] + [' │ rm -rf fixture'], False),
     ([' ' + COUNTDOWN % '1:57', ' echo later'], False),
 ])

@@ -49,7 +49,7 @@ AUTO_MODE_RULE = re.compile(r'^Rule .+ overrides auto mode\.$')
 AUTO_MODE_HINT = '/permissions to let auto mode decide'
 READING_CAUTION = ("Claude Code can't be sure it read this command the way the shell will, so it can't rule out "
                    "a dangerous removal. Read the command, and don't go ahead if you can't tell what it does.")
-BLOCK_COUNTDOWN = re.compile(r'(⚠ Claude Code will automatically block this request) in [^,]{1,16}'
+BLOCK_COUNTDOWN = re.compile(r'(⚠ Claude Code will automatically block this request) in [0-9]:[0-5][0-9]'
                              r'(, to avoid holding up an unattended session)')
 HOOK_HEADER = re.compile(r'^\s*[|│]?\s*Hook PreToolUse:([\w.-]+) requires confirmation for this command:\s*$')
 HOOK_TAG = re.compile(r'^\s*\[[^\]]+\]')
@@ -234,7 +234,8 @@ def _command_note(rows):
     last = max((index for index, row in enumerate(rows) if PERMISSION_RULE.fullmatch(row.strip())), default=None)
     if last is None:
         return rows, None
-    text = ' '.join(line for line in (_visible(row) for row in rows[last + 1:]) if line)
+    # Keep a lone '…' here: a cut note is not one of the known two.
+    text = ' '.join(line for line in (COMMAND_PREFIX.sub('', row).strip() for row in rows[last + 1:]) if line)
     caution = READING_CAUTION if text.startswith(READING_CAUTION) else ''
     rest = text[len(caution):].strip()
     countdown = BLOCK_COUNTDOWN.fullmatch(rest)
