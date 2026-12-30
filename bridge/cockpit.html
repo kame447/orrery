@@ -8631,24 +8631,35 @@ function usageCodexReading(prov){
 // Estimated relative included Codex capacity (Plus = 1). Keep this table
 // independent from login identity. Pro 100 allowance doubled on 2026-10-29.
 // Researcher Plus is a provisional Plus-equivalent estimate, not a published cap.
-const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,sci_plus:1});
+// Pro 500 is the figure given at its launch; OpenAI's plan page names no number.
+const CODEX_PLAN_WEIGHTS=Object.freeze({plus:1,prolite:10,pro:20,promax:25,sci_plus:1});
 const CODEX_PLAN_LABELS=Object.freeze({plus:'Plus',prolite:'Pro 100',pro:'Pro 200',promax:'Pro 500',sci_plus:'Researchers Plus'});
 function usageCodexPlan(prov){
   const plan=prov.plan_type;
   const known=Object.hasOwn(CODEX_PLAN_WEIGHTS,plan);
   const label=Object.hasOwn(CODEX_PLAN_LABELS,plan)?CODEX_PLAN_LABELS[plan]:plan||'Plan unknown';
-  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'};
+  return {label,weight:known?CODEX_PLAN_WEIGHTS[plan]:1,assumed:!known||plan==='sci_plus'||plan==='promax'};
+}
+// Weigh like with like: one account's 5h window says nothing about another's
+// week. Use the longest window for which every account has a value, and each
+// account's limiting window only when they share none.
+function usageCodexWindows(accounts){
+  const known=accounts.map(p=>usageMainWindows(p).filter(w=>usageHasValue(w)&&Number.isFinite(w.window_seconds)));
+  const spans=(known[0]||[]).map(w=>w.window_seconds).filter(s=>known.every(list=>list.some(w=>w.window_seconds===s)));
+  const span=spans.length?Math.max(...spans):null;
+  return {shared:span!==null,windows:accounts.map((p,i)=>span===null?usageBinding(p):known[i].find(w=>w.window_seconds===span))};
 }
 // Do not shrink the denominator if a quota is missing; never fabricate an
 // absent 5h window or sum different time windows as independent capacity.
 function usageCodexTotal(accounts){
-  const readings=accounts.map(usageCodexReading),plans=accounts.map(usageCodexPlan);
-  const complete=readings.length>0&&readings.every(r=>r.bind);
-  const percent=complete?readings.reduce((sum,r,i)=>sum+Math.max(0,Math.min(100,r.bind.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
-  const previous=complete&&readings.some(r=>r.previous);
-  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '+readings[i].detail);
+  const {shared,windows}=usageCodexWindows(accounts),plans=accounts.map(usageCodexPlan);
+  const complete=windows.length>0&&windows.every(Boolean);
+  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const previous=complete&&windows.some((w,i)=>usagePrevious(w,accounts[i].status==='stale'));
+  const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '
+    +(windows[i]?usageWindowTitle(windows[i],p.status==='stale'):usageProviderReason(p,'unavailable')));
   const title='Codex · '+(percent===null?'combined value unknown':Math.round(percent)+'% left'+(previous?' (includes previous values)':''))
-    +' · estimated plan-weighted average of account limiting windows (Plus = 1)\n'+details.join('\n');
+    +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)\n'+details.join('\n');
   return {percent,previous,title};
 }
 function usageCodexHeader(accounts){

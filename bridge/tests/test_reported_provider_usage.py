@@ -746,6 +746,24 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
     assert result == {'first':'52%','title':True,'missing':True,'plusMissing':'N/A','changed':'74%'}
 
 
+def test_codex_total_compares_the_same_window(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      pollUsage=async()=>{};usageHidden=new Set();
+      const week=left=>({id:'weekly',label:'7d',remaining_percent:left,window_seconds:604800});
+      const five=left=>({id:'5h',label:'5h',remaining_percent:left,window_seconds:18000});
+      const total=(plan,main,lab)=>{
+        usageData={providers:[{provider:'codex',plan_type:plan,status:'ok',windows:main},
+          {provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:lab}]};renderUsagePill();
+        const slot=document.querySelector('#usageBtn .up-codex-group');
+        return [slot.querySelector('b').textContent,/average of account (\\w+) windows/.exec(slot.title)[1]];
+      };
+      return {week:total('prolite',[week(90)],[five(13),week(86)]),none:total('prolite',[week(90)],[five(13)]),
+        top:total('promax',[week(90)],[five(13),week(12)])};
+    })()""")
+    assert result == {'week': ['90%', '7d'], 'none': ['83%', 'limiting'], 'top': ['87%', '7d']}
+
+
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
