@@ -592,8 +592,6 @@ def test_unconfirmed_remote_draft_stops_before_the_remote_send_branch(draft):
     globalThis.OrreryPeerFixture={isLiveMode:()=>false};
     let unconfirmedSend=null;
     const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedMsg={},promptUnconfirmedAgain={},readerReply=null;
-    // The guard of sendPrompt shows the notice again by itself.
-    const paintUnconfirmedSend=none;
     const reportPromptOutcome=none;
     const toasts=[];
     const showToast=(message,error)=>{toasts.push([message,error]);};

@@ -18612,7 +18612,8 @@ function snapshotDraft(draft,entries){
   return ()=>{
     const files=promptFiles.entries;
     // A file being chosen or pasted is already part of the next message.
-    return promptInput.value===draft&&promptDraftRevision===revision&&readerReply===reader&&(readerReply?.version??0)===version&&
+    // Opening a Reader for the first time changes nothing; a different one does.
+    return promptInput.value===draft&&promptDraftRevision===revision&&(!reader||readerReply===reader)&&(readerReply?.version??0)===version&&
       promptRecipientRevision===recipients&&!promptFiles.choosing&&!promptFiles.pending&&
       files.length===entries.length&&entries.every((entry,index)=>files[index]===entry);
   };
