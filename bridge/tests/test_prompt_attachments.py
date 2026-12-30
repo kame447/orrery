@@ -12,6 +12,7 @@ from PIL import Image
 import pytest
 
 import orrery_backend as backend
+import time
 
 
 def home_workspace(monkeypatch, tmp_path):
@@ -110,9 +111,15 @@ def test_sticker_source_version(tmp_path, change, caplog):
     version = backend.attachment_source_version(selected)
 
     def at_a_later_ctime(edit):
-        # Linux moves this stamp in steps of a few milliseconds, so one edit can keep it.
-        while source.stat().st_ctime_ns == selected.st_ctime_ns:
+        # Linux moves this stamp in steps (1 ms or more), so one edit can keep it.
+        deadline = time.monotonic() + 3.0
+        while True:
             edit()
+            if source.stat().st_ctime_ns > selected.st_ctime_ns:
+                return
+            if time.monotonic() >= deadline:
+                pytest.fail("Fixture ctime did not advance within 3 seconds")
+            time.sleep(0.005)
 
     if change in ('metadata', 'equal'):
         if change == 'equal':
