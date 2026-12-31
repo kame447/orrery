@@ -497,7 +497,8 @@ def parse_agy_command_approval(text, harness, command):
     if len(rows) < 11 or not AGY_MENU_STATUS.fullmatch(agy_status(rows.pop().strip())):
         return None
     hint = rows.pop().strip()
-    if hint != AGY_APPROVAL_CONTROLS and rows.pop().strip() + ' ' + hint != AGY_APPROVAL_CONTROLS:
+    if (hint.casefold() != AGY_APPROVAL_CONTROLS.casefold()
+            and (rows.pop().strip() + ' ' + hint).casefold() != AGY_APPROVAL_CONTROLS.casefold()):
         return None
     prompt = next((i for i in range(len(rows) - 5, 3, -1) if rows[i] == AGY_APPROVAL_PROMPT), None)
     if prompt is None:
@@ -539,7 +540,7 @@ def parse_agy_mcp_approval(text, harness, command):
     rows = [row for row in _rows(text) if row.strip()]
     # Only the menu at the bottom edge is current; a quoted one has Antigravity's
     # own editor and footer below it.
-    if (len(rows) < 12 or rows[-2].strip() != AGY_MCP_CONTROLS
+    if (len(rows) < 12 or rows[-2].strip().casefold() != AGY_MCP_CONTROLS.casefold()
             or not AGY_MENU_STATUS.fullmatch(agy_status(rows[-1].strip()))):
         return None
     prompt = next((i for i in range(len(rows) - 9, 2, -1) if rows[i] == AGY_MCP_PROMPT), None)
@@ -811,10 +812,11 @@ class ApprovalCoordinator:
             fields = [snapshot['identity'], parsed]
         elif parsed and parsed['kind'] == 'permission':
             # The folded screen may not change while another pending call
-            # becomes the one a fresh inspect would use.
-            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'),
+            # becomes the one a fresh inspect would use. The reason is part of
+            # what the person read: a note that comes or goes needs a new look.
+            fields = [snapshot['identity'], parsed['body'], parsed.get('context'), parsed.get('record_digest'), parsed.get('reason'),
                       parsed['selected'], tuple(c['label'] for c in parsed['choices']),
-                      parsed.get('reason'), parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
+                      parsed.get('visible'), parsed.get('fold'), parsed.get('header')]
         return hashlib.sha256(json.dumps([b._incarnation, b.config.session_created, fields], sort_keys=True).encode()).hexdigest()
 
     async def _capture(self, pane):

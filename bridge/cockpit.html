@@ -316,18 +316,12 @@ addEventListener('error',function(event){
     border-radius:8px;background:var(--bg);color:var(--ink);font:12px var(--rail-sans);cursor:pointer}
   .bulk-targets button::after{content:' ×';color:var(--ink-dim)}
   .bulk-targets button:hover,.bulk-targets button:focus-visible{border-color:var(--amber)}
-  .roster-search-field{
-    display:flex;align-items:center;gap:7px;height:31px;padding:0 9px;
-    border:1px solid var(--hair);border-radius:7px;background:var(--panel);
+  .roster-bar #rosterFilter{
+    flex:1;min-width:0;width:0;height:30px;padding:0 6px;border:1px solid var(--hair);border-radius:7px;
+    background:var(--bg);color:var(--ink);font:12px var(--rail-sans);
   }
-  .roster-head.is-open .roster-search-field{height:30px;background:var(--bg)}
-  .roster-search-field:focus-within{border-color:rgb(var(--theme-accent-rgb) / .4);box-shadow:0 0 0 2px rgb(var(--theme-accent-rgb) / .06)}
-  .roster-search-icon{flex:none;width:14px;height:14px;fill:none;stroke:var(--amber);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-  .roster-search-field input{
-    flex:1;min-width:0;width:auto;height:29px;padding:0;border:0;background:transparent;outline:none;
-    color:var(--ink);font-size:calc(var(--left-text-size,13px) * 10.5 / 13);letter-spacing:.03em;
-  }
-  .roster-search-field input::placeholder{color:var(--ink-faint)}
+  .roster-bar #rosterFilter:focus{outline:1px solid var(--amber);outline-offset:-1px}
+  .roster-bar #rosterFilter::placeholder{color:var(--ink-dim)}
   .roster-periods{display:flex;align-items:center;gap:2px;padding:1px;border:1px solid var(--hair);border-radius:7px;background:rgb(var(--theme-ink-rgb) / .03)}
   .roster-periods .oc-btn{flex:1;min-width:0;padding:0 4px;font-size:10px;letter-spacing:.05em}
   .roster-periods .oc-btn[aria-selected="true"]{
@@ -409,9 +403,18 @@ addEventListener('error',function(event){
   .header-utility:hover,.header-utility:focus-visible,.header-utility[aria-expanded="true"]{color:var(--ink);background:rgb(var(--theme-ink-rgb) / .067)}
   .header-utility:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
   .roster-head .colhead-title{white-space:nowrap;margin-right:6px}
-  .roster-head .actions{min-width:0}
-  .roster-head:not(.is-open) .actions{flex:1;padding-left:6px}
-  .roster-head:not(.is-open) .actions #newAgentBtn{margin-left:auto;margin-right:0}
+  .roster-head .actions{flex:1;min-width:0;gap:4px}
+  /* Relative to the same pane padding as the rows, face and pin centres are 23 and 22px in. */
+  .roster-head:not(.is-open) .actions{padding-inline:7px calc(6px + var(--roster-gutter,0px))}
+  .roster-bar .oc-tray{border:0}
+  .roster-bar .oc-btn{--oc-size:32px;border-radius:50%}
+  .roster-bar [data-tray-select]{flex:1;min-width:0}
+  .roster-bar #newAgentBtn{
+    display:grid;place-items:center;padding:0;color:var(--amber);
+    background:rgb(var(--theme-accent-rgb) / .08);border:1px solid rgb(var(--theme-accent-rgb) / .31);
+  }
+  .roster-bar #newAgentBtn:hover{background:rgb(var(--theme-accent-rgb) / .18)}
+  #newAgentBtn svg{width:20px;height:20px;stroke:currentColor;stroke-width:2;stroke-linecap:round}
   .mail-head{justify-content:flex-end;gap:8px}
   .roster-grouping[hidden]{display:none}
   .roster-head .roster-status{flex:0 1 auto;min-width:0}
@@ -525,6 +528,8 @@ addEventListener('error',function(event){
   .agent.peer-agent:is(.ask,.question) > .medal .ring{border-color:var(--theme-status-alert,#ff6a5d)}
   .agent.peer-agent.stalled > .medal .ring{border-color:var(--amber)}
   .agent .crow1{position:relative;align-items:center;gap:2px;margin-inline-end:-10px}
+  .agent .cbody>.peer-machine-tag{position:relative;inset-inline-start:10px}
+  .roster.select-mode .agent .cbody>.peer-machine-tag{top:2px}
   .agent .roster-fold{--oc-size:18px}
   .agent .name-copy{--oc-size:18px;flex:none;margin-inline-start:auto}
   /* Keep fold targets stationary. Leaf rows can reclaim the idle copy space. */
@@ -1581,10 +1586,13 @@ addEventListener('error',function(event){
   .prompt-attachments[hidden]{display:none}
   .prompt-attachment{display:flex;align-items:center;gap:5px;min-width:0;max-width:min(240px,100%);height:25px;
     border-radius:6px;padding:2px 3px 2px 4px;background:var(--prompt-middle);color:var(--ink)}
+  html[data-demo="on"] :is(.pasted-panel,.pin-file[data-pasted]){display:none}
   .prompt-file-preview{width:24px;height:19px;object-fit:cover;border-radius:3px;flex:none}
   .prompt-file-icon{width:14px;height:16px;color:var(--ink-dim);flex:none}
   .prompt-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--rail-sans)}
   #promptFiles .prompt-attachment{max-width:min(340px,100%);height:30px}
+  #promptFiles .prompt-attachment:has(.paste-status){height:auto;min-height:30px}
+  .paste-status{white-space:normal;font:11px/1.25 var(--rail-sans);flex:0 1 auto}
   .prompt-upload-track{appearance:none;width:78px;min-width:36px;height:4px;border:0;border-radius:4px;background:var(--hair);overflow:hidden}
   .prompt-upload-track::-webkit-progress-bar{background:transparent}
   .prompt-upload-track::-webkit-progress-value{background:var(--amber)}
@@ -2484,6 +2492,46 @@ addEventListener('error',function(event){
   .telemetry-physics-param-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
   .telemetry-physics-param-label{color:var(--ink-dim);font-size:11.5px;letter-spacing:.008em}
   .telemetry-physics-param .settings-range{height:15px}
+/* The switcher shares the model list's edges and leaves the launch form alone. */
+#spawnOverlay.spawn-switching #spawnModelSheet:has(#switchPermissions .sw-fold[aria-expanded=true]) .spawn-sheet-in,
+#spawnOverlay.spawn-switching #spawnModelSheet:has(#switchPermissions.ready:not([data-off-permissions])) .spawn-sheet-in{height:auto}
+#spawnOverlay.spawn-switching #spawnModelSheet:has(#switchReview:not([data-off-review])) .spawn-sheet-in{height:auto}
+#spawnOverlay.spawn-switching #spawnModelSheet:has(#switchPermissions:not([data-off-permissions])) .spawn-model-scroll{min-height:74px}
+#switchPermissions{--switch-edge:12px;--switch-ease:cubic-bezier(.18,.82,.24,1);margin-top:8px;border-top:1px solid var(--hair);font:13px/1.4 var(--rail-sans);flex:none;color:var(--ink)}
+#switchPermissions button{border:none;background:none;color:inherit;font:inherit;cursor:pointer;min-height:32px;border-radius:7px;padding:0 var(--switch-edge)}
+#switchPermissions button:not(:disabled):hover{background:rgba(160,150,135,.1)}
+#switchPermissions button:disabled{cursor:default;color:var(--ink-dim)}
+#switchPermissions button:focus-visible,#switchReview button:focus-visible{outline:1px solid var(--amber);outline-offset:-2px}
+#switchPermissions svg{width:16px;height:16px;flex:none;color:var(--ink-dim);stroke:currentColor;fill:none;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.55}
+#switchPermissions :is(.sw-fold,.sw-row){width:100%;display:flex;align-items:center;gap:10px}
+#switchPermissions .sw-fold{gap:17px;height:34px}
+#switchPermissions .sw-fold[aria-expanded=true] svg:not(:last-child){visibility:hidden}
+#switchPermissions .sw-fold[aria-expanded=true]{height:22px;min-height:22px}
+#switchPermissions svg:last-child{width:13px;margin-left:auto;transition:transform 180ms var(--switch-ease)}
+#switchPermissions .sw-fold[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+#switchPermissions .sw-row svg:last-child{margin-left:0;transform:rotate(-90deg)}
+#switchPermissions .sw-row[aria-expanded=true] svg:last-child{transform:none}
+#switchPermissions .sw-row span{margin-left:auto;color:var(--ink-dim)}
+#switchPermissions .sw-row.changed:after{content:"";order:1;width:5px;height:5px;border-radius:50%;background:var(--amber)}
+#switchPermissions .sw-row :is(span,svg:last-child){order:2}
+#switchPermissions .sw-clip{display:grid;grid-template-rows:0fr;transition:grid-template-rows 140ms ease-in}
+#switchPermissions .sw-clip.open{grid-template-rows:1fr;transition:grid-template-rows 220ms var(--switch-ease)}
+#switchPermissions .sw-clip>div{min-height:0;overflow:hidden}
+#switchPermissions .sw-entry{opacity:0;transform:translateY(-4px);transition:opacity 100ms ease-in,transform 120ms ease-in}
+#switchPermissions .open .sw-entry{opacity:1;transform:none;transition:opacity 150ms var(--switch-ease) var(--lag),transform 185ms var(--switch-ease) var(--lag)}
+#switchPermissions .sw-options{display:flex;flex-wrap:wrap;justify-content:space-between;padding:0 8px 4px 33px;color:var(--ink-dim)}
+#switchPermissions .sw-options button{padding-inline:5px;font-size:12px;overflow-wrap:anywhere}
+#switchPermissions :is(svg.active,.changed span,button[aria-pressed=true]){color:var(--amber)}
+#switchPermissions p,#switchReview p{margin:3px var(--switch-edge) 8px;color:var(--ink-dim);font-size:12px;overflow-wrap:anywhere}
+#switchReview{--switch-edge:12px;flex:none;font:13px/1.5 var(--rail-sans);overflow-wrap:anywhere}
+#switchReview strong{display:block;font-size:17px;margin:8px var(--switch-edge)}
+#switchReview .sw-pair{display:flex;align-items:baseline;gap:10px;margin:14px var(--switch-edge) 2px}
+#switchReview .sw-pair span{margin-left:auto;color:var(--ink-dim)}
+#switchReview .sw-pair b{color:var(--amber);font-weight:500}
+#switchReview footer{display:flex;justify-content:flex-end;gap:12px;margin-top:14px}
+#spawnModelSheet .spawn-sheet-in:has(#switchReview:not([data-off-review]))>:not(#switchReview){display:none!important}
+@media(prefers-reduced-motion:reduce){#switchPermissions *{transition:none!important}}
+
 </style>
 <link rel="stylesheet" href="theme_light.css">
 <link rel="stylesheet" href="button_language.css">
@@ -2552,24 +2600,23 @@ addEventListener('error',function(event){
       <div class="colhead roster-head" id="rosterHead" aria-label="Agents">
         <div class="roster-bar">
           <span class="actions">
-            <span class="tag roster-status" id="rosterTag" role="status" hidden></span>
             <span class="oc-tray oc-tray--m roster-grouping" id="rosterGrouping">
               <button class="oc-btn oc-btn--standard oc-btn--m" type="button" data-roster-grouping="machine" data-icon="monitor" title="Grouped by machine. Switch to grouping by team." aria-label="Grouped by machine. Switch to grouping by team."></button>
             </span>
             <span class="oc-tray oc-tray--m" data-tray-select="independent">
-              <button class="oc-btn oc-btn--standard oc-btn--m roster-select" id="rosterSearchBtn" type="button" aria-label="Find agents" title="Find agents" aria-expanded="false" aria-controls="rosterSearch" data-icon="search"></button>
+              <button class="oc-btn oc-btn--standard oc-btn--m roster-select" id="rosterSearchBtn" type="button" aria-label="Find agents" title="Find agents" aria-expanded="false" aria-controls="rosterFilter rosterSearch" data-icon="search"></button>
+              <input id="rosterFilter" type="search" autocomplete="off" aria-label="Find agents" placeholder="Find an agent" hidden>
               <button class="oc-btn oc-btn--standard oc-btn--m roster-select" id="rosterSelectBtn" type="button" aria-label="Select agents" title="Select agents" aria-pressed="false" aria-controls="rosterSelectLayer" data-icon="select"></button>
             </span>
-            <button class="oc-btn oc-btn--primary oc-btn--m" id="newAgentBtn" type="button" aria-haspopup="dialog" aria-label="New agent" title="New agent" data-icon="plus"></button>
+            <button class="oc-btn oc-btn--primary oc-btn--m" id="newAgentBtn" type="button" aria-haspopup="dialog" aria-label="New agent" title="New agent">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
             <button class="oc-btn oc-btn--quiet oc-btn--m roster-layer-close" id="rosterCloseBtn" type="button" aria-label="Close" title="Close" hidden data-icon="close"></button>
           </span>
         </div>
+        <span class="tag roster-status" id="rosterTag" role="status" hidden></span>
         <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" id="rosterExitResultsBtn" type="button" aria-haspopup="dialog" hidden>Last Exit results</button>
         <div class="roster-layer roster-search-layer" id="rosterSearch" hidden>
-          <div class="roster-search-field">
-            <svg class="roster-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
-            <input id="rosterFilter" type="search" autocomplete="off" aria-label="Find agents" placeholder="Find an agent">
-          </div>
           <div class="roster-periods" id="rosterPeriods" role="tablist" aria-label="Roster period">
             <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" type="button" role="tab" data-period="live" aria-selected="true">Live</button>
             <button class="oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text" type="button" role="tab" data-period="7d" aria-selected="false" tabindex="-1">7d</button>
@@ -3376,6 +3423,8 @@ addEventListener('error',function(event){
           <label><input type="radio" name="policy" value="danger-full-access">Full access</label>
         </fieldset>
         <div id="effortRow" hidden><div id="effortChoices"></div></div>
+        <div id="switchPermissions" hidden></div>
+        <div id="switchReview" hidden></div>
         <div id="spawnSwitchFoot" hidden><span></span><button type="button" class="oc-btn oc-btn--primary oc-btn--m oc-btn--auto oc-btn--text" id="spawnSwitchUse" disabled>Use</button></div>
       </div>
     </section>
@@ -3422,6 +3471,8 @@ addEventListener('error',function(event){
 <script defer src="voice_scientists.js"></script>
 <script src="prompt_recipients.js"></script>
 <script src="prompt_attachments.js"></script>
+<script src="pasted_image.js"></script>
+<script src="pasted_share.js"></script>
 <script>
 /* ════════════════════════════════════════════════════════════════════
    LIVE TERMINAL — WS protocol v2. One same-origin backend supplies
@@ -8654,21 +8705,34 @@ function usageCodexWindows(accounts){
 function usageCodexTotal(accounts){
   const {shared,windows}=usageCodexWindows(accounts),plans=accounts.map(usageCodexPlan);
   const complete=(shared||accounts.length===1)&&windows.every(Boolean);
-  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const weight=plans.reduce((sum,p)=>sum+p.weight,0);
+  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/weight:null;
   const previous=complete&&windows.some((w,i)=>usagePrevious(w,accounts[i].status==='stale'));
+  // Resets can differ. Compare the same capacity at one instant, or omit the target.
+  let pace=null;
+  if(complete&&!previous){
+    const now=Date.now()/1000;
+    const targets=windows.map((w,i)=>usageWindowPace(w,accounts[i].status==='stale',now));
+    if(targets.every(Boolean)){
+      const pacePct=targets.reduce((sum,t,i)=>sum+t.pacePct*plans[i].weight,0)/weight;
+      const delta=percent-pacePct;
+      pace={pacePct,delta,tier:usagePaceTier(delta)};
+    }
+  }
   const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '
     +(windows[i]?usageWindowTitle(windows[i],p.status==='stale'):usageProviderReason(p,'unavailable')));
-  const title='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
+  const summary='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
     :Math.round(percent)+'% left'+(previous?' (includes previous values)':'')
-      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)')+'\n'+details.join('\n');
-  return {percent,previous,title};
+      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)');
+  const formatTitle=note=>summary+note+'\n'+details.join('\n');
+  return {percent,previous,formatTitle,pace,windows:complete?windows:[]};
 }
 function usageCodexHeader(accounts){
   const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
   slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
   paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
   if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
-  slot.title=total.title;return slot;
+  slot.title=total.formatTitle(paintUsageShortfall(slot,total.pace));return slot;
 }
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
@@ -8796,9 +8860,9 @@ function usageWindowSpanSeconds(w){
   return USAGE_WINDOW_SPANS[id]||null;
 }
 function usagePaceTier(delta){return delta>-5?'ok':delta>-15?'warn':'low';}
-function usageWindowPace(w,stale){
+function usageWindowPace(w,stale,now=Date.now()/1000){
   if(!usageHasValue(w)||usagePrevious(w,stale)||!Number.isFinite(w.resets_at))return null;
-  const remaining=w.resets_at-Date.now()/1000;
+  const remaining=w.resets_at-now;
   if(remaining<=0)return null;
   const span=usageWindowSpanSeconds(w);
   if(!span)return null;
@@ -8812,8 +8876,10 @@ function usagePaceSummary(pace){
   return `${d>=0?'+':''}${d}% vs pace`;
 }
 function paintUsagePaceTail(slot,w,stale){
+  return paintUsageShortfall(slot,w&&usageWindowPace(w,stale));
+}
+function paintUsageShortfall(slot,pace){
   slot.querySelector('.up-pace-tail')?.remove();
-  const pace=w&&usageWindowPace(w,stale);
   if(!pace||pace.delta>-3)return '';
   // The meter starts at noon and runs clockwise. Draw only the shortfall.
   const start=(pace.pacePct+pace.delta)*3.6-90;
@@ -9003,8 +9069,9 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const total=usageCodexTotal(accounts),counted=new Set(total.percent===null?[]:usageCodexWindows(accounts).windows);
-  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  const total=usageCodexTotal(accounts),counted=new Set(total.windows);
+  const title=total.formatTitle(total.pace?', '+usagePaceSummary(total.pace):'');
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,title,total.pace);
   if(total.percent!==null){
     sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
     dial.classList.toggle('up-previous',total.previous);
@@ -9015,7 +9082,7 @@ function usageCodexGroupRow(accounts){
   const body=document.createElement('div');body.className='up-body-of';
   const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
   const logo=document.createElement('img');logo.className='up-logo';logo.src=USAGE_LOGO.codex;logo.alt='';name.prepend(logo);
-  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=total.title;head.append(name,legend);body.appendChild(head);
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=title;head.append(name,legend);body.appendChild(head);
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
   for(const [label,seconds] of periods){
@@ -9041,7 +9108,7 @@ function usageCodexGroupRow(accounts){
     const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,counted.has(w),reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
   }
   body.appendChild(bars);sec.append(dial,body);
-  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
+  sec.setAttribute('aria-label',title.replace(/\n/g,'; '));return sec;
 }
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
@@ -9386,6 +9453,7 @@ function paintPaneHeading(heading,session,status,active=false){
 /* The roster row of an agent that can continue on another model, here or on another machine. */
 function switchableAgent(session){
   const remote=remoteTabs.get(session),agent=remote?remote.agent:currentAgentNamed(session);
+  if(!remote&&agent?.running===false&&['gone','retired'].includes(agent.category)&&agent.reconfigure_v1?.enabled===true&&agent.history_session_id)return agent;
   return agent?.running===true&&(remote?!remote.machineOffline:agent.history_session_id)?agent:null;
 }
 for(const type of ['click','keydown','pointerdown'])document.querySelector('.screen').addEventListener(type,event=>{
@@ -9563,6 +9631,10 @@ const rosterBulkMessage=document.getElementById('rosterBulkMessage');
 const rosterBulkReboot=document.getElementById('rosterBulkReboot');
 const rosterBulkRebootLabel=document.getElementById('rosterBulkRebootLabel');
 const rosterHead=document.getElementById('rosterHead');
+// The pin moves when a non-overlay scrollbar appears or disappears.
+new ResizeObserver(()=>{
+  rosterHead.style.setProperty('--roster-gutter',(rosterEl.offsetWidth-rosterEl.clientWidth)+'px');
+}).observe(rosterEl);
 const rosterGroupingControl=document.getElementById('rosterGrouping');
 const rosterGroupingButton=rosterGroupingControl.querySelector('[data-roster-grouping]');
 const newAgentBtn=document.getElementById('newAgentBtn');
@@ -10631,6 +10703,7 @@ function setRosterLayer(search){
   const select=rosterSelectMode;
   rosterLayer=select?'select':search?'search':'normal';
   setHidden(rosterSearch,!search);
+  setHidden(rosterFilter,!search);
   setHidden(rosterSelectLayer,!select);
   setAttr(rosterSearchBtn,'aria-expanded',String(search));
   setHidden(rosterCloseBtn,rosterLayer==='normal');
@@ -11588,11 +11661,13 @@ document.addEventListener('keydown',event=>{
 window.addEventListener('resize',()=>{if(detailAnchor)positionAgentDetail(detailAnchor);});
 rosterEl.addEventListener('scroll',()=>{if(detailAnchor)positionAgentDetail(detailAnchor);},{passive:true});
 
+let switchSupported=false;
 function loadPermissionApi(refresh=false){
   if(!refresh&&performance.now()-permissionApiCheckedAt<30000)return Promise.resolve(permissionApi);
   permissionApiRequest??=fetch('/api/version',{cache:'no-store'})
     .then(response=>response.ok?response.json():null)
     .then(version=>{
+      switchSupported=version?.api>=86&&(version.runtime_mode===undefined||version.runtime_mode==='legacy')&&version.reconfigure_v1===true;
       if(!Number.isInteger(version?.api))return null;
       const api=version.runtime_mode&&version.runtime_mode!=='legacy'?0:version.api;
       updateDesktopNotifyGeneration(api>=desktopNotifyMinApi?version.desktop_notify_generation:null);
@@ -11714,7 +11789,9 @@ permissionConfirm.addEventListener('keydown',event=>event.stopPropagation());
 for(const type of ['click','keydown'])agentDetail.addEventListener(type,event=>{
   const name=detailAnchor?.dataset.agent;
   if(!event.target.closest('[data-switch]')||!name||type==='keydown'&&!['Enter',' '].includes(event.key))return;
-  event.preventDefault();jumpToAgent(name);
+  event.preventDefault();
+  if(switchableAgent(name)?.running===false){hideAgentDetail(detailAnchor,true);openModelSwitch(name,promptInput);return;}
+  jumpToAgent(name);
   setTimeout(()=>openModelSwitch(name,[...document.querySelectorAll('.pane-model')].find(chip=>chip.getClientRects().length&&
     (chip.closest('.split-cell')?.dataset.session||name)===name)||promptInput));
 });
@@ -11927,7 +12004,7 @@ async function changeAgentPermission(original,key,value,sameValue=false,confirme
   const {name}=original;
   const browserMode=key==='browser_use'&&typeof value==='string';
   if(permissionChangeBusy||bulkActionBusy||pendingAgentAction(name))return;
-  if(key!=='permissions'&&key!=='approval_mode'&&!sameValue){
+  if(key!=='permissions'&&key!=='approval_mode'&&key!=='reconfigure'&&!sameValue){
     const setting=agentPermissionSetting(original,key,permissionApi);
     if(value===(browserMode?setting.mode:setting.value))return;
   }
@@ -11949,9 +12026,7 @@ async function changeAgentPermission(original,key,value,sameValue=false,confirme
     if(!displayed||!samePermissionConversation(displayed,original)||displayed.running!==original.running){
       throw new Error('The agent changed. Choose permissions again');
     }
-    const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
-      'created','running','category','program','session_action_revision','computer_use','browser_use','browser_mode','permission_batch','approval_mode'];
-    const expected=Object.fromEntries(fields.filter(field=>original[field]!==undefined).map(field=>[field,original[field]]));
+    const expected=permissionExpected(original);
     const newPersonal=!sameValue&&(browserMode&&value==='personal'||key==='permissions'&&value?.browser_mode==='personal');
     let personal_browser;
     if(api>=72&&newPersonal){
@@ -15524,6 +15599,7 @@ function dismissSpawnSheet(restoreFocus=false){
   const sheet=spawnOpenSheet,chip=spawnOpenChip;
   if(sheet===spawnModelSheet&&spawnInventory)forgetSpawnInventory();
   if(sheet===spawnDirSheet){
+    resetSpawnTrees();
     ++spawnDirBrowseEpoch;++spawnDirSearchEpoch;clearTimeout(spawnDirSearchTimer);
   }
   spawnOpenSheet=spawnOpenChip=null;
@@ -15576,6 +15652,56 @@ const spawnDirSearchStatus=document.getElementById('spawnDirSearchStatus');
 let spawnDirPath='',spawnDirHome='',spawnDirBrowsePath='',spawnDirBrowseEpoch=0,spawnDirDefaultEpoch=0;
 let spawnDirChildren=[],spawnDirSearchEpoch=0,spawnDirSearchTimer,spawnDirActive=-1;
 const spawnDirResultPaths=new WeakMap();
+let spawnTreeView,spawnTreeRequest,spawnPendingTree,spawnLaunchTree,spawnLocalTree;
+function spawnTreeNeedsSelection(){
+  if(!spawnLaunchTree)return false;
+  const {path,checkout}=spawnLaunchTree;
+  return !path||path!==spawnDirPath||!checkout||!['use','create'].includes(checkout.mode)
+    ||!Array.isArray(checkout.owners)||typeof checkout.branch!=='string'
+    ||!/^[a-f0-9]{32}$/.test(checkout.repo)||!/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(checkout.sha)
+    ||spawnCatalog?.worktree_picker!==true||spawnCatalog.runtime_mode==='fresh';
+}
+function resetSpawnTrees(){
+  spawnTreeRequest?.abort();
+  spawnTreeView?.remove();
+  spawnTreeRequest=spawnTreeView=spawnPendingTree=null;
+  spawnDirUse.textContent='Use this folder';
+}
+const spawnTreeDemo=()=>Boolean(globalThis.OrreryDemo?.on||document.documentElement.dataset.demo==='on');
+async function loadSpawnTrees(path){
+  if(spawnSwitch||!path||spawnCatalog?.runtime_mode==='fresh')return;
+  if(spawnRemoteMode()&&!spawnRemoteCatalog?.worktree_picker)return;
+  const remote=spawnRemoteMode(),slug=spawnMachineSlug;
+  const controller=spawnTreeRequest=new AbortController();
+  const url=remote?'/telemetry/peer-relay/'+encodeURIComponent(slug)+'/view/spawn/dirs?'+
+    new URLSearchParams({catalog:spawnRemoteCatalog.catalog,directory:spawnRemoteDir,worktrees:1}):
+    '/api/spawn-worktrees?path='+encodeURIComponent(path);
+  try{
+    const response=await fetch(url,{signal:controller.signal,cache:'no-store',
+      headers:remote?{}:{'X-Orrery-Worktrees':'1'}});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(!data.choices?.length||controller.signal.aborted)return;
+    await import('/network/spawn_worktrees.js');
+    if(controller.signal.aborted||spawnOpenSheet!==spawnDirSheet||slug!==spawnMachineSlug)return;
+    spawnTreeView=window.OrrerySpawnWorktrees.mount(dirCrumbs,data,{
+      machine:spawnMachineEntry()?.name||slug||'This PC',demo:spawnTreeDemo,
+      portrait:name=>remote?remotePortraitUrl(slug,name):localPortraitUrl(name),
+      resize:()=>positionSpawnSheet(spawnDirSheet,spawnDirButton),
+      select:choice=>{
+        spawnPendingTree=choice;
+        spawnDirUse.hidden=false;
+        spawnDirUse.disabled=false;
+        spawnDirUse.textContent=!choice?'Use this folder':choice.checkout.mode==='create'?
+          'Create worktree':choice.checkout.owners.length?'Join':'Use worktree';
+      },
+    });
+  }catch(_){/* Older destinations keep their ordinary folder picker. */}
+}
+if(window.MutationObserver)new MutationObserver(()=>{
+  spawnTreeView?.refresh();
+  if(spawnLaunchTree)renderSpawnDirPath();
+}).observe(document.documentElement,{attributes:true,attributeFilter:['data-demo','data-demo-sync']});
 function renderSpawnDirPath(){
   const label=document.getElementById('spawnDirSelected');
   const path=spawnDirPath.replace(/\/+$/,'')||(spawnDirPath?'/':'');
@@ -15583,6 +15709,15 @@ function renderSpawnDirPath(){
   // Another machine names its own home. Its path says nothing about this one's.
   const remote=typeof spawnRemoteMode==='function'&&spawnRemoteMode();
   const home=remote?remoteSpawnDirectory()?.label==='~':path===spawnDirHome;
+  label.style.whiteSpace=spawnLaunchTree?'normal':'';
+  label.style.overflowWrap=spawnLaunchTree?'anywhere':'';
+  spawnDirButton.style.height=spawnLaunchTree?'auto':'';
+  if(spawnLaunchTree){
+    label.textContent=spawnTreeDemo()?'Workspace':spawnLaunchTree.label;
+    spawnDirButton.title=label.textContent;
+    spawnDirButton.setAttribute('aria-label','Folder: '+label.textContent);
+    return;
+  }
   label.textContent=demo?'Workspace':path&&home?'~':path.split('/').at(-1)||path||'Folder';
   spawnDirButton.title=demo?'Workspace':spawnDirPath||'Folder';
   spawnDirButton.setAttribute('aria-label',demo?'Workspace':spawnDirPath?'Folder: '+spawnDirPath:'Folder');
@@ -15591,7 +15726,10 @@ function openSpawnDirPicker(){
   if(spawnOpenSheet===spawnDirSheet){dismissSpawnSheet(true);return;}
   if(spawnFormIsBusy())return;
   if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
+    resetSpawnTrees();
     renderRemoteSpawnDirs();
+    spawnDirBrowsePath=remoteSpawnDirectory()?.path;
+    loadSpawnTrees(spawnDirBrowsePath);
     toggleSpawnSheet(spawnDirSheet,spawnDirButton,spawnDirResults.querySelector('button')||spawnDirButton);
     return;
   }
@@ -15602,10 +15740,12 @@ function openSpawnDirPicker(){
   toggleSpawnSheet(spawnDirSheet,spawnDirButton,spawnDirSearch);
   browseDir(spawnDirPath||'~');
 }
-function chooseSpawnDir(path){
+function chooseSpawnDir(path,choice=null){
+  spawnLaunchTree=choice;
   if(typeof spawnRemoteMode==='function'&&spawnRemoteMode()){
     const index=spawnRemoteCatalog?.directories?.findIndex(dir=>dir.path===path)??-1;
-    if(index>=0)spawnRemoteDir=index;
+    if(choice)spawnRemoteDir=choice.index;
+    else if(index>=0)spawnRemoteDir=index;
   }
   spawnDirPath=path;renderSpawnDirPath();dismissSpawnSheet(true);
   spawnProblem='';updateSpawnAvailability();
@@ -15614,7 +15754,7 @@ function chooseSpawnDir(path){
 spawnDirButton.addEventListener('click',openSpawnDirPicker);
 spawnDirUse.addEventListener('click',()=>{
   if(spawnDirUse.disabled||!spawnDirBrowsePath)return;
-  chooseSpawnDir(spawnDirBrowsePath);
+  chooseSpawnDir(spawnPendingTree?.path||spawnDirBrowsePath,spawnPendingTree);
 });
 function activeSpawnDirResult(index,scroll=false){
   const rows=spawnDirResults.children;
@@ -15651,7 +15791,7 @@ function updateSpawnDirSearch(){
   const epoch=++spawnDirSearchEpoch;
   clearTimeout(spawnDirSearchTimer);
   const query=spawnDirSearch.value.trim(),under=spawnDirBrowsePath;
-  spawnDirUse.hidden=Boolean(query);
+  spawnDirUse.hidden=Boolean(query)&&!spawnPendingTree;
   if(!query){renderSpawnDirResults(spawnDirChildren);return;}
   const activePath=spawnDirResultPaths.get(spawnDirResults.children[spawnDirActive]);
   renderSpawnDirResults([]);
@@ -15827,7 +15967,7 @@ function chooseSpawnMachine(slug){
   if(spawnFormIsBusy())return;
   if(slug===spawnMachineSlug)return;
   spawnSpeed.reset();
-  if(!spawnMachineSlug&&slug){spawnLocalDir=spawnDirPath;spawnLocalChoices=spawnLocalToolState();}
+  if(!spawnMachineSlug&&slug){spawnLocalDir=spawnDirPath;spawnLocalTree=spawnLaunchTree;spawnLocalChoices=spawnLocalToolState();}
   if(spawnMachineMenu.matches(':popover-open'))spawnMachineMenu.hidePopover();
   for(const menu of [spawnComputerMenu,spawnBrowserMenu])if(menu.matches(':popover-open'))menu.hidePopover();
   dismissSpawnSheet();
@@ -15838,6 +15978,7 @@ function chooseSpawnMachine(slug){
   modelChoices.replaceChildren();
   if(!slug)forgetSpawnInventory();
   spawnMachineSlug=slug;
+  spawnLaunchTree=null;
   spawnRemoteCatalog=null;spawnRemoteModel=0;spawnRemoteRoute=null;spawnRemoteEffort=null;spawnRemoteDir=0;
   spawnModelSearch.value='';
   if(!slug&&selFamily==='local')restoreSpawnModelSearch();
@@ -15849,7 +15990,7 @@ function chooseSpawnMachine(slug){
   spawnTools.hidden=Boolean(slug);
   paintSpawnMachines();
   if(!slug){
-    spawnDirPath=spawnLocalDir;renderSpawnDirPath();
+    spawnDirPath=spawnLocalDir;spawnLaunchTree=spawnLocalTree;renderSpawnDirPath();
     const saved=spawnLocalChoices;spawnLocalChoices=null;
     if(saved){
       spawnComputerMode=saved.computerMode;spawnComputerChosen=saved.computerChosen;
@@ -15889,7 +16030,7 @@ function pickRemoteSpawnRoute(){
   const start=switchEffort(remoteSpawnModel()?.model);
   if(efforts.includes(start))spawnRemoteEffort=start;
 }
-function remoteSpawnDirectory(){return spawnRemoteCatalog?.directories?.[spawnRemoteDir]||null;}
+function remoteSpawnDirectory(){return spawnLaunchTree||spawnRemoteCatalog?.directories?.[spawnRemoteDir]||null;}
 function renderRemoteSpawnHarnesses(){
   // The same harness segment as this machine, filled from that machine's routes.
   const routes=spawnRemoteChoices()&&Array.isArray(remoteSpawnModel()?.harnesses)?remoteSpawnModel().harnesses:[];
@@ -16082,6 +16223,7 @@ async function loadRemoteSpawnCatalog(){
     const problem=remoteSpawnCatalogProblem(response,data);
     if(problem)throw new Error(problem);
     if(stale())return;
+    spawnLaunchTree=null;
     spawnRemoteCatalog=data;
     spawnRemoteModel=Math.max(0,data.models.findIndex(data.models.some(row=>row.model===spawnSwitch?.model)?row=>row.model===spawnSwitch.model:row=>row.default));
     spawnRemoteRoute=null;pickRemoteSpawnRoute();
@@ -16128,6 +16270,7 @@ async function submitRemoteSpawn(){
     ...(!railSpeed.disabled&&route.key==='codex'&&railSpeed.checked!==(model.fast_default==='fast')
       ?{speed:railSpeed.checked?'fast':'standard'}:{}),
     ...(railFull&&catalog.full_access===true?{access_mode:'full'}:{}),
+    ...(spawnLaunchTree?{checkout:spawnLaunchTree.checkout}:{}),
     directory:spawnRemoteDir,task:spawnTask.value.trim(),effort:spawnRemoteEffort,
     role:choices?spawnRole.value.trim():'',...(name?{name}:{}),...remoteSpawnToolChoices()};
   const attempt={revision:spawnFormRevision,draft:spawnShownDraft,scientist:selScientist};
@@ -16144,6 +16287,7 @@ async function submitRemoteSpawn(){
       spawnRemoteBusyText='Starting '+result.name+'…';updateSpawnAvailability();
       result=await watchRemoteSpawn(base,receipt);
     }
+    if(result.state==='failed'&&spawnLaunchTree&&spawnTreeDemo())throw new Error('Review the worktree selection.');
     if(result.state==='failed')throw new Error(result.failure_text||'The launch failed on that machine.');
     if(result.state!=='ready'||!result.name)throw new Error('The launch result is unknown. Check that machine before retrying.');
     spawnRemoteBusyText='';
@@ -17281,12 +17425,13 @@ function updateSpawnAvailability(){
   const egoState=(spawnCatalog&&spawnCatalog.browser&&spawnCatalog.browser.ego)||{};
   const egoBlocked=spawnEgoNotice;
   egoBlocked.hidden=!egoState.reason;egoBlocked.textContent=egoState.reason||'';
-  const message=spawnProblem||(accountUnavailable?'Selected Codex account is unavailable. Choose again.':'')||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
+  const reselect=spawnTreeNeedsSelection();
+  const message=reselect?'Choose the worktree again in Folder.':spawnProblem||(accountUnavailable?'Selected Codex account is unavailable. Choose again.':'')||issue||[workspaceNotice,computerNotice,browserNotice,egoNotice].filter(Boolean).join(' ');
   const busy=spawnFormIsBusy();
   if(busy)spawnForm.setAttribute('aria-busy','true');
   else spawnForm.removeAttribute('aria-busy');
   spawnTask.readOnly=busy;
-  spawnSubmit.disabled=Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing||accountUnavailable
+  spawnSubmit.disabled=reselect||Boolean(spawnAttempt)||!spawnTask.value.trim()||!harness||Boolean(missingEffort)||spawnBrowserBlocked()||workspaceDenied||egoMissing||accountUnavailable
     ||Boolean(selScientist&&!spawnAdjective.value.trim());
   spawnDiscardDraft.disabled=busy;spawnDiscardDraft.hidden=spawnShownDraft===null;
   spawnStatus.textContent=message;spawnStatus.title=message;spawnStatus.hidden=!message;
@@ -17553,6 +17698,7 @@ async function browseDir(path,confirm=false,initial=false){
   const stillCurrent=()=>epoch===(initial?spawnDirDefaultEpoch:spawnDirBrowseEpoch);
   const selecting=!initial&&spawnOpenSheet===spawnDirSheet;
   if(selecting){
+    resetSpawnTrees();
     spawnDirUse.disabled=true;spawnDirSearchStatus.textContent='';
     if(!confirm){++spawnDirSearchEpoch;clearTimeout(spawnDirSearchTimer);}
   }
@@ -17581,6 +17727,7 @@ async function browseDir(path,confirm=false,initial=false){
   spawnDirBrowsePath=payload.path;
   spawnDirChildren=(payload.dirs||[]).map(dir=>({path:dir.path,label:dir.name}));
   renderSpawnDirCrumbs(payload.path);
+  loadSpawnTrees(payload.path);
   spawnDirUse.disabled=false;
   spawnDirSearch.value=query;
   updateSpawnDirSearch();
@@ -17805,7 +17952,8 @@ function saveSpawnDraft(){
   // Keep only editable draft fields in this viewer's storage.
   spawnShownDraft=JSON.stringify({
     task:spawnTask.value,role:spawnRole.value,adjective:spawnAdjective.value,scientist:selScientist,
-    dir:(typeof spawnRemoteMode==='function'&&spawnRemoteMode())?spawnLocalDir:spawnDirPath,selection,
+    dir:spawnRemoteMode()?spawnLocalDir:spawnDirPath,selection,
+    tree:(spawnRemoteMode()?spawnLocalTree:spawnLaunchTree)||undefined,
   });
   writeSpawnDraft(spawnShownDraft);
   if((typeof spawnRemoteMode!=='function'||!spawnRemoteMode())&&spawnDiscardDraft.hidden){
@@ -17884,7 +18032,12 @@ function prepareSpawnForm(raw,task=''){
   selScientist=spawnDraftText(draft?.scientist);
   ++spawnNameChoiceRequest;spawnFreeAdjectives=[];
   ++spawnDirDefaultEpoch;
-  spawnDirPath=spawnDraftText(draft?.dir);renderSpawnDirPath();
+  spawnLocalTree=null;
+  spawnDirPath=spawnDraftText(draft?.dir);
+  spawnLaunchTree=draft && Object.hasOwn(draft,'tree')
+    ? {path:draft.tree?.path,checkout:draft.tree?.checkout,label:spawnDraftText(draft.tree?.label,'Choose folder')}
+    : null;
+  renderSpawnDirPath();
   spawnProblem='';spawnChooseAgain=false;
   selProvider=selModel=selEffort=selFamily=selHarness=selUrlIndex=selUrlKey=spawnToolsRoute=null;
   spawnBrowserChosen=false;
@@ -17980,12 +18133,189 @@ function switchChoice(){
   return {family:selFamily,label:model.display_name||model.id,value:Object.fromEntries(['provider','harness','model','effort','url_index']
     .filter(key=>payload[key]!==undefined).map(key=>[key,payload[key]]))};
 }
+const swPanel=document.getElementById('switchPermissions'),swReview=document.getElementById('switchReview');
+const swFields={
+  access:['Access','M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Z'],
+  browser_mode:['Browser','M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M2 12h20M12 2c-6 4-6 16 0 20 6-4 6-16 0-20Z'],
+  computer_use:['Screen','M3 4h18v13H3ZM12 17v3m-5 0h10']
+};
+function swLabel(value){
+  if(value==='normal'&&spawnSwitch.original.harness_kind==='dsh')return 'Workspace';
+  return ({normal:'Standard','auto-review':'Auto review',full:'Full access',off:'Off',view:'View',
+    control:'Control',temporary:'Temporary',personal:'Personal',ego:'Ego',public:'Public',login:'Login'})[value]
+    ||OrreryDemo.mask(String(value||'—'));
+}
+function swText(parent,tag,text){
+  const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
+}
+function swButton(parent,label,action){
+  const button=swText(parent,'button',label);button.type='button';button.onclick=action;return button;
+}
+function swPlan(){
+  const s=spawnSwitch,a=s.original,choice=switchChoice(),cap=a.reconfigure_v1;
+  const sameRoute=choice&&!s.remote&&choice.family===switchAgentFamily(a)&&choice.value.url_index==null
+    &&SpawnPicker.harnessKey(selHarness)===SpawnPicker.harnessKey(a.harness_kind||a.program);
+  const reason=s.remote?'Permissions need approval on the other PC.':
+    !s.supported?'Update ORRERY on this computer first.':
+    cap?.enabled!==true?cap?.reason||'Cannot verify the original launch.':
+    a.running&&a.act_state!=='wait'?'Wait for the current turn to finish.':
+    !sameRoute?'This model cannot reopen the full conversation.':'';
+  const changes={...s.changes};
+  if(choice&&choice.value.model!==s.model)changes.model=choice.value.model;
+  if(choice?.value.effort&&choice.value.effort!==s.effort)changes.effort=choice.value.effort;
+  const controls=cap?.controls||{};
+  const expands=Object.keys(swFields).some(key=>{
+    if(!(key in changes))return false;
+    if(key==='browser_mode')return changes[key]!=='off';
+    const ranks=key==='access'?['normal','auto-review','full']:['off','view','control'];
+    return ranks.indexOf(changes[key])>ranks.indexOf(controls[key]?.value);
+  });
+  return {choice,sameRoute,changes,controls,reason,expands};
+}
+function swToggle(button,clip,open){
+  button.setAttribute('aria-expanded',String(open));clip.classList.toggle('open',open);clip.inert=!open;
+}
+function swPick(key,value){
+  const s=spawnSwitch,c=s.changes;
+  if(s.busy)return;
+  const resetEgo=c.browser_mode==='ego';
+  if(key==='browser_mode'){
+    delete c.browser_auth;delete c.browser_profile;delete c.personal_browser;
+    if(value==='personal'&&spawnManagedBrowser()?.id)c.personal_browser=spawnManagedBrowser().id;
+    if(value==='ego'){
+      const catalog=spawnEgoCatalog();
+      if(catalog.public_profile?.id){c.browser_auth='public';c.browser_profile=catalog.public_profile.id;}
+    }
+  }
+  if(value===s.original.reconfigure_v1.controls[key].value&&(value!=='ego'||resetEgo)){
+    delete c[key];
+    if(key==='browser_mode'){delete c.personal_browser;delete c.browser_auth;delete c.browser_profile;}
+  }else c[key]=value;
+  if(value!=='ego')s.selected=null;
+  paintSwitchChoice();
+  swPanel.querySelector('[data-control="'+key+'"]')?.focus();
+}
+function swEgo(box,c){
+  const catalog=spawnEgoCatalog(),profiles=spawnLoginProfiles(catalog);
+  function option(text,auth,id){
+    const button=swButton(box,text,()=>{c.browser_auth=auth;c.browser_profile=id;paintSwitchChoice();});
+    button.setAttribute('aria-pressed',String(c.browser_auth===auth&&c.browser_profile===id));
+  }
+  if(catalog.public_profile?.id)option('Public','public',catalog.public_profile.id);
+  if(profiles.length)option('Login','login',profiles.length===1?profiles[0].id:'');
+  if(c.browser_auth==='login'&&profiles.length>1){
+    box=swText(box.parentNode,'div','');box.className='sw-options';
+    for(const profile of profiles)option(OrreryDemo.mask(profile.name||profile.id),'login',profile.id);
+  }
+  const notice=egoChoiceNotice(catalog,c.browser_auth,c.browser_profile);
+  if(notice)swText(box.parentNode,'p',notice);
+}
+function paintSwitchPermissions(foot){
+  const s=spawnSwitch;if(!s)return;
+  const {choice,sameRoute,controls,reason,changes,expands}=swPlan(),use=foot.lastElementChild;
+  const legacy=reason&&s.original.running&&!Object.keys(s.changes).length;
+  use.textContent=legacy?'Use':expands?'Review changes':s.original.running?'Restart once':'Resume';
+  const unchanged=s.supported&&sameRoute&&!Object.keys(changes).length;
+  use.disabled=s.busy||!choice||unchanged||(!legacy&&!!reason)
+    ||(changes.browser_mode==='ego'&&!changes.browser_profile);
+  swPanel.hidden=false;swPanel.classList.toggle('ready',!!s.supported);swPanel.replaceChildren();
+  const fold=swButton(swPanel,'',()=>{s.open=!s.open;swToggle(fold,clip,s.open);});
+  fold.className='sw-fold';
+  const clip=swText(swPanel,'div','');clip.className='sw-clip';swToggle(fold,clip,s.open);
+  const rows=swText(clip,'div',''),labels=[];
+  function icon(key,active=false){
+    const path=swFields[key]?.[1]||'M6 9l6 6 6-6';
+    return '<svg aria-hidden="true" viewBox="0 0 24 24" class="'+(active?'active':'')+'"><path d="'+path+'"/></svg>';
+  }
+  for(const [key,[name]] of Object.entries(swFields)){
+    const control=controls[key],value=changes[key]??control?.value;
+    const title=name+': '+swLabel(value);
+    labels.push(title);
+    fold.insertAdjacentHTML('beforeend',icon(key,value&&!['normal','off'].includes(value)));
+    fold.lastElementChild.setAttribute('aria-label',title);
+    const entry=swText(rows,'div','');entry.className='sw-entry';entry.style.setProperty('--lag',(labels.length-1)*24+'ms');
+    const row=swButton(entry,'',()=>{
+      s.selected=s.selected===key?null:key;
+      for(const item of rows.querySelectorAll('.sw-row'))swToggle(item,item.nextElementSibling,item.dataset.control===s.selected);
+    });
+    row.className='sw-row'+(key in changes?' changed':'');row.dataset.control=key;
+    row.innerHTML=icon(key)+name+'<span></span>'+icon();
+    row.querySelector('span').textContent=swLabel(value);
+    row.disabled=!!reason||control?.can_change!==true;
+    const sub=swText(entry,'div','');sub.className='sw-clip';swToggle(row,sub,!row.disabled&&s.selected===key);
+    if(row.disabled){
+      if(!reason)swText(entry,'p',OrreryDemo.mask(control?.change_reason||'Unavailable on this PC.'));
+      continue;
+    }
+    const inner=swText(sub,'div',''),box=swText(inner,'div','');box.className='sw-options';
+    for(const option of control.options){
+      const b=swButton(box,swLabel(option),()=>swPick(key,option));
+      b.setAttribute('aria-pressed',String(value===option));
+      if(control.unavailable?.[option]){b.disabled=true;b.title=OrreryDemo.mask(control.unavailable[option]);}
+    }
+    if(key==='browser_mode'&&changes.browser_mode==='ego')swEgo(inner,s.changes);
+  }
+  fold.insertAdjacentHTML('beforeend',icon());
+  fold.title='Permissions · '+labels.join(' · ');fold.setAttribute('aria-label',fold.title);
+  if(reason)swText(rows,'p',OrreryDemo.mask(reason));
+}
+new ResizeObserver(()=>{
+  if(spawnSwitch&&spawnOpenSheet===spawnModelSheet)positionSpawnSheet(spawnModelSheet,spawnOpenChip);
+}).observe(swPanel.parentNode);
+function swBack(){
+  swReview.hidden=true;swReview.replaceChildren();
+  if(spawnSwitch){spawnSwitch.busy=false;paintSwitchChoice();document.getElementById('spawnSwitchUse').focus();}
+}
+swReview.addEventListener('keydown',event=>{
+  event.stopPropagation();
+  if(event.key==='Enter'||event.key==='Escape')event.preventDefault();
+  if(event.key==='Escape')swBack();
+});
+async function checkSwitch(s,plan){
+  s.busy=true;document.getElementById('spawnSwitchUse').disabled=true;
+  const a=s.original,changes=plan.changes;
+  try{
+    const checked=await postBulkAgentAction('session-action',{session:a.name,action:'reconfigure',api:86,
+      expected:permissionExpected(a),value:{check_only:true,reconfigure:changes}});
+    if(spawnSwitch!==s)return;
+    if(swPlan().reason||JSON.stringify(swPlan().changes)!==JSON.stringify(changes)||!checked.review||!Array.isArray(checked.expands))
+      throw new Error('Check the changes again.');
+    function apply(){
+      if(spawnSwitch!==s)return;
+      closeSpawnModal();
+      void changeAgentPermission(a,'reconfigure',{check_only:false,reconfigure:changes,review:checked.review});
+    }
+    if(!plan.expands&&!checked.expands.length){apply();return;}
+    swReview.hidden=false;
+    swText(swReview,'strong','Review changes');
+    swText(swReview,'p',OrreryDemo.mask(a.name+' · '+peerLocalMachineName('This computer')));
+    for(const [key,v] of Object.entries(changes)){
+      const line=swText(swReview,'div',swFields[key]?.[0]||({browser_auth:'Sign-in',browser_profile:'Profile',
+        personal_browser:'Browser app',model:'Model',effort:'Effort'})[key]);line.className='sw-pair';
+      swText(line,'span',swLabel(checked.before[key]??plan.controls[key]?.value??s[key]));
+      swText(line,'b',swLabel(checked.after[key]??v));
+    }
+    swText(swReview,'p',a.running?'Restarts once. No active turn will be interrupted.':'Resumes this stopped conversation.');
+    const footer=swText(swReview,'footer','');
+    const cancel=swButton(footer,'Cancel',swBack);cancel.className='oc-btn oc-btn--m oc-btn--auto';
+    swButton(footer,a.running?'Restart once':'Resume',apply).className='oc-btn oc-btn--primary oc-btn--m oc-btn--auto';
+    cancel.focus();
+  }catch(error){
+    if(spawnSwitch===s){swBack();showToast(OrreryDemo.mask(error.message),true);}
+  }
+}
+function permissionExpected(original){
+  const fields=['history_session_id','harness_kind','parent_state','project_key','permission_managed_launch',
+    'created','running','category','program','session_action_revision','computer_use','browser_use','browser_mode','permission_batch','approval_mode'];
+  return Object.fromEntries(fields.filter(field=>original[field]!==undefined).map(field=>[field,original[field]]));
+}
 function paintSwitchChoice(){
   const usage=usageData?.providers.find(p=>p.provider==={gemini:'antigravity',deepseek:'dsh'}[selFamily]||p.provider===selFamily);
   const left=!spawnRemoteMode()&&usage&&usageBinding(usage),foot=document.getElementById('spawnSwitchFoot');
   foot.firstElementChild.textContent=left?Math.round(left.remaining_percent)+'% left'
     +(usagePrevious(left,usage.status==='stale')?' · Prev':''):'';
   foot.lastElementChild.disabled=!switchChoice();
+  paintSwitchPermissions(foot);
 }
 function switchAgentFamily(agent){
   if(rosterIsLocal(agent))return 'local';
@@ -18000,10 +18330,14 @@ function openModelSwitch(session,chip){
   if(!agent||spawnOverlay.classList.contains('on'))return;
   if(modelSwitch.busy(session)){showToast('Take back the waiting message, or let the switch finish, before choosing again',true);return;}
   const remote=remoteTabs.get(session);
-  spawnSwitch={session,remote:Boolean(remote),model:agent.model_id,effort:agent.effort,harness:SpawnPicker.harnessKey(agent.harness_kind||agent.program),family:remote?'':switchAgentFamily(agent)};
+  spawnSwitch={session,original:structuredClone(agent),changes:{},open:false,remote:Boolean(remote),model:agent.model_id,effort:agent.effort,harness:SpawnPicker.harnessKey(agent.harness_kind||agent.program),family:remote?'':switchAgentFamily(agent)};
   openSpawnModal({restoreFocus:promptInput});
   spawnOverlay.classList.add('spawn-switching');spawnOverlay.setAttribute('aria-label','Switch model');
   document.getElementById('spawnSwitchFoot').hidden=false;
+  const owner=spawnSwitch;
+  loadPermissionApi(true).then(api=>{
+    if(spawnSwitch===owner){owner.supported=api>=86&&switchSupported;paintSwitchChoice();}
+  });
   if(remote)chooseSpawnMachine(remote.machine);
   toggleSpawnSheet(spawnModelSheet,chip,providerTabs);
   if(!remote)moveSpawnMarker(providerTabs,spawnProviderMarker);
@@ -18011,11 +18345,16 @@ function openModelSwitch(session,chip){
 document.getElementById('spawnSwitchUse').addEventListener('click',()=>{
   const choice=switchChoice(),{session}=spawnSwitch;
   if(!choice)return;
+  const plan=swPlan();
+  if(!plan.reason){void checkSwitch(spawnSwitch,plan);return;}
+  if(!spawnSwitch.original.running||Object.keys(spawnSwitch.changes).length)return;
   closeSpawnModal();void modelSwitch.choose(session,choice);
 });
 function closeSpawnModal(){
   window.stopSpawnDictation?.();
   if(spawnSwitch){
+    swPanel.hidden=swReview.hidden=true;swPanel.classList.remove('ready');swPanel.replaceChildren();swReview.replaceChildren();
+    document.getElementById('spawnSwitchUse').textContent='Use';
     spawnSwitch=null;spawnOverlay.classList.remove('spawn-switching');spawnOverlay.setAttribute('aria-label','New agent');
     document.getElementById('spawnSwitchFoot').hidden=true;
   }
@@ -18041,7 +18380,7 @@ document.getElementById('spawnCodexAccount').addEventListener('change',updateSpa
 function spawnPayloadFromForm(){
   const dir=spawnDirPath;
   const legacyHarness={claude:'claude-code',codex:'codex',gemini:'gemini'}[selProvider];
-  return buildSpawnPayload({
+  const payload=buildSpawnPayload({
     task:spawnTask.value,role:spawnRole.value,
     name:composedName(),
     provider:selProvider,
@@ -18058,8 +18397,12 @@ function spawnPayloadFromForm(){
     speed:spawnSpeed.value(spawnSpeedModel()),
     dir,
   });
+  if(spawnLaunchTree)payload.checkout=spawnLaunchTree.checkout;
+  return payload;
 }
 function spawnFailureReason(status,fallback){
+  if(status?.error_code==='checkout_changed')return 'Worktree unavailable. Choose a folder again.';
+  if(status?.error_code==='checkout_busy')return 'New agents'+(spawnTreeDemo()?'':': '+status.owners.join(', '))+'. Reopen Folder and choose Join.';
   // Telemetry's failure record: a stage and a fixed sentence built from codes
   // only, plus what was left behind. Older Telemetry sends only error.
   const failure=status?.failure??status?.result?.failure;
@@ -18193,7 +18536,7 @@ async function submitSpawn(event){
     await submitRemoteSpawn();
     return;
   }
-  if(spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||syncSpawnCodexAccount()||(selScientist&&!spawnAdjective.value.trim()))return;
+  if(spawnTreeNeedsSelection()||spawnAttempt||!spawnTask.value.trim()||spawnBrowserBlocked()||syncSpawnCodexAccount()||(selScientist&&!spawnAdjective.value.trim()))return;
   const p=providerById(selProvider),model=selectedSpawnModel();
   if(!p||!model||!SpawnPicker.harnesses(p,model).some(h=>h.id===selHarness&&h.available)||spawnExplicitEffortMissing(p,selModel))return;
   if(!spawnTools.hidden&&spawnBrowserMode==='ego'&&egoChoiceNotice(spawnEgoCatalog(),spawnBrowserAuth,spawnBrowserProfile)){
@@ -18298,9 +18641,10 @@ async function submitSpawn(event){
    multi-select EXIT/RESUME and deliverables all work unmodified; embed mode
    turns its jump clicks into postMessage → we focus the pane here. */
 const networkOverlay=document.getElementById('networkOverlay');
-const networkFrame=document.getElementById('networkFrame');
+const planetariumFrame=document.getElementById('networkFrame');
+let networkFrame=planetariumFrame;
 const networkOffline=document.getElementById('networkOffline');
-OrreryDemo.attachFrame(networkFrame); /* the telemetry dashboard shows paths too */
+let detachNetworkDemo=OrreryDemo.attachFrame(networkFrame);
 /* Demo mode masks a terminal where xterm draws it (the DOM renderer's rows),
    and leaves the buffer real, so the cursor, wrapping, selection, copy and
    links all work on the real text. A name can wrap over several rows, some of
@@ -18329,31 +18673,151 @@ OrreryDemo.rowGroup=function(rowEl){
     Math.max(0,line(first+i).translateToString(false).length-row.textContent.length));
   return {rows:group,pads,before,after:after.replace(/\s+$/,'')};
 };
-function openNetwork(){
-  /* Only the first open (or the first after a failed load) loads the
-     document; reopening resumes it with its time window and layout. */
-  const loaded=networkFrame.hasAttribute('src');
-  blurTerminalFocus();
-  if(!loaded){
-    networkOffline.hidden=true;networkFrame.hidden=false;
-    networkFrame.src='/network/?embed=1&view=net';
+const networkClose=document.getElementById('networkClose');
+let worktreesSession=null,worktreesGeneration=0;
+
+function worktreesRoster(){
+  const agents=[],identities=[];
+  function add(a,machine){
+    if(a.running!==true||typeof a.name!=='string'||!a.name||typeof machine!=='string')return;
+    const state=a.act_disp||a.act_state,role=a.annot?.role;
+    agents.push({name:a.name,machine,state:typeof state==='string'?state:'live',role:typeof role==='string'?role:''});
+    identities.push([machine,a.name,a.created,a.session_id,a.session_action_revision,
+      a.mail_instance_id,a.agent_id,a.mail_agent_id]);
   }
+  for(const a of liveRosterAgents)add(a,'');
+  if(peerLatestSnapshot?.configured&&!peerLatestSnapshot.synthetic&&window.OrreryPeerFixture?.isEnabled()){
+    for(const a of peerLatestSnapshot.agents||[]){
+      if(a.isLocal===false&&a.peer_id&&a.shareable!==false&&!a.synthetic)add(a,a.peer_id);
+    }
+  }
+  return {agents,identity:JSON.stringify(identities)};
+}
+
+function mountWorktrees(){
+  // Keep the ordinary network's element and its tour hooks, never its document.
+  detachNetworkDemo?.();detachNetworkDemo=null;
+  planetariumFrame.removeAttribute('src');
+  const frame=document.createElement('iframe');
+  frame.id='networkFrame';frame.title='Graph · Worktrees';frame.hidden=true;
+  const controller=new AbortController(),options={signal:controller.signal};
+  const session=worktreesSession={frame,controller,ready:false,loaded:false};
+  function current(){
+    return worktreesSession===session&&networkOverlay.classList.contains('on');
+  }
+  function fail(){
+    if(!current())return;
+    unmountWorktrees();
+    networkOffline.hidden=false;
+  }
+  function syncRoster(){
+    if(!current()||!session.ready)return;
+    const {agents,identity}=worktreesRoster();
+    if(identity!==session.identity){
+      session.identity=identity;
+      session.generation=++worktreesGeneration;
+    }
+    frame.contentWindow.postMessage({type:'orrery-worktrees-roster',agents,generation:session.generation},location.origin);
+  }
+  function reveal(){
+    if(!current()||!session.ready||!session.loaded)return;
+    clearTimeout(session.timer);
+    postThemeAxesToTelemetry();
+    syncRoster();
+    frame.hidden=false;
+  }
+  frame.addEventListener('load',()=>{
+    if(!current())return;
+    if(session.loaded||!networkDocumentArrived())return fail();
+    session.loaded=true;
+    reveal();
+  },options);
+  window.addEventListener('message',e=>{
+    if(!current()||e.origin!==location.origin||e.source!==frame.contentWindow)return;
+    const d=e.data;
+    if(d?.type==='orrery-network-close')return closeNetwork();
+    if(d?.type==='orrery-worktrees-ready'&&d.version===2){
+      session.ready=true;
+      return reveal();
+    }
+    if(!session.ready||!session.loaded)return;
+    if(d?.type==='orrery-worktrees-orbit'){
+      closeNetwork(false);
+      window.OrreryRail.openFullGraph();
+      return;
+    }
+    if(d?.type!=='orrery-jump'||typeof d.name!=='string'||!d.name||typeof d.machine!=='string'||
+       d.generation!==session.generation)return;
+    const {agents,identity}=worktreesRoster();
+    if(identity!==session.identity||agents.filter(a=>a.name===d.name&&a.machine===d.machine).length!==1)return;
+    const remote=d.machine?verifiedPeerRoster(d.name,d.machine):null;
+    if(remote&&(remote.error||!remote.agentId))return;
+    if(!remote&&!liveRosterAgents.some(a=>a.name===d.name&&a.running===true&&a.created&&
+        typeof a.session_action_revision==='string'&&a.session_action_revision.trim()))return;
+    closeNetwork(false);
+    const name=remote?remote.key:d.name;
+    document.dispatchEvent(new CustomEvent('oc:telemetry-return',{detail:{name}}));
+    if(remote)openRemoteAgentTab(remote.agent,remote.machine);
+    else jumpToAgent(name);
+  },options);
+  for(const event of ['oc:agents','oc:peer-preview-data','oc:peer-preview-changed'])
+    document.addEventListener(event,syncRoster,options);
+  session.timer=setTimeout(fail,8000);
+  frame.src='/network/worktrees.html?embed=1';
+  networkFrame=frame;
+  planetariumFrame.replaceWith(frame);
+  session.detach=OrreryDemo.attachFrame(frame);
+}
+function unmountWorktrees(){
+  const session=worktreesSession;
+  if(!session)return;
+  worktreesSession=null;
+  const frame=session.frame;
+  try{frame.contentWindow?.disposeWorktrees?.();}catch(_){/* unload still releases the document */}
+  session.detach?.();
+  session.controller.abort();
+  clearTimeout(session.timer);
+  frame.remove();
+  session.frame=null;
+  networkFrame=planetariumFrame;
+  networkFrame.hidden=true;
+  networkOffline.after(networkFrame);
+}
+function openNetwork(mode){
+  unmountWorktrees();
+  const worktrees=mode==='worktrees';
+  const title=worktrees?'Graph':'Planetarium';
+  document.getElementById('networkTitle').textContent=title;
+  networkOverlay.querySelector('.network-note').hidden=worktrees;
+  networkClose.title='Close '+title;
+  networkClose.setAttribute('aria-label',networkClose.title);
+  networkOffline.hidden=true;
+  networkOffline.textContent=worktrees?'Worktrees is unavailable. Update ORRERY Telemetry, then close and reopen Graph.':
+    'ORRERY Telemetry did not answer. Close '+title+' and open it again to retry.';
+  blurTerminalFocus();
   networkOverlay.classList.add('on');networkOverlay.setAttribute('aria-hidden','false');
-  document.getElementById('networkClose').focus({preventScroll:true});
+  networkClose.focus({preventScroll:true});
   document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'telemetry'}}));
-  if(loaded&&networkFrame.contentWindow){
-    networkFrame.contentWindow.postMessage({type:'net-resume'},location.origin);
+  if(worktrees)return mountWorktrees();
+  detachNetworkDemo??=OrreryDemo.attachFrame(networkFrame);
+  networkFrame.hidden=false;
+  const src='/network/?embed=1&view=net';
+  if(networkFrame.getAttribute('src')!==src)networkFrame.src=src;
+  else if(networkFrame.contentWindow){
+    networkFrame.contentWindow.postMessage({type:'net-resume',view:'net'},location.origin);
     postThemeAxesToTelemetry();
   }
 }
-function closeNetwork(){
+function closeNetwork(restoreFocus=true){
   const wasOpen=networkOverlay.classList.contains('on');
-  if(networkFrame.contentWindow)
+  if(worktreesSession)unmountWorktrees();
+  else if(networkFrame.contentWindow)
     networkFrame.contentWindow.postMessage({type:'net-pause'},location.origin);
   networkOverlay.classList.remove('on');networkOverlay.setAttribute('aria-hidden','true');
+  if(wasOpen&&restoreFocus)document.getElementById('gooAnchor').focus({preventScroll:true});
   if(wasOpen)document.dispatchEvent(new CustomEvent('oc:planetarium-closed'));
 }
-document.getElementById('networkClose').addEventListener('click',closeNetwork);
+networkClose.addEventListener('click',()=>closeNetwork());
 networkOverlay.addEventListener('mousedown',e=>{if(e.target===networkOverlay)closeNetwork();});
 /* The relay answers an unreachable dashboard with a JSON error, and a missing
    one with an error status: either is not the network. */
@@ -18363,7 +18827,8 @@ function networkDocumentArrived(){
     return networkFrame.contentDocument.contentType==='text/html'&&status<400;
   }catch(_){return false;}
 }
-networkFrame.addEventListener('load',()=>{
+planetariumFrame.addEventListener('load',()=>{
+  if(worktreesSession)return;
   if(networkFrame.hasAttribute('src')&&!networkDocumentArrived()){
     networkFrame.removeAttribute('src'); /* the next open asks again */
     networkFrame.hidden=true;networkOffline.hidden=false;
@@ -18391,13 +18856,16 @@ window.addEventListener('message',e=>{
     postThemeAxesToTelemetry();
     return;
   }
-  if(e.source===networkFrame.contentWindow&&d&&d.type==='orrery-jump'&&typeof d.name==='string'&&d.name){
-    closeNetwork();
+  if(worktreesSession)return;
+  const activeFrame=e.source===networkFrame.contentWindow&&networkOverlay.classList.contains('on');
+  if(activeFrame&&d?.type==='orrery-network-close'){closeNetwork();return;}
+  if(activeFrame&&d?.type==='orrery-jump'&&typeof d.name==='string'&&d.name){
+    closeNetwork(false);
     document.dispatchEvent(new CustomEvent('oc:telemetry-return',{detail:{name:d.name}}));
     jumpToAgent(d.name);
   }
   // The embedded dashboard uses the same launcher and catalog.
-  if(d&&d.type==='orrery-spawn'){closeNetwork();openSpawnModal();}
+  if(activeFrame&&d?.type==='orrery-spawn'){closeNetwork();openSpawnModal();}
 });
 /* ?session=<name> deep link — honored once, after the first roster arrives */
 let deepLinkSession=new URLSearchParams(location.search).get('session')||'';
@@ -18454,9 +18922,13 @@ window.addEventListener('keydown',event=>{
   if(!event.defaultPrevented&&isFindShortcut(event)&&activeSession()&&!document.querySelector('.overlay.on,[aria-modal="true"]:not(.overlay,[hidden])')&&conversationView.find()){
     event.preventDefault();return;
   }
-  if(event.key==='Escape'){
+  const networkEscape=networkOverlay.classList.contains('on')&&event.keyCode===27;
+  if(event.key==='Escape'||networkEscape){
     if(document.querySelector('.crew-list:popover-open'))return;
-    if(networkOverlay.classList.contains('on')){event.preventDefault();closeNetwork();return;}
+    if(networkOverlay.classList.contains('on')){
+      if(event.keyCode===229)return;
+      event.preventDefault();closeNetwork();return;
+    }
     if(rosterLayer!=='normal'&&!event.defaultPrevented){
       event.preventDefault();
       if(rosterSelectMode)setRosterSelectMode(false);
@@ -18705,17 +19177,20 @@ function steerBlockReason(target,draft=promptInput.value){
   }else if(targetProgram(target.session)==='agy'&&target.remoteTab?.agent?.agy_steer_available===false){
     return 'Current turn requires verified Antigravity send settings.';
   }
-  if(promptFiles.entries.length||promptFiles.pending)return 'Attachments require Queue (normal send).';
-  if(readerReply?.hasReference||globalThis.pinDeck&&composerPins(draft))return 'Reference Reply requires Queue (normal send).';
+  if(promptFiles.pending)return 'Wait for attachments to finish.';
+  if(promptRecipients.hasRemote())return 'Open the remote conversation to send to the current turn.';
   const text=draft.trim();
   if(/^[\x2f!$>]/u.test(text))return 'Current turn accepts plain text only. Commands and quotes require Queue.';
-  if(/[\r\n\p{Zl}\p{Zp}]/u.test(text))return 'Current turn accepts one line. Multiline drafts require Queue.';
-  if(/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text))return 'Current turn cannot send drafts with control or invisible formatting characters.';
+  if(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(draft.replace(/\r?\n/gu,'')))return 'Current turn cannot send drafts with control or invisible formatting characters.';
   if(new TextEncoder().encode(text).length>4096)return 'Current turn accepts up to 4,096 bytes.';
   return '';
 }
 function availableSteerTarget(target=workingSteerTarget(),draft=promptInput.value){
-  return target&&draft.trim()&&!steerBlockReason(target,draft)?target:null;
+  return target&&(draft.trim()||promptFiles.entries.length||readerReply?.hasReference||composerPins(draft))&&!steerBlockReason(target,draft)?target:null;
+}
+function composedSteerText(text){
+  return Boolean(text.trim()&&!/^[\/!$>]/u.test(text.trimStart())&&
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text.replace(/\n/gu,''))&&new TextEncoder().encode(text).length<=4096);
 }
 function nativeQueueText(text){
   return Boolean(text&&text===text.trim()&&!/^[\x2f!$>]|[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)
@@ -18809,7 +19284,7 @@ function addresseesFor(draft,parties,entries){
 
 function receiveComposerAck(message){
   const pending=composerAcks.get(message.id);
-  if(pending?.paneId===message.paneId){pending.done(message.status,message.reason,message.detail);return;}
+  if(pending?.paneId===message.paneId){pending.done(message.status,message.reason,message.detail,message.queueId);return;}
   const late=lateAcks.get(message.id);
   if(late?.paneId===message.paneId)late.done(message.status,message.reason,message.detail);
 }
@@ -18835,13 +19310,16 @@ document.addEventListener('oc:prompt-recorded',({detail})=>{
   const pending=unconfirmedSend;
   if(!pending?.receipt?.matches(detail))return;
   if(pending.held)clearHeldPrompt(pending.held,true);
-  else if(!clearDeliveredDraft(detail.name,pending.text,pending.ownsDraft))hideUnconfirmedSend();
+  else if(pending.imageText){
+    if(pending.ownsDraft())pending.imageText.commit();
+    hideUnconfirmedSend();
+  }else if(!clearDeliveredDraft(detail.name,pending.text,pending.ownsDraft))hideUnconfirmedSend();
 });
-function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
+function markUnconfirmedSend(text,records,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
   if(!held)for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
   // A late answer may already have proven delivery and emptied the composer.
   if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,steerTarget,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
+  unconfirmedSend={text,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
   paintUnconfirmedSend();
   return unconfirmedSend;
 }
@@ -18956,6 +19434,7 @@ const STEER_DETAIL_WORDING={
   'paste-mode':'the terminal cannot confirm paste safely',
   'draft-present':'the message box already has text',
   'draft-hidden':'the terminal did not show the whole draft',
+  'agy-reopen':'Reopen this agent to enable Steer',
   'agy-proof':'Antigravity send settings are not verified',
   'agy-version':'this Antigravity version does not support current-turn messages',
   'editor-unsupported':'this editor cannot take a current-turn message',
@@ -19010,10 +19489,10 @@ function requestComposerInput(target,message,onLate=null){
     // can be told why a send did not happen without reading a log.
     const answer=(status,reason,detail)=>({status:report(status),reason:typeof reason==='string'&&reason?reason:null,
       detail:typeof detail==='string'&&detail?detail:null});
-    const done=(status,reason,detail)=>{
+    const done=(status,reason,detail,queueId)=>{
       clearTimeout(timer);clearTimeout(expiry);
       composerAcks.delete(id);lateAcks.delete(id);
-      resolve(answer(status,reason,detail));
+      resolve({...answer(status,reason,detail),queueId});
     };
     const timeout=message.type==='submit-prompt'&&targetProgram(target.session)==='agy'?32000:6500;
     timer=setTimeout(()=>{
@@ -19182,7 +19661,8 @@ function sameHeldDestination({name,paneId,tmuxSessionId,tmuxSessionCreated}){
   return p?.session===name&&p.paneId===paneId&&p.tmuxSessionId===tmuxSessionId&&p.tmuxSessionCreated===tmuxSessionCreated;
 }
 function clearHeldPrompt(held,delivered=false){
-  if(heldPrompt!==held&&!held.returned)return;
+  // A late receipt must not clear a second attempt with the same text.
+  if(heldPrompt!==held&&!(held.returned&&!unconfirmedSend&&!promptBusy))return;
   if(delivered&&held.restoredRevision===promptDraftRevision&&promptInput.value===held.text&&sameHeldDestination(held)){promptInput.value='';saveDraft();}
   if(heldPrompt!==held)return;
   heldPrompt=null;
@@ -19209,7 +19689,7 @@ function holdPromptForSend(text,{session:name,paneId,tmuxSessionId,tmuxSessionCr
     }
     if(!restoreHeldPrompt(held))toastEl.textContent+=' · ↑ recalls it';
     if(result?.status==='refused')clearHeldPrompt(held);
-    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held,result?.receipt);}
+    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],[],held,result?.receipt);}
   });
   return true;
 }
@@ -19217,7 +19697,7 @@ function recoverHeldPrompt(){
   try{heldPrompt=JSON.parse(sessionStorage.getItem(pendingPromptKey)||'null');}catch(_){return;}
   if(!heldPrompt?.paneId){heldPrompt=null;return;}
   restoreHeldPrompt(heldPrompt);
-  markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  markUnconfirmedSend(heldPrompt.text,[heldPrompt],[],heldPrompt);
 }
 async function sendPreparedPrompt(records,draft,compose,stillValid,entries,explicit,documentQuote,steerTarget,options={}){
   const clip=document.getElementById('promptClip');
@@ -19226,6 +19706,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   const documentNotes=Array.isArray(documentQuote?.quotes);
   let desktopPlan=options.desktopDocumentPlan;
   const deliveryReader=options.pinReader||readerReply,pdfRegionPreflight=options.pdfRegionPreflight,imageRegionPreflight=options.imageRegionPreflight;
+  const imageOwner=(imageRegionPreflight||options.pinReader)?window.imageReadOwner?.():null;
   const attempt=options.attempt||(manageDraft?{accepted:new Set(),settle:null}:null);
   const draftRevision=promptDraftRevision,referenceVersion=readerReply?.version??0;
   const recipientRevision=promptRecipientRevision;
@@ -19243,19 +19724,48 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
   let release,answered=false;
   try{
     release=await beginBackendOperation(records.length>1?'batch send':'send');
+    const sharing=globalThis.OrreryPasteShare?.has(entries);
+    if(sharing&&(!OrreryPasteShare.owns(entries)||records.length!==1||records[0].name!==activeSession()||steerTarget)){
+      showToast('Send shared images to their original conversation only.',true);
+      return records.map(r=>({name:r.name,status:'refused'}));
+    }
+    let batchImages;
+    if(explicit&&options.pinReader){
+      const image=deliveryReader.captureImageRegionPreflight();
+      if(image){
+        const current=()=>socket===connection&&ownsDraft()&&recipientsUnchanged()&&!activeRemoteTab()&&
+          localDocumentNotesOrigin()&&imageOwner===window.imageReadOwner()&&!globalThis.promptCovered?.()&&
+          records.every(r=>sameRecipient(r,r.target)&&!modelSwitch.holds(r.name)&&!modelSwitch.switching(r.name)&&
+            !readerApproval?.waiting?.().has(r.name)&&(!r.target||!readerApproval?.question(r.target)&&
+              readerApproval?.asked?.()?.paneId!==r.target.paneId));
+        batchImages=await image.prepareCrops({readOnly:true,stillOwnsDraft:current,pasteEntries:entries});
+        if(batchImages.error){
+          const plan=await offerImageText(deliveryReader,batchImages,records.map(r=>r.name).join(', '),current);
+          if(plan&&current()){
+            options.onText(plan);
+            batchImages={textOnly:plan};
+          }
+        }
+        if(!current()||batchImages.error){
+          showToast(batchImages.error||'Recipient or draft changed. Draft kept.',true);
+          return records.map(record=>({...record,status:'refused'}));
+        }
+      }
+    }
     for(const record of records){
       let status='refused',reason=null,detail=null,receipt=null,problem='',originalPath=false,queueAction=null;
       let fallback=null,queueHint=false;
       try{
         let target=await resolveComposerTarget(record,connection);
         const sameTarget=()=>(options.sticker||!globalThis.promptCovered?.())&&socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target);
-        const valid=()=>sameTarget()&&(!documentNotes||ownsDraft()&&!activeRemoteTab())&&
+        const valid=()=>sameTarget()&&(!documentNotes||ownsDraft()&&!activeRemoteTab()&&
+          (!imageOwner||imageOwner===window.imageReadOwner?.()))&&
           (!steerTarget||sameSteerTarget(steerTarget,target)&&sameSteerTarget(steerTarget,
             availableSteerTarget(undefined,options.voice?record.draft:undefined)));
         const largeNoteTargetReady=()=>{
           const row=currentAgentNamed(target?.session);
           return localDocumentNotesOrigin()&&!activeRemoteTab()&&!promptRecipients.hasRemote()&&
-            row?.running===true&&row.act_state==='wait'&&!readerApproval?.waiting?.().has(row.name);
+            row?.running===true&&row.act_state===(steerTarget?'work':'wait')&&!readerApproval?.waiting?.().has(row.name);
         };
         if(!target){
           const changed=socket!==connection||!sameRecipient(record);
@@ -19298,34 +19808,39 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           });
           try{
             desktopPlan={mode:'inline',...await pinMessage(deliveryReader,documentQuote,draft,entries,pinsReady,upload,
-              cropPreviews,null,body=>{pinDisplay=body;})};
+              cropPreviews,null,options.onText,batchImages,body=>{pinDisplay=body;})};
           }catch(error){problem=error.message;continue;}
         }
         const regionValid=()=>deliveryReader===readerReply&&valid()&&largeNoteTargetReady();
-        if(pdfRegionPreflight&&(!options.fromDocumentNoteButton||records.length!==1||steerTarget||
+        if(pdfRegionPreflight&&(!options.fromDocumentNoteButton||records.length!==1||
            !regionValid()||!await pdfRegionPreflight(regionValid)||!regionValid())){
           problem='The PDF version or original terminal could not be verified. Draft kept.';continue;
         }
         let cropPaths=[],cropQuotes=null,inkTicket=desktopPlan?.inkTicket;
         if(imageRegionPreflight){
-          if(!options.fromDocumentNoteButton||records.length!==1||steerTarget||!regionValid()){
+          if(!options.fromDocumentNoteButton||records.length!==1||!regionValid()){
             problem='The image version changed or the original terminal could not be verified. Draft kept.';continue;
           }
           const uploadCrop=list=>OrreryPromptAttachments.upload(
-            {session:target.session,paneId:target.paneId,incarnation:target.incarnation},list);
+            {session:target.session,paneId:target.paneId,incarnation:target.incarnation},list,()=>{
+              if(!regionValid())throw Error('Recipient changed. Draft kept.');
+            });
           const prepared=await imageRegionPreflight.prepareCrops({
-            program:record.vocabulary.program,upload:list=>{cropPreviews.push(...list);return uploadCrop(list);},stillOwnsDraft:regionValid});
+            program:record.vocabulary.program,pasteEntries:entries,upload:list=>{cropPreviews.push(...list);return uploadCrop(list);},stillOwnsDraft:regionValid});
           if(!prepared||prepared.error||!regionValid()){
-            problem=prepared?.error||'Could not prepare the image crop. Draft kept.';continue;
+            const plan=await offerImageText(deliveryReader,prepared,record.name,regionValid);
+            if(!plan){problem=prepared?.error||'Could not prepare the image crop. Draft kept.';continue;}
+            desktopPlan={mode:'inline',inline:plan.text,textOnly:plan};
+          }else{
+            cropPaths=prepared.attachments;inkTicket=prepared.inkTicket;
+            cropQuotes=prepared.quotes;
           }
-          cropPaths=prepared.attachments;inkTicket=prepared.inkTicket;
-          cropQuotes=prepared.quotes;
         }
         let paths=[],notePaths=[],resolvedNoteMap=null;
         const manualSend=!options.voice&&!options.sticker;
-        const hasPendingCommentFiles=manualSend&&deliveryReader===readerReply&&deliveryReader?.hasNoteAttachments===true;
+        const hasPendingCommentFiles=!desktopPlan?.textOnly&&manualSend&&deliveryReader===readerReply&&deliveryReader?.hasNoteAttachments===true;
         if(hasPendingCommentFiles){
-          const refusal=steerTarget||records.length!==1||!ownsDraft()||!localDocumentNotesOrigin()||activeRemoteTab()
+          const refusal=records.length!==1||!ownsDraft()||!localDocumentNotesOrigin()||activeRemoteTab()
             ?'Comment attachments require their original local conversation terminal. Draft kept.'
             :deliveryReader.checkNoteAttachments(target,records.map(r=>r.name));
           if(refusal){
@@ -19379,7 +19894,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         if(useNoteAttachment){
           // A generated packet is not a user attachment. Keep the original draft
           // snapshot and write only after the same local reader/pane rechecks.
-          if(!documentNotes||!options.fromDocumentNoteButton||records.length!==1||entries.length||steerTarget||
+          if(!documentNotes||!options.fromDocumentNoteButton||records.length!==1||entries.length||
             !documentNotesSendable(effectiveDocumentQuote,record.draft)||!valid()||!largeNoteTargetReady()){
             problem='Large document notes need their original idle local terminal. Draft kept.';continue;
           }
@@ -19405,7 +19920,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             problem=targetMoved?'Large document notes need their original idle local terminal. Draft kept.':
               'The document notes file could not be confirmed. Draft kept.';continue;
           }
-        }else if(entries.length&&!options.pinReader){
+        }else if(entries.length&&!options.pinReader&&!desktopPlan?.textOnly){
           try{
             const selection={session:target.session,paneId:target.paneId,incarnation:target.incarnation};
             if(options.sticker){
@@ -19440,7 +19955,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const body=[record.draft,references].filter(Boolean).join('\n\n');
         // The chooser leaves a space for arguments. A bare command should reach
         // the terminal without it so the terminal can show its matching picker.
-        const inline=effectiveDocumentQuote&&!useNoteAttachment&&!steerTarget&&typeof effectiveDesktopPlan?.inline==='string'?
+        const inline=effectiveDocumentQuote&&!useNoteAttachment&&typeof effectiveDesktopPlan?.inline==='string'?
           (cropPaths.length||notePaths.length?effectiveDesktopPlan.inline+'\n\n'+references:effectiveDesktopPlan.inline):null;
         const formatted=effectiveDocumentQuote&&!useNoteAttachment&&inline===null?OrreryConversationDocument.formatQuote(effectiveDocumentQuote,body):null;
         if(effectiveDocumentQuote&&!useNoteAttachment&&inline===null&&!formatted){problem='The quote and input do not fit';continue;}
@@ -19473,13 +19988,31 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
             problem=error.message;continue;
           }
         }
-        receipt=trackPrompt(target,text,display,[...entries,...cropPreviews],records.length===1&&!options.pendingPrompt,readReply);
+        if(steerTarget){
+          text=text.replace(/\r\n/gu,'\n');
+          if(/^[/>]/u.test(text.trimStart())&&(allPaths.length||documentQuote||deliveryReader?.hasReference))text='Review:\n'+text;
+          if(!composedSteerText(text)){problem='Current turn needs a safe message within 4,096 bytes. Draft kept.';continue;}
+        }
+        const textOnly=desktopPlan?.textOnly;
+        if(textOnly&&(!textOnly.current()||!(options.pinReader?pinsReady():regionValid()))){
+          problem='Recipient or draft changed. Draft kept.';continue;
+        }
+        if(sharing&&!textOnly&&!inkTicket){
+          try{inkTicket=await OrreryPasteShare.claim(entries,[]);}
+          catch(error){problem=error.message;continue;}
+          if(!valid()||!ownsDraft()){problem='Draft changed. Review before sending.';continue;}
+        }
+        receipt=trackPrompt(target,text,display,textOnly?[]:[...entries,...cropPreviews],records.length===1&&!options.pendingPrompt,readReply);
         const onLate=late=>{
           if(options.sticker){
             if(late.status==='accepted'||late.status==='sent')options.onStickerAccepted?.();
             return;
           }
           if(options.onPinLate){options.onPinLate(late.status);return;}
+          if(textOnly){
+            if(['accepted','sent'].includes(late.status)&&valid()){textOnly.commit();hideUnconfirmedSend();}
+            return;
+          }
           if(options.pendingPrompt){options.pendingPrompt(late);return;}
           if(!attempt||(late.status!=='accepted'&&late.status!=='sent'))return;
           if(steerTarget){
@@ -19493,13 +20026,15 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const message={type:steerTarget?'steer-prompt':'submit-prompt',data:text,inkTicket};
         const native=NATIVE_QUEUE_PROGRAMS.has(record.vocabulary.program);
         if(!options.converse&&!steerTarget&&records.length===1&&native&&currentAgentNamed(target.session)?.act_state==='work'){
-          if(nativeQueueText(text))message.mode='queue';
+          if(composedSteerText(text))message.mode='queue';
           else queueHint=!entries.length&&!text.startsWith('/');
         }
+        const expanded=!!((steerTarget||message.mode)&&(entries.length||documentQuote||deliveryReader?.hasReference||inkTicket||!nativeQueueText(text)));
+        if(expanded)message.steerVersion=2;
         let reply=await requestComposerInput(target,message,onLate);
         // Only this refusal is issued before the paste. A state change can
         // also be reported after a paste, even after clearing the draft.
-        if(steerTarget&&reply.status==='refused'&&reply.reason==='steer-unavailable'&&reply.detail&&
+        if(steerTarget&&!expanded&&reply.detail!=='agy-reopen'&&reply.status==='refused'&&reply.reason==='steer-unavailable'&&reply.detail&&
            (record.vocabulary.program!=='hermes'||reply.detail==='turn-ended')&&
            (reply.detail==='turn-ended'?sameTarget()&&sameSteerTarget(steerTarget,captureComposerTarget(target.paneId)):valid())&&
            (!manageDraft||ownsDraft())&&!pendingAgentAction(target.session)&&!readerApproval?.question(target)){
@@ -19508,7 +20043,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(fallback&&native)message.mode='queue';
           reply=await requestComposerInput(target,message,onLate);
         }
-        if(!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
+        if(!inkTicket&&!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
           const recovered=await recoverComposerTarget(record,target,connection,stillValid);
           if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
             target=recovered;
@@ -19517,10 +20052,11 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         }
         status=reply.status;reason=reply.reason;detail=reply.detail;
         if(status==='accepted'&&inkTicket)window.dispatchEvent(new CustomEvent('ink-taken',{detail:inkTicket}));
-        if(status==='accepted'&&imageRegionPreflight)imageRegionPreflight.markSent?.();
-        if(status==='accepted'&&message.mode==='queue')queueAction=async mode=>{
-          if(socket!==target.socket||!sameSteerTarget(target,captureComposerTarget(target.paneId)))return 'refused';
-          return (await requestComposerInput(target,{type:'submit-prompt',mode,data:text})).status;
+        if(status==='accepted'&&!textOnly&&imageRegionPreflight)imageRegionPreflight.markSent?.();
+        if(!inkTicket&&status==='accepted'&&message.mode==='queue')queueAction=async mode=>{
+          if(!reply.queueId||socket!==target.socket||!sameSteerTarget(target,captureComposerTarget(target.paneId)))return 'refused';
+          const check=await requestComposerInput(target,{type:'submit-prompt',mode,data:text,queueId:reply.queueId,...(expanded?{steerVersion:2}:{})});
+          return queueOutcome(check.status,check.queueId,reply.queueId);
         };
         if(status==='completion-mismatch'){
           status='refused';problem='Terminal selected a different slash command';
@@ -19579,15 +20115,17 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const current=readerReply===deliveryReader?readerReply?.document:null;
         const protectNotes=Boolean((desktopPlan?.expanded||pdfRegionPreflight||imageRegionPreflight)&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
-        const notice=markUnconfirmedSend(draft,unknown,steerTarget,entries,null,
+        const notice=markUnconfirmedSend(draft,unknown,entries,null,
           records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
+        if(notice&&desktopPlan?.textOnly)notice.imageText=desktopPlan.textOnly;
         if(attempt)watchLateDelivery(attempt,notice,draft,entries,sentOnly);
       }
       if((manageDraft||options.pendingPrompt)&&refused.length)showRefusalNotice(refused,steerRefused.length>0,canQueue);
     }else if(manageDraft){
       hideUnconfirmedSend();hideRefusalNotice();
       if(manageDraft&&ownsDraft()){
-        promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim()),clearReference:!answered});
+        if(desktopPlan?.textOnly)desktopPlan.textOnly.commit();
+        else{promptRecipients.set([]);clearSentDraft(draft,{recordHistory:!documentNotes||Boolean(draft.trim()),clearReference:!answered});}
       }
     }
     sent.forEach(({receipt,queueAction,queueHint})=>receipt?.publish(sent.length,queueAction,queueHint));
@@ -20547,7 +21085,7 @@ function remoteAttachmentRefusal(code,op,label){
     decoder_unavailable:`Image support is missing on ${label}.`,
   })[reason]||'';
 }
-async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
+async function uploadRemoteAttachments(tab,entries,session,signal=undefined,current=null){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
   const keyFor=s=>JSON.stringify([tab.machine,tab.name,s.mode,s.epoch,s.revision,s.instance,s.signedAgentId]);
   const key=keyFor(session);
@@ -20569,6 +21107,7 @@ async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
       :(op==='image'
         ?{agent:tab.name,image:encoded,label}
         :{agent:tab.name,file:{format:entry.extension||'txt',data:encoded},label});
+    if(current&&!current())throw Error('Recipient changed. Draft kept.');
     const response=await request(base+'/view/terminal/'+op,{
       method:'POST',
       headers:{'Content-Type':'application/json','X-ORRERY-Attachment-Label':encodeURIComponent(label)},
@@ -20590,10 +21129,14 @@ async function uploadRemoteAttachments(tab,entries,session,signal=undefined){
   for(const entry of entries)paths.push(await save(entry,fetch));
   return paths;
 }
-function remoteQueueRequest(base,session,action,text){
+function queueOutcome(state,id,expected){
+  if(state==='refused')return 'refused';
+  return state==='accepted'&&expected&&id===expected?'accepted':'unknown';
+}
+function remoteQueueRequest(base,session,action,text,queueId){
   const {epoch,choice,revision}=session;
-  const body=action==='capability'?{epoch,action}:{epoch,action,choice,revision,text};
-  return fetch(base+'/view/terminal/queue',{method:'POST',headers:{'Content-Type':'application/json'},
+  const body=action==='capability'?{epoch,action}:{epoch,action,choice,revision,text,queueId};
+  return fetch(base+'/view/terminal/queue',{method:'POST',headers:{'Content-Type':'application/json','X-ORRERY-Mobile-Steer':'2'},
     cache:'no-store',body:JSON.stringify(body)});
 }
 async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previewEntries=entries,wantsSteer=false,documentQuote=null,session=null,vocabulary=null,validateLines=true,allowQueue=false,stillValid=null,identity=null,stickerGuard=null,signal=null}={}){
@@ -20618,10 +21161,17 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
     const claude=vocab.program==='claude';
     // Close Claude's @file picker before Enter, including absolute mobile paths.
     const references=paths.map(path=>(claude?'@':'')+path).join('\n')+(claude&&paths.length?' ':'');
-    const rawBody=[wantsSteer?draft.trim():draft,references].filter(Boolean).join('\n\n');
+    const rawBody=[draft,references].filter(Boolean).join('\n\n');
     const formatted=documentQuote?OrreryConversationDocument.formatQuote(documentQuote,rawBody):null;
     if(documentQuote&&!formatted)throw new Error('The quote and input do not fit');
-    const bodyText=formatted?formatted.prefix+rawBody:withReference(referencePrefix,rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
+    let bodyText=formatted?formatted.prefix+rawBody:withReference(referencePrefix,rawBody).replace(/^(\/[\p{L}\p{N}_.:-]+)[ \t]+$/u,'$1');
+    const expanded=wantsSteer&&!!(entries.length||referencePrefix||documentQuote||active.pins||!nativeQueueText(bodyText));
+    if(wantsSteer&&expanded){
+      if(active.mode!=='mobile_input'||active.cap?.steer!==true)throw Error('Update the remote terminal for this message. Draft kept.');
+      bodyText=bodyText.replace(/\r\n/gu,'\n');
+      if(/^[/>]/u.test(bodyText.trimStart()))bodyText='Review:\n'+bodyText;
+      if(!composedSteerText(bodyText))throw Error('Current turn requires a safe message within 4,096 bytes. Draft kept.');
+    }
     const displayText=formatted?formatted.prefix+draft:withReference(referencePrefix,draft);
     if(paths.length)checkQuoteSize(bodyText);
     if(validateLines){
@@ -20633,10 +21183,10 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
     checkRecipient();
     receipt=trackPrompt({session:tab.key},bodyText,displayText,previewEntries,true,readReply);
     const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
-    const steerHeaders=wantsSteer?{'X-Orrery-Steer':'1','X-ORRERY-Mobile-Steer':'1'}:{};
+    const steerHeaders=wantsSteer?{'X-Orrery-Steer':'1','X-ORRERY-Mobile-Steer':expanded?'2':'1'}:{};
     const jsonHeaders={'Content-Type':'application/json',...steerHeaders};
     const queueCandidate=allowQueue&&!wantsSteer&&active.mode==='mobile_input'&&NATIVE_QUEUE_PROGRAMS.has(vocab.program)
-      &&tab.agent?.act_state==='work'&&nativeQueueText(bodyText);
+      &&tab.agent?.act_state==='work'&&composedSteerText(bodyText);
     const capability=queueCandidate&&await remoteQueueRequest(base,active,'capability')
       .then(result=>result.ok?result.json():null).catch(()=>null);
     let reviewedIntent=null;
@@ -20648,11 +21198,12 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
       let queueSession=active;
       queueAction=async action=>{
         try{
+          if(!payload?.queueId)return 'refused';
           if(queueSession.expiresAt<=Date.now()+1500)queueSession=await acquireRemoteTerminalSession(tab);
           if(queueSession.epoch!==active.epoch||queueSession.revision!==active.revision)return 'refused';
-          const result=await remoteQueueRequest(base,queueSession,action,bodyText);
+          const result=await remoteQueueRequest(base,queueSession,action,bodyText,payload?.queueId);
           if(!result.ok)return result.status>=500?'unknown':'refused';
-          return (await result.json()).state;
+          const check=await result.json();return queueOutcome(check.state,check.queueId,payload.queueId);
         }catch(_){return 'unknown';}
       };
     }
@@ -20672,6 +21223,10 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
          (identity&&prepPayload.mode!==(wantsSteer?'steer':undefined))||
          prepPayload.target?.choice!==active.choice||prepPayload.target.revision!==active.revision||
          !matchesPeerTarget(tab,active,prepPayload.target)))throw Error('Peer preparation refused');
+      if(wantsSteer&&expanded&&(!prepRes.ok||prepPayload?.state!=='prepared'||!prepPayload.confirmation||
+         prepPayload.mode!=='steer'||prepPayload.text!==bodyText||prepPayload.epoch!==active.epoch||
+         prepPayload.target?.choice!==active.choice||prepPayload.target.revision!==active.revision))
+        throw Error('Could not verify expanded Steer on this computer. Update the remote terminal. Draft kept.');
       if(prepRes.status===404){
         const op=wantsSteer?'steer':'commit';
         committed=true;
@@ -20704,7 +21259,7 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
       throw error;
     });
     // Legacy direct replies have no intent or target proof. Never resend them.
-    if(wantsSteer&&reviewedIntent&&response.ok&&payload?.state==='refused'&&payload.mode==='steer'&&
+    if(wantsSteer&&!expanded&&reviewedIntent&&response.ok&&payload?.state==='refused'&&payload.mode==='steer'&&
        payload.epoch===active.epoch&&payload.intent===reviewedIntent&&payload.target?.choice===active.choice&&
        payload.target.revision===active.revision&&['steer-unavailable','steer-turn-ended'].includes(payload.error)&&
        (vocab.program!=='hermes'||payload.error==='steer-turn-ended')&&
@@ -20717,7 +21272,9 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
     }
     responseReceived=true;
     const state=payload?.state;
-    if(identity&&wantsSteer&&state==='accepted'&&payload.mode!=='steer'&&fallback===null)
+    if((identity||expanded)&&wantsSteer&&state==='accepted'&&fallback===null&&
+       (payload.mode!=='steer'||payload.intent!==reviewedIntent||payload.epoch!==active.epoch||
+        payload.target?.choice!==active.choice||payload.target.revision!==active.revision))
       throw Object.assign(Error('Peer mode unconfirmed'),{uncertain:true});
     if(!response.ok||payload?.ok===false||state!=='accepted'){
       const code=payload?.error||state||(response.status===503?'mobile_relay_unavailable':'refused');
@@ -20726,7 +21283,7 @@ async function relayRemotePrompt(tab,{draft,referencePrefix='',entries=[],previe
       // A legacy refusal without a reason cannot prove that paste was skipped.
       const uncertain=!refused&&!drafted&&state!=='expired'&&state!=='cancelled'&&
         (response.ok||response.status>=500||state==='unknown'||state==='refused');
-      const message=uncertain&&state==='refused'?'The peer returned no delivery reason. Check the terminal.':
+      const message=code==='steer-reopen'?'Reopen this agent to enable Steer.':uncertain&&state==='refused'?'The peer returned no delivery reason. Check the terminal.':
         remoteRelayErrorMessage(code,response.status,tab,payload);
       throw Object.assign(new Error(message),
         {code,status:response.status,refused,uncertain,drafted});
@@ -20781,7 +21338,7 @@ async function sendRemoteTabPrompt(tab,{draft,entries,wantsSteer,documentQuote,b
     const code=error?.code||'remote_send_failed';
     if(!error?.lost&&(error?.status===503||error?.status===404))setRemoteTabStatus(tab,'offline',msg);
     if(error?.drafted||error?.lost){
-      markUnconfirmedSend(draft,[{name:tab.key,steer:wantsSteer}],wantsSteer,entries);
+      markUnconfirmedSend(draft,[{name:tab.key,steer:wantsSteer}],entries);
       const summary=error.drafted?`Draft in ${tab.key}'s terminal, awaiting submission.`:`Delivery unconfirmed for ${tab.key}.`;
       showToast(`${summary} ${msg}`,true,7000);
       refreshRemoteTerminal(tab);
@@ -20866,7 +21423,7 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
       (result.problem?' ('+result.problem.replace(/\.$/,'')+')':'')).join(', '):'']
     .filter(Boolean).join(' \u00b7 ');
   const checkDelivery=[...unconfirmed,...drafted.map(result=>({name:result.tab.key}))];
-  const notice=checkDelivery.length?markUnconfirmedSend(draft,checkDelivery,null,entries):null;
+  const notice=checkDelivery.length?markUnconfirmedSend(draft,checkDelivery,entries):null;
   const keepDraft=Boolean(failed.length||checkDelivery.length);
   showToast(keepDraft?summary+'. Draft kept.':summary,keepDraft,7000);
   if(summary.length>70)document.getElementById('toast')?.classList?.add('multiline');
@@ -21045,15 +21602,78 @@ function pinIdentity(){
     meta.mail_agent_id!=null&&meta.mail_agent_id!==id)return null;
   return 'orrery.desktop.pins.v1:'+instance+':'+id;
 }
+// Bind a saved crop to its original launch, never just the visible name.
+window.imageReadOwner=function(){
+  const tab=activeRemoteTab();
+  if(tab){
+    const id=voicePeerIdentity(tab,true);
+    return id&&JSON.stringify([tab.machine,tab.agent.peer_id,tab.key,id.mail_instance_id,id.mail_agent_id,
+      tab.agent.created,tab.agent.session_action_revision]);
+  }
+  const name=activeSession(),agent=currentAgentNamed(name);
+  return agent&&JSON.stringify(['local',name,agent.mail_instance_id,agent.mail_agent_id,agent.created,agent.session_action_revision]);
+};
+async function offerImageText(reader,failure,recipient,current){
+  if(!failure?.imageFailure||!current()||window.OrreryDemoBootstrap)return null;
+  let plan=reader.imageTextPlan();
+  if(!plan)return null;
+  const encoder=new TextEncoder(),limit=4096;
+  const owner=window.imageReadOwner();
+  if(!owner)return null;
+  const dialog=document.createElement('dialog');
+  dialog.className='image-text-review';
+  dialog.style.cssText='max-width:min(92vw,36rem);max-height:80vh;border-radius:12px;padding:20px';
+  const line=(tag,text)=>{
+    const node=document.createElement(tag);node.textContent=text;dialog.append(node);return node;
+  };
+  line('strong',failure.error);
+  line('p','Only these comments and original positions will be sent. Images, pen strokes, files and other drafts stay here.');
+  const label=line('p',''),choices=line('div',''),size=line('p',''),preview=line('pre','');
+  size.setAttribute('role','status');
+  preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:36vh;overflow:auto';
+  const send=line('button','Send comments and positions without images'),cancel=line('button','Cancel');
+  dialog.setAttribute('aria-label','Send without images');
+  dialog.addEventListener('keydown',event=>event.stopPropagation());
+  for(const button of [send,cancel]){button.type='button';button.className='cockpit-control conversation-action';}
+  const masked=Boolean(window.OrreryDemo?.on);
+  label.textContent=masked?'Recipient hidden in Demo':'To '+recipient;
+  function refresh(){
+    const bytes=plan?encoder.encode(plan.text).length:0;
+    send.disabled=!plan||bytes>limit;
+    size.textContent=bytes+' / 4096 bytes'+(bytes>limit?' · Deselect comments to fit.':!plan?' · Select a comment.':'');
+    preview.textContent=masked?'Comments hidden in Demo':plan?.text||'';
+  }
+  if(encoder.encode(plan.text).length>limit){
+    const selected=new Set(plan.choices);
+    for(const index of selected){
+      const row=document.createElement('label'),box=document.createElement('input');
+      box.type='checkbox';box.checked=true;
+      row.append(box,' Image note '+(index+1));choices.append(row);
+      box.onchange=()=>{
+        if(box.checked)selected.add(index);else selected.delete(index);
+        plan=reader.imageTextPlan(selected);
+        refresh();
+      };
+    }
+  }
+  refresh();
+  const confirmed=await new Promise(resolve=>{
+    dialog.oncancel=()=>resolve(false);
+    cancel.onclick=()=>resolve(false);
+    send.onclick=()=>{if(!send.disabled&&plan)resolve(true);};
+    document.body.append(dialog);dialog.showModal();cancel.focus();
+  }).finally(()=>dialog.remove());
+  return confirmed&&current()&&plan.current()&&owner===window.imageReadOwner()?plan:null;
+}
 async function peerRegion(tab,fields,signal){
   const response=await fetch('/telemetry/peer-relay/'+encodeURIComponent(tab.machine)+'/view/conversation/image-region',{
     method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},signal,
     body:JSON.stringify({...fields,name:tab.name})});
   const value=await response.json().catch(()=>null);
   if(response.status===404||response.status===405||value?.error==='not_found')
-    throw Error('Update ORRERY on the other computer to send image notes.');
+    throw Object.assign(Error('Update ORRERY on the other computer to send image notes.'),{code:'peer_update'});
   if(!response.ok||value?.ok!==true)
-    throw Object.assign(Error('Reopen the image to verify the draft.'),{code:value?.error});
+    throw Object.assign(Error('Reopen the image to verify the draft.'),{code:value?.code||value?.error,status:response.status});
   return value;
 }
 async function peerPdfData(tab,fields,signal){
@@ -21077,19 +21697,29 @@ async function peerPdfData(tab,fields,signal){
   }
   return {ok:true,kind:'pdf-source',pdf_version:version,location:ref,data:await readRemoteEntryBase64(blob)};
 }
-async function pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab=null,onBundle=null){
+async function pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab=null,onText=null,batchImages=null,onBundle=null){
   const {formatPins}=OrreryDocumentQuote;
   const marker=(kind,path)=>"["+kind+": '"+path.replaceAll("'","'\\''")+"']";
   const check=()=>{if(!current())throw Error('Recipient changed or a question needs an answer. Draft kept.');};
-  const pdf=reader.capturePdfRegionPreflight(),image=reader.captureImageRegionPreflight();
   check();
-  const crops=image&&await image.prepareCrops({upload:list=>{cropPreviews.push(...list);return upload(list);},stillOwnsDraft:current,
-    peerCrop:tab?(body,signal)=>peerRegion(tab,body,signal):null});
-  if(crops?.error)throw Error(crops.error);
+  if(batchImages?.textOnly)return {inline:batchImages.textOnly.text,textOnly:batchImages.textOnly};
+  const pdf=reader.capturePdfRegionPreflight(),image=reader.captureImageRegionPreflight();
+  const peerCrop=tab?Object.assign((body,signal)=>peerRegion(tab,body,signal),{
+    agentKey:tab.key,source:window.peerImageHistory?.(tab,current)}):null;
+  const save=list=>{check();cropPreviews.push(...list);return upload(list);};
+  const crops=batchImages?await batchImages.write(save,current):
+    image&&await image.prepareCrops({upload:save,stillOwnsDraft:current,peerCrop,pasteEntries:tab?undefined:entries});
+  if(crops?.error){
+    const plan=onText&&await offerImageText(reader,crops,tab?tab.name+' · '+tab.machine:quote.agent,current);
+    if(!plan)throw Error(crops.error);
+    check();onText(plan);
+    return tab?plan.text:{inline:plan.text,textOnly:plan};
+  }
   check();
   const replies=typeof readerReply!=='undefined'&&readerReply?.hasComment?readerReply:null;
   const files=[...entries,...reader.noteAttachmentEntries,...(replies?.noteAttachmentEntries||[])];
   const paths=files.length?await upload(files):[];
+  check();
   const resolved=new Map(files.map((file,index)=>[file,paths[index]]));
   const attachments=list=>list?.map(({name,kind,ref})=>({label:name,kind,marker:marker(kind,ref)}));
   const bound=reader.bindDocumentAttachments(resolved);
@@ -21111,6 +21741,7 @@ async function pinMessage(reader,quote,summary,entries,current,upload,cropPrevie
     check();
     const name='orrery-document-notes.txt';
     const [path]=await upload([{file:new File([body],name,{type:'text/plain'}),name,kind:'file',extension:'txt'}]);
+    check();
     text=['Document notes:',marker('file',path),...markers].join(' ');
     if(size(text)>4096)throw Error('Too many attachment references. Draft kept.');
     onBundle?.(body);
@@ -21121,24 +21752,28 @@ async function pinMessage(reader,quote,summary,entries,current,upload,cropPrevie
   return tab?text:{inline:text,inkTicket:crops?.inkTicket};
 }
 const peerPinRetry='Not sent. Check the original agent and try again. Draft kept.';
-async function sendPeerPins(tab,reader,quote,summary,entries,valid){
-  const identity=voicePeerIdentity(tab,true);
+async function sendPeerPins(tab,reader,quote,summary,entries,valid,onText,wantsSteer){
+  const identity=voicePeerIdentity(tab,true),owner=window.imageReadOwner();
   const current=()=>{
     const now=voicePeerIdentity(tab,true);
-    return identity&&now&&now.mail_agent_id===identity.mail_agent_id&&now.mail_instance_id===identity.mail_instance_id&&
+    return owner&&owner===window.imageReadOwner()&&identity&&now&&now.mail_agent_id===identity.mail_agent_id&&now.mail_instance_id===identity.mail_instance_id&&
       valid()&&activeRemoteTab()===tab;
   };
   if(!current()){showToast('Peer unavailable. Check the connection and retry. Draft kept.',true);return 'refused';}
   promptBusy=true;promptCard.refresh();
   let relaying=false;
   try{
-    const session=await acquireRemoteTerminalSession(tab,false,undefined,{identity,pins:true});
-    const upload=files=>uploadRemoteAttachments(tab,files,session);
+    const session=await acquireRemoteTerminalSession(tab,wantsSteer,undefined,{identity,pins:true});
+    const upload=files=>uploadRemoteAttachments(tab,files,session,undefined,current);
     const cropPreviews=[];
-    const text=await pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab);
+    let withoutImages=false;
+    const text=await pinMessage(reader,quote,summary,entries,current,upload,cropPreviews,tab,onText&&(plan=>{
+      withoutImages=true;onText(plan);
+    }));
+    if(!current())return 'refused';
     relaying=true;
     const result=await relayRemotePrompt(tab,{draft:text,
-      session,identity,allowQueue:true,previewEntries:[...entries,...cropPreviews],stillValid:current,validateLines:false});
+      session,identity,wantsSteer,allowQueue:true,previewEntries:withoutImages?[]:[...entries,...cropPreviews],stillValid:current,validateLines:false});
     if(!result.ok){
       const uncertain=result.lost||result.drafted;
       showToast(!uncertain&&!current()?peerPinRetry:result.message,true);
@@ -21152,11 +21787,14 @@ async function sendPeerPins(tab,reader,quote,summary,entries,valid){
   }
   finally{promptBusy=false;promptCard.refresh();}
 }
+function hasPastedPins(reader){
+  return !!reader?.notes?.some(n=>globalThis.OrreryPastedImage?.pasted(n));
+}
 function composerPins(draft,forSubmit=false){
   const deck=window.pinDeck;
   if(globalThis.promptCovered?.()||!deck?.reader.hasReference||deck.collapsed||document.getElementById('voiceDock')?.hasAttribute('data-converse')||
      readerReply?.hasReference&&!readerReply.hasComment||/^[\x2f!$>]/u.test(draft.trimStart()))return null;
-  if(!deck.visible&&!(forSubmit&&(conversationView.openState(activeSession())||document.querySelector('.file-sheet'))))return null;
+  if(!deck.visible&&!hasPastedPins(deck.reader)&&!(forSubmit&&(conversationView.openState(activeSession())||document.querySelector('.file-sheet'))))return null;
   // Explicit recipients are checked individually by sendPins.
   if(promptRecipients.names.length||promptRecipients.hasRemote())return deck;
   if(modelSwitch.holds(activeSession()))return null;
@@ -21175,13 +21813,21 @@ function finishPinBatch(parties,results){
   if(uncertain)return 'unknown';
   return sent.size===parties.length?'accepted':'refused';
 }
-async function sendPins(reader,draft,entries,valid,onPinLate){
+async function sendPins(reader,draft,entries,valid,onPinLate,onText,steerTarget){
   const documentQuote=reader.document,name=documentQuote.agent,target=namedComposerTarget(name);
   const refuse=message=>{showToast(message,true);return 'refused';};
   if(promptBusy||!valid()||activeSession()!==name||!canAddDocumentNotes(name))return refuse('Wait for the original conversation.');
-  if(reader.hasStaleImageNotes)return refuse('Document changed. Redraw the marked note.');
   if(reader.lostQuotes.length)return refuse('The file changed. Select the place again for quote '+reader.lostQuotes.join(', ')+'. Draft kept.');
-  const parties=promptRecipients.selectedParties();
+  if(hasPastedPins(reader)){
+    const crops=reader.notes.filter(n=>n.imageRegionProof).length;
+    const originals=[...entries,...reader.noteAttachmentEntries,...(readerReply?.noteAttachmentEntries||[])];
+    if(activeRemoteTab()&&originals.some(e=>!e.file||e.file.size>=9*1024*1024))
+      return refuse('Files for another computer must be under 9 MiB. Draft kept.');
+    if(originals.length+crops>5)return refuse('Send up to five attachments including crops. Draft kept.');
+    const owner=pastedOwner(),before=valid;
+    valid=()=>before()&&owner&&pastedOwner()===owner&&entries.every((e,i)=>promptFiles.entries[i]===e);
+  }
+  const parties=promptRecipients.selectedParties().slice();
   if(parties.length){
     if(activeRemoteTab()||promptRecipients.hasRemote())return refuse('This selection requires a cross-computer attachment transfer. Draft kept.');
     const records=parties.map(({name})=>({...promptRecipientPins.get(name),name,
@@ -21189,14 +21835,14 @@ async function sendPins(reader,draft,entries,valid,onPinLate){
     const unavailable=records.filter(record=>!sameRecipient(record,record.target)||
       modelSwitch.holds(record.name)||modelSwitch.switching(record.name));
     if(unavailable.length)return refuse('Check recipients: '+unavailable.map(r=>r.name).join(', ')+'. Draft kept.');
-    const results=await sendPreparedPrompt(records,draft,text=>text,valid,entries,true,documentQuote,null,
-      {manageDraft:false,pinReader:reader});
+    const results=await sendPreparedPrompt(records,draft,text=>text,valid,entries,true,documentQuote,steerTarget,
+      {manageDraft:false,pinReader:reader,onText});
     return finishPinBatch(parties,results||[]);
   }
-  if(activeRemoteTab())return sendPeerPins(activeRemoteTab(),reader,documentQuote,draft,entries,valid);
+  if(activeRemoteTab())return sendPeerPins(activeRemoteTab(),reader,documentQuote,draft,entries,valid,onText,!!steerTarget);
   const record={name,target,singlePane:true,vocabulary:composerVocabulary(name),draft};
-  const results=await sendPreparedPrompt([record],draft,text=>text,valid,entries,false,documentQuote,null,
-    {manageDraft:false,pinReader:reader,onPinLate});
+  const results=await sendPreparedPrompt([record],draft,text=>text,valid,entries,false,documentQuote,steerTarget,
+    {manageDraft:false,pinReader:reader,onPinLate,onText});
   return results?.[0]?.status||'unknown';
 }
 // An overlaid record is read only. The composer still belongs to the original conversation.
@@ -21207,18 +21853,18 @@ function sendPrompt(opts={}){
   if(promptBusy||promptFiles.pending)return;
   const draft=promptInput.value;
   const entries=promptFiles.entries;
+  if(globalThis.OrreryPasteShare?.has(entries)&&(activeRemoteTab()||promptRecipients.hasRemote())){
+    showToast('Shared images belong to the original local conversation.',true);return;
+  }
   const documentQuote=readerReply?.document,documentNotes=Array.isArray(documentQuote?.quotes);
   const pdfRegionPreflight=readerReply?.capturePdfRegionPreflight?.();
   const imageRegionPreflight=readerReply?.captureImageRegionPreflight?.();
-  if(readerReply?.hasStaleImageNotes){
-    showToast('The image changed. Remove or redraw the note marked as earlier version. Draft kept.',true);return;
-  }
   if(imageRegionPreflight&&(!canAddDocumentNotes(documentQuote?.agent)||!documentNotes||opts.fromSendButton!==true||
-     opts.delivery||selectedSteerTarget||!documentNotesReady(documentQuote))){
+     !documentNotesReady(documentQuote))){
     showToast('Choose Send in the original local Reader after adding each image instruction. Draft kept.',true);return;
   }
   if(pdfRegionPreflight&&(!canStagePdfRegions(documentQuote?.agent)||!documentNotes||opts.fromSendButton!==true||
-     opts.delivery||selectedSteerTarget||!documentNotesReady(documentQuote))){
+     !documentNotesReady(documentQuote))){
     showToast('Choose Send in the original local Reader after adding each instruction. Draft kept.',true);return;
   }
   const lostQuotes=readerReply?.lostQuotes;
@@ -21230,7 +21876,15 @@ function sendPrompt(opts={}){
     showToast('Check the terminal, then dismiss the unconfirmed notice before sending these notes again.',true);return;
   }
   const pins=globalThis.pinDeck&&composerPins(draft,true);
-  if(pins&&!pins.visible){
+  if(globalThis.pinDeck&&hasPastedPins(pinDeck.reader)){
+    if(!pins||!pins.visible&&pins.reader.notes.some(n=>!OrreryPastedImage.pasted(n))){
+      showToast('Review your notes in the original conversation before sending.',true);return;
+    }
+    if(pinDeck.reader.notes.some(n=>{
+      const p=OrreryPastedImage.pasted(n);
+      return p&&!OrreryPastedImage.matches(p);
+    })){showToast('Return to the original conversation to send image notes.',true);return;}
+  }else if(pins&&!pins.visible){
     showToast('Review your document notes before sending. Draft kept.',true);return;
   }
   const bare=!draft.trim()&&!entries.length&&readerReply?.hasComment===true;
@@ -21260,7 +21914,7 @@ function sendPrompt(opts={}){
   const fixture=globalThis.OrreryPeerFixture;
   const synthetic=remoteParties.length>0&&!fixture?.isLiveMode?.();
   const mixed=remoteParties.length>0&&localParties.length>0;
-  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],[],heldPrompt);
   if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()&&
     (draft.trim()||(entries.length===unconfirmedSend.entries?.length&&
       entries.every((entry,index)=>entry===unconfirmedSend.entries[index])))){
@@ -21273,18 +21927,19 @@ function sendPrompt(opts={}){
   const hasCommentFiles=readerReply?.hasNoteAttachments===true;
   if(hasCommentFiles){
     const rawNames=mixed?localParties.map(party=>party.name).filter(Boolean):promptRecipients.names;
-    const rawWantsSteer=opts.delivery==='steer'||(!opts.delivery&&Boolean(selectedSteerTarget));
     const rawTarget=rawNames.length===1?namedComposerTarget(rawNames[0]):captureComposerTarget();
-    const ownerRefusal=switching||synthetic||remoteParties.length||!localDocumentNotesOrigin()||activeRemoteTab()||rawWantsSteer||rawNames.length>1
-      ?'Comment attachments require their original local conversation terminal without model switch, steer, or other recipients. Draft kept.'
+    const ownerRefusal=switching||synthetic||remoteParties.length||!localDocumentNotesOrigin()||activeRemoteTab()||rawNames.length>1
+      ?'Comment attachments require their original local conversation terminal without model switch or other recipients. Draft kept.'
       :readerReply.checkNoteAttachments(rawTarget,rawNames);
     if(ownerRefusal){showToast(ownerRefusal,true);return;}
   }
   if(pins){
-    if(opts.delivery==='steer'||(!opts.delivery&&selectedSteerTarget)){
-      showToast('Document notes require Queue (normal send).',true);return;
+    const wantsSteer=opts.delivery==='steer'||(!opts.delivery&&selectedSteerTarget);
+    const steerTarget=wantsSteer?availableSteerTarget():null;
+    if(wantsSteer&&!sameSteerTarget(steerTarget,opts.expectedSteerTarget||selectedSteerTarget||steerTarget)){
+      showToast('Current turn is no longer available',true);return;
     }
-    const replyVersion=readerReply?.version,recipientVersion=promptRecipientRevision;
+    const replyVersion=readerReply?.version,recipientVersion=promptRecipientRevision,revision=promptDraftRevision;
     if(readerReply?.hasComment){
       const name=activeSession();
       if(readerReply.messages.some(item=>item.agent!==name)||
@@ -21293,9 +21948,10 @@ function sendPrompt(opts={}){
       }
     }
     const sentComments=readerReply?.messages;
-    return pins.submit((reader,text,files,valid,late)=>sendPins(reader,text,files,
+    return pins.submit((reader,text,files,valid,late,onText)=>sendPins(reader,text,files,
       ()=>valid()&&readerReply?.version===replyVersion&&recipientVersion===promptRecipientRevision&&
-        promptInput.value===text&&composerPins(text)===pins,late),
+        promptInput.value===text&&promptDraftRevision===revision&&composerPins(text)===pins&&
+        (!steerTarget||sameSteerTarget(steerTarget,availableSteerTarget())),late,onText,steerTarget),
       ()=>readerReply?.clearSentMessages(sentComments));
   }
   if(switching){
@@ -21384,13 +22040,13 @@ function sendPrompt(opts={}){
   if(documentQuote&&!(documentNotes?desktopDocumentPlan:OrreryConversationDocument.formatQuote(documentQuote,draft))){
     showToast('The quote and input do not fit. Draft kept.',true);return;
   }
-  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton&&!opts.fromEnter||wantsSteer||opts.delivery)){
+  if(desktopDocumentPlan?.expanded&&(!opts.fromSendButton&&!opts.fromEnter)){
     showToast(desktopDocumentPlan.mode==='attachment'?'Choose Send to share these notes as one text file.':
       'Choose Send for these notes.',true);return;
   }
   const records=(names.length?names:[target.session]).map(name=>({
     ...promptRecipientPins.get(name),name,target:names.length?namedComposerTarget(name):target,singlePane:!names.length,
-    vocabulary:composerVocabulary(name),draft:steerTarget?draft.trim():draft,
+    vocabulary:composerVocabulary(name),draft,
   }));
   const verdicts=opts.bypassGuard||documentQuote?[]:records.map(record=>inspectPrompt(draft,record.vocabulary));
   const problem=verdicts.find(Boolean);
@@ -21531,11 +22187,28 @@ const promptRecipients=OrreryPromptRecipients.mount({
   },
   onText:saveDraft,
 });
+function pastedOwner(id=pinIdentity(),owner=window.imageReadOwner()){
+  const peer=activeRemoteTab();
+  const agent=peer?.agent||currentAgentNamed(activeSession());
+  const session=agent?.history_session_id||agent?.transcript_path;
+  return id&&owner&&JSON.stringify([typeof id==='string'?id:id.id,owner,agent?.project_key||null,session||null]);
+}
+// Only fill in missing Mail fields. The window, recording and launch must still match.
+window.resolvePasteMail=(local,image)=>{
+  const pasted=image.target.pasted,owner=window.imageReadOwner();
+  if(!owner||activeRemoteTab()||pinWindow()!==local||!image.owner||
+     pasted.owner!==pastedOwner(local,image.owner))return null;
+  const previous=JSON.parse(image.owner),current=JSON.parse(owner);
+  if(previous.some((value,i)=>value!==current[i]&&!((i===2||i===3)&&value==null)))return null;
+  return {...image,owner,target:{pasted:{...pasted,owner:pastedOwner()}}};
+};
 const promptFiles=OrreryPromptAttachments.mount({
+  openImage:(entry,icon)=>OrreryPastedImage.open(entry,icon),
+  removeImage:entry=>OrreryPastedImage.remove(entry),
   destination:()=>JSON.stringify([promptRecipientRevision,activeSession(),activeRemoteSession,activeId]),
   host:promptInput.closest('.promptbar'),clip:document.getElementById('promptClip'),
   picker:document.getElementById('promptFilePicker'),list:document.getElementById('promptFiles'),
-  onChange:()=>{hideSendGuard();promptRecipients?.clearPendingConfirm?.();promptCard.refresh();},
+  onChange:()=>{window.OrreryPastedImage?.refresh();hideSendGuard();promptRecipients?.clearPendingConfirm?.();promptCard.refresh();},
   onError:message=>showToast(message,true),mayEdit:()=>!promptBusy&&!window.pinDeck?.pending,covered:promptCovered,
 });
 const nativePromptWebview=window.__TAURI__?.webview?.getCurrentWebview?.();
@@ -21682,7 +22355,7 @@ function choosePromptDelivery(delivery){
   closePromptSendMenu();
   if(!matches||promptBusy){promptCard.refresh();return;}
   promptInput.focus({preventScroll:true});
-  if(composerSendMode==='one-shot'&&(promptInput.value.trim()||composerPins(promptInput.value)))sendPrompt({delivery,expectedSteerTarget:target});
+  if(composerSendMode==='one-shot'&&(promptInput.value.trim()||promptFiles.entries.length||readerReply?.hasReference||composerPins(promptInput.value)))sendPrompt({delivery,expectedSteerTarget:target,fromSendButton:true});
   else{selectedSteerTarget=delivery==='steer'?target:null;promptCard.refresh();}
 }
 promptSendQueue.addEventListener('click',()=>choosePromptDelivery('queue'));
@@ -22402,6 +23075,12 @@ const conversationView=(()=>{
         }
         return out;
       };
+      globalThis.peerImageHistory=(tab,current)=>({
+        async read(key,options){
+          if(key!==tab.key||!current()||remoteTabs.get(key)!==tab||activeRemoteTab()!==tab)throw Error();
+          return remoteSource.read(key,{...options,requirePeer:tab});
+        },
+      });
       const remoteSource={
         peerHtmlReader(ref){
           const tab=activeRemoteSourceTab();
@@ -22433,8 +23112,9 @@ const conversationView=(()=>{
           };
         },
         meshPeer:()=>activeRemoteSourceTab()?.key,
-        async read(agentKey,{before=null,after=null,signal,wait=0,reader=null,limit=null}={}){
+        async read(agentKey,{before=null,after=null,signal,wait=0,reader=null,limit=null,requirePeer=null}={}){
           const tab=remoteTabs.get(agentKey)||remoteRecords.get(agentKey);
+          if(requirePeer&&tab!==requirePeer)throw Error();
           if(!tab)return baseSource.read(agentKey,{before,after,signal,wait,reader,limit});
           const query=new URLSearchParams({name:tab.name});
           const page=RELAY_CURSOR.exec(before||'')?.[1]||RELAY_CURSOR.exec(after||'')?.[2]||(/^>[a-f0-9]{32}$/.test(after||'')?after.slice(1):before);
@@ -22467,7 +23147,7 @@ const conversationView=(()=>{
             const ev=normalizeRemoteEvent(rawEvent,provider);
             if(tab.record&&ev)ev.references=[];
             if(ev&&typeof ev.id==='string'){
-              if(seen.has(ev.id))continue;
+              if(seen.has(ev.id)){if(requirePeer)throw Error();continue;}
               seen.add(ev.id);
             }
             events.push(ev);
@@ -22640,7 +23320,7 @@ const conversationView=(()=>{
       if(!window.__orreryHoldsYield){
         window.__orreryHoldsYield=true;
         window.fetch=OrreryConversation.trackFetch(window.fetch.bind(window));
-        const frame=document.getElementById('networkFrame');
+        const frame=planetariumFrame;
         // The frame's operations end with its document (a navigation away
         // never settles a fetch in flight).
         let frameFetch=null;

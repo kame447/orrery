@@ -770,6 +770,80 @@ def test_codex_total_compares_the_same_window(tour_browser):
                       'top': ['87%', '7d'], 'alone': ['13%', 'limiting'], 'aloneCounted': ['5h']}
 
 
+def test_codex_group_pace_uses_the_same_windows_and_weights_as_remaining(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      pollUsage=async()=>{};usageHidden=new Set();
+      const now=1800000000;
+      Date.now=()=>now*1000;
+      const week=(left,pace)=>({id:'weekly',label:'7d',remaining_percent:left,
+        window_seconds:604800,resets_at:now+6048*pace});
+      const five={id:'5h',label:'5h',remaining_percent:15,window_seconds:18000,resets_at:now+3600};
+      const main={provider:'codex',plan_type:'prolite',status:'ok',windows:[week(40,60)]};
+      const second={provider:'codex:example',plan_type:'plus',status:'ok',windows:[five,week(62,82)]};
+      usageData={providers:[main,second]};
+      function draw(){
+        renderUsagePill();renderUsagePopover();
+        const header=document.querySelector('#usageBtn .up-codex-group');
+        const group=document.querySelector('#usageDials .up-codex-group');
+        const tail=header.querySelector('.up-pace-tail');
+        const mark=group.querySelector('.up-dial-mark');
+        const angle=el=>parseFloat(el.getAttribute('transform').split('rotate(')[1]);
+        return [header.querySelector('b').textContent,
+          mark?Math.round((angle(mark)-90)/3.6):null,
+          tail?Math.round(angle(tail.lastElementChild)/3.6):null,
+          tail?.firstElementChild.getAttribute('stroke-dasharray')??null,
+          group.querySelectorAll('.up-bar-mark').length];
+      }
+      const initial=draw();
+      const labels=['#usageBtn','#usageDials .up-codex-group'].map(sel=>
+        document.querySelector(sel).getAttribute('aria-label').includes('-20% vs pace'));
+      const summary=document.querySelector('#usageBtn .up-codex-group').title.split('\\n')[0];
+      main.windows=[week(59,60)];second.windows=[five,week(59,82)];
+      const boundary=draw();
+      second.windows[1].remaining_percent=59.01;
+      const quiet=draw();
+      usageHidden.add('codex');
+      return {initial,labels,summary,boundary,quiet,single:draw()};
+    })()""")
+    # The two weekly resets yield (60 * 10 + 82) / 11 = 62% pace.
+    assert result['initial'] == ['42%', 62, 62, '20 100', 3]
+    assert result['labels'] == [True, True]
+    assert result['summary'].endswith('-20% vs pace')
+    assert result['boundary'][3] == '3 100'
+    assert result['quiet'] == ['59%', 62, None, None, 3]
+    assert result['single'] == ['15%', 20, 20, '5 100', 2]
+
+
+def test_codex_group_clears_pace_when_one_counted_window_lacks_a_target(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(()=>{
+      pollUsage=async()=>{};usageHidden=new Set();
+      const now=1800000000;
+      Date.now=()=>now*1000;
+      const week={id:'weekly',label:'7d',remaining_percent:30,window_seconds:604800,resets_at:now+302400};
+      const five={id:'5h',label:'5h',remaining_percent:10,window_seconds:18000,resets_at:now+9000};
+      const main={provider:'codex',plan_type:'plus',status:'ok',windows:[week]};
+      const other={...main,provider:'codex:example'};
+      usageData={providers:[main,other]};
+      function draw(windows,status='ok'){
+        other.windows=windows;other.status=status;
+        renderUsagePill();renderUsagePopover();
+        const header=document.querySelector('#usageBtn .up-codex-group');
+        const group=document.querySelector('#usageDials .up-codex-group');
+        return [header.querySelector('b').textContent,!!header.querySelector('.up-pace-tail'),
+          !!group.querySelector('.up-dial-mark'),header.title.includes('vs pace')];
+      }
+      return [draw([{...five,resets_at:null},week]),draw([five,{...week,resets_at:null}]),
+        draw([five,{...week,resets_at:now}]),draw([five,{...week,value_status:'previous'}]),
+        draw([five,week],'stale'),draw([five,{...week,value_status:'unknown'}]),draw([five]),
+        draw([five,{...week,extra:true}])];
+    })()""")
+    assert result[0] == ['30%', True, True, True]
+    assert result[1:5] == [['30%', False, False, False]] * 4
+    assert result[5:] == [['—', False, False, False]] * 3
+
+
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{

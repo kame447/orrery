@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -59,6 +60,15 @@ def test_a_changed_model_is_not_used_until_it_is_installed_again(home, monkeypat
     path = scientists.install(cache)
     assert scientists.find("Curie")
     if change == "model":
+        # Keep the inode and size unchanged, but edit in a different filesystem clock tick.
+        installed = path.stat().st_ctime_ns
+        clock = home / "clock"
+        deadline = time.monotonic() + 2
+        clock.touch()
+        while clock.stat().st_ctime_ns == installed:
+            assert time.monotonic() < deadline, "filesystem clock did not advance"
+            time.sleep(.001)
+            clock.touch()
         path.write_bytes(MODEL[::-1])
     elif change == "missing":
         path.unlink()

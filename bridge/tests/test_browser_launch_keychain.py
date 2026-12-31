@@ -170,8 +170,11 @@ def test_both_helpers_add_the_same_keychain_free_flags(tmp_path):
 
 
 @pytest.mark.parametrize("profile", [
-    "relative/profile", "/", str(Path.home()), str(Path.home() / "Library/Application Support/Google/Chrome"),
-    str(Path.home().parent), "/Users/example/.config/BraveSoftware/Brave-Browser",
+    "relative/profile", "/",
+    pytest.param(str(Path.home()), id="home-directory"),
+    pytest.param(str(Path.home() / "Library/Application Support/Google/Chrome"), id="chrome-profile-in-home"),
+    pytest.param(str(Path.home().parent), id="home-parent"),
+    "/Users/example/.config/BraveSoftware/Brave-Browser",
 ])
 def test_throwaway_profile_must_be_a_temporary_directory(profile):
     with pytest.raises(ValueError):

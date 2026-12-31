@@ -549,7 +549,7 @@ def peer_reader(cockpit, kind='image', cold=False):
         }
         const label={image:'boat.png',md:'paper.md',pdf:'paper.pdf'}[peerKind];
         if(op==='conversation')return Response.json({ok:true,events:[{id:'img1',kind:'text',role:'assistant',
-          text:'Remote file',references:[{id,label,...(peerKind==='pdf'?{pdf_location:'1'.repeat(64)}:{}),kind:peerKind==='image'?'image':'file'}]}]});
+          text:'Remote file',references:[{id,label,image_origin:'c'.repeat(64),...(peerKind==='pdf'?{pdf_location:'1'.repeat(64)}:{}),kind:peerKind==='image'?'image':'file'}]}]});
         if(path.endsWith('/conversation/preview'))return Response.json(peerKind==='image'?__imgPayload:peerKind==='md'?
           {ok:true,kind:'text',text:'# Paper\\n\\nA passage.',document:id,document_path:'/paper.md'}:
           {ok:true,kind:'pdf',mime:'application/pdf',media:id,label,location:'1'.repeat(64)});
@@ -732,6 +732,47 @@ def peer_draw(cockpit):
     js("window.original=document.activeElement;original.setSelectionRange(5,5)")
     assert js("original.value==='Start'")
     return js,wait,client
+
+
+@pytest.mark.parametrize('restart', ['reload', 'owner', 'eviction'])
+def test_peer_image_renewal_stays_on_original_machine(cockpit, restart):
+    js, wait, client = peer_draw(cockpit)
+    if restart == 'reload':
+        client.call("Page.removeScriptToEvaluateOnNewDocument", identifier=js.storage_bootstrap)
+        reload_page(client, "typeof pinIdentity==='function'&&!window.__img")
+        js("clearTimeout(reconnectTimer);scheduleReconnect=()=>{}")
+        peer_reader(cockpit)
+        wait("pinDeck.enabled()&&pinDeck.reader.notes.length===1")
+    js("window.expiryStatus=" + ('400' if restart == 'owner' else '410'))
+    js("""(()=>{
+      const prior=fetch;
+      window.recovery={history:0,crops:[],writes:0};
+      const history=window.peerImageHistory;
+      window.peerImageHistory=(...args)=>{
+        const source=history(...args);
+        return {read(...options){recovery.history++;return source.read(...options)}};
+      };
+      window.fetch=async(input,options={})=>{
+        const path=new URL(input,location.href).pathname;
+        if(path.endsWith('/conversation/image-region')){
+          const body=JSON.parse(options.body);
+          recovery.crops.push([path,body]);
+          if(body.ref==='a'.repeat(32))return Response.json({error:'reference_expired'},{status:expiryStatus});
+        }
+        if(path.endsWith('/peer/view/conversation')){
+          return Response.json({ok:true,events:[{id:'img1',kind:'text',role:'assistant',text:'Remote file',
+            files:[{ref:'b'.repeat(32),label:'boat.png',image_origin:'c'.repeat(64),kind:'image'}]}]});
+        }
+        if(path.endsWith('/image'))recovery.writes++;
+        return prior(input,options);
+      };
+      void sendPrompt({fromSendButton:true});void sendPrompt({fromSendButton:true});
+    })()""")
+    wait("commits===1||!!document.querySelector('.image-text-review')||!!toastEl.textContent")
+    assert js("commits===1&&sent.length===1&&recovery.history===1&&recovery.writes===1"), js("[recovery,toastEl.textContent,pinDeck.visible,pinDeck.pending,document.querySelector('.image-text-review')?.textContent]")
+    first, second = js("recovery.crops")
+    assert first[0] == second[0] == '/telemetry/peer-relay/peer/view/conversation/image-region'
+    assert second[1] == dict(first[1], ref='b' * 32)
 
 
 @pytest.mark.parametrize('stage',['preview','prepare','commit'])
@@ -993,11 +1034,11 @@ def test_one_composer_steer(staged):
          return true};
        note();summary('Now');promptCard.refresh()""")
     js.press('#promptSendOptions')
-    assert js("promptSendCurrent.disabled")
-    js.press()
-    wait("packets.some(p=>p.type==='submit-prompt')")
-    assert js("packets.some(p=>p.mode==='queue'&&p.data.includes('Note 1: File:'))")
-    assert not js("packets.some(p=>p.type==='steer-prompt')")
+    assert js("!promptSendCurrent.disabled")
+    js.press('#promptSendCurrent')
+    wait("packets.some(p=>p.type==='steer-prompt')")
+    assert js("packets.some(p=>p.steerVersion===2&&p.data.includes('Note 1: File:'))")
+    assert not js("packets.some(p=>p.type==='submit-prompt')")
 
 def test_fold_keeps_composer(staged):
     js,wait,client=staged
@@ -1260,7 +1301,7 @@ def test_pending_pin_file_keeps_the_wire_and_the_two_image_names(staged):
     assert js("[...document.querySelectorAll('.conversation-submission .conversation-inline-image img')].map(i=>i.alt)")==['overview.png']
 
 
-def test_review_note_file_queue_only(staged):
+def test_review_note_file_can_steer(staged):
     js,wait,_=staged
     js("""socket={readyState:WebSocket.OPEN};sessionGroups.get(activeSession()).incarnation='a'.repeat(32);
         currentAgents[0].act_state='work';
@@ -1269,7 +1310,7 @@ def test_review_note_file_queue_only(staged):
           attachments:[{name:'chart.png',kind:'image',extension:'png',file:new File(['abc'],'chart.png')}]},null,{append:true});
         summary('Now');promptCard.refresh()""")
     js.press('#promptSendOptions')
-    assert js("promptSendCurrent.disabled&&promptSendOptions.dataset.tip.includes('Queue')"), js("[promptSendCurrent.disabled,promptSendOptions.outerHTML,toastEl.textContent]")
+    assert js("!promptSendCurrent.disabled")
     assert not js("packets.some(p=>p.type==='steer-prompt')")
 
 

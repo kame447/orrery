@@ -25,6 +25,14 @@
     const y1=Math.max(y0+1,Math.min(origH,Math.round(box[3]*origH/scale)));
     return [x0,y0,x1,y1];
   }
+  // Shared pasted-image pins use a single unit on each normalized axis.
+  function pastedRegion({box,origWidth:w,origHeight:h,ink}){
+    const pixels=pixelsOf(box,w,h);
+    if(ink||box[2]-box[0]!==1||box[3]-box[1]!==1)return {pixels};
+    const [x,y]=pixels;
+    const left=Math.max(0,Math.min(w-128,x-64)),top=Math.max(0,Math.min(h-128,y-64));
+    return {point:[x,y],pixels:[left,top,Math.min(w,left+128),Math.min(h,top+128)]};
+  }
   function wording(box,origW,origH,version,cropRef=null,exactPixels=null){
     const px=Array.isArray(exactPixels)&&exactPixels.length===4?exactPixels:pixelsOf(box,origW,origH);
     return {
@@ -35,10 +43,11 @@
     };
   }
   function targetOf(ref){
+    const id=ref?.id||root.OrreryConversationFilePin?.origin?.(ref)?.id;
+    if(typeof id==='string'&&/^[A-Za-z0-9_-]{32}$/u.test(id))return {ref:id};
     if(ref?.path&&typeof ref.path==='string')return {path:ref.path};
     if(ref?.media&&typeof ref.media.document==='string'&&typeof ref.media.target==='string')
       return {document:ref.media.document,target:ref.media.target,wiki:Boolean(ref.media.wiki)};
-    if(typeof ref?.id==='string'&&/^[A-Za-z0-9_-]{32}$/u.test(ref.id))return {ref:ref.id};
     return null;
   }
   function syncNotes(notes,actions){
@@ -73,11 +82,64 @@
       return !signal?.aborted&&scope.current()&&current()?{ok:false,changed:error?.code==='preview_changed'}:{ok:false,changed:false};
     }
   }
+  function readFailure(error){
+    const code=error?.code;
+    const reason=code==='peer_update'?'Update ORRERY on the other computer to send image notes.':
+      code==='preview_changed'?'The original image changed.':
+      code==='reference_expired'?'The original image reference could not be verified.':
+      [401,403].includes(error?.status)||code==='preview_type_denied'?'Image access was denied.':
+      error?.status===404||code==='preview_unavailable'?'The original image is missing.':
+      'The image is temporarily unavailable.';
+    return {error:reason+' Comments and pen marks are still in the draft.',imageFailure:true};
+  }
+  async function readCrop(item,fields,signal,peerCrop,renewals,current){
+    const {scope}=item,{target,origin,owner}=scope;
+    const timeout=root.AbortSignal?.timeout?.(12000);
+    if(timeout)signal=signal&&root.AbortSignal.any?root.AbortSignal.any([signal,timeout]):signal||timeout;
+    const valid=()=>current()&&!signal?.aborted&&(!owner||root.imageReadOwner?.()===owner);
+    const check=()=>{if(!valid())throw Error();};
+    check();
+    if((scope.peer!==undefined&&scope.peer!==Boolean(peerCrop))||
+       (peerCrop&&(target.path||scope.peer===true&&!owner)))throw Error();
+    const key=origin&&SHA.test(origin.origin)?JSON.stringify([owner,origin.origin,item.version]):null;
+    const read=ref=>{
+      check();
+      if(peerCrop)return peerCrop({...ref,...fields},signal);
+      return scope.request(fields,signal,ref);
+    };
+    let reply;
+    if(key&&renewals.has(key))reply=await read(await renewals.get(key));
+    else try{reply=await read(target);}
+    catch(error){
+      if(![400,410].includes(error?.status)||error.code!=='reference_expired'||!target.ref||
+         !key||!owner||origin.peer!==Boolean(peerCrop))throw error;
+      check();
+      const renew=async()=>{
+        const source=peerCrop?peerCrop.source:new root.OrreryConversationSource.Source();
+        const name=peerCrop?peerCrop.agentKey:origin.name;
+        if(!source)throw error;
+        const found=await root.OrreryConversationFilePin.lookupRecorded(source,name,origin,signal,valid);
+        check();
+        const id=found?.item.id||found?.item.ref;
+        if(typeof id!=='string'||id===target.ref||!(peerCrop?/^[a-f0-9]{32}$/:/^[A-Za-z0-9_-]{32}$/).test(id))throw error;
+        return {ref:id};
+      };
+      if(!renewals.has(key))renewals.set(key,renew());
+      reply=await read(await renewals.get(key));
+    }
+    check();
+    if(reply?.ok!==true||reply.kind!=='image-crop'||reply.mime!=='image/png'||!reply.data)throw Error();
+    if(reply.image_version!==item.version||reply.orig_width!==item.origWidth||reply.orig_height!==item.origHeight)
+      throw Object.assign(Error(),{code:'preview_changed'});
+    return reply;
+  }
   /* Single-pass SHA-256 verify + crop + upload for all staged image region notes.
      Returns {quotes, attachments} on success or {error} on failure. */
-  async function prepareCropsForSend(notes,{program,upload,stillOwnsDraft,signal,peerCrop}={}){
-    if(!Array.isArray(notes)||typeof upload!=='function'||typeof stillOwnsDraft!=='function'||!stillOwnsDraft()||signal?.aborted)
+  async function prepareCropsForSend(notes,options={}){
+    const {upload,stillOwnsDraft,signal,readOnly}=options;
+    if(!Array.isArray(notes)||(!readOnly&&typeof upload!=='function')||typeof stillOwnsDraft!=='function'||!stillOwnsDraft()||signal?.aborted)
       return {error:'The original terminal changed. Draft kept.'};
+    if(root.OrreryDemoBootstrap)return {error:'Image sending is unavailable in this demo.'};
     const items=[];
     const pdfInk=note=>root.OrreryPdfRegionNote?.inkFor?.(note?.pdfRegionProof);
     for(const note of notes){
@@ -89,40 +151,95 @@
       if(!note||!Object.hasOwn(note,'imageRegionProof'))continue;
       const item=proofs.get(note.imageRegionProof);
       if(!item||item.stale||note.path!==item.scope.referenceLabel||note.text!==item.text)
-        return {error:item?.stale?changed(item):kindOf(item)+' version changed or could not be verified. Draft kept.'};
+        return {error:item?.stale?changed(item):kindOf(item)+' version changed or could not be verified. Draft kept.',
+          imageFailure:Boolean(item&&!item.frame&&!item.range&&!item.ink?.shot)};
       items.push({note,item});
     }
     if(!items.length)return {quotes:notes,attachments:[]};
-    const isClaude=program==='claude',updated=[],attachments=[];
-    let cropIndex=0;
-    for(const note of notes){
+    const pastes=new Map();
+    try{return await readAll(notes,items,pdfInk,pastes,options);}
+    finally{for(const {bitmap} of pastes.values())bitmap.close();}
+  }
+  async function readAll(notes,items,pdfInk,pastes,{program,upload,stillOwnsDraft,signal,peerCrop,readOnly,pasteEntries}){
+    const renewals=new Map(),prepared=[];
+    // A local loop still carries its pin inside the stroke. Send the same
+    // context crop as a restored pin, after the original attachment slots.
+    const pins=new Map();
+    for(const {item} of items){
+      if(!item.scope.target?.pasted||!item.ink)continue;
+      for(const {point,note} of item.ink.items){
+        if(!point||!note?.trim())continue;
+        const x=Math.max(0,Math.min(9999,Math.round(point[0]*10000/760)));
+        const y=Math.max(0,Math.min(9999,Math.round(point[1]*item.origWidth*10000/(760*item.origHeight))));
+        pins.set({comment:note,path:item.scope.referenceLabel},{...item,ink:null,box:[x,y,x+1,y+1]});
+      }
+    }
+    let cropIndex=0,total=0;
+    for(const note of [...notes,...pins.keys()]){
       const pdf=pdfInk(note);
-      if(!pdf&&(!note||!Object.hasOwn(note,'imageRegionProof'))){updated.push(note);continue;}
+      if(!pdf&&!pins.has(note)&&(!note||!Object.hasOwn(note,'imageRegionProof'))){prepared.push({note});continue;}
       if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
-      const item=pdf||proofs.get(note.imageRegionProof);
+      const item=pdf||pins.get(note)||proofs.get(note.imageRegionProof);
       if(!item||item.stale)return {error:changed(item)};
       // A time-only selection carries no frame or upload.
-      if(item.range){updated.push(note);continue;}
-      let reply;
+      if(item.range){prepared.push({note});continue;}
+      let reply,ink=item.ink;
+      // Shared point notes are separate records. Number them on the sent
+      // illustration without changing either the source strokes or the claim.
+      const paste=item.scope.target?.pasted;
+      if(paste&&ink&&!ink.items.some(a=>a.point)){
+        const marks=[];
+        for(const {item:pin,note:label} of items){
+          if(pin.scope.target?.pasted?.id!==paste.id||pin.ink||!label.comment?.trim()||!pastedRegion(pin).point)continue;
+          const [x,y]=pin.box;
+          marks.push({point:[x*760/10000,y*760*pin.origHeight/(10000*pin.origWidth)],note:label.comment,pen:{type:0}});
+        }
+        ink={...ink,items:[...ink.items,...marks]};
+      }
       try{
         const fields={image_version:item.version,box:item.box};
         if(pdf)reply=await root.OrreryInk.compose(pdf.ink);
-        else if(item.ink?.shot)reply=await root.OrreryInk.compose(item.ink,item.ink.shot.png);
+        else if(item.scope.target?.pasted)reply=await root.OrreryPastedImage.crop(item,pastedRegion(item).pixels,pastes);
+        else if(item.version==='still'&&item.ink?.shot)reply=await root.OrreryInk.compose(item.ink,item.ink.shot.png);
         else if(item.frame?.mesh)reply=await root.OrreryMesh.prepare(item,signal);
         else if(item.frame)reply=await root.OrreryVideoRegion.prepare(item,signal);
-        else reply=peerCrop?await peerCrop({...item.scope.target,...fields},signal):await item.scope.request(fields,signal);
-        if(!pdf&&!item.frame&&item.ink&&!item.ink.shot&&reply?.ok&&reply.data)reply=await root.OrreryInk.compose(item.ink,reply.data);
+        else reply=await readCrop(item,fields,signal,peerCrop,renewals,stillOwnsDraft);
+        if(!pdf&&!item.frame&&item.ink&&item.version!=='still'&&reply?.ok&&reply.data)
+          reply=await root.OrreryInk.compose({items:ink.items},reply.data);
       }catch(error){
         if(error?.code==='preview_changed'){
           for(const entry of items)if(entry.item.key===item.key)markStale(entry.note.imageRegionProof);
-          return {error:changed(item)};
+          return {error:changed(item),imageFailure:!pdf&&!item.frame&&!item.ink?.shot};
         }
+        if(!pdf&&!item.frame&&!item.ink?.shot)return readFailure(error);
         return {error:error?.message||kindOf(item)+' version changed or could not be verified. Draft kept.'};
       }
       if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
       if(reply?.ok!==true||reply.kind!=='image-crop'||reply.mime!=='image/png'||typeof reply.data!=='string'||!reply.data)
         return {error:'Could not prepare the image crop. Draft kept.'};
-      const file=b64ToFile(reply.data,'orrery-image-crop-'+(++cropIndex)+'.png');
+      if(++cropIndex>256||(total+=Math.ceil(reply.data.length*3/4))>50*1024*1024)
+        return {error:'Image crops exceed the draft limit. Draft kept.'};
+      let file;
+      try{file=b64ToFile(reply.data,'orrery-image-crop-'+cropIndex+'.png');}
+      catch(_){return {error:'Image crop is unreadable. Draft kept.',imageFailure:!pdf&&!item.frame};}
+      if(peerCrop&&item.scope.target?.pasted&&file.size>=9*1024*1024)
+        return {error:'Image crops for another computer must be under 9 MiB. Draft kept.'};
+      const index=paste?pasteEntries?.findIndex(e=>e.pasteId===paste.id):-1;
+      const sent=index>=0?{...note,path:'Image '+(index+1)}:note;
+      prepared.push({note:sent,item,file,ink,reply:{orig_width:reply.orig_width,orig_height:reply.orig_height,pixels:reply.pixels}});
+    }
+    // A batch shares verified bytes and one ink claim, never upload receipts.
+    let claim;
+    const write=(save,current)=>writeCrops(prepared,program,save,
+      ()=>stillOwnsDraft()&&current(),signal,peerCrop,
+      ()=>claim??=Promise.resolve().then(()=>root.OrreryInk?.claim?.(items.map(({item})=>item.ink),undefined,'claim',pasteEntries)));
+    return readOnly?{write}:write(upload,stillOwnsDraft);
+  }
+  async function writeCrops(prepared,program,upload,stillOwnsDraft,signal,peerCrop,claim){
+    const isClaude=program==='claude',updated=[],attachments=[];
+    for(const {note,item,file,ink,reply} of prepared){
+      if(!file){updated.push(note);continue;}
+      if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
       let paths;
       try{
         paths=await upload([{name:file.name,kind:'image',extension:'png',file}]);
@@ -131,14 +248,25 @@
       }
       if(!Array.isArray(paths)||paths.length!==1||!(peerCrop&&/^\/[^\x00-\x1f]+\/\.orrery-input-images\/[a-f0-9]{32}\.png$/u.test(paths[0]))&&!/^\.\/\.orrery-input-images\/[a-f0-9]{32}\.png$/u.test(paths[0]))
         return {error:'Unexpected image crop receipt. Draft kept.'};
+      if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
       attachments.push(paths[0]);
       const receipt=program?(isClaude?'@':'')+paths[0]:paths[0].split('/').pop();
       const next=item.frame?{heading:note.heading,text:item.text+' Frame: '+receipt+'.'}:
         item.ink?{heading:note.heading,text:item.text+' · '+receipt}:
         wording(item.box,reply.orig_width||item.origWidth,reply.orig_height||item.origHeight,item.version,receipt,reply.pixels);
-      updated.push({...note,heading:next.heading,text:next.text,...(item.ink?{comment:root.OrreryInk.instruction(item.ink,note.comment)}:{}),...(!program?{cropPath:paths[0]}:{})});
+      const point=item.scope.target?.pasted&&!item.ink&&pastedRegion(item).point;
+      if(point){
+        next.heading='Image point · '+point.join(',')+' px';
+        next.text=next.text.replace('; oriented','; point x,y='+point.join(',')+'; oriented');
+      }
+      updated.push({...note,heading:next.heading,text:next.text,...(ink?{comment:root.OrreryInk.instruction(ink,note.comment)}:{}),...(!program?{cropPath:paths[0]}:{})});
     }
-    try{return {quotes:updated,attachments,inkTicket:await root.OrreryInk?.claim?.(items.map(({item})=>item.ink))};}
+    try{
+      if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
+      const inkTicket=await claim();
+      if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
+      return {quotes:updated,attachments,inkTicket};
+    }
     catch(error){return {error:error.message};}
 
   }
@@ -150,8 +278,8 @@
   function mount({paper,body,image,source,ref,data,draftKey,filePath,isCurrent,stage,onToggle=()=>{},video=null,mesh=null}={}){
     const still=video||mesh;
     const h=helpers();
-    if(!h||!body||!image||!paper&&typeof source?.imageRegion!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
-    const target=paper?{path:filePath}:still?.target||targetOf(ref);
+    if(!h||!body||!image||!paper&&!ref?.pasted&&typeof source?.imageRegion!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
+    const target=paper?{path:filePath}:still?.target||(ref?.pasted?{pasted:ref.pasted}:targetOf(ref));
     const version=paper?'still':still?.version||(typeof data?.image_version==='string'&&SHA.test(data.image_version)?data.image_version:null);
     const origW=Number.isInteger(data?.orig_width)&&data.orig_width>0?data.orig_width:data?.width;
     const origH=Number.isInteger(data?.orig_height)&&data.orig_height>0?data.orig_height:data?.height;
@@ -194,8 +322,9 @@
     const layout=new root.AbortController();
     const scope={
       referenceLabel:label,target,version,key:draftKey,
+      origin:root.OrreryConversationFilePin?.origin?.(ref),peer:Boolean(source?.peerPdf?.()),owner:root.imageReadOwner?.(),
       current:()=>!disposed&&body.isConnected&&isCurrent()===true,
-      request:mesh?.verify||((fields,signal)=>source.imageRegion({...target,...fields},{signal})),
+      request:mesh?.verify||((fields,signal,grant=target)=>source.imageRegion({...grant,...fields},{signal})),
     };
     const commentTools=root.OrreryCommentTools.attach({
       box:popup,textarea:comment,buttons:[drop,cancel,add],signal:layout.signal,
@@ -209,6 +338,8 @@
     function adoptNotes(){
       let changed=false;
       for(const {note,item} of mine()){
+        if(item.scope.origin&&item.scope.origin.origin!==scope.origin?.origin||
+           item.scope.owner&&item.scope.owner!==scope.owner)continue;
         if(item.scope!==scope){
           const stale=Boolean(item.stale||item.version!==version);
           if(stale!==Boolean(item.stale))changed=true;
@@ -435,7 +566,7 @@
         commentTools.take();resetSelection();flash('Note updated.');return;
       }
       const box=selected.box;saving=true;add.disabled=true;comment.readOnly=true;
-      const check=video?{ok:true}:await verifyOne(scope,version,()=>!disposed&&selected?.box===box&&comment.value===instruction);
+      const check=video||target.pasted?{ok:scope.current()}:await verifyOne(scope,version,()=>!disposed&&selected?.box===box&&comment.value===instruction);
       saving=false;comment.readOnly=false;add.disabled=!selected;
       if(disposed||selected?.box!==box)return;
       if(!check.ok){
@@ -467,7 +598,7 @@
     const full=[0,0,10000,10000];
     const ink=root.OrreryInk?.mount({
       paper,host:body.parentElement,scroller:body,signal:layout.signal,proofs,field:'imageRegionProof',mine,
-      share:()=>!paper&&!still&&!source.peerPdf?.()&&{target:{...target,version},current:scope.current},
+      share:()=>!target.pasted&&!paper&&!still&&!source.peerPdf?.()&&{target:{...target,version},current:scope.current},
       stage:note=>stage(still?{...note,...still.describe(full)}:note),
       current:item=>item.version===scope.version&&!item.stale&&(!still||item.frame.id===still.frame()?.id),composer:()=>composer,
       onMode:mesh?enabled=>{
@@ -537,16 +668,17 @@
     const item=proofs.get(proof);
     if(!item)return null;
     const {scope,number,...saved}=item;
-    return {...saved,target:scope.target,referenceLabel:scope.referenceLabel,filePath:scope.filePath};
+    return {...saved,origin:scope.origin,owner:scope.owner,peer:scope.peer,target:scope.target,referenceLabel:scope.referenceLabel,filePath:scope.filePath};
   }
   function restore(saved){
     const proof=Object.freeze({});
     const scope={referenceLabel:saved.referenceLabel,filePath:saved.filePath,
-      target:saved.target,version:saved.version,current:()=>false,
-      request:(fields,signal)=>{
+      target:saved.target,origin:saved.origin,owner:saved.owner,peer:saved.peer,version:saved.version,current:()=>false,
+      request:(fields,signal,grant=saved.target)=>{
+        if(saved.peer)throw Error('Original computer unavailable.');
         const source=new root.OrreryConversationSource.Source();
         if(saved.frame?.mesh)return root.OrreryMesh.verify(source,saved.target,signal);
-        return source.imageRegion({...saved.target,...fields},{signal});
+        return source.imageRegion({...grant,...fields},{signal});
       }};
     proofs.set(proof,{...saved,scope,number:++noteNumber});
     return proof;

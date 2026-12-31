@@ -275,11 +275,12 @@ def end_switch(page):
     time.sleep(.3)
     assert js("modelSwitch.next(NAME)") == ""  # The list has the new model already, and the heading takes it from there.
     js("finish({ok:true,changes:[]});0")
-    time.sleep(.3)
+    # A roster poll and the new pane's first output retire the restart.
+    # Observe acceptance before delivering that output.
+    wait("permissionRestarts.get(NAME)?.accepted===true")
     assert js("modelSwitch.next(NAME)") == ""
     js("roster(doing,{},performance.now()-1000);handle({type:'sessions',sessions:[NAME]});reset('%3','new');handle({type:'output',session:NAME,paneId:'%3',snapshot:true,data:'> '});0")
     time.sleep(.3)
-    assert js("permissionRestarts.get(NAME)?.accepted") is True
     js("phase='after';conversationView.refresh();0")
 
 

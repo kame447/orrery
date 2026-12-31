@@ -279,7 +279,9 @@ def test_a_late_local_reply_cannot_win_after_a_remote_round_trip(tour_browser):
 
 def test_running_agent_switch_never_refreshes_or_uses_speed(tour_browser):
     result = run_picker(tour_browser, """
-      spawnSwitch={session:'Fixture',model:'fixture-one',family:'codex',harness:'codex-cli',remote:false};
+      const original={name:'Fixture',program:'codex-cli',model_id:'fixture-one',running:true,act_state:'wait'};
+      spawnSwitch={session:original.name,original,changes:{},open:false,model:original.model_id,
+        family:'codex',harness:original.program,remote:false};
       await show();click();return {reads,visible:visible(),picked:switchChoice()?.value};
     """)
     assert result["reads"] == [] and not result["visible"]
