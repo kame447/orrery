@@ -55,7 +55,7 @@ def test_message_pin_returns_to_an_earlier_user_row_and_rejects_reused_offset(co
     wait("document.querySelector('.conversation-file-pins')?.textContent==='Message #1'")
     js.press('.conversation-file-pins button')
     wait('document.activeElement?.dataset.eventId==="120"')
-    wait("document.querySelector('.conversation-file-pins').textContent==='「Check the draft.」'")
+    wait("document.querySelector('.conversation-file-pins').textContent==='“Check the draft.”'")
     wait("""document.querySelector('[data-event-id="120"] .conversation-message-pin')
         ?.getAttribute('aria-pressed')==='true'""")
     js("conversationView.close();files.hide=false;files.row.ts='2026-01-03T10:00:00Z';conversationView.open()")

@@ -200,7 +200,7 @@
         const control=scroll.querySelector('[data-event-id="'+pin.row+'"] .conversation-message-pin');
         const visible=controls.get(control),number=++index;
         const excerpt=!root.OrreryDemo?.on&&visible&&same(pin,visible.event,visible.key)?visible.excerpt:null;
-        const text=excerpt?'「'+excerpt.slice(0,22).join('')+(excerpt.length>22?'…':'')+'」':'Message #'+number;
+        const text=excerpt?'“'+excerpt.slice(0,22).join('')+(excerpt.length>22?'…':'')+'”':'Message #'+number;
         if(pin.label.textContent!==text)pin.label.textContent=text;
       }
     }
