@@ -82,7 +82,7 @@
       before=page.before;
     }
   }
-  function mount({scroll,source,current,events,open,listen}){
+  function mount({scroll,source,current,events,open,listen,reveal}){
     let scope,file,snapshot,saved=[],action,request;
     const bar=document.createElement('div'),list=document.createElement('div'),reason=document.createElement('span');
     const choices=document.createElement('div');choices.className='conversation-file-pin-choices';
@@ -99,6 +99,111 @@
     const key=()=>'oc-pinned-file:'+scope;
     const valid=p=>digest(p?.key)&&position(p.row)&&typeof p.label==='string'&&p.label&&p.label.length<=160&&
       (p.link===undefined||digest(p.link));
+    // Keep the file format intact. Only store the recorded position and
+    // identity, never a copy of the message, even for the short caption.
+    const messageKey=()=>'oc-pinned-message:'+scope;
+    const messages=new Map(),controls=new WeakMap();
+    // The cursor prefix identifies the recording, but its offsets can be
+    // reused even at the same timestamp. Hash the complete text. Someone
+    // who knows the recording prefix can still check guesses against the digest.
+    async function messageDigest(event){
+      if(!scope||!file||event?.kind!=='text'||event.truncated||typeof event.text!=='string')return;
+      try{
+        const data=JSON.stringify([scope,file,event.id,event.role,event.ts,event.text,event.input_display_text]);
+        const hash=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
+        return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+      }catch(_){return;}
+    }
+    const same=(pin,event,key)=>digest(key)&&pin.key===key&&pin.row===event?.id&&
+      pin.role===event.role&&pin.ts===(event.ts??null);
+    function identify(control){
+      const state=controls.get(control);
+      return state.pending??=messageDigest(state.event).then(key=>{
+        state.key=key;
+        if(scroll.contains(control)&&messages.has(state.event.id)){paintMessage(control);refreshMessages();}
+        return key;
+      });
+    }
+    function paintMessage(control){
+      const state=controls.get(control),{event}=state;
+      const pin=messages.get(event.id),pressed=!!pin&&same(pin,event,state.key);
+      if(pin?.key&&!state.pending)identify(control);
+      control.title=pressed?'Unpin message':'Pin message to this conversation';
+      control.setAttribute('aria-label',control.title);control.setAttribute('aria-pressed',String(pressed));
+    }
+    function messageButton(event,words){
+      if(!scope||!file||!reveal||!root.crypto?.subtle||!position(event.id)||!words?.trim())return;
+      const owner=scope,recording=file;
+      const control=button('pin','Pin message',async e=>{
+        e.stopPropagation();
+        const active=()=>owner===scope&&recording===file&&current()&&scroll.contains(control);
+        if(!active())return;
+        const pin=messages.get(event.id);
+        const key=await identify(control);
+        if(!active()||messages.get(event.id)!==pin)return;
+        if(!key){root.showToast?.('Could not verify this message.',true);return;}
+        if(pin&&same(pin,event,key))removeMessage(pin);
+        else{
+          const next=new Map(messages);
+          next.set(event.id,{row:event.id,role:event.role,ts:event.ts??null,key});
+          if(writeMessages(next))messages.get(event.id).pair.scrollIntoView({block:'nearest',inline:'nearest'});
+        }
+      });
+      controls.set(control,{event,excerpt:Array.from(words.trimStart().slice(0,100).replace(/\s+/gu,' ')).slice(0,23)});
+      control.classList.add('conversation-message-pin','oc-btn--auto','oc-btn--text');
+      control.append('Pin');paintMessage(control);return control;
+    }
+    function removeMessage(pin){
+      if(messages.get(pin.row)!==pin)return;
+      const next=new Map(messages);next.delete(pin.row);
+      const focus=pin.pair.contains(document.activeElement);
+      if(writeMessages(next)&&focus)(list.querySelector('button')||scroll).focus({preventScroll:true});
+    }
+    function writeMessages(next){
+      if(!scope||!current())return false;
+      const records=[...next.values()].map(({row,role,ts,key})=>({row,role,ts,key}));
+      try{if(records.length)localStorage.setItem(messageKey(),JSON.stringify(records));else localStorage.removeItem(messageKey());}
+      catch(_){root.showToast?.('Could not save the message pin. Check device storage.',true);return false;}
+      setMessages(records);return true;
+    }
+    function setMessages(records){
+      for(const pin of messages.values())pin.pair.remove();
+      messages.clear();reason.textContent='';
+      for(const item of records){
+        if(!position(item?.row)||!['user','assistant'].includes(item.role)||messages.has(item.row)||
+           !(item.ts===null||typeof item.ts==='string'&&item.ts.length<=64))continue;
+        const {row,role,ts}=item,pair=document.createElement('div'),label=document.createElement('span');
+        // Old pins remain removable, but never infer their identity from today's row.
+        const pin={row,role,ts,pair,label,key:digest(item.key)?item.key:null};
+        const show=button('pin','Jump to pinned message',async()=>{
+          const name=current(),valid=()=>name&&current()===name&&messages.get(row)===pin;
+          if(!valid()||show.disabled)return;
+          cancel();show.disabled=true;
+          try{
+            const match=async event=>same(pin,event,await messageDigest(event));
+            const found=pin.key&&await reveal(row,match,valid);
+            if(!found&&valid())
+              reason.textContent='The original message is not available in this conversation.';
+          }finally{show.disabled=false;}
+        });
+        show.classList.add('oc-btn--auto','oc-btn--text');
+        show.onkeydown=e=>{if(e.key==='Delete'){e.preventDefault();removeMessage(pin);}};
+        label.dataset.demoPath='';show.append(label);pair.append(show,button('close','Unpin message',()=>removeMessage(pin)));
+        messages.set(row,pin);list.append(pair);
+      }
+      for(const control of scroll.querySelectorAll('.conversation-message-pin'))if(controls.has(control))paintMessage(control);
+      refreshMessages();paint();
+    }
+    function refreshMessages(){
+      let index=0;
+      for(const pin of messages.values()){
+        const control=scroll.querySelector('[data-event-id="'+pin.row+'"] .conversation-message-pin');
+        const visible=controls.get(control),number=++index;
+        const excerpt=!root.OrreryDemo?.on&&visible&&same(pin,visible.event,visible.key)?visible.excerpt:null;
+        const text=excerpt?'「'+excerpt.slice(0,22).join('')+(excerpt.length>22?'…':'')+'」':'Message #'+number;
+        if(pin.label.textContent!==text)pin.label.textContent=text;
+      }
+    }
     const caption=name=>name.length<=22?name:name.slice(0,10)+'…'+name.slice(-10);
     function cancel(){
       request?.abort();request=null;reason.textContent='';choices.replaceChildren();
@@ -139,7 +244,7 @@
     function paint(){
       const keep=new Set(saved.map(id)),counts=new Map();
       for(const [key,node] of nodes)if(!keep.has(key)){node.pair.remove();nodes.delete(key);}
-      if(!saved.length)bar.remove();else if(!bar.parentNode)scroll.before(bar);
+      if(!saved.length&&!messages.size)bar.remove();else if(!bar.parentNode)scroll.before(bar);
       for(const pin of saved){const name=caption(pin.label);counts.set(name,(counts.get(name)||0)+1);}
       saved.forEach((pin,i)=>{
         let node=nodes.get(id(pin));
@@ -164,7 +269,9 @@
         const pins=(Array.isArray(value)?value:[value]).filter(valid);
         saved=[...new Map(pins.map(p=>[id(p),p])).values()];
       }catch(_){}
-      paint();
+      let records;
+      try{records=scope&&JSON.parse(localStorage.getItem(messageKey()));}catch(_){}
+      setMessages(Array.isArray(records)?records:[]);
     }
     function save(pins){
       if(!scope||!current())return false;
@@ -172,7 +279,7 @@
       catch(_){root.showToast?.('Could not save the file pin. Check device storage.',true);return false;}
       cancel();saved=pins;paint();return true;
     }
-    listen(root,'storage',event=>{if(scope&&(!event.key||event.key===key()))restore();});
+    listen(root,'storage',event=>{if(scope&&(!event.key||event.key===key()||event.key===messageKey()))restore();});
     function bind(page){
       const next=digest(page?.file_pin_scope)?page.file_pin_scope:null,token=prefix(page);
       if(next===scope&&token===file)return;
@@ -294,7 +401,7 @@
       reopen({key,row,label},nodes.get(key).show);
       return true;
     }
-    return {bind,adopt,preview:pinAction,cancel(){action=null;cancel();}};
+    return {bind,adopt,messageButton,refreshMessages,preview:pinAction,cancel(){action=null;cancel();}};
   }
   root.OrreryConversationFilePin=Object.freeze({mount,findMoved,followed,choice,lookupRecorded,origin:ref=>origins.get(ref)});
 })(window);
