@@ -1752,7 +1752,7 @@ function placeCrops(box,tiles){
       }
     }
     const filePin=leaveRecord||!root.OrreryIcons?.markup('pin')?null:root.OrreryConversationFilePin?.mount({
-      reveal:(id,match)=>jumpReference(null,{id,match}),
+      reveal:(id,match,valid)=>jumpReference(null,{id,match,valid}),
       scroll,source,listen,events:()=>events.values(),open:(ref,event)=>preview.open(ref,{record:event}),
       current(){
         const current=getContext()||{};
@@ -2383,7 +2383,7 @@ function placeCrops(box,tiles){
     async function jumpReference(button,ref){
       if(referenceJump||button?.getAttribute('aria-disabled')==='true')return;
       const token=generation,key=contextKey,cursors=new Set();
-      const current=()=>token===generation&&opened&&presented&&fingerprint(getContext()||{})===key;
+      const current=()=>token===generation&&opened&&presented&&fingerprint(getContext()||{})===key&&(!ref.valid||ref.valid());
       if(!current())return;
       const action=button||ref;referenceJump=action;button?.setAttribute('aria-busy','true');
       try{
@@ -2396,7 +2396,11 @@ function placeCrops(box,tiles){
           row=locate();
         }
         if(!row){ref.failedCursor=before;return;}
-        if(ref.match&&(row.dataset.eventId!==ref.id||!ref.match(events.get(ref.id))))return false;
+        if(ref.match){
+          const event=events.get(ref.id);
+          if(row.dataset.eventId!==ref.id||!await ref.match(event)||!current()||
+             events.get(ref.id)!==event||locate()!==row)return false;
+        }
         if(ref.stickerTime){
           // Record offsets can recur after an agent restarts. Do not follow
           // image aliases, a different recording or a non-assistant row.

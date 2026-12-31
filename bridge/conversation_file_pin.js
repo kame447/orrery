@@ -48,24 +48,49 @@
     // identity, never a copy of the message, even for the short caption.
     const messageKey=()=>'oc-pinned-message:'+scope;
     const messages=new Map(),controls=new WeakMap();
-    const same=(pin,event)=>pin.row===event?.id&&pin.role===event.role&&pin.ts===(event.ts??null);
+    // The cursor prefix identifies the recording, but its offsets can be
+    // reused even at the same timestamp. Hash the complete text. Someone
+    // who knows the recording prefix can still check guesses against the digest.
+    async function messageDigest(event){
+      if(!scope||!file||event?.kind!=='text'||event.truncated||typeof event.text!=='string')return;
+      try{
+        const data=JSON.stringify([scope,file,event.id,event.role,event.ts,event.text,event.input_display_text]);
+        const hash=await root.crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
+        return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+      }catch(_){return;}
+    }
+    const same=(pin,event,key)=>digest(key)&&pin.key===key&&pin.row===event?.id&&
+      pin.role===event.role&&pin.ts===(event.ts??null);
+    function identify(control){
+      const state=controls.get(control);
+      return state.pending??=messageDigest(state.event).then(key=>{
+        state.key=key;
+        if(scroll.contains(control)&&messages.has(state.event.id)){paintMessage(control);refreshMessages();}
+        return key;
+      });
+    }
     function paintMessage(control){
-      const {event}=controls.get(control);
-      const pin=messages.get(event.id),pressed=!!pin&&same(pin,event);
+      const state=controls.get(control),{event}=state;
+      const pin=messages.get(event.id),pressed=!!pin&&same(pin,event,state.key);
+      if(pin?.key&&!state.pending)identify(control);
       control.title=pressed?'Unpin message':'Pin message to this conversation';
       control.setAttribute('aria-label',control.title);control.setAttribute('aria-pressed',String(pressed));
     }
     function messageButton(event,words){
-      if(!scope||!file||!reveal||!position(event.id)||!words?.trim())return;
-      const owner=scope;
-      const control=button('pin','Pin message',e=>{
+      if(!scope||!file||!reveal||!root.crypto?.subtle||!position(event.id)||!words?.trim())return;
+      const owner=scope,recording=file;
+      const control=button('pin','Pin message',async e=>{
         e.stopPropagation();
-        if(owner!==scope||!current()||!scroll.contains(control))return;
+        const active=()=>owner===scope&&recording===file&&current()&&scroll.contains(control);
+        if(!active())return;
         const pin=messages.get(event.id);
-        if(pin&&same(pin,event))removeMessage(pin);
+        const key=await identify(control);
+        if(!active()||messages.get(event.id)!==pin)return;
+        if(!key){root.showToast?.('Could not verify this message.',true);return;}
+        if(pin&&same(pin,event,key))removeMessage(pin);
         else{
           const next=new Map(messages);
-          next.set(event.id,{row:event.id,role:event.role,ts:event.ts??null});
+          next.set(event.id,{row:event.id,role:event.role,ts:event.ts??null,key});
           if(writeMessages(next))messages.get(event.id).pair.scrollIntoView({block:'nearest',inline:'nearest'});
         }
       });
@@ -81,7 +106,7 @@
     }
     function writeMessages(next){
       if(!scope||!current())return false;
-      const records=[...next.values()].map(({row,role,ts})=>({row,role,ts}));
+      const records=[...next.values()].map(({row,role,ts,key})=>({row,role,ts,key}));
       try{if(records.length)localStorage.setItem(messageKey(),JSON.stringify(records));else localStorage.removeItem(messageKey());}
       catch(_){root.showToast?.('Could not save the message pin. Check device storage.',true);return false;}
       setMessages(records);return true;
@@ -93,13 +118,16 @@
         if(!position(item?.row)||!['user','assistant'].includes(item.role)||messages.has(item.row)||
            !(item.ts===null||typeof item.ts==='string'&&item.ts.length<=64))continue;
         const {row,role,ts}=item,pair=document.createElement('div'),label=document.createElement('span');
-        const pin={row,role,ts,pair,label};
+        // Old pins remain removable, but never infer their identity from today's row.
+        const pin={row,role,ts,pair,label,key:digest(item.key)?item.key:null};
         const show=button('pin','Jump to pinned message',async()=>{
           const name=current(),valid=()=>name&&current()===name&&messages.get(row)===pin;
           if(!valid()||show.disabled)return;
           cancel();show.disabled=true;
           try{
-            if(!await reveal(row,event=>valid()&&same(pin,event))&&valid())
+            const match=async event=>same(pin,event,await messageDigest(event));
+            const found=pin.key&&await reveal(row,match,valid);
+            if(!found&&valid())
               reason.textContent='The original message is not available in this conversation.';
           }finally{show.disabled=false;}
         });
@@ -116,7 +144,7 @@
       for(const pin of messages.values()){
         const control=scroll.querySelector('[data-event-id="'+pin.row+'"] .conversation-message-pin');
         const visible=controls.get(control),number=++index;
-        const excerpt=!root.OrreryDemo?.on&&visible&&same(pin,visible.event)?visible.excerpt:null;
+        const excerpt=!root.OrreryDemo?.on&&visible&&same(pin,visible.event,visible.key)?visible.excerpt:null;
         const text=excerpt?'「'+excerpt.slice(0,22).join('')+(excerpt.length>22?'…':'')+'」':'Message #'+number;
         if(pin.label.textContent!==text)pin.label.textContent=text;
       }
