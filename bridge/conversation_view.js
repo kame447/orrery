@@ -519,7 +519,7 @@ function placeCrops(box,tiles){
     const rowCopy=event=>event.target.closest(copyHolder);
     function dressRowCopy(event){
       const holder=event.target.closest('.conversation-event')?.querySelector(':scope>'+copyHolder);
-      const button=holder?.querySelector('button:not(.conversation-code-copy)');if(!button)return;
+      const button=holder?.querySelector('button:not(.conversation-code-copy,.conversation-message-pin)');if(!button)return;
       const focused=document.activeElement===button;
       button.classList.add('conversation-code-copy');motion?.enhanceCopies(holder);
       // The face wraps the button, and moving a focused button drops its focus.
@@ -1752,6 +1752,7 @@ function placeCrops(box,tiles){
       }
     }
     const filePin=leaveRecord||!root.OrreryIcons?.markup('pin')?null:root.OrreryConversationFilePin?.mount({
+      reveal:(id,match)=>jumpReference(null,{id,match}),
       scroll,source,listen,events:()=>events.values(),open:(ref,event)=>preview.open(ref,{record:event}),
       current(){
         const current=getContext()||{};
@@ -2395,6 +2396,7 @@ function placeCrops(box,tiles){
           row=locate();
         }
         if(!row){ref.failedCursor=before;return;}
+        if(ref.match&&(row.dataset.eventId!==ref.id||!ref.match(events.get(ref.id))))return false;
         if(ref.stickerTime){
           // Record offsets can recur after an agent restarts. Do not follow
           // image aliases, a different recording or a non-assistant row.
@@ -2557,7 +2559,10 @@ function placeCrops(box,tiles){
           copy.type='button';copy.className='cockpit-control';copy.textContent='Copy';
           copy.setAttribute('aria-label',words?'Copy my message':'Copy reply');
           if(words)messageCopies.set(copy,{words,sent:event.text,shown:event.input_display_text});
-          holder.append(copy);article.append(holder);
+          holder.append(copy);
+          const pin=filePin?.messageButton(event,words||event.text);
+          if(pin)holder.append(pin);
+          article.append(holder);
         }
       }
       // Comments sent without a message have no text below them, so the last comment takes the press.
@@ -3122,6 +3127,7 @@ function placeCrops(box,tiles){
         }
         if(within&&direction!=='older')paused=detached=page.has_newer===true;
         const trimmed=trim(direction!=='older');earlier.hidden=!hasOlder;
+        filePin?.refreshMessages();
         if(!unchangedSnapshot)regroupTools(focusedGroup);
         markSwitches();
         paintActivity(getContext()||{},false);
