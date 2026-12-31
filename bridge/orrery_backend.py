@@ -86,6 +86,7 @@ from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
 import pdf_reading
 import vault_notes
+import pasted_image_store as paste
 from context_rotation import ContextRotation, EVIDENCE_HEADER, PREVIEW_PATH, ROTATION_KEY
 from folder_search import search_fs_dirs_async
 
@@ -2254,19 +2255,27 @@ class SessionBridgeManager:
             diagnostics = {'reason': 'target-or-prompt-invalid'}
             receipts = None
             if mode is not None:
-                from pane_submission import plain_steer_text
+                from pane_submission import plain_steer_text, composed_steer_text
 
                 fields = {'type', 'paneId', 'session', 'incarnation', 'inputAck', 'data',
                           'mail_instance_id', 'mail_agent_id'}
                 if not steer:
                     fields.add('mode')
+                validate = plain_steer_text
+                if payload.get('steerVersion') == 2:
+                    fields.add('steerVersion')
+                    validate = composed_steer_text
+                    if isinstance(data, str):
+                        data = data.replace('\r\n', '\n')
+                if mode in ('queue-status', 'promote') and isinstance(payload.get('queueId'), str) and re.fullmatch('[0-9a-f]{32}', payload['queueId']):
+                    fields.add('queueId')
                 if (ink is not None and mode in ('queue-status', 'promote')
                         or set(payload) - fields or payload.get('session') != session
-                        or payload.get('incarnation') != bridge._incarnation or not plain_steer_text(data)):
+                        or payload.get('incarnation') != bridge._incarnation or not validate(data)):
                     await peer.send_json(dict(type='input-ack', id=ack, paneId=pane_id,
                                               status='refused', reason='invalid-steer-input'))
                     return
-                fingerprint = (mode, session, pane_id, bridge._incarnation, hashlib.sha256(data.encode('utf-8')).digest())
+                fingerprint = (mode, session, pane_id, payload.get("queueId"), bridge._incarnation, hashlib.sha256(data.encode('utf-8')).digest())
                 if mode != 'queue-status':
                     receipts = self._steer_receipts.setdefault(id(peer), {})
             if receipts is not None:
@@ -2297,6 +2306,8 @@ class SessionBridgeManager:
                 options = {'diagnostics': diagnostics, 'valid': current} if submit else {} if interrupt else {'acknowledge': True}
                 if mode is not None:
                     options['mode'] = mode
+                    if mode in ('queue-status', 'promote'):
+                        diagnostics['queueId'] = payload.get('queueId')
                 try:
                     if ink is not None:
                         if self.ink_store is None:
@@ -2321,6 +2332,8 @@ class SessionBridgeManager:
             # operator needs the same reason the log keeps.
             if reason and isinstance(reason, str):
                 ack_payload['reason'] = reason[:64]
+            if diagnostics.get('queueId') and status == 'accepted':
+                ack_payload['queueId'] = diagnostics['queueId']
             if detail:
                 ack_payload['detail'] = detail
             if receipts is not None:
@@ -4475,8 +4488,8 @@ class InkDraft:
                     p.post(event)
 
 
-async def claim_ink(request, store, ids, device, name, discard):
-    if not isinstance(ids, list) or not 0 < len(ids) <= 4000 or len(set(ids)) != len(ids):
+async def claim_ink(request, store, ids, device, name, discard, batch=None):
+    if not isinstance(ids, list) or not (0 if batch else 1) <= len(ids) <= 4000 or len(set(ids)) != len(ids):
         raise ValueError
     wanted = set(ids)
     take = [(room,d,keys) for room,d in store.ink_rooms.items() if (keys:=wanted.intersection(d.rows))]
@@ -4507,6 +4520,8 @@ async def claim_ink(request, store, ids, device, name, discard):
                     p.post(event)
     if not await valid():
         return False
+    if batch:
+        await batch('claim',None)
     if discard:
         consume()
         return True
@@ -4521,7 +4536,7 @@ async def claim_ink(request, store, ids, device, name, discard):
             d.busy.difference_update(keys)
     def expire():
         store.ink_tickets.pop(token,None)
-        if not writing and result in ('unknown','drafted'):
+        if not batch and not writing and result in ('unknown','drafted'):
             release()
     async def deliver(write,args,options):
         nonlocal result, fingerprint, writing
@@ -4535,6 +4550,21 @@ async def claim_ink(request, store, ids, device, name, discard):
             return 'refused'
         for _,d,keys in take:
             d.busy.update(keys)
+        if batch:
+            if writing or result:
+                release()
+                return 'refused'
+            try:
+                await batch('busy',token)
+                try:
+                    await batch('verify',token)
+                    paste.require(token in store.ink_tickets,'forbidden')
+                except Exception:
+                    await batch('release',token)
+                    raise
+            except (ValueError, KeyError, OSError, ClientError, HistoryUnavailable, paste.Refusal, asyncio.TimeoutError):
+                release()
+                return 'refused'
         result, fingerprint, writing = 'unknown', identity, True
         try:
             status = await write(*args,**options)
@@ -4547,7 +4577,14 @@ async def claim_ink(request, store, ids, device, name, discard):
             raise
         finally:
             writing = False
-            if result not in ('unknown','drafted') or token not in store.ink_tickets:
+            if batch:
+                final = 'sent' if result=='accepted' else 'unknown' if result else 'release'
+                try:
+                    await asyncio.shield(batch(final,token))
+                except (OSError, paste.Refusal):
+                    # An interrupted finalization leaves the durable busy record frozen.
+                    pass
+            if result not in ('unknown','drafted') or not batch and token not in store.ink_tickets:
                 release()
     store.ink_tickets[token] = (name,deliver)
     asyncio.get_running_loop().call_later(60,expire)
@@ -4707,7 +4744,156 @@ async def ink_room(request, store, target, name, session=None):
     return (path, version, stamp, bound), check
 
 
+def paste_error(code):
+    return web.json_response({'ok':False,'error':code},status=paste.STATUS[code],headers={'Cache-Control':'no-store'})
+
+
+def paste_broker(store):
+    if not hasattr(store,'paste_broker'):
+        store.paste_broker = paste.Broker()
+    return store.paste_broker
+
+
+async def paste_binding(request,name,target=None):
+    from session_actions import mail_instance_key
+    # The compact History binding omits scope and foreground launch identity.
+    payload = await conversation_live_agents(request,not_before=asyncio.get_running_loop().time())
+    row = bound_agent(payload,name,api_generation=await conversation_api_version(request))
+    instance = mail_instance_key(row.get('mail_instance_id'))
+    agent = row.get('mail_agent_id')
+    mode = payload.get('scope_mode')
+    if mode == SCOPE_INSTANCE:
+        paste.require(payload.get('scope') == 'live' and
+                      mail_instance_key(payload.get('mail_instance_id')) == instance, 'forbidden')
+        scope = [mode, instance]
+    else:
+        project = payload.get('project_key')
+        paste.require(mode == SCOPE_PROJECT and isinstance(project, str) and project.strip()
+                      and row.get('project_key', project) == project, 'forbidden')
+        scope = [mode, project]
+    revision = row.get('session_action_revision')
+    paste.require(row.get('name')==name and row.get('running') is True and row.get('history_binding')=='bound'
+                  and row.get('history_session_id') and row.get('transcript_path') and row.get('created')
+                  and paste.opaque(revision,64)
+                  and paste.opaque(instance,32) and paste.integer(agent),'forbidden')
+    if target:
+        paste.require(instance==target['mail_instance_id'] and agent==target['mail_agent_id'],'forbidden')
+    binding = [os.uname().nodename, scope, instance, agent, revision, conversation_binding(dict(row,mail_instance_id=instance))]
+    return hashlib.sha256(paste.packed(binding)).hexdigest()
+
+
+async def pasted_request(request, original=True):
+    try:
+        mobile = request.raw_path.endswith('?mobile=1')
+        path = '/telemetry/conversation/'+('pasted-image' if original else 'ink')
+        paste.require(request.raw_path==path+('?mobile=1' if mobile else ''))
+        h = request.headers
+        if mobile:
+            paste.require(_is_direct_loopback(request) is not None and request.remote=='127.0.0.1'
+                          and not any(k.lower().startswith(('sec-fetch-','x-orrery-','x-forwarded-')) or
+                                      k.lower() in {'origin','cookie','authorization','proxy-authorization'} for k in h),'forbidden')
+        else:
+            paste.require(_pdf_note_from_local_page(request),'forbidden')
+        paste.require(len(h.getall('Content-Length',[]))==1 and request.content_type=='application/json'
+                      and len(h.getall('Content-Type',[]))==1 and h.getall('Accept',[])==['application/json']
+                      and not ('Transfer-Encoding' in h or 'Content-Encoding' in h)
+                      and (request.charset or 'utf-8').lower()=='utf-8')
+        limit = 14000000 if original else 550000
+        paste.require(request.content_length<=limit,'image_limit' if original else 'notes_limit')
+        raw = await request.content.readexactly(request.content_length) if original else await request.read()
+        body = json.loads(raw.decode('utf-8'),object_pairs_hook=paste.unique)
+        name = paste.validate(body,mobile,original)
+        store = request.app[CONVERSATION_REFERENCES_KEY]
+        broker = paste_broker(store)
+        key,device,op = body['key'],body['device'],body['action']
+        identity = (mobile,name,device)
+        room = await paste_binding(request,name,body.get('target'))
+        for k,p in list(broker.clients.items()):
+            if not p.waiting and (time.monotonic()-p.last>90 or p.expired()):
+                broker.clients.pop(k)
+        if op=='join':
+            state = await broker.change(room)
+            paste.require(key not in broker.clients and key not in store.ink_peers and len(broker.clients)<48,'busy')
+            peer = broker.clients[key] = paste.Subscription(room,identity,state)
+            result = dict(pasted=1,room=room,seq=peer.seq,items=list(peer.items.values()))
+        else:
+            peer = broker.clients.get(key)
+            def authorized():
+                paste.require(peer and not peer.expired() and broker.clients.get(key) is peer and peer.identity==identity
+                              and peer.room==room==body['room'],'forbidden')
+            authorized()
+            peer.last = time.monotonic()
+            async def recheck():
+                paste.require(await paste_binding(request,name)==room,'forbidden')
+                authorized()
+            if op=='leave':
+                broker.clients.pop(key)
+                peer.wake.set()
+                result = {}
+            elif op=='wait':
+                paste.require(not peer.waiting,'busy')
+                peer.waiting = True
+                try:
+                    try:
+                        await asyncio.wait_for(peer.wake.wait(),11)
+                    except asyncio.TimeoutError:
+                        await broker.change(room)
+                    await recheck()
+                    result = peer.drain()
+                finally:
+                    peer.waiting = False
+            elif op=='claim':
+                async def batch(phase,token):
+                    if phase=='verify':
+                        await recheck()
+                        return
+                    if phase in ('claim','busy'):
+                        await recheck()
+                    await broker.change(room,phase,body=body['pastes'],ticket=token)
+                taken = await claim_ink(request,store,body['ids'],device,name,False,batch)
+                paste.require(taken,'version_conflict')
+                result = dict(taken=taken)
+            else:
+                registration = (room,body.get('id'))
+                if op=='put':
+                    paste.require(registration not in broker.registering,'busy')
+                    broker.registering[registration] = device
+                    try:
+                        image = await asyncio.to_thread(paste.inspect_image,body)
+                        await recheck()
+                        result = await broker.change(room,op,body=body,device=device,image=image)
+                    finally:
+                        broker.registering.pop(registration,None)
+                else:
+                    if op=='remove' and not body['rev']:
+                        paste.require(broker.registering.get(registration,device)==device,'forbidden')
+                    result = await broker.change(room,op,body=body.get('delta',body),device=device)
+                if op=='get':
+                    await recheck()
+        payload = paste.packed(dict(ok=True,**result))
+        paste.require(len(payload)<=(14000000 if original else 1000000),'image_limit' if original else 'notes_limit')
+        return web.Response(body=payload,content_type='application/json',headers={'Cache-Control':'no-store'})
+    except paste.Refusal as error:
+        return paste_error(str(error))
+    except HistoryUnavailable:
+        return paste_error('forbidden')
+    except (KeyError,TypeError,ValueError,OverflowError,RecursionError,asyncio.IncompleteReadError):
+        return paste_error('invalid_request')
+    except (OSError,RuntimeError,ClientError,asyncio.TimeoutError):
+        return paste_error('unavailable')
+
+
 async def preview_ink(request):
+    if request.content_length and request.content_length>550000:
+        return paste_error('notes_limit')
+    try:
+        envelope = json.loads((await request.read()).decode("utf-8"),object_pairs_hook=paste.unique)
+        if isinstance(envelope,dict) and ('room' in envelope or 'pastes' in envelope
+                or isinstance(envelope.get('target'),dict) and 'pasted' in envelope['target']
+                or envelope.get('key') in getattr(getattr(request.app[CONVERSATION_REFERENCES_KEY],'paste_broker',None),'clients',{})):
+            return await pasted_request(request,False)
+    except (paste.Refusal,ValueError,TypeError,KeyError,RecursionError,web.HTTPRequestEntityTooLarge):
+        return paste_error('invalid_request')
     headers = {'Cache-Control':'no-store'}
     try:
         mobile = request.query_string == 'mobile=1'
@@ -5274,7 +5460,11 @@ async def proxy_local_git(request: web.Request, upstream: URL) -> web.Response:
         return response
     if target in WORKTREE_READS and request.raw_path != target:
         return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
-    if card:
+    if target == "/api/spawn-worktrees":
+        if len(request.query) != 1 or not request.query.get("path"):
+            return web.json_response({"error":"invalid_request"}, status=400)
+        upstream = upstream.with_query(path=request.query["path"])
+    elif card:
         name = request.query.get("name", "")
         if len(request.query) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
@@ -5288,7 +5478,7 @@ async def proxy_local_git(request: web.Request, upstream: URL) -> web.Response:
             return web.json_response({"ok": False, "error": "invalid_request"}, status=400)
     response = await _forward_dashboard_request(
         request, upstream, None, {header: "1"}, target=target, allow_redirects=False)
-    if (peers or target == "/api/worktrees/history" or target in WORKTREE_READS) and 300 <= response.status < 400:
+    if (peers or target in ("/api/worktrees/history", "/api/spawn-worktrees") or target in WORKTREE_READS) and 300 <= response.status < 400:
         return web.json_response({"error": "redirect_denied"}, status=502,
                                  headers={"Cache-Control": "no-store"})
     return response
@@ -5370,7 +5560,7 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
         url += "?" + request.query_string
     upstream = URL(url)
     if upstream.path in WORKTREE_READS or upstream.path in {
-            "/api/unpushed-work", "/api/worktrees", "/api/worktrees/detail",
+            "/api/spawn-worktrees", "/api/unpushed-work", "/api/worktrees", "/api/worktrees/detail",
             "/api/worktrees/history", "/api/worktrees/peers", "/api/worktrees/title"}:
         return await proxy_local_git(request, upstream)
     # Export belongs exclusively to the authenticated peer relay.
@@ -5419,6 +5609,13 @@ async def proxy_dashboard_passthrough(request: web.Request) -> web.Response:
     content_type = request.headers.get("Content-Type")
     if content_type:
         headers["Content-Type"] = content_type
+    # Only the dedicated desktop transaction may forward a review or a stop proof.
+    if body and upstream.path.rstrip("/") in {"/api/jump", "/api/exit"}:
+        incoming = _action_object(body)
+        permission = incoming.get("permission")
+        if "operation" in incoming or (isinstance(permission, dict)
+                and {"reconfigure", "operation", "stop_proof"}.intersection(permission)):
+            return web.json_response({"ok": False, "error": "Use the session action"}, status=403)
     change = contextlib.nullcontext()
     if request.method == "POST" and target in {"/api/jump", "/api/kill", "/api/exit", "/api/reactivate"}:
         from session_actions import ACTIONS_KEY
@@ -9052,6 +9249,10 @@ async def websocket_handler(request: web.Request) -> web.WebSocketResponse:
 
 
 async def app_resources(app: web.Application):
+    originals = paste_broker(app[CONVERSATION_REFERENCES_KEY]).store
+    if originals.root.exists():
+        with contextlib.suppress(OSError,paste.Refusal,ValueError):
+            await asyncio.to_thread(originals.run)
     async with ClientSession(timeout=ClientTimeout(total=6)) as session:
         app[HTTP_SESSION_KEY] = session
         manager = app[BRIDGE_MANAGER_KEY] = SessionBridgeManager(
@@ -9152,6 +9353,8 @@ PAGE_PATHS = frozenset(("/cockpit.html", "/tour.html", "/network", "/network/",
 async def own_page_only(request: web.Request, handler):
     allow_navigation = request.path in PAGE_PATHS
     if not request_from_own_page(request, allow_navigation=allow_navigation):
+        if request.path in ('/telemetry/conversation/pasted-image','/telemetry/conversation/ink'):
+            return paste_error('forbidden')
         return web.json_response({"ok": False, "error": "request_denied"}, status=403,
                                  headers={"Cache-Control": "no-store"})
     return await handler(request)
@@ -9162,6 +9365,8 @@ async def json_writes_only(request: web.Request, handler):
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         if (len(request.headers.getall("Content-Type", [])) != 1
                 or request.content_type != "application/json"):
+            if request.path in ('/telemetry/conversation/pasted-image','/telemetry/conversation/ink'):
+                return paste_error('invalid_request')
             return web.json_response({"ok": False, "error": "json_required"}, status=415)
     return await handler(request)
 
@@ -9186,7 +9391,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "conversation_file_pin.js",
     "file_tabs.js",
     "conversation_mesh.js", "conversation_mesh_worker.js",
-    "conversation_motion.js", "conversation_comment_tools.js", "conversation_pdf_region.js", "conversation_ink.js", "conversation_image_region.js", "conversation_video_region.js", "conversation_pdf_speech.js", "conversation_quote_box.js",
+    "pasted_image.js", "pasted_share.js", "conversation_motion.js", "conversation_comment_tools.js", "conversation_pdf_region.js", "conversation_ink.js", "conversation_image_region.js", "conversation_video_region.js", "conversation_pdf_speech.js", "conversation_quote_box.js",
     "conversation_document_changes.js", "conversation_workbook.js", "conversation_pdfjs.mjs", "conversation_html.js",
     "conversation_steps.js", "conversation_steps.css", "model_load.js",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
@@ -9448,6 +9653,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     app.router.add_post('/telemetry/conversation/pinned-pdf', find_pinned_pdf)
     app.router.add_get('/telemetry/conversation/markdown-media', preview_markdown_media)
     app.router.add_post('/telemetry/conversation/markdown-note', preview_markdown_note)
+    app.router.add_post('/telemetry/conversation/pasted-image', pasted_request)
     app.router.add_post('/telemetry/conversation/ink', preview_ink)
     app.router.add_post('/telemetry/conversation/image-region', preview_image_region)
     app.router.add_post('/telemetry/conversation/path-probe', probe_conversation_paths)

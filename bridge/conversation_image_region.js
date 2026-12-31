@@ -25,6 +25,14 @@
     const y1=Math.max(y0+1,Math.min(origH,Math.round(box[3]*origH/scale)));
     return [x0,y0,x1,y1];
   }
+  // Shared pasted-image pins use a single unit on each normalized axis.
+  function pastedRegion({box,origWidth:w,origHeight:h,ink}){
+    const pixels=pixelsOf(box,w,h);
+    if(ink||box[2]-box[0]!==1||box[3]-box[1]!==1)return {pixels};
+    const [x,y]=pixels;
+    const left=Math.max(0,Math.min(w-128,x-64)),top=Math.max(0,Math.min(h-128,y-64));
+    return {point:[x,y],pixels:[left,top,Math.min(w,left+128),Math.min(h,top+128)]};
+  }
   function wording(box,origW,origH,version,cropRef=null,exactPixels=null){
     const px=Array.isArray(exactPixels)&&exactPixels.length===4?exactPixels:pixelsOf(box,origW,origH);
     return {
@@ -127,7 +135,8 @@
   }
   /* Single-pass SHA-256 verify + crop + upload for all staged image region notes.
      Returns {quotes, attachments} on success or {error} on failure. */
-  async function prepareCropsForSend(notes,{program,upload,stillOwnsDraft,signal,peerCrop,readOnly=false}={}){
+  async function prepareCropsForSend(notes,options={}){
+    const {upload,stillOwnsDraft,signal,readOnly}=options;
     if(!Array.isArray(notes)||(!readOnly&&typeof upload!=='function')||typeof stillOwnsDraft!=='function'||!stillOwnsDraft()||signal?.aborted)
       return {error:'The original terminal changed. Draft kept.'};
     if(root.OrreryDemoBootstrap)return {error:'Image sending is unavailable in this demo.'};
@@ -147,26 +156,56 @@
       items.push({note,item});
     }
     if(!items.length)return {quotes:notes,attachments:[]};
+    const pastes=new Map();
+    try{return await readAll(notes,items,pdfInk,pastes,options);}
+    finally{for(const {bitmap} of pastes.values())bitmap.close();}
+  }
+  async function readAll(notes,items,pdfInk,pastes,{program,upload,stillOwnsDraft,signal,peerCrop,readOnly,pasteEntries}){
     const renewals=new Map(),prepared=[];
+    // A local loop still carries its pin inside the stroke. Send the same
+    // context crop as a restored pin, after the original attachment slots.
+    const pins=new Map();
+    for(const {item} of items){
+      if(!item.scope.target?.pasted||!item.ink)continue;
+      for(const {point,note} of item.ink.items){
+        if(!point||!note?.trim())continue;
+        const x=Math.max(0,Math.min(9999,Math.round(point[0]*10000/760)));
+        const y=Math.max(0,Math.min(9999,Math.round(point[1]*item.origWidth*10000/(760*item.origHeight))));
+        pins.set({comment:note,path:item.scope.referenceLabel},{...item,ink:null,box:[x,y,x+1,y+1]});
+      }
+    }
     let cropIndex=0,total=0;
-    for(const note of notes){
+    for(const note of [...notes,...pins.keys()]){
       const pdf=pdfInk(note);
-      if(!pdf&&(!note||!Object.hasOwn(note,'imageRegionProof'))){prepared.push({note});continue;}
+      if(!pdf&&!pins.has(note)&&(!note||!Object.hasOwn(note,'imageRegionProof'))){prepared.push({note});continue;}
       if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
-      const item=pdf||proofs.get(note.imageRegionProof);
+      const item=pdf||pins.get(note)||proofs.get(note.imageRegionProof);
       if(!item||item.stale)return {error:changed(item)};
       // A time-only selection carries no frame or upload.
       if(item.range){prepared.push({note});continue;}
-      let reply;
+      let reply,ink=item.ink;
+      // Shared point notes are separate records. Number them on the sent
+      // illustration without changing either the source strokes or the claim.
+      const paste=item.scope.target?.pasted;
+      if(paste&&ink&&!ink.items.some(a=>a.point)){
+        const marks=[];
+        for(const {item:pin,note:label} of items){
+          if(pin.scope.target?.pasted?.id!==paste.id||pin.ink||!label.comment?.trim()||!pastedRegion(pin).point)continue;
+          const [x,y]=pin.box;
+          marks.push({point:[x*760/10000,y*760*pin.origHeight/(10000*pin.origWidth)],note:label.comment,pen:{type:0}});
+        }
+        ink={...ink,items:[...ink.items,...marks]};
+      }
       try{
         const fields={image_version:item.version,box:item.box};
         if(pdf)reply=await root.OrreryInk.compose(pdf.ink);
+        else if(item.scope.target?.pasted)reply=await root.OrreryPastedImage.crop(item,pastedRegion(item).pixels,pastes);
         else if(item.version==='still'&&item.ink?.shot)reply=await root.OrreryInk.compose(item.ink,item.ink.shot.png);
         else if(item.frame?.mesh)reply=await root.OrreryMesh.prepare(item,signal);
         else if(item.frame)reply=await root.OrreryVideoRegion.prepare(item,signal);
         else reply=await readCrop(item,fields,signal,peerCrop,renewals,stillOwnsDraft);
         if(!pdf&&!item.frame&&item.ink&&item.version!=='still'&&reply?.ok&&reply.data)
-          reply=await root.OrreryInk.compose({items:item.ink.items},reply.data);
+          reply=await root.OrreryInk.compose({items:ink.items},reply.data);
       }catch(error){
         if(error?.code==='preview_changed'){
           for(const entry of items)if(entry.item.key===item.key)markStale(entry.note.imageRegionProof);
@@ -183,18 +222,22 @@
       let file;
       try{file=b64ToFile(reply.data,'orrery-image-crop-'+cropIndex+'.png');}
       catch(_){return {error:'Image crop is unreadable. Draft kept.',imageFailure:!pdf&&!item.frame};}
-      prepared.push({note,item,file,reply:{orig_width:reply.orig_width,orig_height:reply.orig_height,pixels:reply.pixels}});
+      if(peerCrop&&item.scope.target?.pasted&&file.size>=9*1024*1024)
+        return {error:'Image crops for another computer must be under 9 MiB. Draft kept.'};
+      const index=paste?pasteEntries?.findIndex(e=>e.pasteId===paste.id):-1;
+      const sent=index>=0?{...note,path:'Image '+(index+1)}:note;
+      prepared.push({note:sent,item,file,ink,reply:{orig_width:reply.orig_width,orig_height:reply.orig_height,pixels:reply.pixels}});
     }
     // A batch shares verified bytes and one ink claim, never upload receipts.
     let claim;
     const write=(save,current)=>writeCrops(prepared,program,save,
       ()=>stillOwnsDraft()&&current(),signal,peerCrop,
-      ()=>claim??=Promise.resolve().then(()=>root.OrreryInk?.claim?.(items.map(({item})=>item.ink))));
+      ()=>claim??=Promise.resolve().then(()=>root.OrreryInk?.claim?.(items.map(({item})=>item.ink),undefined,'claim',pasteEntries)));
     return readOnly?{write}:write(upload,stillOwnsDraft);
   }
   async function writeCrops(prepared,program,upload,stillOwnsDraft,signal,peerCrop,claim){
     const isClaude=program==='claude',updated=[],attachments=[];
-    for(const {note,item,file,reply} of prepared){
+    for(const {note,item,file,ink,reply} of prepared){
       if(!file){updated.push(note);continue;}
       if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
       let paths;
@@ -211,7 +254,12 @@
       const next=item.frame?{heading:note.heading,text:item.text+' Frame: '+receipt+'.'}:
         item.ink?{heading:note.heading,text:item.text+' · '+receipt}:
         wording(item.box,reply.orig_width||item.origWidth,reply.orig_height||item.origHeight,item.version,receipt,reply.pixels);
-      updated.push({...note,heading:next.heading,text:next.text,...(item.ink?{comment:root.OrreryInk.instruction(item.ink,note.comment)}:{}),...(!program?{cropPath:paths[0]}:{})});
+      const point=item.scope.target?.pasted&&!item.ink&&pastedRegion(item).point;
+      if(point){
+        next.heading='Image point · '+point.join(',')+' px';
+        next.text=next.text.replace('; oriented','; point x,y='+point.join(',')+'; oriented');
+      }
+      updated.push({...note,heading:next.heading,text:next.text,...(ink?{comment:root.OrreryInk.instruction(ink,note.comment)}:{}),...(!program?{cropPath:paths[0]}:{})});
     }
     try{
       if(!stillOwnsDraft()||signal?.aborted)return {error:'The original terminal changed. Draft kept.'};
@@ -230,8 +278,8 @@
   function mount({paper,body,image,source,ref,data,draftKey,filePath,isCurrent,stage,onToggle=()=>{},video=null,mesh=null}={}){
     const still=video||mesh;
     const h=helpers();
-    if(!h||!body||!image||!paper&&typeof source?.imageRegion!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
-    const target=paper?{path:filePath}:still?.target||targetOf(ref);
+    if(!h||!body||!image||!paper&&!ref?.pasted&&typeof source?.imageRegion!=='function'||typeof isCurrent!=='function'||typeof stage!=='function')return null;
+    const target=paper?{path:filePath}:still?.target||(ref?.pasted?{pasted:ref.pasted}:targetOf(ref));
     const version=paper?'still':still?.version||(typeof data?.image_version==='string'&&SHA.test(data.image_version)?data.image_version:null);
     const origW=Number.isInteger(data?.orig_width)&&data.orig_width>0?data.orig_width:data?.width;
     const origH=Number.isInteger(data?.orig_height)&&data.orig_height>0?data.orig_height:data?.height;
@@ -518,7 +566,7 @@
         commentTools.take();resetSelection();flash('Note updated.');return;
       }
       const box=selected.box;saving=true;add.disabled=true;comment.readOnly=true;
-      const check=video?{ok:true}:await verifyOne(scope,version,()=>!disposed&&selected?.box===box&&comment.value===instruction);
+      const check=video||target.pasted?{ok:scope.current()}:await verifyOne(scope,version,()=>!disposed&&selected?.box===box&&comment.value===instruction);
       saving=false;comment.readOnly=false;add.disabled=!selected;
       if(disposed||selected?.box!==box)return;
       if(!check.ok){
@@ -550,7 +598,7 @@
     const full=[0,0,10000,10000];
     const ink=root.OrreryInk?.mount({
       paper,host:body.parentElement,scroller:body,signal:layout.signal,proofs,field:'imageRegionProof',mine,
-      share:()=>!paper&&!still&&!source.peerPdf?.()&&{target:{...target,version},current:scope.current},
+      share:()=>!target.pasted&&!paper&&!still&&!source.peerPdf?.()&&{target:{...target,version},current:scope.current},
       stage:note=>stage(still?{...note,...still.describe(full)}:note),
       current:item=>item.version===scope.version&&!item.stale&&(!still||item.frame.id===still.frame()?.id),composer:()=>composer,
       onMode:mesh?enabled=>{

@@ -11,10 +11,35 @@ function noteIcon(d){
  svg.setAttribute('stroke-linejoin','round');svg.setAttribute('stroke-linecap','round');
  path.setAttribute('d',d);svg.append(path);return svg;
 }
+// Early mobile builds interleaved one marker per note. Accept only their exact
+// pasted-image grammar. Keep raw unchanged for Original and never open paths.
+function legacyPaste(source){
+ const marker=/\[image: '[^'\n]+\/\.orrery-input-images\/[a-f0-9]{32}\.\w+'\]/y;
+ const note=/Note 1: File: "Image (\d+)" \| Heading: "(Image area|Ink · 1)" \| Quote: "(\d{1,5}, \d{1,5}, \d{1,5}, \d{1,5}|Annotated image)"(?: \| Instruction: ("(?:[^"\\\n]|\\.)*"))?/y;
+ let pos=source.indexOf("[image: '");
+ if(pos<0||pos>0&&source[pos-1]!==' ')return;
+ const summary=source.slice(0,pos).trim(),files=[],parts=[];
+ const take=re=>{re.lastIndex=pos;const m=re.exec(source);if(m)pos=re.lastIndex+(source[re.lastIndex]===' '?1:0);return m;};
+ while(take(marker))files.push('"Image '+(files.length+1)+'"');
+ while(pos<source.length&&parts.length<10){
+  const m=take(note);
+  // A recorded caption can omit the final verified attachment trailer.
+  if(!m||!files[m[1]-1]||pos<source.length&&!take(marker))return;
+  const ink=m[2]==='Ink · 1';
+  if(ink!==(m[3]==='Annotated image'))return;
+  const [x,y,r,b]=m[3].split(', ').map(Number);
+  const label=ink?'Annotated image':r-x===1&&b-y===1?'Image point':'Image comment';
+  parts.push('Note '+(parts.length+1)+': File: "Image '+m[1]+'" | Quote: "'+label+'"'+(m[4]?' | Instruction: '+m[4]:''));
+ }
+ if(parts.length&&pos===source.length)return [...(summary?['Overall: '+JSON.stringify(summary)]:[]),'Overall attachments: '+files.join(', '),...parts].join(' | ');
+}
 function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>change(),onParts=null){
- if(typeof source!=='string'||!/^(?:Document notes[:\r\n]|Overall(?: attachments)?: "|(?:\r?\n)?Note 1: File: ")/.test(source))return null;
+ if(typeof source!=='string')return null;
  const fromFile=legacyNoteFile(raw)||/^Document notes: \[file: '\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt'\](?=\s|$)/.test(raw);
  if(source.length>(fromFile?2*1024*1024:65536))return null;
+ const legacy=source.length<=65536&&source.includes('] Note 1: File: "Image ')&&legacyPaste(source);
+ if(legacy)source=legacy;
+ if(!/^(?:Document notes[:\r\n]|Overall(?: attachments)?: "|(?:\r?\n)?Note 1: File: ")/.test(source))return null;
  const multiline=/^(?:Document notes\r?\n|\r?\n|Overall: "(?:[^"\\]|\\.)*"\r?\n|Note 1: File: "(?:[^"\\]|\\.)*"\r?\n)/.test(source);
  let s=source.replace(/\r\n/g,'\n').trimStart();
  if(pinsTrailer(s))s=s.slice(0,s.lastIndexOf('\n\n'));
@@ -83,7 +108,7 @@ function sentNotes(source,raw=source,expanded=null,identity=null,layout=change=>
  // Include the comments in the collapsed part as well. Original still owns the wire text.
  onParts?.([...rows.map(row=>row.ink?.words??row.comment),reply]);
  const file=fromFile&&rows.every(row=>row.path===path)?path:'';
- return noteCards({rows,reply,overall,raw,file,fromFile},expanded,identity,layout);
+ return noteCards({rows,reply,overall,raw,file,fromFile,legacy},expanded,identity,layout);
 }
 function legacyNoteFile(text){
  return /^Read the attached document review notes and follow each instruction in order: @?\.\/\.orrery-input-files\/[a-f0-9]{32}\.txt\s*$/.test(text);
@@ -100,7 +125,7 @@ function relayedNotes(event,expanded,identity,layout){
  const rows=all.map(item=>({path:file,quote:item.quote,comment:item.note,files:[]}));
  return noteCards({rows,file,count,reply:event.input_display_text,raw:event.truncated?null:event.text},expanded,identity,layout);
 }
-function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.length},expanded,identity,layout){
+function noteCards({rows,reply,overall=[],raw,file,fromFile=false,legacy=false,count=rows.length},expanded,identity,layout){
  const box=document.createElement('div');box.className='sent-notes';
  function add(parent,type,value,css=''){
   const el=document.createElement(type);el.textContent=value;el.style.cssText=css;parent.append(el);return el;
@@ -108,6 +133,20 @@ function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.len
  const base=p=>p.split(/[\\/]/).pop();
  const attachmentName=value=>base(value.replace(/ \([^()\n]+\)$/u,''));
  if(file||fromFile)add(box,'small',count+(count===1?' note':' notes')+(file?' · '+base(file):''),'opacity:.76');
+ // Image N indexes all overall attachments. The Reader only supplies image
+ // tiles, ordered as originals, then each note's attachments and crop.
+ const imageFile=file=>/\.(?:png|jpe?g|webp|gif)\)$/i.test(file);
+ const originals=new Map();
+ overall.forEach((file,index)=>{
+  if(legacy||imageFile(file))originals.set(index,originals.size);
+ });
+ for(const r of rows){
+  if(!/^Image [1-9]\d*$/.test(r.path)||!(legacy||r.ink||r.quote.startsWith('Image area: pixels ')))continue;
+  const index=Number(r.path.slice(6))-1;
+  if(originals.has(index))r.original=index;
+ }
+ const pasted=rows.some(r=>r.original!==undefined);
+ if(pasted&&reply)add(box,'div',reply,'white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:8px');
  let previous=file,group=box;
  for(const [i,r] of rows.entries()){
   if(i===3){
@@ -130,13 +169,13 @@ function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.len
     layout(()=>box.setExpanded(group.hidden),false);
    };
   }
-  if(previous!==r.path)add(group,'small',base(r.path),'opacity:.76');
+  if(r.original===undefined&&previous!==r.path)add(group,'small',base(r.path),'opacity:.76');
   previous=r.path;
   const card=add(group,'div','','display:flex;gap:9px;margin:6px 0;padding:9px;border-radius:12px;background:color-mix(in srgb,currentColor 7%,transparent)');
   add(card,'b',i+1,'border-radius:50%;background:color-mix(in srgb,currentColor 12%,transparent);text-align:center;width:24px;height:24px;line-height:24px;flex:none');
   const crop=/^(Image area: pixels x0,y0,x1,y1=|Video frame at \d+\.\d+ s, top-left |Model XYZ \()/.test(r.quote);
   const body=add(card,'div','','min-width:0;white-space:pre-wrap;overflow-wrap:anywhere');
-  if(crop){
+  if(crop||legacy){
    card.dataset.crop='';
    if(r.quote.startsWith('Video'))add(body,'small',r.quote.split(',')[0],'opacity:.75');
   }else if(/^PDF area: physical page \d+; rotated CropBox /.test(r.quote)){
@@ -149,23 +188,35 @@ function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.len
   if(r.comment)add(body,'div',r.comment);
   for(const f of r.files)add(body,'small',attachmentName(f),'display:block');
   // Leave the original card intact until the image count agrees with the notes.
-  const ink=r.ink;
+  const ink=r.ink||(legacy&&r.quote==='Annotated image'?{words:r.comment,ratio:'4/3'}:null);
   if(ink){
    card.dataset.crop='';
    card.showInk=()=>{
     card.style.cssText+=';display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:8px';
     if(ink.time)card.insertBefore(add(card,'small',ink.time,'opacity:.75'),body);
     body.style.gridColumn='1/-1';
-    body.textContent=ink.words;body.hidden=!ink.words;
+    let words=ink.words;
+    if(r.original!==undefined){
+     const pins=rows.filter(p=>p.path===r.path&&p.quote.includes('; point x,y=')&&p.comment);
+     const labels=pins.map((p,i)=>'#'+(i+1)+' '+p.comment).join('\n');
+     if(labels&&(words===labels||words.startsWith(labels+'\n')))words=words.slice(labels.length+1);
+    }
+    body.textContent=words;body.hidden=!words;
     card.showInk=null;
    };
    card.inkRatio=ink.ratio;
+   if(r.original!==undefined){
+    card.showInk();
+    card.placeholder=add(card,'small','Annotated image','grid-column:1/-1;opacity:.75');
+   }
   }
+  r.crop=card.dataset.crop!==undefined;
  }
  if(count>rows.length)add(box,'small','+'+(count-rows.length)+' more','opacity:.76');
- if(reply)add(box,'div',reply,'margin-top:12px;padding-top:8px;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);white-space:pre-wrap;overflow-wrap:anywhere');
- for(const file of overall)add(box,'small',attachmentName(file),'display:block');
- box.placeCrops=tiles=>{if(!overall.length&&!rows.some(r=>r.files.length))placeCrops(box,tiles);};
+ if(!pasted&&reply)add(box,'div',reply,'margin-top:12px;padding-top:8px;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);white-space:pre-wrap;overflow-wrap:anywhere');
+ overall.forEach((file,i)=>{
+  if(!pasted||!originals.has(i))add(box,'small',attachmentName(file),'display:block');
+ });
  if(typeof raw!=='string')return box;
  const originalKey='original:'+JSON.stringify(identity);
  const details=add(box,'details','');
@@ -184,6 +235,25 @@ function noteCards({rows,reply,overall=[],raw,file,fromFile=false,count=rows.len
  const label=add(copy,'span','Copy');
  copy.onclick=async()=>{try{await navigator.clipboard.writeText(raw);label.textContent='Copied';}catch{label.textContent='Select text below';}};
  add(details,'div',raw,'white-space:pre-wrap;overflow-wrap:anywhere;user-select:text');
+ box.placeCrops=tiles=>{
+  if(pasted){
+   let slot=originals.size;
+   const crops=[];
+   for(const r of rows){
+    slot+=r.files.filter(imageFile).length;
+    if(r.crop)crops.push(tiles[slot++]);
+   }
+   if(slot!==tiles.length){
+    if(legacy&&tiles.length===1&&rows.at(-1).quote==='Image point')tiles[0].style.display='none';
+    return;
+   }
+   for(const [index,i] of originals)if(rows.some(r=>r.original===index))details.append(tiles[i]);
+   placeCrops(box,crops);
+   if(legacy)crops.forEach((tile,i)=>{
+    if(rows[i].quote==='Image point')tile.style.display='none';
+   });
+  }else if(!overall.length&&!rows.some(r=>r.files.length))placeCrops(box,tiles);
+ };
  return box;
 }
 // Match the complete generated line AND the annotated page or full-frame receipt.
@@ -224,7 +294,11 @@ function carryCrops(pending,record){
   if(!images[i].naturalWidth)return;
   const tile=card.querySelector('.sent-crop');
   if(tile)holdCrop(tile,images[i]);
-  else{card.showInk?.();card.insertBefore(images[i].parentElement,card.lastChild);}
+  else{
+   card.showInk?.();
+   card.insertBefore(images[i].parentElement,card.lastChild);
+   card.placeholder?.remove();
+  }
  });
 }
 function holdCrop(tile,old){
@@ -239,6 +313,7 @@ function placeCrops(box,tiles){
  if(!cards?.length||cards.length!==tiles.length)return;
  cards.forEach((card,i)=>{
   const tile=tiles[i];
+  card.placeholder?.remove();
   const previous=card.querySelector('.sent-crop');
   previous?.remove();
   tile.classList.add('sent-crop');
@@ -1034,6 +1109,7 @@ function placeCrops(box,tiles){
             item.queueHint=button.hidden;
             const state=row.querySelector('.conversation-submission-state');
             const text=item.queueHint?'Queued · check in Terminal':'Queued';
+            if(state)state.title=item.queueHint?"Can't verify which message will be sent.":'';
             if(state&&['queued','awaiting'].includes(row.dataset.state)&&state.textContent!==text)state.textContent=text;
           }
         }
