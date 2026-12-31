@@ -19299,11 +19299,11 @@ document.addEventListener('oc:prompt-recorded',({detail})=>{
     hideUnconfirmedSend();
   }else if(!clearDeliveredDraft(detail.name,pending.text,pending.ownsDraft))hideUnconfirmedSend();
 });
-function markUnconfirmedSend(text,records,steerTarget,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
+function markUnconfirmedSend(text,records,entries=[],held=null,receipt=null,ownsDraft=null,documentNotes=false){
   if(!held)for(const record of records)reportPromptOutcome(record.name,'delivery-unconfirmed');
   // A late answer may already have proven delivery and emptied the composer.
   if(!documentNotes&&!held&&text.trim()&&promptInput.value.trim()!==text.trim())return;
-  unconfirmedSend={text,steerTarget,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
+  unconfirmedSend={text,entries,held,receipt,ownsDraft,documentNotes,names:records.map(record=>record.name)};
   paintUnconfirmedSend();
   return unconfirmedSend;
 }
@@ -19645,7 +19645,8 @@ function sameHeldDestination({name,paneId,tmuxSessionId,tmuxSessionCreated}){
   return p?.session===name&&p.paneId===paneId&&p.tmuxSessionId===tmuxSessionId&&p.tmuxSessionCreated===tmuxSessionCreated;
 }
 function clearHeldPrompt(held,delivered=false){
-  if(heldPrompt!==held&&!held.returned)return;
+  // A late receipt must not clear a second attempt with the same text.
+  if(heldPrompt!==held&&!(held.returned&&!unconfirmedSend&&!promptBusy))return;
   if(delivered&&held.restoredRevision===promptDraftRevision&&promptInput.value===held.text&&sameHeldDestination(held)){promptInput.value='';saveDraft();}
   if(heldPrompt!==held)return;
   heldPrompt=null;
@@ -19672,7 +19673,7 @@ function holdPromptForSend(text,{session:name,paneId,tmuxSessionId,tmuxSessionCr
     }
     if(!restoreHeldPrompt(held))toastEl.textContent+=' · ↑ recalls it';
     if(result?.status==='refused')clearHeldPrompt(held);
-    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],null,[],held,result?.receipt);}
+    else{reportPromptOutcome(name,'delivery-unconfirmed');markUnconfirmedSend(text,[held],[],held,result?.receipt);}
   });
   return true;
 }
@@ -19680,7 +19681,7 @@ function recoverHeldPrompt(){
   try{heldPrompt=JSON.parse(sessionStorage.getItem(pendingPromptKey)||'null');}catch(_){return;}
   if(!heldPrompt?.paneId){heldPrompt=null;return;}
   restoreHeldPrompt(heldPrompt);
-  markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  markUnconfirmedSend(heldPrompt.text,[heldPrompt],[],heldPrompt);
 }
 async function sendPreparedPrompt(records,draft,compose,stillValid,entries,explicit,documentQuote,steerTarget,options={}){
   const clip=document.getElementById('promptClip');
@@ -20098,7 +20099,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
         const current=readerReply===deliveryReader?readerReply?.document:null;
         const protectNotes=Boolean((desktopPlan?.expanded||pdfRegionPreflight||imageRegionPreflight)&&current?.quotes?.length&&
           current.agent===documentQuote?.agent&&current.quotes[0]?.path===documentQuote.quotes[0]?.path);
-        const notice=markUnconfirmedSend(draft,unknown,steerTarget,entries,null,
+        const notice=markUnconfirmedSend(draft,unknown,entries,null,
           records.length===1&&!steerTarget?unknown[0].receipt:null,ownsDraft,protectNotes);
         if(notice&&desktopPlan?.textOnly)notice.imageText=desktopPlan.textOnly;
         if(attempt)watchLateDelivery(attempt,notice,draft,entries,sentOnly);
@@ -21321,7 +21322,7 @@ async function sendRemoteTabPrompt(tab,{draft,entries,wantsSteer,documentQuote,b
     const code=error?.code||'remote_send_failed';
     if(!error?.lost&&(error?.status===503||error?.status===404))setRemoteTabStatus(tab,'offline',msg);
     if(error?.drafted||error?.lost){
-      markUnconfirmedSend(draft,[{name:tab.key,steer:wantsSteer}],wantsSteer,entries);
+      markUnconfirmedSend(draft,[{name:tab.key,steer:wantsSteer}],entries);
       const summary=error.drafted?`Draft in ${tab.key}'s terminal, awaiting submission.`:`Delivery unconfirmed for ${tab.key}.`;
       showToast(`${summary} ${msg}`,true,7000);
       refreshRemoteTerminal(tab);
@@ -21406,7 +21407,7 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
       (result.problem?' ('+result.problem.replace(/\.$/,'')+')':'')).join(', '):'']
     .filter(Boolean).join(' \u00b7 ');
   const checkDelivery=[...unconfirmed,...drafted.map(result=>({name:result.tab.key}))];
-  const notice=checkDelivery.length?markUnconfirmedSend(draft,checkDelivery,null,entries):null;
+  const notice=checkDelivery.length?markUnconfirmedSend(draft,checkDelivery,entries):null;
   const keepDraft=Boolean(failed.length||checkDelivery.length);
   showToast(keepDraft?summary+'. Draft kept.':summary,keepDraft,7000);
   if(summary.length>70)document.getElementById('toast')?.classList?.add('multiline');
@@ -21897,7 +21898,7 @@ function sendPrompt(opts={}){
   const fixture=globalThis.OrreryPeerFixture;
   const synthetic=remoteParties.length>0&&!fixture?.isLiveMode?.();
   const mixed=remoteParties.length>0&&localParties.length>0;
-  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],null,[],heldPrompt);
+  if(heldPrompt&&heldPrompt!==unconfirmedSend?.held&&draft.trim()===heldPrompt.text.trim())markUnconfirmedSend(heldPrompt.text,[heldPrompt],[],heldPrompt);
   if(unconfirmedSend&&draft.trim()===unconfirmedSend.text.trim()&&
     (draft.trim()||(entries.length===unconfirmedSend.entries?.length&&
       entries.every((entry,index)=>entry===unconfirmedSend.entries[index])))){
