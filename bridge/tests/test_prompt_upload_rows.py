@@ -38,9 +38,11 @@ def choose(cockpit):
 def test_send_retries_only_the_failed_file(cockpit, remote):
     js, wait, _ = choose(cockpit)
     if remote:
-        js("""window.remoteUpload=()=>uploadRemoteAttachments({machine:'lab',name:'Sample'},promptFiles.entries,
+        # This direct transfer never sets promptBusy. A failed row can be
+        # visible while the remaining file is still uploading.
+        assert js("""window.remoteUpload=()=>uploadRemoteAttachments({machine:'lab',name:'Sample'},promptFiles.entries,
             {mode:'mobile_input',epoch:'one',choice:'choice',revision:'rev'});
-            void remoteUpload().catch(()=>{})""")
+            remoteUpload().then(()=>false,()=>true)""") is True
     else:
         js('void sendPrompt()')
     wait("!promptBusy&&!!document.querySelector('#promptFiles .prompt-upload-note.failed')")

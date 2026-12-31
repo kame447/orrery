@@ -112,7 +112,9 @@ def exercise_browser(url, tmp_path, previous_html, busy):
         assert camera.js(f"document.activeElement===document.querySelector('{output_selector}')")
         assert 'read-only' not in camera.js("document.querySelector('.remote-terminal-bar').textContent")
         if busy:
-            camera.input('#promptInput', 'First line\nSecond line')
+            # Plain multiline text now queues. A quote still exercises commit
+            # and the guarded Enter refusal in a busy editor.
+            camera.input('#promptInput', '> First line\nSecond line')
             camera.key('Enter')
             camera.wait('toastEl.textContent.includes("Draft in Fixture@node-b\'s terminal, awaiting submission")')
             camera.wait(f"document.querySelector('{output_selector}')?.textContent.includes('Second line')")
@@ -265,6 +267,7 @@ async def test_remote_terminal_reaches_peer_pane(tmp_path, monkeypatch, busy):
 
         if busy:
             assert not entered.exists()
+            assert [body['text'] for path, body in relay_requests if path.endswith('/prepare')] == ['> First line\nSecond line']
             assert 'Second line' in call('capture-pane', '-p').stdout
             assert receipts == [('commit', 'drafted', 'screen-changed-before-key'),
                                 ('queue', 'refused', 'editor-not-empty')]
