@@ -8705,21 +8705,34 @@ function usageCodexWindows(accounts){
 function usageCodexTotal(accounts){
   const {shared,windows}=usageCodexWindows(accounts),plans=accounts.map(usageCodexPlan);
   const complete=(shared||accounts.length===1)&&windows.every(Boolean);
-  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/plans.reduce((sum,p)=>sum+p.weight,0):null;
+  const weight=plans.reduce((sum,p)=>sum+p.weight,0);
+  const percent=complete?windows.reduce((sum,w,i)=>sum+Math.max(0,Math.min(100,w.remaining_percent))*plans[i].weight,0)/weight:null;
   const previous=complete&&windows.some((w,i)=>usagePrevious(w,accounts[i].status==='stale'));
+  // Resets can differ. Compare the same capacity at one instant, or omit the target.
+  let pace=null;
+  if(complete&&!previous){
+    const now=Date.now()/1000;
+    const targets=windows.map((w,i)=>usageWindowPace(w,accounts[i].status==='stale',now));
+    if(targets.every(Boolean)){
+      const pacePct=targets.reduce((sum,t,i)=>sum+t.pacePct*plans[i].weight,0)/weight;
+      const delta=percent-pacePct;
+      pace={pacePct,delta,tier:usagePaceTier(delta)};
+    }
+  }
   const details=accounts.map((p,i)=>usageCodexAccountLabel(p.provider)+' ('+plans[i].label+', '+plans[i].weight+'×'+(plans[i].assumed?' assumed':'')+'): '
     +(windows[i]?usageWindowTitle(windows[i],p.status==='stale'):usageProviderReason(p,'unavailable')));
-  const title='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
+  const summary='Codex · '+(percent===null?'combined value unknown · no window has a value for every account'
     :Math.round(percent)+'% left'+(previous?' (includes previous values)':'')
-      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)')+'\n'+details.join('\n');
-  return {percent,previous,title};
+      +' · estimated plan-weighted average of account '+(shared?usageWindowLabel(windows[0]):'limiting')+' windows (Plus = 1)');
+  const formatTitle=note=>summary+note+'\n'+details.join('\n');
+  return {percent,previous,formatTitle,pace,windows:complete?windows:[]};
 }
 function usageCodexHeader(accounts){
   const total=usageCodexTotal(accounts),slot=usageHeaderSlot('codex');
   slot.classList.add('up-codex-group');slot.classList.toggle('previous',total.previous);
   paintUsageHeaderPercent(slot,total.percent,total.percent===null?'ok':usageTier(total.percent));
   if(total.previous){const flag=document.createElement('span');flag.className='up-prev-label';flag.textContent='Prev';slot.appendChild(flag);}
-  slot.title=total.title;return slot;
+  slot.title=total.formatTitle(paintUsageShortfall(slot,total.pace));return slot;
 }
 function renderUsagePill(){
   const pill=document.getElementById('usageBtn');
@@ -8847,9 +8860,9 @@ function usageWindowSpanSeconds(w){
   return USAGE_WINDOW_SPANS[id]||null;
 }
 function usagePaceTier(delta){return delta>-5?'ok':delta>-15?'warn':'low';}
-function usageWindowPace(w,stale){
+function usageWindowPace(w,stale,now=Date.now()/1000){
   if(!usageHasValue(w)||usagePrevious(w,stale)||!Number.isFinite(w.resets_at))return null;
-  const remaining=w.resets_at-Date.now()/1000;
+  const remaining=w.resets_at-now;
   if(remaining<=0)return null;
   const span=usageWindowSpanSeconds(w);
   if(!span)return null;
@@ -8863,8 +8876,10 @@ function usagePaceSummary(pace){
   return `${d>=0?'+':''}${d}% vs pace`;
 }
 function paintUsagePaceTail(slot,w,stale){
+  return paintUsageShortfall(slot,w&&usageWindowPace(w,stale));
+}
+function paintUsageShortfall(slot,pace){
   slot.querySelector('.up-pace-tail')?.remove();
-  const pace=w&&usageWindowPace(w,stale);
   if(!pace||pace.delta>-3)return '';
   // The meter starts at noon and runs clockwise. Draw only the shortfall.
   const start=(pace.pacePct+pace.delta)*3.6-90;
@@ -9054,8 +9069,9 @@ function usageProviderRow(prov){
   return sec;}
 function usageCodexGroupRow(accounts){
   const sec=document.createElement('section');sec.className='up-prov up-codex-group';sec.dataset.provider='codex';
-  const total=usageCodexTotal(accounts),counted=new Set(total.percent===null?[]:usageCodexWindows(accounts).windows);
-  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,total.title);
+  const total=usageCodexTotal(accounts),counted=new Set(total.windows);
+  const title=total.formatTitle(total.pace?', '+usagePaceSummary(total.pace):'');
+  const {dial,num,arc}=usageDialEl(total.percent===null?'—':null,title,total.pace);
   if(total.percent!==null){
     sec.classList.add('tier-'+(total.previous?'ok':usageTier(total.percent)));
     dial.classList.toggle('up-previous',total.previous);
@@ -9066,7 +9082,7 @@ function usageCodexGroupRow(accounts){
   const body=document.createElement('div');body.className='up-body-of';
   const head=document.createElement('div');head.className='up-head';const name=document.createElement('span');name.className='up-name';name.textContent='Codex';
   const logo=document.createElement('img');logo.className='up-logo';logo.src=USAGE_LOGO.codex;logo.alt='';name.prepend(logo);
-  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=total.title;head.append(name,legend);body.appendChild(head);
+  const legend=document.createElement('span');legend.className='up-codex-legend';legend.textContent=accounts.map(p=>usageCodexAccountLabel(p.provider)).join(' / ');legend.title=title;head.append(name,legend);body.appendChild(head);
   const bars=document.createElement('div');bars.className='up-bars';
   const periods=[['5h',18000],['7d',604800]],used=new Map(accounts.map(p=>[p.provider,new Set()]));
   for(const [label,seconds] of periods){
@@ -9092,7 +9108,7 @@ function usageCodexGroupRow(accounts){
     const row=usageBarRow(prov.provider+':'+w.id,usageBarLabel(w,reading.bind)+' '+label,w,counted.has(w),reading.stale);row.dataset.account=prov.provider;row.title=label+' · '+row.title;bars.appendChild(row);
   }
   body.appendChild(bars);sec.append(dial,body);
-  sec.setAttribute('aria-label',total.title.replace(/\n/g,'; '));return sec;
+  sec.setAttribute('aria-label',title.replace(/\n/g,'; '));return sec;
 }
 function renderUsagePopover(opening=false){
   if(opening)usageDrawn.clear();
