@@ -148,6 +148,9 @@
     // The passage as one range for each piece of its text.
     function quoteParts(mark){
       for(const text of mark.raw&&view()?texts(mark):[]){
+        // Interactive controls display derived values, not quote source text.
+        // Preserve the mark but never remap it against a transformed message.
+        if(text.querySelector('[data-orrery-intelligent-ui]'))continue;
         const {nodes,full}=wordsOf(text);
         const start=full.startsWith(mark.raw,mark.start)?mark.start:full.indexOf(mark.raw);
         if(start<0)continue;
@@ -431,6 +434,7 @@
       const range=selected.getRangeAt(0).cloneRange(),start=range.startContainer,element=start.nodeType===1?start:start.parentElement;
       const holder=file?.doc.contains(start)?file.doc:eventsEl.contains(start)&&element.closest('.conversation-text');
       const text=holder&&selected.toString().trim();if(!text)return;
+      if(holder.querySelector('[data-orrery-intelligent-ui]'))return;
       if(!holder.contains(range.endContainer)){
         // A triple click on the last paragraph ends in a later block, past labels that are not selected.
         const words=value=>value.replace(/\s+/g,'');
@@ -454,6 +458,7 @@
     }),quoteSize=new ResizeObserver(()=>{messages.plan();files.plan();});
     quoteRows.observe(eventsEl,{childList:true,subtree:true});quoteSize.observe(eventsEl);quoteSize.observe(scroll);
     return Object.freeze({drop:messages.drop,releaseVoice(){messages.releaseVoice();files.releaseVoice();},
+      hasMessageQuote:id=>messages.marks().some(mark=>mark.source?.id===id),
       // The preview tells which Markdown file it draws; null for none. The file can be drawn anew: free() then
       // tells that no comment box is open on it.
       showFile(next){

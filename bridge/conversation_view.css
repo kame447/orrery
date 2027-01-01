@@ -696,6 +696,29 @@ html[data-pdf-edit-chat-left]{
 .conversation-shell-continuation{padding-top:0}
 .conversation-shell-continuation>.conversation-byline{display:none}
 .conversation-code pre:focus-visible,.conversation-system-toggle:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
+/* Optional, local Reader widgets: never alter ordinary Markdown or native control semantics. */
+.orrery-intelligent-ui[data-orrery-intelligent-ui]{box-sizing:border-box;width:100%;min-width:0;max-width:100%;margin:10px 0 12px;padding:10px;border:1px solid var(--hair);border-radius:6px;background:var(--panel-2);color:var(--ink);white-space:normal;overflow-wrap:anywhere;cursor:default}
+.orrery-intelligent-ui[data-orrery-intelligent-ui] *{box-sizing:border-box;min-width:0}
+.orrery-intelligent-ui .orrery-ui-title{margin:0 0 8px;color:var(--ink);font:inherit;font-weight:600;overflow-wrap:anywhere}
+.orrery-intelligent-ui .orrery-ui-controls{display:flex;flex-wrap:wrap;gap:8px}
+.orrery-intelligent-ui .orrery-ui-control{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-width:100%;width:100%;overflow-wrap:anywhere}
+.orrery-intelligent-ui .orrery-ui-control :is(select,input[type="range"],progress){display:block;width:100%;min-width:0;max-width:100%;margin:0;font:inherit}
+.orrery-intelligent-ui :is(select,input[type="range"]){min-height:44px;accent-color:var(--amber)}
+.orrery-intelligent-ui :is(select,.orrery-ui-sort){border:1px solid var(--hair);border-radius:4px;background:var(--panel);color:var(--ink);font:inherit}
+.orrery-intelligent-ui .orrery-ui-sort{width:100%;max-width:100%;min-height:44px;padding:6px;text-align:start;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+.orrery-intelligent-ui :is(.orrery-ui-number,.orrery-ui-value){font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.orrery-intelligent-ui .orrery-ui-progress{accent-color:var(--amber);height:12px}
+.orrery-intelligent-ui .orrery-ui-chart{display:grid;gap:8px;margin-top:8px;max-width:100%}
+.orrery-intelligent-ui .orrery-ui-chart-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:center;gap:4px 8px;max-width:100%}
+.orrery-intelligent-ui .orrery-ui-label{grid-column:1/-1;overflow-wrap:anywhere}
+.orrery-intelligent-ui .orrery-ui-chart-row svg{display:block;width:100%;max-width:100%;height:auto;color:var(--amber)}
+.orrery-intelligent-ui .orrery-ui-number{text-align:end}
+.orrery-intelligent-ui .orrery-ui-scroll{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+.orrery-intelligent-ui .orrery-ui-table{border-collapse:collapse;width:max-content;min-width:100%}
+.orrery-intelligent-ui .orrery-ui-table :is(th,td){max-width:14rem;padding:5px 7px;border-bottom:1px solid var(--hair);white-space:normal;overflow-wrap:anywhere;text-align:start}
+.orrery-intelligent-ui :is(select,input,button,.orrery-ui-scroll):focus-visible,.conversation-intelligent-jump:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.conversation-intelligent-jump{max-width:100%;min-height:44px;height:auto;padding:6px;white-space:normal;overflow-wrap:anywhere}
+html:is([data-demo="pending"],[data-demo="on"],[data-demo="failed"]) :is([data-orrery-intelligent-ui],.conversation-intelligent-jump){display:none!important}
 .conversation-command-notice{font:calc(var(--conversation-text-size) * 10 / 13)/1.7 var(--mono);color:var(--ink-dim);white-space:pre-wrap}
 .conversation-event[data-kind="system"]{padding:0}
 .conversation-system-toggle{display:flex;align-items:center;gap:6px;width:100%;padding:12px 0;border:0;background:transparent;color:var(--ink-dim);font:calc(var(--conversation-text-size) * 10 / 13)/1.6 var(--mono);text-align:left;cursor:pointer}

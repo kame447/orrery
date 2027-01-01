@@ -107,6 +107,12 @@ TEST_IDS = (
     "tests/test_conversation_lightbox.py::test_text_preview_has_no_full_screen_door",
     "tests/test_conversation_lightbox.py::test_closing_the_preview_while_the_layer_is_open_removes_the_layer",
     "tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab",
+    "tests/test_conversation_markdown_reader.py::test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded",
+    "tests/test_conversation_find_browser.py::test_find_query_activity_restores_only_visible_source_ranges",
+    "tests/test_conversation_markdown.py::test_intelligent_ui_is_local_opt_in_and_does_not_jump_or_render_other_records",
+    "tests/test_conversation_markdown.py::test_intelligent_ui_reader_quota_keeps_old_rows_and_literal_fallback",
+    "tests/test_conversation_markdown.py::test_intelligent_ui_find_reads_literal_source_and_preserves_selection_and_quote",
+    "tests/test_conversation_markdown.py::test_intelligent_ui_claude_recovery_requires_explicit_completeness",
 )
 
 

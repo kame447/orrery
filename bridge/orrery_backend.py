@@ -9139,6 +9139,7 @@ PUBLIC_FILES = {"/" + name: name for name in (
     "conversation_document_changes.js", "conversation_workbook.js", "conversation_pdfjs.mjs", "conversation_html.js",
     "conversation_steps.js", "conversation_steps.css", "model_load.js",
     "conversation_mail.js", "conversation_speaker.js", "conversation_terminal.js", "conversation_markdown.js", "conversation_document.js",
+    "conversation_intelligent_ui.js",
     "conversation_document_quote.js", "conversation_find.js", "conversation_find.css",
     "reader_approval.js", "reader_approval.css", "reader_activity.js",
     "vendor/xterm-5.5.0/xterm.js", "vendor/xterm-5.5.0/xterm.css",
