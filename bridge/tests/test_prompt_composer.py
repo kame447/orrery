@@ -404,8 +404,9 @@ def test_a_slow_ack_still_clears_the_draft_it_proved_was_delivered(cockpit):
                           {'recipient': 'ReviewFixture', 'reason': 'delivered-not-cleared'}]
 
 
-@pytest.mark.parametrize('appended', [False, True], ids=['untouched', 'appended'])
-def test_a_slow_ack_after_back_to_draft_clears_only_an_unchanged_draft(cockpit, appended):
+@pytest.mark.parametrize('emptied,edit', [(False,'none'),(False,'append'),(True,'none'),(True,'same'),(False,'same-before'),(True,'history')],
+                         ids=['untouched','appended','emptied','same-text-edited','same-text-edited-before-return','history-roundtrip'])
+def test_a_slow_ack_after_back_to_draft_clears_only_an_unchanged_draft(cockpit, emptied, edit):
     js, wait, _ = terminal(cockpit)
     js("""window.slowTimers=[];const liveTimeout=window.setTimeout;
       window.setTimeout=(callback,delay,...rest)=>{
@@ -422,12 +423,55 @@ def test_a_slow_ack_after_back_to_draft_clears_only_an_unchanged_draft(cockpit, 
     wait("typeof finishSlowAck==='function'&&slowTimers.length===1")
     js('slowTimers.forEach(callback=>callback())')
     wait('!promptBusy&&!promptUnconfirmed.hidden')
+    if emptied:
+        js("promptInput.value='';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if edit == 'same-before':
+        js("promptInput.value+=' x';promptInput.dispatchEvent(new Event('input',{bubbles:true}));promptInput.value='Delivered after the receipt deadline';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
     js('promptUnconfirmedAgain.click()')
-    if appended:
+    assert js('[promptInput.value,promptUnconfirmed.hidden]') == ['Delivered after the receipt deadline', True]
+    if edit == 'append':
         js("promptInput.value+=' and more';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if edit == 'same':
+        js("promptInput.value+=' x';promptInput.dispatchEvent(new Event('input',{bubbles:true}));promptInput.value='Delivered after the receipt deadline';promptInput.dispatchEvent(new Event('input',{bubbles:true}))")
+    if edit == 'history':
+        js("""promptHistory=['Previous fixture draft'];histIndex=-1;promptInput.setSelectionRange(0,0);
+            promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}))""")
+        assert js('promptInput.value') == 'Previous fixture draft'
+        js("promptInput.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))")
+        assert js('promptInput.value') == 'Delivered after the receipt deadline'
     js('finishSlowAck()')
-    assert js('promptInput.value') == ('Delivered after the receipt deadline and more' if appended else '')
+    assert js('promptInput.value') == ('Delivered after the receipt deadline and more' if edit == 'append' else 'Delivered after the receipt deadline' if edit in ('same','same-before','history') else '')
     assert js("packets.filter(packet=>packet.type==='submit-prompt').length") == 1
+
+
+@pytest.mark.parametrize('arrival', ['during', 'after-refusal'])
+def test_normal_ack_after_a_new_send_does_not_clear_the_returned_text(cockpit, arrival):
+    js, wait, _ = terminal(cockpit)
+    js("""window.returnTimers=[];window.acks=[];const liveTimeout=window.setTimeout;
+      window.setTimeout=(callback,delay,...rest)=>{
+        if(delay===6500){returnTimers.push(callback);return -1;}
+        return liveTimeout(callback,delay,...rest);
+      };
+      window.send=packet=>{
+        packets.push(packet);
+        if(packet.type==='submit-prompt')acks.push(status=>handle({type:'input-ack',paneId:packet.paneId,id:packet.inputAck,status}));
+        return true;
+      };
+      promptInput.value='Retry fixture';void sendPrompt();""")
+    wait('acks.length===1&&returnTimers.length===1')
+    js('returnTimers.shift()()')
+    wait('!promptBusy&&!promptUnconfirmed.hidden')
+    js('promptUnconfirmedAgain.click();void sendPrompt()')
+    wait('acks.length===2&&returnTimers.length===1')
+    if arrival == 'during':
+        js("acks[0]('accepted')")
+        assert js('promptInput.value') == 'Retry fixture'
+    js("acks[1]('refused')")
+    wait('!promptBusy')
+    if arrival == 'after-refusal':
+        js("acks[0]('accepted')")
+    assert js('promptInput.value') == 'Retry fixture'
+    assert js("packets.filter(packet=>packet.type==='submit-prompt').length") == 2
 
 
 def test_document_notes_use_only_explicit_local_send_and_keep_the_draft_until_late_ack(cockpit):

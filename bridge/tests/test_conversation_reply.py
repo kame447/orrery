@@ -352,8 +352,9 @@ def pending_batch(cockpit,peer=False):
     return js,wait
 
 
+@pytest.mark.parametrize('returned', [False, True], ids=['notice','back-to-draft-empty'])
 @pytest.mark.parametrize('unknown', [['%902'], ['%901','%902']], ids=['one-unknown', 'both-unknown'])
-def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown):
+def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown,returned):
     js,wait=pending_batch(cockpit)
     for pane in ('%901','%902'):
         wait(f"Boolean(late['{pane}'])")
@@ -361,13 +362,16 @@ def test_late_receipts_leave_only_the_unconfirmed_recipients(cockpit,unknown):
     wait('Boolean(unconfirmedSend)&&!promptBusy')
     names={'%901':'ReviewFixture','%902':'OtherFixture'}
     assert js('promptRecipients.names')==[names[pane] for pane in unknown]
+    if returned:
+        js("promptInput.value='';promptInput.dispatchEvent(new Event('input',{bubbles:true}));promptUnconfirmedAgain.click()")
+        assert js('[promptInput.value,promptUnconfirmed.hidden]') == ['Review this', True]
     for index,pane in enumerate(unknown):
         js(f"late['{pane}']()")
         left=[names[pane] for pane in unknown[index+1:]]
         assert js('promptRecipients.names')==left
         assert js('promptInput.value')==('Review this' if left else '')
-        assert js('promptUnconfirmed.hidden')==(not left)
-        assert [name for name in names.values() if js(f"promptUnconfirmed.title.includes('{name}')")]==left
+        assert js('promptUnconfirmed.hidden')==(returned or not left)
+        assert [name for name in names.values() if js(f"promptUnconfirmed.title.includes('{name}')")]==([] if returned else left)
     assert js("packets.filter(p=>p.type==='submit-prompt').length")==2
 
 
