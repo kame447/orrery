@@ -106,6 +106,14 @@ def main_target(port, peer, repositories):
     if not isinstance(theirs, dict) or any(
             str(theirs.get(key)).lower() != name.lower() for key, name in repositories.items()):
         raise Deferred("main machine uses different repositories")
+    # The scheduler report can outlive a manual restart on the main. Compare
+    # any independently reported running commit, while accepting older peers
+    # that do not supply the optional machine-resources commit metadata.
+    running = payload.get("commits")
+    if isinstance(running, dict) and any(
+            isinstance(sha, str) and COMMIT.fullmatch(sha) and sha != installed[key]
+            for key in installed for sha in (running.get(key),)):
+        raise Deferred("main machine is not ready to be followed")
     return installed
 
 
