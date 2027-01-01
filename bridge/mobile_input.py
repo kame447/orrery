@@ -899,8 +899,8 @@ class InputCoordinator:
                             # Missing focus/footer during a redraw can yield a
                             # generic terminal review. It is still unresolved.
                             if row.get('terminal_mcp') and _mcp_review_pending(question, screen, mcp_cue):
-                                question=dict(state='terminal',kind='mcp',harness='codex',
-                                    title='Codex MCP approval',body='',message='Check the current request in the terminal.')
+                                question=dict(state='terminal',kind='mcp',
+                                    title='Approval needs terminal review',body='',message='Check the current request in the terminal.')
                             if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
                                     and shown and shown['kind']=='question' and not shown.get('half')):
                                 question=dict(shown,half=True)  # Half drawn: keep it once. Sending reads the live screen.
