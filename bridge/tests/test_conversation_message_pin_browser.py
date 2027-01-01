@@ -39,6 +39,36 @@ def test_message_and_file_pins_are_independent(cockpit):
     assert js("files.opened.length") == 1
 
 
+def test_message_pin_retries_a_failed_digest_on_the_same_row(cockpit):
+    js, wait = reader(cockpit)
+    control = '[data-event-id="120"] .conversation-message-pin'
+    js("""(()=>{window.pinRetryControl=document.querySelector('[data-event-id="120"] .conversation-message-pin');
+      window.pinDigestAttempts=0;
+      const original=crypto.subtle.digest,descriptor=Object.getOwnPropertyDescriptor(crypto.subtle,'digest');
+      window.restorePinDigest=()=>descriptor?Object.defineProperty(crypto.subtle,'digest',descriptor):delete crypto.subtle.digest;
+      Object.defineProperty(crypto.subtle,'digest',{configurable:true,value:function(algorithm,bytes){
+        let input;
+        try{input=JSON.parse(new TextDecoder().decode(bytes));}catch(_){}
+        if(input?.[0]===files.scope&&input?.[1]===files.prefix&&input?.[2]==='120'&&++pinDigestAttempts===1)
+          return Promise.reject(new Error('Fixture digest failed'));
+        return original.call(this,algorithm,bytes);
+      }})})()""")
+    try:
+        js.press(control)
+        wait("toastEl.textContent.includes('Could not verify this message.')")
+        assert js("pinDigestAttempts") == 1
+        assert js("!localStorage.getItem('oc-pinned-message:'+files.scope)")
+        assert js("pinRetryControl.isConnected&&pinRetryControl===document.querySelector('[data-event-id=\"120\"] .conversation-message-pin')")
+        pin_message(js, wait)
+        assert js("pinDigestAttempts") == 2
+        assert js("JSON.parse(localStorage.getItem('oc-pinned-message:'+files.scope)).length") == 1
+        js.press(control)
+        wait("!localStorage.getItem('oc-pinned-message:'+files.scope)")
+        assert js("pinDigestAttempts") == 2  # The verified identity is still memoized.
+    finally:
+        js("restorePinDigest()")
+
+
 def test_message_pin_returns_to_an_earlier_user_row_and_rejects_reused_offset(cockpit):
     js, wait = reader(cockpit)
     js("""conversationView.close();
