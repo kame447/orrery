@@ -84,6 +84,26 @@ def test_only_the_same_contents_in_the_same_folder_are_found(pinned):
     assert find(pinned) == dict(state='several', contents=contents)
 
 
+@pytest.mark.parametrize('error', ['preview_changed', 'preview_permission_denied'])
+def test_an_unreadable_candidate_prevents_an_automatic_rename(pinned, monkeypatch, error):
+    pdf, *_, contents = pinned
+    pdf.rename(pdf.with_name('renamed.pdf'))
+    other = pdf.with_name('copy.pdf')
+    other.write_bytes(PDF)
+    real = conversation_preview.pdf_contents
+
+    def unreadable(path):
+        if path == other:
+            raise PreviewUnavailable(error)
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(conversation_preview, 'pdf_contents', unreadable)
+        assert find(pinned) == dict(state='unknown', contents=contents)
+    # Once both identical files can be checked, the result is explicitly ambiguous.
+    assert find(pinned) == dict(state='several', contents=contents)
+
+
 def test_the_contents_are_those_of_the_last_opening(pinned):
     pdf, bound, store, ref, first = pinned
     old = pdf.read_bytes()
