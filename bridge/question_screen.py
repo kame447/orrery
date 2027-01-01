@@ -851,7 +851,7 @@ def parse_numbered_choice(text, harness):
     plain = SGR.sub('', text)
     if any(cue in plain for cue in PANEL_CUES) or KNOWN_MENU.search(plain):
         return None
-    if any(c in plain for c in ('…', '\ufffd', '\x00')):
+    if any(c in plain for c in ('\ufffd', '\x00')):
         return None
     rows = [line.rstrip() for line in plain.splitlines()[-96:]]
     while rows and not rows[-1].strip():
@@ -920,6 +920,14 @@ def parse_numbered_choice(text, harness):
     prompt = rows[prompt_index].strip()
     if len(prompt) > 1000 or any(len(detail) > 300 for detail in details):
         return None
+    # A completed paragraph can end in an ellipsis. Require an explicit
+    # boundary before the question itself, never a gap inside its details.
+    if '…' in plain:
+        if (harness not in ('codex', 'claude') or prompt_index == 0
+                or rows[prompt_index - 1].strip()
+                or '```' in plain or '~~~' in plain
+                or any('…' in row for row in rows[prompt_index:])):
+            return None
     return dict(kind='question', harness=harness, mode='choice', body=prompt,
                 context='\n'.join(details) or None,
                 choices=[dict(id=i + 1, label=label) for i, label in enumerate(labels)],
