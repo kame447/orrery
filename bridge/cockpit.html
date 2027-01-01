@@ -10299,10 +10299,31 @@ function postPeerSession(machine,body){
     if(!response.ok||payload?.ok===false){
       const error=new Error(payload?.error||`HTTP ${response.status}`);
       error.status=response.status;error.code=payload?.error;error.seen=payload?.count_only===true&&payload.seen;error.stopNow=payload?.stop_now;
+      error.sessionFailure=payload?.session_failure;
       throw error;
     }
     return payload;
   });
+}
+function peerExitFailure(error,stage){
+  // Only a normal session result may carry a native refusal. Transport failures
+  // are not refusals, and a failed exit reply cannot be retried automatically.
+  if(error?.status===200)return error;
+  const reasons={
+    not_sent_epoch_changed:'The remote session changed before sending',
+    not_sent_transport:'The remote adapter could not be reached',
+    response_denied:'The remote adapter returned a denial',
+    response_invalid:'The remote adapter reply was invalid',
+    response_epoch_changed:'The remote session changed while waiting for the reply',
+    response_timeout:'The remote adapter reply timed out',
+    outcome_unknown:'The remote reply could not be confirmed',
+  };
+  const code=error?.sessionFailure;
+  const known=error?.status===503 && typeof code==='string' && Object.prototype.hasOwnProperty.call(reasons,code);
+  const relayUnsent=error?.status===502&&error.code==='session_not_sent';
+  const notSent=stage==='view'||relayUnsent||known&&['not_sent_epoch_changed','not_sent_transport'].includes(code);
+  const detail=relayUnsent?'The peer relay could not connect':known?reasons[code]:stage==='view'?'The remote session could not be checked':'The remote reply could not be confirmed';
+  return new Error((notSent?'Exit not sent: ':'Exit not confirmed: ')+detail+'. Check the remote terminal.');
 }
 /* Exiting a peer uses the same scoped, one-use session ticket as the phone:
    view first (can_exit), then exit with that ticket. The relay never receives
@@ -10319,10 +10340,10 @@ async function exitPeerAgent(agent,confirmed){
   checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
-  const session=await acquireRemoteTerminalSession(tab);
+  const session=await acquireRemoteTerminalSession(tab).catch(()=>{throw peerExitFailure(null,'view');});
   if(session.mode!=='mobile_input'||typeof session.epoch!=='string')
     throw new Error('This peer does not expose session controls');
-  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name});
+  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name}).catch(error=>{throw peerExitFailure(error,'view');});
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Exit is unavailable for this agent');
   checkBulkPeer(agent,confirmed);
@@ -10330,7 +10351,7 @@ async function exitPeerAgent(agent,confirmed){
   const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
     ...(after?{after_turn:true}:{}),...(seen&&(seen==='waiting'||after!=='available')?{stop_now:seen}:{})}).catch(error=>{
-      if(!error.stopNow)throw error;
+      if(error.status!==200||!error.stopNow)throw peerExitFailure(error,'exit');
       peerExits.set(tab.key,{booked:after!=='available',seen:error.stopNow,at:Date.now()});
       throw new Error(EXIT_WAITING+'. Exit again to decline it and close');
     });
