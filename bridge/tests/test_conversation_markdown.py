@@ -202,8 +202,10 @@ def test_intelligent_ui_find_reads_literal_source_and_preserves_selection_and_qu
     js("findToggle(false);findToggle(true);findRows.push("+json.dumps(record(2))+");conversationView.refresh()")
     wait("Boolean(document.querySelector('[data-event-id=find-2]'))")
     assert js(count)==0  # No projection even for a newly recorded complete answer during Find.
-    js("(()=>{const range=document.createRange(),selection=getSelection();range.selectNodeContents(findRaw.querySelector('pre'));selection.removeAllRanges();selection.addRange(range);window.chosenRaw=selection.toString();findField.value='';findField.dispatchEvent(new Event('input',{bubbles:true}));})()")
-    assert js("chosenRaw.includes('version')&&getSelection().toString()===chosenRaw&&findRaw==="+row+".querySelector('.conversation-code')")
+    # Set the input's value before creating the document Selection. A focused
+    # input can otherwise collapse it before the Reader sees the input event.
+    js("(()=>{findField.value='';findField.blur();const range=document.createRange(),selection=getSelection();range.selectNodeContents(findRaw.querySelector('pre'));selection.removeAllRanges();selection.addRange(range);window.chosenRaw=selection.toString();window.chosenPre=selection.rangeCount===1&&!selection.isCollapsed&&selection.getRangeAt(0).intersectsNode(findRaw)&&findRaw.isConnected&&!findRaw.hidden;findField.dispatchEvent(new Event('input',{bubbles:true}));})()")
+    assert js("chosenPre&&chosenRaw.includes('version')&&!getSelection().isCollapsed&&getSelection().toString()===chosenRaw&&findRaw==="+row+".querySelector('.conversation-code')")
     assert js(count)==1 and js("Boolean(document.querySelector('[data-event-id=find-2] "+marker+"'))")
     js("getSelection().removeAllRanges();findToggle(false);findToggle(true)")
     assert js(count)==2
