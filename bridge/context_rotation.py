@@ -115,6 +115,18 @@ class Candidate:
         }
 
 
+def _claimed_identities(row):
+    if row.get("running") is not True:
+        return set()
+    claims = set()
+    for source in (row, _record(row.get("context_rotation_evidence"))):
+        instance = _text(source.get("mail_instance_id"))
+        agent_id = source.get("mail_agent_id")
+        if instance and type(agent_id) is int and agent_id > 0:
+            claims.add((instance, agent_id))
+    return claims
+
+
 def _candidate(row, instance, now):
     evidence = _record(row.get("context_rotation_evidence"))
     observation = _record(evidence.get("context"))
@@ -261,13 +273,17 @@ class ContextRotation:
             and row["name"] not in self.uncertain_changes
             if (candidate := _candidate(row, instance, now)) is not None
         ]
+        # A different live row claiming the same owner is ambiguous even when
+        # that row cannot itself qualify for a safe handoff.
+        claimed = Counter(identity for row in rows for identity in _claimed_identities(row))
         identities = Counter(candidate.identity for candidate in eligible)
         self.announced = {identity: announcement for identity, announcement in self.announced.items()
                           if identity in identities or now - announcement[1] < COOLDOWN_SECONDS}
         previous_observations, previous_candidates = self.observations, self.candidates
         self.observations, self.candidates = {}, {}
         for candidate in eligible:
-            if identities[candidate.identity] != 1 or candidate.used < self.cutoff:
+            if (identities[candidate.identity] != 1 or claimed[candidate.identity] != 1
+                    or candidate.used < self.cutoff):
                 continue
             action_at = self.action_at.get(candidate.name)
             if action_at is not None and min(candidate.observed_at, candidate.evidence["checkpoint_at"]) <= action_at:
