@@ -761,3 +761,29 @@ def test_live_send_to_multiple_remote_agents_checks_the_selected_reference_conve
     """)
 
 
+
+
+def test_finish_live_send_owns_draft():
+    js = """
+let toastCalls=0,saveCalls=0,keepCalls=0,toastMsg='',selection=[{name:'Beta'}];
+globalThis.document={getElementById:()=>null};
+globalThis.showToast=m=>{toastCalls++;toastMsg=m};
+globalThis.promptRecipients={set:v=>{selection=v}};
+globalThis.keepAddressees=()=>{keepCalls++};
+globalThis.saveDraft=()=>{saveCalls++};
+globalThis.clearSentDraft=()=>{throw new Error('clearSentDraft called')};
+globalThis.conversationView={refresh(){}};
+""" + functions("finishLiveSend") + """
+for(const ownsDraft of [false,true]){
+  toastCalls=0;saveCalls=0;keepCalls=0;toastMsg='';selection=[{name:'Beta'}];
+  const notice=finishLiveSend({},[],[{ok:false,tab:{key:'Alpha@host-b',agent:{name:'Alpha'}},message:'Refused'}],[],[],false,ownsDraft);
+  const names=selection.map(x=>x.name);
+  const expected=ownsDraft?['Alpha']:['Beta'];
+  if(JSON.stringify(names)!==JSON.stringify(expected))throw new Error('selection '+JSON.stringify(names)+' != '+JSON.stringify(expected)+' ownsDraft='+ownsDraft);
+  if(keepCalls!==(ownsDraft?1:0))throw new Error('keepAddressees '+keepCalls+' ownsDraft='+ownsDraft);
+  if(toastCalls!==1)throw new Error('toast '+toastCalls);
+  if(saveCalls!==1)throw new Error('saveDraft '+saveCalls);
+  if(notice!==null||/unconfirmed/i.test(toastMsg))throw new Error('unconfirmed notice');
+}
+"""
+    run_node(js)
