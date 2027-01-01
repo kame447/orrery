@@ -1552,6 +1552,62 @@ def test_partial_codex_mcp_phone_review_is_visible_and_never_sends(tmp_path, par
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('command,harness,partial,title', [
+    ('codex', 'codex', True, 'Codex MCP approval'),
+    ('codex', 'codex', False, None),
+    ('claude', 'claude', True, 'Approval needs terminal review'),
+    ('claude', 'claude', False, 'Approval needs terminal review'),
+    ('claude', 'codex', True, 'Approval needs terminal review'),
+    ('codex', 'claude', True, 'Approval needs terminal review'),
+])
+def test_mcp_phone_review_label_requires_matching_harness(tmp_path, command, harness, partial, title):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def scenario():
+        bridge = bridge_fixture(tmp_path)
+        screen = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}') if partial else MCP
+        proof = dict(session='FixtureCurie', pane_id='%3', incarnation=bridge._incarnation, height=24)
+        resolver = SimpleNamespace(read=lambda *args: proof)
+        bridge.capture_mobile_preview = lambda *a, **kw: asyncio.sleep(0, SimpleNamespace(lines=screen.splitlines()))
+        bridge.approval_capture_locked = lambda pane, **kw: asyncio.sleep(0, dict(
+            text=screen, command=command, identity=['$2', pane]))
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('display-only approval reached terminal input')
+
+        bridge.send_confirmed_input = bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge, harness_resolver=lambda pane: asyncio.sleep(0, harness))
+        coordinator = mobile.InputCoordinator(resolver, lambda name: asyncio.sleep(0, bridge),
+                                              enabled=True, approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+            preview = await coordinator.request('preview', query)
+            card = preview['approval']
+            prepare = dict(query, revision=preview['target']['revision'], text='Keep my draft')
+            for request in (prepare, dict(prepare, question={'token': 'a' * 32, 'choice': 1})):
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', request)
+            assert not coordinator.intents and 'question' not in preview
+            if title is None:
+                assert card['state'] == 'ready' and card['token'] in approval.tokens
+                assert len(approval.tokens) == 1
+                assert [row['label'] for row in card['choices']] == [
+                    'Allow', 'Allow for this session', 'Always allow', 'Cancel']
+            else:
+                assert card['state'] == 'terminal' and not approval.tokens
+                assert 'token' not in card and 'choices' not in card
+                assert card['title'] == title, 'Codex label mismatch'
+        finally:
+            coordinator.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('scenario', ['first-short', 'short-refresh', 'reader-reopen',
                                       'inspect-in-flight', 'old-intent', 'two-readers', 'lost-inspection'])
 def test_partial_codex_mcp_hold_is_independent_of_phone_tail_and_intent(tmp_path, scenario):
