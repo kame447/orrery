@@ -752,6 +752,31 @@ def test_failed_cockpit_poll_expires_default_account_before_named_account(tour_b
                       'windows': [['stale', None], ['stale', 80]]}
 
 
+def test_failed_cockpit_poll_expires_hidden_group_default_before_reshow(tour_browser):
+    _, evaluate = tour_browser
+    result = evaluate("""(async()=>{
+      while(usageLoading)await new Promise(done=>setTimeout(done,20));
+      const now=Math.floor(Date.now()/1000);
+      const make=(provider,plan_type,remaining_percent,resets_at,status='ok')=>({provider,plan_type,status,observed_at:now-60,windows:[
+        {id:'weekly',label:'7d',remaining_percent,window_seconds:604800,resets_at,value_status:status==='stale'?'previous':'current'}]});
+      usageData={providers:[make('codex','prolite',40,now+600,'stale'),make('codex:lab','plus',80,now+3600)]};
+      usageHidden=new Set(['codex:lab']);
+      const read=()=>{const h=document.querySelector('#usageBtn [data-provider="codex"]:not([hidden])');
+        return [h.querySelector('b').textContent,h.querySelector('.up-prev-label')?.textContent||'',h.classList.contains('up-codex-group')];};
+      const savedFetch=fetch,savedNow=Date.now;fetch=async()=>new Response('',{status:503});
+      try{
+        Date.now=()=>now*1000;
+        await pollUsage(false);const hiddenBefore=read();
+        Date.now=()=>(now+601)*1000;
+        await pollUsage(false);const hiddenAfter=read();
+        usageHidden.delete('codex:lab');renderUsagePill();
+        return {hiddenBefore,hiddenAfter,reshown:read(),windows:usageData.providers.map(p=>[p.status,p.windows[0].remaining_percent])};
+      }finally{fetch=savedFetch;Date.now=savedNow;}
+    })()""")
+    assert result == {'hiddenBefore': ['40%', 'Prev', False], 'hiddenAfter': ['—', '', False],
+                      'reshown': ['—', '', True], 'windows': [['stale', None], ['stale', 80]]}
+
+
 def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
