@@ -142,6 +142,26 @@ def test_sub_ignores_a_main_that_is_stale_or_not_ready(tmp_path, monkeypatch, ch
     assert calls.installs == []
 
 
+@pytest.mark.parametrize("running, deferred", [
+    (None, False),  # Older machine-resources replies have no commits.
+    ({"cockpit": A, "telemetry": B}, False),
+    ({"telemetry": B}, False),  # An older or unknown cockpit is omitted.
+    ({"cockpit": C, "telemetry": B}, True),
+    ({"cockpit": A, "telemetry": D}, True),
+    ({"telemetry": D}, True),  # A partial report can still contradict the target.
+])
+def test_main_report_must_not_disagree_with_running_commits(monkeypatch, running, deferred):
+    payload = {"fleet_sync": main_status()}
+    if running is not None:
+        payload["commits"] = running
+    monkeypatch.setattr(sync, "get_json", lambda *args, **kw: payload)
+    if deferred:
+        with pytest.raises(sync.Deferred, match="main machine is not ready to be followed"):
+            sync.main_target(8791, "lab", REPOSITORIES)
+    else:
+        assert sync.main_target(8791, "lab", REPOSITORIES) == {"cockpit": A, "telemetry": B}
+
+
 @pytest.mark.parametrize("payload, reason", [
     (OSError("offline"), "unavailable"), (ValueError("not json"), "unavailable"),
     ({"ok": False}, "no fresh status"), ([], "no fresh status")])
