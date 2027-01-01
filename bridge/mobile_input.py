@@ -852,6 +852,19 @@ class InputCoordinator:
                                 row['question']=question
                                 value['question']={k:question[k] for k in
                                     ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
+                            elif question.get('state')=='ready' and question.get('kind')=='cancel':
+                                # The existing terminal coordinator can dismiss this menu, but
+                                # cannot answer it. Preserve its token, owner and full capture.
+                                # Send only the single safe action on the existing question wire.
+                                if (question.get('mode')=='choice' and question.get('multiple') is False
+                                        and len(question.get('choices', ()))==1
+                                        and question['choices'][0].get('id')==1
+                                        and question['choices'][0].get('label')=='Cancel (Esc)'):
+                                    action=[dict(id=1,label='Cancel (Esc)')]
+                                    row['question']=dict(question,choices=action,draft_empty=True)
+                                    value['question']=dict(kind='question',token=question['token'],
+                                        harness=question['harness'],mode='choice',multiple=False,draft_empty=True,
+                                        body='Close this terminal menu without choosing an option?',choices=action)
                             elif question.get('kind') in APPROVAL_KINDS and question.get('state') in ('ready','terminal'):
                                 value['approval']=_approval_preview(question,value)
                                 if value['approval']['state']=='ready':
