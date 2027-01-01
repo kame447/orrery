@@ -19,7 +19,8 @@ import time
 import unicodedata
 from urllib.parse import unquote
 
-from question_screen import codex_mcp_review_candidate, dsh_approval_candidate, question_candidate, valid_choice
+from question_screen import (codex_history_above_editor, codex_mcp_review_candidate,
+                             dsh_approval_candidate, question_candidate, valid_choice)
 from terminal_display import clean_terminal_text, mask_terminal_text, terminal_display
 
 CONTRACT='orrery-mobile-pane-v1'
@@ -431,6 +432,22 @@ class PaneResolver:
         yield proof
 
 
+def _mcp_review_pending(question, screen, cue):
+    """Keep an observed review closed to drafts until the live editor returns.
+
+    This only reopens manual prepare. The normal live draft and identity
+    checks still apply. It never establishes consent or retries a message.
+    """
+    if question.get('state') == 'unavailable':
+        return True
+    if question.get('kind'):
+        return False  # A recognized card retains its own validation.
+    if cue or question.get('state') != 'none':
+        return True
+    # A transient blank frame or a focused numbered option is not an editor.
+    return codex_history_above_editor(screen) is None
+
+
 class InputCoordinator:
     """One reader/owner scoped, bounded, memory-only pane/confirmation authority."""
     def __init__(self,resolver,get_bridge,*,enabled=False,clock=time.monotonic,image_workspace=None,
@@ -724,9 +741,14 @@ class InputCoordinator:
                 if previous:
                     self.choices[choice]['expires']=self.clock()+30
                 else:
+                    # A new reader may open during a partial redraw, when a
+                    # second capture no longer shows the complete menu cue.
+                    held=any(other.get('terminal_mcp') and other['bridge'] is bridge
+                             and other['incarnation']==bridge._incarnation and other['pane_id']==pane_id
+                             for other in self.choices.values())
                     self.choices[choice]=dict(scope=scope,name=name,bridge=bridge,pane_id=pane_id,
                         height=info.height,incarnation=bridge._incarnation,expires=self.clock()+30,
-                        target=target,proof=None,
+                        target=target,proof=None,terminal_mcp=held,
                         ref=dict(ref) if ref is not None else None)
                 targets.append(target)
             if strict_legacy and len(targets)!=1:
@@ -859,8 +881,9 @@ class InputCoordinator:
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
                         terminal_mcp=False
-                        mcp_cue = self.approval_for and codex_mcp_review_candidate(
-                            '\n'.join(result.lines[-min(96,proof['height']):])[-65536:])
+                        screen = ('\n'.join(result.lines[-min(96,proof['height']):])[-65536:]
+                                  if self.approval_for else '')
+                        mcp_cue = self.approval_for and codex_mcp_review_candidate(screen)
                         if mcp_cue:
                             self._hold_mcp_input(row)
                         if self.approval_for and (row.get('terminal_mcp') or question_candidate(text) or dsh_approval_candidate(text)):
@@ -873,8 +896,9 @@ class InputCoordinator:
                                 refreshed.set()
                             if question.get('kind')=='mcp' and not mcp_cue:
                                 self._hold_mcp_input(row)
-                            if row.get('terminal_mcp') and (question.get('state')=='unavailable' or
-                                    mcp_cue and not question.get('kind')):
+                            # Missing focus/footer during a redraw can yield a
+                            # generic terminal review. It is still unresolved.
+                            if row.get('terminal_mcp') and _mcp_review_pending(question, screen, mcp_cue):
                                 question=dict(state='terminal',kind='mcp',harness='codex',
                                     title='Codex MCP approval',body='',message='Check the current request in the terminal.')
                             if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
@@ -904,6 +928,7 @@ class InputCoordinator:
                         value['text']=text
                         encode_json(value)
                         row['terminal_mcp']=terminal_mcp
+                        row['live_preview']=True
                         row['proof']=proof;row['expires']=self.clock()+30
                         return value
 
@@ -988,6 +1013,10 @@ class InputCoordinator:
                 finally:self.previews.discard(preview_key)
             validate_text(payload['text'], allow_newline=not steer and (
                 'question' not in payload or (row.get('question') or {}).get('harness') == 'claude'))
+            # A history page verifies the target for reading. It has never
+            # inspected the live prompt, so cannot open the ordinary composer.
+            if self.approval_for and not row.get('live_preview'):
+                raise InputRefused('input_target_changed')
             answer=None
             # Display-only partial MCP reviews cannot authorize a normal send
             # or an approval choice. A fresh tail preview may clear this hold.

@@ -1706,6 +1706,131 @@ def test_partial_codex_mcp_hold_is_independent_of_phone_tail_and_intent(tmp_path
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
+                                 'missing-footer', 'new-reader-redraw', 'empty-redraw',
+                                 'history-during-redraw'])
+def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
+    """Synthetic per-pane capture; no real terminal input or approval."""
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator, codex_mcp_review_candidate
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        bridge.panes['%4'] = PaneInfo('%4', '@1', '$2', '0', '1', 80, 24,
+                                    False, 'Split', 'fixture')
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        redraw = 'Would you like to run'
+        assert codex_mcp_review_candidate(partial)
+        assert not codex_mcp_review_candidate(redraw)
+        screens = {'%3': partial, '%4': '› '}
+        routes = []
+        snapshots = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return dict(session='FixtureCurie', pane_id=p,
+                            incarnation=b._incarnation, height=24)
+
+        async def capture(pane, *args, **kwargs):
+            return SimpleNamespace(lines=screens[pane].splitlines()[-kwargs['max_lines']:])
+
+        async def snapshot(pane, **kwargs):
+            snapshots.append(pane)
+            # A history page can omit the current native request entirely.
+            return SimpleNamespace(lines=['older fixture text', '› old draft'], clipped=False)
+
+        async def capture_approval(pane, **kwargs):
+            return dict(text=screens[pane], command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def wrong_route(*args, **kwargs):
+            routes.append((args, kwargs))
+            pytest.fail('prepare/cancel must not send or approve')
+
+        bridge.capture_mobile_preview = capture
+        bridge.capture_mobile_snapshot = snapshot
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = wrong_route
+        bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge)
+        actual_inspect = approval.inspect
+
+        async def inspect(pane, owner):
+            if pane == '%3' and screens[pane] == redraw:
+                # Model the legitimate generic terminal response explicitly,
+                # independent of which parser recognized the partial redraw.
+                return dict(state='terminal', message='Approval needs terminal review')
+            return await actual_inspect(pane, owner)
+
+        approval.inspect = inspect
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
+                                              approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+
+            async def query_for(reader, pane_label):
+                targets = (await coordinator.request('targets', dict(reader, name='FixtureCurie')))['targets']
+                selected = next(t for t in targets if t['pane_label'].endswith(pane_label))
+                return dict(reader, choice=selected['choice'])
+
+            def prepare(query, preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            async def blocked(query, preview):
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, preview))
+                assert not coordinator.intents and not approval.tokens and not routes
+
+            async def normal(query):
+                preview = await coordinator.request('preview', query)
+                assert 'approval' not in preview and 'question' not in preview
+                intent = await coordinator.request('prepare', prepare(query, preview))
+                assert intent['state'] == 'prepared' and not routes
+                await coordinator.request('cancel', dict(scope, reader_epoch=query['reader_epoch'],
+                                                          intent=intent['intent']))
+
+            query = await query_for(scope, 'pane 0')
+            if case != 'first-history':
+                initial = await coordinator.request('preview', query)
+                assert initial['approval']['state'] == 'terminal'
+                assert 'token' not in initial['approval']
+                await blocked(query, initial)
+            if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
+                        'history-during-redraw'):
+                if case == 'new-reader-redraw':
+                    query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
+                screens['%3'] = {'kindless-redraw': redraw, 'empty-redraw': '',
+                                 'history-during-redraw': '› Old prompt\nField 1/1'}.get(
+                    case, partial.rsplit('\n', 1)[0])
+                ambiguous = await coordinator.request('preview', query)
+                await blocked(query, ambiguous)
+                assert ambiguous['approval']['state'] == 'terminal'
+                assert 'token' not in ambiguous['approval'] and 'choices' not in ambiguous['approval']
+            else:
+                reader = dict(scope, reader_epoch='c' * 32)
+                query = await query_for(reader, 'pane 0')
+                history = await coordinator.request('preview', dict(query, offset=0, lines=2))
+                assert snapshots == ['%3'] and 'older fixture text' in history['text']
+                assert 'snapshot' in history
+                await blocked(query, history)
+            # A separate pane is a positive control even while %3 is held.
+            await normal(await query_for(scope, 'pane 1'))
+            screens['%3'] = {'missing-footer': '› \n? for shortcuts',
+                             'history-during-redraw': '› \ngpt-5.4 high · 84% context left'
+                             }.get(case, '› ')
+            await normal(query)
+            assert not routes and not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('composer_index,clipped', [(0, False), (1, False), (1, True)],
                          ids=['expand-button', 'no-expand-button', 'clipped-bottom'])
 def test_dsh_phone_preview_clears_after_native_approval_closes(tmp_path, composer_index, clipped):

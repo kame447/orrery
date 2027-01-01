@@ -13,7 +13,8 @@ from pathlib import Path
 from pane_submission import HERMES_TOOL_PROGRESS, SHELLS, _row_width
 from question_screen import (AGY_APPROVAL_CONTROLS, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, NUMBERED_HINT, NUMBERED_ROW,
                              RULE, SGR, agy_approval_candidate, agy_status, ask_user_frame_candidate,
-                             claude_written_answer, codex_mcp_review_candidate, command_matches,
+                             claude_written_answer, codex_history_above_editor,
+                             codex_mcp_review_candidate, command_matches,
                              dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
                              join_wrapped_hint, panel_candidate,
                              parse_agy_limit, parse_ask_user_question, parse_cancel_only,
@@ -936,6 +937,14 @@ class ApprovalCoordinator:
                                 body='', choices=[], message='Approval needs terminal review')
             candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', text)
             candidate = candidate or question_candidate(text)
+            # A complete MCP footer immediately followed by the native
+            # composer belongs to the previous screen. Inspect this under
+            # the pane lock, never from the phone's requested history.
+            if (candidate and (snapshot.get('harness') or snapshot['command']) == 'codex'
+                    and command_matches(snapshot['command'], 'codex')):
+                history = codex_history_above_editor(text)
+                if history is not None and codex_mcp_review_candidate(history):
+                    candidate = False
             if candidate:
                 # A half-drawn screen neither closes nor replaces the question.
                 # Its token stays; every answer reads the live screen again.

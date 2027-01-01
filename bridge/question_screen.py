@@ -1243,6 +1243,23 @@ def startup_question(text, harness):
                 draft='', control=rows[-1], _submit=True)
 
 
+def codex_history_above_editor(text):
+    """Return history above a visible Codex editor, or None during a redraw.
+
+    This is for display and manual input preparation only. It cannot identify
+    an approval, establish its outcome, or authorize terminal input.
+    """
+    rows = [row.strip() for row in SGR.sub('', text).splitlines()[-96:] if row.strip()]
+    if rows and (rows[-1].startswith(('? for shortcuts', '← for agents', 'tab to queue message'))
+                 or re.fullmatch(r'(?:gpt-[\w.-]+ +(?:default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)|'
+                                 r'Context (?:100|[1-9]?\d)% (?:left|used)|(?:100|[1-9]?\d)% context left)'
+                                 r'(?:\s+·\s+.*)?', rows[-1], re.I)):
+        rows.pop()
+    if not rows or not re.fullmatch(r'[›»](?: +(?! *[1-9]\.).*)?', rows[-1]):
+        return None
+    return '\n'.join(rows[:-1])
+
+
 def codex_mcp_review_candidate(text):
     """A bounded current MCP menu cue, never proof to authorize a key."""
     if not isinstance(text, str) or len(text) > 65536:
