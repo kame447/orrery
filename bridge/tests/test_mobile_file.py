@@ -77,6 +77,45 @@ def test_parallel_uploads_share_the_folder_cap(tmp_path, monkeypatch):
     assert len(retained) == 3 and len(existing & retained) == 1
 
 
+def test_upload_keeps_new_file_when_existing_files_share_mtime(tmp_path, monkeypatch):
+    import os
+    import time
+
+    import mobile_attachment_store
+
+    monkeypatch.setattr(mobile_attachment_store, 'MAX_STORED_ATTACHMENTS', 3)
+    old_names = iter(('c' * 32, 'a' * 32, 'b' * 32))
+    monkeypatch.setattr(mobile_attachment_store.secrets, 'token_hex', lambda _: next(old_names))
+    existing = {}
+    for value in (b'old-c', b'old-a', b'old-b'):
+        path = Path(save_file(tmp_path, document('txt', value), label=value.decode() + '.txt'))
+        existing[path] = value
+
+    # A whole second avoids precision differences. Future-dated old files
+    # also prove retention does not depend on the new file sorting last.
+    tied_ns = (int(time.time()) + 3600) * 1_000_000_000
+    for path in existing:
+        os.utime(path, ns=(tied_ns, tied_ns))
+    assert {path.stat().st_mtime_ns for path in existing} == {tied_ns}
+
+    monkeypatch.setattr(mobile_attachment_store.secrets, 'token_hex', lambda _: '0' * 32)
+    new = Path(save_file(tmp_path, document('txt', b'new'), label='new.txt'))
+    removed = min(existing, key=lambda path: path.name)
+    assert removed.name == 'a' * 32 + '.txt'
+    assert new.name < removed.name and new.stat().st_mtime_ns <= tied_ns
+    kept = {new} | (set(existing) - {removed})
+    assert set(new.parent.glob('*.txt')) == kept
+    assert set(new.parent.glob('*.txt.label')) == {path.with_name(path.name + '.label') for path in kept}
+    assert not removed.exists()
+    assert not removed.with_name(removed.name + '.label').exists()
+    assert new.read_bytes() == b'new'
+    assert new.with_name(new.name + '.label').read_text() == 'new.txt'
+    for path, value in existing.items():
+        if path != removed:
+            assert path.read_bytes() == value
+            assert path.with_name(path.name + '.label').read_text() == value.decode() + '.txt'
+
+
 def test_failed_upload_keeps_the_existing_file_at_capacity(tmp_path, monkeypatch):
     import mobile_attachment_store
 
