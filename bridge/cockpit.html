@@ -18451,6 +18451,26 @@ const COMPOSER_ACK_GRACE=60000;
    editor. The text stays (nothing is lost), but it says so, and the identical
    text cannot leave a second time without an explicit decision. */
 let unconfirmedSend=null,returnedSend=null,promptSendGeneration=0;
+// Keep unresolved send evidence for this cockpit page, including a Reader
+// which was closed or replaced. Never evict a competing unknown to make a match.
+const historyAttempts=new Map();
+let historyAttemptsOverflow=false;
+function rememberHistoryAttempt(attemptId,name,text,eligible,localCodex){
+  if(!localCodex)return;
+  const old=historyAttempts.get(attemptId);
+  if(old){old.eligible=old.eligible&&eligible;return;}
+  if(typeof text!=='string'||text.length>65536||historyAttempts.size>=16){historyAttemptsOverflow=true;return;}
+  historyAttempts.set(attemptId,{name,text,eligible});
+}
+function ownHistoryAttempt(attemptId,name,text){
+  if(historyAttemptsOverflow)return false;
+  const normalize=value=>value.replace(/\s+/gu,' ').trim();
+  const possible=[...historyAttempts].filter(([,item])=>item.name===name&&
+    (!item.eligible||normalize(item.text)===normalize(text)));
+  if(possible.length!==1||possible[0][0]!==attemptId||!possible[0][1].eligible)return false;
+  historyAttempts.delete(attemptId);
+  return true;
+}
 function invalidateReturnedSend(){
   if(returnedSend){returnedSend=null;promptSendGeneration++;}
 }
@@ -18504,6 +18524,14 @@ function hideUnconfirmedSend(){
 }
 document.addEventListener('oc:prompt-recorded',({detail})=>{
   const pending=unconfirmedSend;
+  if(!pending){
+    const returned=returnedSend;
+    if(!currentReturnedSend(returned)||!returned.receipt?.matchesReturned?.(detail))return;
+    if(returned.held)clearHeldPrompt(returned.held,true);
+    else if(returned.returnedOwnsDraft)clearDeliveredDraft(detail.name,returned.text,returned.returnedOwnsDraft);
+    if(returnedSend===returned)returnedSend=null;
+    return;
+  }
   if(!pending?.receipt?.matches(detail))return;
   if(pending.held)clearHeldPrompt(pending.held,true);
   else if(pending.imageText){
@@ -18684,7 +18712,7 @@ function hideRefusalNotice(){
   if(promptRefusal.hidden)return;
   promptRefusal.hidden=true;promptRefusal.title='';promptRefusal.removeAttribute('aria-label');
 }
-function requestComposerInput(target,message,onLate=null){
+function requestComposerInput(target,message,onLate=null,onDispatched=null){
   return new Promise(resolve=>{
     const isPrompt=message.type==='steer-prompt'||message.type==='submit-prompt'&&message.mode!=='queue-status';
     const id=Date.now()+':'+(++promptAckSequence);
@@ -18722,7 +18750,7 @@ function requestComposerInput(target,message,onLate=null){
       if(isPrompt)logUnroutedPrompt(target.session,'dispatch-failed');
       done(status);
     };
-    try{if(!send(payload))dispatchFailed('refused');}
+    try{if(!send(payload))dispatchFailed('refused');else{try{onDispatched?.();}catch(_){}}}
     catch(_){dispatchFailed('unknown');}
   });
 }
@@ -18821,6 +18849,7 @@ async function recoverComposerTarget(record,previous,connection,stillValid){
 function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=false,readReply=null){
   const submittedAt=Date.now();
   const attemptId=submittedAt+':attempt:'+(++promptAttemptSequence);
+  const localCodex=Boolean(target.pane&&targetProgram(target.session)==='codex');
   const notify=(type,detail={})=>document.dispatchEvent(new CustomEvent(type,{detail:{attemptId,name:target.session,...detail}}));
   const {top,right,width}=promptInput.getBoundingClientRect();
   const bar=singleDraft?promptInput.closest('.promptbar'):null;
@@ -18829,15 +18858,21 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
   const release=()=>bar?.classList.remove('reader-send-pending');
   const onPresented=bar?()=>bar.classList.add('reader-send-pending'):null;
   const read=readReply?.(text);
-  notify('oc:prompt-sending',{paneId:target.paneId,text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width},onPresented});
+  const onHistorySettled=()=>{if(historyAttempts.get(attemptId)?.eligible===false)historyAttempts.delete(attemptId);};
+  notify('oc:prompt-sending',{paneId:target.paneId,text,displayText,attachments,startedAt:submittedAt,origin:{top,right,width},onPresented,onHistorySettled});
   return {
     sameTarget:record=>{
       const current=record.singlePane?captureComposerTarget():namedComposerTarget(record.name);
       return sameSteerTarget(target,current)&&target.tmuxSessionId===current.tmuxSessionId&&target.tmuxSessionCreated===current.tmuxSessionCreated&&sameRecipient(record,current);
     },
     matches:record=>record.name===target.session&&record.at>submittedAt&&record.text===text,
-    cancel:()=>{release();read?.(false);notify('oc:prompt-send-cancelled');},
+    matchesReturned:record=>record.attemptId===attemptId&&record.name===target.session&&record.at>submittedAt&&record.text===text&&ownHistoryAttempt(attemptId,target.session,text),
+    cancel:(uncertain=false,plainHistory=false)=>{
+      if(uncertain)rememberHistoryAttempt(attemptId,target.session,text,plainHistory,localCodex);
+      release();read?.(false);notify('oc:prompt-send-cancelled',{uncertain,plainHistory});
+    },
     publish:(count,queueAction=null,queueHint=false)=>{
+      rememberHistoryAttempt(attemptId,target.session,text,false,localCodex);
       release();read?.(true);
       document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'talk',name:target.session}}));
       notify('oc:prompt-submitted',{text,displayText,submittedAt,id:submittedAt+':'+(++promptSubmissionSequence),broadcastCount:count,queueAction,queueHint});
@@ -18962,7 +18997,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     }
     for(const record of records){
       let status='refused',reason=null,detail=null,receipt=null,problem='',originalPath=false,queueAction=null;
-      let fallback=null,queueHint=false;
+      let fallback=null,queueHint=false,plainHistoryAttempt=false;
       try{
         let target=await resolveComposerTarget(record,connection);
         const sameTarget=()=>(options.sticker||!globalThis.promptCovered?.())&&socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target);
@@ -19235,7 +19270,12 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(nativeQueueText(text))message.mode='queue';
           else queueHint=!entries.length&&!text.startsWith('/');
         }
-        let reply=await requestComposerInput(target,message,onLate);
+        const plainHistory=Boolean(records.length===1&&(manageDraft||options.pendingPrompt)&&record.vocabulary.program==='codex'&&
+          !options.sticker&&!options.pinReader&&!options.voice&&!options.converse&&!steerTarget&&!documentQuote&&!documentNotes&&
+          !textOnly&&!pdfRegionPreflight&&!imageRegionPreflight&&!deliveryReader?.hasReference&&!deliveryReader?.hasNoteAttachments&&
+          !entries.length&&!allPaths.length&&!cropPreviews.length&&!inkTicket&&message.type==='submit-prompt'&&
+          message.mode===undefined&&!queueHint&&currentAgentNamed(target.session)?.act_state!=='work'&&text===draft&&text===record.draft&&display===text);
+        let reply=await requestComposerInput(target,message,onLate,()=>{plainHistoryAttempt=plainHistory;});
         // Only this refusal is issued before the paste. A state change can
         // also be reported after a paste, even after clearing the draft.
         if(steerTarget&&reply.status==='refused'&&reply.reason==='steer-unavailable'&&reply.detail&&
@@ -19245,13 +19285,14 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           fallback=reply.detail!=='turn-ended';
           message.type='submit-prompt';
           if(fallback&&native)message.mode='queue';
+          plainHistoryAttempt=false;
           reply=await requestComposerInput(target,message,onLate);
         }
         if(!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
           const recovered=await recoverComposerTarget(record,target,connection,stillValid);
           if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
             target=recovered;
-            if(valid())reply=await requestComposerInput(target,message,onLate);
+            if(valid()){plainHistoryAttempt=false;reply=await requestComposerInput(target,message,onLate);}
           }
         }
         status=reply.status;reason=reply.reason;detail=reply.detail;
@@ -19279,7 +19320,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           problem='Could not prepare the prompt';
         }
       }finally{
-        if(status!=='accepted')receipt?.cancel();
+        if(status!=='accepted')receipt?.cancel(status==='unknown',plainHistoryAttempt);
         results.push({...record,status,reason,detail,steer:Boolean(steerTarget)&&fallback===null,receipt,problem,originalPath,queueAction,fallback,queueHint});
         releaseComposerTarget(record.name,connection);
       }
