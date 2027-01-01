@@ -362,7 +362,7 @@ def test_one_record_never_stands_for_two_sends_of_the_same_text(cockpit):
     wait("shown('The same text').join()==='2,0'")
 
 
-@pytest.mark.parametrize('case', ['same-record', 'opaque-cursor', 'other-record', 'changed-context', 'duplicate-send'])
+@pytest.mark.parametrize('case', ['same-record', 'opaque-cursor', 'other-record', 'changed-context', 'duplicate-send', 'closed-prior'])
 def test_back_to_draft_history_requires_its_own_append_record(cockpit, tmp_path, case):
     from test_conversation_history import history
 
@@ -408,13 +408,14 @@ def test_back_to_draft_history_requires_its_own_append_record(cockpit, tmp_path,
           return sourceTimeout(callback,delay,...args);
         };
         window.send=p=>{packets.push(p);return true;};
-        conversationView.open();
     """)
-    wait("""reader.isConnected&&!reader.hidden&&reader===document.querySelector('.conversation-panel:not([hidden])')
-         &&reader.querySelector('[data-event-id="0"]')!==null""")
+    if case != 'closed-prior':
+        js('conversationView.open()')
+        wait("""reader.isConnected&&!reader.hidden&&reader===document.querySelector('.conversation-panel:not([hidden])')
+             &&reader.querySelector('[data-event-id="0"]')!==null""")
 
     # No terminal ACK is generated: expire only the existing submit timer.
-    attempts = 2 if case == 'duplicate-send' else 1
+    attempts = 2 if case in ('duplicate-send', 'closed-prior') else 1
     for n in range(attempts):
         js("clock+=1000;promptInput.value=sentText;promptInput.dispatchEvent(new Event('input'));void sendPrompt()")
         wait(f"attemptIds.length==={n+1}&&promptBusy&&returnHistoryTimeouts.length===1&&"
@@ -426,6 +427,13 @@ def test_back_to_draft_history_requires_its_own_append_record(cockpit, tmp_path,
         js('promptUnconfirmedAgain.click()')
         assert js("promptUnconfirmed.hidden&&promptInput.value===sentText&&returnedSend?.returnedOwnsDraft?.()===true")
         assert js("packets.filter(p=>p.type==='submit-prompt').length") == n+1
+        if case == 'closed-prior' and n == 0:
+            # The cockpit must keep this unresolved attempt even if the Reader
+            # did not observe it. Opening the Reader cannot make the second
+            # identical send the only possible cause of a later record.
+            js('conversationView.open()')
+            wait("""reader.isConnected&&!reader.hidden&&reader===document.querySelector('.conversation-panel:not([hidden])')
+                 &&reader.querySelector('[data-event-id="0"]')!==null""")
 
     if case == 'changed-context':
         # The same visible agent/pane now refers to a different binding.
@@ -456,6 +464,9 @@ def test_back_to_draft_history_requires_its_own_append_record(cockpit, tmp_path,
     if case == 'same-record':
         assert js('recordedAttempts[0]===attemptIds[0]')
         assert js("promptInput.value===''&&promptUnconfirmed.hidden")
+    elif case == 'closed-prior':
+        assert js('recordedAttempts[0]===attemptIds[1]')
+        assert js('promptInput.value===sentText&&promptUnconfirmed.hidden')
     else:
         assert js('recordedAttempts[0]===null')
         assert js('promptInput.value===sentText&&promptUnconfirmed.hidden')

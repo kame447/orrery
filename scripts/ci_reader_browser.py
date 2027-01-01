@@ -67,6 +67,7 @@ TEST_IDS = (
     "tests/test_conversation_submissions.py::test_back_to_draft_history_requires_its_own_append_record[other-record]",
     "tests/test_conversation_submissions.py::test_back_to_draft_history_requires_its_own_append_record[changed-context]",
     "tests/test_conversation_submissions.py::test_back_to_draft_history_requires_its_own_append_record[duplicate-send]",
+    "tests/test_conversation_submissions.py::test_back_to_draft_history_requires_its_own_append_record[closed-prior]",
     "tests/test_mail_delivery_path_browser.py::test_direct_mail_uses_the_drawn_path_instead_of_the_parent_links",
     "tests/test_mail_delivery_path_browser.py::test_mail_follows_the_same_lineage_curve_in_both_surfaces[False]",
     "tests/test_mail_delivery_path_browser.py::test_mail_follows_the_same_lineage_curve_in_both_surfaces[True]",

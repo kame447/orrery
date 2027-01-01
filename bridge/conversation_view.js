@@ -1617,8 +1617,20 @@ function placeCrops(box,tiles){
             }
           }
           const consumed=new Set(matched);
-          for(const item of consumed)if(item.raw!==event.text||
-            [...uncertainHistory.values()].some(other=>other.name===agent&&other.raw===event.text))retainHistory(item);
+          for(const item of consumed){
+            const competed=[...uncertainHistory.values()].some(other=>other.name===agent&&other.raw===event.text);
+            if(item.raw!==event.text||competed)retainHistory(item);
+            // A visible accepted receipt may be settled only by an exact
+            // local Codex append. This cannot create a new history witness.
+            const base=historyCursor(item.witnessBase),at=historyCursor(event.cursor_before),end=historyCursor(event.cursor_after);
+            if(consumed.size===1&&!competed&&item.raw===event.text&&item.scope===contextKey&&
+               item.witnessGeneration===generation&&base&&at&&end&&base.file===at.file&&at.file===end.file&&
+               base.offset<=at.offset&&at.offset<end.offset&&providerLabel==='Codex'&&event.role==='user'&&
+               event.kind==='text'&&event.truncated===false&&!event.input_part&&!event.queued_notice&&
+               !Object.keys(event).some(key=>key.startsWith('queue_'))&&Date.parse(event.ts)>item.at){
+              try{item.onHistorySettled?.();}catch(_){}
+            }
+          }
           submissions=submissions.filter(item=>!consumed.has(item));matchedSubmissions.add(key);
         }else if(eligible.length&&event.kind==='text'&&!event.input_part){
           // A new user record exists, but we cannot assert which send it is.
@@ -3397,7 +3409,7 @@ function placeCrops(box,tiles){
       const matchable=detail.text.length<=65536,current=detail.paneId&&getContext();
       sending.set(detail.attemptId,{id:detail.attemptId,attemptId:detail.attemptId,name:agent,sending:true,
         order:++sendOrder,scope:current&&detail.paneId===current.terminalPaneId?fingerprint(current):null,
-        witnessBase:historyWitnessBase(),witnessGeneration:generation,
+        witnessBase:historyWitnessBase(),witnessGeneration:generation,onHistorySettled:detail.onHistorySettled,
         raw:matchable?detail.text:null,matchable,known:new Set(observedIds),nextRead:readSequence+1,
         at:Number.isFinite(detail.startedAt)?detail.startedAt:Date.now(),
         origin:detail.origin,attachments:detail.attachments,...submissionPreview(detail)});
@@ -3426,7 +3438,8 @@ function placeCrops(box,tiles){
         submissions.push({id:detail.id,attemptId:pending?attempt:null,name:agent,at:Number.isFinite(detail.submittedAt)?detail.submittedAt:Date.now(),
           text:text.slice(0,65536),raw:detail.text.length<=65536?detail.text:null,
           length:text.length,matchable:text.length<=65536,attachments:pending?.attachments,...presentation,
-          order:pending?.order,scope:pending?.scope,
+          order:pending?.order,scope:pending?.scope,witnessBase:pending?.witnessBase,
+          witnessGeneration:pending?.witnessGeneration,onHistorySettled:pending?.onHistorySettled,
           known:pending?pending.known:new Set(observedIds),uncertain:new Set(),
           nextRead:pending?pending.nextRead:readSequence+1,queuedAt:pending?.queuedAt,withdrawn:pending?.withdrawn,
           broadcastCount:detail.broadcastCount,queueAction:detail.queueAction,queueHint:detail.queueHint,overtaken:pending?.overtaken});
