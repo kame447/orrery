@@ -36,6 +36,101 @@ def test_assistant_document_marks_and_code_copy(cockpit, provider):
     wait("copied==='plain\\n'")
 
 
+def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
+    js, wait, client = prepare(cockpit, SAMPLE)
+    got = js(r"""(()=>{
+      const md=OrreryConversationMarkdown,prior=window.OrreryConversationIntelligentUI;
+      const had=Object.hasOwn(window,'OrreryConversationIntelligentUI');
+      let parsed=[];
+      const api={
+        parse(source){parsed.push(source);if(source.startsWith('invalid'))return null;
+          if(source==='parse-error')throw Error('synthetic');return {source};},
+        render(spec,doc){
+          if(spec.source==='render-error')throw Error('synthetic');
+          const section=doc.createElement('section');section.textContent=spec.source;
+          if(spec.source!=='unmarked')section.setAttribute('data-orrery-intelligent-ui','');
+          if(spec.source==='attached')doc.createElement('div').append(section);
+          return section;
+        }
+      };
+      const fence=source=>'\x60\x60\x60orrery-ui\n'+source+'\n\x60\x60\x60';
+      const render=(source,opts={})=>{
+        parsed=[];
+        const host=document.createElement('div');
+        md.renderDocument(source,host,{codeControls:true,...opts});
+        return {widgets:host.querySelectorAll('[data-orrery-intelligent-ui]').length,
+          code:[...host.querySelectorAll('pre code')].map(el=>el.textContent),
+          parsed:[...parsed],heading:host.querySelector('h1')?.textContent||'',
+          strong:host.querySelector('strong')?.textContent||''};
+      };
+      const summary=x=>({widgets:x.widgets,code:x.code.length,
+        parseBytes:x.parsed.map(s=>new TextEncoder().encode(s).length)});
+      try{
+        window.OrreryConversationIntelligentUI=api;
+        const mix='# Before\n\n'+fence('valid')+'\n\n\x60\x60\x60sh\nprintf ok\n\x60\x60\x60\n\n**After**';
+        const off=render(mix),on=render(mix,{intelligentUI:true});
+        const blocked=[
+          render(mix,{intelligentUI:'true'}),
+          render('\x60\x60\x60orrery-ui\nopen',{intelligentUI:true}),
+          render('\x60\x60\x60orrery-ui extra\nvalid\n\x60\x60\x60',{intelligentUI:true}),
+          render(fence('quoted').split('\n').map(line=>'> '+line).join('\n'),{intelligentUI:true}),
+          render(fence('doc'),{intelligentUI:true,obsidian:true})
+        ];
+        const bad=render(['invalid','parse-error','render-error','unmarked'].map(fence).join('\n\n'),
+          {intelligentUI:true});
+        const attached=render(fence('attached'),{intelligentUI:true});
+        const cap=summary(render(['invalid','one','two','three','four'].map(fence).join('\n\n'),{intelligentUI:true}));
+        const utf8=summary(render(['あ'.repeat(5000),'界'.repeat(5000),'あ'.repeat(1000),'tiny'].map(fence).join('\n\n'),
+          {intelligentUI:true}));
+        const literalPayload='invalid\nhttps://example.invalid/raw\n/tmp/orrery-note.txt\n<img src=x onerror=alert(1)>';
+        const probeLiteral=(source,opts,expected)=>{
+          const host=document.createElement('div');md.renderDocument(source,host,{codeControls:true,...opts});
+          const code=host.querySelector('pre code'),button=host.querySelector('.conversation-code-copy');
+          let copied=null;
+          const descriptor=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+          Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{copied=text}}});
+          try{button?.click();}finally{
+            if(descriptor)Object.defineProperty(navigator,'clipboard',descriptor);
+            else delete navigator.clipboard;
+          }
+          return {exact:code?.textContent===expected,copyExact:copied===expected,
+            links:host.querySelectorAll('pre a').length,paths:host.querySelectorAll('pre [data-path-candidate]').length};
+        };
+        const raw=fence(literalPayload),closedText=literalPayload+'\n';
+        const literalResults=[
+          probeLiteral(raw,{},closedText),
+          probeLiteral(raw,{intelligentUI:true},closedText),
+          probeLiteral('\x60\x60\x60orrery-ui\n'+literalPayload,{intelligentUI:true},literalPayload),
+          probeLiteral(['one','two','three','four',literalPayload].map(fence).join('\n\n'),{intelligentUI:true},closedText)
+        ];
+        const ordinaryLinks=probeLiteral(raw.replace('orrery-ui','sh'),{intelligentUI:true},closedText);
+        window.OrreryConversationIntelligentUI=null;
+        const missing=render(mix,{intelligentUI:true});
+        return {off,on,blocked,bad,attached,cap,utf8,missing,literalResults,ordinaryLinks};
+      }finally{
+        if(had)window.OrreryConversationIntelligentUI=prior;
+        else delete window.OrreryConversationIntelligentUI;
+      }
+    })()""")
+    ordinary = dict(widgets=0, code=['valid\n', 'printf ok\n'], parsed=[],
+                    heading='Before', strong='After')
+    assert got['off'] == got['missing'] == ordinary
+    assert got['on'] == dict(widgets=1, code=['printf ok\n'], parsed=['valid'],
+                             heading='Before', strong='After')
+    assert all(x['widgets'] == 0 and x['parsed'] == [] for x in got['blocked'])
+    assert got['bad']['widgets'] == 0
+    assert got['bad']['parsed'] == ['invalid', 'parse-error', 'render-error', 'unmarked']
+    assert got['bad']['code'] == ['invalid\n', 'parse-error\n', 'render-error\n', 'unmarked\n']
+    assert got['attached']['widgets'] == 0 and got['attached']['code'] == ['attached\n']
+    assert got['attached']['parsed'] == ['attached']
+    # The fifth attempt is outside the shared per-document cap, even after invalid input.
+    assert got['cap'] == dict(widgets=3, code=2, parseBytes=[7, 3, 3, 5])
+    assert got['utf8'] == dict(widgets=2, code=2, parseBytes=[15000, 15000])
+    assert got['literalResults'] == [dict(exact=True, copyExact=True, links=0, paths=0)] * 4
+    assert got['ordinaryLinks']['exact'] and got['ordinaryLinks']['copyExact']
+    assert got['ordinaryLinks']['links'] > 0 and got['ordinaryLinks']['paths'] > 0
+
+
 def user_message(cockpit, text):
     js, wait, client = prepare(cockpit, text)
     js("conversationView.close();OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'command',kind:'text',role:'user',text:originalMessage}],after:'end'});conversationView.open()")
