@@ -255,6 +255,16 @@ function placeCrops(box,tiles){
 }
 // End sent notes.
   const KEY='oc-term-conversation-enabled';
+  const INTELLIGENT_UI_KEY='orrery.reader-intelligent-ui.v1';
+  const INTELLIGENT_UI_MARKER='[data-orrery-intelligent-ui]';
+  const INTELLIGENT_UI_SLOTS='.conversation-code[data-language="orrery-ui"],'+INTELLIGENT_UI_MARKER;
+  function intelligentUIEnabled(){
+    try{
+      const demo=document.documentElement.dataset.demo;
+      return root.OrreryReaderIntelligentUIDenied!==true&&localStorage.getItem(INTELLIGENT_UI_KEY)==='1'&&!root.OrreryDemo?.on&&
+        !['on','pending','failed'].includes(demo);
+    }catch(_){return false;}
+  }
   const RELOAD_POSITION_KEY='oc-reader-reload-position.v1:';
   const AGY_PROGRAMS=new Set(['agy','antigravity','antigravity-cli','antigravity-agent']);
   const READER_PROGRAMS=new Set(['codex','codex-cli','claude','claude-code','dsh','hermes',...AGY_PROGRAMS]);
@@ -368,7 +378,7 @@ function placeCrops(box,tiles){
   const referenceClock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const missingReference='The quoted message is not in the loaded part of this conversation.';
   let closeActiveNotice=null;
-  function mount({getContext,searchAll=null,findHere=()=>'',recordName=hit=>hit.record,openAgent=null,leaveRecord=null,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false,canStagePdfRegions=()=>false,afterSending=()=>'latest'}){
+  function mount({getContext,searchAll=null,findHere=()=>'',recordName=hit=>hit.record,openAgent=null,leaveRecord=null,referenceSourceName=name=>name,source=new root.OrreryConversationSource.Source(),pollMs=4000,renderEvent=null,host=null,control=null,expandControl=null,panelId='conversationPanel',bindToggle=true,onActivate=()=>{},onState=()=>{},onCoverageChange=null,onTerminalReveal=null,focusControl=null,jumpToEvent=null,openExternalUrl=null,renderPeerAvatar=null,renderAvatar=null,configureAgentButton=null,onReference=null,canAddDocumentNotes=()=>false,canStagePdfRegions=()=>false,afterSending=()=>'latest',intelligentQuota=new Map(),intelligentParentPresented=()=>true}){
     let screen=host||document.querySelector('.screen');
     const toggle=control||document.getElementById('conversationToggle');
     const listeners=[];
@@ -415,6 +425,8 @@ function placeCrops(box,tiles){
     if(!expandControl)toggle.after(expandButton);
     const el=selector=>panel.querySelector(selector);
     const scroll=el('.conversation-scroll'),eventsEl=el('.conversation-events');
+    const intelligentQuotaOwner={eventsEl,batches:0};
+    let intelligentFindActive=false,intelligentClosing=false,intelligentDisposed=false,intelligentParked=false;
     // Before the Reader's own observers: a row is drawn again before the reading position is restored.
     const releaseFarRows=(root.OrrerySkipFarRows?.(scroll,eventsEl)||(()=>{}));
     let replyScrollTarget=null;
@@ -1919,7 +1931,7 @@ function placeCrops(box,tiles){
       stopTailRelease();
       if(keepPreview)preview?.syncInline([],events);
       else{preview?.close();preview?.resetInline();}
-      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;limited=false;newCount=0;mode='';modeMessage('');paused=detached=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();releaseIntelligentUIQuota();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;limited=false;newCount=0;mode='';modeMessage('');paused=detached=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -2225,6 +2237,9 @@ function placeCrops(box,tiles){
     function relocate(target,{visible=true,suspend=true,focus=false,noticeAnchor=toggle}={}){
       noticeControl=noticeAnchor;
       const changed=screen!==target||presented!==visible||panel.parentElement!==target;
+      const parking=changed&&!visible&&presented&&suspend,resumeIntelligent=visible&&intelligentParked;
+      if(parking){intelligentParked=true;refreshIntelligentUI();record?.view.refreshIntelligentUI();}
+      else if(visible)intelligentParked=false;
       if(changed){
         saveTables();tableMutating=true;layoutPending=true;
         screen.classList.remove('conversation-open','conversation-full','conversation-reading','conversation-enabled','conversation-just-submitted');
@@ -2252,6 +2267,7 @@ function placeCrops(box,tiles){
       // character before the first paint, so layout never samples that reset
       // as a recent user scroll. Later input still wins the normal reflow.
       if(changed)restoreReading(true);
+      if(resumeIntelligent){refreshIntelligentUI();record?.view.refreshIntelligentUI();}
       const rect=screen.getBoundingClientRect(),resized=rect.width!==lastWidth||rect.height!==lastHeight;
       if(changed||resized)layoutChanged();
       if(focus&&lastFocused&&(document.activeElement===document.body||noticeMenu.hidden&&noticeMenu.contains(document.activeElement))){
@@ -2426,6 +2442,152 @@ function placeCrops(box,tiles){
         row.append(note);
       }
     }
+    // Retain the original inert fence DOM. A settings toggle must not refetch
+    // the conversation or rebuild unrelated Markdown, image previews, or controls.
+    const intelligentFallbacks=new WeakMap(),intelligentJumps=new WeakMap();
+    const INTELLIGENT_UI_MAX=16;
+    // Reserve staged widgets as well as attached ones. Parent and record share a quota;
+    // a temporary detach must not free a slot during another owner's active batch.
+    function pruneIntelligentUIQuota(){
+      for(const [widget,{owner,pending}] of intelligentQuota)
+        if(!pending&&!owner.batches&&!owner.eventsEl.contains(widget))intelligentQuota.delete(widget);
+    }
+    function releaseIntelligentUIQuota(){
+      for(const [widget,{owner}] of intelligentQuota)
+        if(owner===intelligentQuotaOwner)intelligentQuota.delete(widget);
+    }
+    function beginIntelligentUIBatch(){
+      pruneIntelligentUIQuota();intelligentQuotaOwner.batches++;
+      return ()=>{
+        if(--intelligentQuotaOwner.batches!==0)return;
+        for(const [widget,claim] of intelligentQuota){
+          if(claim.owner!==intelligentQuotaOwner||!claim.pending)continue;
+          if(eventsEl.contains(widget))claim.pending=false;
+          else intelligentQuota.delete(widget);
+        }
+        pruneIntelligentUIQuota();
+      };
+    }
+    const intelligentSlots=host=>Array.from(host.children).filter(child=>child.matches(INTELLIGENT_UI_SLOTS));
+    const intelligentEligible=event=>assistantText(event)&&event.truncated===false&&typeof event.text==='string';
+    const intelligentPresented=()=>opened&&presented&&!intelligentParked&&intelligentParentPresented();
+    const intelligentCanProject=()=>intelligentPresented()&&!intelligentFindActive&&!intelligentClosing&&!intelligentDisposed&&intelligentUIEnabled();
+    function intelligentSelectionTouches(host){
+      try{
+        const selection=root.getSelection?.();
+        if(!selection||selection.isCollapsed)return false;
+        if(host.contains(selection.anchorNode)||host.contains(selection.focusNode))return true;
+        for(let i=0;i<selection.rangeCount;i++)if(selection.getRangeAt(i).intersectsNode(host))return true;
+      }catch(_){return true;}
+      return false;
+    }
+    function intelligentPairs(event,host){
+      if(!intelligentCanProject()||!intelligentEligible(event)||quotes.hasMessageQuote?.(event.id)||host.querySelector(INTELLIGENT_UI_MARKER)||intelligentSelectionTouches(host))return [];
+      const remaining=INTELLIGENT_UI_MAX-intelligentQuota.size;
+      if(!intelligentQuotaOwner.batches||remaining<=0)return [];
+      const old=intelligentSlots(host);
+      if(!old.length)return [];
+      const limit=Math.min(4,remaining),reserved=Array.from({length:limit},()=>({}));
+      for(const slot of reserved)intelligentQuota.set(slot,{owner:intelligentQuotaOwner,pending:true});
+      try{
+        const staged=document.createElement('div');
+        root.OrreryConversationMarkdown.renderDocument(event.text,staged,{codeControls:true,intelligentUI:true,intelligentUIWidgetLimit:limit});
+        const next=intelligentSlots(staged);
+        if(old.length!==next.length)return [];
+        const pairs=old.flatMap((node,i)=>next[i].matches(INTELLIGENT_UI_MARKER)?[[node,next[i]]]:[]);
+        // Fail closed if a mismatched parser exceeded the budget or a reentrant clear released it.
+        if(!intelligentCanProject()||pairs.length>limit||reserved.some(slot=>intelligentQuota.get(slot)?.owner!==intelligentQuotaOwner))return [];
+        pairs.forEach(([,widget],i)=>{
+          intelligentQuota.delete(reserved[i]);
+          intelligentQuota.set(widget,{owner:intelligentQuotaOwner,pending:true});
+        });
+        return pairs;
+      }finally{
+        for(const slot of reserved)intelligentQuota.delete(slot);
+      }
+    }
+    function insertIntelligent(pairs){
+      for(const [fallback,widget] of pairs){
+        if(intelligentQuota.get(widget)?.owner!==intelligentQuotaOwner)continue;
+        if(!intelligentCanProject()||!fallback.parentNode||intelligentSelectionTouches(fallback.parentNode)){intelligentQuota.delete(widget);continue;}
+        intelligentFallbacks.set(widget,fallback);
+        fallback.replaceWith(widget);
+      }
+    }
+    function paintAssistantDocument(event,text){
+      text.classList.add('conversation-markdown');
+      root.OrreryConversationMarkdown.renderDocument(event.text,text,{codeControls:true});
+      insertIntelligent(intelligentPairs(event,text));
+      // A single paragraph needs no block wrapper in a conversation row.
+      if(text.childNodes.length===1&&text.firstChild.nodeName==='P')text.replaceChildren(...text.firstChild.childNodes);
+    }
+    function syncJumpLabel(target,event,human){
+      const label='Show this message in its terminal';
+      let control=intelligentJumps.get(target);
+      if(target.querySelector(INTELLIGENT_UI_MARKER)){
+        // A role=button parent hides interactive descendants from some AT.
+        target.removeAttribute('role');target.removeAttribute('tabindex');
+        target.removeAttribute('aria-label');target.removeAttribute('title');
+        if(!control){
+          control=document.createElement('button');control.type='button';
+          control.className='cockpit-control conversation-intelligent-jump';
+          control.textContent=label;control.title=label;
+          control.addEventListener('click',e=>{e.stopPropagation();clearTimeout(jumpTimer);jump(event);});
+          target.after(control);intelligentJumps.set(target,control);
+        }
+      }else{
+        control?.remove();intelligentJumps.delete(target);
+        target.tabIndex=0;target.setAttribute('role','button');
+        target.setAttribute('aria-label',human?'You · '+label:label);
+        target.title=human?'You · '+label:'Click to find this message in the terminal';
+      }
+    }
+    function refreshIntelligentUI(){
+      if(intelligentClosing||intelligentDisposed)return;
+      if(!intelligentCanProject()&&![...intelligentQuota.values()].some(claim=>claim.owner===intelligentQuotaOwner))return;
+      const finish=beginIntelligentUIBatch();
+      try{updateIntelligentUI();}finally{finish();}
+    }
+    function updateIntelligentUI(){
+      const on=intelligentCanProject(),changes=[];
+      // Parking is not a privacy change. Preserve a selected answer instead of
+      // replacing its nodes; OFF, Demo, Find and unknown records still fail closed.
+      const parking=intelligentUIEnabled()&&!intelligentFindActive&&!intelligentPresented();
+      for(const row of rawRows()){
+        const event=events.get(row.dataset.eventId);
+        const host=row.querySelector(':scope > .conversation-text');
+        if(!host)continue;
+        if(on&&event&&intelligentEligible(event)){
+          const pairs=intelligentPairs(event,host);
+          if(pairs.length)changes.push({row,event,host,pairs});
+        }else{
+          const widgets=intelligentSlots(host).filter(child=>child.matches(INTELLIGENT_UI_MARKER));
+          if(widgets.length&&!(parking&&event&&intelligentEligible(event)&&intelligentSelectionTouches(host)))changes.push({row,event,host,widgets});
+        }
+      }
+      if(!changes.length)return;
+      clearTimeout(jumpTimer);motion?.finishRecorded();
+      const visible=opened&&presented&&panel.isConnected&&!panel.hidden;
+      const apply=()=>{
+        for(const {row,event,host,pairs,widgets} of changes){
+          if(visible&&intelligentPresented())keepReaderFocus(host);
+          if(pairs)insertIntelligent(pairs);
+          else if(widgets.every(widget=>intelligentFallbacks.has(widget))){
+            for(const widget of widgets)widget.replaceWith(intelligentFallbacks.get(widget));
+          }else if(typeof event?.text==='string'){
+            // Fail closed even if a stale/transformed DOM lost its fallback.
+            host.replaceChildren();
+            root.OrreryConversationMarkdown.renderDocument(event.text,host,{codeControls:true});
+          }else{
+            widgets.forEach(widget=>widget.remove());
+          }
+          if(jumpToEvent&&host.classList.contains('conversation-jumpable'))syncJumpLabel(host,event,false);
+          motion?.enhanceCopies(row);
+        }
+      };
+      if(!visible){apply();return;}
+      saveTables();tableMutating=true;changeTail(apply);restoreTables();
+    }
     function node(event,{article=document.createElement('article'),live=false}={}){
       article.replaceChildren();article.className='conversation-event';
       delete article.dataset.demoCopyMasked;
@@ -2498,9 +2660,7 @@ function placeCrops(box,tiles){
         const text=document.createElement('div');text.className='conversation-text';
         if(live)text.textContent=motion?'':event.text;
         else if(event.role==='assistant'&&root.OrreryConversationMarkdown){
-          text.className+=' conversation-markdown';root.OrreryConversationMarkdown.renderDocument(event.text,text,{codeControls:true});
-          // A single paragraph needs no block wrapper in a conversation row.
-          if(text.childNodes.length===1&&text.firstChild.nodeName==='P')text.replaceChildren(...text.firstChild.childNodes);
+          paintAssistantDocument(event,text);
         }
         else{
           const marker=(copy,slot)=>{
@@ -2544,22 +2704,28 @@ function placeCrops(box,tiles){
       // Comments sent without a message have no text below them, so the last comment takes the press.
       const target=!body&&[...article.querySelectorAll(':scope > .conversation-reference-note')].at(-1)||content.querySelector('.conversation-text')||byline;
       if(jumpToEvent){
-        target.classList.add('conversation-jumpable');target.tabIndex=0;target.setAttribute('role','button');
-        const jumpLabel='Show this message in its terminal';
-        target.setAttribute('aria-label',human?'You · '+jumpLabel:jumpLabel);
-        target.title=human?'You · '+jumpLabel:'Click to find this message in the terminal';
+        target.classList.add('conversation-jumpable');syncJumpLabel(target,event,human);
         const selected=e=>!root.getSelection()?.isCollapsed||root.OrreryQuoteBox.holds(document,e);
+        const inIntelligent=e=>e.target.closest?.(INTELLIGENT_UI_MARKER);
         let press=null;
-        target.addEventListener('pointerdown',e=>{press={x:e.clientX,y:e.clientY,selected:selected(e)};});
+        // Widget handlers stop bubbling. Cancel a pending prose jump before
+        // they do, without interfering with native input or selection.
+        for(const type of ['pointerdown','click','keydown'])target.addEventListener(type,e=>{
+          if(inIntelligent(e)){press=null;clearTimeout(jumpTimer);}
+        },true);
+        target.addEventListener('pointerdown',e=>{
+          if(inIntelligent(e)){press=null;clearTimeout(jumpTimer);return;}
+          press={x:e.clientX,y:e.clientY,selected:selected(e)};
+        });
         target.addEventListener('click',e=>{
           clearTimeout(jumpTimer);
-          if(e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||selected())return;
+          if(inIntelligent(e)||e.target.closest('button,a')||e.detail>1||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||press?.selected||selected())return;
           if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>5)return;
           const token=generation;
           // Give double click and drag selection their native copy behaviour.
           jumpTimer=setTimeout(()=>{if(token===generation&&opened&&!selected())jump(event);},600);
         });
-        target.addEventListener('keydown',e=>{if(e.target.closest('button,a')){clearTimeout(jumpTimer);return;}if(!['Enter',' '].includes(e.key)||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;e.preventDefault();e.stopPropagation();clearTimeout(jumpTimer);if(root.getSelection()?.isCollapsed)jump(event);});
+        target.addEventListener('keydown',e=>{if(inIntelligent(e)||e.target.closest('button,a')){clearTimeout(jumpTimer);return;}if(!['Enter',' '].includes(e.key)||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;e.preventDefault();e.stopPropagation();clearTimeout(jumpTimer);if(root.getSelection()?.isCollapsed)jump(event);});
       }
       if(Array.isArray(event.mail)&&root.OrreryConversationMail)root.OrreryConversationMail.render(event,article,{name:label(),renderPeerAvatar,configureAgentButton});
       return article;
@@ -2817,7 +2983,7 @@ function placeCrops(box,tiles){
       if(carried)direction='initial';
       if(direction!=='older'&&(getContext()||{}).switching){endOp(op);plan(pollMs);return;} // Nothing to read until it is open again.
       const token=generation,name=agent,started=Date.now();
-      let pollAgain=true,reloadDelay=null;
+      let pollAgain=true,reloadDelay=null,finishIntelligentBatch=null;
       if(document.activeElement===retry)scroll.focus({preventScroll:true});
       unconfirmed='';
       controller=new AbortController();busy=true;retry.hidden=true;paintStatus();
@@ -2992,6 +3158,7 @@ function placeCrops(box,tiles){
           }
           return article;
         };
+        finishIntelligentBatch=beginIntelligentUIBatch();
         if(!unchangedSnapshot){saveTables();tableMutating=true;}
         for(const event of superseded){
           events.delete(event.id);retainedBytes-=byteSize(event);
@@ -3016,7 +3183,11 @@ function placeCrops(box,tiles){
                 (prior.diff||null)===(event.diff||null)&&(prior.diff_status||null)===(event.diff_status||null)
               :JSON.stringify(prior)===JSON.stringify(event)));
             if(!previousRecord(event))added++;
-            const reusedRow=same&&existing.get(prior.id);
+            const candidate=same&&existing.get(prior.id);
+            // The legacy Claude equivalence normalizes absent truncated to false.
+            // A widget requires explicit completeness, even on a reused record.
+            const reusedRow=candidate&&((!intelligentUIEnabled()&&!candidate.querySelector(INTELLIGENT_UI_MARKER))
+              ||intelligentEligible(prior)===intelligentEligible(event))?candidate:null;
             if(reusedRow){
               if(prior.id!==event.id)reusedRow.dataset.eventId=event.id;
               ordered.push(reusedRow);
@@ -3123,7 +3294,11 @@ function placeCrops(box,tiles){
           }
         }
         for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key)&&!early.some(([row])=>row===article))motion?.prompt(article);
-        for(const {article,prefix} of arrivingReplies)motion?.revealReply(article.querySelector('.conversation-text'),prefix);
+        for(const {article,prefix} of arrivingReplies){
+          const body=article.querySelector('.conversation-text');
+          // Live prefix lengths describe the recorded text, not a projected widget.
+          if(!body?.querySelector(INTELLIGENT_UI_MARKER))motion?.revealReply(body,prefix);
+        }
         for(const article of arrivingMail)motion?.revealMail(article);
         empty.hidden=events.size>0||submissions.length>0||Boolean(liveRow);empty.textContent='No conversation messages in this portion yet.';
         reserveTail();
@@ -3197,6 +3372,7 @@ function placeCrops(box,tiles){
         }
         paintActivity(getContext()||{},false);paintStatus();
       }finally{
+        finishIntelligentBatch?.();
         if(token===generation){
           busy=false;controller=null;earlier.disabled=false;paintStatus();
           if(followPending){followPending=false;followSubmitted();}
@@ -3228,7 +3404,10 @@ function placeCrops(box,tiles){
       if(!sameAgent)leftAt=-Infinity;
       if(!sameBinding){loadWatch.stop();expandedNotes.clear();}
       // A slow record may take its time, but another launch under this name is another conversation.
-      if(!sameAgent||!sameBinding&&!leaving()&&!carried){closeRecord();finder?.close({focus:false});}
+      if(!sameAgent||!sameBinding&&!leaving()&&!carried){
+        const previous=intelligentClosing;intelligentClosing=true;
+        try{closeRecord();finder?.close({focus:false});}finally{intelligentClosing=previous;}
+      }
       const keep=sameAgent&&(leaving()?carried||!sameBinding:carried&&events.size>0&&current.created===launch);
       stop();last={...initialPoll};quotes.releaseVoice();quotes.drop();agent=name;contextKey=key;
       if(keep){filePin?.bind();carry();}
@@ -3249,6 +3428,8 @@ function placeCrops(box,tiles){
     }
     function close({focus=true}={}){
       if(!opened)return;
+      const previous=intelligentClosing;intelligentClosing=true;
+      try{
       closeRecord();finder?.close({focus:false});
       if(presented)onTerminalReveal?.(getContext(),panel);
       quotes.drop();
@@ -3256,6 +3437,7 @@ function placeCrops(box,tiles){
       screen.style.removeProperty('--conversation-viewport-height');screen.style.removeProperty('--conversation-viewport-top');
       toggle.setAttribute('aria-expanded','false');paintControls();clear({keepSubmissions:true,keepReading:false});onState();onCoverageChange?.();const target=typeof focusControl==='function'?focusControl():focusControl||toggle;
       if(focus&&target&&!target.hidden&&target.getClientRects().length)target.focus();
+      }finally{intelligentClosing=previous;}
     }
     function open({automatic=false,full=fullWidth}={}){
       if(!enabled)return;
@@ -3308,6 +3490,12 @@ function placeCrops(box,tiles){
       return load('initial').finally(()=>{if(landing===cursor)landing=null;});
     }
     finder=root.OrreryConversationFind?.mount({thread:el('.conversation-thread'),rows:eventsEl,scroll,agent:label,renderAvatar,
+      onQueryActiveChange(active,{disposed=false}={}){
+        const next=active===true&&!disposed;
+        if(next===intelligentFindActive)return;
+        intelligentFindActive=next;
+        if(!disposed)refreshIntelligentUI();
+      },
       search:(query,options)=>source.find(agent,query,options),row:referenceRow,leave:leaveRecord,searchAll:leaveRecord?null:searchAll,here:()=>findHere(agent),
       async openHit(hit,words){
         const asked={words,ts:hit.ts,excerpt:hit.excerpt};
@@ -3347,7 +3535,7 @@ function placeCrops(box,tiles){
       bar.append(name,state,control);host.append(bar);panel.append(host);
       const context={name:recordName(hit),recordAgent:hit.agent,program:hit.harness};
       const view=mount({getContext:()=>context,source,host,control,expandControl:document.createElement('button'),panelId:panelId+'-record',bindToggle:false,
-        referenceSourceName,renderAvatar,renderPeerAvatar,configureAgentButton,leaveRecord(){if(!record)return;closeRecord();finder.show();}});
+        referenceSourceName,renderAvatar,renderPeerAvatar,configureAgentButton,intelligentQuota,intelligentParentPresented:intelligentPresented,leaveRecord(){if(!record)return;closeRecord();finder.show();}});
       record={host,view};screen.classList.add('conversation-reading');paintStatus();view.open();void view.follow(asked);
     }
     const anchorEvent=(saved=anchor())=>{for(const part of [saved,saved?.next])if(part){const [kind,id]=JSON.parse(part.id);if(kind==='event')return id;}return null;};
@@ -3463,6 +3651,10 @@ function placeCrops(box,tiles){
     listen(document,'oc:focus-agent',context);
     listen(document,'oc:agents',context);
     listen(document,'oc:reader-activity',()=>{if(opened&&presented)paintTail(getContext()||{});});
+    listen(document,'oc:reader-intelligent-ui',refreshIntelligentUI);
+    listen(window,'storage',event=>{if(event.key===INTELLIGENT_UI_KEY||event.key===null)refreshIntelligentUI();});
+    const intelligentDemoObserver=new MutationObserver(refreshIntelligentUI);
+    intelligentDemoObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-demo']});
     // A click may fold something on purpose; do not hold the room it frees.
     listen(scroll,'click',()=>{heldTail=null;},true);
     // A hidden tab keeps no held poll: end one that is waiting, so its
@@ -3473,11 +3665,11 @@ function placeCrops(box,tiles){
     listen(document,'visibilitychange',()=>{if(document.hidden){resetReplyMotion();quotes.releaseVoice();}preview?.setVisible(opened&&presented&&!document.hidden,{covered:opened&&presented});paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
     return Object.freeze({open,close,relocate,canPin,find(){if(opened&&presented)(record?.view.find||finder?.show)?.();},follow:asked=>finder?.follow(asked),findBox:finder?.box,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),
-      previewSticker,setStartup,
+      previewSticker,setStartup,refreshIntelligentUI,
       async pinFile(file){await initialRead;return filePin?.adopt(file);},
       stickerRefs:()=>[...events.values()].reverse().flatMap(event=>event.references?.map(ref=>ref.id)||[]),
       saveReading:()=>storeReading(events.size?readingPosition():pendingPosition||storedReading()),
-      dispose(){releaseFarRows();closeRecord();finder?.dispose();stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
+      dispose(){intelligentDisposed=true;intelligentDemoObserver.disconnect();releaseFarRows();closeRecord();finder?.dispose();stopPathLinks?.();ops.planners.delete(plan);cancelAnimationFrame(tableFrame);layoutObserver.disconnect();submissionObserver.disconnect();clearTimeout(layoutTimer);cancelAnimationFrame(layoutFrame);close({focus:false});preview?.dispose();motion?.dispose();clearSubmissions();stop();releaseIntelligentUIQuota();listeners.forEach(remove=>remove());panel.remove();notices.remove();noticeMenu.remove();expandButton.remove();screen.classList.remove('conversation-enabled','conversation-full');}});
   }
   function mountWorkspace({getContext,getSlots,filesOnly=()=>false,getOwner=name=>getContext(name)?.terminalPaneId,activate,defaultView=()=> 'terminal',initialOpen=()=>undefined,...options}){
     const screen=document.querySelector('.screen'),toggle=document.getElementById('conversationToggle');

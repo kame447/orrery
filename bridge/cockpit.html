@@ -2887,6 +2887,15 @@ addEventListener('error',function(event){
         </label>
       </div>
       <div class="settings-row">
+        <label class="settings-toggle-row" for="readerIntelligentUI">
+          <span class="settings-toggle-copy">
+            <span class="settings-row-name">Interactive Reader answers</span>
+            <span class="settings-help">Optional local controls in supported recorded answers. Off by default.</span>
+          </span>
+          <span class="settings-switch"><input id="readerIntelligentUI" type="checkbox"></span>
+        </label>
+      </div>
+      <div class="settings-row">
         <label class="settings-toggle-row" for="agentDefaultView">
           <span class="settings-row-name">Open agents in</span>
           <select class="settings-select" id="agentDefaultView">
@@ -22324,6 +22333,25 @@ const conversationView=(()=>{
   const defaultViewKey='oc-term-default-view',defaultViewSetting=document.getElementById('agentDefaultView');
   const pdfEditChatSideKey='oc-term-pdf-edit-chat-side',pdfEditChatSideSetting=document.getElementById('pdfEditChatSide');
   const afterSendingKey='oc-term-after-sending',afterSendingSetting=document.getElementById('readerAfterSending');
+  // This opt-in is local to the current browser, not a synced account preference.
+  const intelligentUIKey='orrery.reader-intelligent-ui.v1',intelligentUISetting=document.getElementById('readerIntelligentUI');
+  function syncIntelligentUISetting(){
+    try{intelligentUISetting.checked=window.OrreryReaderIntelligentUIDenied!==true&&localStorage.getItem(intelligentUIKey)==='1';}catch(_){intelligentUISetting.checked=false;}
+  }
+  syncIntelligentUISetting();
+  intelligentUISetting.addEventListener('change',()=>{
+    let saved=true;
+    try{
+      localStorage.setItem(intelligentUIKey,intelligentUISetting.checked?'1':'0');
+      window.OrreryReaderIntelligentUIDenied=false;
+    }catch(_){
+      // A failed opt-out write must not leave widgets enabled in this window.
+      window.OrreryReaderIntelligentUIDenied=true;saved=false;
+    }
+    syncIntelligentUISetting();
+    document.dispatchEvent(new Event('oc:reader-intelligent-ui'));
+    if(!saved)window.showToast?.('Could not save Interactive Reader answers. They are disabled in this window.',true);
+  });
   const wheelSound=document.getElementById('penWheelSound');
   try{wheelSound.checked=localStorage.getItem('orrery.pen.sound')!=='0';}catch{}
   wheelSound.onchange=()=>{try{localStorage.setItem('orrery.pen.sound',wheelSound.checked?'1':'0');}catch{wheelSound.checked=false;}};
@@ -22359,6 +22387,7 @@ const conversationView=(()=>{
     if(loading)return loading;
     loading=(async()=>{
       await loadCockpitMarkdown();
+      try{await asset('script','src','conversation_intelligent_ui.js');}catch(_){}
       await asset('link','href','conversation_steps.css');
       await asset('script','src','conversation_steps.js');
       await asset('script','src','conversation_preview.js');
@@ -22754,6 +22783,7 @@ const conversationView=(()=>{
   window.addEventListener('storage',event=>{
     if(event.key===defaultViewKey||event.key===pdfEditChatSideKey||event.key===null)syncReaderAppearance();
     if(event.key===afterSendingKey||event.key===null)syncAfterSending();
+    if(event.key===intelligentUIKey||event.key===null)syncIntelligentUISetting();
     if(event.key===key&&enabled())ensure();
   });
   if(enabled())ensure();

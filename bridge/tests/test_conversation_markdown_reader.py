@@ -82,6 +82,12 @@ def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
         const cap=summary(render(['invalid','one','two','three','four'].map(fence).join('\n\n'),{intelligentUI:true}));
         const utf8=summary(render(['あ'.repeat(5000),'界'.repeat(5000),'あ'.repeat(1000),'tiny'].map(fence).join('\n\n'),
           {intelligentUI:true}));
+        const limited=summary(render(['invalid','one','two','three'].map(fence).join('\n\n'),
+          {intelligentUI:true,intelligentUIWidgetLimit:1}));
+        const limitedTwo=summary(render(['render-error','unmarked','one','two','three'].map(fence).join('\n\n'),
+          {intelligentUI:true,intelligentUIWidgetLimit:2}));
+        const disabledLimits=[0,-1,5,1.5,'1',null,true,NaN,Infinity].map(limit=>
+          summary(render(fence('valid'),{intelligentUI:true,intelligentUIWidgetLimit:limit})));
         const literalPayload='invalid\nhttps://example.invalid/raw\n/tmp/orrery-note.txt\n<img src=x onerror=alert(1)>';
         const probeLiteral=(source,opts,expected)=>{
           const host=document.createElement('div');md.renderDocument(source,host,{codeControls:true,...opts});
@@ -106,7 +112,7 @@ def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
         const ordinaryLinks=probeLiteral(raw.replace('orrery-ui','sh'),{intelligentUI:true},closedText);
         window.OrreryConversationIntelligentUI=null;
         const missing=render(mix,{intelligentUI:true});
-        return {off,on,blocked,bad,attached,cap,utf8,missing,literalResults,ordinaryLinks};
+        return {off,on,blocked,bad,attached,cap,utf8,missing,literalResults,ordinaryLinks,limited,limitedTwo,disabledLimits};
       }finally{
         if(had)window.OrreryConversationIntelligentUI=prior;
         else delete window.OrreryConversationIntelligentUI;
@@ -129,6 +135,9 @@ def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
     assert got['literalResults'] == [dict(exact=True, copyExact=True, links=0, paths=0)] * 4
     assert got['ordinaryLinks']['exact'] and got['ordinaryLinks']['copyExact']
     assert got['ordinaryLinks']['links'] > 0 and got['ordinaryLinks']['paths'] > 0
+    assert got['limited'] == dict(widgets=1, code=3, parseBytes=[7, 3])
+    assert got['limitedTwo'] == dict(widgets=2, code=3, parseBytes=[12, 8, 3, 3])
+    assert got['disabledLimits'] == [dict(widgets=0, code=1, parseBytes=[])] * 9
 
 
 def user_message(cockpit, text):

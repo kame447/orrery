@@ -48,6 +48,52 @@ def reader(cockpit):
 
 
 
+def test_find_query_activity_restores_only_visible_source_ranges(reader):
+    js, wait, client = reader()
+    got = js("""(async()=>{
+      const thread=document.createElement('section'),rows=document.createElement('div'),row=document.createElement('article');
+      const ordinary=document.createElement('p'),raw=document.createElement('pre'),widget=document.createElement('section');
+      ordinary.textContent='ordinary needle';raw.textContent='raw needle';widget.textContent='derived needle';
+      raw.setAttribute('data-orrery-intelligent-ui-source','');raw.hidden=true;
+      widget.setAttribute('data-orrery-intelligent-ui','');
+      row.dataset.eventId='fixture';row.append(ordinary,raw,widget);rows.append(row);thread.append(rows);
+      document.body.append(thread);
+      const changes=[],requests=[],counts=[],hit={id:'fixture',role:'assistant',ts:'2026-12-01T00:00:00Z',excerpt:'raw needle'};
+      let backs=0;
+      const count=()=>OrreryConversationFind.ranges(row,'needle').length;
+      const finder=OrreryConversationFind.mount({thread,rows,scroll:rows,agent:()=> 'fixture',
+        search:async q=>{requests.push(q.words);return {hits:[hit],read:1,before:null,since:hit.ts,limited:false,blocked:false};},
+        row:()=>row,reveal:async()=>row,place:()=>({}),restore:async()=>{},
+        onQueryActiveChange(active,{disposed}){
+          changes.push([active,disposed]);if(disposed)return;
+          raw.hidden=!active;if(active)widget.remove();else row.append(widget);
+        }
+      });
+      const input=finder.box.querySelector('input');
+      const type=value=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));};
+      try{
+        finder.show();counts.push(count());
+        const empty=!finder.searching;
+        type('needle');counts.push(count());
+        const active=finder.searching;
+        type('other');type('');counts.push(count());
+        const cleared=!finder.searching;
+        await finder.follow({...hit,words:'needle'});counts.push(count());
+        await finder.enter({...hit,words:'raw'},()=>backs++);
+        finder.escape();counts.push(count());
+        finder.close({focus:false});counts.push(count());
+        finder.show();type('needle');finder.dispose();
+        return {changes,counts,requests,backs,empty,active,cleared,
+          disposed:!finder.searching&&!finder.open};
+      }finally{finder.dispose();thread.remove();}
+    })()""")
+    assert got['changes'] == [[True, False], [False, False], [True, False],
+                              [False, False], [True, False], [False, True]]
+    assert got['counts'] == [1, 2, 1, 2, 2, 1]
+    assert got['requests'] == ['needle', 'raw'] and got['backs'] == 1
+    assert all(got[k] for k in ('empty', 'active', 'cleared', 'disposed'))
+
+
 def test_find_twentieth_sent_note(reader):
     js, wait, client = reader()
     js("""record[10].text=Array.from({length:20},(_,i)=>

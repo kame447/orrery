@@ -93,7 +93,7 @@
       for(let node=walker.nextNode();node&&limit>0;node=walker.nextNode()){
         const projection=demo?.projectText?.(node),shown=projection?.text??node.data;
         const start=offset;offset+=projection?.originalLength??node.length;
-        if(node.parentElement.closest('button,.conversation-code-head,[aria-hidden="true"],[hidden]'))continue;
+        if(node.parentElement.closest('button,.conversation-code-head,[data-orrery-intelligent-ui],[aria-hidden="true"],[hidden]'))continue;
         const ranges=[];
         for(const [from,end] of replyPieces(shown)){
           if(start+(projection?.offset(end,true)??end)<=seen){
