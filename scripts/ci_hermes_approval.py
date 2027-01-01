@@ -20,7 +20,9 @@ TEST_IDS = tuple(f"{FILE}::{name}" for name in (
     "test_hermes_classic_shares_the_desktop_approval_band[ja-4]",
     "test_stale_reader_command_cannot_confirm_the_replacement[hermes-en]",
     "test_stale_reader_command_cannot_confirm_the_replacement[hermes-ja]",
-))
+)) + (
+    "tests/test_reader_approval_waiting.py::test_refused_question_answer_keeps_need_you_until_the_question_closes",
+)
 
 
 if __name__ == "__main__":
