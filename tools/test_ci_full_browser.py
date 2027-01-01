@@ -33,3 +33,14 @@ def test_summary_counts_cases_and_names_missing_reports(tmp_path):
     text = summarize(tmp_path, ["tests/test_a.py", "tests/test_b.py"])
     assert text.startswith("files 1/2, passed 1, failed 1, skipped 1, test time 1.0 min\n")
     assert "- no report: tests/test_b.py" in text and "- failed: tests.test_a::bad" in text
+
+
+def test_summary_does_not_count_empty_reports_as_covered_files(tmp_path):
+    (tmp_path / "test_empty.xml").write_text('<testsuites><testsuite tests="0"/></testsuites>')
+    (tmp_path / "test_skip.xml").write_text(
+        '<testsuite><testcase classname="tests.test_skip" name="no"><skipped/></testcase></testsuite>'
+    )
+    text = summarize(tmp_path, ["tests/test_empty.py", "tests/test_skip.py", "tests/test_missing.py"])
+    assert text.startswith("files 1/3, passed 0, failed 0, skipped 1, test time 0.0 min\n")
+    assert "- empty report (no test cases): tests/test_empty.py" in text
+    assert "- no report: tests/test_missing.py" in text

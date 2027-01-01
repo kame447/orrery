@@ -74,13 +74,16 @@ def run_file(name, out):
 
 def summarize(out, files):
     counts = dict(passed=0, failed=0, skipped=0)
-    failed, missing, seconds = [], [], 0.0
+    failed, missing, empty, seconds = [], [], [], 0.0
     for name in sorted(files):
         report = out / f"{Path(name).stem}.xml"
         try:
             cases = list(ElementTree.parse(report).iter("testcase"))
         except (OSError, ElementTree.ParseError):
             missing.append(name)
+            continue
+        if not cases:
+            empty.append(name)
             continue
         for case in cases:
             seconds += float(case.get("time") or 0)
@@ -92,9 +95,10 @@ def summarize(out, files):
             else:
                 counts["passed"] += 1
     lines = [
-        f"files {len(files) - len(missing)}/{len(files)}, passed {counts['passed']}, "
+        f"files {len(files) - len(missing) - len(empty)}/{len(files)}, passed {counts['passed']}, "
         f"failed {counts['failed']}, skipped {counts['skipped']}, test time {seconds / 60:.1f} min",
         *(f"- no report: {name}" for name in missing),
+        *(f"- empty report (no test cases): {name}" for name in empty),
         *(f"- failed: {case}" for case in failed),
     ]
     return "\n".join(lines) + "\n"
