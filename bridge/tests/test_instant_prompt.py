@@ -157,8 +157,9 @@ def test_late_ack_after_back_to_draft_removes_only_the_restored_text(cockpit, be
     assert js("reviewPackets.length") == 1
 
 
+@pytest.mark.parametrize('arrival',['during','after'])
 @pytest.mark.parametrize('answer', ['refused', 'unknown'])
-def test_late_ack_after_back_to_draft_leaves_a_send_under_way_alone(cockpit, answer):
+def test_late_ack_after_back_to_draft_leaves_a_send_under_way_alone(cockpit, answer, arrival):
     js, wait, _ = controls(cockpit)
     js("""(() => {
       window.reviewTimeouts=[];
@@ -174,12 +175,16 @@ def test_late_ack_after_back_to_draft_leaves_a_send_under_way_alone(cockpit, ans
     wait("!promptBusy && !promptUnconfirmed.hidden")
     js("promptUnconfirmedAgain.click();void sendPrompt()")
     wait("reviewPackets.length===2 && reviewTimeouts.length===1")
-    js("reviewAck(0,'accepted')")
+    if arrival=='during':
+        js("reviewAck(0,'accepted')")
     assert js("promptInput.value") == 'Sent again fixture'
     js("reviewAck(1,'refused')" if answer == 'refused' else "reviewTimeouts.shift()()")
     wait("!promptBusy")
+    if arrival=='after':
+        js("reviewAck(0,'accepted')")
     assert js("promptInput.value") == 'Sent again fixture'
     assert js("!promptUnconfirmed.hidden") is (answer == 'unknown')
+    assert js("reviewPackets.length") == 2
 
 
 def test_second_reload_preserves_the_unconfirmed_history_guard(cockpit):
