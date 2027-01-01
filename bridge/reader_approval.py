@@ -13,7 +13,8 @@ from pathlib import Path
 from pane_submission import HERMES_TOOL_PROGRESS, SHELLS, _row_width
 from question_screen import (AGY_APPROVAL_CONTROLS, AGY_APPROVAL_PROMPT, AGY_MENU_STATUS, NUMBERED_HINT, NUMBERED_ROW,
                              RULE, SGR, agy_approval_candidate, agy_status, ask_user_frame_candidate,
-                             claude_written_answer, command_matches,
+                             claude_written_answer, codex_history_above_editor,
+                             codex_mcp_review_candidate, command_matches,
                              dsh_approval_candidate, dsh_current_screen, hermes_approval_locale,
                              join_wrapped_hint, panel_candidate,
                              parse_agy_limit, parse_ask_user_question, parse_cancel_only,
@@ -910,6 +911,16 @@ class ApprovalCoordinator:
         if row is None or row['digest'] != digest:
             row = dict(digest=digest, snapshot=snapshot, used=False, result=None)
             self.screens[pane] = row
+        # The phone must show an incomplete native MCP review as blocked,
+        # not as a normal text composer. Never create a choice or token from
+        # this cue; complete MCP menus still use the original strict parser.
+        if ((snapshot.get('harness') or snapshot['command']) == 'codex'
+                and command_matches(snapshot['command'], 'codex')
+                and codex_mcp_review_candidate(snapshot['text'])
+                and (parsed is None or parsed['kind'] != 'mcp')):
+            return dict(kind='mcp', harness='codex', state='terminal', menu=True,
+                        title='Codex MCP approval', body='',
+                        message='Approval needs terminal review — the current tool request is not fully readable')
         if parsed is None:
             if failed is not None:
                 return failed
@@ -926,6 +937,14 @@ class ApprovalCoordinator:
                                 body='', choices=[], message='Approval needs terminal review')
             candidate = re.search(r'Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads', text)
             candidate = candidate or question_candidate(text)
+            # A complete MCP footer immediately followed by the native
+            # composer belongs to the previous screen. Inspect this under
+            # the pane lock, never from the phone's requested history.
+            if (candidate and (snapshot.get('harness') or snapshot['command']) == 'codex'
+                    and command_matches(snapshot['command'], 'codex')):
+                history = codex_history_above_editor(text)
+                if history is not None and codex_mcp_review_candidate(history):
+                    candidate = False
             if candidate:
                 # A half-drawn screen neither closes nor replaces the question.
                 # Its token stays; every answer reads the live screen again.

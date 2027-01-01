@@ -1494,6 +1494,343 @@ def test_sparse_phone_approval(tmp_path, size, focus, choice, monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('partial', ['no-focus', 'nested-arguments'])
+def test_partial_codex_mcp_phone_review_is_visible_and_never_sends(tmp_path, partial):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def scenario():
+        bridge=bridge_fixture(tmp_path)
+        screen=(MCP.replace('› 1.', '  1.') if partial=='no-focus'
+                else MCP.replace('message_id: 9', 'message_id: {"nested": [1]}'))
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return {'session':'FixtureCurie','pane_id':p,'incarnation':b._incarnation,'height':24}
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=screen.splitlines())
+
+        async def capture_approval(pane, **kwargs):
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name=='FixtureCurie' else None
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('partial approval reached terminal input')
+
+        bridge.capture_mobile_preview=capture
+        bridge.approval_capture_locked=capture_approval
+        bridge.approval_keys_locked=wrong_route
+        bridge.send_confirmed_input=wrong_route
+        approval=ApprovalCoordinator(bridge)
+        coordinator=mobile.InputCoordinator(Resolver(),get_bridge,enabled=True,approval_for=lambda _:approval)
+        try:
+            scope={'contract':mobile.CONTRACT,'owner':'fixture@example.invalid','reader_epoch':'b'*32}
+            scope['epoch']=(await coordinator.request('capability',scope))['epoch']
+            target=(await coordinator.request('targets',dict(scope,name='FixtureCurie')))['targets'][0]
+            preview=await coordinator.request('preview',dict(scope,choice=target['choice']))
+            card=preview['approval']
+            assert card['state']=='terminal' and card['title']=='Codex MCP approval'
+            assert 'token' not in card and 'choices' not in card and 'question' not in preview
+            prepare=dict(scope,choice=target['choice'],revision=preview['target']['revision'],text='Keep my draft')
+            for request in (prepare,dict(prepare,question={'token':'a'*32,'choice':1})):
+                with pytest.raises(mobile.InputRefused,match='input_target_changed'):
+                    await coordinator.request('prepare',request)
+            assert not coordinator.intents and not approval.tokens
+            # A visible new composer, not a history line or an auto-resend.
+            screen=MCP+'\n› A new draft'
+            closed=await coordinator.request('preview',dict(scope,choice=target['choice']))
+            assert 'approval' not in closed and not coordinator.intents
+            assert 'question' not in closed and 'A new draft' in closed['text']
+            assert not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('scenario', ['first-short', 'short-refresh', 'reader-reopen',
+                                      'inspect-in-flight', 'old-intent', 'two-readers', 'lost-inspection'])
+def test_partial_codex_mcp_hold_is_independent_of_phone_tail_and_intent(tmp_path, scenario):
+    """Synthetic transport only: no tmux write or live approval is possible."""
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        screen = partial if scenario != 'old-intent' else '› A new draft'
+        entered, release = asyncio.Event(), asyncio.Event()
+        gate = False
+        routes = []
+        tasks = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return {'session': 'FixtureCurie', 'pane_id': p,
+                        'incarnation': b._incarnation, 'height': 24}
+
+        async def capture(*args, **kwargs):
+            # Honor the actual source line budget as well as the response budget.
+            return SimpleNamespace(lines=screen.splitlines()[-kwargs['max_lines']:])
+
+        async def capture_approval(pane, **kwargs):
+            if gate and scenario == 'lost-inspection':
+                raise OSError('offline')
+            if gate:
+                entered.set()
+                await release.wait()
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def plain(*args, **kwargs):
+            routes.append('ordinary input')
+            return 'accepted'
+
+        async def keys(*args, **kwargs):
+            routes.append('approval keys')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = plain
+        bridge.approval_keys_locked = keys
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge,
+                                              enabled=True, approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+
+            async def full_preview():
+                return await coordinator.request('preview', query)
+
+            def prepare_request(preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            def blocked_card(preview):
+                assert preview['approval']['state'] == 'terminal'
+                assert 'question' not in preview
+                assert 'token' not in preview['approval']
+                assert 'choices' not in preview['approval']
+
+            if scenario == 'two-readers':
+                screen = '› '
+                old = await full_preview()
+                intent = await coordinator.request('prepare', prepare_request(old))
+                other = dict(scope, reader_epoch='d' * 32)
+                selected = (await coordinator.request('targets', dict(other, name='FixtureCurie')))['targets'][0]
+                screen = partial
+                blocked_card(await coordinator.request('preview', dict(other, choice=selected['choice'])))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare_request(old))
+                screen = '› '
+                fresh = await full_preview()
+                assert 'approval' not in fresh
+                refused = await coordinator.request('commit', dict(
+                    scope, intent=intent['intent'], confirmation=intent['confirmation']))
+                assert refused['state'] == 'refused' and not routes
+                manual = await coordinator.request('prepare', prepare_request(fresh))
+                assert manual['intent'] != intent['intent'] and manual['state'] == 'prepared'
+                await coordinator.request('cancel', dict(scope, intent=manual['intent']))
+            elif scenario == 'lost-inspection':
+                blocked_card(await full_preview())
+                gate = True
+                screen = '› '
+                blocked_card(await full_preview())
+                gate = False
+                fresh = await full_preview()
+                assert 'approval' not in fresh
+                assert not coordinator.intents
+            elif scenario == 'old-intent':
+                old = await full_preview()
+                assert 'approval' not in old and 'question' not in old
+                intent = await coordinator.request('prepare', prepare_request(old))
+                screen = partial
+                blocked_card(await full_preview())
+                decision = await coordinator.request('commit', dict(
+                    scope, intent=intent['intent'], confirmation=intent['confirmation']))
+                assert not routes
+                assert decision['state'] == 'refused'
+            elif scenario == 'inspect-in-flight':
+                screen = '› A new draft'
+                old = await full_preview()
+                screen, gate = partial, True
+                refresh = asyncio.create_task(full_preview())
+                tasks.append(refresh)
+                await asyncio.wait_for(entered.wait(), 2)
+                pending = asyncio.create_task(coordinator.request('prepare', prepare_request(old)))
+                tasks.append(pending)
+                # A safe implementation may refuse immediately or wait for the
+                # live inspection. It must never issue an ordinary intent.
+                await asyncio.wait({pending}, timeout=0.5)
+                release.set()
+                blocked_card(await asyncio.wait_for(refresh, 2))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await asyncio.wait_for(pending, 2)
+                assert not coordinator.intents
+            else:
+                if scenario != 'first-short':
+                    blocked_card(await full_preview())
+                if scenario == 'reader-reopen':
+                    scope = dict(scope, reader_epoch='c' * 32)
+                    target = (await coordinator.request('targets', dict(
+                        scope, name='FixtureCurie')))['targets'][0]
+                    query = dict(scope, choice=target['choice'])
+                tiny = await coordinator.request('preview', dict(query, lines=1, bytes=4))
+                assert tiny['truncated']
+                # Even when the visible tail cannot name the request, the
+                # current native screen must remain a non-actionable hold.
+                blocked_card(tiny)
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare_request(tiny))
+                assert not coordinator.intents
+            assert not routes and not approval.tokens
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            coordinator.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
+                                 'missing-footer', 'new-reader-redraw', 'empty-redraw',
+                                 'history-during-redraw'])
+def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
+    """Synthetic per-pane capture; no real terminal input or approval."""
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator, codex_mcp_review_candidate
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        bridge.panes['%4'] = PaneInfo('%4', '@1', '$2', '0', '1', 80, 24,
+                                    False, 'Split', 'fixture')
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        redraw = 'Would you like to run'
+        assert codex_mcp_review_candidate(partial)
+        assert not codex_mcp_review_candidate(redraw)
+        screens = {'%3': partial, '%4': '› '}
+        routes = []
+        snapshots = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return dict(session='FixtureCurie', pane_id=p,
+                            incarnation=b._incarnation, height=24)
+
+        async def capture(pane, *args, **kwargs):
+            return SimpleNamespace(lines=screens[pane].splitlines()[-kwargs['max_lines']:])
+
+        async def snapshot(pane, **kwargs):
+            snapshots.append(pane)
+            # A history page can omit the current native request entirely.
+            return SimpleNamespace(lines=['older fixture text', '› old draft'], clipped=False)
+
+        async def capture_approval(pane, **kwargs):
+            return dict(text=screens[pane], command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def wrong_route(*args, **kwargs):
+            routes.append((args, kwargs))
+            pytest.fail('prepare/cancel must not send or approve')
+
+        bridge.capture_mobile_preview = capture
+        bridge.capture_mobile_snapshot = snapshot
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = wrong_route
+        bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge)
+        actual_inspect = approval.inspect
+
+        async def inspect(pane, owner):
+            if pane == '%3' and screens[pane] == redraw:
+                # Model the legitimate generic terminal response explicitly,
+                # independent of which parser recognized the partial redraw.
+                return dict(state='terminal', message='Approval needs terminal review')
+            return await actual_inspect(pane, owner)
+
+        approval.inspect = inspect
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
+                                              approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+
+            async def query_for(reader, pane_label):
+                targets = (await coordinator.request('targets', dict(reader, name='FixtureCurie')))['targets']
+                selected = next(t for t in targets if t['pane_label'].endswith(pane_label))
+                return dict(reader, choice=selected['choice'])
+
+            def prepare(query, preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            async def blocked(query, preview):
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, preview))
+                assert not coordinator.intents and not approval.tokens and not routes
+
+            async def normal(query):
+                preview = await coordinator.request('preview', query)
+                assert 'approval' not in preview and 'question' not in preview
+                intent = await coordinator.request('prepare', prepare(query, preview))
+                assert intent['state'] == 'prepared' and not routes
+                await coordinator.request('cancel', dict(scope, reader_epoch=query['reader_epoch'],
+                                                          intent=intent['intent']))
+
+            query = await query_for(scope, 'pane 0')
+            if case != 'first-history':
+                initial = await coordinator.request('preview', query)
+                assert initial['approval']['state'] == 'terminal'
+                assert 'token' not in initial['approval']
+                await blocked(query, initial)
+            if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
+                        'history-during-redraw'):
+                if case == 'new-reader-redraw':
+                    query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
+                screens['%3'] = {'kindless-redraw': redraw, 'empty-redraw': '',
+                                 'history-during-redraw': '› Old prompt\nField 1/1'}.get(
+                    case, partial.rsplit('\n', 1)[0])
+                ambiguous = await coordinator.request('preview', query)
+                await blocked(query, ambiguous)
+                assert ambiguous['approval']['state'] == 'terminal'
+                assert 'token' not in ambiguous['approval'] and 'choices' not in ambiguous['approval']
+            else:
+                reader = dict(scope, reader_epoch='c' * 32)
+                query = await query_for(reader, 'pane 0')
+                history = await coordinator.request('preview', dict(query, offset=0, lines=2))
+                assert snapshots == ['%3'] and 'older fixture text' in history['text']
+                assert 'snapshot' in history
+                await blocked(query, history)
+            # A separate pane is a positive control even while %3 is held.
+            await normal(await query_for(scope, 'pane 1'))
+            screens['%3'] = {'missing-footer': '› \n? for shortcuts',
+                             'history-during-redraw': '› \ngpt-5.4 high · 84% context left'
+                             }.get(case, '› ')
+            await normal(query)
+            assert not routes and not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('composer_index,clipped', [(0, False), (1, False), (1, True)],
                          ids=['expand-button', 'no-expand-button', 'clipped-bottom'])
 def test_dsh_phone_preview_clears_after_native_approval_closes(tmp_path, composer_index, clipped):
