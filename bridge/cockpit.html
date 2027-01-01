@@ -9064,8 +9064,8 @@ function renderUsagePopover(opening=false){
   }
   body.replaceChildren(...rows);}
 
-// Keep a named account's last reading as previous; a window past its reset is unknown.
-function usageKeepNamedCodex(p){
+// Keep a grouped account's last reading as previous; a window past its reset is unknown.
+function usageKeepCodex(p){
   if(p.status==='unavailable')return p;
   const now=Date.now()/1000;
   return {...p,status:'stale',reason:'telemetry_unavailable',windows:p.windows.map(w=>
@@ -9091,7 +9091,8 @@ async function pollUsage(force,retry=true){
       usageRetry=setTimeout(()=>!document.hidden&&pollUsage(true,false),2000);
   }catch(e){
     if(previous){
-      usageData={...previous,providers:previous.providers.map(p=>usageNamedCodex(p.provider)?usageKeepNamedCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
+      const grouped=previous.providers.some(p=>usageNamedCodex(p.provider));
+      usageData={...previous,providers:previous.providers.map(p=>(usageNamedCodex(p.provider)||grouped&&p.provider==='codex')?usageKeepCodex(p):p.measurement_kind==='balance'&&p.status==='ok'&&p.balance
         ?{...p,status:'stale',reason:'telemetry_unavailable'}:p)};
     }
   }finally{usageLoading=false;}
