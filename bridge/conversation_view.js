@@ -522,6 +522,27 @@ function placeCrops(box,tiles){
     const toolGroupFor=new Map();
     let submissions=[],submissionTimer=0,flashTimer=0,readSequence=0,coalescingRecord=null;
     const sending=new Map();
+    const uncertainHistory=new Map();
+    let uncertainHistoryOverflow=false;
+    function retainHistory(item,eligible=false){
+      if(!item)return;
+      if(!item.matchable||typeof item.raw!=='string'){uncertainHistoryOverflow=true;return;}
+      if(!item.attemptId&&!item.id){uncertainHistoryOverflow=true;return;}
+      const key=JSON.stringify([item.attemptId?'attempt':'sent',item.attemptId||item.id]);
+      const prior=uncertainHistory.get(key);
+      if(prior){
+        if(!eligible||prior.raw!==item.raw||prior.scope!==item.scope||prior.at!==item.at)prior.invalid=true;
+        return;
+      }
+      if(uncertainHistory.size>=16){uncertainHistoryOverflow=true;return;}
+      uncertainHistory.set(key,{name:item.name,attemptId:item.attemptId,scope:item.scope,base:item.witnessBase,
+        generation:item.witnessGeneration,known:item.known,raw:item.raw,nextRead:item.nextRead,at:item.at,
+        invalid:!eligible||item.invalidHistoryWitness||item.recorded,deadline:Date.now()+60000});
+    }
+    function invalidateHistoryWitness(){
+      for(const item of uncertainHistory.values())item.invalid=true;
+      for(const item of sending.values())item.invalidHistoryWitness=true;
+    }
     const observedIds=new Set(),matchedSubmissions=new Set(),pendingEl=el('.conversation-pending');
     const normalizePrompt=text=>(root.OrreryConversationMarkdown?.submissionText(text)??text).replace(/\s+/gu,' ').trim();
     const COALESCING_MS=5000;
@@ -1103,7 +1124,7 @@ function placeCrops(box,tiles){
           let dismiss=label.querySelector('.conversation-submission-dismiss');
           if(dismissible&&!dismiss){
             dismiss=document.createElement('button');dismiss.type='button';dismiss.className='oc-btn oc-btn--quiet oc-btn--s oc-btn--auto oc-btn--text conversation-submission-dismiss';dismiss.textContent='Dismiss';dismiss.setAttribute('aria-label','Dismiss send receipt');
-            dismiss.addEventListener('click',()=>{keepReaderFocus(row);submissions=submissions.filter(entry=>entry.id!==item.id);renderSubmissions();});label.appendChild(dismiss);
+            dismiss.addEventListener('click',()=>{keepReaderFocus(row);retainHistory(item);submissions=submissions.filter(entry=>entry.id!==item.id);renderSubmissions();});label.appendChild(dismiss);
           }else if(!dismissible&&dismiss){keepReaderFocus(dismiss);dismiss.remove();}
           const note=row.querySelector('.conversation-submission-note');note.hidden=state!=='unmatched';
           const noteText=item.unmatched?'Check the conversation above.':'';if(note.textContent!==noteText)note.textContent=noteText;
@@ -1122,6 +1143,8 @@ function placeCrops(box,tiles){
       for(const [row,origin] of flights)motion?.flyPrompt(row,origin);
     }
     function clearSubmissions(){
+      invalidateHistoryWitness();
+      for(const item of [...submissions,...sending.values()])retainHistory(item);
       copiedInputs.clear();
       submissions=[];coalescingRecord=null;sending.clear();observedIds.clear();matchedSubmissions.clear();broadcasted.clear();clearTimeout(submissionTimer);clearTimeout(flashTimer);
       flashTimer=0;screen.classList.remove('conversation-just-submitted');renderSubmissions();
@@ -1594,6 +1617,8 @@ function placeCrops(box,tiles){
             }
           }
           const consumed=new Set(matched);
+          for(const item of consumed)if(item.raw!==event.text||
+            [...uncertainHistory.values()].some(other=>other.name===agent&&other.raw===event.text))retainHistory(item);
           submissions=submissions.filter(item=>!consumed.has(item));matchedSubmissions.add(key);
         }else if(eligible.length&&event.kind==='text'&&!event.input_part){
           // A new user record exists, but we cannot assert which send it is.
@@ -1882,7 +1907,7 @@ function placeCrops(box,tiles){
     }
     function modeMessage(text){if(!text&&document.activeElement===modeInfo&&opened)scroll.focus({preventScroll:true});modeInfo.title=text;modeInfo.setAttribute('aria-label',text);paintStatus();}
     function resetReplyMotion(){lastReplyPoll=null;motion?.stop();}
-    function stop(keepFollow=false){stopTailRelease();resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
+    function stop(keepFollow=false){invalidateHistoryWitness();last.completeCodexTail=null;stopTailRelease();resetReplyMotion();clearReferenceFlash();referenceJump=null;clearTimeout(timer);clearTimeout(jumpTimer);timer=jumpTimer=0;sessionReloadAttempted=false;endTemporary();if(controller)controller.abort();controller=null;generation++;busy=holding=false;cancelEarlier();if(!keepFollow)followPending=false;}
     function clear({keepSubmissions=false,keepReading=true,keepPreview=false}={}){
       unconfirmed='';
       filePin?.bind();
@@ -1890,7 +1915,7 @@ function placeCrops(box,tiles){
       stopTailRelease();
       if(keepPreview)preview?.syncInline([],events);
       else{preview?.close();preview?.resetInline();}
-      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;limited=false;newCount=0;mode='';modeMessage('');paused=detached=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
+      closeNotice();noticeState={text:'',label:''};endTemporary();tablePositions.clear();toolGroups=[];toolGroupFor.clear();shellRows.clear();stepView?.reset();if(!keepSubmissions)clearSubmissions();lastPosition=null;layoutScroll=null;clearTimeout(jumpTimer);jumpTimer=0;events.clear();keepReaderFocus(eventsEl);eventsEl.replaceChildren();motion?.stopReply();liveRow=null;liveSample=null;heldTail=null;tailRoom.hidden=true;seenLiveText=revealedLiveText='';before=after=invalidCursor=null;last.bindingId=null;last.completeCodexTail=null;hasOlder=false;limited=false;newCount=0;mode='';modeMessage('');paused=detached=false;followPending=false;retainedBytes=0;earlier.hidden=true;retry.hidden=true;empty.hidden=false;empty.textContent='Loading conversation…';position();
     }
     const tableKey=(article,index)=>JSON.stringify([article.dataset.eventId,index]);
     function saveTables(){
@@ -2224,7 +2249,7 @@ function placeCrops(box,tiles){
       if(!['fresh_tail','snapshot'].includes(mode)){
         const kept=[...events.values()];
         before=kept[0]?.cursor_before||before;
-        if(!fromStart){after=kept[kept.length-1]?.cursor_after||after;paused=true;}
+        if(!fromStart){after=kept[kept.length-1]?.cursor_after||after;last.completeCodexTail=null;paused=true;}
         hasOlder=true;
       }
       return true;
@@ -2528,12 +2553,12 @@ function placeCrops(box,tiles){
     // conversation_legacy_read: the server lets it take over its own held slot.
     const readerId=Array.from(root.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
     // What the last answer said, for plan().
-    const initialPoll={hold:false,slot:false,refused:false,rows:0,catchUp:false,failed:false,bindingId:null};
+    const initialPoll={hold:false,slot:false,refused:false,rows:0,catchUp:false,failed:false,bindingId:null,completeCodexTail:null};
     let last={...initialPoll};
     // While the agent changes its model, what it said stays on the screen until its new record can be shown below it.
     let leftAt=-Infinity,carried=false,launch;
     const leaving=()=>events.size>0&&performance.now()-leftAt<30000;
-    const carry=()=>{if(!carried||leaving())launch=(getContext()||{}).created;carried=true;before=after=invalidCursor=null;last.bindingId=null;hasOlder=false;};
+    const carry=()=>{if(!carried||leaving())launch=(getContext()||{}).created;carried=true;before=after=invalidCursor=null;last.bindingId=null;last.completeCodexTail=null;hasOlder=false;};
     // Load earlier gives way to the end of this pane's held poll and
     // releases other panes' held polls while the request runs.
     function cancelEarlier(){
@@ -2605,6 +2630,43 @@ function placeCrops(box,tiles){
     }
     const nativeFileId=cursor=>/^([0-9a-f]{24}):\d+:\d+:\d+$/.exec(cursor)?.[1]||null;
     const validBindingId=value=>typeof value==='string'&&/^[a-f0-9]{24}$/.test(value);
+    function historyCursor(value){
+      const match=typeof value==='string'&&/^([0-9a-f]{24}):(0|[1-9][0-9]{0,19})$/.exec(value);
+      return match?{file:match[1],offset:BigInt(match[2])}:null;
+    }
+    function historyWitnessBase(){
+      try{
+        const c=getContext()||{};
+        if(providerLabel!=='Codex'||!['codex','codex-cli'].includes(c.program)||mode!=='cursor'||
+           invalidCursor!==null||!presented||record||detached||carried||paused||last.failed||
+           after!==last.completeCodexTail||c.switching||c.isRemote||fingerprint(c)!==contextKey)return null;
+        return historyCursor(after)?after:null;
+      }catch(_){return null;}
+    }
+    function returnedHistoryAttempt(event,key,sequence,resynchronizing,page,requested,original){
+      if(uncertainHistoryOverflow||resynchronizing||!historyWitnessBase()||page.provider!=='codex'||page.mode!=='cursor'||
+         page.agent!==agent||page.ok!==true||page.has_newer!==false||page.skipped_large_record!==false||
+         page.limited===true||page.queue_events?.length||original!==event||
+         event.input_part||event.input_text||event.input_notices?.length||event.queued_notice||event.input_image_marker||
+         Object.keys(event).some(key=>key.startsWith('queue_'))||event.references?.length||event.mail?.length||event.variant||
+         event.input_image_count||event.truncated!==false||
+         event.role!=='user'||event.kind!=='text'||event.text.length>65536||isPast(event))return null;
+      const comparable=item=>typeof item.raw==='string'&&(item.raw===event.text||
+        normalizePrompt(item.raw)===normalizePrompt(event.text)||root.OrreryConversationReply?.matches?.(item.raw,event.text));
+      const related=item=>item.name===agent;
+      const possible=[...uncertainHistory.values()].filter(item=>related(item)&&comparable(item));
+      if(possible.length!==1||[...sending.values(),...submissions].some(item=>related(item)&&comparable(item)))return null;
+      const item=possible[0],ts=Date.parse(event.ts);
+      if(!item.attemptId||item.scope!==contextKey||item.generation!==generation||item.invalid||
+         item.known?.has(key)||item.raw!==event.text||sequence<item.nextRead||!Number.isFinite(ts)||ts<=item.at)return null;
+      const cursors=[item.base,requested,page.before,event.cursor_before,event.cursor_after,page.after].map(historyCursor);
+      if(!cursors[0]||cursors.some(c=>!c||c.file!==cursors[0].file))return null;
+      const [base,start,first,before,end,tail]=cursors;
+      if(!(base.offset<=start.offset&&start.offset<=first.offset&&first.offset<=before.offset&&before.offset<end.offset&&end.offset<=tail.offset)||
+         event.id!==String(before.offset))return null;
+      uncertainHistory.delete(JSON.stringify(['attempt',item.attemptId]));
+      return Date.now()<item.deadline?item.attemptId:null;
+    }
     function claudeEventKey(event){
       const block=typeof event?.id==='string'?event.id.split(':')[2]||'':'';
       return JSON.stringify([event?.kind||'',event?.role||'',event?.ts||'',event?.variant||'',
@@ -2675,9 +2737,10 @@ function placeCrops(box,tiles){
         }
       }
       if(retryLatest||claudeResync||(canRecover()&&repeatsLoadedStep(page.events))){
+        invalidateHistoryWitness();
         // A rewrite can leave the old byte offset on a different valid line,
         // or move a Claude transcript to a new inode within the same session.
-        invalidCursor=options.after;after=null;
+        invalidCursor=options.after;after=null;last.completeCodexTail=null;
         sequence=++readSequence;
         page=await source.read(name,{signal:options.signal});
       }
@@ -2816,7 +2879,11 @@ function placeCrops(box,tiles){
         // catch-up pages before arming motion again.
         if(direction!=='older'&&presented&&!document.hidden&&(!page.has_newer||replySince!==null))lastReplyPoll=started;
         // The server saw no change since this cursor: keep every row as is.
-        if(!resynchronizing&&page.unchanged===true&&direction==='newer'&&page.after===after){message('');return;}
+        if(!resynchronizing&&page.unchanged===true&&direction==='newer'&&page.after===after){
+          if(last.completeCodexTail!==after||options.after!==after||page.provider!=='codex'||page.mode!=='cursor'||
+             page.has_newer!==false||page.skipped_large_record===true)last.completeCodexTail=null;
+          message('');return;
+        }
         if(direction!=='older'&&validBindingId(page.binding_id)){
           if(validBindingId(last.bindingId)&&page.binding_id!==last.bindingId)throw Object.assign(new Error('New session'),{code:'history_changed'});
           last.bindingId=page.binding_id;
@@ -2890,7 +2957,7 @@ function placeCrops(box,tiles){
             // This page is dropped and read again on resume: its queue receipts are not used yet.
             // A recovery page repeats receipts that were used before, so all of them stay observed.
             if(!resynchronizing)for(const event of page.queue_events||[])observedIds.delete(recordKey(event));
-            paused=true;paintLiveText();message('Updates paused at reader limit. Scroll to the bottom or select Latest to resume.','Updates paused');position();return;
+            last.completeCodexTail=null;paused=true;paintLiveText();message('Updates paused at reader limit. Scroll to the bottom or select Latest to resume.','Updates paused');position();return;
           }
         }
         // Native snapshots and recovery reads repeat their window. Leave an identical
@@ -3044,6 +3111,12 @@ function placeCrops(box,tiles){
             else{after=null;last.failed=true;}
           }
         }
+        if(direction!=='older'){
+          const end=historyCursor(after),start=historyCursor(options.after);
+          last.completeCodexTail=page.provider==='codex'&&page.mode==='cursor'&&page.has_newer===false&&
+            page.skipped_large_record===false&&page.limited!==true&&!resynchronizing&&!around&&end&&
+            ((direction==='initial'&&!options.after)||(direction==='newer'&&start&&start.file===end.file&&start.offset<=end.offset))?after:null;
+        }
         if(within&&direction!=='older')paused=detached=page.has_newer===true;
         const trimmed=trim(direction!=='older');earlier.hidden=!hasOlder;
         if(!unchangedSnapshot)regroupTools(focusedGroup);
@@ -3061,8 +3134,11 @@ function placeCrops(box,tiles){
             const event=receiptEvent(original);
             if(event.role!=='user'||event.kind!=='text'||event.truncated||event.input_part)continue;
             const key=recordKey(event);
-            if(!replayed.has(key)&&!matchedSubmissions.has(key)&&!submissions.some(item=>item.raw===event.text))
-              document.dispatchEvent(new CustomEvent('oc:prompt-recorded',{detail:{name:agent,text:event.text,at:Date.parse(event.ts)}}));
+            if(!replayed.has(key)&&!matchedSubmissions.has(key)&&!submissions.some(item=>item.raw===event.text)){
+              let attemptId=null;
+              try{attemptId=returnedHistoryAttempt(event,key,sequence,resynchronizing,page,options.after,original);}catch(_){/* Legacy receipt event still applies. */}
+              document.dispatchEvent(new CustomEvent('oc:prompt-recorded',{detail:{name:agent,text:event.text,at:Date.parse(event.ts),...(attemptId?{attemptId}:{})}}));
+            }
           }
         }
         for(const [article,key] of arrivingPrompts)if(!matchedSubmissions.has(key)&&!early.some(([row])=>row===article))motion?.prompt(article);
@@ -3105,7 +3181,7 @@ function placeCrops(box,tiles){
         if(token!==generation)return;
         holding=false;
         if(error.name==='AbortError'||(getContext()||{}).switching)return;
-        if(direction!=='older')lastReplyPoll=null;
+        if(direction!=='older'){lastReplyPoll=null;last.completeCodexTail=null;}
         if(automaticOpening&&READER_UNAVAILABLE.has(error.code)){
           close({focus:false});return;
         }
@@ -3321,6 +3397,7 @@ function placeCrops(box,tiles){
       const matchable=detail.text.length<=65536,current=detail.paneId&&getContext();
       sending.set(detail.attemptId,{id:detail.attemptId,attemptId:detail.attemptId,name:agent,sending:true,
         order:++sendOrder,scope:current&&detail.paneId===current.terminalPaneId?fingerprint(current):null,
+        witnessBase:historyWitnessBase(),witnessGeneration:generation,
         raw:matchable?detail.text:null,matchable,known:new Set(observedIds),nextRead:readSequence+1,
         at:Number.isFinite(detail.startedAt)?detail.startedAt:Date.now(),
         origin:detail.origin,attachments:detail.attachments,...submissionPreview(detail)});
@@ -3332,7 +3409,8 @@ function placeCrops(box,tiles){
       if(presented&&nearBottom())detail.onPresented?.();
     });
     listen(document,'oc:prompt-send-cancelled',event=>{
-      const attempt=event.detail?.attemptId;
+      const attempt=event.detail?.attemptId,pending=sending.get(attempt);
+      if(event.detail?.uncertain===true&&pending)retainHistory(pending,event.detail.plainHistory===true);
       if(sending.delete(attempt)){
         if(coalescingRecord?.deferred?.attemptId===attempt)coalescingRecord=null;
         renderSubmissions();
@@ -3341,7 +3419,7 @@ function placeCrops(box,tiles){
     listen(document,'oc:prompt-submitted',event=>{
       const detail=event.detail,attempt=detail?.attemptId;
       const pending=attempt&&sending.get(attempt);if(pending)sending.delete(attempt);
-      if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending)renderSubmissions();return;}
+      if(!opened||!enabled||detail?.name!==agent||attempt&&!pending){if(pending){retainHistory(pending);renderSubmissions();}return;}
       if(typeof detail.text==='string'&&typeof detail.id==='string'&&!submissions.some(item=>item.id===detail.id)){
         const text=normalizePrompt(detail.text);
         const presentation=pending?{reference:pending.reference,quotes:pending.quotes,sticker:pending.sticker,voice:pending.voice,notes:pending.notes,preview:pending.preview}:submissionPreview(detail);
@@ -3362,7 +3440,7 @@ function placeCrops(box,tiles){
         motion?.acknowledge(speakers.at(-1));
         screen.classList.add('conversation-just-submitted');clearTimeout(flashTimer);
         flashTimer=setTimeout(()=>{flashTimer=0;screen.classList.remove('conversation-just-submitted');},1800);
-      }
+      }else if(pending)retainHistory(pending);
       if((carried||(getContext()||{}).switching)&&!nearBottom())return; // Sent when the switch began, and the person reads further up since.
       if(!presented){followPending=true;return;}
       preview?.closeAfterReply();
@@ -3410,9 +3488,10 @@ function placeCrops(box,tiles){
     listen(scroll,'click',()=>{heldTail=null;},true);
     // A hidden tab keeps no held poll: end one that is waiting, so its
     // browser connection and the server's slot are returned at once.
-    listen(document,'oc:reader-connection',resetReplyMotion);
-    listen(window,'offline',resetReplyMotion);
-    listen(window,'online',resetReplyMotion);
+    const resetHistoryConnection=()=>{invalidateHistoryWitness();last.completeCodexTail=null;resetReplyMotion();};
+    listen(document,'oc:reader-connection',resetHistoryConnection);
+    listen(window,'offline',resetHistoryConnection);
+    listen(window,'online',resetHistoryConnection);
     listen(document,'visibilitychange',()=>{if(document.hidden){resetReplyMotion();quotes.releaseVoice();}preview?.setVisible(opened&&presented&&!document.hidden,{covered:opened&&presented});paintActivity();paintLiveText();if(document.hidden){clearTimeout(timer);timer=0;if(holding)controller?.abort();}else if(opened){if(events.size)plan();else load('initial');}});
     preference();paintControls();
     return Object.freeze({open,close,relocate,canPin,find(){if(opened&&presented)(record?.view.find||finder?.show)?.();},follow:asked=>finder?.follow(asked),findBox:finder?.box,revealSticker,reconcile:context,get opened(){return opened;},get panel(){return panel;},refresh:()=>load(events.size?'newer':'initial'),

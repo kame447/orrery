@@ -360,3 +360,108 @@ def test_one_record_never_stands_for_two_sends_of_the_same_text(cockpit):
     assert js("shown('The same text')")==[1,1]
     js("record('two','The same text twice')")
     wait("shown('The same text').join()==='2,0'")
+
+
+@pytest.mark.parametrize('case', ['same-record', 'opaque-cursor', 'other-record', 'changed-context', 'duplicate-send'])
+def test_back_to_draft_history_requires_its_own_append_record(cockpit, tmp_path, case):
+    from test_conversation_history import history
+
+    js, wait, _ = prepare(cockpit)
+    js("conversationView.close();sentText='Generated returned draft';window.clockBase=clock")
+    text = js('sentText')
+
+    def line(stamp):
+        return (json.dumps(dict(timestamp=stamp, type='response_item',
+                                payload=dict(type='message', role='user',
+                                             content=[dict(type='input_text', text=text)]))) + '\n').encode()
+
+    def wire(page):
+        page = dict(page, ok=True, agent='ReviewFixture', provider='codex', mode='cursor')
+        if case == 'opaque-cursor':
+            # The legacy presentation fixture deliberately lacks native identity.
+            page.update(before='tail', after='tail', events=[
+                {key: value for key, value in event.items() if key not in ('cursor_before', 'cursor_after')}
+                for event in page['events']])
+        return page
+
+    old = line(js('new Date(clockBase-10000).toISOString()'))
+    path = tmp_path.resolve() / 'return-draft.jsonl'
+    path.write_bytes(old)
+    initial = history.read_codex_page(str(path))
+    assert len(initial['events']) == 1
+    js("currentAgents[0].transcript_path=" + json.dumps(str(path)) + ";window.initialPage=" + json.dumps(wire(initial)) + """;
+        window.deltaPage=null;window.historyReads=[];window.attemptIds=[];window.recordedAttempts=[];
+        document.addEventListener('oc:prompt-sending',e=>attemptIds.push(e.detail.attemptId));
+        document.addEventListener('oc:prompt-recorded',e=>{
+          if(e.detail.text===sentText)recordedAttempts.push(e.detail.attemptId??null);
+        });
+        OrreryConversationSource.Source.prototype.read=async(name,{after=null}={})=>{
+          historyReads.push(after);
+          if(after===null)return initialPage;
+          if(deltaPage&&after===initialPage.after)return deltaPage;
+          return {...initialPage,events:[],after,has_newer:false};
+        };
+        packets.length=0;
+        window.returnHistoryTimeouts=[];const sourceTimeout=window.setTimeout;
+        window.setTimeout=(callback,delay,...args)=>{
+          if(delay===6500){returnHistoryTimeouts.push(callback);return -1;}
+          return sourceTimeout(callback,delay,...args);
+        };
+        window.send=p=>{packets.push(p);return true;};
+        conversationView.open();
+    """)
+    wait("""reader.isConnected&&!reader.hidden&&reader===document.querySelector('.conversation-panel:not([hidden])')
+         &&reader.querySelector('[data-event-id="0"]')!==null""")
+
+    # No terminal ACK is generated: expire only the existing submit timer.
+    attempts = 2 if case == 'duplicate-send' else 1
+    for n in range(attempts):
+        js("clock+=1000;promptInput.value=sentText;promptInput.dispatchEvent(new Event('input'));void sendPrompt()")
+        wait(f"attemptIds.length==={n+1}&&promptBusy&&returnHistoryTimeouts.length===1&&"
+             f"packets.filter(p=>p.type==='submit-prompt').length==={n+1}")
+        js("clock+=6500;returnHistoryTimeouts.shift()()")
+        wait("!promptBusy&&!promptUnconfirmed.hidden")
+        assert js("lateAcks.has(packets.filter(p=>p.type==='submit-prompt').at(-1).inputAck)")
+        assert js("promptInput.value===sentText&&!!unconfirmedSend?.receipt")
+        js('promptUnconfirmedAgain.click()')
+        assert js("promptUnconfirmed.hidden&&promptInput.value===sentText&&returnedSend?.returnedOwnsDraft?.()===true")
+        assert js("packets.filter(p=>p.type==='submit-prompt').length") == n+1
+
+    if case == 'changed-context':
+        # The same visible agent/pane now refers to a different binding.
+        js("""window.previousHistoryRow=reader.querySelector('[data-event-id="0"]');
+          currentAgents[0].history_session_id='another-recording';
+          document.dispatchEvent(new Event('oc:agents'));""")
+        wait("""(()=>{const row=reader.querySelector('[data-event-id="0"]');
+          return reader.isConnected&&!reader.hidden&&row&&row!==previousHistoryRow})()""")
+
+    js('clock+=1000')
+    new = line(js('new Date(clock).toISOString()'))
+    delta_path, cursor = path, initial['after']
+    if case == 'other-record':
+        # A mismatched successful response is injected at the browser source
+        # boundary. The native API itself would reject the foreign old cursor.
+        delta_path = tmp_path.resolve() / 'other-draft.jsonl'
+        delta_path.write_bytes(old)
+        cursor = history.read_codex_page(str(delta_path))['after']
+        assert cursor.split(':')[0] != initial['after'].split(':')[0]
+    with delta_path.open('ab') as stream:
+        stream.write(new)
+    delta = history.read_codex_page(str(delta_path), after=cursor)
+    assert len(delta['events']) == 1 and delta['events'][0]['text'] == text
+    assert delta['events'][0]['cursor_before'] == cursor
+    selector = '[data-event-id="' + delta['events'][0]['id'] + '"]'
+    js('window.deltaPage=' + json.dumps(wire(delta)) + ';conversationView.refresh()')
+    wait('reader.querySelector(' + json.dumps(selector) + ')!==null&&recordedAttempts.length===1')
+    if case == 'same-record':
+        assert js('recordedAttempts[0]===attemptIds[0]')
+        assert js("promptInput.value===''&&promptUnconfirmed.hidden")
+    else:
+        assert js('recordedAttempts[0]===null')
+        assert js('promptInput.value===sentText&&promptUnconfirmed.hidden')
+    # A repeat poll cannot spend the same recorded event a second time.
+    js('conversationView.refresh()')
+    assert js('recordedAttempts.length') == 1
+    assert js("packets.filter(p=>p.type==='submit-prompt').map(p=>[p.paneId,p.data])") == [
+        ['%901', text]] * attempts
+    assert js('receipts.length') == 0

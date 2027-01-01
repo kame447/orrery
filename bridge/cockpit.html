@@ -18504,6 +18504,14 @@ function hideUnconfirmedSend(){
 }
 document.addEventListener('oc:prompt-recorded',({detail})=>{
   const pending=unconfirmedSend;
+  if(!pending){
+    const returned=returnedSend;
+    if(!currentReturnedSend(returned)||!returned.receipt?.matchesReturned?.(detail))return;
+    if(returned.held)clearHeldPrompt(returned.held,true);
+    else if(returned.returnedOwnsDraft)clearDeliveredDraft(detail.name,returned.text,returned.returnedOwnsDraft);
+    if(returnedSend===returned)returnedSend=null;
+    return;
+  }
   if(!pending?.receipt?.matches(detail))return;
   if(pending.held)clearHeldPrompt(pending.held,true);
   else if(pending.imageText){
@@ -18684,7 +18692,7 @@ function hideRefusalNotice(){
   if(promptRefusal.hidden)return;
   promptRefusal.hidden=true;promptRefusal.title='';promptRefusal.removeAttribute('aria-label');
 }
-function requestComposerInput(target,message,onLate=null){
+function requestComposerInput(target,message,onLate=null,onDispatched=null){
   return new Promise(resolve=>{
     const isPrompt=message.type==='steer-prompt'||message.type==='submit-prompt'&&message.mode!=='queue-status';
     const id=Date.now()+':'+(++promptAckSequence);
@@ -18722,7 +18730,7 @@ function requestComposerInput(target,message,onLate=null){
       if(isPrompt)logUnroutedPrompt(target.session,'dispatch-failed');
       done(status);
     };
-    try{if(!send(payload))dispatchFailed('refused');}
+    try{if(!send(payload))dispatchFailed('refused');else{try{onDispatched?.();}catch(_){}}}
     catch(_){dispatchFailed('unknown');}
   });
 }
@@ -18836,7 +18844,8 @@ function trackPrompt(target,text,displayText=text,attachments=[],singleDraft=fal
       return sameSteerTarget(target,current)&&target.tmuxSessionId===current.tmuxSessionId&&target.tmuxSessionCreated===current.tmuxSessionCreated&&sameRecipient(record,current);
     },
     matches:record=>record.name===target.session&&record.at>submittedAt&&record.text===text,
-    cancel:()=>{release();read?.(false);notify('oc:prompt-send-cancelled');},
+    matchesReturned:record=>record.attemptId===attemptId&&record.name===target.session&&record.at>submittedAt&&record.text===text,
+    cancel:(uncertain=false,plainHistory=false)=>{release();read?.(false);notify('oc:prompt-send-cancelled',{uncertain,plainHistory});},
     publish:(count,queueAction=null,queueHint=false)=>{
       release();read?.(true);
       document.dispatchEvent(new CustomEvent('oc:tour-action',{detail:{id:'talk',name:target.session}}));
@@ -18962,7 +18971,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
     }
     for(const record of records){
       let status='refused',reason=null,detail=null,receipt=null,problem='',originalPath=false,queueAction=null;
-      let fallback=null,queueHint=false;
+      let fallback=null,queueHint=false,plainHistoryAttempt=false;
       try{
         let target=await resolveComposerTarget(record,connection);
         const sameTarget=()=>(options.sticker||!globalThis.promptCovered?.())&&socket===connection&&sameRecipient(record,target)&&composerTargetPresent(target)&&stillValid(target);
@@ -19235,7 +19244,12 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           if(nativeQueueText(text))message.mode='queue';
           else queueHint=!entries.length&&!text.startsWith('/');
         }
-        let reply=await requestComposerInput(target,message,onLate);
+        const plainHistory=Boolean(records.length===1&&(manageDraft||options.pendingPrompt)&&record.vocabulary.program==='codex'&&
+          !options.sticker&&!options.pinReader&&!options.voice&&!options.converse&&!steerTarget&&!documentQuote&&!documentNotes&&
+          !textOnly&&!pdfRegionPreflight&&!imageRegionPreflight&&!deliveryReader?.hasReference&&!deliveryReader?.hasNoteAttachments&&
+          !entries.length&&!allPaths.length&&!cropPreviews.length&&!inkTicket&&message.type==='submit-prompt'&&
+          message.mode===undefined&&!queueHint&&currentAgentNamed(target.session)?.act_state!=='work'&&text===draft&&text===record.draft&&display===text);
+        let reply=await requestComposerInput(target,message,onLate,()=>{plainHistoryAttempt=plainHistory;});
         // Only this refusal is issued before the paste. A state change can
         // also be reported after a paste, even after clearing the draft.
         if(steerTarget&&reply.status==='refused'&&reply.reason==='steer-unavailable'&&reply.detail&&
@@ -19245,13 +19259,14 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           fallback=reply.detail!=='turn-ended';
           message.type='submit-prompt';
           if(fallback&&native)message.mode='queue';
+          plainHistoryAttempt=false;
           reply=await requestComposerInput(target,message,onLate);
         }
         if(!documentNotes&&!options.sticker&&!steerTarget&&reply.status==='refused'&&['pane-not-attached','terminal-unavailable'].includes(reply.reason)){
           const recovered=await recoverComposerTarget(record,target,connection,stillValid);
           if(recovered&&recovered.pane.meta.sessionId===target.tmuxSessionId){
             target=recovered;
-            if(valid())reply=await requestComposerInput(target,message,onLate);
+            if(valid()){plainHistoryAttempt=false;reply=await requestComposerInput(target,message,onLate);}
           }
         }
         status=reply.status;reason=reply.reason;detail=reply.detail;
@@ -19279,7 +19294,7 @@ async function sendPreparedPrompt(records,draft,compose,stillValid,entries,expli
           problem='Could not prepare the prompt';
         }
       }finally{
-        if(status!=='accepted')receipt?.cancel();
+        if(status!=='accepted')receipt?.cancel(status==='unknown',plainHistoryAttempt);
         results.push({...record,status,reason,detail,steer:Boolean(steerTarget)&&fallback===null,receipt,problem,originalPath,queueAction,fallback,queueHint});
         releaseComposerTarget(record.name,connection);
       }
