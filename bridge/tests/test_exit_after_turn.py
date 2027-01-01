@@ -377,7 +377,7 @@ def test_bulk_exit_counts_only_declines_confirmed_by_the_other_computer(roster, 
       postPeerSession=async(machine,body)=>{
         orders.push(body);
         if(body.action==='view')return {can_exit:true,ticket:'t',exit_after_turn:'available'};
-        if(!body.stop_now)throw Object.assign(new Error('It asks'),{stopNow:'waiting'});
+        if(!body.stop_now)throw Object.assign(new Error('It asks'),{status:200,stopNow:'waiting'});
         return {ok:true,result:'exited',stopped:true,...%s};
       };
       window.confirmExit=()=>{
@@ -464,7 +464,7 @@ def test_a_bulk_exit_stops_only_what_the_person_confirmed(roster):
         (far?peerSent:sent).push(body);
         if(!far&&sent.length<4)await new Promise(go=>first.push(go));
         const reply=answer(body,far||sent.length===4?'waiting':'working');
-        return new Response(JSON.stringify(reply),{status:reply.ok?200:409});
+        return new Response(JSON.stringify(reply),{status:far||reply.ok?200:409});
       };
       window.pick=()=>{
         setRosterSelectMode(true);

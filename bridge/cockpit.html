@@ -10299,16 +10299,24 @@ function postPeerSession(machine,body){
     if(!response.ok||payload?.ok===false){
       const error=new Error(payload?.error||`HTTP ${response.status}`);
       error.status=response.status;error.code=payload?.error;error.seen=payload?.count_only===true&&payload.seen;error.stopNow=payload?.stop_now;
-      error.sessionFailure=payload?.session_failure;
+      error.sessionFailure=payload?.session_failure;error.interrupted=payload?.interrupted;
       throw error;
     }
     return payload;
   });
 }
+const peerExitStopValues=['working','waiting'];
+const peerExitAfterTurnValues=['available','booked',...peerExitStopValues];
+const validPeerExitFlag=(value,allowed=peerExitStopValues)=>value===undefined||allowed.includes(value);
+const validPeerExitFlags=(stopNow,interrupted)=>validPeerExitFlag(stopNow)&&validPeerExitFlag(interrupted);
+function invalidPeerExitReply(stage){
+  return new Error((stage==='view'?'Exit not sent: ':'Exit not confirmed: ')+
+    'The remote adapter reply was invalid. Check the remote terminal.');
+}
 function peerExitFailure(error,stage){
   // Only a normal session result may carry a native refusal. Transport failures
   // are not refusals, and a failed exit reply cannot be retried automatically.
-  if(error?.status===200)return error;
+  if(error?.status===200)return validPeerExitFlags(error.stopNow,error.interrupted)?error:invalidPeerExitReply(stage);
   const reasons={
     not_sent_epoch_changed:'The remote session changed before sending',
     not_sent_transport:'The remote adapter could not be reached',
@@ -10344,6 +10352,9 @@ async function exitPeerAgent(agent,confirmed){
   if(session.mode!=='mobile_input'||typeof session.epoch!=='string')
     throw new Error('This peer does not expose session controls');
   const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name}).catch(error=>{throw peerExitFailure(error,'view');});
+  if(!view||typeof view!=='object'||Array.isArray(view)||typeof view.can_exit!=='boolean'||
+      !validPeerExitFlag(view.exit_after_turn,peerExitAfterTurnValues)||
+      (view.can_exit&&(typeof view.ticket!=='string'||!view.ticket)))throw invalidPeerExitReply('view');
   if(view.can_exit!==true||!view.ticket)
     throw new Error(view.error||'Exit is unavailable for this agent');
   checkBulkPeer(agent,confirmed);
@@ -10351,17 +10362,21 @@ async function exitPeerAgent(agent,confirmed){
   const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
     ...(after?{after_turn:true}:{}),...(seen&&(seen==='waiting'||after!=='available')?{stop_now:seen}:{})}).catch(error=>{
-      if(error.status!==200||!error.stopNow)throw peerExitFailure(error,'exit');
+      if(error.status===200&&!after&&(error.stopNow!==undefined||error.interrupted!==undefined))throw invalidPeerExitReply('exit');
+      if(error.status!==200||!validPeerExitFlags(error.stopNow,error.interrupted)||!error.stopNow)throw peerExitFailure(error,'exit');
       peerExits.set(tab.key,{booked:after!=='available',seen:error.stopNow,at:Date.now()});
       throw new Error(EXIT_WAITING+'. Exit again to decline it and close');
     });
+  const booked=result?.ok===true&&result.result==='booked'&&result.stopped===false;
+  const exited=result?.ok===true&&result.result==='exited'&&result.stopped===true;
+  // A legacy view did not offer after-turn controls; its reply cannot establish them.
+  if((!booked&&!exited)||!validPeerExitFlags(result.stop_now,result.interrupted)||
+      (!after&&(booked||result.stop_now!==undefined||result.interrupted!==undefined)))throw invalidPeerExitReply('exit');
   peerExits.delete(tab.key);
-  if(result.ok===true&&result.result==='booked'){
+  if(booked){
     peerExits.set(tab.key,{booked:true,seen:result.stop_now||'',at:Date.now()});
     return {...tab,booked:true,interrupted:result.interrupted};
   }
-  if(result.ok!==true||result.stopped!==true)
-    throw new Error(result.error||'The peer did not confirm the exit');
   return {...tab,interrupted:result.interrupted};
 }
 /* Remote reboot is the same two steps as local reboot: stop, then resume. */

@@ -156,7 +156,10 @@ def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer(roster):
 def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request(roster):
     js, wait, _ = roster
     js("""
-      window.peers=['node-view','node-before','node-peer','node-lost','node-refused'].map(machine_slug=>({
+      window.peers=['node-view','node-before','node-peer','node-lost','node-refused',
+        'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
+        'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
+        'node-legacy-interrupted'].map(machine_slug=>({
         name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
@@ -170,9 +173,12 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         posts.push([machine,body.action]);
         const base={contract:'orrery-mobile-pane-v1',epoch:body.epoch};
         const failure=code=>Response.json({error:'input_unavailable',state:'unavailable',session_failure:code},{status:503});
+        const invalid=()=>new Response('{',{status:200,headers:{'Content-Type':'application/json'}});
         if(body.action==='view'){
           if(machine==='node-view')return failure('response_timeout');
+          if(machine==='node-bad-view')return invalid();
           return Response.json({...base,ok:true,ticket:'a'.repeat(32),can_exit:true,managed_launch:true,
+            ...(machine==='node-bad-offer'?{exit_after_turn:'synthetic-private-marker'}:{}),
             controls:Object.fromEntries(['computer_use','browser_use'].map(key=>[key,
               {value:'off',action:null,reason:'',observation:'',options:[],unavailable:{}}]))});
         }
@@ -181,6 +187,14 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         if(machine==='node-peer')return Response.json({error:'session_not_sent'},{status:502});
         if(machine==='node-lost')return Response.json({error:'input_unavailable',state:'unavailable',
           session_failure:'synthetic-private-marker',stop_now:'waiting'},{status:503});
+        if(machine==='node-bad-exit')return invalid();
+        if(machine==='node-missing-result')return Response.json({...base,ok:true,stopped:true});
+        if(machine==='node-bad-refusal')return Response.json({...base,ok:false,error:'Approval is waiting.',stop_now:true});
+        if(machine==='node-bad-booked')return Response.json({...base,ok:true,result:'booked',stopped:false,stop_now:'synthetic-private-marker'});
+        if(machine==='node-bad-interrupted')return Response.json({...base,ok:true,result:'exited',stopped:true,interrupted:{}});
+        if(machine==='node-legacy-stop')return Response.json({...base,ok:false,error:'Approval is waiting.',stop_now:'waiting'});
+        if(machine==='node-legacy-booked')return Response.json({...base,ok:true,result:'booked',stopped:false});
+        if(machine==='node-legacy-interrupted')return Response.json({...base,ok:true,result:'exited',stopped:true,interrupted:'waiting'});
         return Response.json({...base,ok:false,error:'Approval is waiting.',stopped:false});
       };
       updateRosterBulkUI();rosterBulkExit.click();rosterBulkExit.click();
@@ -188,15 +202,31 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
     wait("bulkExitResults.open&&!bulkActionBusy")
     assert sorted(js("posts")) == sorted([['node-view','view'], ['node-before','view'], ['node-before','exit'],
         ['node-peer','view'], ['node-peer','exit'], ['node-lost','view'], ['node-lost','exit'],
-        ['node-refused','view'], ['node-refused','exit']])
+        ['node-refused','view'], ['node-refused','exit'], ['node-bad-view','view'],
+        ['node-bad-exit','view'], ['node-bad-exit','exit'], ['node-missing-result','view'], ['node-missing-result','exit'],
+        ['node-bad-offer','view'], ['node-bad-refusal','view'], ['node-bad-refusal','exit'],
+        ['node-bad-booked','view'], ['node-bad-booked','exit'], ['node-bad-interrupted','view'], ['node-bad-interrupted','exit'],
+        ['node-legacy-stop','view'], ['node-legacy-stop','exit'], ['node-legacy-booked','view'], ['node-legacy-booked','exit'],
+        ['node-legacy-interrupted','view'], ['node-legacy-interrupted','exit']])
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
         'Exit not sent: The remote session changed before sending. Check the remote terminal.',
         'Exit not sent: The peer relay could not connect. Check the remote terminal.',
         'Exit not confirmed: The remote reply could not be confirmed. Check the remote terminal.',
         'Approval is waiting.',
+        'Exit not sent: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not sent: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
     ]
     assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
+    assert js("peers.filter(p=>p.machine_slug.startsWith('node-legacy-')).every(p=>!peerExits.has(remoteTabKeyOf(p)))")
 
 
 def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
@@ -217,7 +247,7 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
           return {can_exit:true,ticket:'t',exit_after_turn:'waiting'};
         }
         if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{status:200,stopNow:'waiting'});
-        return {ok:true,stopped:true,interrupted:'waiting'};
+        return {ok:true,result:'exited',stopped:true,interrupted:'waiting'};
       };
       updateRosterBulkUI();rosterBulkExit.click();
     """)
