@@ -18455,14 +18455,21 @@ window.addEventListener('keydown',event=>{
     }
   }
 },true);
+function readerFindShortcut(event){
+  if(event.isComposing||event.defaultPrevented||!isFindShortcut(event)||!activeSession()||document.querySelector('.overlay.on,[aria-modal="true"]:not(.overlay,[hidden])')||!conversationView.find())return false;
+  event.preventDefault();return true;
+}
+// Native widgets keep their keys local. Let only the existing Reader Find
+// shortcut reach its existing handler before the widget stops bubbling.
+window.addEventListener('keydown',event=>{
+  if(event.target instanceof Element&&event.target.closest('[data-orrery-intelligent-ui]'))readerFindShortcut(event);
+},true);
 window.addEventListener('keydown',event=>{
   if(event.isComposing)return;
   if(isPaletteShortcut(event,hostPlatform)){
     event.preventDefault();openPalette();return;
   }
-  if(!event.defaultPrevented&&isFindShortcut(event)&&activeSession()&&!document.querySelector('.overlay.on,[aria-modal="true"]:not(.overlay,[hidden])')&&conversationView.find()){
-    event.preventDefault();return;
-  }
+  if(readerFindShortcut(event))return;
   if(event.key==='Escape'){
     if(document.querySelector('.crew-list:popover-open'))return;
     if(networkOverlay.classList.contains('on')){event.preventDefault();closeNetwork();return;}

@@ -211,7 +211,18 @@ def test_intelligent_ui_find_reads_literal_source_and_preserves_selection_and_qu
     js("window.findRaw="+row+".querySelector('.conversation-code');window.findProse="+row+".querySelector('p');"
        "window.findToggle=on=>{const setting=document.querySelector('#readerIntelligentUI');setting.checked=on;setting.dispatchEvent(new Event('change'));};findToggle(true)")
     assert js(count)==1
-    js("conversationView.find();window.findField=document.querySelector('.conversation-find.open input');findField.value='version';findField.dispatchEvent(new Event('input',{bubbles:true}))")
+    # Exercise the existing Mac shortcut contract even in a Linux browser;
+    # the focus and modifier key event themselves are native CDP input.
+    js("window.findPlatform=Object.getOwnPropertyDescriptor(navigator,'platform');Object.defineProperty(navigator,'platform',{configurable:true,value:'MacIntel'});"+row+".querySelector('input[type=range]').focus()")
+    try:
+        assert js("document.activeElement==="+row+".querySelector('input[type=range]')")
+        client.call('Input.dispatchKeyEvent', type='keyDown', key='f', code='KeyF', windowsVirtualKeyCode=70, modifiers=4)
+        client.call('Input.dispatchKeyEvent', type='keyUp', key='f', code='KeyF', windowsVirtualKeyCode=70, modifiers=4)
+        wait("Boolean(document.querySelector('.conversation-find.open input'))&&document.activeElement===document.querySelector('.conversation-find.open input')")
+    finally:
+        js("if(findPlatform)Object.defineProperty(navigator,'platform',findPlatform);else delete navigator.platform;delete window.findPlatform")
+    assert js(count)==1 and js("sourceFinds.length===0")
+    js("window.findField=document.querySelector('.conversation-find.open input');findField.value='version';findField.dispatchEvent(new Event('input',{bubbles:true}))")
     assert js(count)==0 and js("findRaw==="+row+".querySelector('.conversation-code')&&findRaw.textContent.includes('version')")
     wait("Boolean(document.querySelector('.conversation-find-hit[data-id=find-1]'))")
     assert js('sourceFinds')==['version']
