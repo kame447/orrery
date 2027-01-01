@@ -170,6 +170,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         const prefix='/telemetry/peer-relay/',suffix='/view/terminal/session',target=String(url);
         if(!target.startsWith(prefix)||!target.endsWith(suffix))return originalFetch(url,opts);
         const machine=target.slice(prefix.length,-suffix.length),body=JSON.parse(opts.body);
+        const modern=['node-bad-refusal','node-bad-booked','node-bad-interrupted'].includes(machine);
         posts.push([machine,body.action]);
         const base={contract:'orrery-mobile-pane-v1',epoch:body.epoch};
         const failure=code=>Response.json({error:'input_unavailable',state:'unavailable',session_failure:code},{status:503});
@@ -178,11 +179,14 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
           if(machine==='node-view')return failure('response_timeout');
           if(machine==='node-bad-view')return invalid();
           return Response.json({...base,ok:true,ticket:'a'.repeat(32),can_exit:true,managed_launch:true,
-            ...(machine==='node-bad-offer'?{exit_after_turn:'synthetic-private-marker'}:{}),
+            ...(machine==='node-bad-offer'?{exit_after_turn:'synthetic-private-marker'}:
+              modern?{exit_after_turn:'available'}:{}),
             controls:Object.fromEntries(['computer_use','browser_use'].map(key=>[key,
               {value:'off',action:null,reason:'',observation:'',options:[],unavailable:{}}]))});
         }
         if(body.action!=='exit'||body.ticket!=='a'.repeat(32))throw Error('Unexpected fixture action');
+        if((modern?body.after_turn!==true:'after_turn' in body)||'stop_now' in body)
+          throw Error('Unexpected fixture after-turn control');
         if(machine==='node-before')return failure('not_sent_epoch_changed');
         if(machine==='node-peer')return Response.json({error:'session_not_sent'},{status:502});
         if(machine==='node-lost')return Response.json({error:'input_unavailable',state:'unavailable',
