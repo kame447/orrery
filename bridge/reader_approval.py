@@ -1319,7 +1319,7 @@ class ApprovalCoordinator:
                         guard = {}
                         if callable(record_current):
                             guard['authorize'] = lambda: current() and record_current()
-                        elif (hermes or parsed['kind'] in ('command', 'mcp')
+                        elif (hermes or parsed['kind'] in ('command', 'mcp', 'cancel')
                               or parsed['kind'] == 'permission' and parsed.get('harness') == 'dsh'):
                             guard['authorize'] = current
                         try:
