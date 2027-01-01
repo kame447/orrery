@@ -837,6 +837,7 @@ class InputCoordinator:
                         if sized:fields_['alternate']=bool(alternate)
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
+                        terminal_mcp=False
                         if self.approval_for and (question_candidate(text) or dsh_approval_candidate(text)):
                             owner=row.setdefault('question_owner',object())
                             refreshed = row['question_refresh'] = asyncio.Event()
@@ -854,6 +855,7 @@ class InputCoordinator:
                                     ('token','kind','harness','mode','body','choices','draft_empty','multiple')}
                             elif question.get('kind') in APPROVAL_KINDS and question.get('state') in ('ready','terminal'):
                                 value['approval']=_approval_preview(question,value)
+                                terminal_mcp=(question.get('kind')=='mcp' and value['approval']['state']=='terminal')
                                 if value['approval']['state']=='ready':
                                     row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
                         # Keep the old tail path: the newest bytes win even when
@@ -870,6 +872,7 @@ class InputCoordinator:
                             value['truncated']=True
                         value['text']=text
                         encode_json(value)
+                        row['terminal_mcp']=terminal_mcp
                         row['proof']=proof;row['expires']=self.clock()+30
                         return value
 
@@ -955,6 +958,10 @@ class InputCoordinator:
             validate_text(payload['text'], allow_newline=not steer and (
                 'question' not in payload or (row.get('question') or {}).get('harness') == 'claude'))
             answer=None
+            # Display-only partial MCP reviews cannot authorize a normal send
+            # or an approval choice. A fresh tail preview may clear this hold.
+            if row.get('terminal_mcp'):
+                raise InputRefused('input_target_changed')
             if steer and (row.get('question') is not None or row.get('question_refresh') is not None):
                 raise InputRefused('input_target_changed')
             # The next poll may still be inspecting the card the reader tapped.

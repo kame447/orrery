@@ -1243,9 +1243,34 @@ def startup_question(text, harness):
                 draft='', control=rows[-1], _submit=True)
 
 
+def codex_mcp_review_candidate(text):
+    """A bounded current MCP menu cue, never proof to authorize a key."""
+    if not isinstance(text, str) or len(text) > 65536:
+        return False
+    rows = [row.strip() for row in SGR.sub('', text).splitlines()[-96:] if row.strip()]
+    if not rows or rows[-1] != 'enter to submit | esc to cancel':
+        return False
+    if any(row.startswith(('```', '~~~')) for row in rows):
+        return False
+    headings = [i for i, row in enumerate(rows) if re.fullmatch(
+        r'Allow the [\w.-]+ MCP server to run tool "[\w.-]+"\?', row)]
+    if len(headings) != 1:
+        return False
+    # A partial redraw may lose the focus marker or detail rows. Require
+    # the native footer and at least two distinct recognizable option rows.
+    labels = set()
+    for row in rows[headings[0] + 1:-1]:
+        if option := re.fullmatch(r'[›❯]?\s*([1-4])\. (Allow|Allow for this session|Always allow|Cancel)', row):
+            if (option[1], option[2]) in {('1', 'Allow'), ('2', 'Allow for this session'),
+                                         ('3', 'Always allow'), ('4', 'Cancel')}:
+                labels.add(option[1])
+    return len(labels) >= 2
+
+
 def question_candidate(text):
     text = SGR.sub('', text)
-    return (any(cue in text for cue in PANEL_CUES)
+    return (codex_mcp_review_candidate(text)
+            or any(cue in text for cue in PANEL_CUES)
             or any(cue in text for cue in ('Yes, I accept', 'Yes, I trust this folder', 'Yes, use my browser'))
             or ('Type something else' in text and bool(re.search(r'(?m)^  ❯    (?:Next|Submit) *$', text)))
             or bool(re.search(r'(?m)^ {0,6}[›❯>] ?[1-9]\. \S', text))

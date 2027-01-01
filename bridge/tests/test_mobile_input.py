@@ -1494,6 +1494,64 @@ def test_sparse_phone_approval(tmp_path, size, focus, choice, monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('partial', ['no-focus', 'nested-arguments'])
+def test_partial_codex_mcp_phone_review_is_visible_and_never_sends(tmp_path, partial):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def scenario():
+        bridge=bridge_fixture(tmp_path)
+        screen=(MCP.replace('› 1.', '  1.') if partial=='no-focus'
+                else MCP.replace('message_id: 9', 'message_id: {"nested": [1]}'))
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return {'session':'FixtureCurie','pane_id':p,'incarnation':b._incarnation,'height':24}
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=screen.splitlines())
+
+        async def capture_approval(pane, **kwargs):
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name=='FixtureCurie' else None
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('partial approval reached terminal input')
+
+        bridge.capture_mobile_preview=capture
+        bridge.approval_capture_locked=capture_approval
+        bridge.approval_keys_locked=wrong_route
+        bridge.send_confirmed_input=wrong_route
+        approval=ApprovalCoordinator(bridge)
+        coordinator=mobile.InputCoordinator(Resolver(),get_bridge,enabled=True,approval_for=lambda _:approval)
+        try:
+            scope={'contract':mobile.CONTRACT,'owner':'fixture@example.invalid','reader_epoch':'b'*32}
+            scope['epoch']=(await coordinator.request('capability',scope))['epoch']
+            target=(await coordinator.request('targets',dict(scope,name='FixtureCurie')))['targets'][0]
+            preview=await coordinator.request('preview',dict(scope,choice=target['choice']))
+            card=preview['approval']
+            assert card['state']=='terminal' and card['title']=='Codex MCP approval'
+            assert 'token' not in card and 'choices' not in card and 'question' not in preview
+            prepare=dict(scope,choice=target['choice'],revision=preview['target']['revision'],text='Keep my draft')
+            for request in (prepare,dict(prepare,question={'token':'a'*32,'choice':1})):
+                with pytest.raises(mobile.InputRefused,match='input_target_changed'):
+                    await coordinator.request('prepare',request)
+            assert not coordinator.intents and not approval.tokens
+            # A visible new composer, not a history line or an auto-resend.
+            screen=MCP+'\n› A new draft'
+            closed=await coordinator.request('preview',dict(scope,choice=target['choice']))
+            assert 'approval' not in closed and not coordinator.intents
+            assert 'question' not in closed and 'A new draft' in closed['text']
+            assert not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('composer_index,clipped', [(0, False), (1, False), (1, True)],
                          ids=['expand-button', 'no-expand-button', 'clipped-bottom'])
 def test_dsh_phone_preview_clears_after_native_approval_closes(tmp_path, composer_index, clipped):
