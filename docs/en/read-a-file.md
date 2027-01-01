@@ -10,6 +10,11 @@ Hover over a reply or focus it with Tab. Select **Copy** below the reply to copy
 
 Use **Copy** on a message you sent to copy your comments in the order shown, followed by your message. A blank line separates each part. Quotes and attachment paths are left out. The button is hidden when the message was cut short, or when Reader cannot separate your words from quotes or attachments. Text in the same form as the record's own headings, such as a line with only `Message:`, may be left out. To copy document notes as sent, open **Original**.
 
+
+## Interactive widgets in replies (Intelligent UI)
+
+Reader is being extended to display a local bar chart, sortable table, or slider from an explicitly requested `orrery-ui` v1 JSON fence. It is off by default and does not send anything, run code, or call tools. The proposed opt-in is **Settings → Interactive Reader answers** on PC and **More actions → Intelligent UI (experimental)** on mobile. Only complete recorded assistant replies are eligible. See the [canonical v1 format, examples and limits (Japanese)](../read-a-file.md#intelligent-ui-v1). This is a development preview; isolated tests are not browser or device verification.
+
 ## Find a message by words you remember
 
 1. Open a conversation and press **⌘F** on a Mac, or **Ctrl+F** on Windows and Linux. The magnifier above the conversation does the same.
