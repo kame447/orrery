@@ -19,7 +19,7 @@ import time
 import unicodedata
 from urllib.parse import unquote
 
-from question_screen import dsh_approval_candidate, question_candidate, valid_choice
+from question_screen import codex_mcp_review_candidate, dsh_approval_candidate, question_candidate, valid_choice
 from terminal_display import clean_terminal_text, mask_terminal_text, terminal_display
 
 CONTRACT='orrery-mobile-pane-v1'
@@ -448,6 +448,22 @@ class InputCoordinator:
         self.verify_instance_target=verify_instance_target
         self.epoch=secrets.token_hex(16);self.choices={};self.intents={};self.busy=set();self.rates={};self.previews=set()
 
+    def _hold_mcp_input(self, row):
+        # Different readers can have separate choices for the same live pane.
+        # Re-open each only on its own fresh preview. Never revive an earlier
+        # ordinary intent, even if the menu closes before the next commit.
+        def same(other):
+            return (other and other['bridge'] is row['bridge'] and
+                    other['incarnation'] == row['incarnation'] and other['pane_id'] == row['pane_id'])
+        for target in self.choices.values():
+            if same(target):
+                target['terminal_mcp'] = True
+                target['prompt_revision'] = target.get('prompt_revision', 0) + 1
+        for intent in self.intents.values():
+            descriptor = intent.get('descriptor')
+            if not intent.get('question') and same(descriptor):
+                descriptor['blocked_by_mcp'] = True
+
     def _finish(self,row,state,error=None):
         timer=row.pop('timer',None)
         if timer is not None:timer.cancel()
@@ -793,6 +809,7 @@ class InputCoordinator:
         if operation in {'preview','prepare'}:
             key=payload['choice'];row=await self._choice(key,scope)
             preview_key=(id(row['bridge']),row['incarnation'],row['pane_id'])
+            prompt_revision = row.get('prompt_revision', 0)
             if operation=='preview' and preview_key in self.previews:raise InputRefused('preview_busy')
             if row['proof'] is None and sum(v['proof'] is not None for v in self.choices.values())>=16:raise InputRefused('input_capacity')
             if operation=='preview':self.previews.add(preview_key)
@@ -820,8 +837,12 @@ class InputCoordinator:
                         read_history=getattr(row['bridge'],'read_mobile_history_size',None)
                         history_size=(await read_history(row['pane_id'],deadline=deadline)
                                       if want_history and read_history is not None else None)
+                        # Display budgets do not constrain the pane-local MCP
+                        # check. Capture once, bounded by the live screen, and
+                        # still clip and mask the phone's text to its request.
+                        capture_lines=max(max_lines,min(96,proof['height'])) if self.approval_for else max_lines
                         result=await row['bridge'].capture_mobile_preview(
-                            row['pane_id'],proof['height'],deadline=deadline,max_lines=max_lines)
+                            row['pane_id'],proof['height'],deadline=deadline,max_lines=capture_lines)
                         after=await self._read(row,deadline)
                         if (not self.enabled or after!=proof or self.choices.get(key) is not row
                                 or self.clock()>=row['expires']
@@ -838,7 +859,11 @@ class InputCoordinator:
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
                         terminal_mcp=False
-                        if self.approval_for and (question_candidate(text) or dsh_approval_candidate(text)):
+                        mcp_cue = self.approval_for and codex_mcp_review_candidate(
+                            '\n'.join(result.lines[-min(96,proof['height']):])[-65536:])
+                        if mcp_cue:
+                            self._hold_mcp_input(row)
+                        if self.approval_for and (row.get('terminal_mcp') or question_candidate(text) or dsh_approval_candidate(text)):
                             owner=row.setdefault('question_owner',object())
                             refreshed = row['question_refresh'] = asyncio.Event()
                             try:
@@ -846,6 +871,12 @@ class InputCoordinator:
                             finally:
                                 row.pop('question_refresh', None)
                                 refreshed.set()
+                            if question.get('kind')=='mcp' and not mcp_cue:
+                                self._hold_mcp_input(row)
+                            if row.get('terminal_mcp') and (question.get('state')=='unavailable' or
+                                    mcp_cue and not question.get('kind')):
+                                question=dict(state='terminal',kind='mcp',harness='codex',
+                                    title='Codex MCP approval',body='',message='Check the current request in the terminal.')
                             if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
                                     and shown and shown['kind']=='question' and not shown.get('half')):
                                 question=dict(shown,half=True)  # Half drawn: keep it once. Sending reads the live screen.
@@ -960,7 +991,7 @@ class InputCoordinator:
             answer=None
             # Display-only partial MCP reviews cannot authorize a normal send
             # or an approval choice. A fresh tail preview may clear this hold.
-            if row.get('terminal_mcp'):
+            if 'question' not in payload and (row.get('terminal_mcp') or row.get('question_refresh')):
                 raise InputRefused('input_target_changed')
             if steer and (row.get('question') is not None or row.get('question_refresh') is not None):
                 raise InputRefused('input_target_changed')
@@ -975,6 +1006,8 @@ class InputCoordinator:
                 if (not self.enabled or self.choices.get(key) is not row or
                         self.clock() >= row['expires'] or row['proof'] != proof):
                     raise InputRefused('input_target_changed')
+            if row.get('terminal_mcp'):
+                raise InputRefused('input_target_changed')
             if row.get('question') is not None or 'question' in payload:
                 question=row.get('question')
                 choice=payload.get('question')
@@ -1004,6 +1037,9 @@ class InputCoordinator:
             if (row['proof'] is None or not _matches(REVISION,payload['revision'])
                     or payload['revision']!=target['revision']):raise InputRefused('input_target_changed')
             await self._verify_legacy_instance(row)
+            if answer is None and (row.get('terminal_mcp') or row.get('question_refresh') or
+                    row.get('question') or row.get('prompt_revision', 0) != prompt_revision):
+                raise InputRefused('input_target_changed')
             self._prune()
             if len(self.intents)>=256 or sum(r['state'] in {'prepared','pending','dispatching'} for r in self.intents.values())>=16:raise InputRefused('input_capacity')
             intent=secrets.token_hex(32);confirmation=secrets.token_hex(32);now=self.clock()
@@ -1046,7 +1082,8 @@ class InputCoordinator:
             finish_commit('refused','input_busy')
             return self._public(row)
         self.busy.add(key);row['state']='pending';claimed=False
-        def valid():return (self.enabled and not row['cancelled'] and self.clock()<row['expires']
+        def valid():return (self.enabled and not row['cancelled'] and not descriptor.get('blocked_by_mcp')
+                            and self.clock()<row['expires']
                             and row['state'] in {'pending','dispatching'}
                             and (descriptor['ref'] is None
                                  or self._single_pane_matches(descriptor['bridge'],descriptor['pane_id'],descriptor['incarnation'])))

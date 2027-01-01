@@ -1552,6 +1552,160 @@ def test_partial_codex_mcp_phone_review_is_visible_and_never_sends(tmp_path, par
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('scenario', ['first-short', 'short-refresh', 'reader-reopen',
+                                      'inspect-in-flight', 'old-intent', 'two-readers', 'lost-inspection'])
+def test_partial_codex_mcp_hold_is_independent_of_phone_tail_and_intent(tmp_path, scenario):
+    """Synthetic transport only: no tmux write or live approval is possible."""
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        screen = partial if scenario != 'old-intent' else '› A new draft'
+        entered, release = asyncio.Event(), asyncio.Event()
+        gate = False
+        routes = []
+        tasks = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return {'session': 'FixtureCurie', 'pane_id': p,
+                        'incarnation': b._incarnation, 'height': 24}
+
+        async def capture(*args, **kwargs):
+            # Honor the actual source line budget as well as the response budget.
+            return SimpleNamespace(lines=screen.splitlines()[-kwargs['max_lines']:])
+
+        async def capture_approval(pane, **kwargs):
+            if gate and scenario == 'lost-inspection':
+                raise OSError('offline')
+            if gate:
+                entered.set()
+                await release.wait()
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def plain(*args, **kwargs):
+            routes.append('ordinary input')
+            return 'accepted'
+
+        async def keys(*args, **kwargs):
+            routes.append('approval keys')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = plain
+        bridge.approval_keys_locked = keys
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge,
+                                              enabled=True, approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+
+            async def full_preview():
+                return await coordinator.request('preview', query)
+
+            def prepare_request(preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            def blocked_card(preview):
+                assert preview['approval']['state'] == 'terminal'
+                assert 'question' not in preview
+                assert 'token' not in preview['approval']
+                assert 'choices' not in preview['approval']
+
+            if scenario == 'two-readers':
+                screen = '› '
+                old = await full_preview()
+                intent = await coordinator.request('prepare', prepare_request(old))
+                other = dict(scope, reader_epoch='d' * 32)
+                selected = (await coordinator.request('targets', dict(other, name='FixtureCurie')))['targets'][0]
+                screen = partial
+                blocked_card(await coordinator.request('preview', dict(other, choice=selected['choice'])))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare_request(old))
+                screen = '› '
+                fresh = await full_preview()
+                assert 'approval' not in fresh
+                refused = await coordinator.request('commit', dict(
+                    scope, intent=intent['intent'], confirmation=intent['confirmation']))
+                assert refused['state'] == 'refused' and not routes
+                manual = await coordinator.request('prepare', prepare_request(fresh))
+                assert manual['intent'] != intent['intent'] and manual['state'] == 'prepared'
+                await coordinator.request('cancel', dict(scope, intent=manual['intent']))
+            elif scenario == 'lost-inspection':
+                blocked_card(await full_preview())
+                gate = True
+                screen = '› '
+                blocked_card(await full_preview())
+                gate = False
+                fresh = await full_preview()
+                assert 'approval' not in fresh
+                assert not coordinator.intents
+            elif scenario == 'old-intent':
+                old = await full_preview()
+                assert 'approval' not in old and 'question' not in old
+                intent = await coordinator.request('prepare', prepare_request(old))
+                screen = partial
+                blocked_card(await full_preview())
+                decision = await coordinator.request('commit', dict(
+                    scope, intent=intent['intent'], confirmation=intent['confirmation']))
+                assert not routes
+                assert decision['state'] == 'refused'
+            elif scenario == 'inspect-in-flight':
+                screen = '› A new draft'
+                old = await full_preview()
+                screen, gate = partial, True
+                refresh = asyncio.create_task(full_preview())
+                tasks.append(refresh)
+                await asyncio.wait_for(entered.wait(), 2)
+                pending = asyncio.create_task(coordinator.request('prepare', prepare_request(old)))
+                tasks.append(pending)
+                # A safe implementation may refuse immediately or wait for the
+                # live inspection. It must never issue an ordinary intent.
+                await asyncio.wait({pending}, timeout=0.5)
+                release.set()
+                blocked_card(await asyncio.wait_for(refresh, 2))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await asyncio.wait_for(pending, 2)
+                assert not coordinator.intents
+            else:
+                if scenario != 'first-short':
+                    blocked_card(await full_preview())
+                if scenario == 'reader-reopen':
+                    scope = dict(scope, reader_epoch='c' * 32)
+                    target = (await coordinator.request('targets', dict(
+                        scope, name='FixtureCurie')))['targets'][0]
+                    query = dict(scope, choice=target['choice'])
+                tiny = await coordinator.request('preview', dict(query, lines=1, bytes=4))
+                assert tiny['truncated']
+                # Even when the visible tail cannot name the request, the
+                # current native screen must remain a non-actionable hold.
+                blocked_card(tiny)
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare_request(tiny))
+                assert not coordinator.intents
+            assert not routes and not approval.tokens
+        finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            coordinator.close()
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('composer_index,clipped', [(0, False), (1, False), (1, True)],
                          ids=['expand-button', 'no-expand-button', 'clipped-bottom'])
 def test_dsh_phone_preview_clears_after_native_approval_closes(tmp_path, composer_index, clipped):
