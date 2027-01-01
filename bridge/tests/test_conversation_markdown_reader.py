@@ -107,12 +107,18 @@ def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
           probeLiteral(raw,{},closedText),
           probeLiteral(raw,{intelligentUI:true},closedText),
           probeLiteral('\x60\x60\x60orrery-ui\n'+literalPayload,{intelligentUI:true},literalPayload),
-          probeLiteral(['one','two','three','four',literalPayload].map(fence).join('\n\n'),{intelligentUI:true},closedText)
+          probeLiteral(['one','two','three','four',literalPayload].map(fence).join('\n\n'),{intelligentUI:true},closedText),
+          // A malformed info suffix must not turn reserved-language text into links.
+          probeLiteral(raw.replace('orrery-ui','orrery-ui extra'),{},closedText),
+          probeLiteral(raw.replace('orrery-ui','orrery-ui extra'),{intelligentUI:true},closedText),
+          probeLiteral('\x60\x60\x60orrery-ui\textra\n'+literalPayload,{intelligentUI:true},literalPayload),
+          probeLiteral('~~~orrery-ui extra\n'+literalPayload+'\n~~~',{intelligentUI:true},closedText)
         ];
         const ordinaryLinks=probeLiteral(raw.replace('orrery-ui','sh'),{intelligentUI:true},closedText);
+        const caseVariant=probeLiteral(raw.replace('orrery-ui','ORRERY-UI'),{intelligentUI:true},closedText);
         window.OrreryConversationIntelligentUI=null;
         const missing=render(mix,{intelligentUI:true});
-        return {off,on,blocked,bad,attached,cap,utf8,missing,literalResults,ordinaryLinks,limited,limitedTwo,disabledLimits};
+        return {off,on,blocked,bad,attached,cap,utf8,missing,literalResults,ordinaryLinks,caseVariant,limited,limitedTwo,disabledLimits};
       }finally{
         if(had)window.OrreryConversationIntelligentUI=prior;
         else delete window.OrreryConversationIntelligentUI;
@@ -132,9 +138,10 @@ def test_intelligent_ui_fence_hook_is_opt_in_closed_and_bounded(cockpit):
     # The fifth attempt is outside the shared per-document cap, even after invalid input.
     assert got['cap'] == dict(widgets=3, code=2, parseBytes=[7, 3, 3, 5])
     assert got['utf8'] == dict(widgets=2, code=2, parseBytes=[15000, 15000])
-    assert got['literalResults'] == [dict(exact=True, copyExact=True, links=0, paths=0)] * 4
-    assert got['ordinaryLinks']['exact'] and got['ordinaryLinks']['copyExact']
-    assert got['ordinaryLinks']['links'] > 0 and got['ordinaryLinks']['paths'] > 0
+    assert got['literalResults'] == [dict(exact=True, copyExact=True, links=0, paths=0)] * 8
+    for ordinary in (got['ordinaryLinks'], got['caseVariant']):
+        assert ordinary['exact'] and ordinary['copyExact']
+        assert ordinary['links'] > 0 and ordinary['paths'] > 0
     assert got['limited'] == dict(widgets=1, code=3, parseBytes=[7, 3])
     assert got['limitedTwo'] == dict(widgets=2, code=3, parseBytes=[12, 8, 3, 3])
     assert got['disabledLimits'] == [dict(widgets=0, code=1, parseBytes=[])] * 9
