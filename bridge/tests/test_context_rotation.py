@@ -179,6 +179,61 @@ def test_no_guesses_about_legacy_observations_or_duplicate_owners(tracker):
         assert poll(at, row, descendant) == []
 
 
+@pytest.mark.parametrize("public_identity", [False, True], ids=["ineligible-evidence", "public-identity"])
+def test_duplicate_live_owner_blocks_preview_even_when_other_row_is_ineligible(tracker, public_identity):
+    state, _, poll = tracker
+    state.configure(ENABLED)
+    other = {"name": "OtherChild", "running": True, "act_state": "work",
+             "mail_instance_id": "fixture-instance", "mail_agent_id": 6}
+    assert poll(1050, agent(1050), other) == []
+    first, = poll(1051, agent(1051), other)
+    for at in (1052, 1053):
+        duplicate = ({**other, "mail_agent_id": 5} if public_identity else
+                     {**agent(at), "name": "OtherChild", "act_state": "work"})
+        assert poll(at, agent(at), duplicate) == []
+        assert state.preview(first["id"], {}) is None
+    # After ambiguity clears, two distinct fresh observations are still required.
+    assert poll(1054, agent(1054)) == []
+    assert poll(1055, agent(1055))[0]["id"] == first["id"]
+
+
+@pytest.mark.parametrize("public, evidence, running, name, blocked", [
+    ({"mail_instance_id": None, "mail_agent_id": 5}, {"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, True, "OtherChild", True),
+    ({"mail_instance_id": "", "mail_agent_id": 5}, {"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, True, "OtherChild", True),
+    ({"mail_instance_id": "fixture-instance", "mail_agent_id": True}, {"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, True, "OtherChild", True),
+    ({"mail_instance_id": "other-instance", "mail_agent_id": 5}, {"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, True, "OtherChild", True),
+    ({"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, {"mail_instance_id": "other-instance", "mail_agent_id": 5}, True, "OtherChild", True),
+    ({"mail_instance_id": "fixture-instance"}, {"mail_agent_id": 5}, True, "OtherChild", False),
+    ({"mail_agent_id": 5}, {"mail_instance_id": "fixture-instance"}, True, "OtherChild", False),
+    ({"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, {"mail_instance_id": "fixture-instance", "mail_agent_id": 5}, False, "OtherChild", False),
+    ({"mail_instance_id": "other-instance", "mail_agent_id": 5}, {"mail_instance_id": "other-instance", "mail_agent_id": 5}, True, "OtherChild", False),
+    ({"mail_instance_id": "other-instance", "mail_agent_id": 5}, {"mail_instance_id": "other-instance", "mail_agent_id": 5}, True, "FixtureChild", True),
+], ids=["null-public", "empty-public", "invalid-public-id", "conflicting-evidence",
+        "conflicting-public", "no-mixed-identity", "no-reverse-mixed-identity",
+        "stopped", "different-instance", "same-name"])
+def test_owner_claims_use_complete_tuples_without_mixing(tracker, public, evidence, running, name, blocked):
+    state, _, poll = tracker
+    state.configure(ENABLED)
+
+    def eligible(at):
+        # The same pair in both sources is one claim by this row.
+        return {**agent(at), "mail_instance_id": "fixture-instance", "mail_agent_id": 5}
+
+    assert poll(1050, eligible(1050)) == []
+    first, = poll(1051, eligible(1051))
+    other = {"name": name, "running": running, "act_state": "work", **public,
+             "context_rotation_evidence": evidence}
+    candidates = poll(1052, eligible(1052), other)
+    if blocked:
+        assert candidates == []
+        assert state.preview(first["id"], {}) is None
+        assert poll(1053, eligible(1053)) == []
+        assert poll(1054, eligible(1054))[0]["id"] == first["id"]
+    else:
+        assert len(candidates) == 1 and candidates[0]["id"] == first["id"]
+        assert state.preview(first["id"], {}) is not None
+
+
 def test_packet_whitelists_checkpoint_fields_and_expires(tracker):
     state, now, poll = tracker
     state.configure(ENABLED)
