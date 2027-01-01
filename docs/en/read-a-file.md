@@ -13,7 +13,7 @@ Use **Copy** on a message you sent to copy your comments in the order shown, fol
 
 ## Interactive widgets in replies (Intelligent UI)
 
-Reader is being extended to display a local bar chart, sortable table, or slider from an explicitly requested `orrery-ui` v1 JSON fence. It is off by default and does not send anything, run code, or call tools. The proposed opt-in is **Settings → Appearance → Interactive Reader answers** on PC and **More actions → Intelligent UI (experimental)** on mobile. Only complete recorded assistant replies are eligible. See the [canonical v1 format, examples and limits (Japanese)](../read-a-file.md#intelligent-ui-v1). This is a development preview; isolated tests are not browser or device verification.
+Reader is being extended to display a local bar chart, sortable table, or slider from an explicitly requested `orrery-ui` v1 JSON fence. It is off by default and does not send anything, run code, or call tools. The proposed opt-in is **Settings → Appearance → Interactive Reader answers** on PC and **More actions → Intelligent UI (experimental)** on mobile. Only recorded assistant text explicitly marked untruncated (`truncated:false`) and containing a closed top-level fence is eligible; this does not establish that the entire model turn has ended. See the [canonical v1 format, examples and limits (Japanese)](../read-a-file.md#intelligent-ui-v1). This is a development preview; isolated tests are not browser or device verification.
 
 ## Find a message by words you remember
 

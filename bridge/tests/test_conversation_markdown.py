@@ -115,6 +115,24 @@ def test_intelligent_ui_is_local_opt_in_and_does_not_jump_or_render_other_record
     js('toggleWidget(false)')
     assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='0'&&window.OrreryReaderIntelligentUIDenied!==true")
 
+    # A write that returns normally but is ignored is not a saved preference.
+    js("""window.dropWidgetWrite=on=>{const saved=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){if(key==='orrery.reader-intelligent-ui.v1')return;return saved.call(this,key,value)};
+      try{toggleWidget(on);}finally{Storage.prototype.setItem=saved;}};toggleWidget(true);""")
+    assert js("Boolean("+row+".querySelector('"+marker+"'))")
+    js('dropWidgetWrite(false)')
+    assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='1'&&window.OrreryReaderIntelligentUIDenied===true&&!document.querySelector('#readerIntelligentUI').checked")
+    assert js("!document.querySelector('"+marker+"')&&keptFence==="+row+".querySelector('.conversation-code')")
+    js('toggleWidget(false)')
+    assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='0'&&window.OrreryReaderIntelligentUIDenied!==true")
+    js('dropWidgetWrite(true)')
+    assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='0'&&window.OrreryReaderIntelligentUIDenied===true&&!document.querySelector('#readerIntelligentUI').checked")
+    assert js("!document.querySelector('"+marker+"')")
+    js('toggleWidget(true)')
+    assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='1'&&window.OrreryReaderIntelligentUIDenied!==true&&Boolean("+row+".querySelector('"+marker+"'))")
+    js('toggleWidget(false)')
+    assert js("localStorage.getItem('orrery.reader-intelligent-ui.v1')==='0'&&!document.querySelector('"+marker+"')")
+
 
 
 def test_intelligent_ui_reader_quota_keeps_old_rows_and_literal_fallback(cockpit):

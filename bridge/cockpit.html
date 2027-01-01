@@ -22342,7 +22342,9 @@ const conversationView=(()=>{
   intelligentUISetting.addEventListener('change',()=>{
     let saved=true;
     try{
-      localStorage.setItem(intelligentUIKey,intelligentUISetting.checked?'1':'0');
+      const value=intelligentUISetting.checked?'1':'0';
+      localStorage.setItem(intelligentUIKey,value);
+      if(localStorage.getItem(intelligentUIKey)!==value)throw Error('preference_not_saved');
       window.OrreryReaderIntelligentUIDenied=false;
     }catch(_){
       // A failed opt-out write must not leave widgets enabled in this window.
