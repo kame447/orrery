@@ -64,6 +64,7 @@ TEST_IDS = (
     "tests/test_conversation_pdf_layout.py::test_pdf_and_conversation_stay_side_by_side_after_send",
     "tests/test_conversation_pdf_edit.py::test_a_note_is_not_sent_once_its_pdf_was_replaced[open-pdf]",
     "tests/test_reader_approval_browser.py::test_claude_once_is_four_and_stale_click_sends_nothing",
+    "tests/test_reader_approval_browser.py::test_ack_does_not_enable_repeat_and_timeout_keeps_terminal_link",
     "tests/test_reader_approval_browser.py::test_quoted_example_does_not_offer_or_send_approval",
     "tests/test_roster_bulk_reboot.py::test_failed_permission_exit_never_resumes",
     "tests/test_roster_bulk_reboot.py::test_bulk_exit_results_do_not_confirm_timeout_or_same_name_replacement[replacement]",
