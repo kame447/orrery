@@ -674,6 +674,9 @@ def test_cockpit_e2e_remote_tab_reader_terminal_commit_steer_attachments_and_off
                 if set(q) - {"name", "page"} or any(len(v) != 1 for v in q.values()) or not _NAME_RE.fullmatch(nm) or (page is not None and not _TOKEN_RE.fullmatch(page)):
                     entry["status"] = 400
                     return web.json_response({"ok": False, "error": "invalid_history_query"}, status=400)
+                if request.method == "GET" and relay_state.get("history_timeout"):
+                    entry["status"] = 503
+                    return web.json_response({"ok": False, "error": "peer_relay_timeout"}, status=503)
                 return web.json_response(
                     {
                         "ok": True,
@@ -851,6 +854,65 @@ def test_cockpit_e2e_remote_tab_reader_terminal_commit_steer_attachments_and_off
         assert state["activeAgent"] == "Alpha@host-b"
         assert any(r["tail"] == "view/conversation" and r["query"] == {"name": "Alpha"} for r in requests_log)
         assert not any(r["status"] == 400 for r in requests_log), [r for r in requests_log if r["status"] == 400]
+
+        # A history-only timeout must not look like a terminal send failure.
+        # Seed an already-unconfirmed composer notice without another terminal send.
+        assert cdp.eval("activeRemoteTab()?.machineName==='host-b'&&!remoteTerminalVisible()&&unconfirmedSend===null"
+                        "&&promptUnconfirmed.hidden&&promptRefusal.hidden&&promptInput.value===''")
+        cdp.eval("""window.historyProbe={owner:activeRemoteTab(),originalDraft:promptInput.value};
+          promptInput.value='Keep this unconfirmed draft';promptInput.dispatchEvent(new Event('input',{bubbles:true}));
+          historyProbe.notice=markUnconfirmedSend(promptInput.value,[{name:'Alpha@host-b'}],false);
+          window.readHistoryProbe=()=>({owner:activeRemoteTab()===historyProbe.owner,active:window.OC.activeAgent(),
+            draft:promptInput.value,revision:promptDraftRevision,recipients:promptRecipientRevision,
+            unknown:unconfirmedSend===historyProbe.notice,hidden:promptUnconfirmed.hidden,
+            wording:promptUnconfirmedMsg.textContent,title:promptUnconfirmed.title,refusal:promptRefusal.hidden});void 0""")
+        send_state = cdp.eval("readHistoryProbe()")
+        send_tails = {"view/terminal/"+op for op in ("prepare", "commit", "steer", "queue", "keys", "approve", "deny")}
+        def send_count():
+            return sum(r["method"] == "POST" and r["tail"] in send_tails for r in requests_log)
+        def wait_history(predicate):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if cdp.eval(predicate):
+                    return
+                time.sleep(0.05)
+            raise AssertionError(predicate)
+        before_sends = send_count()
+        assert before_sends == 0
+        assert send_state["owner"] is True and send_state["active"] == "Alpha@host-b"
+        assert send_state["draft"] == "Keep this unconfirmed draft"
+        assert send_state["unknown"] is True and send_state["hidden"] is False and send_state["refusal"] is True
+        assert send_state["wording"] == "Not confirmed"
+        def alpha_history(row, status):
+            return (row["method"] == "GET" and row["machine"] == "host-b" and row["tail"] == "view/conversation"
+                    and row["query"].get("name") == "Alpha" and row["status"] == status)
+        before_history = len(requests_log)
+        relay_state["history_timeout"] = True
+        try:
+            cdp.eval("void conversationView.refresh()")
+            wait_history("Array.from(document.querySelectorAll('.conversation-status')).some(e=>e.textContent.includes('timed out.'))")
+            expected = "Conversation history request to host-b timed out."
+            assert cdp.eval("activeRemoteTab().relayNotice") == expected
+            assert cdp.eval("Array.from(document.querySelectorAll('.conversation-status')).some(e=>e.textContent==="+json.dumps(expected)+")")
+            assert any(alpha_history(r, 503) for r in requests_log[before_history:])
+            assert cdp.eval("readHistoryProbe()") == send_state
+            assert send_count() == before_sends
+
+            before_recovery = len(requests_log)
+            relay_state["history_timeout"] = False
+            # The actual refresh Promise resolves true after a completed read;
+            # a refresh blocked by an in-flight load returns without success.
+            wait_history("conversationView.refresh()")
+            assert cdp.eval("activeRemoteTab().relayNotice===''&&!Array.from(document.querySelectorAll('.conversation-status')).some(e=>e.textContent.includes('timed out.'))"
+                            "&&document.querySelector('.conversation-panel:not([hidden])')?.textContent.includes('Hello from remote Alpha on host-b')")
+            assert any(alpha_history(r, 200) for r in requests_log[before_recovery:])
+            assert cdp.eval("readHistoryProbe()") == send_state
+            assert send_count() == before_sends
+        finally:
+            relay_state["history_timeout"] = False
+            cdp.eval("hideUnconfirmedSend();promptInput.value=historyProbe.originalDraft;promptInput.dispatchEvent(new Event('input',{bubbles:true}));"
+                     "delete window.readHistoryProbe;delete window.historyProbe;void 0")
+        assert cdp.eval("unconfirmedSend===null&&promptUnconfirmed.hidden&&promptRefusal.hidden&&promptInput.value===''")
 
         # 1a. Click file chip -> /view/conversation/preview with BOTH name & ref
         preview_res = cdp.eval(

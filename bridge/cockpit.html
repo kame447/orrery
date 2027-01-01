@@ -22450,7 +22450,7 @@ const conversationView=(()=>{
             const reasonCode=payload?.reason_code||rosterReason;
             // Reader has words for a conversation that cannot be read. The rest is about the connection.
             const readerIssue=code!=='agent_unavailable'&&response.status!==502&&Object.hasOwn(OrreryConversationSource.MESSAGES,code);
-            const message=readerIssue
+            const message=code==='peer_relay_timeout'?`Conversation history request to ${tab.machineName||tab.machine||'remote machine'} timed out.`:readerIssue
               ?OrreryConversationSource.bindingMessage({error:code,reason_code:reasonCode})
               :remoteRelayErrorMessage(code,response.status,tab,payload);
             const err=new Error(message);
