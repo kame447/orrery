@@ -116,10 +116,12 @@
     }
     const same=(pin,event,key)=>digest(key)&&pin.key===key&&pin.row===event?.id&&
       pin.role===event.role&&pin.ts===(event.ts??null);
-    function identify(control){
+    function identify(control,retry=false){
       const state=controls.get(control);
+      if(retry&&state.failed){state.failed=false;state.pending=null;}
       return state.pending??=messageDigest(state.event).then(key=>{
         state.key=key;
+        state.failed=!key;
         if(scroll.contains(control)&&messages.has(state.event.id)){paintMessage(control);refreshMessages();}
         return key;
       });
@@ -139,7 +141,7 @@
         const active=()=>owner===scope&&recording===file&&current()&&scroll.contains(control);
         if(!active())return;
         const pin=messages.get(event.id);
-        const key=await identify(control);
+        const key=await identify(control,true);
         if(!active()||messages.get(event.id)!==pin)return;
         if(!key){root.showToast?.('Could not verify this message.',true);return;}
         if(pin&&same(pin,event,key))removeMessage(pin);
