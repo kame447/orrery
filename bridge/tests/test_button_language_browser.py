@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from page_reload import reload_page
+
 BRIDGE = Path(__file__).resolve().parents[1]
 ROOT = BRIDGE.parent
 sys.path.insert(0, str(ROOT))
@@ -166,10 +168,9 @@ def test_independent_toggles_share_the_look_and_no_marker_is_created(page):
 
 
 def test_a_stored_style_key_is_ignored(page):
-    client, evaluate, ready = page
+    client, evaluate, _ = page
     evaluate("localStorage.setItem('oc-button-style','c')")
-    client.call('Page.reload')
-    ready()
+    reload_page(client, "window.OrreryButtonLanguage && window.OrreryIcons?.mounted", timeout=8)
     state = evaluate("""(()=>{
       const button=document.getElementById('conversationToggle');
       return {attribute:document.documentElement.dataset.buttonStyle ?? null,
