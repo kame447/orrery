@@ -9,7 +9,10 @@ from test_cockpit_tour import tour_browser  # noqa: F401
 
 @pytest.fixture
 def tree_assets():
-    asset = Path(os.environ.get("ORRERY_TEST_TELEMETRY_ROOT", "")) / "dashboard/spawn_worktrees.js"
+    root = os.environ.get("ORRERY_TEST_TELEMETRY_ROOT", "")
+    if not root:
+        pytest.skip("paired Telemetry worktree picker required")
+    asset = Path(root) / "dashboard/spawn_worktrees.js"
     if not asset.is_file():
         pytest.skip("paired Telemetry worktree picker required")
     return {}, None, {"/network/spawn_worktrees.js": ("text/javascript", asset.read_bytes())}
@@ -71,3 +74,16 @@ def test_folder_checkout_launch(tour_browser, mode):
     assert result == dict(join='Join', calls=1, dir='/project',
                           checkout=dict(mode='use', owners=['FixtureAgent:one'], branch='feature',
                                         repo='b'*32, sha='a'*40))
+
+
+def test_worktree_asset_needs_explicit_paired_root(tmp_path, monkeypatch):
+    asset = tmp_path / "dashboard/spawn_worktrees.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_bytes(b"fixture-asset")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ORRERY_TEST_TELEMETRY_ROOT", raising=False)
+    with pytest.raises(pytest.skip.Exception, match="paired Telemetry worktree picker required"):
+        tree_assets.__wrapped__()
+    monkeypatch.setenv("ORRERY_TEST_TELEMETRY_ROOT", str(tmp_path))
+    assert tree_assets.__wrapped__() == (
+        {}, None, {"/network/spawn_worktrees.js": ("text/javascript", b"fixture-asset")})
