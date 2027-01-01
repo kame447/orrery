@@ -417,6 +417,53 @@ def test_live_send_keeps_unconfirmed_remote_draft_and_delivers_to_local_agent(re
     """)
 
 
+def test_live_send_unknown_reply_does_not_restore_cleared_recipients():
+    run_node(functions('withReference', 'sendLivePrompt', 'finishLiveSend', 'snapshotDraft',
+                       'markUnconfirmedSend', 'paintUnconfirmedSend') + r"""
+    const none=()=>{},party={name:'Alpha',isLocal:false},tab={key:'Alpha@host-b',agent:party};
+    const local={name:'Local',isLocal:true};
+    const remoteTabForParty=()=>tab,remoteTextRefusal=()=>null;
+    const promptInput={value:'Draft'},promptFiles={entries:[]},readerReply=null;
+    const promptCard={refresh:none},document={getElementById:()=>({})};
+    const closeSlashMenu=none,hideRefusalNotice=none,reportPromptOutcome=none;
+    const promptUnconfirmed={setAttribute:none},promptUnconfirmedAgain={},promptUnconfirmedMsg={};
+    const conversationView={refresh:none};
+    const clearSentDraft=()=>assert.fail('an unknown send cannot clear the draft');
+    const toasts=[],showToast=text=>toasts.push(text);
+    let resolveRemote,promptDraftRevision=0,promptRecipientRevision=0;
+    let promptBusy=false,promptSteerPending=false,unconfirmedSend=null;
+    let selected,remembered,saved,lateOwns,localCalls,remoteCalls;
+    const promptRecipients={close:none,selectedParties:()=>selected,
+      set:value=>{selected=value;promptRecipientRevision++;}};
+    const keepAddressees=()=>{remembered++;},saveDraft=()=>{saved=[...selected];};
+    const sendPreparedPrompt=async()=>{localCalls++;return [{name:'Local',status:'accepted'}];};
+    const relayRemoteBatch=()=>{remoteCalls++;return new Promise(resolve=>{resolveRemote=resolve;});};
+    const watchLateDelivery=(attempt,notice,draft,entries,ownsDraft)=>{lateOwns=ownsDraft;};
+    (async()=>{
+      for(const cleared of [false,true]){
+        selected=[local,party];remembered=localCalls=remoteCalls=0;
+        const pending=sendLivePrompt({draft:'Draft',remoteDraft:'Draft',entries:[],remoteParties:[party],
+          records:[{name:'Local'}],bypassGuard:true});
+        assert.equal(promptBusy,true);
+        if(cleared)promptRecipients.set([]); // The existing Clear recipients button does this.
+        resolveRemote([{ok:false,lost:true,tab}]);
+        await pending;
+        assert.equal(localCalls,1);
+        assert.equal(remoteCalls,1);
+        assert.equal(promptBusy,false);
+        assert.equal(promptInput.value,'Draft');
+        assert.equal(lateOwns,!cleared);
+        assert.deepEqual(unconfirmedSend.names,[tab.key]);
+        assert.equal(promptUnconfirmed.hidden,false);
+        assert.match(toasts.at(-1),/Delivery unconfirmed for Alpha@host-b/);
+        assert.deepEqual(selected,cleared?[]:[party]);
+        assert.deepEqual(saved,selected);
+        assert.equal(remembered,cleared?0:1);
+      }
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+    """)
+
+
 def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None, attachment_loss=False, steer=False,
                        converse=False):
     page = (BRIDGE / 'cockpit.html').read_text()
