@@ -159,15 +159,29 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
       window.peers=['node-view','node-before','node-peer','node-lost','node-refused',
         'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
         'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
-        'node-legacy-interrupted'].map(machine_slug=>({
+        'node-legacy-interrupted','node-preflight'].map(machine_slug=>({
         name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
-      window.posts=[];
-      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      window.posts=[];window.preflightRequests=[];
+      const originalAcquire=acquireRemoteTerminalSession;
+      acquireRemoteTerminalSession=async(tab,...args)=>tab.machine==='node-preflight'
+        ?originalAcquire(tab,...args):{mode:'mobile_input',epoch:'e'.repeat(32)};
       const originalFetch=window.fetch;
       window.fetch=async(url,opts)=>{
         const prefix='/telemetry/peer-relay/',suffix='/view/terminal/session',target=String(url);
+        const preflight=prefix+'node-preflight/view/terminal';
+        if(target===preflight||target.startsWith(preflight+'/')){
+          const tail=target.slice(preflight.length),method=opts?.method||'GET';
+          preflightRequests.push([method,tail,opts?.body?JSON.parse(opts.body):null]);
+          const base={contract:'orrery-mobile-pane-v1',epoch:'e'.repeat(32)};
+          if(tail===''&&method==='GET')return Response.json({...base,api:31,enabled:true,
+            supported:'legacy-managed-pane',ack:'tmux-command-accepted',session_controls:true});
+          if(tail==='/targets'&&method==='POST')return Response.json({...base,truncated:false,
+            targets:[{name:'Fixture',pane_label:'Fixture pane',choice:'b'.repeat(64)}]});
+          if(tail==='/preview'&&method==='POST')return Response.json({error:'input_unavailable',state:'unavailable'},{status:503});
+          throw Error('Unexpected preflight request');
+        }
         if(!target.startsWith(prefix)||!target.endsWith(suffix))return originalFetch(url,opts);
         const machine=target.slice(prefix.length,-suffix.length),body=JSON.parse(opts.body);
         const modern=['node-bad-refusal','node-bad-booked','node-bad-interrupted'].includes(machine);
@@ -212,6 +226,11 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         ['node-bad-booked','view'], ['node-bad-booked','exit'], ['node-bad-interrupted','view'], ['node-bad-interrupted','exit'],
         ['node-legacy-stop','view'], ['node-legacy-stop','exit'], ['node-legacy-booked','view'], ['node-legacy-booked','exit'],
         ['node-legacy-interrupted','view'], ['node-legacy-interrupted','exit']])
+    assert js("preflightRequests") == [
+        ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
+        ['POST', '/preview', {'epoch': 'e' * 32, 'choice': 'b' * 64}],
+    ]
+    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 16 failed or not confirmed'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
         'Exit not sent: The remote session changed before sending. Check the remote terminal.',
@@ -228,6 +247,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not sent: The remote session could not be checked. Check the remote terminal.',
     ]
     assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
     assert js("peers.filter(p=>p.machine_slug.startsWith('node-legacy-')).every(p=>!peerExits.has(remoteTabKeyOf(p)))")
