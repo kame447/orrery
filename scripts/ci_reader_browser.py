@@ -106,6 +106,14 @@ TEST_IDS = (
     "tests/test_conversation_lightbox.py::test_clicking_the_preview_image_opens_it_and_escape_returns_to_the_image",
     "tests/test_conversation_lightbox.py::test_text_preview_has_no_full_screen_door",
     "tests/test_conversation_lightbox.py::test_closing_the_preview_while_the_layer_is_open_removes_the_layer",
+    "tests/test_pin_card.py::test_fix_1_return_after_unknown",
+    "tests/test_pin_card.py::test_pending_pin_allows_draft_edit_without_resending[False]",
+    "tests/test_pin_card.py::test_pending_pin_allows_draft_edit_without_resending[True]",
+    "tests/test_pin_card.py::test_restoring_pins_blocks_normal_send_until_known[pending]",
+    "tests/test_pin_card.py::test_restoring_pins_blocks_normal_send_until_known[empty]",
+    "tests/test_pin_card.py::test_restoring_pins_blocks_normal_send_until_known[failed]",
+    "tests/test_pin_card.py::test_pending_pin_recovery_does_not_discard_without_confirmation[False]",
+    "tests/test_pin_card.py::test_pending_pin_recovery_does_not_discard_without_confirmation[True]",
     "tests/test_roster_edit.py::test_live_annotation_save_reaches_the_other_cockpit_tab",
 )
 
