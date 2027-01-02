@@ -629,9 +629,9 @@ def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
     _, evaluate = tour_browser
     entries = [QUOTAS[0]]
     for provider, values in [('codex', (87, 63)), ('codex:lab', (32, 12))]:
-        entries.append(dict(provider=provider, status='ok', observed_at=1792370000, buckets=[
-            dict(id='five_hour', label='5h', remaining_percent=values[0], window_seconds=18000),
-            dict(id='weekly', label='7d', remaining_percent=values[1], window_seconds=604800)]))
+        entries.append(dict(provider=provider, plan_type='plus', status='ok', observed_at=1792370000, buckets=[
+            dict(id='codex-300m', label='5h', remaining_percent=values[0], window_seconds=18000),
+            dict(id='codex-10080m', label='7d', remaining_percent=values[1], window_seconds=604800)]))
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     result = evaluate("""(async()=>{
       while(usageLoading)await new Promise(done=>setTimeout(done,20));
@@ -646,7 +646,7 @@ def test_named_codex_rows_show_total_ring_and_paired_windows(tour_browser):
         rows:[...group.querySelectorAll('[data-period]')].map(e=>[e.dataset.period,e.dataset.account,e.querySelector('.up-bar-pct').textContent]),
         groups:document.querySelectorAll('#usageDials .up-codex-group').length,separate:!!document.querySelector('#usageBtn [data-provider="codex:lab"]')};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'header':'38%','headerArc':1,'headerValue':'37.5','dial':'38%','dialArc':1,'dialValue':'37.5',
+    assert result == {'header':'75%','headerArc':1,'headerValue':'37.5','dial':'75%','dialArc':1,'dialValue':'37.5',
                       'rows':[['5h','codex','87%'],['5h','codex:lab','32%'],['7d','codex','63%'],['7d','codex:lab','12%']],
                       'groups':1,'separate':False}
 
@@ -675,8 +675,9 @@ def test_codex_group_unknown_and_hidden_account_do_not_mix_readings(tour_browser
 def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
-    entries = [QUOTAS[0], QUOTAS[1], dict(QUOTAS[1], provider='codex:lab', buckets=[
-        dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
+    entries = [QUOTAS[0], dict(QUOTAS[1], plan_type='plus', buckets=[dict(QUOTAS[1]['buckets'][0], id='codex-10080m')]),
+               dict(QUOTAS[1], provider='codex:lab', plan_type='plus', buckets=[
+                   dict(id='codex-10080m', label='7d', remaining_percent=100, window_seconds=604800)])]
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     result = evaluate("""(async()=>{
       while(usageLoading)await new Promise(done=>setTimeout(done,20));
@@ -692,20 +693,21 @@ def test_codex_group_logo_and_percentages_match_other_providers(tour_browser):
         value:num.textContent,centered:Math.abs((d.x+d.width/2)-(v.x+v.width/2))<1&&Math.abs((d.y+d.height/2)-(v.y+v.height/2))<1,
         aligned:Math.abs(a.x-b.x)<1};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'logo':1,'centerLogo':0,'value':'74%','centered':True,'aligned':True}
+    assert result == {'logo':1,'centerLogo':0,'value':'147%','centered':True,'aligned':True}
 
 
 def test_codex_group_marks_previous_aggregate_and_preserves_zero(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
       pollUsage=async()=>{};
-      const make=(provider,remaining_percent,status='ok')=>({provider,status,windows:[{id:'5h',label:'5h',remaining_percent,window_seconds:18000}]});
+      const make=(provider,remaining_percent,status='ok')=>({provider,plan_type:'plus',status,observed_at:Math.floor(Date.now()/1000)-60,
+        windows:[{id:'codex-300m',label:'5h',remaining_percent,window_seconds:18000}]});
       usageData={providers:[make('codex',0),make('codex:lab',100,'stale')]};usageHidden=new Set();renderUsagePill();renderUsagePopover();
       const header=document.querySelector('#usageBtn .up-codex-group'),group=document.querySelector('#usageDials .up-codex-group');
       return {value:header.querySelector('b').textContent,previous:header.classList.contains('previous'),flag:header.querySelector('.up-prev-label').textContent,
         gray:group.querySelector('.up-dial').classList.contains('up-previous'),title:group.querySelector('.up-dial').title.includes('includes previous values')};
     })()""")
-    assert result == {'value':'50%','previous':True,'flag':'Prev','gray':True,'title':True}
+    assert result == {'value':'100%','previous':True,'flag':'Prev','gray':True,'title':True}
 
 
 def test_failed_cockpit_poll_marks_the_codex_total_previous_until_the_reset(tour_browser):
@@ -713,8 +715,8 @@ def test_failed_cockpit_poll_marks_the_codex_total_previous_until_the_reset(tour
     result = evaluate("""(async()=>{
       while(usageLoading)await new Promise(done=>setTimeout(done,20));
       const now=Date.now()/1000;
-      const make=(provider,remaining_percent)=>({provider,status:'ok',observed_at:Math.floor(now)-60,windows:[
-        {id:'5h',label:'5h',remaining_percent,window_seconds:18000,resets_at:Math.floor(now)+3600,value_status:'current'}]});
+      const make=(provider,remaining_percent)=>({provider,plan_type:'plus',status:'ok',observed_at:Math.floor(now)-60,windows:[
+        {id:'codex-300m',label:'5h',remaining_percent,window_seconds:18000,resets_at:Math.floor(now)+3600,value_status:'current'}]});
       usageData={providers:[make('codex',20),make('codex:lab',60)]};usageHidden=new Set();
       const read=()=>{const h=document.querySelector('#usageBtn .up-codex-group');
         return [h.querySelector('b').textContent,h.querySelector('.up-prev-label')?.textContent||''];};
@@ -725,13 +727,14 @@ def test_failed_cockpit_poll_marks_the_codex_total_previous_until_the_reset(tour
         await pollUsage(false);return {kept,afterReset:read()};
       }finally{fetch=savedFetch;Date.now=savedNow;}
     })()""")
-    assert result == {'kept': ['40%', 'Prev'], 'afterReset': ['—', '']}
+    assert result == {'kept': ['80%', 'Prev'], 'afterReset': ['—', '']}
 
 
 def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
     import usage_probe as up
     _, evaluate = tour_browser
-    entries = [dict(QUOTAS[1], plan_type='prolite'), dict(QUOTAS[1], provider='codex:lab', plan_type='sci_plus', buckets=[dict(id='weekly', label='7d', remaining_percent=100, window_seconds=604800)])]
+    entries = [dict(QUOTAS[1], plan_type='prolite', buckets=[dict(QUOTAS[1]['buckets'][0], id='codex-10080m')]),
+               dict(QUOTAS[1], provider='codex:lab', plan_type='sci_plus', buckets=[dict(id='codex-10080m', label='7d', remaining_percent=100, window_seconds=604800)])]
     payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
     assert [e['plan_type'] for e in payload['providers']] == ['prolite','sci_plus']
     result = evaluate("""(()=>{
@@ -743,20 +746,21 @@ def test_codex_plan_changes_are_forwarded_and_weighted(tour_browser):
       usageData.providers[0].plan_type='plus';renderUsagePill();renderUsagePopover();
       return {first,title: title.includes('Pro 100, 10×')&&title.includes('Researchers Plus, 1× assumed'),missing,plusMissing:row().querySelector('.up-bar-when').textContent,changed:h().querySelector('b').textContent};
     })()""".replace('PAYLOAD',json.dumps(payload)))
-    assert result == {'first':'52%','title':True,'missing':True,'plusMissing':'N/A','changed':'74%'}
+    assert result == {'first':'57%','title':True,'missing':True,'plusMissing':'N/A','changed':'147%'}
 
 
 def test_codex_total_compares_the_same_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
       pollUsage=async()=>{};usageHidden=new Set();
-      const week=left=>({id:'weekly',label:'7d',remaining_percent:left,window_seconds:604800});
-      const five=left=>({id:'5h',label:'5h',remaining_percent:left,window_seconds:18000});
+      const week=left=>({id:'codex-10080m',label:'7d',remaining_percent:left,window_seconds:604800});
+      const five=left=>({id:'codex-300m',label:'5h',remaining_percent:left,window_seconds:18000});
+      const observed_at=Math.floor(Date.now()/1000)-60;
       const total=(plan,main,lab)=>{
-        usageData={providers:[{provider:'codex',plan_type:plan,status:'ok',windows:main},
-          {provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:lab}]};renderUsagePill();
+        usageData={providers:[{provider:'codex',plan_type:plan,status:'ok',observed_at,windows:main},
+          {provider:'codex:lab',plan_type:'sci_plus',status:'ok',observed_at,windows:lab}]};renderUsagePill();
         const slot=document.querySelector('#usageBtn .up-codex-group');
-        return [slot.querySelector('b').textContent,/average of account (\\w+) windows/.exec(slot.title)?.[1]??null];
+        return [slot.querySelector('b').textContent,/estimated (\\w+) remaining capacity/.exec(slot.title)?.[1]??/average of account (\\w+) windows/.exec(slot.title)?.[1]??null];
       };
       const bold=()=>{renderUsagePopover();return [...document.querySelectorAll('#usageDials .up-codex-group .up-bar-bind')].map(row=>row.dataset.period);};
       const both=total('prolite',[week(90)],[five(13),week(86)]),counted=bold();
@@ -766,19 +770,86 @@ def test_codex_total_compares_the_same_window(tour_browser):
       const alone=total('prolite',[week(90)],[five(13),week(86)]);
       return {week:both,counted,none,noneCounted,top,alone,aloneCounted:bold()};
     })()""")
-    assert result == {'week': ['90%', '7d'], 'counted': ['7d', '7d'], 'none': ['—', None], 'noneCounted': [],
-                      'top': ['87%', '7d'], 'alone': ['13%', 'limiting'], 'aloneCounted': ['5h']}
+    assert result == {'week': ['99%', '7d'], 'counted': ['7d', '7d'], 'none': ['—', None], 'noneCounted': [],
+                      'top': ['90%', '7d'], 'alone': ['13%', 'limiting'], 'aloneCounted': ['5h']}
+
+
+def test_two_codex_accounts_use_larger_plan_units_but_keep_fractional_rings(tour_browser):
+    import usage_probe as up
+    _, evaluate = tour_browser
+    entries = [dict(QUOTAS[1], plan_type='prolite', buckets=[dict(QUOTAS[1]['buckets'][0], id='codex-10080m', remaining_percent=78.46)]),
+               dict(QUOTAS[1], provider='codex:lab', plan_type='plus', buckets=[dict(id='codex-10080m', label='7d', remaining_percent=100, window_seconds=604800)])]
+    payload = {'providers': [up.provider_from_quota_payload(e).to_json() for e in entries]}
+    assert payload['providers'][0]['windows'][0]['remaining_percent'] == 78.5
+    result = evaluate("""(()=>{
+      pollUsage=async()=>{};usageHidden=new Set();
+      const now=Math.floor(Date.now()/1000);
+      const week=remaining_percent=>({id:'codex-10080m',label:'7d',remaining_percent,window_seconds:604800});
+      const provider=(provider,plan_type,pct)=>({provider,plan_type,status:'ok',observed_at:now-60,windows:[week(pct)]});
+      const larger=(a,b,left,right)=>[provider('codex',a,left),provider('codex:lab',b,right)];
+      const read=accounts=>{
+        usageData={providers:accounts};renderUsagePill();renderUsagePopover();
+        const slot=document.querySelector('#usageBtn .up-codex-group'),group=document.querySelector('#usageDials .up-codex-group');
+        const total=usageCodexTotal(accounts);
+        return {text:slot.querySelector('b').textContent,arc:Number(slot.style.getPropertyValue('--usage-left')),
+          dial:group.querySelector('.up-num').textContent,dialArc:Number(group.querySelector('.up-arc')?.style.getPropertyValue('--arc')),
+          rows:[...group.querySelectorAll('[data-period="7d"] .up-bar-pct')].map(row=>row.textContent),
+          counted:group.querySelectorAll('.up-bar-bind').length,title:slot.title,percent:total.percent,ring:total.ringPercent};
+      };
+      const motion=usageMotionOn;usageMotionOn=()=>false;
+      try{
+        const ten=read(larger('prolite','plus',79,100)),twenty=read(larger('pro','plus',79,100));
+        const full=read(larger('prolite','plus',100,100)),same=read(larger('plus','plus',79,100));
+        const reverse=read(larger('plus','prolite',100,79)),unknown=read(larger('prolite',null,79,100));
+        const three=read([...larger('prolite','plus',79,100),provider('codex:third','plus',50)]);
+        const legacy=provider('codex:lab',null,33);delete legacy.observed_at;legacy.windows[0].id='weekly';
+        const only=read([legacy]),fractional=read(PAYLOAD.providers);
+        const changed=(change)=>{const accounts=larger('prolite','plus',79,100);change(accounts[0]);return read(accounts);};
+        const wrongId=changed(p=>{p.windows[0].id='supplementary-10080m';});
+        const duplicate=changed(p=>p.windows.push({...week(75),resets_at:now+600}));
+        const boundary=changed(p=>{p.windows[0].resets_at=now;});
+        const futureReset=changed(p=>{p.windows[0].resets_at=now+600;});
+        const missingTime=changed(p=>{delete p.observed_at;});
+        const futureTime=changed(p=>{p.windows[0].observed_at=now+600;});
+        const malformedTime=changed(p=>{p.windows[0].observed_at=String(now);});
+        const windowTime=changed(p=>{delete p.observed_at;p.windows[0].observed_at=now;});
+        return {ten,twenty,full,same,reverse,unknown,three,only,fractional,wrongId,duplicate,boundary,futureReset,
+          missingTime,futureTime,malformedTime,windowTime};
+      }finally{usageMotionOn=motion;}
+    })()""".replace('PAYLOAD',json.dumps(payload)))
+    for key, value, ring in (('ten', 89, 890/11), ('twenty', 84, 80), ('full', 110, 100),
+                             ('same', 179, 89.5), ('reverse', 89, 890/11),
+                             ('three', 78, 940/12), ('only', 33, 33),
+                             ('fractional', 89, 885/11), ('futureReset', 89, 890/11), ('windowTime', 89, 890/11)):
+        row = result[key]
+        assert row['text'] == row['dial'] == f'{value}%'
+        assert row['arc'] == pytest.approx(ring)
+        assert row['dialArc'] == pytest.approx(ring)
+        assert row['ring'] == pytest.approx(ring)
+    assert result['ten']['rows'] == ['79%', '100%']
+    assert result['ten']['percent'] == 89
+    assert 'larger plan = 100%, combined maximum 110%; ring 81% of combined capacity' in result['ten']['title']
+    assert 'combined maximum 200%' in result['same']['title']
+    assert result['unknown']['text'] == result['unknown']['dial'] == '—'
+    assert result['unknown']['percent'] is None and result['unknown']['ring'] is None
+    assert 'account plan unknown' in result['unknown']['title']
+    for key in ('wrongId', 'duplicate', 'boundary', 'missingTime', 'futureTime', 'malformedTime'):
+        row = result[key]
+        assert row['text'] == row['dial'] == '—'
+        assert row['percent'] is None and row['ring'] is None and row['counted'] == 0
+        assert row['rows'] == ['79%', '100%']  # preserve the account breakdown
 
 
 def test_codex_pro_hides_only_unreported_five_hour_window(tour_browser):
     _, evaluate = tour_browser
     result = evaluate("""(()=>{
       pollUsage=async()=>{};usageHidden=new Set();
-      const week={id:'weekly',label:'7d',remaining_percent:85,window_seconds:604800};
-      const five={id:'5h',label:'5h',remaining_percent:90,window_seconds:18000};
-      const lab={provider:'codex:lab',plan_type:'sci_plus',status:'ok',windows:[five,week]};
+      const week={id:'codex-10080m',label:'7d',remaining_percent:85,window_seconds:604800};
+      const five={id:'codex-300m',label:'5h',remaining_percent:90,window_seconds:18000};
+      const observed_at=Math.floor(Date.now()/1000)-60;
+      const lab={provider:'codex:lab',plan_type:'sci_plus',status:'ok',observed_at,windows:[five,week]};
       const check=(plan_type,status,windows)=>{
-        usageData={providers:[{provider:'codex',plan_type,status,windows},lab]};renderUsagePopover();
+        usageData={providers:[{provider:'codex',plan_type,status,observed_at,windows},lab]};renderUsagePopover();
         const row=document.querySelector('#usageDials [data-account="codex"][data-period="5h"]');
         return row?row.querySelector('.up-bar-when').textContent:null;
       };
