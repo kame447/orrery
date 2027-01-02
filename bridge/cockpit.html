@@ -21409,6 +21409,9 @@ function sendPrompt(opts={}){
   }
   return deliver();
   function deliver(){
+    if(window.pinDeck?.pending){
+      showToast('Check delivery before sending another draft. Your text is kept.',true);return;
+    }
     hideSendGuard();
     const plain=readerReply?.compose('')||'';
     const mode=promptRecipients.visibility;
@@ -21611,7 +21614,8 @@ const promptCard=OrreryPromptComposer.mount({
       desktopNotePlan(quote,promptInput.value)?.mode==='attachment';
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
-      sendTitle:waitingForOwner?'Wait for the original conversation. Copy your draft to keep it.':
+      sendTitle:window.pinDeck?.pending?'Check delivery to resolve document notes; use the terminal for an immediate question response.':
+        waitingForOwner?'Wait for the original conversation. Copy your draft to keep it.':
         count?(sendTitle||'Send message')+' · '+count+(count===1?' note':' notes'):notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':
         notesInFile?'Send document notes as one text file':sendTitle,
       hasFiles:promptFiles.entries.length>0,hasDocumentNotes:Boolean(pins)||hasDocumentNotes||commentsOnly(),
@@ -21712,6 +21716,9 @@ promptSendOptions.addEventListener('keydown',event=>{
 });
 document.addEventListener('oc:agents',()=>{promptCard.refresh();if(!promptBusy)promptRecipients.update();});
 sendGuardFix.addEventListener('click',()=>{
+  if(window.pinDeck?.pending){
+    showToast('Check delivery before sending another draft. Your text is kept.',true);return;
+  }
   if(!guardArmed||!guardArmed.fix)return;
   if(guardArmed.resume){guardArmed.resume();return;}
   promptInput.value=guardArmed.fix;saveDraft();

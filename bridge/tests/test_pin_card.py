@@ -1095,6 +1095,8 @@ def test_pending_pin_allows_draft_edit_without_resending(staged,window_only):
     js("window.packetCount=packets.filter(p=>p.type==='submit-prompt').length")
     js("void sendPrompt({fromEnter:true})")
     js("summary('/exit');void sendPrompt({fromEnter:true})")
+    js("window.resumed=0;guardArmed={fix:'stale',resume:()=>resumed++};sendGuardFix.click();hideSendGuard()")
+    assert js("resumed===0")
     assert js("packets.filter(p=>p.type==='submit-prompt').length===packetCount")
     assert js("pinDeck.pending&&promptSendBtn.disabled")
     js("summary('New text after the unknown delivery')")
