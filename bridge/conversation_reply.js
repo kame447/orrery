@@ -352,7 +352,10 @@
       }).finally(()=>{
         if(turn!==generation)return;
         restoring=false;
-        if(id===identity())root.dispatchEvent(new Event('oc:pin-ready'));
+        if(id===identity()){
+          refreshPrompt();
+          root.dispatchEvent(new Event('oc:pin-ready'));
+        }
       });
     }
     async function submit(deliver,clearComments){
@@ -420,6 +423,9 @@
       get visible(){return !!card.offsetHeight&&card.checkVisibility({visibilityProperty:true});},
       get collapsed(){return collapsed;},
       get pending(){return pending;},
+      get sendHold(){
+        return pending?'pending':typeof key==='string'?(restoring?'restoring':restoreFailed?'restore-failed':null):null;
+      },
       owner:()=>key===identity()?key?.id||key:null,openNote(note){
       if(!note.pinSource||!key||key!==identity())return;
       root.dispatchEvent(new CustomEvent('oc:pin-open',{detail:{note}}));

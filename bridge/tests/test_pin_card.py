@@ -1105,6 +1105,79 @@ def test_pending_pin_allows_draft_edit_without_resending(staged,window_only):
     assert js("promptInput.value") == 'New text after the unknown delivery'
 
 
+@pytest.mark.parametrize('restore_case',['pending','empty','failed'])
+def test_restoring_pins_blocks_normal_send_until_known(staged,restore_case):
+    js,wait,_=staged
+    if restore_case!='empty':
+        js("note('Original note');summary('Old summary')")
+        press_without_receipt(js,wait,True)
+        wait("readDraft().then(d=>d?.pending===true)")
+    js("""(async()=>{
+      window.restoreOwner=pinIdentity();
+      window.restoreRecord=await readDraft();
+      currentAgents[0].mail_agent_id=34;pinDeck.refresh();
+    })()""")
+    wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
+    js("""window.restoreTransaction=IDBDatabase.prototype.transaction;
+      window.restoreHeld=null;
+      IDBDatabase.prototype.transaction=function(name,mode,...args){
+        if(name==='drafts'&&mode==='readonly'&&!restoreHeld){
+          const tx={objectStore:()=>({get(key){
+            const read={result:undefined};window.restoreHeld={key,read,tx};return read;
+          }})};
+          return tx;
+        }
+        return restoreTransaction.call(this,name,mode,...args);
+      };
+      window.restoreSent=[];
+      requestComposerInput=async(target,request)=>{
+        restoreSent.push(request.data);return {status:'accepted'};
+      };
+      currentAgents[0].mail_agent_id=33;pinDeck.refresh();
+    """)
+    try:
+        wait("restoreHeld?.key===restoreOwner&&typeof restoreHeld.tx.oncomplete==='function'")
+        js("summary('Fresh ordinary text')")
+        assert js("pinDeck.restoring&&!pinDeck.pending&&!promptInput.readOnly&&promptSendBtn.disabled")
+        js("""window.staleResumed=0;guardArmed={fix:'stale',resume:()=>staleResumed++};
+          sendGuardFix.click();hideSendGuard();
+          void sendPrompt({fromSendButton:true});void sendPrompt({fromEnter:true});
+        """)
+        assert js("!promptBusy&&restoreSent.length===0&&staleResumed===0")
+        assert js("promptInput.value") == 'Fresh ordinary text'
+        if restore_case=='failed':
+            js("restoreHeld.tx.onabort()")
+            wait("!pinDeck.restoring&&pinDeck.sendHold==='restore-failed'")
+            assert js("promptSendBtn.disabled&&!promptInput.readOnly")
+            js("void sendPrompt({fromSendButton:true});void sendPrompt({fromEnter:true})")
+            assert js("!promptBusy&&restoreSent.length===0")
+        else:
+            js("restoreHeld.read.result=restoreRecord;restoreHeld.read.onsuccess();restoreHeld.tx.oncomplete()")
+            wait("!pinDeck.restoring")
+        assert js("restoreSent.length===0")
+    finally:
+        js("IDBDatabase.prototype.transaction=restoreTransaction")
+    if restore_case=='failed':
+        js("currentAgents[0].mail_agent_id=34;pinDeck.refresh()")
+        wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
+        js("currentAgents[0].mail_agent_id=33;pinDeck.refresh()")
+    if restore_case!='empty':
+        wait("!pinDeck.restoring&&pinDeck.pending")
+        assert js("promptSendBtn.disabled")
+        js("void sendPrompt({fromSendButton:true})")
+        assert js("!promptBusy&&restoreSent.length===0")
+        js.press('.pin-head [title="Discard draft"]')
+        js.press('.pin-head [title="Confirm recovery"]')
+        wait("!pinDeck.pending&&!pinDeck.reader.hasReference")
+    assert js("!promptSendBtn.disabled")
+    assert js("promptInput.value") == 'Fresh ordinary text'
+    assert js("restoreSent.length===0")
+    js.press()
+    wait("restoreSent.length===1&&!promptBusy")
+    sent=js("restoreSent[0]")
+    assert 'Fresh ordinary text' in sent and 'Original note' not in sent and 'Old summary' not in sent
+
+
 @pytest.mark.parametrize('window_only',[False,True])
 def test_pending_pin_recovery_does_not_discard_without_confirmation(staged,window_only):
     js,wait,_=staged

@@ -21202,14 +21202,25 @@ async function sendPins(reader,draft,entries,valid,onPinLate){
 // An overlaid record is read only. The composer still belongs to the original conversation.
 const promptReading=document.getElementById('promptReading');
 function promptCovered(){return promptReading.getClientRects().length>0;}
+function pinDeliveryHold(){
+  const deck=window.pinDeck;
+  const hold=deck?.pending?'pending':deck?.sendHold;
+  if(hold==='pending')return 'Check delivery before sending another draft. Your text is kept.';
+  if(hold==='restoring')return 'Wait for document drafts to load. Your text is kept.';
+  if(hold==='restore-failed')return 'Could not check document drafts. Reopen the conversation or reload before sending. Your text is kept.';
+  return '';
+}
+function refusePinDelivery(){
+  const reason=pinDeliveryHold();
+  if(!reason)return false;
+  showToast(reason,true);return true;
+}
 function sendPrompt(opts={}){
   if(globalThis.promptCovered?.())return;
   if(promptBusy||promptFiles.pending)return;
-  // An uncertain pin bundle may also contain the old summary and attachments.
-  // A slash command or a hidden pin card must not bypass its delivery guard.
-  if(window.pinDeck?.pending){
-    showToast('Check delivery before sending another draft. Your text is kept.',true);return;
-  }
+  // An uncertain or not-yet-restored pin bundle may contain the old summary and attachments.
+  // Normal text, slash commands and hidden pins share this delivery guard.
+  if(refusePinDelivery())return;
   const draft=promptInput.value;
   const entries=promptFiles.entries;
   const documentQuote=readerReply?.document,documentNotes=Array.isArray(documentQuote?.quotes);
@@ -21409,9 +21420,7 @@ function sendPrompt(opts={}){
   }
   return deliver();
   function deliver(){
-    if(window.pinDeck?.pending){
-      showToast('Check delivery before sending another draft. Your text is kept.',true);return;
-    }
+    if(refusePinDelivery())return;
     hideSendGuard();
     const plain=readerReply?.compose('')||'';
     const mode=promptRecipients.visibility;
@@ -21603,7 +21612,8 @@ const promptCard=OrreryPromptComposer.mount({
     if(count)promptSendBtn.dataset.pins=count;
     else delete promptSendBtn.dataset.pins;
     const waitingForOwner=quote?.agent&&!conversationView.canPin(quote.agent);
-    const pending=promptBusy||promptFiles.pending||changing||waitingForOwner||notesOnly&&!hasDocumentNotes||Boolean(window.pinDeck?.pending);
+    const pinHold=pinDeliveryHold();
+    const pending=promptBusy||promptFiles.pending||changing||waitingForOwner||notesOnly&&!hasDocumentNotes||Boolean(pinHold);
     // A cleared composer forgets dictation even when no input event fires.
     if(!promptInput.value)promptInput.spokenDraft=null;
     refreshVoiceFold?.();
@@ -21615,6 +21625,7 @@ const promptCard=OrreryPromptComposer.mount({
     return {label:names.length>1?`${names.length} agents`:names[0]||pane?.session||remote?.key,
       count:names.length,explicit:names.length>0,pending:pending||steerBlocked,
       sendTitle:window.pinDeck?.pending?'Check delivery to resolve document notes; use the terminal for an immediate question response.':
+        pinHold?pinHold:
         waitingForOwner?'Wait for the original conversation. Copy your draft to keep it.':
         count?(sendTitle||'Send message')+' · '+count+(count===1?' note':' notes'):notesOnly&&!hasDocumentNotes?'Add an instruction to every note, or type a message.':
         notesInFile?'Send document notes as one text file':sendTitle,
@@ -21716,9 +21727,7 @@ promptSendOptions.addEventListener('keydown',event=>{
 });
 document.addEventListener('oc:agents',()=>{promptCard.refresh();if(!promptBusy)promptRecipients.update();});
 sendGuardFix.addEventListener('click',()=>{
-  if(window.pinDeck?.pending){
-    showToast('Check delivery before sending another draft. Your text is kept.',true);return;
-  }
+  if(refusePinDelivery())return;
   if(!guardArmed||!guardArmed.fix)return;
   if(guardArmed.resume){guardArmed.resume();return;}
   promptInput.value=guardArmed.fix;saveDraft();
