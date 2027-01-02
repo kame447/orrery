@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from test_cockpit_tour import tour_browser  # noqa: F401
 
 
@@ -150,14 +152,17 @@ def test_machine_choice_uses_the_remote_catalog_and_opens_the_agent(tour_browser
     })()''')
 
 
-def test_remote_round_trip_restores_local_payload_and_draft(tour_browser):
+@pytest.mark.parametrize('named', [False, True])
+def test_remote_round_trip_restores_local_payload_and_draft(tour_browser, named):
     """Returning to this machine launches exactly what the local form had,
     and a task typed while the other machine was selected survives a close."""
     _, evaluate = tour_browser
-    result = evaluate(r'''(async()=>{
+    result = evaluate(r'''(async named=>{
       const state={posts:[],opened:[]};
-      const localCatalog={providers:[{id:'claude',label:'Claude',program:'claude-code',locality:'cloud',
-        models:[{id:'local-model',default:true,harnesses:[{id:'claude-code',available:true,default:true}]}]}],
+      const localProvider=named?'codex':'claude',localHarness=named?'codex-cli':'claude-code';
+      const localCatalog={providers:[{id:localProvider,label:named?'Codex':'Claude',program:named?'codex':'claude-code',locality:'cloud',
+        models:[{id:named?'gpt-fixture':'local-model',default:true,harnesses:[{id:localHarness,available:true,default:true}]}]}],
+        ...(named?{codex_accounts:['lab','personal']}:{}),
         naming:{scientists:['Tesla'],adjectives:['Bold'],taken:[]},dirs:[{path:'/local/work',label:'work'}]};
       const remoteCatalog={catalog:'b'.repeat(32),configurable:true,
         models:[{model:'remote-mini',provider:'beta-gpu',provider_label:'Beta connection',locality:'local',default:true,
@@ -181,6 +186,7 @@ def test_remote_round_trip_restores_local_payload_and_draft(tour_browser):
       openRemoteAgentTab=(agent,machine)=>state.opened.push([agent.name,machine.slug]);
       openSpawnModal();await new Promise(r=>setTimeout(r,150));
       spawnTask.value='Local task';spawnTask.dispatchEvent(new Event('input'));
+      if(named){const account=document.getElementById('spawnCodexAccount');account.value='lab';account.dispatchEvent(new Event('change',{bubbles:true}));}
       const before=spawnPayloadFromForm();
       document.getElementById('spawnMachineButton').click();
       document.querySelector('#spawnMachineMenu [data-machine-slug=beta]').click();
@@ -197,15 +203,15 @@ def test_remote_round_trip_restores_local_payload_and_draft(tour_browser):
       const draft=JSON.parse(readSpawnDraft());
       openSpawnModal();await new Promise(r=>setTimeout(r,250));
       const reopened={task:spawnTask.value,machine:spawnMachineSlug,dir:spawnDirPath,
-        discardHidden:spawnDiscardDraft.hidden};
+        discardHidden:spawnDiscardDraft.hidden,account:spawnPayloadFromForm().codex_account??null};
       document.getElementById('spawnMachineButton').click();
       document.querySelector('#spawnMachineMenu [data-machine-slug=beta]').click();
       await new Promise(r=>setTimeout(r,150));
       spawnTask.value='Done task';spawnTask.dispatchEvent(new Event('input'));
       await submitSpawn(new Event('submit',{cancelable:true}));
       return {before,after,beforeBody:strip(before),afterBody:strip(after),remoteDir,remoteDiscardHidden,draft,reopened,
-        cleared:readSpawnDraft(),opened:state.opened,open:spawnOverlay.classList.contains('on')};
-    })()''')
+        cleared:readSpawnDraft(),opened:state.opened,posts:state.posts,open:spawnOverlay.classList.contains('on')};
+    })(''' + json.dumps(named) + ")")
     assert result['remoteDir'] == '/remote/work'
     assert result['remoteDiscardHidden'] is True
     assert result['before']['dir'] == '/local/work'
@@ -219,6 +225,12 @@ def test_remote_round_trip_restores_local_payload_and_draft(tour_browser):
     assert result['cleared'] is None
     assert result['opened'] == [['RemoteCurie', 'beta']]
     assert result['open'] is False
+    assert len(result['posts']) == 1 and 'codex_account' not in result['posts'][0]
+    if named:
+        assert result['before']['codex_account'] == result['after']['codex_account'] == 'lab'
+        assert result['draft']['selection']['codexAccount'] == result['reopened']['account'] == 'lab'
+    else:
+        assert 'codex_account' not in result['before'] and result['reopened']['account'] is None
 
 
 def test_remote_completion_keeps_a_reopened_form_open(tour_browser):
