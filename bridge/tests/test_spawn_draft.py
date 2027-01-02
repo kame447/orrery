@@ -209,6 +209,57 @@ def test_old_or_unverified_codex_draft_requires_an_account_choice(tour_browser, 
         assert result["defaultAccount"] is None
 
 
+@pytest.mark.parametrize("chosen", ["", "lab"], ids=["default", "named"])
+def test_old_unknown_codex_draft_recovers_only_after_an_explicit_account_choice(tour_browser, chosen):
+    client, evaluate = tour_browser
+    source = NAMED_BOOTSTRAP + """
+      window.fixtureChoicePosts=0;
+      const choiceFetch=window.fetch;
+      window.fetch=(input,options)=>{
+        const url=new URL(typeof input==='string'?input:input.url,location.href);
+        if(url.pathname==='/telemetry/spawn'){
+          ++window.fixtureChoicePosts;
+          return Promise.resolve(Response.json({ok:false,error:'Unexpected fixture spawn'}));
+        }
+        return choiceFetch(input,options);
+      };
+    """
+    evaluate(source)
+    original = evaluate(FILL)
+    assert "codex_account" not in original
+    evaluate("""(()=>{
+      const draft=JSON.parse(readSpawnDraft());
+      delete draft.selection.codexAccount;
+      closeSpawnModal();writeSpawnDraft(JSON.stringify(draft));
+    })()""")
+    evaluate(REOPEN)
+    snapshot = """(()=>{
+      const account=document.getElementById('spawnCodexAccount');
+      return {value:account.value,visible:!account.hidden,disabled:spawnSubmit.disabled,
+        saved:JSON.parse(readSpawnDraft()).selection.codexAccount??null,
+        payload:spawnPayloadFromForm(),posts:window.fixtureChoicePosts};
+    })()"""
+    blocked = evaluate(snapshot)
+    assert blocked["value"] == "?" and blocked["visible"] and blocked["disabled"]
+    assert blocked["saved"] is None and blocked["posts"] == 0
+    evaluate("""(chosen=>{
+      const account=document.getElementById('spawnCodexAccount');
+      const option=[...account.options].find(option=>option.value===chosen);
+      if(!option||option.disabled||account.disabled)throw Error('Explicit account choice unavailable');
+      account.value=chosen;account.dispatchEvent(new Event('change',{bubbles:true}));
+    })(""" + json.dumps(chosen) + ")")
+    expected = {**original, **({"codex_account": chosen} if chosen else {})}
+    restored = {"value": chosen, "visible": True, "disabled": False, "saved": chosen,
+                "payload": expected, "posts": 0}
+    assert evaluate(snapshot) == restored
+    evaluate("closeSpawnModal()")
+    assert evaluate(REOPEN) == expected
+    assert evaluate(snapshot) == restored
+    reload_named_draft_fixture(client, evaluate, source)
+    assert evaluate(REOPEN) == expected
+    assert evaluate(snapshot) == restored
+
+
 @pytest.mark.parametrize("reloaded", [True, False])
 def test_named_codex_draft_does_not_follow_automatic_provider_fallback(tour_browser, reloaded):
     client, evaluate = tour_browser
