@@ -320,7 +320,9 @@ def test_fix_1_return_after_unknown(staged):
     js("currentAgents[0].mail_agent_id=34;pinDeck.refresh();currentAgents[0].mail_agent_id=33;pinDeck.refresh()")
     wait("document.querySelector('.pin-card .pin-text')?.value==='Review'")
     assert js("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
-    js("window.confirm=()=>true;document.querySelector('.pin-restore').click()")
+    js("document.querySelector('.pin-restore').click()")
+    assert js("pinDeck.pending&&promptSendBtn.disabled")
+    js('document.querySelector(\'[aria-label="Confirm recovery"]\').click()')
     wait("!promptSendBtn.disabled")
     assert not js("packets.some(p=>p.type==='submit-prompt')")
 
@@ -1073,6 +1075,46 @@ def press_without_receipt(js,wait,late):
     if late:
         js('defer()')
         wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
+
+
+def test_pending_pin_allows_draft_edit_without_resending(staged):
+    js,wait,client=staged
+    js("note('First');note('Second');summary('Review both')")
+    press_without_receipt(js,wait,True)
+    assert js("pinDeck.pending&&!promptInput.readOnly&&promptSendBtn.disabled")
+    assert js("document.querySelectorAll('.pin-card .pin-text').length") == 2
+    js.press('#promptInput')
+    client.call('Input.insertText',text=' new draft')
+    assert 'new draft' in js("promptInput.value")
+    js("window.packetCount=packets.filter(p=>p.type==='submit-prompt').length")
+    js("void sendPrompt({fromEnter:true})")
+    js("summary('/exit');void sendPrompt({fromEnter:true})")
+    assert js("packets.filter(p=>p.type==='submit-prompt').length===packetCount")
+    assert js("pinDeck.pending&&promptSendBtn.disabled")
+    js("summary('New text after the unknown delivery')")
+    js("accept()")
+    wait("!pinDeck.pending&&!pinDeck.reader.hasReference")
+    assert js("promptInput.value") == 'New text after the unknown delivery'
+
+
+def test_pending_pin_recovery_does_not_discard_without_confirmation(staged):
+    js,wait,_=staged
+    js("note('First');note('Second');summary('Review both')")
+    press_without_receipt(js,wait,True)
+    js("summary('Keep this new draft')")
+    js.press('.pin-head [title="Discard draft"]')
+    assert js("pinDeck.pending&&pinDeck.reader.notes.length===2")
+    js.press('.pin-head [title="Cancel recovery"]')
+    assert js("pinDeck.pending&&pinDeck.reader.notes.length===2")
+    js.press('.pin-head [title="Discard draft"]')
+    js.press('.pin-head [title="Confirm recovery"]')
+    wait("!pinDeck.pending&&!pinDeck.reader.hasReference")
+    assert js("promptInput.value") == 'Keep this new draft'
+    assert not js("packets.some(p=>p.type==='submit-prompt')")
+    js.press()
+    wait("packets.filter(p=>p.type==='submit-prompt').length===1")
+    text=js("packets.find(p=>p.type==='submit-prompt').data")
+    assert 'Keep this new draft' in text and 'First' not in text and 'Second' not in text
 
 
 @pytest.mark.parametrize('late',[False,True],ids=['receipt','late-receipt'])

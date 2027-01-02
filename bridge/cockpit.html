@@ -21205,6 +21205,11 @@ function promptCovered(){return promptReading.getClientRects().length>0;}
 function sendPrompt(opts={}){
   if(globalThis.promptCovered?.())return;
   if(promptBusy||promptFiles.pending)return;
+  // An uncertain pin bundle may also contain the old summary and attachments.
+  // A slash command or a hidden pin card must not bypass its delivery guard.
+  if(window.pinDeck?.pending){
+    showToast('Check delivery before sending another draft. Your text is kept.',true);return;
+  }
   const draft=promptInput.value;
   const entries=promptFiles.entries;
   const documentQuote=readerReply?.document,documentNotes=Array.isArray(documentQuote?.quotes);
@@ -21595,7 +21600,7 @@ const promptCard=OrreryPromptComposer.mount({
     if(count)promptSendBtn.dataset.pins=count;
     else delete promptSendBtn.dataset.pins;
     const waitingForOwner=quote?.agent&&!conversationView.canPin(quote.agent);
-    const pending=promptBusy||promptFiles.pending||changing||waitingForOwner||notesOnly&&!hasDocumentNotes||Boolean(pins?.pending);
+    const pending=promptBusy||promptFiles.pending||changing||waitingForOwner||notesOnly&&!hasDocumentNotes||Boolean(window.pinDeck?.pending);
     // A cleared composer forgets dictation even when no input event fires.
     if(!promptInput.value)promptInput.spokenDraft=null;
     refreshVoiceFold?.();

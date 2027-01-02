@@ -123,7 +123,7 @@
   }
   function pinDeck({host,input,attachments,identity,windowOwner,session,getTarget,onError,refreshPrompt,persistPrompt,draftRevision,accepted}){
     let key,record={revision:null},pending=false,collapsed=false,restoring=false,queue=Promise.resolve(),generation=0;
-    let sending=false,windowAtOpen,restoreFailed=false;
+    let sending=false,windowAtOpen,restoreFailed=false,recovery=null;
     function toggle(){
       if(pending||reader.pinBusy())return;
       collapsed=!collapsed;
@@ -134,22 +134,52 @@
       b.textContent=text;b.onclick=action;return b;
     };
     const fold=button('Collapse','',toggle);
+    function discardNotes(){
+      root.OrreryInk?.discard?.(reader.notes);
+      reader.clear();
+    }
+    function recoveryOwner(){
+      // A temporary window draft may be retained while its durable owner is
+      // being resolved. Only its exact original window may discard that copy.
+      return !!key&&(key===identity()||typeof key==='object'&&key===windowOwner()&&
+        key===windowAtOpen&&reader.notes[0]?.agent===session());
+    }
+    function recoveryValid(){
+      return recovery&&pending&&!sending&&recovery.key===key&&recovery.generation===generation&&
+        recovery.revision===record.revision&&recovery.version===reader.version&&recoveryOwner();
+    }
+    function askRecovery(action){
+      if(!pending||sending)return;
+      if(!recoveryOwner()||(action==='restore'&&key!==identity())){
+        onError('Return to the original conversation to resolve delivery. Draft kept.');return;
+      }
+      recovery={action,key,generation,revision:record.revision,version:reader.version};
+      paint();
+    }
     const trash=button('Discard draft','',()=>{
-      if(!sending&&root.confirm('Discard this draft and all its pins?')){
-        root.OrreryInk?.discard?.(reader.notes);
-        reader.clear();
-      }
+      if(sending)return;
+      if(pending){askRecovery('discard');return;}
+      if(root.confirm('Discard this draft and all its pins?'))discardNotes();
     });
-    const resume=button('Return to draft','Return to draft',()=>{
-      if(!pending||sending||key!==identity())return;
-      if(root.confirm('Check the terminal first. If the message did not arrive, return it to drafts?')){
-        pending=false;save();
-      }
-    });
+    const resume=button('Return to draft','Return to draft',()=>askRecovery('restore'));
     resume.className='pin-restore';
+    const recoveryHint=document.createElement('small');
+    recoveryHint.setAttribute('role','status');
+    const recoveryConfirm=button('Confirm recovery','Confirm',()=>{
+      if(!recoveryValid()){recovery=null;paint();onError('Draft changed. Review delivery again.');return;}
+      const action=recovery.action;
+      recovery=null;
+      if(action==='restore'){
+        if(key!==identity()){paint();onError('Return to the original conversation. Draft kept.');return;}
+        pending=false;save();
+      }else discardNotes();
+    });
+    const recoveryCancel=button('Cancel recovery','Cancel',()=>{recovery=null;paint();});
+    recoveryConfirm.className=recoveryCancel.className='pin-restore pin-recovery-action';
+    recoveryConfirm.hidden=recoveryCancel.hidden=recoveryHint.hidden=true;
     const header=document.createElement('div'),caption=document.createElement('strong');
     header.className='pin-head';const hint=document.createElement('span');hint.className='pin-hint';
-    header.append(caption,hint,trash,resume,fold);
+    header.append(caption,hint,trash,resume,fold,recoveryHint,recoveryConfirm,recoveryCancel);
     const bin='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
     trash.innerHTML=bin;
     const reader=mount({host,input,getTarget,onError,onChange:save,canStageNoteBundle:()=>true,
@@ -209,8 +239,19 @@
       }
       fold.setAttribute('aria-expanded',String(!collapsed));
       for(const child of card.children)if(child!==header)child.inert=pending;
-      input.readOnly=pending;trash.disabled=sending;
+      // Unknown delivery locks the original notes, not drafting future text.
+      input.readOnly=sending;trash.disabled=sending;
       resume.hidden=!pending||sending;
+      if(!recoveryValid())recovery=null;
+      const confirming=Boolean(recovery);
+      recoveryConfirm.hidden=recoveryCancel.hidden=recoveryHint.hidden=!confirming;
+      if(confirming){
+        const restore=recovery.action==='restore';
+        recoveryHint.textContent=restore
+          ?'Check the terminal first. Confirm only if the notes did not arrive.'
+          :'Discard only the local notes. This cannot undo a delivered message.';
+        recoveryConfirm.textContent=restore?'Confirm return':'Discard local copy';
+      }
 
     }
     function files(list=[]){return list.map(({preview,...file})=>file);}
@@ -247,6 +288,7 @@
         (typeof key==='string'&&id===local||key===local&&local.pendingOwner?.())){refreshPrompt();return;}
       windowAtOpen=local;
       key=id;const turn=++generation;
+      recovery=null;
       restoreFailed=false;
       restoring=true;
       if(pending)input.readOnly=false;
