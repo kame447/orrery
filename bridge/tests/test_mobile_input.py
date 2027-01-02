@@ -1769,6 +1769,124 @@ def test_newline_is_allowed_only_for_body_text():
             mobile.validate_text(text, allow_newline=True)
 
 
+@pytest.mark.parametrize('state,reason,draft,include_state,opt_in', [
+    ('refused', 'editor-not-empty', 'nonempty', True, True),
+    ('refused', 'editor-not-ready', 'unavailable', True, True),
+    ('refused', 'editor-changed', 'empty', True, True),
+    ('refused', 'pane-changed', 'nonempty', False, True),
+    ('refused', 'editor-not-empty', None, False, True),
+    ('unknown', 'editor-not-empty', 'nonempty', False, True),
+    ('drafted', 'editor-not-empty', 'nonempty', False, True),
+    ('accepted', 'editor-not-empty', 'nonempty', False, True),
+    ('refused', 'editor-not-empty', 'nonempty', False, False),
+    ('refused', 'editor-not-empty', 'mixed-invalid', True, True),
+    ('refused', 'editor-not-empty', 'all-invalid', False, True),
+], ids=['nonempty', 'unready', 'changed', 'unrelated', 'malformed-state',
+        'unknown', 'drafted', 'accepted', 'legacy-callback', 'mixed-invalid', 'all-invalid'])
+def test_mobile_commit_audits_only_safe_editor_refusal_state(capsys, state, reason, draft, include_state, opt_in):
+    import mobile_input as mobile
+    import orrery_backend as backend
+
+    async def scenario():
+        marker = 'synthetic-private-prompt'
+        calls = []
+        audits = []
+        safe_state = dict(draft=draft, editor='codex', waiting=False, selected=False,
+                          redrawing=False, bracketed=True, pane_in_mode=False,
+                          cursor_row=0, cursor_column=2, screen_rows=24)
+        diagnostic_state = (dict(safe_state, screen=marker, body=marker, subject=marker,
+                                 command=marker, credentials=marker) if draft is not None else marker)
+        if draft == 'mixed-invalid':
+            diagnostic_state.update(draft='future-draft', editor='future-editor', waiting=1,
+                                    cursor_row=True, cursor_column=2.5)
+            safe_state = dict(selected=False, redrawing=False, bracketed=True,
+                              pane_in_mode=False, screen_rows=24)
+        elif draft == 'all-invalid':
+            diagnostic_state.update(draft='future-draft', editor='future-editor', waiting=1,
+                                    selected=0, redrawing=None, bracketed='unknown', pane_in_mode=1,
+                                    cursor_row=True, cursor_column=2.5, screen_rows=-1)
+            safe_state = None
+        bridge = SimpleNamespace(
+            config=SimpleNamespace(session='FixtureCurie'), _incarnation='a'*32,
+            _closed=False, master_fd=99,
+            panes={'%3': SimpleNamespace(height=24, window_index=0, pane_index=0)},
+        )
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                assert b is bridge and p == '%3'
+                return dict(session='FixtureCurie', pane_id=p,
+                            incarnation=b._incarnation, height=24)
+
+            @contextlib.contextmanager
+            def admission(self, row, deadline):
+                assert self.read(row['bridge'], row['pane_id'], deadline) == row['proof']
+                yield row['proof']
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=['› '])
+
+        async def send(pane, text, *, diagnostics, valid, claim, admission, **kwargs):
+            assert pane == '%3' and text == marker and valid()
+            if state != 'refused':
+                assert claim()
+            with admission(time.monotonic()+1):
+                calls.append((pane, text))
+            diagnostics.update(reason=reason, input_state=diagnostic_state)
+            return state
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        def audit(action, recipient, status, reason, **details):
+            audits.append(details)
+            backend.log_agent_action(action, recipient, status, reason, **details)
+
+        def legacy_audit(action, recipient, status, reason):
+            audit(action, recipient, status, reason)
+
+        options = dict(audit=audit, audit_input_state=True) if opt_in else dict(audit=legacy_audit)
+        bridge.capture_mobile_preview = capture
+        bridge.send_confirmed_input = send
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True, **options)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b'*32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            choice = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]['choice']
+            preview = await coordinator.request('preview', dict(scope, choice=choice))
+            prepared = await coordinator.request('prepare', dict(scope, choice=choice,
+                revision=preview['target']['revision'], text=marker))
+            commit = dict(scope, intent=prepared['intent'], confirmation=prepared['confirmation'])
+            expected = dict(contract=mobile.CONTRACT, epoch=scope['epoch'], intent=prepared['intent'],
+                            target=prepared['target'], state=state)
+            if state != 'accepted':
+                expected['error'] = reason
+            assert await coordinator.request('commit', commit) == expected
+            assert await coordinator.request('commit', commit) == expected
+            assert await coordinator.request('status', dict(scope, intent=prepared['intent'])) == expected
+            assert calls == [('%3', marker)]
+            assert audits == ([dict(input_state=safe_state)] if include_state else [{}])
+            receipt = coordinator.intents[prepared['intent']]
+            assert receipt['text'] is None and receipt['descriptor'] is None
+            assert 'input_state' not in receipt
+            output = capsys.readouterr()
+            assert not output.out and marker not in output.err
+            lines = output.err.splitlines()
+            assert len(lines) == 1 and lines[0].startswith('[orrery action] ')
+            record = json.loads(lines[0].removeprefix('[orrery action] '))
+            assert record.pop('timestamp')
+            expected_log = dict(operation='submit-prompt', recipient='FixtureCurie', status=state,
+                                confirmed=state == 'accepted',
+                                reason=None if state == 'accepted' else reason)
+            if include_state:
+                expected_log['input_state'] = safe_state
+            assert record == expected_log
+        finally:
+            coordinator.close()
+
+    asyncio.run(scenario())
+
+
 def test_prepare_allows_newline_for_a_body_but_not_for_steer(tmp_path):
     import importlib
     import contextlib

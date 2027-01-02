@@ -84,6 +84,7 @@ from conversation_preview import (LinkedDesktopPdfOrigin, RecordedDesktopPdfOrig
 from conversation_document_media import MEDIA_MIME, media_header_matches
 from conversation_markdown_images import IMAGE_EXT, may_have_image_targets
 from conversation_step_diff import encode as encode_step_diff
+from terminal_display import input_state_for_log as _input_state_for_log
 import pdf_reading
 import vault_notes
 from context_rotation import ContextRotation, EVIDENCE_HEADER, PREVIEW_PATH, ROTATION_KEY
@@ -5170,28 +5171,6 @@ async def proxy_peer_style(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "dashboard offline"}, status=502)
 
 
-def _input_state_for_log(value):
-    if not isinstance(value, dict):
-        return None
-    state = {}
-    draft = value.get('draft')
-    if isinstance(draft, str) and draft in ('unavailable', 'empty', 'nonempty'):
-        state['draft'] = draft
-    editor = value.get('editor')
-    if 'editor' in value and (editor is None or isinstance(editor, str)
-                              and editor in ('claude', 'codex', 'dsh', 'hermes', 'agy')):
-        state['editor'] = editor
-    for key in ('waiting', 'selected', 'redrawing', 'pane_in_mode'):
-        if type(value.get(key)) is bool:
-            state[key] = value[key]
-    if 'bracketed' in value and (value['bracketed'] is None or type(value['bracketed']) is bool):
-        state['bracketed'] = value['bracketed']
-    for key in ('cursor_row', 'cursor_column', 'screen_rows'):
-        if type(value.get(key)) is int and value[key] >= 0:
-            state[key] = value[key]
-    return state or None
-
-
 def log_agent_action(action, recipient, status, reason, *, input_state=None):
     name = recipient if isinstance(recipient, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', recipient) else None
     record = {'operation': action, 'recipient': name, 'status': status,
@@ -9373,7 +9352,7 @@ def create_app(tmux_bin: str = "tmux", *, mobile_input_enabled: bool = False,
     async def mobile_viewport(bridge, pane_id, cols, rows, holder):
         return await app[BRIDGE_MANAGER_KEY].remote_viewport(bridge, pane_id, cols, rows, holder)
     coordinator = install_routes(app, InputCoordinator(PaneResolver(app[TMUX_BIN_KEY]), mobile_bridge,
-        viewport=mobile_viewport,audit=log_agent_action,
+        viewport=mobile_viewport,audit=log_agent_action,audit_input_state=True,
         enabled=mobile_input_enabled,image_workspace=mobile_image_workspace,
         approval_for=lambda bridge: approval_coordinator(SimpleNamespace(app=app),bridge),
         session_controls=session_controls,

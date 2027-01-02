@@ -20,7 +20,7 @@ import unicodedata
 from urllib.parse import unquote
 
 from question_screen import dsh_approval_candidate, question_candidate, valid_choice
-from terminal_display import clean_terminal_text, mask_terminal_text, terminal_display
+from terminal_display import clean_terminal_text, input_state_for_log, mask_terminal_text, terminal_display
 
 CONTRACT='orrery-mobile-pane-v1'
 RECEIPT_HEADER='X-ORRERY-Mobile-Receipt'
@@ -435,7 +435,7 @@ class InputCoordinator:
     """One reader/owner scoped, bounded, memory-only pane/confirmation authority."""
     def __init__(self,resolver,get_bridge,*,enabled=False,clock=time.monotonic,image_workspace=None,
                  approval_for=None, session_controls=None, viewport=None, audit=None,
-                 instance_identity=None, verify_instance_target=None, ink_store=None):
+                 instance_identity=None, verify_instance_target=None, ink_store=None, audit_input_state=False):
         self.ink_store=ink_store
         # viewport(bridge, pane_id, cols, rows, holder) -> alternate screen?
         self.viewport=viewport
@@ -444,6 +444,7 @@ class InputCoordinator:
         self.approval_for=approval_for
         self.session_controls=session_controls
         self.audit=audit
+        self.audit_input_state=audit_input_state is True
         self.instance_identity=instance_identity
         self.verify_instance_target=verify_instance_target
         self.epoch=secrets.token_hex(16);self.choices={};self.intents={};self.busy=set();self.rates={};self.previews=set()
@@ -1027,10 +1028,15 @@ class InputCoordinator:
         descriptor=row['descriptor']
         mode=row.get('mode')
         question=row.get('question')
-        def finish_commit(state, reason=None):
+        def finish_commit(state, reason=None, *, input_state=None):
             self._finish(row,state,reason)
             if self.audit is not None and question is None:
-                self.audit('steer-prompt' if mode=='steer' else 'submit-prompt',descriptor['name'],state,reason)
+                # Opted-in audit sinks receive only the shared refusal allowlist.
+                safe_state = input_state_for_log(input_state) if (
+                    self.audit_input_state and state == 'refused'
+                    and reason in ('editor-not-ready', 'editor-not-empty', 'editor-changed')) else None
+                details = {'input_state': safe_state} if safe_state is not None else {}
+                self.audit('steer-prompt' if mode=='steer' else 'submit-prompt',descriptor['name'],state,reason,**details)
         if not self.enabled:
             finish_commit('refused','input_disabled')
             return self._public(row)
@@ -1106,7 +1112,7 @@ class InputCoordinator:
             outcome='unknown' if claimed else 'refused'
             reason='terminal-unavailable'
         finally:row['text']=None;row['descriptor']=None;self.busy.discard(key)
-        finish_commit(outcome,reason)
+        finish_commit(outcome,reason,input_state=diagnostics.get('input_state'))
         return self._public(row)
 
 def install_routes(app,coordinator):
