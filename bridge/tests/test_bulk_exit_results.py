@@ -159,21 +159,39 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
       window.peers=['node-view','node-before','node-peer','node-lost','node-refused',
         'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
         'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
-        'node-legacy-interrupted','node-preflight','node-targets'].map(machine_slug=>({
+        'node-legacy-interrupted','node-preflight','node-targets','node-config-missing','node-peer-missing',
+        'node-legacy-capability','node-private-404','node-disabled','node-check-denied','node-view-denied'].map(machine_slug=>({
         name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
-      window.posts=[];window.preflightRequests=[];window.targetPreflightRequests=[];
-      window.targetReservationKey=remoteTabKeyOf(peers.at(-1));
+      window.posts=[];window.preflightRequests=[];window.targetPreflightRequests=[];window.capabilityChecks=[];
+      const capabilityCases={
+        'node-config-missing':[404,{error:'peer_mail_unconfigured'}],
+        'node-peer-missing':[404,{error:'unknown_peer'}],
+        'node-legacy-capability':[404,{error:'not_found'}],
+        'node-private-404':[404,{error:'synthetic-private-marker'}],
+        'node-disabled':[200,{contract:'orrery-mobile-pane-v1',enabled:false}],
+        'node-check-denied':[403,{error:'input_request_denied'}],
+      };
+      window.targetReservationKey=remoteTabKeyOf(peers.find(p=>p.machine_slug==='node-targets'));
       window.targetReservation={booked:true,seen:'working',at:Date.now()};
       window.targetReservationBefore=JSON.stringify(targetReservation);
       peerExits.set(targetReservationKey,targetReservation);
       const originalAcquire=acquireRemoteTerminalSession;
-      acquireRemoteTerminalSession=async(tab,...args)=>['node-preflight','node-targets'].includes(tab.machine)
+      acquireRemoteTerminalSession=async(tab,...args)=>(['node-preflight','node-targets'].includes(tab.machine)
+        ||Object.prototype.hasOwnProperty.call(capabilityCases,tab.machine))
         ?originalAcquire(tab,...args):{mode:'mobile_input',epoch:'e'.repeat(32)};
       const originalFetch=window.fetch;
       window.fetch=async(url,opts)=>{
         const prefix='/telemetry/peer-relay/',suffix='/view/terminal/session',target=String(url);
+        for(const [machine,[status,value]] of Object.entries(capabilityCases)){
+          const path=prefix+machine+'/view/terminal';
+          if(target!==path&&!target.startsWith(path+'/'))continue;
+          const method=opts?.method||'GET';
+          capabilityChecks.push([machine,method,target.slice(path.length),opts?.body?JSON.parse(opts.body):null]);
+          if(target!==path||method!=='GET')throw Error('Unexpected capability request');
+          return Response.json(value,{status});
+        }
         const unavailable=prefix+'node-targets/view/terminal';
         if(target===unavailable||target.startsWith(unavailable+'/')){
           const tail=target.slice(unavailable.length),method=opts?.method||'GET';
@@ -205,6 +223,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         const invalid=()=>new Response('{',{status:200,headers:{'Content-Type':'application/json'}});
         if(body.action==='view'){
           if(machine==='node-view')return failure('response_timeout');
+          if(machine==='node-view-denied')return Response.json({error:'input_request_denied'},{status:403});
           if(machine==='node-bad-view')return invalid();
           return Response.json({...base,ok:true,ticket:'a'.repeat(32),can_exit:true,managed_launch:true,
             ...(machine==='node-bad-offer'?{exit_after_turn:'synthetic-private-marker'}:
@@ -241,7 +260,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         ['node-bad-offer','view'], ['node-bad-refusal','view'], ['node-bad-refusal','exit'],
         ['node-bad-booked','view'], ['node-bad-booked','exit'], ['node-bad-interrupted','view'], ['node-bad-interrupted','exit'],
         ['node-legacy-stop','view'], ['node-legacy-stop','exit'], ['node-legacy-booked','view'], ['node-legacy-booked','exit'],
-        ['node-legacy-interrupted','view'], ['node-legacy-interrupted','exit']])
+        ['node-legacy-interrupted','view'], ['node-legacy-interrupted','exit'], ['node-view-denied','view']])
     assert js("preflightRequests") == [
         ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
         ['POST', '/preview', {'epoch': 'e' * 32, 'choice': 'b' * 64}],
@@ -249,10 +268,13 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
     assert js("targetPreflightRequests") == [
         ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
     ]
-    assert js("targetConfirmLabel") == 'Confirm Exit 17 · 1 stop now'
+    assert js("capabilityChecks") == [[machine, 'GET', '', None] for machine in (
+        'node-config-missing', 'node-peer-missing', 'node-legacy-capability',
+        'node-private-404', 'node-disabled', 'node-check-denied')]
+    assert js("targetConfirmLabel") == 'Confirm Exit 24 · 1 stop now'
     assert js("targetReservationKey") == 'Fixture@node-targets'
     assert js("peerExits.get(targetReservationKey)===targetReservation&&JSON.stringify(targetReservation)===targetReservationBefore")
-    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 17 failed or not confirmed'
+    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 24 failed or not confirmed'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
         'Exit not sent: The remote session changed before sending. Check the remote terminal.',
@@ -271,6 +293,13 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
         'Exit not sent: The remote session could not be checked. Check the remote terminal.',
         'Exit not sent: The remote session could not be checked. Check the remote terminal.',
+        'Exit not sent: The peer relay configuration is unavailable. Check the remote terminal.',
+        'Exit not sent: The peer is not registered on this relay. Check the remote terminal.',
+        'This peer does not expose session controls',
+        'This peer does not expose session controls',
+        'Exit not sent: Remote terminal input is disabled. Check the remote terminal.',
+        'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
+        'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
     ]
     assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
     assert js("peers.filter(p=>p.machine_slug.startsWith('node-legacy-')).every(p=>!peerExits.has(remoteTabKeyOf(p)))")

@@ -10313,6 +10313,19 @@ function invalidPeerExitReply(stage){
   return new Error((stage==='view'?'Exit not sent: ':'Exit not confirmed: ')+
     'The remote adapter reply was invalid. Check the remote terminal.');
 }
+function peerExitCheckFailure(error,diagnostic=null){
+  // Keep the legacy capability fallback and native refusals. Only these fixed
+  // pre-Exit reasons describe why a session could not be checked.
+  let detail='';
+  if(diagnostic?.peerCode==='peer_mail_unconfigured')detail='The peer relay configuration is unavailable';
+  else if(diagnostic?.peerCode==='unknown_peer')detail='The peer is not registered on this relay';
+  else if(error?.status===403){
+    if(error.code==='input_disabled')detail='Remote terminal input is disabled';
+    else if(['input_request_denied','request_denied','cross-origin POST rejected'].includes(error.code))
+      detail='The relay denied the terminal check';
+  }
+  return detail?new Error('Exit not sent: '+detail+'. Check the remote terminal.'):null;
+}
 function peerExitFailure(error,stage){
   // Only a normal session result may carry a native refusal. Transport failures
   // are not refusals, and a failed exit reply cannot be retried automatically.
@@ -10348,10 +10361,11 @@ async function exitPeerAgent(agent,confirmed){
   checkBulkPeer(agent,confirmed);
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
-  const session=await acquireRemoteTerminalSession(tab).catch(()=>{throw peerExitFailure(null,'view');});
+  const exitDiagnostic={};
+  const session=await acquireRemoteTerminalSession(tab,false,undefined,{exitDiagnostic}).catch(error=>{throw peerExitCheckFailure(error)||peerExitFailure(null,'view');});
   if(session.mode!=='mobile_input'||typeof session.epoch!=='string')
-    throw new Error('This peer does not expose session controls');
-  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name}).catch(error=>{throw peerExitFailure(error,'view');});
+    throw peerExitCheckFailure(null,exitDiagnostic)||new Error('This peer does not expose session controls');
+  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name}).catch(error=>{throw peerExitCheckFailure(error)||peerExitFailure(error,'view');});
   if(!view||typeof view!=='object'||Array.isArray(view)||typeof view.can_exit!=='boolean'||
       !validPeerExitFlag(view.exit_after_turn,peerExitAfterTurnValues)||
       (view.can_exit&&(typeof view.ticket!=='string'||!view.ticket)))throw invalidPeerExitReply('view');
@@ -20487,7 +20501,7 @@ function readRemoteEntryBase64(file){
     reader.readAsDataURL(file);
   });
 }
-async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null,size=null,identity=null,signedAgentId=null,pins=false}={}){
+async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefined,{cap=null,size=null,identity=null,signedAgentId=null,pins=false,exitDiagnostic=null}={}){
   const base='/telemetry/peer-relay/'+encodeURIComponent(tab.machine);
   const strict=identity!==null||signedAgentId!==null;
   let capability=cap;
@@ -20501,6 +20515,8 @@ async function acquireRemoteTerminalSession(tab,wantsSteer=false,signal=undefine
       cache:'no-store',signal,
     });
     const payload=await getRes.json().catch(()=>null);
+    if(exitDiagnostic&&getRes.status===404&&['peer_mail_unconfigured','unknown_peer'].includes(payload?.error))
+      exitDiagnostic.peerCode=payload.error;
     if(!getRes.ok&&getRes.status!==404){
       const code=payload?.error||(getRes.status===503?'mobile_relay_unavailable':'terminal_unavailable');
       throw Object.assign(new Error(remoteRelayErrorMessage(code,getRes.status,tab,payload)),{code,status:getRes.status});
