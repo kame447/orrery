@@ -10321,6 +10321,7 @@ function peerExitCheckFailure(error,diagnostic=null){
   else if(diagnostic?.peerCode==='unknown_peer')detail='The peer is not registered on this relay';
   else if(error?.status===403){
     if(error.code==='input_disabled')detail='Remote terminal input is disabled';
+    else if(error.code==='mail_only')detail='The destination accepts Mail only from this computer';
     else if(['input_request_denied','request_denied','cross-origin POST rejected'].includes(error.code))
       detail='The relay denied the terminal check';
   }

@@ -160,7 +160,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
         'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
         'node-legacy-interrupted','node-preflight','node-targets','node-config-missing','node-peer-missing',
-        'node-legacy-capability','node-private-404','node-disabled','node-check-denied','node-view-denied'].map(machine_slug=>({
+        'node-legacy-capability','node-private-404','node-disabled','node-check-denied','node-mail-only','node-view-denied'].map(machine_slug=>({
         name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
@@ -172,6 +172,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'node-private-404':[404,{error:'synthetic-private-marker'}],
         'node-disabled':[200,{contract:'orrery-mobile-pane-v1',enabled:false}],
         'node-check-denied':[403,{error:'input_request_denied'}],
+        'node-mail-only':[403,{error:'mail_only',reason:'synthetic-private-marker'}],
       };
       window.targetReservationKey=remoteTabKeyOf(peers.find(p=>p.machine_slug==='node-targets'));
       window.targetReservation={booked:true,seen:'working',at:Date.now()};
@@ -270,11 +271,11 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
     ]
     assert js("capabilityChecks") == [[machine, 'GET', '', None] for machine in (
         'node-config-missing', 'node-peer-missing', 'node-legacy-capability',
-        'node-private-404', 'node-disabled', 'node-check-denied')]
-    assert js("targetConfirmLabel") == 'Confirm Exit 24 · 1 stop now'
+        'node-private-404', 'node-disabled', 'node-check-denied', 'node-mail-only')]
+    assert js("targetConfirmLabel") == 'Confirm Exit 25 · 1 stop now'
     assert js("targetReservationKey") == 'Fixture@node-targets'
     assert js("peerExits.get(targetReservationKey)===targetReservation&&JSON.stringify(targetReservation)===targetReservationBefore")
-    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 24 failed or not confirmed'
+    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 25 failed or not confirmed'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
         'Exit not sent: The remote session changed before sending. Check the remote terminal.',
@@ -299,6 +300,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'This peer does not expose session controls',
         'Exit not sent: Remote terminal input is disabled. Check the remote terminal.',
         'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
+        'Exit not sent: The destination accepts Mail only from this computer. Check the remote terminal.',
         'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
     ]
     assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
