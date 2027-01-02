@@ -163,7 +163,9 @@
     });
     const resume=button('Return to draft','Return to draft',()=>askRecovery('restore'));
     resume.className='pin-restore';
-    const recoveryHint=document.createElement('small');
+    const recoveryHint=document.createElement('span');
+    recoveryHint.className='pin-recovery-hint';
+    recoveryHint.style.whiteSpace='normal';
     recoveryHint.setAttribute('role','status');
     const recoveryConfirm=button('Confirm recovery','Confirm',()=>{
       if(!recoveryValid()){recovery=null;paint();onError('Draft changed. Review delivery again.');return;}
@@ -251,7 +253,7 @@
           ?'Check the terminal first. Confirm only if the notes did not arrive.'
           :'Discard only the local notes. This cannot undo a delivered message.';
         recoveryConfirm.textContent=restore?'Confirm return':'Discard local copy';
-      }
+      }else recoveryHint.textContent='';
 
     }
     function files(list=[]){return list.map(({preview,...file})=>file);}

@@ -1077,11 +1077,17 @@ def press_without_receipt(js,wait,late):
         wait("Boolean(document.querySelector('.pin-restore:not([hidden])'))")
 
 
-def test_pending_pin_allows_draft_edit_without_resending(staged):
+@pytest.mark.parametrize('window_only',[False,True])
+def test_pending_pin_allows_draft_edit_without_resending(staged,window_only):
     js,wait,client=staged
+    if window_only:
+        js("currentAgents[0].mail_instance_id=null;currentAgents[0].mail_agent_id=null;pinDeck.refresh()")
+        wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
     js("note('First');note('Second');summary('Review both')")
     press_without_receipt(js,wait,True)
     assert js("pinDeck.pending&&!promptInput.readOnly&&promptSendBtn.disabled")
+    if window_only:
+        assert 'This window only' in js("document.querySelector('.pin-head').textContent")
     assert js("document.querySelectorAll('.pin-card .pin-text').length") == 2
     js.press('#promptInput')
     client.call('Input.insertText',text=' new draft')
@@ -1097,8 +1103,12 @@ def test_pending_pin_allows_draft_edit_without_resending(staged):
     assert js("promptInput.value") == 'New text after the unknown delivery'
 
 
-def test_pending_pin_recovery_does_not_discard_without_confirmation(staged):
+@pytest.mark.parametrize('window_only',[False,True])
+def test_pending_pin_recovery_does_not_discard_without_confirmation(staged,window_only):
     js,wait,_=staged
+    if window_only:
+        js("currentAgents[0].mail_instance_id=null;currentAgents[0].mail_agent_id=null;pinDeck.refresh()")
+        wait("pinDeck.enabled()&&!pinDeck.reader.hasReference")
     js("note('First');note('Second');summary('Review both')")
     press_without_receipt(js,wait,True)
     js("summary('Keep this new draft')")
@@ -1106,6 +1116,7 @@ def test_pending_pin_recovery_does_not_discard_without_confirmation(staged):
     assert js("pinDeck.pending&&pinDeck.reader.notes.length===2")
     js.press('.pin-head [title="Cancel recovery"]')
     assert js("pinDeck.pending&&pinDeck.reader.notes.length===2")
+    assert js("getComputedStyle(document.querySelector('.pin-recovery-hint')).display==='none' && !document.querySelector('.pin-recovery-hint').textContent")
     js.press('.pin-head [title="Discard draft"]')
     js.press('.pin-head [title="Confirm recovery"]')
     wait("!pinDeck.pending&&!pinDeck.reader.hasReference")
