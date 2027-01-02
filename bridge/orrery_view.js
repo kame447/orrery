@@ -6588,14 +6588,18 @@ function playNewPeerDeliveries(messages,fixture,telemetryNodeNames=null,remoteMa
     if(!set)currentIdsByMachine.set(mid,set=new Set());
     set.add(id);
   };
-  const bumpMaxTs=(mid,ts)=>{
+  // Delivery timestamps come from the recipient's machine. A remote sender's
+  // delivery to this machine must not advance that remote recipient's window.
+  const machineWindowKey=(mid,localRecipient)=>`${localRecipient?'local-recipient':'remote-recipient'}:${mid}`;
+  const bumpMaxTs=(mid,ts,localRecipient=false)=>{
     if(!mid||ts===null)return;
-    const prev=nextMaxTsByMachine.get(mid);
-    if(prev===undefined||ts>prev)nextMaxTsByMachine.set(mid,ts);
+    const key=machineWindowKey(mid,localRecipient);
+    const prev=nextMaxTsByMachine.get(key);
+    if(prev===undefined||ts>prev)nextMaxTsByMachine.set(key,ts);
   };
-  const isOlderThanMachineWindow=(mid,ts)=>{
+  const isOlderThanMachineWindow=(mid,ts,localRecipient=false)=>{
     if(!mid||ts===null)return false;
-    const prev=prevMaxTsByMachine?.get(mid);
+    const prev=prevMaxTsByMachine?.get(machineWindowKey(mid,localRecipient));
     return prev!==undefined&&ts<prev-MAIL_EDGE_LIFETIME;
   };
   const wasSeenForMachine=(mid,id)=>Boolean(mid&&prevIdsByMachine?.get(mid)?.has(id));
@@ -6618,7 +6622,7 @@ function playNewPeerDeliveries(messages,fixture,telemetryNodeNames=null,remoteMa
       }
       if(wasSeenForMachine(recMid,msg.id))seenForAnyMachine=true;
     }
-    if(!anyRemoteRec)bumpMaxTs(senderMid,sentAt);
+    if(!anyRemoteRec)bumpMaxTs(senderMid,sentAt,true);
     if(!animate||!previous||previous.has(msg.id)||seenForAnyMachine||document.hidden)continue;
     // Baseline when a machine with prior delivered history returns after being
     // absent, or when a machine's very first delivered snapshot carries rows
@@ -6626,14 +6630,14 @@ function playNewPeerDeliveries(messages,fixture,telemetryNodeNames=null,remoteMa
     // arriving after load still animate, and a history-bearing reconnect
     // suppresses new deliveries bundled in the same snapshot.
     if(returning(senderMid)||isStaleFirstHistory(senderMid,sentAt))continue;
-    if(!anyRemoteRec&&isOlderThanMachineWindow(senderMid,sentAt))continue;
+    if(!anyRemoteRec&&isOlderThanMachineWindow(senderMid,sentAt,true))continue;
     // Telemetry already animates deliveries to local recipients from the local
     // Mail poll; animate local->remote and remote->remote deliveries here.
     const fromKey=fixture.partyKey(msg.sender_party||msg);
     for(const rec of msg.recipients||[]){
       const recMid=peerPartyMachineId(rec);
       if(returning(recMid)||isStaleFirstHistory(recMid,sentAt))continue;
-      if(isOlderThanMachineWindow(recMid||senderMid,sentAt))continue;
+      if(isOlderThanMachineWindow(recMid||senderMid,sentAt,!recMid))continue;
       if(telemetryNodeNames&&rec.isLocal!==false)continue;
       const toKey=fixture.partyKey(rec.party||rec);
       for(const surface of motionSurfaces()){

@@ -780,15 +780,19 @@ def test_peer_window_churn_does_not_replay_old_ids_while_allowing_clock_skew():
         agents: [localA, airA, wslA],
         messages,
       }});
-      const step = messages => {{
+      const step = (messages, mode = 'telemetry') => {{
         fired = [];
         const composed = PG.composePeerGraphSnapshot(makeSnap(messages), {{ agents: [localA], focusName: 'LocalA' }}, F);
-        const nodes = composed.agents.map(a => ({{ name: a.isLocal ? a.name : a.qualified_name, party_key: a.party_key }}));
-        playTelemetryPeerDeliveries({{
-          peerMessages: composed.messages,
-          peerRemoteMachines: peerRemoteMachineIds(composed),
-          nodes,
-        }});
+        if (mode === 'preview') {{
+          playNewPeerDeliveries(composed.messages, F, null, peerRemoteMachineIds(composed));
+        }} else {{
+          const nodes = composed.agents.map(a => ({{ name: a.isLocal ? a.name : a.qualified_name, party_key: a.party_key }}));
+          playTelemetryPeerDeliveries({{
+            peerMessages: composed.messages,
+            peerRemoteMachines: peerRemoteMachineIds(composed),
+            nodes,
+          }});
+        }}
         return fired.map(x => x.id);
       }};
 
@@ -831,9 +835,36 @@ def test_peer_window_churn_does_not_replay_old_ids_while_allowing_clock_skew():
         msg('peer-edge-air-050-RemoteA', localA, airA, nowSec - 600),
       ]);
 
+      // A receiving machine's clock is independent of the sender's inbox.
+      // Both directions must keep their own high-water marks, including when a
+      // previously unseen old row slides back into either receiving window.
+      function bothDirections(offset, mode) {{
+        resetPeerDeliveryTracking();
+        const inbound = msg('local-100', airA, localA, nowSec);
+        const outbound = msg('remote-100', localA, airA, nowSec + offset);
+        const shared = [inbound, outbound];
+        const first = step(shared, mode);
+        const current = [...shared,
+          msg('local-101', airA, localA, nowSec + 5),
+          msg('remote-101', localA, airA, nowSec + offset + 5),
+        ];
+        const fresh = step(current, mode);
+        const repeat = step(current, mode);
+        const old = step([
+          msg('local-050', airA, localA, nowSec - 600),
+          msg('remote-050', localA, airA, nowSec + offset - 600),
+        ], mode);
+        return [first, fresh, repeat, old];
+      }}
+
       console.log(JSON.stringify({{
         base, oldSlide, slightlyOldSlide, crossOldSlide, freshAndDelayed,
         skewBase, skewNew, skewOldSlide,
+        slowTelemetry: bothDirections(-300, 'telemetry'),
+        slowPreview: bothDirections(-300, 'preview'),
+        fastPreview: bothDirections(300, 'preview'),
+        noSkewTelemetry: bothDirections(0, 'telemetry'),
+        noSkewPreview: bothDirections(0, 'preview'),
       }}));
     """
 
@@ -848,6 +879,11 @@ def test_peer_window_churn_does_not_replay_old_ids_while_allowing_clock_skew():
         "skewBase": [],
         "skewNew": ["peer-edge-air-101-RemoteA"],
         "skewOldSlide": [],
+        "slowTelemetry": [[], ["remote-101"], [], []],
+        "slowPreview": [[], ["local-101", "remote-101"], [], []],
+        "fastPreview": [[], ["local-101", "remote-101"], [], []],
+        "noSkewTelemetry": [[], ["remote-101"], [], []],
+        "noSkewPreview": [[], ["local-101", "remote-101"], [], []],
     }
 
 
