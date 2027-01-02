@@ -9878,7 +9878,10 @@ function bulkSessionKey(a){
   return JSON.stringify([a.name,a.created,a.session_action_revision,exitStopNow(a,true).stop_now]);
 }
 function bulkTargetKey(locals,peers){
-  return JSON.stringify([locals.map(bulkSessionKey),peers.map(([key,a])=>[key,peerExitStop(a)])]);
+  return JSON.stringify([locals.map(bulkSessionKey),peers.map(([key,a])=>{
+    const raw=a.raw||a;
+    return [key,raw.name,raw.created,raw.session_action_revision,raw.mail_instance_id,raw.mail_agent_id,peerExitStop(a)];
+  })]);
 }
 function confirmBulkAction(action,targets){
   if(bulkActionArmed===action&&armedTargets===targets)return true;

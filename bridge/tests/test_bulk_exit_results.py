@@ -311,7 +311,8 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
     js, wait, _ = roster
     js("""
       window.peers=['CopperFixture','IndigoFixture','OpalFixture'].map((name,i)=>({
-        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,act_state:'work'}));
+        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,
+        session_action_revision:'a'.repeat(64),act_state:'work'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
       peerExits.set(remoteTabKeyOf(peers[1]),{booked:true,seen:'working',at:Date.now()});
@@ -330,6 +331,18 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
       updateRosterBulkUI();rosterBulkExit.click();
     """)
     assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    # The same party can get a new terminal before the second click. Re-arm on
+    # both the observed start and launch revision, before any Exit is attempted.
+    js("peers[2]={...peers[2],created:peers[2].created+1};reconcileBulkSelection(currentAgents)")
+    assert js("rosterBulkExitLabel.textContent") == 'Exit'
+    js("rosterBulkExit.click()")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    assert js("!bulkActionBusy&&orders.length===0&&typeof proceed==='undefined'")
+    js("peers[2]={...peers[2],session_action_revision:'b'.repeat(64)};reconcileBulkSelection(currentAgents)")
+    assert js("rosterBulkExitLabel.textContent") == 'Exit'
+    js("rosterBulkExit.click()")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    assert js("!bulkActionBusy&&orders.length===0&&typeof proceed==='undefined'")
     js("rosterBulkExit.click();peers[0].created++;peers[1].act_state='ask';proceed()")
     wait("!bulkActionBusy")
     assert js("orders.map(o=>[o.action,o.name,o.stop_now])") == [
