@@ -1755,9 +1755,20 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
     """Verify the qualified Lineage selection and the Focus peer decoration."""
     cdp, base_url = browser_harness
     cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=820, deviceScaleFactor=1, mobile=False)
-    _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
-
+    # The static server has no peer snapshot. A late 404 would clear the
+    # machines injected below; 503 keeps them and does not change product code.
+    no_real_snapshot = cdp.call("Page.addScriptToEvaluateOnNewDocument", source=(
+        "(()=>{if(window!==window.top)return;const nativeFetch=window.fetch;let active=true;"
+        "const fixtureFetch=(input,...args)=>active&&input==='/telemetry/peer-snapshot'"
+        "?Promise.resolve(new Response('',{status:503})):nativeFetch.call(window,input,...args);"
+        "window.fetch=fixtureFetch;"
+        "window.__orreryPeerGraphRestoreFetch=()=>{active=false;"
+        "if(window.fetch===fixtureFetch)window.fetch=nativeFetch;"
+        "delete window.__orreryPeerGraphRestoreFetch;};})()"
+    ))["identifier"]
     try:
+        _navigate_and_ready(cdp, f"{base_url}/cockpit.html")
+        assert cdp.eval("typeof window.__orreryPeerGraphRestoreFetch==='function'")
         res = cdp.eval(
             r"""(async () => {
               document.querySelector('.flight-close')?.click();
@@ -1828,6 +1839,8 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
                   },
                 ],
               });
+              // Settle a peer read at the point where the background poll could clear the fixture.
+              await pollPeerSnapshot();
               await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
               // Click AmberRemote in Hierarchy to open qualified AmberRemote@amber-host tab (sets OC.activeAgent()).
@@ -1880,7 +1893,14 @@ def test_browser_lineage_selection_and_focus_mail_edges_and_machine_colors(brows
             })()"""
         )
     finally:
-        cdp.eval("window.OrreryPeerFixture.setEnabled(false); window.OC.setMiniView('network');")
+        try:
+            cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=no_real_snapshot)
+        finally:
+            # The page may have wrapped our fetch; disabling the inner stub
+            # preserves that wrapper, even if navigation only partly succeeded.
+            cdp.eval("(()=>{const restore=window.__orreryPeerGraphRestoreFetch;if(!restore)return;"
+                     "restore();window.OrreryPeerFixture?.setEnabled?.(false);"
+                     "window.OC?.setMiniView?.('network');})()")
 
     assert res["activeAgentAfterRemoteClick"] == "AmberRemote@amber-host"
     assert res["activeDotsHierarchy"] == [{"agent": "AmberRemote", "remote": "1", "fill": "#ffffff"}]
