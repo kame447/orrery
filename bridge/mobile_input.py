@@ -946,6 +946,10 @@ class InputCoordinator:
                                 terminal_mcp=(question.get('kind')=='mcp' and value['approval']['state']=='terminal')
                                 if value['approval']['state']=='ready':
                                     row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
+                        # Another terminal-only card does not resolve a known MCP
+                        # hold. A complete, actionable card keeps its own answer path.
+                        if row.get('terminal_mcp') and not release_mcp and row['question'] is None:
+                            terminal_mcp=True
                         # Keep the old tail path: the newest bytes win even when
                         # the final line itself is longer than max_bytes.
                         budget=MAX_JSON_BYTES-len(encode_json(value))

@@ -1808,12 +1808,13 @@ def test_manual_send_after_mcp_hold_uses_fresh_intent_once(tmp_path):
 @pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
                                  'missing-footer', 'new-reader-redraw', 'empty-redraw',
                                  'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw',
-                                 'ready-redraw', 'expired-ready-redraw'])
+                                 'ready-redraw', 'expired-ready-redraw',
+                                 'held-long-command', 'held-masked-command'])
 def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
     """Synthetic per-pane capture; no real terminal input or approval."""
     import mobile_input as mobile
     from reader_approval import ApprovalCoordinator, codex_mcp_review_candidate
-    from test_reader_approval import MCP
+    from test_reader_approval import COMMAND, MCP
 
     async def run():
         bridge = bridge_fixture(tmp_path)
@@ -1903,6 +1904,53 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
                 assert initial['approval']['state'] == 'terminal'
                 assert 'token' not in initial['approval']
                 await blocked(query, initial)
+            if case in ('held-long-command', 'held-masked-command'):
+                screens['%3'] = (COMMAND.replace('/bin/bash ~/fixture/run.sh', '/bin/bash /fixture/' + 'a' * 401)
+                                 if case == 'held-long-command' else COMMAND.replace(
+                                     'Read a generated fixture outside the sandbox.', 'token: "fixture-private-value"'))
+                terminal = await coordinator.request('preview', query)
+                card = terminal['approval']
+                assert card['state'] == 'terminal' and 'token' not in card and 'choices' not in card
+                assert 'fixture-private-value' not in json.dumps(terminal)
+                assert len(coordinator._mcp_holds) == 1
+                for request in (prepare(query, terminal), dict(prepare(query, terminal),
+                                question=dict(token='a' * 32, choice=1))):
+                    with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                        await coordinator.request('prepare', request)
+                assert not coordinator.intents and not routes
+
+                # A different pane is still usable, and a complete command
+                # card permits only its explicitly chosen response.
+                await normal(await query_for(scope, 'pane 1'))
+                screens['%3'] = COMMAND
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = card['choices'][-1]
+                assert option['label'] == 'No, and tell Codex what to do differently (esc)'
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, ready))
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                intent = await coordinator.request('prepare', review)
+                assert intent['state'] == 'prepared' and not routes
+                keys = []
+
+                async def fixture_keys(pane, batch, **kwargs):
+                    assert pane == '%3' and kwargs['authorize']()
+                    keys.append(batch)
+
+                bridge.approval_keys_locked = fixture_keys
+                approval._log = lambda *args, **kwargs: False
+                commit = dict(scope, intent=intent['intent'], confirmation=intent['confirmation'])
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert keys == [['Escape']] and not routes
+                bridge.approval_keys_locked = wrong_route
+                screens['%3'] = '› '
+                await normal(query)
+                assert not coordinator._mcp_holds and not routes
+                return
             if case in ('ready-redraw', 'expired-ready-redraw'):
                 screens['%3'] = MCP
                 ready = await coordinator.request('preview', query)
