@@ -1079,9 +1079,14 @@ function setMailPhone(open,{focus=true}={}){
   if(!next)phoneOpener=null;
   return next!==wasOpen;
 }
-function syncMailPhone(){
+function syncMailPhone(knownSnapshot,knownCount){
   const available=peerEnabled()&&phoneMedia.matches;
-  const count=peerEnabled()?peerAttentionMessages(peerSnapshot()).length:0;
+  let count=0;
+  if(peerEnabled()){
+    const snapshot=peerSnapshot();
+    count=snapshot&&snapshot===knownSnapshot&&Number.isSafeInteger(knownCount)&&knownCount>=0
+      ?knownCount:peerAttentionMessages(snapshot).length;
+  }
   phoneLauncher.hidden=!available;
   phoneLauncher.querySelector('.mail-phone-launcher-count').textContent=count?String(count):'';
   const label='Open ORRERY Mail'+(count?' ('+count+' need attention)':'');
@@ -1525,7 +1530,8 @@ function renderMail({animate=false,fresh=new Set()}={}){
     syncMailPhone();
     return;
   }
-  const attentionCount=peerEnabled()?peerAttentionMessages(peerSnapshot()).length:0;
+  const attentionSnapshot=peerEnabled()?peerSnapshot():null;
+  const attentionCount=attentionSnapshot?peerAttentionMessages(attentionSnapshot).length:0;
   attentionBadge.hidden=!peerEnabled();
   if(peerEnabled()){
     attentionBadge.querySelector('.mail-attention-count').textContent=String(attentionCount);
@@ -1535,7 +1541,7 @@ function renderMail({animate=false,fresh=new Set()}={}){
     attentionBadge.setAttribute('aria-label','Pending and needs attention: '+attentionCount+
       '. Show only messages that need attention.');
   }
-  syncMailPhone();
+  syncMailPhone(attentionSnapshot,attentionCount);
   const filters=[
     activePairParties?activePairParties.map(party=>peerFilterText(party)).join(' ↔ '):(activePair?activePair.join(' ↔ '):''),
     activePeerParty?peerFilterText(activePeerParty):activeFilter,
