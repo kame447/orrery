@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import unicodedata
+import weakref
 from urllib.parse import unquote
 
 from question_screen import (codex_history_above_editor, codex_mcp_review_candidate,
@@ -432,7 +433,7 @@ class PaneResolver:
         yield proof
 
 
-def _mcp_review_pending(question, screen, cue):
+def _mcp_review_pending(question, screen, cue, editor_current=None):
     """Keep an observed review closed to drafts until the live editor returns.
 
     This only reopens manual prepare. The normal live draft and identity
@@ -445,7 +446,8 @@ def _mcp_review_pending(question, screen, cue):
     if cue or question.get('state') != 'none':
         return True
     # A transient blank frame or a focused numbered option is not an editor.
-    return codex_history_above_editor(screen) is None
+    return (codex_history_above_editor(screen) is None or
+            editor_current is None or not editor_current())
 
 
 class InputCoordinator:
@@ -464,11 +466,14 @@ class InputCoordinator:
         self.instance_identity=instance_identity
         self.verify_instance_target=verify_instance_target
         self.epoch=secrets.token_hex(16);self.choices={};self.intents={};self.busy=set();self.rates={};self.previews=set()
+        self._mcp_holds={}  # One weakly bound hold per live pane, independent of reader leases.
 
     def _hold_mcp_input(self, row):
         # Different readers can have separate choices for the same live pane.
         # Re-open each only on its own fresh preview. Never revive an earlier
         # ordinary intent, even if the menu closes before the next commit.
+        key=(id(row['bridge']),row['incarnation'],row['pane_id'])
+        self._mcp_holds[key]=weakref.ref(row['bridge'])
         def same(other):
             return (other and other['bridge'] is row['bridge'] and
                     other['incarnation'] == row['incarnation'] and other['pane_id'] == row['pane_id'])
@@ -490,6 +495,12 @@ class InputCoordinator:
 
     def _prune(self):
         now=self.clock()
+        for key,ref in tuple(self._mcp_holds.items()):
+            bridge=ref()
+            # A pane list can temporarily omit a still-live pane. Only a
+            # retired bridge/incarnation or a verified live preview ends its hold.
+            if bridge is None or bridge._closed or bridge._incarnation!=key[1]:
+                del self._mcp_holds[key]
         for key,row in tuple(self.choices.items()):
             if now>=row['expires']:del self.choices[key]
         for key,row in tuple(self.intents.items()):
@@ -500,6 +511,10 @@ class InputCoordinator:
             if not self.rates[key]:del self.rates[key]
 
     def close(self):
+        self._mcp_holds.clear()
+        self._disable()
+
+    def _disable(self):
         self.enabled=False;self.choices.clear()
         if self.session_controls is not None:self.session_controls.clear()
         for row in self.intents.values():
@@ -508,10 +523,11 @@ class InputCoordinator:
 
     def set_enabled(self,value):
         """Settings turns "Send from phone" on or off without a restart; off
-        drops every pending choice and cancels prepared sends, as on shutdown."""
+        drops every pending choice and cancels prepared sends, as on shutdown.
+        A same-process re-enable must still recheck an observed review."""
         if type(value) is not bool:raise TypeError('enabled must be a bool')
         if value:self.enabled=True
-        else:self.close()
+        else:self._disable()
 
     @staticmethod
     def _public(row):
@@ -743,9 +759,11 @@ class InputCoordinator:
                 else:
                     # A new reader may open during a partial redraw, when a
                     # second capture no longer shows the complete menu cue.
-                    held=any(other.get('terminal_mcp') and other['bridge'] is bridge
-                             and other['incarnation']==bridge._incarnation and other['pane_id']==pane_id
-                             for other in self.choices.values())
+                    hold=self._mcp_holds.get((id(bridge),bridge._incarnation,pane_id))
+                    held=(hold is not None and hold() is bridge) or any(
+                        other.get('terminal_mcp') and other['bridge'] is bridge
+                        and other['incarnation']==bridge._incarnation and other['pane_id']==pane_id
+                        for other in self.choices.values())
                     self.choices[choice]=dict(scope=scope,name=name,bridge=bridge,pane_id=pane_id,
                         height=info.height,incarnation=bridge._incarnation,expires=self.clock()+30,
                         target=target,proof=None,terminal_mcp=held,
@@ -855,6 +873,10 @@ class InputCoordinator:
             if operation=='preview':
                 try:
                     if not paging:
+                        def preview_current():
+                            return (self.enabled and self.choices.get(key) is row and self.clock()<row['expires']
+                                    and not row['bridge']._closed and row['bridge']._incarnation==row['incarnation']
+                                    and row['pane_id'] in row['bridge'].panes)
                         want_history='lines' in payload or 'bytes' in payload
                         read_history=getattr(row['bridge'],'read_mobile_history_size',None)
                         history_size=(await read_history(row['pane_id'],deadline=deadline)
@@ -871,6 +893,7 @@ class InputCoordinator:
                                 or await self._bridge(row) is not row['bridge']):
                             raise InputRefused('input_target_changed')
                         await self._verify_legacy_instance(row)
+                        if not preview_current():raise InputRefused('input_target_changed')
                         text,truncated,controls=terminal_text(result.lines,max_lines=max_lines,max_bytes=max_bytes)
                         fields_=dict(target=target,text='',truncated=truncated,controls_removed=controls,
                             observed_at=int(time.time()),max_lines=max_lines,max_bytes=max_bytes)
@@ -880,7 +903,13 @@ class InputCoordinator:
                         if sized:fields_['alternate']=bool(alternate)
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
-                        terminal_mcp=False
+                        terminal_mcp=release_mcp=False
+                        editor_current=None
+                        # A ready card may authorize its own answer, but it is
+                        # not evidence that the underlying review has ended.
+                        hold=self._mcp_holds.get(preview_key)
+                        if self.approval_for and hold is not None and hold() is row['bridge']:
+                            row['terminal_mcp']=True
                         screen = ('\n'.join(result.lines[-min(96,proof['height']):])[-65536:]
                                   if self.approval_for else '')
                         mcp_cue = self.approval_for and codex_mcp_review_candidate(screen)
@@ -890,17 +919,27 @@ class InputCoordinator:
                             owner=row.setdefault('question_owner',object())
                             refreshed = row['question_refresh'] = asyncio.Event()
                             try:
-                                question=await self.approval_for(row['bridge']).inspect(row['pane_id'],owner)
+                                approval=self.approval_for(row['bridge'])
+                                if row.get('terminal_mcp'):
+                                    question,editor_current=await approval.inspect(row['pane_id'],owner,_editor_witness=True)
+                                else:
+                                    question=await approval.inspect(row['pane_id'],owner)
                             finally:
                                 row.pop('question_refresh', None)
                                 refreshed.set()
+                            if not preview_current():raise InputRefused('input_target_changed')
                             if question.get('kind')=='mcp' and not mcp_cue:
                                 self._hold_mcp_input(row)
                             # Missing focus/footer during a redraw can yield a
                             # generic terminal review. It is still unresolved.
-                            if row.get('terminal_mcp') and _mcp_review_pending(question, screen, mcp_cue):
-                                question=dict(state='terminal',kind='mcp',harness='codex',
-                                    title='Codex MCP approval',body='',message='Check the current request in the terminal.')
+                            if row.get('terminal_mcp'):
+                                if _mcp_review_pending(question, screen, mcp_cue, editor_current):
+                                    question=dict(state='terminal',kind='mcp',harness='codex',
+                                        title='Codex MCP approval',body='',message='Check the current request in the terminal.')
+                                elif question.get('state')=='none' and not question.get('kind'):
+                                    # The pending check also required a visible
+                                    # Codex editor, not just a missing menu cue.
+                                    release_mcp=True
                             if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
                                     and shown and shown['kind']=='question' and not shown.get('half')):
                                 question=dict(shown,half=True)  # Half drawn: keep it once. Sending reads the live screen.
@@ -913,6 +952,10 @@ class InputCoordinator:
                                 terminal_mcp=(question.get('kind')=='mcp' and value['approval']['state']=='terminal')
                                 if value['approval']['state']=='ready':
                                     row['question']=dict(question,mode='choice',multiple=False,draft_empty=True)
+                        # Another terminal-only card does not resolve a known MCP
+                        # hold. A complete, actionable card keeps its own answer path.
+                        if row.get('terminal_mcp') and not release_mcp and row['question'] is None:
+                            terminal_mcp=True
                         # Keep the old tail path: the newest bytes win even when
                         # the final line itself is longer than max_bytes.
                         budget=MAX_JSON_BYTES-len(encode_json(value))
@@ -927,6 +970,13 @@ class InputCoordinator:
                             value['truncated']=True
                         value['text']=text
                         encode_json(value)
+                        # A ready card leaves the pane hold in place across
+                        # reader expiry and redraw. Only a verified editor ends it.
+                        if release_mcp:
+                            if (not preview_current() or row.get('question_owner') is not owner or
+                                    editor_current is None or not editor_current()):
+                                raise InputRefused('input_target_changed')
+                            self._mcp_holds.pop(preview_key,None)
                         row['terminal_mcp']=terminal_mcp
                         row['live_preview']=True
                         row['proof']=proof;row['expires']=self.clock()+30

@@ -1706,14 +1706,229 @@ def test_partial_codex_mcp_hold_is_independent_of_phone_tail_and_intent(tmp_path
     asyncio.run(run())
 
 
+def test_manual_send_after_mcp_hold_uses_fresh_intent_once(tmp_path):
+    """An explicitly resolved fixture prompt never releases an old send."""
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        screen = '› '
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        sent = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                assert b is bridge and p == '%3'
+                return dict(session='FixtureCurie', pane_id=p,
+                            incarnation=b._incarnation, height=24)
+
+            @contextlib.contextmanager
+            def admission(self, row, deadline):
+                assert self.read(row['bridge'], row['pane_id'], deadline) == row['proof']
+                yield row['proof']
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=screen.splitlines()[-kwargs['max_lines']:])
+
+        async def capture_approval(pane, **kwargs):
+            assert pane == '%3'
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def plain(pane, text, **kwargs):
+            assert kwargs['valid']() and kwargs['claim']()
+            with kwargs['admission'](time.monotonic()+1):
+                sent.append((pane, text))
+            return 'accepted'
+
+        async def keys(*args, **kwargs):
+            pytest.fail('a terminal-only review must never send approval keys')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = plain
+        bridge.approval_keys_locked = keys
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge,
+                                              enabled=True, approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+
+            def draft(preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            def commit(intent):
+                return dict(scope, intent=intent['intent'], confirmation=intent['confirmation'])
+
+            original = await coordinator.request('preview', query)
+            old = await coordinator.request('prepare', draft(original))
+            assert old['state'] == 'prepared'
+            other = dict(scope, reader_epoch='d' * 32)
+            selected = (await coordinator.request('targets', dict(other, name='FixtureCurie')))['targets'][0]
+            screen = partial
+            blocked = await coordinator.request('preview', dict(other, choice=selected['choice']))
+            assert blocked['approval']['state'] == 'terminal'
+            assert 'question' not in blocked and 'token' not in blocked['approval']
+            assert 'choices' not in blocked['approval'] and not approval.tokens
+            with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                await coordinator.request('prepare', draft(original))
+            assert not sent
+
+            # Represent a person finishing review in the separate fixture terminal.
+            # Merely observing the empty editor must not send the old or new draft.
+            screen = '› '
+            fresh = await coordinator.request('preview', query)
+            assert 'approval' not in fresh and 'question' not in fresh and not sent
+            assert (await coordinator.request('commit', commit(old)))['state'] == 'refused'
+            assert (await coordinator.request('status', dict(scope, intent=old['intent'])))['state'] == 'refused'
+            assert not sent
+
+            # A new explicit Send prepares and confirms a new, same-target intent.
+            manual = await coordinator.request('prepare', draft(fresh))
+            assert manual['state'] == 'prepared' and manual['intent'] != old['intent']
+            assert manual['target'] == fresh['target'] and not sent
+            result = await coordinator.request('commit', commit(manual))
+            assert result['state'] == 'accepted' and sent == [('%3', 'Keep my draft')]
+            assert (await coordinator.request('status', dict(scope, intent=manual['intent'])))['state'] == 'accepted'
+            assert (await coordinator.request('commit', commit(manual)))['state'] == 'accepted'
+            assert sent == [('%3', 'Keep my draft')] and not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+@pytest.mark.parametrize('case', ['later-blank', 'generation-changed', 'stable-editor'])
+def test_mcp_hold_release_uses_the_inspected_editor(tmp_path, case):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        editor = '›\n? for shortcuts'
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        display = inspected = partial
+        redraw = False
+        captures = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                assert b is bridge and p == '%3'
+                return dict(session='FixtureCurie', pane_id=p,
+                            incarnation=b._incarnation, height=24)
+
+        async def capture(*args, **kwargs):
+            captures.append('preview')
+            return SimpleNamespace(lines=display.splitlines())
+
+        async def capture_approval(pane, **kwargs):
+            assert pane == '%3'
+            captures.append('inspect')
+            if redraw:
+                bridge._approval_revisions[pane] = bridge._approval_generation(pane)[0] + 1
+            return dict(text=inspected, command='codex', identity=['$2', pane])
+
+        async def get_bridge(name):
+            return bridge if name == 'FixtureCurie' else None
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('preview or prepare must not send any input')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
+                                              approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
+                         reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+            blocked = await coordinator.request('preview', query)
+            assert blocked['approval']['state'] == 'terminal'
+            assert coordinator._mcp_holds and not approval.tokens
+            assert captures == ['preview', 'inspect']
+
+            def draft(preview):
+                return dict(query, revision=preview['target']['revision'], text='Keep my draft')
+
+            display = editor
+            inspected = '' if case == 'later-blank' else editor
+            assert await approval.inspect('%3', object()) == dict(state='none', message='Prompt closed')
+            captures.clear()
+            redraw = case == 'generation-changed'
+            preview = await coordinator.request('preview', query)
+            assert captures == ['preview', 'inspect']
+            if case != 'stable-editor':
+                assert coordinator._mcp_holds and not approval.tokens
+                assert preview['approval']['state'] == 'terminal'
+                assert 'token' not in preview['approval'] and 'choices' not in preview['approval']
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', draft(preview))
+                assert not coordinator.intents
+                # Both observations now show a stable editor. This is the only
+                # new evidence that may reopen manual preparation.
+                inspected, redraw = editor, False
+                preview = await coordinator.request('preview', query)
+            assert not coordinator._mcp_holds and not approval.tokens
+            assert 'approval' not in preview and 'question' not in preview
+            prepared = await coordinator.request('prepare', draft(preview))
+            assert prepared['state'] == 'prepared'
+            cancelled = await coordinator.request('cancel', dict(scope, intent=prepared['intent']))
+            assert cancelled['state'] == 'cancelled'
+        finally:
+            coordinator.close()
+    asyncio.run(run())
+
+
+def test_mcp_hold_editor_witness_preserves_public_inspect_shape(tmp_path):
+    from reader_approval import ApprovalCoordinator
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        screen = '›\n? for shortcuts'
+
+        async def capture(pane, **kwargs):
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        bridge.approval_capture_locked = capture
+        approval = ApprovalCoordinator(bridge)
+        expected = dict(state='none', message='Prompt closed')
+        public = await approval.inspect('%3', object())
+        assert type(public) is dict and public == expected
+        result, witness = await approval.inspect('%3', object(), _editor_witness=True)
+        assert result == expected and callable(witness) and witness()
+        bridge._approval_revisions['%3'] = bridge._approval_generation('%3')[0] + 1
+        assert not witness()
+        screen = ''
+        public = await approval.inspect('%3', object())
+        assert type(public) is dict and public == expected
+        result, witness = await approval.inspect('%3', object(), _editor_witness=True)
+        assert result == expected and witness is None and not approval.tokens
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
                                  'missing-footer', 'new-reader-redraw', 'empty-redraw',
-                                 'history-during-redraw'])
+                                 'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw',
+                                 'ready-redraw', 'expired-ready-redraw',
+                                 'held-long-command', 'held-masked-command'])
 def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
     """Synthetic per-pane capture; no real terminal input or approval."""
     import mobile_input as mobile
     from reader_approval import ApprovalCoordinator, codex_mcp_review_candidate
-    from test_reader_approval import MCP
+    from test_reader_approval import COMMAND, MCP
 
     async def run():
         bridge = bridge_fixture(tmp_path)
@@ -1726,6 +1941,7 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
         screens = {'%3': partial, '%4': '› '}
         routes = []
         snapshots = []
+        now = [0.0]
 
         class Resolver:
             def read(self, b, p, deadline):
@@ -1758,15 +1974,18 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
         approval = ApprovalCoordinator(bridge)
         actual_inspect = approval.inspect
 
-        async def inspect(pane, owner):
+        async def inspect(pane, owner, *, _editor_witness=False):
             if pane == '%3' and screens[pane] == redraw:
                 # Model the legitimate generic terminal response explicitly,
                 # independent of which parser recognized the partial redraw.
-                return dict(state='terminal', message='Approval needs terminal review')
-            return await actual_inspect(pane, owner)
+                result = dict(state='terminal', message='Approval needs terminal review')
+                return (result, None) if _editor_witness else result
+            return await actual_inspect(pane, owner, _editor_witness=_editor_witness)
 
         approval.inspect = inspect
         coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
+                                              clock=(lambda: now[0]) if case in ('expired-reader-redraw', 'omitted-reader-redraw',
+                                                  'ready-redraw', 'expired-ready-redraw') else time.monotonic,
                                               approval_for=lambda _: approval)
         try:
             scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
@@ -1800,11 +2019,132 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
                 assert initial['approval']['state'] == 'terminal'
                 assert 'token' not in initial['approval']
                 await blocked(query, initial)
-            if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
-                        'history-during-redraw'):
-                if case == 'new-reader-redraw':
+            if case in ('held-long-command', 'held-masked-command'):
+                screens['%3'] = (COMMAND.replace('/bin/bash ~/fixture/run.sh', '/bin/bash /fixture/' + 'a' * 401)
+                                 if case == 'held-long-command' else COMMAND.replace(
+                                     'Read a generated fixture outside the sandbox.', 'token: "fixture-private-value"'))
+                terminal = await coordinator.request('preview', query)
+                card = terminal['approval']
+                assert card['state'] == 'terminal' and 'token' not in card and 'choices' not in card
+                assert 'fixture-private-value' not in json.dumps(terminal)
+                assert len(coordinator._mcp_holds) == 1
+                for request in (prepare(query, terminal), dict(prepare(query, terminal),
+                                question=dict(token='a' * 32, choice=1))):
+                    with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                        await coordinator.request('prepare', request)
+                assert not coordinator.intents and not routes
+
+                # A different pane is still usable, and a complete command
+                # card permits only its explicitly chosen response.
+                await normal(await query_for(scope, 'pane 1'))
+                screens['%3'] = COMMAND
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = card['choices'][-1]
+                assert option['label'] == 'No, and tell Codex what to do differently (esc)'
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, ready))
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                intent = await coordinator.request('prepare', review)
+                assert intent['state'] == 'prepared' and not routes
+                keys = []
+
+                async def fixture_keys(pane, batch, **kwargs):
+                    assert pane == '%3' and kwargs['authorize']()
+                    keys.append(batch)
+
+                bridge.approval_keys_locked = fixture_keys
+                approval._log = lambda *args, **kwargs: False
+                commit = dict(scope, intent=intent['intent'], confirmation=intent['confirmation'])
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert keys == [['Escape']] and not routes
+                bridge.approval_keys_locked = wrong_route
+                screens['%3'] = '› '
+                await normal(query)
+                assert not coordinator._mcp_holds and not routes
+                return
+            if case in ('ready-redraw', 'expired-ready-redraw'):
+                screens['%3'] = MCP
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = next(item for item in card['choices'] if item['label'] == 'Cancel')
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, ready))
+                intent = await coordinator.request('prepare', review)
+                assert intent['state'] == 'prepared' and not routes
+                issued = set(approval.tokens)
+                if case == 'expired-ready-redraw':
+                    now[0] += 31
                     query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
-                screens['%3'] = {'kindless-redraw': redraw, 'empty-redraw': '',
+                screens['%3'] = ''
+                ambiguous = await coordinator.request('preview', query)
+                assert ambiguous['approval']['state'] == 'terminal'
+                assert 'token' not in ambiguous['approval'] and 'choices' not in ambiguous['approval']
+                before = set(coordinator.intents)
+                for request in (prepare(query, ambiguous), dict(prepare(query, ambiguous),
+                                text=option['label'], question=review['question'])):
+                    with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                        await coordinator.request('prepare', request)
+                assert set(coordinator.intents) == before and set(approval.tokens) <= issued and not routes
+                rejected = await coordinator.request('commit', dict(scope, intent=intent['intent'],
+                                                                     confirmation=intent['confirmation']))
+                assert rejected['state'] == ('expired' if case == 'expired-ready-redraw' else 'refused')
+                assert not routes
+
+                # A different pane remains usable, while a newly reviewed
+                # complete card still follows the exact manual choice path.
+                await normal(await query_for(scope, 'pane 1'))
+                screens['%3'] = MCP
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = next(item for item in card['choices'] if item['label'] == 'Cancel')
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                intent = await coordinator.request('prepare', review)
+                keys = []
+
+                async def fixture_keys(pane, batch, **kwargs):
+                    assert pane == '%3' and kwargs['authorize']()
+                    keys.append(batch)
+
+                bridge.approval_keys_locked = fixture_keys
+                approval._log = lambda *args, **kwargs: False
+                commit = dict(scope, reader_epoch=query['reader_epoch'], intent=intent['intent'],
+                              confirmation=intent['confirmation'])
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert keys == [['Down', 'Down', 'Down', 'Enter']] and not routes
+                bridge.approval_keys_locked = wrong_route
+                screens['%3'] = '› '
+                await normal(query)
+                assert not coordinator._mcp_holds and not routes
+                return
+            if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
+                        'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):
+                if case in ('new-reader-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):
+                    if case == 'omitted-reader-redraw':
+                        pane = bridge.panes.pop('%3')
+                        try:
+                            with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                                await coordinator.request('preview', query)
+                            now[0] += 31
+                            await coordinator.request('capability', {k: scope[k] for k in ('contract', 'owner', 'reader_epoch')})
+                            assert not coordinator.choices
+                            assert len(coordinator._mcp_holds) == 1
+                        finally:
+                            bridge.panes['%3'] = pane
+                    elif case == 'expired-reader-redraw':
+                        now[0] += 31
+                    query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
+                screens['%3'] = {'kindless-redraw': redraw, 'empty-redraw': '', 'expired-reader-redraw': '',
+                                 'omitted-reader-redraw': '',
                                  'history-during-redraw': '› Old prompt\nField 1/1'}.get(
                     case, partial.rsplit('\n', 1)[0])
                 ambiguous = await coordinator.request('preview', query)
@@ -1826,6 +2166,276 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
             await normal(query)
             assert not routes and not approval.tokens
         finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode', ['expired-editor', 'replacement', 'new-incarnation'])
+def test_mcp_hold_releases_for_verified_editor_and_does_not_follow_other_incarnation(tmp_path, mode):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        current = bridge
+        screen = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        now = [0.0]
+        inspections = []
+        approvals = {}
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return dict(session='FixtureCurie', pane_id=p, incarnation=b._incarnation, height=24)
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=screen.splitlines())
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('preview and prepare must never send or approve')
+
+        def attach(b):
+            async def capture_approval(pane, **kwargs):
+                inspections.append((b, b._incarnation, pane))
+                return dict(text=screen, command='codex', identity=['$2', pane])
+
+            b.capture_mobile_preview = capture
+            b.approval_capture_locked = capture_approval
+            b.send_confirmed_input = b.approval_keys_locked = wrong_route
+            approvals[b] = ApprovalCoordinator(b)
+
+        attach(bridge)
+
+        async def get_bridge(name):
+            return current if name == 'FixtureCurie' else None
+
+        coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True, clock=lambda: now[0],
+                                              approval_for=lambda b: approvals[b])
+        try:
+            owner = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b' * 32)
+            owner['epoch'] = (await coordinator.request('capability', owner))['epoch']
+
+            async def query(reader):
+                scope = dict(owner, reader_epoch=reader * 32)
+                target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+                return dict(scope, choice=target['choice'])
+
+            def draft(q, preview):
+                return dict(q, revision=preview['target']['revision'], text='Keep my draft')
+
+            async def normal(q):
+                preview = await coordinator.request('preview', q)
+                assert 'approval' not in preview and 'question' not in preview
+                intent = await coordinator.request('prepare', draft(q, preview))
+                assert intent['state'] == 'prepared'
+                cancelled = await coordinator.request('cancel', dict(owner, reader_epoch=q['reader_epoch'], intent=intent['intent']))
+                assert cancelled['state'] == 'cancelled'
+
+            old = await query('b')
+            partial = await coordinator.request('preview', old)
+            assert partial['approval']['state'] == 'terminal' and not approvals[bridge].tokens
+            with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                await coordinator.request('prepare', draft(old, partial))
+            assert len(inspections) == 1
+
+            if mode == 'expired-editor':
+                now[0] += 31
+                reason = 'input_choice_unavailable'
+            else:
+                now[0] += 1
+                reason = 'input_target_changed'
+                replacement = bridge_fixture(tmp_path)
+                if mode == 'replacement':
+                    current = replacement
+                    attach(current)
+                else:
+                    current._incarnation = replacement._incarnation
+
+            with pytest.raises(mobile.InputRefused, match=reason):
+                await coordinator.request('prepare', draft(old, partial))
+            screen = '› A new draft'
+            await normal(await query('c'))
+            assert len(inspections) == (2 if mode == 'expired-editor' else 1), 'lease recheck mismatch'
+            # A verified live editor ends the hold; after these readers expire,
+            # another reader needs no stale approval reinspection.
+            now[0] += 31
+            prior = len(inspections)
+            await normal(await query('d'))
+            assert len(inspections) == prior
+            if mode == 'replacement':
+                # The old bridge remains alive until explicitly closed. Its hold
+                # cannot contaminate the new bridge or vanish on mere omission.
+                assert len(coordinator._mcp_holds) == 1
+                assert next(iter(coordinator._mcp_holds.values()))() is bridge
+                bridge._closed = True
+                await coordinator.request('capability', {k: owner[k] for k in ('contract', 'owner', 'reader_epoch')})
+            assert not coordinator._mcp_holds
+            assert all(not approval.tokens for approval in approvals.values())
+        finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('mode', ['rollback', 'shutdown'])
+def test_mcp_hold_survives_temporary_disable_but_not_shutdown(tmp_path, mode):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        screen = '› A new draft'
+        now = [0.0]
+        clears = []
+        inspections = []
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return dict(session='FixtureCurie', pane_id=p, incarnation=b._incarnation, height=24)
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=screen.splitlines())
+
+        async def capture_approval(pane, **kwargs):
+            inspections.append(pane)
+            return dict(text=screen, command='codex', identity=['$2', pane])
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('preview and prepare must never send or approve')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), lambda name: asyncio.sleep(0, bridge),
+                                              enabled=True, clock=lambda: now[0], approval_for=lambda _: approval,
+                                              session_controls=SimpleNamespace(clear=lambda: clears.append(True)))
+        try:
+            owner = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b' * 32)
+            owner['epoch'] = (await coordinator.request('capability', owner))['epoch']
+
+            async def query(reader):
+                scope = dict(owner, reader_epoch=reader * 32)
+                target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+                return dict(scope, choice=target['choice'])
+
+            def draft(q, preview):
+                return dict(q, revision=preview['target']['revision'], text='Keep my draft')
+
+            old = await query('b')
+            editor = await coordinator.request('preview', old)
+            intent = await coordinator.request('prepare', draft(old, editor))
+            assert intent['state'] == 'prepared'
+            screen = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+            partial = await coordinator.request('preview', old)
+            assert partial['approval']['state'] == 'terminal' and not approval.tokens
+            assert len(inspections) == 1
+
+            if mode == 'shutdown':
+                coordinator.close()
+            else:
+                coordinator.set_enabled(False)
+            assert not coordinator.enabled and not coordinator.choices and clears == [True]
+            receipt = coordinator.intents[intent['intent']]
+            assert receipt['state'] == 'cancelled' and receipt['descriptor'] is None and receipt['text'] is None
+            if mode == 'shutdown':
+                assert not coordinator._mcp_holds
+                return
+
+            # Model the failed Settings change restoring the adapter, not a real setting change.
+            coordinator.set_enabled(True)
+            now[0] += 31
+            screen = ''
+            with pytest.raises(mobile.InputRefused, match='input_choice_unavailable'):
+                await coordinator.request('prepare', draft(old, partial))
+            fresh = await query('c')
+            redraw = await coordinator.request('preview', fresh)
+            for request in (draft(fresh, redraw), dict(draft(fresh, redraw), question={'token': 'a' * 32, 'choice': 1})):
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', request)
+            assert redraw['approval']['state'] == 'terminal' and 'token' not in redraw['approval']
+            assert 'choices' not in redraw['approval'] and not approval.tokens
+            assert set(coordinator.intents) == {intent['intent']}
+
+            screen = '› A new draft'
+            resumed = await coordinator.request('preview', fresh)
+            assert 'approval' not in resumed and 'question' not in resumed
+            next_intent = await coordinator.request('prepare', draft(fresh, resumed))
+            assert next_intent['state'] == 'prepared' and next_intent['intent'] != intent['intent']
+            cancelled = await coordinator.request('cancel', dict(owner, reader_epoch='c' * 32,
+                                                                  intent=next_intent['intent']))
+            assert cancelled['state'] == 'cancelled'
+            assert not approval.tokens
+        finally:
+            coordinator.close()
+
+    asyncio.run(run())
+
+
+def test_late_mcp_inspection_cannot_restore_closed_hold(tmp_path):
+    import mobile_input as mobile
+    from reader_approval import ApprovalCoordinator, codex_mcp_review_candidate
+    from test_reader_approval import MCP
+
+    async def run():
+        bridge = bridge_fixture(tmp_path)
+        partial = MCP.replace('message_id: 9', 'message_id: {"nested": [1]}')
+        truncated = partial.rsplit('\n', 1)[0]
+        assert not codex_mcp_review_candidate(truncated)
+        assert mobile.question_candidate(truncated)
+        entered, release = asyncio.Event(), asyncio.Event()
+        task = None
+
+        class Resolver:
+            def read(self, b, p, deadline):
+                return dict(session='FixtureCurie', pane_id=p, incarnation=b._incarnation, height=24)
+
+        async def capture(*args, **kwargs):
+            return SimpleNamespace(lines=truncated.splitlines())
+
+        async def capture_approval(pane, **kwargs):
+            entered.set()
+            await release.wait()
+            return dict(text=partial, command='codex', identity=['$2', pane])
+
+        async def wrong_route(*args, **kwargs):
+            pytest.fail('a late preview must never send or approve')
+
+        bridge.capture_mobile_preview = capture
+        bridge.approval_capture_locked = capture_approval
+        bridge.send_confirmed_input = bridge.approval_keys_locked = wrong_route
+        approval = ApprovalCoordinator(bridge)
+        coordinator = mobile.InputCoordinator(Resolver(), lambda name: asyncio.sleep(0, bridge),
+                                              enabled=True, approval_for=lambda _: approval)
+        try:
+            scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid', reader_epoch='b' * 32)
+            scope['epoch'] = (await coordinator.request('capability', scope))['epoch']
+            target = (await coordinator.request('targets', dict(scope, name='FixtureCurie')))['targets'][0]
+            query = dict(scope, choice=target['choice'])
+            old = coordinator.choices[target['choice']]
+            task = asyncio.create_task(coordinator.request('preview', query))
+            await asyncio.wait_for(entered.wait(), 2)
+            assert not coordinator._mcp_holds and not approval.tokens
+            coordinator.close()
+            assert not coordinator.enabled and not coordinator.choices and not coordinator._mcp_holds
+            release.set()
+            failure = None
+            try:
+                await asyncio.wait_for(task, 2)
+            except mobile.InputRefused as error:
+                failure = error
+            assert not coordinator._mcp_holds, 'late shutdown hold revived'
+            assert failure is not None and str(failure) == 'input_target_changed'
+            assert not coordinator.choices and not coordinator.intents and not approval.tokens
+            assert old['proof'] is None and not old.get('terminal_mcp') and not old.get('live_preview')
+        finally:
+            release.set()
+            if task is not None:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
             coordinator.close()
 
     asyncio.run(run())
