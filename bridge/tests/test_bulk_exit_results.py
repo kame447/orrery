@@ -159,17 +159,31 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
       window.peers=['node-view','node-before','node-peer','node-lost','node-refused',
         'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
         'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
-        'node-legacy-interrupted','node-preflight'].map(machine_slug=>({
+        'node-legacy-interrupted','node-preflight','node-targets'].map(machine_slug=>({
         name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
-      window.posts=[];window.preflightRequests=[];
+      window.posts=[];window.preflightRequests=[];window.targetPreflightRequests=[];
+      window.targetReservationKey=remoteTabKeyOf(peers.at(-1));
+      window.targetReservation={booked:true,seen:'working',at:Date.now()};
+      window.targetReservationBefore=JSON.stringify(targetReservation);
+      peerExits.set(targetReservationKey,targetReservation);
       const originalAcquire=acquireRemoteTerminalSession;
-      acquireRemoteTerminalSession=async(tab,...args)=>tab.machine==='node-preflight'
+      acquireRemoteTerminalSession=async(tab,...args)=>['node-preflight','node-targets'].includes(tab.machine)
         ?originalAcquire(tab,...args):{mode:'mobile_input',epoch:'e'.repeat(32)};
       const originalFetch=window.fetch;
       window.fetch=async(url,opts)=>{
         const prefix='/telemetry/peer-relay/',suffix='/view/terminal/session',target=String(url);
+        const unavailable=prefix+'node-targets/view/terminal';
+        if(target===unavailable||target.startsWith(unavailable+'/')){
+          const tail=target.slice(unavailable.length),method=opts?.method||'GET';
+          targetPreflightRequests.push([method,tail,opts?.body?JSON.parse(opts.body):null]);
+          const base={contract:'orrery-mobile-pane-v1',epoch:'e'.repeat(32)};
+          if(tail===''&&method==='GET')return Response.json({...base,api:31,enabled:true,
+            supported:'legacy-managed-pane',ack:'tmux-command-accepted',session_controls:true});
+          if(tail==='/targets'&&method==='POST')return Response.json({error:'input_unavailable',state:'unavailable'},{status:503});
+          throw Error('Unexpected unavailable target request');
+        }
         const preflight=prefix+'node-preflight/view/terminal';
         if(target===preflight||target.startsWith(preflight+'/')){
           const tail=target.slice(preflight.length),method=opts?.method||'GET';
@@ -215,7 +229,9 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         if(machine==='node-legacy-interrupted')return Response.json({...base,ok:true,result:'exited',stopped:true,interrupted:'waiting'});
         return Response.json({...base,ok:false,error:'Approval is waiting.',stopped:false});
       };
-      updateRosterBulkUI();rosterBulkExit.click();rosterBulkExit.click();
+      updateRosterBulkUI();rosterBulkExit.click();
+      window.targetConfirmLabel=rosterBulkExitLabel.textContent;
+      rosterBulkExit.click();
     """)
     wait("bulkExitResults.open&&!bulkActionBusy")
     assert sorted(js("posts")) == sorted([['node-view','view'], ['node-before','view'], ['node-before','exit'],
@@ -230,7 +246,13 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
         ['POST', '/preview', {'epoch': 'e' * 32, 'choice': 'b' * 64}],
     ]
-    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 16 failed or not confirmed'
+    assert js("targetPreflightRequests") == [
+        ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
+    ]
+    assert js("targetConfirmLabel") == 'Confirm Exit 17 · 1 stop now'
+    assert js("targetReservationKey") == 'Fixture@node-targets'
+    assert js("peerExits.get(targetReservationKey)===targetReservation&&JSON.stringify(targetReservation)===targetReservationBefore")
+    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 17 failed or not confirmed'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
         'Exit not sent: The remote session changed before sending. Check the remote terminal.',
@@ -247,6 +269,7 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
         'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not sent: The remote session could not be checked. Check the remote terminal.',
         'Exit not sent: The remote session could not be checked. Check the remote terminal.',
     ]
     assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
