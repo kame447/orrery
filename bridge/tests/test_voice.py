@@ -374,7 +374,7 @@ def test_macos_microphone_entitlement():
 
 
 @pytest.mark.parametrize("stall", ["ticket", "socket", "connect", "toggles", "setup",
-                                   "early", "reverse", "multiple", "switch", "saved-ja", "saved-en", "invalid-lang", "blocked-lang",
+                                   "early", "reverse", "multiple", "switch", "saved-ja", "saved-en", "invalid-lang", "blocked-lang", "storage-language",
                                    "NotAllowedError", "NotFoundError", "NotReadableError",
                                    "worklet", "session", "startup", "captions", *[f"talk-codex-{case}" for case in
                                      ("paste","pane","localpane","input_disabled","input_target_changed","input_epoch_changed","unexpected","input_busy","network","mail","before","interrupt","quote","expired","replaced","lost","omitted","unknown","legacy","legacy_instance","legacy_instance_demo","missing","other","multiple","stale",
@@ -392,8 +392,9 @@ def test_direct_toggles_and_startup_cleanup(stall):
     global.document={documentElement:{dataset:{}},getElementById:get,createElement:()=>({append(title,text){this.text=text}}),
       createTextNode:text=>text};
     global.location={host:'fixture'};
-    let keydown;
-    global.addEventListener=(type,callback)=>{if(type==='keydown')keydown=callback};
+    let keydown,prefsChanged;
+    const storageHandlers=[];
+    global.addEventListener=(type,callback)=>{if(type==='keydown')keydown=callback;if(type==='storage')storageHandlers.push(callback)};
     global.matchMedia=()=>({matches:false});
     global.getComputedStyle=()=>({color:'white'});
     global.setTimeout=callback=>{deadline=callback;return 1};
@@ -401,8 +402,13 @@ def test_direct_toggles_and_startup_cleanup(stall):
     global.showToast=message=>{notice=message};
     global.confirm=()=>false;
     const saved=new Map();
-    global.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+    let storageWrites=0;
+    global.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>{storageWrites++;saved.set(k,v)}};
     const mode=process.argv[1];
+    if(mode==='storage-language')document.addEventListener=(type,callback)=>{
+      if(type==='oc:prefs-changed')prefsChanged=callback;
+    };
+    const notifyStorage=(key,area=localStorage,newValue)=>storageHandlers.forEach(callback=>callback({key,storageArea:area,newValue}));
     let ws,requests=0;
     const fail=name=>{throw Object.assign(Error('private device details'),{name})};
     global.OrreryDemo={ready:Promise.resolve(),mask:s=>s.replaceAll('PrivateFolder','***')};
@@ -460,6 +466,20 @@ def test_direct_toggles_and_startup_cleanup(stall):
     get('voiceSensitivity').onchange();
     assert.equal(saved.get('oc-voice-sensitivity'),'high');
     saved.delete('oc-voice-sensitivity');
+    if(mode==='storage-language'){
+      const key='oc-voice-language',writes=storageWrites;
+      saved.set(key,'ja');notifyStorage(key);
+      assert.equal(get('voiceCode').textContent,'JA');
+      assert.equal(get('voiceLanguage')['aria-label'],'Dictation language: Japanese');
+      saved.set(key,'en');notifyStorage(key,{});notifyStorage('unrelated');
+      assert.equal(get('voiceCode').textContent,'JA');
+      notifyStorage(key,localStorage,'ja'); // a queued event may have an older value
+      assert.equal(get('voiceCode').textContent,'EN');
+      assert.equal(get('voiceLanguage')['aria-label'],'Dictation language: English');
+      saved.delete(key);notifyStorage(null,localStorage,null);
+      assert.equal(get('voiceCode').textContent,'Auto');
+      assert.equal(storageWrites,writes);assert.equal(requests,0);
+    }
     const click=name=>get('voice'+name).onclick({stopPropagation(){}});
     get('voiceSetup').hidden=true;
     click('Start');
@@ -485,7 +505,7 @@ def test_direct_toggles_and_startup_cleanup(stall):
       }
       assert.equal(requests,1);
       assert.equal(stopped,false);
-      if(['early','reverse','multiple','switch','saved-ja','saved-en','invalid-lang','blocked-lang'].includes(mode)){
+      if(['early','reverse','multiple','switch','saved-ja','saved-en','invalid-lang','blocked-lang','storage-language'].includes(mode)){
         ws.readyState=1;
         ws.onopen();
         assert.equal(ws.sent.at(-1),'language:'+code);
@@ -516,6 +536,24 @@ def test_direct_toggles_and_startup_cleanup(stall):
           assert.notEqual(get('voiceTalk')['aria-pressed'],'true');
         }
         assert.equal(get('voiceStatus').textContent,'Listening');
+        if(mode==='storage-language'){
+          const key='oc-voice-language',writes=storageWrites,before=ws.sent.length;
+          saved.set(key,'ja');notifyStorage(key);
+          assert.equal(get('voiceCode').textContent,'JA');
+          prefsChanged({detail:{keys:[key]}}); // backend later announces the same value
+          assert.deepEqual(ws.sent.slice(before),['language:ja']);
+          const getItem=localStorage.getItem;
+          localStorage.getItem=()=>{throw Error('denied')};
+          notifyStorage(key);prefsChanged({detail:{keys:[key]}});
+          assert.equal(get('voiceCode').textContent,'JA');
+          assert.deepEqual(ws.sent.slice(before),['language:ja']);
+          localStorage.getItem=getItem;
+          saved.set(key,'invalid');notifyStorage(key);
+          assert.equal(get('voiceCode').textContent,'Auto');
+          saved.delete(key);notifyStorage(key,localStorage,null);
+          assert.deepEqual(ws.sent.slice(before),['language:ja','language:auto']);
+          assert.equal(storageWrites,writes);assert.equal(requests,1);
+        }
         if(mode.startsWith('saved-')){
           get('voiceLanguage').focus=()=>{};
           get('voiceOptions').onclick({target:{closest:()=>({dataset:{language:'auto'}})}});
@@ -4922,15 +4960,16 @@ def test_voice_ui_prefs_changed_listener():
     script = """
     const assert=require('node:assert/strict');
     const source=require('node:fs').readFileSync('voice_ui.js','utf8');
-    const start=source.indexOf("document.addEventListener?.('oc:prefs-changed'");
+    const start=source.indexOf('function syncLanguage(){');
     const end=source.indexOf('languageButton.onclick',start);
     assert.ok(start>0&&end>start);
     let handler,selected;
     const store=new Map([['oc-voice-language','en']]);
     const document={addEventListener(type,fn){if(type==='oc:prefs-changed')handler=fn;}};
+    const window={addEventListener(type,fn){assert.equal(type,'storage');assert.equal(typeof fn,'function');}};
     const localStorage={getItem:k=>store.get(k)??null};
-    new Function('document','localStorage','languageKey','language','selectLanguage',
-      source.slice(start,end))(document,localStorage,'oc-voice-language','ja',v=>{selected=v;});
+    new Function('document','window','localStorage','languageKey','language','selectLanguage',
+      source.slice(start,end))(document,window,localStorage,'oc-voice-language','ja',v=>{selected=v;});
     handler({detail:{keys:['oc-voice-language']}});
     assert.equal(selected,'en');
     store.set('oc-voice-language','unsupported');
