@@ -417,6 +417,130 @@ def test_live_send_keeps_unconfirmed_remote_draft_and_delivers_to_local_agent(re
     """)
 
 
+def test_live_send_unknown_reply_does_not_restore_cleared_recipients():
+    run_node(functions('withReference', 'sendLivePrompt', 'finishLiveSend', 'snapshotDraft',
+                       'markUnconfirmedSend', 'paintUnconfirmedSend') + r"""
+    const none=()=>{},party={name:'Alpha',isLocal:false},tab={key:'Alpha@host-b',agent:party};
+    const local={name:'Local',isLocal:true};
+    const remoteTabForParty=()=>tab,remoteTextRefusal=()=>null;
+    const promptInput={value:'Draft'},promptFiles={entries:[]},readerReply=null;
+    const promptCard={refresh:none},document={getElementById:()=>({})};
+    const closeSlashMenu=none,hideRefusalNotice=none,reportPromptOutcome=none;
+    const promptUnconfirmed={setAttribute:none},promptUnconfirmedAgain={},promptUnconfirmedMsg={};
+    const conversationView={refresh:none};
+    const clearSentDraft=()=>assert.fail('an unknown send cannot clear the draft');
+    const toasts=[],showToast=text=>toasts.push(text);
+    let resolveRemote,promptDraftRevision=0,promptRecipientRevision=0;
+    let promptBusy=false,promptSteerPending=false,unconfirmedSend=null;
+    let selected,remembered,saved,lateOwns,localCalls,remoteCalls;
+    const promptRecipients={close:none,selectedParties:()=>selected,
+      set:value=>{selected=value;promptRecipientRevision++;}};
+    const keepAddressees=()=>{remembered++;},saveDraft=()=>{saved=[...selected];};
+    const sendPreparedPrompt=async()=>{localCalls++;return [{name:'Local',status:'accepted'}];};
+    const relayRemoteBatch=()=>{remoteCalls++;return new Promise(resolve=>{resolveRemote=resolve;});};
+    const watchLateDelivery=(attempt,notice,draft,entries,ownsDraft)=>{lateOwns=ownsDraft;};
+    (async()=>{
+      for(const cleared of [false,true]){
+        selected=[local,party];remembered=localCalls=remoteCalls=0;
+        const pending=sendLivePrompt({draft:'Draft',remoteDraft:'Draft',entries:[],remoteParties:[party],
+          records:[{name:'Local'}],bypassGuard:true});
+        assert.equal(promptBusy,true);
+        if(cleared)promptRecipients.set([]); // The existing Clear recipients button does this.
+        resolveRemote([{ok:false,lost:true,tab}]);
+        await pending;
+        assert.equal(localCalls,1);
+        assert.equal(remoteCalls,1);
+        assert.equal(promptBusy,false);
+        assert.equal(promptInput.value,'Draft');
+        assert.equal(lateOwns,!cleared);
+        assert.deepEqual(unconfirmedSend.names,[tab.key]);
+        assert.equal(promptUnconfirmed.hidden,false);
+        assert.match(toasts.at(-1),/Delivery unconfirmed for Alpha@host-b/);
+        assert.deepEqual(selected,cleared?[]:[party]);
+        assert.deepEqual(saved,selected);
+        assert.equal(remembered,cleared?0:1);
+      }
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+    """)
+
+
+@pytest.mark.parametrize('remote_state', ['refused', 'unknown'])
+def test_live_send_keeps_same_name_peer_replacement_after_old_result(remote_state):
+    run_node("const window=globalThis;\n" + (BRIDGE / 'prompt_recipients.js').read_text() + "\n"
+             + functions('withReference', 'sendLivePrompt', 'finishLiveSend', 'snapshotDraft',
+                         'markUnconfirmedSend', 'paintUnconfirmedSend')
+             + f"\nconst remoteState={json.dumps(remote_state)};\n" + r"""
+    const none=()=>{},key=party=>OrreryPromptRecipients.partyKeyOf(party,null);
+    const local={name:'Local',isLocal:true};
+    const oldPeer={name:'Alpha',isLocal:false,mail_instance_id:'00000000-0000-4000-8000-000000000007',mail_agent_id:7};
+    const newPeer={name:'Alpha',isLocal:false,mail_instance_id:'00000000-0000-4000-8000-000000000008',mail_agent_id:8};
+    const oldTab={key:'Alpha@host-b',agent:oldPeer},newTab={key:'Alpha@host-c',agent:newPeer};
+    const remoteTabForParty=party=>key(party)===key(oldPeer)?oldTab:newTab;
+    const remoteTextRefusal=()=>null,promptInput={value:'Draft'},promptFiles={entries:[]},readerReply=null;
+    const promptCard={refresh:none},clip={},document={getElementById:()=>clip};
+    const closeSlashMenu=none,hideRefusalNotice=none;
+    const reported=[],reportPromptOutcome=(name,reason)=>reported.push([name,reason]);
+    const promptUnconfirmed={hidden:true,setAttribute:none},promptUnconfirmedAgain={},promptUnconfirmedMsg={};
+    const conversationView={refresh:none},clearSentDraft=()=>assert.fail('old result cleared new draft');
+    const toasts=[],showToast=text=>toasts.push(text);
+    let resolveRemote,promptDraftRevision=0,promptRecipientRevision=0;
+    let promptBusy=false,promptSteerPending=false,unconfirmedSend=null;
+    let selected=[local,oldPeer],writes=0,remembered=0,saved,lateOwns,localCalls=0;
+    const relayCalls=[];
+    const keys=parties=>parties.map(key);
+    // Model the real picker's change boundary by stable key, not the display name.
+    const promptRecipients={close:none,selectedParties:()=>selected,set:value=>{
+      writes++;
+      if(JSON.stringify(keys(value))===JSON.stringify(keys(selected)))return;
+      selected=value;promptRecipientRevision++;
+    }};
+    const keepAddressees=()=>{remembered++;},saveDraft=()=>{saved=keys(selected);};
+    const sendPreparedPrompt=async()=>{localCalls++;return [{name:'Local',status:'accepted'}];};
+    const relayRemoteBatch=(tabs,{draft})=>{
+      relayCalls.push([tabs.map(tab=>tab.key),draft]);
+      return new Promise(resolve=>{resolveRemote=resolve;});
+    };
+    const watchLateDelivery=(attempt,notice,draft,entries,ownsDraft)=>{lateOwns=ownsDraft;};
+    (async()=>{
+      assert.equal(oldPeer.name,newPeer.name);
+      assert.equal(key(oldPeer),'v1:00000000-0000-4000-8000-000000000007:7');
+      assert.equal(key(newPeer),'v1:00000000-0000-4000-8000-000000000008:8');
+      const pending=sendLivePrompt({draft:'Draft',remoteDraft:'Draft',entries:[],remoteParties:[oldPeer],
+        records:[{name:'Local'}],bypassGuard:true});
+      assert.equal(promptBusy,true);
+      promptRecipients.set([local,newPeer]);
+      assert.deepEqual(selected.map(party=>party.name),['Local','Alpha']);
+      assert.equal(promptRecipientRevision,1);
+      const before=keys(selected),writesBeforeReply=writes;
+      resolveRemote([{ok:false,tab:oldTab,lost:remoteState==='unknown',message:'Fixture response'}]);
+      await pending;
+      assert.equal(localCalls,1);
+      assert.deepEqual(relayCalls,[[[oldTab.key],'Draft']]);
+      assert.equal(promptBusy,false);
+      assert.equal(promptInput.readOnly,false);
+      assert.equal(clip.disabled,false);
+      assert.equal(promptInput.value,'Draft');
+      assert.equal(lateOwns,false);
+      assert.deepEqual(keys(selected),before);
+      assert.deepEqual(saved,before);
+      assert.equal(writes,writesBeforeReply);
+      assert.equal(remembered,0);
+      if(remoteState==='unknown'){
+        assert.deepEqual(unconfirmedSend.names,[oldTab.key]);
+        assert.equal(promptUnconfirmed.hidden,false);
+        assert.deepEqual(reported,[[oldTab.key,'delivery-unconfirmed']]);
+        assert.match(toasts.at(-1),/Delivery unconfirmed for Alpha@host-b/);
+      }else{
+        assert.equal(unconfirmedSend,null);
+        assert.equal(promptUnconfirmed.hidden,true);
+        assert.deepEqual(reported,[]);
+        assert.match(toasts.at(-1),/Not sent to Alpha@host-b/);
+      }
+      assert.doesNotMatch(toasts.at(-1),/Alpha@host-c/);
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+    """)
+
+
 def check_send_receipt(status, *, late_reader_mount=False, recipient_edits=None, attachment_loss=False, steer=False,
                        converse=False):
     page = (BRIDGE / 'cockpit.html').read_text()
@@ -714,3 +838,29 @@ def test_live_send_to_multiple_remote_agents_checks_the_selected_reference_conve
     """)
 
 
+
+
+def test_finish_live_send_owns_draft():
+    js = """
+let toastCalls=0,saveCalls=0,keepCalls=0,toastMsg='',selection=[{name:'Beta'}];
+globalThis.document={getElementById:()=>null};
+globalThis.showToast=m=>{toastCalls++;toastMsg=m};
+globalThis.promptRecipients={set:v=>{selection=v}};
+globalThis.keepAddressees=()=>{keepCalls++};
+globalThis.saveDraft=()=>{saveCalls++};
+globalThis.clearSentDraft=()=>{throw new Error('clearSentDraft called')};
+globalThis.conversationView={refresh(){}};
+""" + functions("finishLiveSend") + """
+for(const ownsDraft of [false,true]){
+  toastCalls=0;saveCalls=0;keepCalls=0;toastMsg='';selection=[{name:'Beta'}];
+  const notice=finishLiveSend({},[],[{ok:false,tab:{key:'Alpha@host-b',agent:{name:'Alpha'}},message:'Refused'}],[],[],false,ownsDraft);
+  const names=selection.map(x=>x.name);
+  const expected=ownsDraft?['Alpha']:['Beta'];
+  if(JSON.stringify(names)!==JSON.stringify(expected))throw new Error('selection '+JSON.stringify(names)+' != '+JSON.stringify(expected)+' ownsDraft='+ownsDraft);
+  if(keepCalls!==(ownsDraft?1:0))throw new Error('keepAddressees '+keepCalls+' ownsDraft='+ownsDraft);
+  if(toastCalls!==1)throw new Error('toast '+toastCalls);
+  if(saveCalls!==1)throw new Error('saveDraft '+saveCalls);
+  if(notice!==null||/unconfirmed/i.test(toastMsg))throw new Error('unconfirmed notice');
+}
+"""
+    run_node(js)

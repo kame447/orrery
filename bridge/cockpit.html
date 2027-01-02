@@ -20871,9 +20871,12 @@ function finishLiveSend(draft,localResults,remoteResults,localNames,entries,synt
   showToast(keepDraft?summary+'. Draft kept.':summary,keepDraft,7000);
   if(summary.length>70)document.getElementById('toast')?.classList?.add('multiline');
   if(keepDraft){
-    promptRecipients.set([...failedLocal.map(result=>result.name),...remoteResults.filter(result=>!result.ok).map(result=>result.tab.agent)],
-      {preserveReplyContext:synthetic});
-    keepAddressees(entries);
+    // The recipient selection may have been edited during the relay wait.
+    if(ownsDraft){
+      promptRecipients.set([...failedLocal.map(result=>result.name),...remoteResults.filter(result=>!result.ok).map(result=>result.tab.agent)],
+        {preserveReplyContext:synthetic});
+      keepAddressees(entries);
+    }
     saveDraft();
   }else if(ownsDraft){
     clearSentDraft(draft,{recordHistory:!synthetic||localOutcomes.length>0});
