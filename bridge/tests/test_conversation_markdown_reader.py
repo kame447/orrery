@@ -36,6 +36,48 @@ def test_assistant_document_marks_and_code_copy(cockpit, provider):
     wait("copied==='plain\\n'")
 
 
+def test_single_inline_arrow_math_keeps_code_and_other_math_literal(cockpit):
+    arrow = r'$\rightarrow$'
+    paragraphs = [
+        '前' + arrow + '後', arrow + ' ' + arrow, '前→後',
+        '\\' + arrow, '\\\\\\' + arrow, '\\\\' + arrow, r'$\rightarrow\$',
+        r'$$\rightarrow$$', r'$$$\rightarrow$$$', r'$\leftarrow$',
+        r'$\rightarrowX$', r'$\rightarrow', r'$x\rightarrow y$',
+        arrow + arrow, r'$ \rightarrow $',
+        '`'+arrow+'`', '**'+arrow+'**',
+        '['+arrow+'](https://example.test/path)',
+        '[safe](https://example.test/'+arrow+')',
+        'https://example.test/'+arrow,
+        '<script>window.arrowFixture=1</script> <img src=x onerror=alert(1)> '+arrow,
+        r'$\href{javascript:alert(1)}{x}$',
+        '[bad](javascript:alert(1)) '+arrow,
+    ]
+    source = '\n\n'.join(paragraphs + ['```tex\n'+arrow+'\n```', '    '+arrow])
+    js, wait, _ = prepare(cockpit, source)
+    expected = [
+        '前→後', '→ →', '前→後',
+        '\\'+arrow, '\\\\'+arrow, '\\→', r'$\rightarrow\$',
+        *paragraphs[7:15], arrow, '→', '→', 'safe', paragraphs[19],
+        '<script>window.arrowFixture=1</script> <img src=x onerror=alert(1)> →',
+        paragraphs[21], 'bad →',
+    ]
+    assert js("[...document.querySelectorAll('[data-event-id=table] .conversation-text > p')].map(p=>p.textContent)") == expected
+    assert js("document.querySelector('[data-event-id=table] .conversation-text p code').textContent") == arrow
+    assert js("[...document.querySelectorAll('[data-event-id=table] .conversation-text pre code')].map(e=>e.textContent)") == [arrow+'\n', arrow]
+    assert js("document.querySelector('[data-event-id=table] .conversation-text strong').textContent") == '→'
+    assert js("[...document.querySelectorAll('[data-event-id=table] .conversation-text a')].map(a=>a.href)")[:2] == [
+        'https://example.test/path',
+        js('new URL('+json.dumps('https://example.test/'+arrow)+').href'),
+    ]
+    assert js("document.querySelectorAll('[data-event-id=table] .conversation-text script,[data-event-id=table] .conversation-text img').length") == 0
+    assert js('window.arrowFixture===undefined')
+    assert js('originalMessage') == source
+    js("window.copied=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>copied=text},configurable:true});document.querySelector('.conversation-code-copy').click()")
+    wait('copied!==null')
+    assert js('copied') == arrow+'\n'
+    assert js("packets.filter(p=>p.type==='input')") == []
+
+
 def user_message(cockpit, text):
     js, wait, client = prepare(cockpit, text)
     js("conversationView.close();OrreryConversationSource.Source.prototype.read=async()=>({events:[{id:'command',kind:'text',role:'user',text:originalMessage}],after:'end'});conversationView.open()")
