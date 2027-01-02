@@ -132,7 +132,8 @@ def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer(roster):
         if(action==='view')return {can_exit:true,ticket:machine,exit_after_turn:'available'};
         if(action!=='exit'||ticket!==machine)throw Error('Unexpected fixture action');
         if(machine==='node-c')return {ok:true,result:'booked',stopped:false};
-        return machine==='node-a'?{ok:true,stopped:true}:{ok:true,stopped:false,error:'Approval is waiting.'};
+        if(machine==='node-a')return {ok:true,result:'exited',stopped:true};
+        throw Object.assign(Error('Approval is waiting.'),{status:200});
       };
       openRemoteAgentTab=peer=>opened.push(peer.party_key);
       updateRosterBulkUI();rosterBulkExit.click();
@@ -152,14 +153,173 @@ def test_bulk_exit_remote_mixed_outcomes_open_the_refused_peer(roster):
     assert js("opened") == ['v1:node-b:2']
 
 
+def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request(roster):
+    js, wait, _ = roster
+    js("""
+      window.peers=['node-view','node-before','node-peer','node-lost','node-refused',
+        'node-bad-view','node-bad-exit','node-missing-result','node-bad-offer','node-bad-refusal',
+        'node-bad-booked','node-bad-interrupted','node-legacy-stop','node-legacy-booked',
+        'node-legacy-interrupted','node-preflight','node-targets','node-config-missing','node-peer-missing',
+        'node-legacy-capability','node-private-404','node-disabled','node-check-denied','node-mail-only','node-view-denied'].map(machine_slug=>({
+        name:'Fixture',isLocal:false,running:true,machine_slug,party_key:'v1:'+machine_slug+':2'}));
+      peerRosterAgent=key=>peers.find(p=>p.party_key===key);
+      for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
+      window.posts=[];window.preflightRequests=[];window.targetPreflightRequests=[];window.capabilityChecks=[];
+      const capabilityCases={
+        'node-config-missing':[404,{error:'peer_mail_unconfigured'}],
+        'node-peer-missing':[404,{error:'unknown_peer'}],
+        'node-legacy-capability':[404,{error:'not_found'}],
+        'node-private-404':[404,{error:'synthetic-private-marker'}],
+        'node-disabled':[200,{contract:'orrery-mobile-pane-v1',enabled:false}],
+        'node-check-denied':[403,{error:'input_request_denied'}],
+        'node-mail-only':[403,{error:'mail_only',reason:'synthetic-private-marker'}],
+      };
+      const heldTarget=peers.find(p=>p.machine_slug==='node-targets');
+      Object.assign(heldTarget,{peer_id:'node-targets',synthetic:false,presence_observed:true,directory_stale:false,
+        mail_instance_id:'a'.repeat(32),mail_agent_id:2,session_action_revision:'a'.repeat(64),created:12});
+      window.targetReservationKey=remoteTabKeyOf(heldTarget);
+      rememberPeerExitOffer(targetReservationKey,heldTarget,heldTarget,'e'.repeat(32),true,'working');
+      window.targetReservation=peerExits.get(targetReservationKey);
+      window.targetReservationBefore=JSON.stringify(targetReservation);
+      const originalAcquire=acquireRemoteTerminalSession;
+      acquireRemoteTerminalSession=async(tab,...args)=>(['node-preflight','node-targets'].includes(tab.machine)
+        ||Object.prototype.hasOwnProperty.call(capabilityCases,tab.machine))
+        ?originalAcquire(tab,...args):{mode:'mobile_input',epoch:'e'.repeat(32)};
+      const originalFetch=window.fetch;
+      window.fetch=async(url,opts)=>{
+        const prefix='/telemetry/peer-relay/',suffix='/view/terminal/session',target=String(url);
+        for(const [machine,[status,value]] of Object.entries(capabilityCases)){
+          const path=prefix+machine+'/view/terminal';
+          if(target!==path&&!target.startsWith(path+'/'))continue;
+          const method=opts?.method||'GET';
+          capabilityChecks.push([machine,method,target.slice(path.length),opts?.body?JSON.parse(opts.body):null]);
+          if(target!==path||method!=='GET')throw Error('Unexpected capability request');
+          return Response.json(value,{status});
+        }
+        const unavailable=prefix+'node-targets/view/terminal';
+        if(target===unavailable||target.startsWith(unavailable+'/')){
+          const tail=target.slice(unavailable.length),method=opts?.method||'GET';
+          targetPreflightRequests.push([method,tail,opts?.body?JSON.parse(opts.body):null]);
+          const base={contract:'orrery-mobile-pane-v1',epoch:'e'.repeat(32)};
+          if(tail===''&&method==='GET')return Response.json({...base,api:31,enabled:true,
+            supported:'legacy-managed-pane',ack:'tmux-command-accepted',session_controls:true});
+          if(tail==='/targets'&&method==='POST')return Response.json({error:'input_unavailable',state:'unavailable'},{status:503});
+          throw Error('Unexpected unavailable target request');
+        }
+        const preflight=prefix+'node-preflight/view/terminal';
+        if(target===preflight||target.startsWith(preflight+'/')){
+          const tail=target.slice(preflight.length),method=opts?.method||'GET';
+          preflightRequests.push([method,tail,opts?.body?JSON.parse(opts.body):null]);
+          const base={contract:'orrery-mobile-pane-v1',epoch:'e'.repeat(32)};
+          if(tail===''&&method==='GET')return Response.json({...base,api:31,enabled:true,
+            supported:'legacy-managed-pane',ack:'tmux-command-accepted',session_controls:true});
+          if(tail==='/targets'&&method==='POST')return Response.json({...base,truncated:false,
+            targets:[{name:'Fixture',pane_label:'Fixture pane',choice:'b'.repeat(64)}]});
+          if(tail==='/preview'&&method==='POST')return Response.json({error:'input_unavailable',state:'unavailable'},{status:503});
+          throw Error('Unexpected preflight request');
+        }
+        if(!target.startsWith(prefix)||!target.endsWith(suffix))return originalFetch(url,opts);
+        const machine=target.slice(prefix.length,-suffix.length),body=JSON.parse(opts.body);
+        const modern=['node-bad-refusal','node-bad-booked','node-bad-interrupted'].includes(machine);
+        posts.push([machine,body.action]);
+        const base={contract:'orrery-mobile-pane-v1',epoch:body.epoch};
+        const failure=code=>Response.json({error:'input_unavailable',state:'unavailable',session_failure:code},{status:503});
+        const invalid=()=>new Response('{',{status:200,headers:{'Content-Type':'application/json'}});
+        if(body.action==='view'){
+          if(machine==='node-view')return failure('response_timeout');
+          if(machine==='node-view-denied')return Response.json({error:'input_request_denied'},{status:403});
+          if(machine==='node-bad-view')return invalid();
+          return Response.json({...base,ok:true,ticket:'a'.repeat(32),can_exit:true,managed_launch:true,
+            ...(machine==='node-bad-offer'?{exit_after_turn:'synthetic-private-marker'}:
+              modern?{exit_after_turn:'available'}:{}),
+            controls:Object.fromEntries(['computer_use','browser_use'].map(key=>[key,
+              {value:'off',action:null,reason:'',observation:'',options:[],unavailable:{}}]))});
+        }
+        if(body.action!=='exit'||body.ticket!=='a'.repeat(32))throw Error('Unexpected fixture action');
+        if((modern?body.after_turn!==true:'after_turn' in body)||'stop_now' in body)
+          throw Error('Unexpected fixture after-turn control');
+        if(machine==='node-before')return failure('not_sent_epoch_changed');
+        if(machine==='node-peer')return Response.json({error:'session_not_sent'},{status:502});
+        if(machine==='node-lost')return Response.json({error:'input_unavailable',state:'unavailable',
+          session_failure:'synthetic-private-marker',stop_now:'waiting'},{status:503});
+        if(machine==='node-bad-exit')return invalid();
+        if(machine==='node-missing-result')return Response.json({...base,ok:true,stopped:true});
+        if(machine==='node-bad-refusal')return Response.json({...base,ok:false,error:'Approval is waiting.',stop_now:true});
+        if(machine==='node-bad-booked')return Response.json({...base,ok:true,result:'booked',stopped:false,stop_now:'synthetic-private-marker'});
+        if(machine==='node-bad-interrupted')return Response.json({...base,ok:true,result:'exited',stopped:true,interrupted:{}});
+        if(machine==='node-legacy-stop')return Response.json({...base,ok:false,error:'Approval is waiting.',stop_now:'waiting'});
+        if(machine==='node-legacy-booked')return Response.json({...base,ok:true,result:'booked',stopped:false});
+        if(machine==='node-legacy-interrupted')return Response.json({...base,ok:true,result:'exited',stopped:true,interrupted:'waiting'});
+        return Response.json({...base,ok:false,error:'Approval is waiting.',stopped:false});
+      };
+      updateRosterBulkUI();rosterBulkExit.click();
+      window.targetConfirmLabel=rosterBulkExitLabel.textContent;
+      rosterBulkExit.click();
+    """)
+    wait("bulkExitResults.open&&!bulkActionBusy")
+    assert sorted(js("posts")) == sorted([['node-view','view'], ['node-before','view'], ['node-before','exit'],
+        ['node-peer','view'], ['node-peer','exit'], ['node-lost','view'], ['node-lost','exit'],
+        ['node-refused','view'], ['node-refused','exit'], ['node-bad-view','view'],
+        ['node-bad-exit','view'], ['node-bad-exit','exit'], ['node-missing-result','view'], ['node-missing-result','exit'],
+        ['node-bad-offer','view'], ['node-bad-refusal','view'], ['node-bad-refusal','exit'],
+        ['node-bad-booked','view'], ['node-bad-booked','exit'], ['node-bad-interrupted','view'], ['node-bad-interrupted','exit'],
+        ['node-legacy-stop','view'], ['node-legacy-stop','exit'], ['node-legacy-booked','view'], ['node-legacy-booked','exit'],
+        ['node-legacy-interrupted','view'], ['node-legacy-interrupted','exit'], ['node-view-denied','view']])
+    assert js("preflightRequests") == [
+        ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
+        ['POST', '/preview', {'epoch': 'e' * 32, 'choice': 'b' * 64}],
+    ]
+    assert js("targetPreflightRequests") == [
+        ['GET', '', None], ['POST', '/targets', {'epoch': 'e' * 32, 'name': 'Fixture'}],
+    ]
+    assert js("capabilityChecks") == [[machine, 'GET', '', None] for machine in (
+        'node-config-missing', 'node-peer-missing', 'node-legacy-capability',
+        'node-private-404', 'node-disabled', 'node-check-denied', 'node-mail-only')]
+    assert js("targetConfirmLabel") == 'Confirm Exit 25 · 1 stop now'
+    assert js("targetReservationKey") == 'Fixture@node-targets'
+    assert js("peerExits.get(targetReservationKey)===targetReservation&&JSON.stringify(targetReservation)===targetReservationBefore")
+    assert js("document.getElementById('bulkExitResultsSummary').textContent") == '0 accepted · 25 failed or not confirmed'
+    assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
+        'Exit not sent: The remote adapter reply timed out. Check the remote terminal.',
+        'Exit not sent: The remote session changed before sending. Check the remote terminal.',
+        'Exit not sent: The peer relay could not connect. Check the remote terminal.',
+        'Exit not confirmed: The remote reply could not be confirmed. Check the remote terminal.',
+        'Approval is waiting.',
+        'Exit not sent: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not sent: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not confirmed: The remote adapter reply was invalid. Check the remote terminal.',
+        'Exit not sent: The remote session could not be checked. Check the remote terminal.',
+        'Exit not sent: The remote session could not be checked. Check the remote terminal.',
+        'Exit not sent: The peer relay configuration is unavailable. Check the remote terminal.',
+        'Exit not sent: The peer is not registered on this relay. Check the remote terminal.',
+        'This peer does not expose session controls',
+        'This peer does not expose session controls',
+        'Exit not sent: Remote terminal input is disabled. Check the remote terminal.',
+        'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
+        'Exit not sent: The destination accepts Mail only from this computer. Check the remote terminal.',
+        'Exit not sent: The relay denied the terminal check. Check the remote terminal.',
+    ]
+    assert js("!bulkExitResultsList.textContent.includes('synthetic-private-marker')")
+    assert js("peers.filter(p=>p.machine_slug.startsWith('node-legacy-')).every(p=>!peerExits.has(remoteTabKeyOf(p)))")
+
+
 def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
     js, wait, _ = roster
     js("""
       window.peers=['CopperFixture','IndigoFixture','OpalFixture'].map((name,i)=>({
-        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,act_state:'work'}));
+        name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,
+        peer_id:'node-a',synthetic:false,presence_observed:true,directory_stale:false,
+        mail_instance_id:'a'.repeat(32),mail_agent_id:i+1,session_action_revision:'a'.repeat(64),act_state:'work'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
-      peerExits.set(remoteTabKeyOf(peers[1]),{booked:true,seen:'working',at:Date.now()});
+      rememberPeerExitOffer(remoteTabKeyOf(peers[1]),peers[1],peers[1],'e'.repeat(32),true,'working');
       beginBackendOperation=()=>new Promise(done=>{window.proceed=()=>done(()=>{});});
       window.orders=[];
       acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
@@ -167,21 +327,119 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
         orders.push(body);
         if(body.action==='view'){
           if(body.name==='OpalFixture')peers[2].created++;
-          return {can_exit:true,ticket:'t',exit_after_turn:'waiting'};
+          return {can_exit:true,ticket:'t',epoch:body.epoch,exit_after_turn:'waiting'};
         }
-        if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{stopNow:'waiting'});
-        return {ok:true,stopped:true,interrupted:'waiting'};
+        if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{status:200,stopNow:'waiting',epoch:body.epoch});
+        return {ok:true,result:'exited',stopped:true,interrupted:'waiting',epoch:body.epoch};
       };
       updateRosterBulkUI();rosterBulkExit.click();
     """)
     assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    # The same party can get a new terminal before the second click. Re-arm on
+    # both the observed start and launch revision, before any Exit is attempted.
+    js("peers[2]={...peers[2],created:peers[2].created+1};reconcileBulkSelection(currentAgents)")
+    assert js("rosterBulkExitLabel.textContent") == 'Exit'
+    js("rosterBulkExit.click()")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    assert js("!bulkActionBusy&&orders.length===0&&typeof proceed==='undefined'")
+    js("peers[2]={...peers[2],session_action_revision:'b'.repeat(64)};reconcileBulkSelection(currentAgents)")
+    assert js("rosterBulkExitLabel.textContent") == 'Exit'
+    js("rosterBulkExit.click()")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit 3 · 1 stop now'
+    assert js("!bulkActionBusy&&orders.length===0&&typeof proceed==='undefined'")
     js("rosterBulkExit.click();peers[0].created++;peers[1].act_state='ask';proceed()")
     wait("!bulkActionBusy")
     assert js("orders.map(o=>[o.action,o.name,o.stop_now])") == [
         ['view', 'IndigoFixture', None], ['exit', None, 'working'], ['view', 'OpalFixture', None]]
+    assert js("[orders[0].mail_instance_id,orders[0].mail_agent_id]") == ['a'*32, 2]
     changed = 'The selected session changed. Choose it again.'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         changed, 'Waiting for your answer. Exit again to decline it and close', changed]
+
+    # Indigo now has a real new launch with the same party and name. The old
+    # waiting offer must not become this session's stop-now confirmation.
+    js("""bulkExitResults.close();peers[1]={...peers[1],created:13,session_action_revision:'c'.repeat(64)};
+          setRosterSelectMode(true);bulkSelectedPeers.set(peers[1].party_key,peers[1]);
+          updateRosterBulkUI();rosterBulkExit.click()""")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit (1)'
+    assert js("!peerExits.has(remoteTabKeyOf(peers[1]))")
+    assert js("orders.length") == 3
+    js("rosterBulkExit.click();proceed()")
+    wait("bulkExitResults.open&&!bulkActionBusy")
+    assert js("orders.slice(3).map(o=>[o.action,o.name,o.stop_now])") == [
+        ['view', 'IndigoFixture', None], ['exit', None, None]]
+    assert js("!Object.hasOwn(orders[3],'mail_instance_id')&&!Object.hasOwn(orders[3],'mail_agent_id')")
+    assert js("peerExitStop(peers[1])") == 'waiting'  # New explicit refusal, not the old offer.
+    assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
+        'Waiting for your answer. Exit again to decline it and close']
+
+    # The stop-now confirmation is the exact offer, not just the displayed
+    # words. A fresh view may lose the old proof even if the name still matches.
+    js("""window.prepareV4=()=>{
+        bulkExitResults.close();setRosterSelectMode(true);
+        peers[1]={...peers[1],act_state:'work',presence_observed:true};
+        window.oldOfferKey=remoteTabKeyOf(peers[1]);window.oldOfferRow={...peers[1]};
+        rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],'e'.repeat(32),true,'working');
+        window.oldOffer=peerExits.get(oldOfferKey);window.newOffer=null;
+        bulkSelectedPeers.set(peers[1].party_key,peers[1]);
+        updateRosterBulkUI();rosterBulkExit.click();
+      };
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:(v4Case==='old_epoch'?'f':'e').repeat(32)});
+      postPeerSession=async(machine,body)=>{
+        orders.push(body);
+        if(body.action==='view'){
+          if(v4Case==='presence')peers[1]={...peers[1],presence_observed:false};
+          if(v4Case==='deleted')peerExits.delete(oldOfferKey);
+          if(v4Case==='revision'||v4Case==='revision_replacement')
+            peers[1]={...peers[1],created:peers[1].created+1,session_action_revision:'d'.repeat(64)};
+          if(v4Case==='replacement'||v4Case==='revision_replacement'){
+            rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],body.epoch,true,'working');
+            newOffer=peerExits.get(oldOfferKey);
+          }
+          return {can_exit:true,ticket:'t',epoch:v4Case==='view_epoch'?'f'.repeat(32):body.epoch,
+            ...(v4Case==='legacy'?{}:{exit_after_turn:v4Case==='available'?'available':'working'})};
+        }
+        return {ok:true,result:'exited',stopped:true,epoch:body.epoch,interrupted:'working'};
+      };window.v4Case='';""")
+    for case in ('old_epoch', 'presence', 'deleted', 'replacement', 'view_epoch', 'available', 'legacy',
+                 'revision_before', 'revision', 'revision_replacement'):
+        before = js('orders.length')
+        js(f"v4Case='{case}';prepareV4()")
+        assert js('rosterBulkExitLabel.textContent') == 'Confirm Exit 1 · 1 stop now'
+        js('rosterBulkExit.click()')
+        if case == 'revision_before':
+            js("peers[1]={...peers[1],created:peers[1].created+1,session_action_revision:'d'.repeat(64)}")
+        js('proceed()')
+        wait('bulkExitResults.open&&!bulkActionBusy')
+        requests = js(f'orders.slice({before})')
+        assert requests == ([] if case in ('old_epoch', 'revision_before') else [dict(epoch='e'*32, action='view',
+            name='IndigoFixture', mail_instance_id='a'*32, mail_agent_id=2)])
+        assert js('bulkExitResultsSummary.textContent') == '0 accepted · 1 failed or not confirmed'
+        message = changed if case.startswith('revision') else (
+            'Exit not sent: The stop-now confirmation changed. Choose Exit again.')
+        assert js("bulkExitResultsList.querySelector('p').textContent") == message
+        if case in ('replacement', 'revision_replacement'):
+            assert js('peerExits.get(oldOfferKey)===newOffer')
+        else:
+            assert js('!peerExits.has(oldOfferKey)')
+        if case in ('revision_before', 'revision'):
+            js('peers[1]={...oldOfferRow}')  # The previous row can reappear, not its invalidated confirmation.
+            assert js("peerExitStop(peers[1])===''&&!peerExits.has(oldOfferKey)")
+
+    # Replacement between clicks, even at the same time with the same words,
+    # requires a new arm. Only that explicit confirmation may send stop_now.
+    before = js('orders.length')
+    js("""v4Case='';prepareV4();
+      rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],'e'.repeat(32),true,'working');
+      rosterBulkExit.click()""")
+    assert js('!bulkActionBusy&&rosterBulkExitLabel.textContent===\"Confirm Exit 1 · 1 stop now\"')
+    assert js('orders.length') == before
+    js('rosterBulkExit.click();proceed()')
+    wait('!bulkActionBusy')
+    assert js(f'orders.slice({before})') == [
+        dict(epoch='e'*32, action='view', name='IndigoFixture', mail_instance_id='a'*32, mail_agent_id=2),
+        dict(epoch='e'*32, action='exit', ticket='t', after_turn=True, stop_now='working')]
+    assert js("toastEl.textContent") == 'BULK EXIT · 1 accepted'
 
 
 def test_bulk_reboot_leaves_a_peer_that_became_persistent_while_waiting(roster):

@@ -128,6 +128,9 @@ def test_peer_relay_backend_proxy_allowlist_headers_binary_and_errors(monkeypatc
         if relay_mode["status"] == 503:
             if tail in {"view/terminal/commit", "view/terminal/interrupt"}:
                 return web.Response(body=unknown_reply, status=503, content_type="application/json")
+            if tail == "view/terminal/session" and "session_reply" in relay_mode:
+                return web.Response(body=relay_mode["session_reply"], status=503, content_type="application/json",
+                                    charset="utf-8", headers={"Cache-Control": "no-store"})
             return web.json_response({"ok": False, "error": "mobile_relay_unavailable"}, status=503)
         if request.method in {"GET", "HEAD"}:
             err = _strict_relay_query_error(tail, request.query_string)
@@ -391,6 +394,27 @@ def test_peer_relay_backend_proxy_allowlist_headers_binary_and_errors(monkeypatc
                         assert resp.status == 503
                         assert resp.content_type == "application/json"
                         assert await resp.read() == unknown_reply
+
+                # Session diagnostics emitted by Telemetry must arrive as-is,
+                # including the legacy 503 without a diagnostic field.
+                session_payload = {"epoch": "a" * 32, "action": "exit", "ticket": "b" * 32}
+                for reply in (
+                    b'{"error":"input_unavailable","state":"unavailable","session_failure":"not_sent_epoch_changed"}',
+                    b'{"error":"input_unavailable","state":"unavailable","session_failure":"response_timeout"}',
+                    b'{"error":"input_unavailable","state":"unavailable"}',
+                ):
+                    relay_mode["session_reply"] = reply
+                    before = len(recorded)
+                    async with client.post("/telemetry/peer-relay/host-b/view/terminal/session",
+                                           json=session_payload) as resp:
+                        assert resp.status == 503
+                        assert resp.content_type == "application/json"
+                        assert resp.headers["Cache-Control"] == "no-store"
+                        assert await resp.read() == reply
+                    assert len(recorded) == before + 1
+                    assert (recorded[-1]["method"], recorded[-1]["machine"], recorded[-1]["tail"]) == (
+                        "POST", "host-b", "view/terminal/session")
+                    assert json.loads(recorded[-1]["body"]) == session_payload
         finally:
             await app[ob.HTTP_SESSION_KEY].close()
             await mock_runner.cleanup()

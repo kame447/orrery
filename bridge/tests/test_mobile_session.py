@@ -505,3 +505,77 @@ def test_ordinary_mobile_ticket_cannot_change_dsh_approval():
         assert not valid(request) and not valid(dict(request, confirmed=True))
         assert not (await sessions.request(request, SCOPE))["ok"]
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "null_before", "scalar_after", "missing_name", "non_list",
+    "duplicate", "wrong_identity",
+])
+def test_session_view_rejects_an_entire_invalid_roster_before_issuing_a_ticket(case):
+    import json
+    from aiohttp import web
+    from multidict import CIMultiDict
+    from mobile_input import install_routes
+
+    async def run():
+        row = roster_row()
+        if case == "wrong_identity":
+            row["mail_agent_id"] = 18
+        agents = {
+            "null_before": [None, row],
+            "scalar_after": [row, "not-a-row"],
+            "missing_name": [row, {}],
+            "non_list": {NAME: row},
+            "duplicate": [row, dict(row)],
+        }.get(case, [row])
+        calls = []
+
+        async def dashboard(path, payload=None, *, timeout):
+            calls.append((path, payload))
+            assert path == ROW and payload is None
+            return {"agents": agents}
+
+        controls = MobileSessions(SessionActions(dashboard), lambda: coordinator.enabled)
+        coordinator = InputCoordinator(SimpleNamespace(), None, enabled=True, session_controls=controls)
+        app = web.Application()
+        install_routes(app, coordinator)
+        route, = app.router.routes()
+        payload = dict(contract=CONTRACT, owner=SCOPE[0], reader_epoch=SCOPE[1],
+                       epoch=coordinator.epoch, action="view", name=NAME,
+                       mail_instance_id=PHONE_ID, mail_agent_id=17)
+        body = json.dumps(payload).encode()
+        endpoint = "127.0.0.1:12345"
+
+        async def readexactly(length):
+            assert length == len(body)
+            return body
+
+        request = SimpleNamespace(
+            match_info={"operation": "session"}, method="POST", remote="127.0.0.1",
+            raw_path="/_mobile/terminal/session",
+            transport=SimpleNamespace(get_extra_info=lambda key: ("127.0.0.1", 12345)
+                                      if key == "sockname" else None),
+            headers=CIMultiDict({
+                "Host": endpoint, "Origin": "http://" + endpoint,
+                "Content-Type": "application/json", "Content-Length": str(len(body)),
+                "X-ORRERY-Mobile-Contract": CONTRACT,
+            }),
+            content=SimpleNamespace(readexactly=readexactly),
+        )
+        # Call the installed handler with an in-memory request; no socket or
+        # real Telemetry, terminal, or process is needed.
+        response = await route.handler(request)
+        result = json.loads(response.body)
+        assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+        assert result["contract"] == CONTRACT and result["epoch"] == coordinator.epoch
+        if case == "valid":
+            assert result["ok"] is True and result["can_exit"] is True
+            assert set(controls.tickets) == {result["ticket"]}
+        else:
+            error = ("This session could not be verified" if case == "wrong_identity"
+                     else "Could not verify the session in Telemetry")
+            assert result == dict(contract=CONTRACT, epoch=coordinator.epoch, ok=False, error=error)
+            assert not controls.tickets
+        assert calls == [(ROW, None)]
+
+    asyncio.run(run())

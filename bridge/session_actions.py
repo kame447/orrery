@@ -277,6 +277,10 @@ class SessionActions:
                 answer = await self.dashboard(one, timeout=12)
         else:
             answer = await self.dashboard(one, timeout=12)
+        if (not isinstance(answer, dict) or not isinstance(answer.get("agents"), list)
+                or any(not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"]
+                       for row in answer["agents"])):
+            raise ValueError("Invalid roster")
         candidates = [row for row in answer["agents"] if row.get("name") == name]
         if len(candidates) > 1:
             raise Refused("This session could not be uniquely verified")
