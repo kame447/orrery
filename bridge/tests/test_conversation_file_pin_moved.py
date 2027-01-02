@@ -149,7 +149,12 @@ def test_a_file_swapped_after_the_check_is_not_opened(pinned, monkeypatch, when)
                 os.replace(swap, renamed)
             return data
         monkeypatch.setattr(conversation_preview.os, 'pread', pread)
-        assert find(pinned)['state'] == 'none' and not swap.exists()
+        # A replacement detected during the read leaves uniqueness unknown;
+        # one detected by the final path check leaves no verified match.
+        result = find(pinned)
+        assert result in (dict(state='unknown', contents=pinned[-1]),
+                          dict(state='none', contents=pinned[-1]))
+        assert not swap.exists()
         return
     found = find(pinned)
     os.replace(swap, renamed if when == 'before-opening' else pdf)
