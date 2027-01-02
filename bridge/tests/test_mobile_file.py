@@ -99,7 +99,24 @@ def test_upload_keeps_new_file_when_existing_files_share_mtime(tmp_path, monkeyp
     assert {path.stat().st_mtime_ns for path in existing} == {tied_ns}
 
     monkeypatch.setattr(mobile_attachment_store.secrets, 'token_hex', lambda _: '0' * 32)
-    new = Path(save_file(tmp_path, document('txt', b'new'), label='new.txt'))
+    folder = next(iter(existing)).parent
+    listdir = mobile_attachment_store.os.listdir
+    order = sorted((path.name for path in existing), reverse=True)
+    ordered = []
+
+    def fixture_listdir(fd):
+        names = listdir(fd)
+        if isinstance(fd, int) and os.path.samestat(os.fstat(fd), folder.stat()):
+            assert set(order).issubset(names)
+            ordered.append(True)
+            return [name for name in names if name not in order] + order
+        return names
+
+    # Only the new save sees a non-lexical order of the same directory entries.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(mobile_attachment_store.os, 'listdir', fixture_listdir)
+        new = Path(save_file(tmp_path, document('txt', b'new'), label='new.txt'))
+    assert ordered
     removed = min(existing, key=lambda path: path.name)
     assert removed.name == 'a' * 32 + '.txt'
     assert new.name < removed.name and new.stat().st_mtime_ns <= tied_ns
