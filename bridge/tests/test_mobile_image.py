@@ -68,6 +68,44 @@ def test_cleanup_expired_and_oldest_images_keeps_unrelated_files(tmp_path, monke
     assert 'kind=image expired=0 evicted=1' in caplog.text
 
 
+def test_tied_attachment_times_evict_old_name_not_new_upload(tmp_path, monkeypatch, caplog):
+    from types import SimpleNamespace
+    import mobile_attachment_store as retention
+    from mobile_image import save_image
+
+    # Observe exactly equal mtimes without relying on filesystem clock resolution.
+    now = 1_700_000_000
+    names = iter(('b' * 32, 'c' * 32, 'a' * 32, '0' * 32))
+
+    class TiedOS:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def stat(self, name, *args, **kwargs):
+            info = os.stat(name, *args, **kwargs)
+            if (kwargs.get('dir_fd') is not None and isinstance(name, str)
+                    and retention.ATTACHMENT_NAME.fullmatch(name)):
+                return SimpleNamespace(st_mode=info.st_mode, st_mtime=now,
+                                       st_mtime_ns=now * 10**9)
+            return info
+
+    monkeypatch.setattr(retention, 'MAX_STORED_ATTACHMENTS', 3)
+    monkeypatch.setattr(retention, 'os', TiedOS())
+    monkeypatch.setattr(retention, 'time', SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(retention, 'secrets', SimpleNamespace(token_hex=lambda _: next(names)))
+    earlier = [Path(save_image(tmp_path, picture(), label=f'{i}.png')) for i in range(3)]
+    assert all(path.is_file() for path in earlier)
+    latest = Path(save_image(tmp_path, picture(), label='latest.png'))
+
+    # The previous newest has the earliest old name. The new upload sorts even
+    # earlier, but it is not part of the pre-save retention candidates.
+    assert [path.is_file() for path in earlier] == [True, True, False]
+    assert not earlier[-1].with_name(earlier[-1].name + '.label').exists()
+    assert latest.stem == '0' * 32 and latest.is_file()
+    assert latest.with_name(latest.name + '.label').read_text() == 'latest.png'
+    assert 'kind=image expired=0 evicted=1' in caplog.text
+
+
 def test_symlink_folder_is_never_used(tmp_path):
     from mobile_image import save_image
     other = tmp_path / 'other'
