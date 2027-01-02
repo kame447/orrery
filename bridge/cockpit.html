@@ -16323,7 +16323,11 @@ const spawnCatalogLoader=SpawnCatalogLoader.create({
     spawnCatalogSignature=signature;
     spawnTaken=new Set(((data.naming||{}).taken||[]).map(n=>String(n).toLowerCase()));
     if(catalog?.providers.length&&spawnPendingSelection)restoreSpawnSelection();
-    else renderProviderTabs(refreshing);
+    else{
+      const named=selProvider==='codex'&&document.getElementById('spawnCodexAccount').value?spawnDraftSelection():null;
+      renderProviderTabs(refreshing);
+      if(named&&selProvider!=='codex')holdSpawnCodexDraftSelection(named);
+    }
     renderAgentStrip();
     if(catalog)renderDirs();
     if(spawnOpenSheet)positionSpawnSheet(spawnOpenSheet,spawnOpenChip);
@@ -16633,6 +16637,7 @@ function renderProviderTabs(keepChoice=false){
   if(!selFamily||!hasFamily(selFamily))
     selFamily=spawnSwitch?.family||(families.find(f=>hasFamily(f.id))||families[0]).id;
   drawProviderTabs(families,selFamily,id=>{
+    releaseSpawnCodexDraftSelection();
     if(spawnSwitch)spawnSwitch.family='';
     selFamily=id;selProvider=null;selModel=null;selUrlIndex=null;selUrlKey=null;
     selEffort=null;selHarness=null;spawnToolsRoute=null;spawnProblem='';spawnChooseAgain=false;
@@ -16723,6 +16728,7 @@ function renderLocalModels(){
     input.disabled=!SpawnPicker.harnesses(entry.provider,entry.model).some(h=>h.available);
     label.classList.toggle('unavailable',input.disabled);
     input.addEventListener('change',()=>{
+      releaseSpawnCodexDraftSelection();
       selProvider=entry.provider.id;selModel=entry.model.id;selUrlIndex=entry.model.url_index??null;
       selUrlKey=entry.model.url_key??null;selEffort=null;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
       saveSpawnDraft();
@@ -17198,6 +17204,19 @@ function spawnWorkspaceDenied(provider){
   }
   return spawnWorkspaceCheck.allowed===false;
 }
+function spawnCodexDraftValue(value){
+  return value===''||typeof value==='string'&&/^[a-z][a-z0-9-]{0,31}$/.test(value)?value:null;
+}
+function setSpawnCodexDraftValue(value){
+  const select=document.getElementById('spawnCodexAccount');
+  const selected=spawnCodexDraftValue(value)??'?';
+  if(![...select.options].some(option=>option.value===selected)){
+    const option=new Option(selected==='?'?'Choose Codex account':selected+' (unavailable)',selected);
+    option.disabled=selected==='?';select.add(option);
+  }
+  select.value=selected;
+  delete select.dataset.accounts;
+}
 function syncSpawnCodexAccount(){
   const select=document.getElementById('spawnCodexAccount');
   const ids=Array.isArray(spawnCatalog?.codex_accounts)?spawnCatalog.codex_accounts.filter(usageId=>typeof usageId==='string'&&/^[a-z][a-z0-9-]{0,31}$/.test(usageId)):[];
@@ -17206,14 +17225,19 @@ function syncSpawnCodexAccount(){
   if(select.dataset.accounts!==signature){
     select.replaceChildren(new Option('Default login',''));
     for(const id of new Set(ids))select.add(new Option(id,id));
-    if(selected&&!ids.includes(selected))select.add(new Option(selected+' (unavailable)',selected));
+    if(selected&&!ids.includes(selected)){
+      const option=new Option(selected==='?'?'Choose Codex account':selected+' (unavailable)',selected);
+      option.disabled=selected==='?';select.add(option);
+    }
     select.value=selected;
     select.dataset.accounts=signature;
   }
-  const active=selProvider==='codex'&&!(typeof spawnRemoteMode==='function'&&spawnRemoteMode());
+  const local=!(typeof spawnRemoteMode==='function'&&spawnRemoteMode());
+  const active=selProvider==='codex'&&local;
   select.hidden=!active||(!ids.length&&!selected);
   select.disabled=spawnFormIsBusy();
-  return active&&!!selected&&(!ids.includes(selected)||spawnCatalog?.stale||spawnCatalog?.unavailable);
+  return local&&!active&&spawnPendingSelection?.provider==='codex'&&spawnPendingSelection.codexAccount!==''
+    ||active&&!!selected&&(!ids.includes(selected)||spawnCatalog?.stale||spawnCatalog?.unavailable);
 }
 let previousSpawnTask='';
 const spawnRestoreTask=document.getElementById('spawnRestoreTask');
@@ -17415,6 +17439,7 @@ function renderModels(){
     selModel=(models.find(model=>model.default)||models[0])?.id||null;
   }
   renderModelRows(provider,SpawnPicker.displayModels(provider,models,selModel),selModel,model=>{
+    releaseSpawnCodexDraftSelection();
     selModel=model.id;selHarness=null;spawnProblem='';spawnChooseAgain=false;renderHarnesses();
     saveSpawnDraft();
   });
@@ -17815,6 +17840,7 @@ function saveSpawnDraft(){
 function spawnDraftSelection(){
   return spawnPendingSelection||{
     family:selFamily,provider:selProvider,model:selModel,effort:selEffort,harness:selHarness,
+    ...(selProvider==='codex'?{codexAccount:spawnCodexDraftValue(document.getElementById('spawnCodexAccount').value)}:{}),
     urlIndex:selUrlIndex,urlKey:/^[a-f0-9]{64}$/.test(selUrlKey)?selUrlKey:null,
     helper:spawnHelper.disabled?null:spawnHelper.value,
     tools:spawnTools.hidden?null:spawnToolSwitches.map(control=>control.getAttribute('aria-checked')==='true'),
@@ -17828,12 +17854,24 @@ function spawnDraftSelection(){
   };
 }
 function spawnDraftText(value,fallback=''){return typeof value==='string'?value:fallback;}
+function holdSpawnCodexDraftSelection(saved){
+  // A catalog fallback is not an explicit choice to leave the saved named account.
+  spawnPendingSelection=saved;spawnChooseAgain=true;selModel=null;selHarness=null;
+  renderProviderTabs(true);
+}
+function releaseSpawnCodexDraftSelection(){
+  if(spawnPendingSelection?.provider==='codex'&&spawnPendingSelection.codexAccount!=='')spawnPendingSelection=null;
+}
 function restoreSpawnSelection(){
   const saved=spawnPendingSelection;spawnPendingSelection=null;
   selFamily=saved.family;selProvider=saved.provider;selModel=saved.model;
   selEffort=saved.effort;selHarness=saved.harness;
   selUrlIndex=saved.urlIndex;selUrlKey=saved.urlKey;
-  renderProviderTabs();
+  const named=saved.provider==='codex'&&saved.codexAccount!=='';
+  if(saved.provider==='codex')setSpawnCodexDraftValue(saved.codexAccount);
+  if(named)spawnChooseAgain=false;
+  renderProviderTabs(named);
+  if(named&&selProvider!=='codex'){holdSpawnCodexDraftSelection(saved);return;}
   if(selProvider!==saved.provider||selHarness!==saved.harness)return;
   if([...spawnHelper.options].some(option=>option.value===saved.helper))spawnHelper.value=saved.helper;
   if(!spawnTools.hidden&&saved.tools){
@@ -17862,6 +17900,7 @@ function prepareSpawnForm(raw,task=''){
   const opt=value=>spawnDraftText(value,null);
   spawnPendingSelection=saved?{
     family:opt(saved.family),provider:opt(saved.provider),model:opt(saved.model),
+    ...(saved.provider==='codex'?{codexAccount:spawnCodexDraftValue(saved.codexAccount)}:{}),
     effort:opt(saved.effort),harness:opt(saved.harness),helper:opt(saved.helper),
     urlIndex:Number.isInteger(saved.urlIndex)&&saved.urlIndex>=0?saved.urlIndex:null,
     urlKey:/^[a-f0-9]{64}$/.test(saved.urlKey)?saved.urlKey:null,
@@ -17876,7 +17915,8 @@ function prepareSpawnForm(raw,task=''){
   }:null;
   spawnShownDraft=draft&&typeof draft==='object'&&!Array.isArray(draft)?raw:null;
   spawnForm.reset();
-  document.getElementById('spawnCodexAccount').value='';
+  // A restored draft has no proven account unless its Codex selection recorded one.
+  setSpawnCodexDraftValue(spawnShownDraft===null?'':saved?.provider==='codex'?saved.codexAccount:null);
   spawnTask.value=spawnDraftText(draft?.task,task).slice(0,spawnTask.maxLength);
   if(!spawnTask.value)spawnVoiceWarning.hidden=true;
   spawnRole.value=spawnDraftText(draft?.role).slice(0,spawnRole.maxLength);
@@ -18037,7 +18077,7 @@ function showToast(message,isError=false,ms=4200){
   toastEl.className='toast on'+(isError?' error':'');
   toastTimer=setTimeout(()=>{toastEl.className='toast';},ms);
 }
-document.getElementById('spawnCodexAccount').addEventListener('change',updateSpawnAvailability);
+document.getElementById('spawnCodexAccount').addEventListener('change',()=>{updateSpawnAvailability();saveSpawnDraft();});
 function spawnPayloadFromForm(){
   const dir=spawnDirPath;
   const legacyHarness={claude:'claude-code',codex:'codex',gemini:'gemini'}[selProvider];

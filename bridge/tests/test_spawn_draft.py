@@ -109,6 +109,151 @@ def test_new_agent_draft_survives_dismissal_and_reload(tour_browser):
     assert evaluate("!OrreryPrefs.synced(SPAWN_DRAFT_KEY)")
 
 
+NAMED_CATALOG = {**CATALOG, "codex_accounts": ["lab", "personal"]}
+NAMED_BOOTSTRAP = BOOTSTRAP.replace(json.dumps(CATALOG), json.dumps(NAMED_CATALOG))
+
+
+def reload_named_draft_fixture(client, evaluate, source):
+    token = json.dumps(f"named-draft-{time.monotonic_ns()}")
+    assert evaluate("window.__namedCodexDraftReloadToken!==" + token)
+    client.call("Page.addScriptToEvaluateOnNewDocument",
+                source=source + "\n;window.__namedCodexDraftReloadToken=" + token + ";")
+    client.call("Page.reload")
+    ready = ("window.__namedCodexDraftReloadToken===" + token
+             + "&&document.readyState==='complete'&&typeof openSpawnModal==='function'")
+    for _ in range(100):
+        try:
+            if evaluate(ready):
+                return
+        except RuntimeError as exc:
+            if not any(reason in str(exc).lower() for reason in (
+                    "execution context was destroyed", "cannot find context")):
+                raise
+        time.sleep(.05)
+    raise AssertionError("Named Codex draft cockpit did not reload")
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_named_codex_account_survives_draft_recovery_and_removal(tour_browser, failed):
+    client, evaluate = tour_browser
+    evaluate(NAMED_BOOTSTRAP)
+    evaluate(FILL)
+    before = evaluate("""(()=>{
+      const account=document.getElementById('spawnCodexAccount');
+      account.value='lab';account.dispatchEvent(new Event('change',{bubbles:true}));
+      return {payload:spawnPayloadFromForm(),saved:JSON.parse(readSpawnDraft()).selection.codexAccount};
+    })()""")
+    assert before["payload"]["codex_account"] == before["saved"] == "lab"
+    if failed:
+        failure = evaluate("""(async()=>{await submitSpawn(new Event('submit'));return toastEl.textContent;})()""")
+        assert "Fixture failure" in failure
+    else:
+        evaluate("closeSpawnModal()")
+    reload_named_draft_fixture(client, evaluate, NAMED_BOOTSTRAP)
+    assert evaluate(REOPEN) == before["payload"]
+    result = evaluate("""(async()=>{
+      const previous=window.fetch,posts=[];
+      window.fetch=(url,options)=>{
+        if(url!=='/telemetry/spawn')return previous(url,options);
+        posts.push(JSON.parse(options.body));return Promise.resolve(Response.json({ok:false,error:'Fixture refusal'}));
+      };
+      try{
+        const account=document.getElementById('spawnCodexAccount');
+        spawnCatalog.codex_accounts=['personal'];updateSpawnAvailability();
+        const held={value:account.value,visible:!account.hidden,disabled:spawnSubmit.disabled};
+        await submitSpawn(new Event('submit',{cancelable:true}));
+        account.value='';account.dispatchEvent(new Event('change',{bubbles:true}));
+        return {held,posts,task:spawnTask.value,defaultPayload:spawnPayloadFromForm(),
+          defaultDisabled:spawnSubmit.disabled,saved:JSON.parse(readSpawnDraft()).selection.codexAccount};
+      }finally{window.fetch=previous;}
+    })()""")
+    assert result["held"] == {"value": "lab", "visible": True, "disabled": True}
+    assert result["posts"] == [] and result["task"] == "Review the plan"
+    assert "codex_account" not in result["defaultPayload"] and result["saved"] == ""
+    assert not result["defaultDisabled"]
+
+
+@pytest.mark.parametrize("stored,expected,blocked", [
+    ("missing", "?", True), ("malformed", "?", True),
+    ("unregistered", "retired", True), ("default", "", False),
+])
+def test_old_or_unverified_codex_draft_requires_an_account_choice(tour_browser, stored, expected, blocked):
+    _, evaluate = tour_browser
+    evaluate(NAMED_BOOTSTRAP)
+    evaluate(FILL)
+    evaluate("""(stored=>{
+      const draft=JSON.parse(readSpawnDraft());
+      if(stored==='missing')delete draft.selection.codexAccount;
+      else draft.selection.codexAccount={malformed:'bad/path',unregistered:'retired',default:''}[stored];
+      closeSpawnModal();writeSpawnDraft(JSON.stringify(draft));
+    })(""" + json.dumps(stored) + ")")
+    evaluate(REOPEN)
+    result = evaluate("""(async blocked=>{
+      const previous=window.fetch,posts=[];
+      window.fetch=(url,options)=>{
+        if(url!=='/telemetry/spawn')return previous(url,options);
+        posts.push(JSON.parse(options.body));return Promise.resolve(Response.json({ok:false,error:'Fixture refusal'}));
+      };
+      try{
+        const account=document.getElementById('spawnCodexAccount');
+        if(!blocked)return {value:account.value,disabled:spawnSubmit.disabled,posts,defaultAccount:spawnPayloadFromForm().codex_account??null};
+        await submitSpawn(new Event('submit',{cancelable:true}));
+        return {value:account.value,disabled:spawnSubmit.disabled,posts,visible:!account.hidden,
+          malformedVisible:[...account.options].some(option=>option.text.includes('bad/path'))};
+      }finally{window.fetch=previous;}
+    })(""" + json.dumps(blocked) + ")")
+    assert result["value"] == expected and result["disabled"] is blocked and result["posts"] == []
+    if blocked:
+        assert result["visible"] and not result["malformedVisible"]
+    else:
+        assert result["defaultAccount"] is None
+
+
+@pytest.mark.parametrize("reloaded", [True, False])
+def test_named_codex_draft_does_not_follow_automatic_provider_fallback(tour_browser, reloaded):
+    client, evaluate = tour_browser
+    evaluate(NAMED_BOOTSTRAP)
+    evaluate(FILL)
+    evaluate("""(()=>{
+      const account=document.getElementById('spawnCodexAccount');
+      account.value='lab';account.dispatchEvent(new Event('change',{bubbles:true}));
+    })()""")
+    fallback = {**CATALOG, "providers": [CATALOG["providers"][0]]}
+    if reloaded:
+        evaluate("closeSpawnModal()")
+        reload_named_draft_fixture(client, evaluate, BOOTSTRAP.replace(json.dumps(CATALOG), json.dumps(fallback)))
+        evaluate(REOPEN)
+    else:
+        # Returning to this machine clears the catalog signature before refreshing.
+        evaluate("""(async fallback=>{
+          const previous=window.fetch;
+          window.fetch=(input,options)=>{
+            const url=new URL(typeof input==='string'?input:input.url,location.href);
+            if(url.pathname==='/telemetry/spawn-catalog')return Promise.resolve(Response.json(fallback));
+            return previous(input,options);
+          };
+          spawnCatalogSignature=null;await loadSpawnCatalog();
+        })(""" + json.dumps(fallback) + ")")
+    result = evaluate("""(async()=>{
+      const previous=window.fetch,posts=[];
+      window.fetch=(url,options)=>{
+        if(url!=='/telemetry/spawn')return previous(url,options);
+        posts.push(JSON.parse(options.body));return Promise.resolve(Response.json({ok:false,error:'Fixture refusal'}));
+      };
+      try{
+        const held={disabled:spawnSubmit.disabled,provider:spawnDraftSelection().provider,
+          account:spawnDraftSelection().codexAccount};
+        await submitSpawn(new Event('submit',{cancelable:true}));
+        modelChoices.querySelector('input[name="spawnModel"]').click();
+        return {held,posts,provider:spawnPayloadFromForm().provider,account:spawnPayloadFromForm().codex_account??null,
+          disabled:spawnSubmit.disabled};
+      }finally{window.fetch=previous;}
+    })()""")
+    assert result["held"] == {"disabled": True, "provider": "codex", "account": "lab"}
+    assert result["posts"] == []
+    assert result["provider"] == "claude" and result["account"] is None and not result["disabled"]
+
+
 def test_launch_shows_the_worktree_reason_from_the_server(tour_browser):
     _, evaluate = tour_browser
     evaluate(BOOTSTRAP)
