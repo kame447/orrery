@@ -41,3 +41,25 @@ def mask_terminal_text(text):
 
 def terminal_display(text):
     return mask_terminal_text(clean_terminal_text(text))
+
+
+def input_state_for_log(value):
+    if not isinstance(value, dict):
+        return None
+    state = {}
+    draft = value.get('draft')
+    if isinstance(draft, str) and draft in ('unavailable', 'empty', 'nonempty'):
+        state['draft'] = draft
+    editor = value.get('editor')
+    if 'editor' in value and (editor is None or isinstance(editor, str)
+                              and editor in ('claude', 'codex', 'dsh', 'hermes', 'agy')):
+        state['editor'] = editor
+    for key in ('waiting', 'selected', 'redrawing', 'pane_in_mode'):
+        if type(value.get(key)) is bool:
+            state[key] = value[key]
+    if 'bracketed' in value and (value['bracketed'] is None or type(value['bracketed']) is bool):
+        state['bracketed'] = value['bracketed']
+    for key in ('cursor_row', 'cursor_column', 'screen_rows'):
+        if type(value.get(key)) is int and value[key] >= 0:
+            state[key] = value[key]
+    return state or None
