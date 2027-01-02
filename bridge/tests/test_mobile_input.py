@@ -1807,7 +1807,8 @@ def test_manual_send_after_mcp_hold_uses_fresh_intent_once(tmp_path):
 
 @pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
                                  'missing-footer', 'new-reader-redraw', 'empty-redraw',
-                                 'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'])
+                                 'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw',
+                                 'ready-redraw', 'expired-ready-redraw'])
 def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
     """Synthetic per-pane capture; no real terminal input or approval."""
     import mobile_input as mobile
@@ -1867,7 +1868,8 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
 
         approval.inspect = inspect
         coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
-                                              clock=(lambda: now[0]) if case in ('expired-reader-redraw', 'omitted-reader-redraw') else time.monotonic,
+                                              clock=(lambda: now[0]) if case in ('expired-reader-redraw', 'omitted-reader-redraw',
+                                                  'ready-redraw', 'expired-ready-redraw') else time.monotonic,
                                               approval_for=lambda _: approval)
         try:
             scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
@@ -1901,6 +1903,66 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
                 assert initial['approval']['state'] == 'terminal'
                 assert 'token' not in initial['approval']
                 await blocked(query, initial)
+            if case in ('ready-redraw', 'expired-ready-redraw'):
+                screens['%3'] = MCP
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = next(item for item in card['choices'] if item['label'] == 'Cancel')
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                    await coordinator.request('prepare', prepare(query, ready))
+                intent = await coordinator.request('prepare', review)
+                assert intent['state'] == 'prepared' and not routes
+                issued = set(approval.tokens)
+                if case == 'expired-ready-redraw':
+                    now[0] += 31
+                    query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
+                screens['%3'] = ''
+                ambiguous = await coordinator.request('preview', query)
+                assert ambiguous['approval']['state'] == 'terminal'
+                assert 'token' not in ambiguous['approval'] and 'choices' not in ambiguous['approval']
+                before = set(coordinator.intents)
+                for request in (prepare(query, ambiguous), dict(prepare(query, ambiguous),
+                                text=option['label'], question=review['question'])):
+                    with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                        await coordinator.request('prepare', request)
+                assert set(coordinator.intents) == before and set(approval.tokens) <= issued and not routes
+                rejected = await coordinator.request('commit', dict(scope, intent=intent['intent'],
+                                                                     confirmation=intent['confirmation']))
+                assert rejected['state'] == ('expired' if case == 'expired-ready-redraw' else 'refused')
+                assert not routes
+
+                # A different pane remains usable, while a newly reviewed
+                # complete card still follows the exact manual choice path.
+                await normal(await query_for(scope, 'pane 1'))
+                screens['%3'] = MCP
+                ready = await coordinator.request('preview', query)
+                card = ready['approval']
+                assert card['state'] == 'ready' and card['token']
+                option = next(item for item in card['choices'] if item['label'] == 'Cancel')
+                review = dict(prepare(query, ready), text=option['label'],
+                              question=dict(token=card['token'], choice=option['id']))
+                intent = await coordinator.request('prepare', review)
+                keys = []
+
+                async def fixture_keys(pane, batch, **kwargs):
+                    assert pane == '%3' and kwargs['authorize']()
+                    keys.append(batch)
+
+                bridge.approval_keys_locked = fixture_keys
+                approval._log = lambda *args, **kwargs: False
+                commit = dict(scope, reader_epoch=query['reader_epoch'], intent=intent['intent'],
+                              confirmation=intent['confirmation'])
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert (await coordinator.request('commit', commit))['state'] == 'accepted'
+                assert keys == [['Down', 'Down', 'Down', 'Enter']] and not routes
+                bridge.approval_keys_locked = wrong_route
+                screens['%3'] = '› '
+                await normal(query)
+                assert not coordinator._mcp_holds and not routes
+                return
             if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
                         'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):
                 if case in ('new-reader-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):

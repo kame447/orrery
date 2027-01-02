@@ -902,7 +902,12 @@ class InputCoordinator:
                         if sized:fields_['alternate']=bool(alternate)
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
-                        terminal_mcp=False
+                        terminal_mcp=release_mcp=False
+                        # A ready card may authorize its own answer, but it is
+                        # not evidence that the underlying review has ended.
+                        hold=self._mcp_holds.get(preview_key)
+                        if self.approval_for and hold is not None and hold() is row['bridge']:
+                            row['terminal_mcp']=True
                         screen = ('\n'.join(result.lines[-min(96,proof['height']):])[-65536:]
                                   if self.approval_for else '')
                         mcp_cue = self.approval_for and codex_mcp_review_candidate(screen)
@@ -921,9 +926,14 @@ class InputCoordinator:
                                 self._hold_mcp_input(row)
                             # Missing focus/footer during a redraw can yield a
                             # generic terminal review. It is still unresolved.
-                            if row.get('terminal_mcp') and _mcp_review_pending(question, screen, mcp_cue):
-                                question=dict(state='terminal',kind='mcp',harness='codex',
-                                    title='Codex MCP approval',body='',message='Check the current request in the terminal.')
+                            if row.get('terminal_mcp'):
+                                if _mcp_review_pending(question, screen, mcp_cue):
+                                    question=dict(state='terminal',kind='mcp',harness='codex',
+                                        title='Codex MCP approval',body='',message='Check the current request in the terminal.')
+                                elif question.get('state')=='none' and not question.get('kind'):
+                                    # The pending check also required a visible
+                                    # Codex editor, not just a missing menu cue.
+                                    release_mcp=True
                             if (question.get('state') in ('terminal','unavailable') and not question.get('kind')
                                     and shown and shown['kind']=='question' and not shown.get('half')):
                                 question=dict(shown,half=True)  # Half drawn: keep it once. Sending reads the live screen.
@@ -950,9 +960,10 @@ class InputCoordinator:
                             value['truncated']=True
                         value['text']=text
                         encode_json(value)
-                        # Release the pane hold only on a completed, current live preview.
-                        if row.get('terminal_mcp') and not terminal_mcp and preview_current():
-                            self._mcp_holds.pop((id(row['bridge']),row['incarnation'],row['pane_id']),None)
+                        # A ready card leaves the pane hold in place across
+                        # reader expiry and redraw. Only a verified editor ends it.
+                        if release_mcp and preview_current():
+                            self._mcp_holds.pop(preview_key,None)
                         row['terminal_mcp']=terminal_mcp
                         row['live_preview']=True
                         row['proof']=proof;row['expires']=self.clock()+30
