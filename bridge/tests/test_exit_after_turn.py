@@ -321,13 +321,17 @@ def test_another_computers_agent_is_asked_the_same_way(roster):
         if(!String(url).includes('/view/terminal/session'))return other(url,options);
         const body=JSON.parse(options.body);sent.push(body);
         const [status,reply]=peerAnswers[body.action];
-        return new Response(JSON.stringify(reply),{status});
+        return new Response(JSON.stringify({epoch:body.epoch,...reply}),{status});
       };
-      window.far={name:'FarFixture',running:true,act_state:'work'};
+      window.far={name:'FarFixture',running:true,act_state:'work',isLocal:false,synthetic:false,
+        presence_observed:true,directory_stale:false,peer_id:'machine-b',mail_instance_id:'a'.repeat(32),
+        mail_agent_id:1,session_action_revision:'a'.repeat(64),created:12};
       window.farRow=document.createElement('div');
       farRow.innerHTML='<div class="cbody"><span class="roster-runtime"><span class="roster-model">Model</span></span></div>';
       window.farLine=()=>{paintPeerExitNote(farRow,far);return [...farRow.querySelectorAll('.roster-runtime')].filter(e=>!e.hidden).map(e=>e.textContent).join('|')};
-      window.farExit=()=>exitPeerAgent(far).then(tab=>tab.booked?'booked':'closed',error=>error.message);
+      peerRosterAgent=key=>key===remoteTabKeyOf(far)?far:undefined;
+      window.farExit=()=>exitPeerAgent(far,{key:remoteTabKeyOf(far),original:{...far},...peerExitConfirmation(far)})
+        .then(tab=>tab.booked?'booked':'closed',error=>error.message);
     """)
     view = lambda after=None: {"ok": True, "can_exit": True, "ticket": "t", **({"exit_after_turn": after} if after else {})}
     answers = lambda v, reply, status=200: js("peerAnswers=" + json.dumps({"view": [200, v], "exit": [status, reply]}))
@@ -346,7 +350,12 @@ def test_another_computers_agent_is_asked_the_same_way(roster):
     # The second press stops it, and only after the row said so.
     answers(view("working"), booked | {"stop_now": "working"})
     assert js("farExit()") == "booked" and order() == {"after_turn": True} and js("farLine()") == AGAIN
-    answers(view("available"), booked | {"stop_now": "working"})  # Started again meanwhile: a first press.
+    answers(view("available"), booked | {"stop_now": "working"})  # Started again meanwhile.
+    before = js('sent.length')
+    assert js('farExit()') == 'Exit not sent: The stop-now confirmation changed. Choose Exit again.'
+    assert js(f'sent.slice({before}).map(body=>body.action)') == ['view']
+    assert js('farLine()') == 'Model'
+    # An ordinary Exit requires a new explicit confirmation; never downgrade.
     assert js("farExit()") == "booked" and order() == {"after_turn": True}
     js("far.act_state='ask'")
     assert js("farLine()") == DECLINE
@@ -372,13 +381,16 @@ def test_bulk_exit_counts_only_declines_confirmed_by_the_other_computer(roster, 
     js, wait, _ = roster
     js("""
       window.orders=[];
-      const far={name:'FarFixture',isLocal:false,machine_slug:'peer-fixture',running:true,act_state:'ask'};
+      const far={name:'FarFixture',isLocal:false,machine_slug:'peer-fixture',running:true,act_state:'ask',
+        synthetic:false,presence_observed:true,directory_stale:false,peer_id:'peer-fixture',
+        mail_instance_id:'a'.repeat(32),mail_agent_id:1,session_action_revision:'a'.repeat(64),created:12};
       acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
+      peerRosterAgent=key=>key===remoteTabKeyOf(far)?far:undefined;
       postPeerSession=async(machine,body)=>{
         orders.push(body);
-        if(body.action==='view')return {can_exit:true,ticket:'t',exit_after_turn:'available'};
-        if(!body.stop_now)throw Object.assign(new Error('It asks'),{status:200,stopNow:'waiting'});
-        return {ok:true,result:'exited',stopped:true,...%s};
+        if(body.action==='view')return {can_exit:true,ticket:'t',epoch:body.epoch,exit_after_turn:'available'};
+        if(!body.stop_now)throw Object.assign(new Error('It asks'),{status:200,stopNow:'waiting',epoch:body.epoch});
+        return {ok:true,result:'exited',stopped:true,epoch:body.epoch,...%s};
       };
       window.confirmExit=()=>{
         setRosterSelectMode(true);
@@ -412,14 +424,18 @@ def test_the_confirm_button_counts_what_it_stops_now(roster):
       acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
       remoteTabForParty=agent=>({key:remoteTabKeyOf(agent),machine:'machine-b',name:agent.name});
       remoteTabKeyOf=agent=>agent.name+'@machine-b';
+      peerRosterAgent=key=>bulkSelectedPeers.get(key);
       postPeerSession=async(machine,body)=>{
-        if(body.action==='view')return {can_exit:true,ticket:'t',exit_after_turn:'working'};
-        peerSent.push(body);return {ok:true,result:'exited',stopped:true};
+        if(body.action==='view')return {can_exit:true,ticket:'t',epoch:body.epoch,exit_after_turn:'working'};
+        peerSent.push(body);return {ok:true,result:'exited',stopped:true,epoch:body.epoch};
       };
       window.pick=(names,peers)=>{
         setRosterSelectMode(true);
         for(const name of names)bulkSelectedAgents.add(name);
-        for(const name of peers)bulkSelectedPeers.set(name,{name,isLocal:false,running:true,act_state:'work'});
+        for(const name of peers)bulkSelectedPeers.set(name,{name,isLocal:false,running:true,act_state:'work',
+          synthetic:false,presence_observed:true,directory_stale:false,peer_id:'machine-b',
+          mail_instance_id:'a'.repeat(32),mail_agent_id:name==='FarFixture'?1:2,
+          session_action_revision:'a'.repeat(64),created:12});
         updateRosterBulkUI();rosterBulkExit.click();return rosterBulkExitLabel.textContent;
       };
     """)
@@ -430,7 +446,9 @@ def test_the_confirm_button_counts_what_it_stops_now(roster):
     js("setRosterSelectMode(false)")
     # A turn, a request that waits for an answer, and another computer's agent.
     show(js, state, copper | held, indigo | held | {"act_state": "ask"})
-    js("peerExits.set('FarFixture@machine-b',{booked:true,seen:'working',at:Date.now()})")
+    js("peerExits.set('FarFixture@machine-b',Object.freeze({booked:true,seen:'working',at:Date.now(),"
+       "epoch:'e'.repeat(32),serial:++peerExitOfferSerial,"
+       "identity:JSON.stringify(['FarFixture','machine-b','a'.repeat(32),1,'a'.repeat(64),12])}))")
     label = js("""(()=>{
       const label=pick(['CopperFixture','IndigoFixture'],['FarFixture','OtherFixture']);
       rosterBulkExit.click();return label;
@@ -452,6 +470,7 @@ def test_a_bulk_exit_stops_only_what_the_person_confirmed(roster):
       acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
       remoteTabForParty=agent=>({key:remoteTabKeyOf(agent),machine:'machine-b',name:agent.name});
       remoteTabKeyOf=agent=>agent.name+'@machine-b';
+      peerRosterAgent=key=>bulkSelectedPeers.get(key);
       // Telemetry declines an approval only for an Exit that names it.
       window.answer=(body,state)=>state!=='waiting'||body.stop_now==='waiting'?
         {ok:true,actions:['exit-sent'],result:'exited',stopped:true,interrupted:body.stop_now}:
@@ -460,26 +479,30 @@ def test_a_bulk_exit_stops_only_what_the_person_confirmed(roster):
         const far=String(url).includes('/view/terminal/session');
         if(url!=='/api/exit'&&!far)return sendOther(url,options);
         const body=JSON.parse(options.body);
-        if(body.action==='view')return new Response(JSON.stringify({ok:true,can_exit:true,ticket:'t',exit_after_turn:'waiting'}));
+        if(body.action==='view')return new Response(JSON.stringify({ok:true,can_exit:true,ticket:'t',epoch:body.epoch,exit_after_turn:'waiting'}));
         (far?peerSent:sent).push(body);
         if(!far&&sent.length<4)await new Promise(go=>first.push(go));
         const reply=answer(body,far||sent.length===4?'waiting':'working');
-        return new Response(JSON.stringify(reply),{status:far||reply.ok?200:409});
+        return new Response(JSON.stringify(far?{epoch:body.epoch,...reply}:reply),{status:far||reply.ok?200:409});
       };
       window.pick=()=>{
         setRosterSelectMode(true);
         for(const name of ['CopperFixture','IndigoFixture','OpalFixture','JadeFixture'])bulkSelectedAgents.add(name);
-        bulkSelectedPeers.set('far',{name:'FarFixture',isLocal:false,running:true,act_state:'work'});
+        bulkSelectedPeers.set('far',{name:'FarFixture',isLocal:false,running:true,act_state:'work',
+          synthetic:false,presence_observed:true,directory_stale:false,peer_id:'machine-b',
+          mail_instance_id:'a'.repeat(32),mail_agent_id:1,session_action_revision:'a'.repeat(64),created:12});
         updateRosterBulkUI();rosterBulkExit.click();const label=rosterBulkExitLabel.textContent;rosterBulkExit.click();return label;
       };
     """)
     show(js, state, *rows)
-    js("peerExits.set('FarFixture@machine-b',{booked:true,seen:'working',at:Date.now()})")
+    js("peerExits.set('FarFixture@machine-b',Object.freeze({booked:true,seen:'working',at:Date.now(),"
+       "epoch:'e'.repeat(32),serial:++peerExitOfferSerial,"
+       "identity:JSON.stringify(['FarFixture','machine-b','a'.repeat(32),1,'a'.repeat(64),12])}))")
     assert js("pick()") == "Confirm Exit 5 · 5 stop now"
     wait("sent.length===3")
     show(js, state, *asks)
     assert js("currentAgentNamed('JadeFixture').act_state") == "ask"
-    js("bulkSelectedPeers.set('far',{name:'FarFixture',isLocal:false,running:true,act_state:'ask'});first.forEach(go=>go())")
+    js("bulkSelectedPeers.set('far',{...bulkSelectedPeers.get('far'),act_state:'ask'});first.forEach(go=>go())")
     wait("sent.length===4&&peerSent.length===1&&!bulkActionBusy")
     assert js("[sent[3].session,sent[3].stop_now,peerSent[0].stop_now]") == ["JadeFixture", "working", "working"]
     # Nobody confirmed that an approval is declined, so the page asks again.

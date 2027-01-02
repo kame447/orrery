@@ -9879,8 +9879,8 @@ function bulkSessionKey(a){
 }
 function bulkTargetKey(locals,peers){
   return JSON.stringify([locals.map(bulkSessionKey),peers.map(([key,a])=>{
-    const raw=a.raw||a;
-    return [key,raw.name,raw.created,raw.session_action_revision,raw.mail_instance_id,raw.mail_agent_id,peerExitStop(a)];
+    const raw=a.raw||a,{stop,offer}=peerExitConfirmation(a);
+    return [key,raw.name,raw.created,raw.session_action_revision,raw.mail_instance_id,raw.mail_agent_id,stop,offer?.serial];
   })]);
 }
 function confirmBulkAction(action,targets){
@@ -10109,12 +10109,53 @@ function exitNote(agent,offer=exitOffer(agent)){
 const exitSeen=text=>text.startsWith(EXIT_WAITING)?'waiting':text.includes('Exit again')?'working':'';
 // The other computer's rows do not carry the request, so this page remembers its own answers.
 const peerExits=new Map();
+let peerExitOfferSerial=0;
+const validPeerExitEpoch=epoch=>typeof epoch==='string'&&/^[a-f0-9]{32}$/.test(epoch);
+function peerExitOfferIdentity(agent){
+  const raw=agent?.raw||agent;
+  const id=peerAgentId(raw?.mail_agent_id),revision=raw?.session_action_revision;
+  if(!raw||raw.isLocal!==false||raw.synthetic!==false||raw.running!==true||raw.presence_observed!==true||raw.directory_stale!==false||
+      !validMailInstanceId(raw.mail_instance_id)||!id||typeof revision!=='string'||!/^[0-9a-f]{64}$/.test(revision)||
+      typeof raw.name!=='string'||!raw.name||typeof raw.peer_id!=='string'||!raw.peer_id)return null;
+  return JSON.stringify([raw.name,raw.peer_id,raw.mail_instance_id,id,revision,raw.created??null]);
+}
+function rememberPeerExitOffer(key,original,current,epoch,booked,seen){
+  const identity=peerExitOfferIdentity(original);
+  if(!identity||identity!==peerExitOfferIdentity(current)||!validPeerExitEpoch(epoch)){peerExits.delete(key);return false;}
+  peerExits.set(key,Object.freeze({identity,epoch,serial:++peerExitOfferSerial,booked,seen,at:Date.now()}));
+  return true;
+}
+function currentPeerExitOffer(key,agent){
+  const offer=peerExits.get(key),raw=agent?.raw||agent,asks=raw?.act_state==='ask'||raw?.act_state==='question';
+  if(!offer)return null;
+  const identity=peerExitOfferIdentity(raw),age=Date.now()-offer.at;
+  // This page's offer is only a hint for the observed launch and adapter.
+  // Discard an unbound hint without inferring that the peer's agent ended.
+  if(!identity||identity!==offer.identity||!validPeerExitEpoch(offer.epoch)||!Number.isFinite(age)||age<0||
+      age>1800000||!offer.booked&&!asks&&age>10000){peerExits.delete(key);return null;}
+  return offer;
+}
 function peerExitNote(key,agent){
-  const offer=peerExits.get(key),asks=agent?.act_state==='ask'||agent?.act_state==='question';
-  if(!offer)return '';
-  const age=Date.now()-offer.at;
-  if(agent&&agent.running===false||age>1800000||!offer.booked&&!asks&&age>10000){peerExits.delete(key);return '';}
-  return exitNote({running:Boolean(agent),act_state:agent?.act_state},offer);
+  const raw=agent?.raw||agent,offer=currentPeerExitOffer(key,raw);
+  return offer?exitNote({running:true,act_state:raw.act_state},offer):'';
+}
+function peerExitConfirmation(agent){
+  const key=remoteTabKeyOf(agent),stop=exitSeen(peerExitNote(key,agent));
+  return {stop,offer:stop?peerExits.get(key):null};
+}
+function requirePeerExitOffer(key,original,current,confirmed,epoch){
+  const offer=confirmed?.offer;
+  // A new ticket is necessary but not sufficient for the earlier stop-now
+  // confirmation. Never turn a lost confirmation into an ordinary Exit.
+  if(!offer||peerExits.get(key)!==offer||!isBulkPeerExitEligible(current)||
+      currentPeerExitOffer(key,current)!==offer||peerExitOfferIdentity(original)!==offer.identity||
+      !peerExitStopValues.includes(confirmed.stop)||epoch!==offer.epoch){
+    throw changedPeerExitOffer(key,offer);
+  }
+}
+function changedPeerExitOffer(key,offer){
+  if(peerExits.get(key)===offer)peerExits.delete(key);
+  return new Error('Exit not sent: The stop-now confirmation changed. Choose Exit again.');
 }
 function paintPeerExitNote(row,agent){
   const text=agent&&peerExits.size?peerExitNote(remoteTabKeyOf(agent),agent.raw||agent):'',runtime=row.querySelector('.roster-runtime:not(.peer-exit-note)');
@@ -10302,7 +10343,7 @@ function postPeerSession(machine,body){
     if(!response.ok||payload?.ok===false){
       const error=new Error(payload?.error||`HTTP ${response.status}`);
       error.status=response.status;error.code=payload?.error;error.seen=payload?.count_only===true&&payload.seen;error.stopNow=payload?.stop_now;
-      error.sessionFailure=payload?.session_failure;error.interrupted=payload?.interrupted;
+      error.sessionFailure=payload?.session_failure;error.interrupted=payload?.interrupted;error.epoch=payload?.epoch;
       throw error;
     }
     return payload;
@@ -10353,23 +10394,37 @@ function peerExitFailure(error,stage){
 /* Exiting a peer uses the same scoped, one-use session ticket as the phone:
    view first (can_exit), then exit with that ticket. The relay never receives
    a bare kill; the peer decides whether the session may be exited at all. */
-const peerExitStop=agent=>exitSeen(peerExitNote(remoteTabKeyOf(agent),agent.raw||agent));
+const peerExitStop=agent=>peerExitConfirmation(agent).stop;
 function checkBulkPeer(agent,confirmed){
   if(!confirmed)return;
   // Select can be rebuilt while we wait. Look up a roster peer by its original party key.
   const current=agent.party_key||agent.partyKey?peerRosterAgent(confirmed.key):agent;
-  if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current))
+  if(!isBulkPeerExitEligible(current)||!sameBulkExitTarget(confirmed.original,current.raw||current)){
+    // A known selection refusal invalidates only the offer this click captured.
+    // Do not revive it if a later roster again shows the previous launch.
+    if(confirmed.offer){
+      const key=remoteTabKeyOf(agent);
+      if(peerExits.get(key)===confirmed.offer)peerExits.delete(key);
+    }
     throw new Error(BULK_EXIT_TARGET_CHANGED);
+  }
 }
 async function exitPeerAgent(agent,confirmed){
   checkBulkPeer(agent,confirmed);
+  const original=confirmed?.original||{...(agent.raw||agent)};
+  const latest=()=>confirmed?peerRosterAgent(confirmed.key):agent;
   const tab=remoteTabForParty(agent);
   if(!tab.key||!tab.machine)throw new Error('The remote machine is unknown');
   const exitDiagnostic={};
   const session=await acquireRemoteTerminalSession(tab,false,undefined,{exitDiagnostic}).catch(error=>{throw peerExitCheckFailure(error)||peerExitFailure(null,'view');});
   if(session.mode!=='mobile_input'||typeof session.epoch!=='string')
     throw peerExitCheckFailure(null,exitDiagnostic)||new Error('This peer does not expose session controls');
-  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name}).catch(error=>{throw peerExitCheckFailure(error)||peerExitFailure(error,'view');});
+  const seen=confirmed?.stop||'';
+  if(seen)requirePeerExitOffer(tab.key,original,latest(),confirmed,session.epoch);
+  // Older ordinary Exit is unchanged. A confirmed stop also binds the exact
+  // observed Mail recipient; do not retry a refused identity as a name lookup.
+  const viewIdentity=seen?{mail_instance_id:original.mail_instance_id,mail_agent_id:peerAgentId(original.mail_agent_id)}:{};
+  const view=await postPeerSession(tab.machine,{epoch:session.epoch,action:'view',name:tab.name,...viewIdentity}).catch(error=>{throw peerExitCheckFailure(error)||peerExitFailure(error,'view');});
   if(!view||typeof view!=='object'||Array.isArray(view)||typeof view.can_exit!=='boolean'||
       !validPeerExitFlag(view.exit_after_turn,peerExitAfterTurnValues)||
       (view.can_exit&&(typeof view.ticket!=='string'||!view.ticket)))throw invalidPeerExitReply('view');
@@ -10377,22 +10432,27 @@ async function exitPeerAgent(agent,confirmed){
     throw new Error(view.error||'Exit is unavailable for this agent');
   checkBulkPeer(agent,confirmed);
   // An older computer says nothing about the end of the turn, and is asked as before.
-  const after=view.exit_after_turn,seen=after&&(confirmed?.stop??peerExitStop(agent));
+  const after=view.exit_after_turn;
+  const epoch=validPeerExitEpoch(session.epoch)&&view.epoch===session.epoch?session.epoch:null;
+  if(seen){
+    requirePeerExitOffer(tab.key,original,latest(),confirmed,epoch);
+    if(!after||seen==='working'&&after==='available')throw changedPeerExitOffer(tab.key,confirmed.offer);
+  }
   const result=await postPeerSession(tab.machine,{epoch:session.epoch,action:'exit',ticket:view.ticket,
-    ...(after?{after_turn:true}:{}),...(seen&&(seen==='waiting'||after!=='available')?{stop_now:seen}:{})}).catch(error=>{
-      if(error.status===200&&!after&&(error.stopNow!==undefined||error.interrupted!==undefined))throw invalidPeerExitReply('exit');
+    ...(after?{after_turn:true}:{}),...(seen?{stop_now:seen}:{})}).catch(error=>{
+      if(error.status===200&&(seen&&error.epoch!==session.epoch||!after&&(error.stopNow!==undefined||error.interrupted!==undefined)))throw invalidPeerExitReply('exit');
       if(error.status!==200||!validPeerExitFlags(error.stopNow,error.interrupted)||!error.stopNow)throw peerExitFailure(error,'exit');
-      peerExits.set(tab.key,{booked:after!=='available',seen:error.stopNow,at:Date.now()});
-      throw new Error(EXIT_WAITING+'. Exit again to decline it and close');
+      const remembered=rememberPeerExitOffer(tab.key,original,latest(),error.epoch===epoch?epoch:null,after!=='available',error.stopNow);
+      throw new Error(EXIT_WAITING+(remembered?'. Exit again to decline it and close':'. Answer it, then try Exit again'));
     });
   const booked=result?.ok===true&&result.result==='booked'&&result.stopped===false;
   const exited=result?.ok===true&&result.result==='exited'&&result.stopped===true;
   // A legacy view did not offer after-turn controls; its reply cannot establish them.
-  if((!booked&&!exited)||!validPeerExitFlags(result.stop_now,result.interrupted)||
+  if((!booked&&!exited)||seen&&result.epoch!==session.epoch||!validPeerExitFlags(result.stop_now,result.interrupted)||
       (!after&&(booked||result.stop_now!==undefined||result.interrupted!==undefined)))throw invalidPeerExitReply('exit');
   peerExits.delete(tab.key);
   if(booked){
-    peerExits.set(tab.key,{booked:true,seen:result.stop_now||'',at:Date.now()});
+    rememberPeerExitOffer(tab.key,original,latest(),result.epoch===epoch?epoch:null,true,result.stop_now||'');
     return {...tab,booked:true,interrupted:result.interrupted};
   }
   return {...tab,interrupted:result.interrupted};
@@ -10429,7 +10489,7 @@ async function runBulkExit(){
   const exits=locals.map(agent=>({label:agent.name,original:{...agent},stop:exitStopNow(agent,true)}));
   const remoteExits=remote.map(([key,peer])=>{
     const raw=peer.raw||peer;
-    return {key,peer,original:{...raw},stop:peerExitStop(peer),label:raw.name+'@'+(raw.machine_slug||raw.machine_name||'remote')};
+    return {key,peer,original:{...raw},...peerExitConfirmation(peer),label:raw.name+'@'+(raw.machine_slug||raw.machine_name||'remote')};
   });
   clearBulkActionArm();bulkActionBusy='exit';updateRosterBulkUI();
   let release;

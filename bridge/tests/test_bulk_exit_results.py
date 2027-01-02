@@ -174,10 +174,13 @@ def test_bulk_exit_reports_unsent_and_unconfirmed_without_repeating_peer_request
         'node-check-denied':[403,{error:'input_request_denied'}],
         'node-mail-only':[403,{error:'mail_only',reason:'synthetic-private-marker'}],
       };
-      window.targetReservationKey=remoteTabKeyOf(peers.find(p=>p.machine_slug==='node-targets'));
-      window.targetReservation={booked:true,seen:'working',at:Date.now()};
+      const heldTarget=peers.find(p=>p.machine_slug==='node-targets');
+      Object.assign(heldTarget,{peer_id:'node-targets',synthetic:false,presence_observed:true,directory_stale:false,
+        mail_instance_id:'a'.repeat(32),mail_agent_id:2,session_action_revision:'a'.repeat(64),created:12});
+      window.targetReservationKey=remoteTabKeyOf(heldTarget);
+      rememberPeerExitOffer(targetReservationKey,heldTarget,heldTarget,'e'.repeat(32),true,'working');
+      window.targetReservation=peerExits.get(targetReservationKey);
       window.targetReservationBefore=JSON.stringify(targetReservation);
-      peerExits.set(targetReservationKey,targetReservation);
       const originalAcquire=acquireRemoteTerminalSession;
       acquireRemoteTerminalSession=async(tab,...args)=>(['node-preflight','node-targets'].includes(tab.machine)
         ||Object.prototype.hasOwnProperty.call(capabilityCases,tab.machine))
@@ -312,10 +315,11 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
     js("""
       window.peers=['CopperFixture','IndigoFixture','OpalFixture'].map((name,i)=>({
         name,isLocal:false,running:true,machine_slug:'node-a',party_key:'v1:node-a:'+i,created:12,
-        session_action_revision:'a'.repeat(64),act_state:'work'}));
+        peer_id:'node-a',synthetic:false,presence_observed:true,directory_stale:false,
+        mail_instance_id:'a'.repeat(32),mail_agent_id:i+1,session_action_revision:'a'.repeat(64),act_state:'work'}));
       peerRosterAgent=key=>peers.find(p=>p.party_key===key);
       for(const p of peers)bulkSelectedPeers.set(p.party_key,p);
-      peerExits.set(remoteTabKeyOf(peers[1]),{booked:true,seen:'working',at:Date.now()});
+      rememberPeerExitOffer(remoteTabKeyOf(peers[1]),peers[1],peers[1],'e'.repeat(32),true,'working');
       beginBackendOperation=()=>new Promise(done=>{window.proceed=()=>done(()=>{});});
       window.orders=[];
       acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:'e'.repeat(32)});
@@ -323,10 +327,10 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
         orders.push(body);
         if(body.action==='view'){
           if(body.name==='OpalFixture')peers[2].created++;
-          return {can_exit:true,ticket:'t',exit_after_turn:'waiting'};
+          return {can_exit:true,ticket:'t',epoch:body.epoch,exit_after_turn:'waiting'};
         }
-        if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{status:200,stopNow:'waiting'});
-        return {ok:true,result:'exited',stopped:true,interrupted:'waiting'};
+        if(body.stop_now!=='waiting')throw Object.assign(Error('It asks'),{status:200,stopNow:'waiting',epoch:body.epoch});
+        return {ok:true,result:'exited',stopped:true,interrupted:'waiting',epoch:body.epoch};
       };
       updateRosterBulkUI();rosterBulkExit.click();
     """)
@@ -347,9 +351,95 @@ def test_bulk_exit_keeps_the_confirmed_peer_and_stop_while_waiting(roster):
     wait("!bulkActionBusy")
     assert js("orders.map(o=>[o.action,o.name,o.stop_now])") == [
         ['view', 'IndigoFixture', None], ['exit', None, 'working'], ['view', 'OpalFixture', None]]
+    assert js("[orders[0].mail_instance_id,orders[0].mail_agent_id]") == ['a'*32, 2]
     changed = 'The selected session changed. Choose it again.'
     assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
         changed, 'Waiting for your answer. Exit again to decline it and close', changed]
+
+    # Indigo now has a real new launch with the same party and name. The old
+    # waiting offer must not become this session's stop-now confirmation.
+    js("""bulkExitResults.close();peers[1]={...peers[1],created:13,session_action_revision:'c'.repeat(64)};
+          setRosterSelectMode(true);bulkSelectedPeers.set(peers[1].party_key,peers[1]);
+          updateRosterBulkUI();rosterBulkExit.click()""")
+    assert js("rosterBulkExitLabel.textContent") == 'Confirm Exit (1)'
+    assert js("!peerExits.has(remoteTabKeyOf(peers[1]))")
+    assert js("orders.length") == 3
+    js("rosterBulkExit.click();proceed()")
+    wait("bulkExitResults.open&&!bulkActionBusy")
+    assert js("orders.slice(3).map(o=>[o.action,o.name,o.stop_now])") == [
+        ['view', 'IndigoFixture', None], ['exit', None, None]]
+    assert js("!Object.hasOwn(orders[3],'mail_instance_id')&&!Object.hasOwn(orders[3],'mail_agent_id')")
+    assert js("peerExitStop(peers[1])") == 'waiting'  # New explicit refusal, not the old offer.
+    assert js("[...bulkExitResultsList.querySelectorAll('p')].map(e=>e.textContent)") == [
+        'Waiting for your answer. Exit again to decline it and close']
+
+    # The stop-now confirmation is the exact offer, not just the displayed
+    # words. A fresh view may lose the old proof even if the name still matches.
+    js("""window.prepareV4=()=>{
+        bulkExitResults.close();setRosterSelectMode(true);
+        peers[1]={...peers[1],act_state:'work',presence_observed:true};
+        window.oldOfferKey=remoteTabKeyOf(peers[1]);window.oldOfferRow={...peers[1]};
+        rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],'e'.repeat(32),true,'working');
+        window.oldOffer=peerExits.get(oldOfferKey);window.newOffer=null;
+        bulkSelectedPeers.set(peers[1].party_key,peers[1]);
+        updateRosterBulkUI();rosterBulkExit.click();
+      };
+      acquireRemoteTerminalSession=async()=>({mode:'mobile_input',epoch:(v4Case==='old_epoch'?'f':'e').repeat(32)});
+      postPeerSession=async(machine,body)=>{
+        orders.push(body);
+        if(body.action==='view'){
+          if(v4Case==='presence')peers[1]={...peers[1],presence_observed:false};
+          if(v4Case==='deleted')peerExits.delete(oldOfferKey);
+          if(v4Case==='revision'||v4Case==='revision_replacement')
+            peers[1]={...peers[1],created:peers[1].created+1,session_action_revision:'d'.repeat(64)};
+          if(v4Case==='replacement'||v4Case==='revision_replacement'){
+            rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],body.epoch,true,'working');
+            newOffer=peerExits.get(oldOfferKey);
+          }
+          return {can_exit:true,ticket:'t',epoch:v4Case==='view_epoch'?'f'.repeat(32):body.epoch,
+            ...(v4Case==='legacy'?{}:{exit_after_turn:v4Case==='available'?'available':'working'})};
+        }
+        return {ok:true,result:'exited',stopped:true,epoch:body.epoch,interrupted:'working'};
+      };window.v4Case='';""")
+    for case in ('old_epoch', 'presence', 'deleted', 'replacement', 'view_epoch', 'available', 'legacy',
+                 'revision_before', 'revision', 'revision_replacement'):
+        before = js('orders.length')
+        js(f"v4Case='{case}';prepareV4()")
+        assert js('rosterBulkExitLabel.textContent') == 'Confirm Exit 1 · 1 stop now'
+        js('rosterBulkExit.click()')
+        if case == 'revision_before':
+            js("peers[1]={...peers[1],created:peers[1].created+1,session_action_revision:'d'.repeat(64)}")
+        js('proceed()')
+        wait('bulkExitResults.open&&!bulkActionBusy')
+        requests = js(f'orders.slice({before})')
+        assert requests == ([] if case in ('old_epoch', 'revision_before') else [dict(epoch='e'*32, action='view',
+            name='IndigoFixture', mail_instance_id='a'*32, mail_agent_id=2)])
+        assert js('bulkExitResultsSummary.textContent') == '0 accepted · 1 failed or not confirmed'
+        message = changed if case.startswith('revision') else (
+            'Exit not sent: The stop-now confirmation changed. Choose Exit again.')
+        assert js("bulkExitResultsList.querySelector('p').textContent") == message
+        if case in ('replacement', 'revision_replacement'):
+            assert js('peerExits.get(oldOfferKey)===newOffer')
+        else:
+            assert js('!peerExits.has(oldOfferKey)')
+        if case in ('revision_before', 'revision'):
+            js('peers[1]={...oldOfferRow}')  # The previous row can reappear, not its invalidated confirmation.
+            assert js("peerExitStop(peers[1])===''&&!peerExits.has(oldOfferKey)")
+
+    # Replacement between clicks, even at the same time with the same words,
+    # requires a new arm. Only that explicit confirmation may send stop_now.
+    before = js('orders.length')
+    js("""v4Case='';prepareV4();
+      rememberPeerExitOffer(oldOfferKey,peers[1],peers[1],'e'.repeat(32),true,'working');
+      rosterBulkExit.click()""")
+    assert js('!bulkActionBusy&&rosterBulkExitLabel.textContent===\"Confirm Exit 1 · 1 stop now\"')
+    assert js('orders.length') == before
+    js('rosterBulkExit.click();proceed()')
+    wait('!bulkActionBusy')
+    assert js(f'orders.slice({before})') == [
+        dict(epoch='e'*32, action='view', name='IndigoFixture', mail_instance_id='a'*32, mail_agent_id=2),
+        dict(epoch='e'*32, action='exit', ticket='t', after_turn=True, stop_now='working')]
+    assert js("toastEl.textContent") == 'BULK EXIT · 1 accepted'
 
 
 def test_bulk_reboot_leaves_a_peer_that_became_persistent_while_waiting(roster):
