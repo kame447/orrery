@@ -78,6 +78,50 @@ def test_a_changed_model_is_not_used_until_it_is_installed_again(home, monkeypat
     assert scientists.find("Curie") == (path, "curie") and not list(cache.ROOT.glob("*.partial"))
 
 
+def test_same_mtime_with_changed_ctime_rechecks_model_bytes(monkeypatch):
+    from types import SimpleNamespace
+
+    # Supply metadata directly rather than waiting for a filesystem clock tick.
+    info = SimpleNamespace(st_dev=1, st_ino=2, st_ctime_ns=3,
+                           st_mtime_ns=4, st_size=len(MODEL))
+    model = SimpleNamespace(lstat=lambda: info)
+
+    class Folder:
+        def lstat(self):
+            return object()
+
+        def __truediv__(self, name):
+            assert name == scientists.MODEL
+            return model
+
+    target = Folder()
+    body = [MODEL]
+    opened = []
+
+    def checked_file(path):
+        assert path is model
+        opened.append(path)
+        return io.BytesIO(body[0])
+
+    # This fixture tests cache invalidation; the existing install tests cover
+    # actual directory and descriptor checks.
+    fake = SimpleNamespace(ROOT=None, check_entry=lambda *_a, **_kw: None,
+                           checked_file=checked_file, verify=cache.verify)
+    monkeypatch.setattr(scientists, 'folder', lambda *_: target)
+    monkeypatch.setattr(scientists, 'os', SimpleNamespace(path=SimpleNamespace(lexists=lambda _: True)))
+    monkeypatch.setattr(scientists, '_checked', {})
+    monkeypatch.setattr(scientists, '_write_terms', lambda _: None)
+    assert scientists.installed(fake, PACK) is model
+    assert scientists.installed(fake, PACK) is model and len(opened) == 1
+    before = scientists._checked[target]
+
+    body[0] = MODEL[::-1]
+    info.st_ctime_ns += 1
+    with pytest.raises(cache.UnsafeCache, match='Model verification failed'):
+        scientists.installed(fake, PACK)
+    assert len(opened) == 2 and scientists._checked[target] == before
+
+
 def test_new_words_in_the_notice_keep_the_voices(home, monkeypatch):
     path = scientists.install(cache)
     monkeypatch.setattr(voice_files.urllib.request, "urlopen", lambda *_, **__: pytest.fail("fetched"))
