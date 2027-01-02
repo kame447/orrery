@@ -1807,7 +1807,7 @@ def test_manual_send_after_mcp_hold_uses_fresh_intent_once(tmp_path):
 
 @pytest.mark.parametrize('case', ['kindless-redraw', 'first-history', 'known-hold-history',
                                  'missing-footer', 'new-reader-redraw', 'empty-redraw',
-                                 'history-during-redraw', 'expired-reader-redraw'])
+                                 'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'])
 def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, case):
     """Synthetic per-pane capture; no real terminal input or approval."""
     import mobile_input as mobile
@@ -1867,7 +1867,7 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
 
         approval.inspect = inspect
         coordinator = mobile.InputCoordinator(Resolver(), get_bridge, enabled=True,
-                                              clock=(lambda: now[0]) if case == 'expired-reader-redraw' else time.monotonic,
+                                              clock=(lambda: now[0]) if case in ('expired-reader-redraw', 'omitted-reader-redraw') else time.monotonic,
                                               approval_for=lambda _: approval)
         try:
             scope = dict(contract=mobile.CONTRACT, owner='fixture@example.invalid',
@@ -1902,12 +1902,24 @@ def test_mcp_hold_blocks_ambiguous_redraw_and_history_first_reader(tmp_path, cas
                 assert 'token' not in initial['approval']
                 await blocked(query, initial)
             if case in ('kindless-redraw', 'missing-footer', 'new-reader-redraw', 'empty-redraw',
-                        'history-during-redraw', 'expired-reader-redraw'):
-                if case in ('new-reader-redraw', 'expired-reader-redraw'):
-                    if case == 'expired-reader-redraw':
+                        'history-during-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):
+                if case in ('new-reader-redraw', 'expired-reader-redraw', 'omitted-reader-redraw'):
+                    if case == 'omitted-reader-redraw':
+                        pane = bridge.panes.pop('%3')
+                        try:
+                            with pytest.raises(mobile.InputRefused, match='input_target_changed'):
+                                await coordinator.request('preview', query)
+                            now[0] += 31
+                            await coordinator.request('capability', {k: scope[k] for k in ('contract', 'owner', 'reader_epoch')})
+                            assert not coordinator.choices
+                            assert len(coordinator._mcp_holds) == 1
+                        finally:
+                            bridge.panes['%3'] = pane
+                    elif case == 'expired-reader-redraw':
                         now[0] += 31
                     query = await query_for(dict(scope, reader_epoch='c' * 32), 'pane 0')
                 screens['%3'] = {'kindless-redraw': redraw, 'empty-redraw': '', 'expired-reader-redraw': '',
+                                 'omitted-reader-redraw': '',
                                  'history-during-redraw': '› Old prompt\nField 1/1'}.get(
                     case, partial.rsplit('\n', 1)[0])
                 ambiguous = await coordinator.request('preview', query)
@@ -2026,6 +2038,14 @@ def test_mcp_hold_releases_for_verified_editor_and_does_not_follow_other_incarna
             prior = len(inspections)
             await normal(await query('d'))
             assert len(inspections) == prior
+            if mode == 'replacement':
+                # The old bridge remains alive until explicitly closed. Its hold
+                # cannot contaminate the new bridge or vanish on mere omission.
+                assert len(coordinator._mcp_holds) == 1
+                assert next(iter(coordinator._mcp_holds.values()))() is bridge
+                bridge._closed = True
+                await coordinator.request('capability', {k: owner[k] for k in ('contract', 'owner', 'reader_epoch')})
+            assert not coordinator._mcp_holds
             assert all(not approval.tokens for approval in approvals.values())
         finally:
             coordinator.close()

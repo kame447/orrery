@@ -496,8 +496,10 @@ class InputCoordinator:
         now=self.clock()
         for key,ref in tuple(self._mcp_holds.items()):
             bridge=ref()
-            if (bridge is None or bridge._closed or bridge._incarnation!=key[1]
-                    or key[2] not in bridge.panes):del self._mcp_holds[key]
+            # A pane list can temporarily omit a still-live pane. Only a
+            # retired bridge/incarnation or a verified live preview ends its hold.
+            if bridge is None or bridge._closed or bridge._incarnation!=key[1]:
+                del self._mcp_holds[key]
         for key,row in tuple(self.choices.items()):
             if now>=row['expires']:del self.choices[key]
         for key,row in tuple(self.intents.items()):
