@@ -738,6 +738,107 @@ async def test_cockpit_enters_only_the_verified_native_draft(monkeypatch, tmp_pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('case,status,reason,detail,pastes,keys,entered', [
+    ('redraw', 'unknown', 'screen-changed-before-key', 'paste-ack-enter-not-sent', 1, 1, 0),
+    ('guard-refused', 'unknown', 'screen-changed-before-key', 'paste-ack-enter-not-sent', 1, 1, 0),
+    ('key-blocked', 'unknown', 'key-write-blocked', 'paste-ack-enter-not-sent', 1, 1, 0),
+    ('draft-mismatch', 'unknown', 'draft-unconfirmed', 'paste-ack-enter-not-sent', 1, 0, 0),
+    ('paste-unconfirmed', 'unknown', 'paste-unconfirmed', None, 1, 0, 0),
+    ('enter-unconfirmed', 'unknown', 'enter-unconfirmed', None, 1, 1, 1),
+    ('existing-draft', 'refused', 'editor-not-empty', None, 0, 0, 0),
+    ('resume-without-new-paste', 'unknown', 'screen-changed-before-key', None, 0, 1, 0),
+    ('accepted', 'accepted', None, None, 1, 1, 1),
+], ids=['redraw', 'guard-refused', 'key-blocked', 'draft-mismatch', 'paste-unconfirmed',
+        'enter-unconfirmed', 'existing-draft', 'resume-without-new-paste', 'accepted'])
+async def test_dsh_note_bundle_diagnostic_requires_a_fresh_paste_ack(
+        monkeypatch, tmp_path, case, status, reason, detail, pastes, keys, entered):
+    native = next(c for c in NATIVE_PROMPTS['dsh']['cases'] if c['case'] == 'notice-long-ascii')
+    empty = native.get('before', NATIVE_PROMPTS['dsh']['before'])
+    clipped = native['view']
+    observed = native_frame(clipped)
+    text = 'Note 1: ' + 'x' * 160 + ' | Note 2: ' + observed.draft.strip()
+    assert observed.editor == 'dsh' and observed.dsh_clipped
+    assert submission.plain_steer_text(text) and submission.ready(observed, text, operator=True)
+    assert native_frame(empty).empty
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(bridge, '_read_ready', lambda: None)
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'foreground_job', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'POLL', .001)
+    monkeypatch.setattr(submission, 'TIMEOUT', 3)
+    monkeypatch.setattr(submission, 'SUBMISSION_CLEAR_GRACE', 0)
+    lock = tmp_path / 'pane.lock'
+    resumed = case == 'resume-without-new-paste'
+    lock.write_bytes(submission.operator_paste_digest(observed, text) if resumed else b'')
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(lock, os.O_RDWR))
+    stage = clipped if resumed or case == 'existing-draft' else empty
+    offset = 0.0
+    monkeypatch.setattr(control, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + offset))
+    sent, attempted, dispatched, cleaned = [], [], [], []
+    previous_command = None
+
+    async def write(payload, *, before_first=None):
+        nonlocal stage, offset, previous_command
+        args = shlex.split(payload.decode())
+        command = args[0]
+        rows, ok = [], True
+        if command == 'if-shell':
+            assert before_first is not None
+            attempted.append(fixture_key(args))
+            assert attempted[-1] == 'C-m'
+            if case in ('redraw', 'resume-without-new-paste'):
+                bridge._handle_line(b'%output %1 redraw')
+            before_first()
+            if case == 'key-blocked':
+                raise BlockingIOError
+            if case == 'guard-refused':
+                rows = [submission.KEY_REFUSED]
+            else:
+                dispatched.append(attempted[-1])
+                stage = native['after']
+                ok = case != 'enter-unconfirmed'
+        else:
+            if before_first is not None:
+                before_first()
+            if command == 'display-message':
+                rows = [native_meta(stage, generation='10')]
+                if case == 'draft-mismatch' and sent and previous_command == 'capture-pane':
+                    # Complete this frame past the deadline; no matching draft was ever rendered.
+                    offset += 4
+            elif command == 'capture-pane':
+                rows = stage['lines']
+            elif command == 'load-buffer':
+                assert Path(args[-1]).read_text() == text
+            elif command == 'paste-buffer':
+                sent.append(command)
+                if case != 'draft-mismatch':
+                    stage = clipped
+                ok = case != 'paste-unconfirmed'
+            elif command == 'delete-buffer':
+                # Failure cleanup removes only the temporary tmux buffer, never the editor.
+                cleaned.append(command)
+                return
+            else:
+                pytest.fail(f'unexpected fake command: {args}')
+        previous_command = command
+        composer_reply(bridge, args, rows, revision=bridge._approval_generation('%1'), ok=ok)
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    assert await bridge.submit_prompt('%1', text, diagnostics=diagnostics) == status
+    assert sent == ['paste-buffer'] * pastes
+    assert attempted == ['C-m'] * keys and dispatched == ['C-m'] * entered
+    assert cleaned == (['delete-buffer'] if case == 'paste-unconfirmed' else [])
+    assert diagnostics.get('reason') == reason and diagnostics.get('detail') == detail
+    if case == 'existing-draft':
+        assert diagnostics['input_state']['draft'] == 'nonempty'
+    else:
+        assert diagnostics == ({'reason': reason, **({'detail': detail} if detail else {})} if reason else {})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('case,load,draw,clear', [
     ('desktop', 2, 3.5, .5), ('desktop', 0, 3, 3), ('refused', 0, 0, 0), ('deadline-given', 0, 3, 3),
 ], ids=['slow-to-draw-the-paste', 'slow-to-take-enter', 'enter-always-refused', 'deadline-given'])
