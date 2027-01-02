@@ -361,6 +361,76 @@ def test_effort_release_reset_and_pending_revert_send_once():
     assert calls["drag"] == ["high"]
 
 
+def test_effort_noop_never_enters_local_or_peer_control_preflight():
+    handlers = []
+    for marker in ("function effortInfoOf(", "function effortController(", "function effortExpected(",
+                   "async function commitEffort(", "async function runPeerSession("):
+        start = SOURCE.index(marker)
+        handlers.append(SOURCE[start:SOURCE.index("\n}", start)+2])
+    script = "\n".join(handlers) + r"""
+const effortControllers=new Map(),effortBusy=new Set(),calls=[],toasts=[];
+const performance={now:()=>100},permissionApi=null,OrreryDemo={mask:x=>x};
+const local={name:'LocalFixture',efforts:['low','high'],effort:'high',
+  effort_live:true,effort_source:'observed',session_action_revision:'a'.repeat(64)};
+const peer={raw:{name:'RemoteFixture'},machine:'fixture-peer'};
+const remote={...local,name:'RemoteFixture',session_action_revision:'c'.repeat(64)};
+const currentAgentNamed=name=>name===local.name?local:null;
+function syncEffortViews(){}
+function showToast(message){toasts.push(message);}
+async function loadPermissionApi(){calls.push(['permission']);return 99;}
+async function effortChangeAvailable(){calls.push(['capability']);return true;}
+async function postBulkAgentAction(path,body){
+  calls.push(['local',path,body.session,body.action,body.value,body.expected.session_action_revision]);
+  return {ok:true,pending:true,value:body.value};
+}
+async function peerViewFor(target){
+  if(target!==peer)throw Error('Wrong fixture peer');
+  calls.push(['peer-view']);
+  return {machine:'fixture-peer',epoch:'e'.repeat(32),ticket:'b'.repeat(32)};
+}
+async function postPeerSession(machine,body){
+  calls.push(['peer-post',machine,body.epoch,body.action,body.ticket,body.value]);
+  return {ok:true,pending:true,value:body.value};
+}
+function dropPeerView(target){
+  if(target!==peer)throw Error('Wrong fixture peer');
+  calls.push(['peer-drop']);
+}
+(async()=>{
+  const localState=effortController(local);
+  const remoteState=effortController(remote);remoteState.peer=peer;
+  await commitEffort(local.name,'high');
+  await commitEffort(remote.name,'high');
+  const noops=[calls.slice(),toasts.slice()];
+  await commitEffort(local.name,'low');
+  await commitEffort(local.name,'low');
+  const localCalls=calls.splice(0);
+  await commitEffort(remote.name,'low');
+  await commitEffort(remote.name,'low');
+  const peerCalls=calls.splice(0);
+  remoteState.live=false;
+  await commitEffort(remote.name,'high');
+  remoteState.live=true;
+  effortBusy.add(local.name);
+  await commitEffort(local.name,'high');
+  effortBusy.delete(local.name);
+  console.log(JSON.stringify({noops,localCalls,peerCalls,blocked:calls,
+    values:[localState.requested,remoteState.requested],toasts}));
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True,
+                                       text=True, timeout=10).stdout)
+    assert result["noops"] == [[], []]
+    assert result["localCalls"] == [
+        ["permission"], ["capability"], ["local", "session-action", "LocalFixture", "effort", "low", "a"*64],
+    ]
+    assert result["peerCalls"] == [
+        ["peer-view"], ["peer-post", "fixture-peer", "e"*32, "effort", "b"*32, "low"], ["peer-drop"],
+    ]
+    assert result["blocked"] == [] and result["values"] == ["low", "low"]
+    assert len(result["toasts"]) == 2 and all("Not yet confirmed." in x for x in result["toasts"])
+
+
 def test_confirmed_live_effort_update_rearms_the_old_detent():
     info = "function effortInfoOf(" + SOURCE.split("function effortInfoOf(", 1)[1].split(
         "\nfunction ", 1)[0]
