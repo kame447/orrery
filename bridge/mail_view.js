@@ -361,8 +361,11 @@ async function readTerminalDelivery(messages=[...byId.values()]){
    Only their own Mail ends the warning, and a guessed link (possible reply) does not. */
 function undelivered(message,names){
   const terminal=byId.get(message.key)?.terminal,thread=message.thread||message.key;
-  const wroteBack=name=>[...byId.values()].some(m=>!m.peer&&m.thread===thread&&m.sender===name&&
-    recipientNames(m).includes(message.sender)&&chronological(m,message)>0);
+  const wroteBack=name=>{
+    for(const m of byId.values())if(!m.peer&&m.thread===thread&&m.sender===name&&
+      recipientNames(m).includes(message.sender)&&chronological(m,message)>0)return true;
+    return false;
+  };
   const missing=names.filter(name=>terminal?.[name]?.state==='no_session'&&!wroteBack(name));
   return missing.length?missing.join(', ')+' had no open terminal, so the notice did not appear.':'';
 }
