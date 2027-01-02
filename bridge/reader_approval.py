@@ -975,16 +975,32 @@ class ApprovalCoordinator:
         self.tokens[token] = dict(row=row, owner=owner, pane=pane, incarnation=self.bridge._incarnation)
         return self._ready(token, parsed)
 
-    async def inspect(self, pane, owner):
+    async def inspect(self, pane, owner, *, _editor_witness=False):
+        unavailable = dict(state='unavailable', message='Pane unavailable')
         try:
             async with asyncio.timeout(5):
                 async with self.bridge._write_lock:
                     if not self._valid(pane):
-                        return dict(state='unavailable', message='Pane unavailable')
+                        return (unavailable, None) if _editor_witness else unavailable
+                    bridge = self.bridge
+                    stamp = (bridge._incarnation, bridge._approval_generation(pane)) if _editor_witness else None
                     snapshot = await self._capture(pane)
-                    return await self._view(pane, owner, snapshot)
+                    question = await self._view(pane, owner, snapshot)
+                    if not _editor_witness:
+                        return question
+                    # This private witness uses the inspected screen itself,
+                    # not the phone preview captured before this inspection.
+                    def current():
+                        return (self.bridge is bridge and self._valid(pane) and
+                                (bridge._incarnation, bridge._approval_generation(pane)) == stamp)
+                    editor = (question.get('state') == 'none' and not question.get('kind') and
+                              (snapshot.get('harness') or snapshot['command']) == 'codex' and
+                              command_matches(snapshot['command'], 'codex') and
+                              codex_history_above_editor(snapshot['text']) is not None and
+                              not codex_mcp_review_candidate(snapshot['text']))
+                    return question, (current if editor and current() else None)
         except (Exception, asyncio.CancelledError):
-            return dict(state='unavailable', message='Pane unavailable')
+            return (unavailable, None) if _editor_witness else unavailable
 
     def _log(self, pane, operation, choice, keys, state, record_digest=None, *, refusal_reason=None, startup=None):
         try:

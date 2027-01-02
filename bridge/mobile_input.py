@@ -433,7 +433,7 @@ class PaneResolver:
         yield proof
 
 
-def _mcp_review_pending(question, screen, cue):
+def _mcp_review_pending(question, screen, cue, editor_current=None):
     """Keep an observed review closed to drafts until the live editor returns.
 
     This only reopens manual prepare. The normal live draft and identity
@@ -446,7 +446,8 @@ def _mcp_review_pending(question, screen, cue):
     if cue or question.get('state') != 'none':
         return True
     # A transient blank frame or a focused numbered option is not an editor.
-    return codex_history_above_editor(screen) is None
+    return (codex_history_above_editor(screen) is None or
+            editor_current is None or not editor_current())
 
 
 class InputCoordinator:
@@ -903,6 +904,7 @@ class InputCoordinator:
                         value=self._reply(**fields_)
                         shown,row['question']=row.get('question'),None
                         terminal_mcp=release_mcp=False
+                        editor_current=None
                         # A ready card may authorize its own answer, but it is
                         # not evidence that the underlying review has ended.
                         hold=self._mcp_holds.get(preview_key)
@@ -917,7 +919,11 @@ class InputCoordinator:
                             owner=row.setdefault('question_owner',object())
                             refreshed = row['question_refresh'] = asyncio.Event()
                             try:
-                                question=await self.approval_for(row['bridge']).inspect(row['pane_id'],owner)
+                                approval=self.approval_for(row['bridge'])
+                                if row.get('terminal_mcp'):
+                                    question,editor_current=await approval.inspect(row['pane_id'],owner,_editor_witness=True)
+                                else:
+                                    question=await approval.inspect(row['pane_id'],owner)
                             finally:
                                 row.pop('question_refresh', None)
                                 refreshed.set()
@@ -927,7 +933,7 @@ class InputCoordinator:
                             # Missing focus/footer during a redraw can yield a
                             # generic terminal review. It is still unresolved.
                             if row.get('terminal_mcp'):
-                                if _mcp_review_pending(question, screen, mcp_cue):
+                                if _mcp_review_pending(question, screen, mcp_cue, editor_current):
                                     question=dict(state='terminal',kind='mcp',harness='codex',
                                         title='Codex MCP approval',body='',message='Check the current request in the terminal.')
                                 elif question.get('state')=='none' and not question.get('kind'):
@@ -966,7 +972,10 @@ class InputCoordinator:
                         encode_json(value)
                         # A ready card leaves the pane hold in place across
                         # reader expiry and redraw. Only a verified editor ends it.
-                        if release_mcp and preview_current():
+                        if release_mcp:
+                            if (not preview_current() or row.get('question_owner') is not owner or
+                                    editor_current is None or not editor_current()):
+                                raise InputRefused('input_target_changed')
                             self._mcp_holds.pop(preview_key,None)
                         row['terminal_mcp']=terminal_mcp
                         row['live_preview']=True
