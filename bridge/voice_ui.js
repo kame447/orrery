@@ -274,14 +274,23 @@
   if(language!=='auto'&&window.OrreryPrefs?.synced?.(languageKey)&&window.OrreryPrefs.rev!==null){
     try{localStorage.setItem(languageKey,language);}catch{}
   }
-  document.addEventListener?.('oc:prefs-changed',event=>{
-    if(!event.detail?.keys?.includes(languageKey))return;
+  function syncLanguage(){
     let next='auto';
     try{
       const saved=localStorage.getItem(languageKey);
       if(saved==='ja'||saved==='en')next=saved;
-    }catch{}
+    }catch{return;}
     if(next!==language)selectLanguage(next);
+  }
+  document.addEventListener?.('oc:prefs-changed',event=>{
+    if(event.detail?.keys?.includes(languageKey))syncLanguage();
+  });
+  // Same-origin tabs share localStorage before the backend poll sees a change.
+  // Read its latest value instead of replaying a possibly stale event value.
+  window.addEventListener('storage',event=>{
+    if(event.key!==languageKey&&event.key!==null)return;
+    try{if(event.storageArea!==localStorage)return;}catch{return;}
+    syncLanguage();
   });
   languageButton.onclick=()=>setMenu(options.hidden);
   options.onclick=event=>{
