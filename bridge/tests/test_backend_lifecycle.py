@@ -30,6 +30,71 @@ def commit(root, message):
     return lifecycle.installed_commit(root)
 
 
+@pytest.mark.parametrize("method,path,canonical,labels", [
+    pytest.param("POST", "/fixture/fixture-secret", "/fixture/{item}",
+                 ["cockpit write", "/fixture/{item}"], id="dynamic-template"),
+    pytest.param("POST", "/telemetry/prompt-attachment", "/telemetry/prompt-attachment",
+                 ["cockpit write", "/telemetry/prompt-attachment"], id="static-route"),
+    pytest.param("POST", "/api/exit", "/api/{tail}", ["exit"], id="exit"),
+    pytest.param("POST", "/api/jump", "/api/{tail}", ["restart"], id="restart"),
+    pytest.param("POST", "/telemetry/session-action", "/telemetry/session-action",
+                 ["permission restart"], id="permission"),
+    pytest.param("POST", "/fixture/fixture-secret", None, ["cockpit write"], id="unknown-route"),
+    pytest.param("POST", "/fixture/fixture-secret", "/fixture?fixture-secret",
+                 ["cockpit write"], id="unsafe-template"),
+    pytest.param("GET", "/fixture/fixture-secret", "/fixture/{item}", [], id="read"),
+    pytest.param("POST", backend.BACKEND_RESTART_ROUTE, backend.BACKEND_RESTART_ROUTE, [], id="restart-guard"),
+])
+def test_busy_route_diagnostic_keeps_group_and_omits_request_values(monkeypatch, method, path, canonical, labels):
+    monkeypatch.setattr(backend, "_cutover_maintenance_active", lambda: False)
+
+    async def run():
+        activity = backend.BackendActivity()
+
+        class Request:
+            app = {backend.BACKEND_ACTIVITY_KEY: activity}
+            match_info = SimpleNamespace(route=SimpleNamespace(
+                resource=None if canonical is None else SimpleNamespace(canonical=canonical)))
+
+            @property
+            def raw_path(self):
+                pytest.fail("request values must not be read for diagnostics")
+
+            @property
+            def query(self):
+                pytest.fail("query must not be read for diagnostics")
+
+            async def read(self):
+                pytest.fail("body must not be read for diagnostics")
+
+        request = Request()
+        request.method, request.path = method, path
+        group = "exit" if path == "/api/exit" else "batch send"
+        expected = {group: 1}
+        for label in labels:
+            expected[label] = expected.get(label, 0) + 1
+
+        async def handler(current):
+            assert current is request
+            assert dict(activity.operations) == expected
+            assert all("fixture-secret" not in label for label in activity.operations)
+            return "handled"
+
+        async def failing(current):
+            await handler(current)
+            raise ValueError("fixture handler failure")
+
+        with activity.track(group):
+            assert await backend.track_backend_writes(request, handler) == "handled"
+            assert dict(activity.operations) == {group: 1}
+            with pytest.raises(ValueError, match="fixture handler failure"):
+                await backend.track_backend_writes(request, failing)
+            assert dict(activity.operations) == {group: 1}
+        assert not activity.operations
+
+    asyncio.run(run())
+
+
 def test_guard_blocks_restart_until_grouped_operation_and_http_write_finish():
     async def run():
         started, finish = asyncio.Event(), asyncio.Event()

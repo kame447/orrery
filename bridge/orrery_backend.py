@@ -940,7 +940,14 @@ async def track_backend_writes(request: web.Request, handler):
         )
     operation = {"/api/exit": "exit", "/api/jump": "restart",
                  "/telemetry/session-action": "permission restart"}.get(request.path, "cockpit write")
-    with activity.track(operation):
+    route_label = None
+    if operation == "cockpit write":
+        route = getattr(getattr(request, "match_info", None), "route", None)
+        canonical = getattr(getattr(route, "resource", None), "canonical", None)
+        if isinstance(canonical, str) and re.fullmatch(r"/[A-Za-z0-9_./{}-]{0,255}", canonical):
+            route_label = canonical
+    # Keep the original group for drain checks and the persisted update report.
+    with activity.track(operation), (activity.track(route_label) if route_label else contextlib.nullcontext()):
         return await handler(request)
 
 
