@@ -307,7 +307,11 @@ function pendingTerminalNames(message){
   });
 }
 
-async function readTerminalDelivery(messages=[...byId.values()]){
+async function readTerminalDelivery(messages){
+  if(messages===undefined){
+    if(document.hidden)return;
+    messages=[...byId.values()];
+  }
   if(document.hidden)return;
   const pending=messages.map(m=>[m,pendingTerminalNames(m)]).filter(([,names])=>names.length)
     .sort(([a],[b])=>chronological(a,b)).slice(-500);
