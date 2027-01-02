@@ -85,6 +85,7 @@ TEST_IDS = (
     "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[[child#Destination|Jump to section]]-True]",
     "tests/test_markdown_wikilinks.py::test_reader_follows_a_heading_and_returns_to_the_same_scroll_position[[**Jump to section**](../docs/child.md#section-destination)-False]",
     "tests/test_mail_markdown.py::test_mail_body_renders_safe_markdown_and_scrolls_wide_tables[False-reader]",
+    "tests/test_conversation_markdown_reader.py::test_single_inline_arrow_math_keeps_code_and_other_math_literal",
     "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-desktop-dark]",
     "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-desktop-light]",
     "tests/test_reader_header_notices.py::test_provider_notices_live_only_in_the_owning_header[dsh-phone-dark]",
