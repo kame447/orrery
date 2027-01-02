@@ -334,6 +334,9 @@
       row.candidate=/Allow the |Would you like to run|Read outside|Allow this read outside|Do you want to proceed\?|Allow for this session|Yes, proceed|Yes, but ask again|keep allowing any reads| needs your input|to submit answer|tab to add notes \| enter to|tab or esc to clear notes \| enter to|📋 Question |Navigate · enter Select · esc Skip|space Toggle · enter Submit · esc Skip|enter Submit · esc Back/.test(text)||
         /Yes, I accept|Yes, I trust this folder|Yes, use my browser/.test(text)||
         /(?:^|\n) {0,6}[›❯>] ?[1-9]\. \S/.test(text)||
+        (/(?:^|\n) *Antigravity\s+CLI\s+quota\s+limit\s+reached(?: *\n|$)/.test(text)&&
+          /Keyboard:\s+↑\/↓\s+Navigate\s+enter\s+Select\s+esc\s+Close$/.test(
+            lines.map(line=>line.trim()).filter(Boolean).slice(-6,-1).join(' ')))||
         text.includes('Run this command?')||
         (/↑\/↓ (?:to select, Enter to confirm|で選択、Enter で確定)/.test(text)&&/(?:^|\n) *⚠\uFE0F? +❯(?:\n|$)/.test(text))||
         /─{3,} (?:Awaiting approval|⏳ 等待审批) · |Allow this operation\?|要允许这次操作吗？|Esc (?:reject|拒绝)/.test(text)||

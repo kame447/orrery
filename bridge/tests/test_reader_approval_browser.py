@@ -940,6 +940,26 @@ def test_antigravity_limit_menu_says_why_and_closes(approval_browser):
     assert json.loads(pane.result.read_text())['key'] == '\x1b'
 
 
+def test_antigravity_limit_menu_from_cold_inspects_before_close(approval_browser):
+    js, wait, _, pane, _ = approval_browser
+    # A previous card can trigger a recheck on any redraw. Start from none
+    # so this menu must supply its own read-only inspection cue.
+    pane.change('Response received\nWaiting.')
+    wait("document.querySelector('.reader-approval').hidden&&approvalTrace.at(-1)?.state==='none'")
+    assert not pane.keys.exists()
+    pane.change(fixture('agy_limit_80x24.txt').replace('\n', '\r\n'))
+    wait("document.querySelector('.reader-approval-title').textContent==='Quota limit reached (Google AI Pro)'")
+    assert js("document.querySelector('.reader-approval-main-title').textContent") == 'Usage limit reached'
+    if js("document.querySelector('.reader-approval-toggle').getAttribute('aria-expanded')") == 'false':
+        js("document.querySelector('.reader-approval-toggle').click()")
+    wait("document.querySelectorAll('.reader-approval-choice:enabled').length===1")
+    assert js("document.querySelector('.reader-approval-choice-copy').firstChild.textContent") == 'Close'
+    assert not pane.keys.exists()
+    js("document.querySelector('.reader-approval-choice').click()")
+    wait("document.querySelector('.reader-approval').textContent.includes('Response sent')")
+    assert json.loads(pane.result.read_text())['key'] == '\x1b'
+
+
 def test_wrapped_read_menu_shows_its_explainer(approval_browser):
     js, wait, _, pane, _ = approval_browser
     pane.change(fixture('reader_read_60.txt'))
