@@ -2016,6 +2016,11 @@ class TmuxControlBridge:
                         diagnostics['detail'] = 'enter-attempted' if enter_attempted else 'enter-not-sent'
                     elif reason == 'draft-unconfirmed' and last_view is not None and last_view.scrolled:
                         diagnostics['detail'] = 'scrolled-draft'
+                    elif (paste_acknowledged and not enter_attempted and not resume_only
+                          and before is not None and before.editor == 'dsh'
+                          and mobile_admission is None and one_line
+                          and reason in ('screen-changed-before-key', 'draft-unconfirmed', 'key-write-blocked')):
+                        diagnostics['detail'] = 'paste-ack-enter-not-sent'
             if mobile_admission is not None and text is not None and wrote:
                 # After a paste, even a rejected Enter can leave an editable
                 # draft. Report that only when the same pane showed our text.
