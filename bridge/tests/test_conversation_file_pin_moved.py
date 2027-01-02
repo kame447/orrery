@@ -84,6 +84,26 @@ def test_only_the_same_contents_in_the_same_folder_are_found(pinned):
     assert find(pinned) == dict(state='several', contents=contents)
 
 
+@pytest.mark.parametrize('error', ['preview_changed', 'preview_permission_denied'])
+def test_an_unreadable_candidate_prevents_an_automatic_rename(pinned, monkeypatch, error):
+    pdf, *_, contents = pinned
+    pdf.rename(pdf.with_name('renamed.pdf'))
+    other = pdf.with_name('copy.pdf')
+    other.write_bytes(PDF)
+    real = conversation_preview.pdf_contents
+
+    def unreadable(path):
+        if path == other:
+            raise PreviewUnavailable(error)
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(conversation_preview, 'pdf_contents', unreadable)
+        assert find(pinned) == dict(state='unknown', contents=contents)
+    # Once both identical files can be checked, the result is explicitly ambiguous.
+    assert find(pinned) == dict(state='several', contents=contents)
+
+
 def test_the_contents_are_those_of_the_last_opening(pinned):
     pdf, bound, store, ref, first = pinned
     old = pdf.read_bytes()
@@ -129,7 +149,12 @@ def test_a_file_swapped_after_the_check_is_not_opened(pinned, monkeypatch, when)
                 os.replace(swap, renamed)
             return data
         monkeypatch.setattr(conversation_preview.os, 'pread', pread)
-        assert find(pinned)['state'] == 'none' and not swap.exists()
+        # A replacement detected during the read leaves uniqueness unknown;
+        # one detected by the final path check leaves no verified match.
+        result = find(pinned)
+        assert result in (dict(state='unknown', contents=pinned[-1]),
+                          dict(state='none', contents=pinned[-1]))
+        assert not swap.exists()
         return
     found = find(pinned)
     os.replace(swap, renamed if when == 'before-opening' else pdf)

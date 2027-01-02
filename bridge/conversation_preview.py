@@ -1592,10 +1592,12 @@ class ReferenceStore:
                 if len(names)>PDF_SEARCH_FILES or size>PDF_SEARCH_BYTES:return 'limit',None
         found=[]
         for name in names:
-            try:
-                target=self.policy(str(path.parent/name),cwd,document_media=True)
-                digest,signature=pdf_contents(target)
+            try:target=self.policy(str(path.parent/name),cwd,document_media=True)
             except PreviewUnavailable:continue
+            try:digest,signature=pdf_contents(target)
+            except PreviewUnavailable:
+                # An admitted candidate was not verified: uniqueness is unknown.
+                return 'unknown',None
             if digest==contents:found.append((target,signature,digest))
         self.assert_missing(path)
         if len(found)!=1:return 'several' if found else 'none',None
