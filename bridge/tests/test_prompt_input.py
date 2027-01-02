@@ -1196,6 +1196,44 @@ async def test_routing_report_separates_unconfirmed_delivery_from_refusal(capsys
     ]
 
 
+@pytest.mark.asyncio
+async def test_cockpit_refuses_literal_codex_placeholder_at_home(monkeypatch, tmp_path):
+    before = NATIVE_PROMPTS['codex']['before']
+    empty = native_frame(before)
+    assert empty.editor == 'codex' and empty.empty
+    # Keep the measured glyph, footer and initial caret. A literal draft with
+    # the identical text but no native dim hint must not become an empty editor.
+    text = 'Ask Codex to do anything'
+    lines = list(before['lines'])
+    cursor = int(before['meta'][0])
+    styled = '\x1b[2m' + text + '\x1b[0m'
+    assert lines[cursor].count(styled) == 1
+    lines[cursor] = lines[cursor].replace(styled, text, 1)
+    snapshot = dict(before, lines=lines)
+    draft = native_frame(snapshot)
+    assert draft.editor == 'codex' and draft.draft == text and not draft.empty
+
+    bridge = control.TmuxControlBridge(control.ControlConfig('127.0.0.1', 0, 'Fixture', 'tmux',
+                                                            history_dir=tmp_path))
+    bridge.master_fd = 100
+    monkeypatch.setattr(control, 'admit_command', lambda *args, **kwargs: None)
+    monkeypatch.setattr(submission, 'try_lock', lambda _: os.open(os.devnull, os.O_RDONLY))
+
+    async def write(data):
+        args = shlex.split(data.decode())
+        assert args[0] in ('display-message', 'capture-pane')
+        rows = [native_meta(snapshot)] if args[0] == 'display-message' else snapshot['lines']
+        composer_reply(bridge, args, rows)
+
+    monkeypatch.setattr(bridge, '_write_master', write)
+    diagnostics = {}
+    assert await bridge.submit_prompt('%1', 'Fixture prompt', diagnostics=diagnostics) == 'refused'
+    assert diagnostics['reason'] == 'editor-not-empty'
+    assert diagnostics['input_state']['draft'] == 'nonempty'
+    assert diagnostics['input_state']['editor'] == 'codex'
+    assert diagnostics['input_state']['cursor_column'] == 2
+
+
 def test_input_readiness_uses_the_editor_and_rejects_selected_completions():
     def observe(lines, cursor, column):
         return submission.frame(f'/tmp/fixture.sock\t100\t%1\t200\t{cursor}\t0\t{column}\t1\tclaude',
